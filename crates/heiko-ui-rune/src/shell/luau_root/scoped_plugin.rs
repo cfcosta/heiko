@@ -8,11 +8,10 @@ use std::{
 use heiko_ui_client::binding::MountId;
 use heiko_ui_state::{pairing::ClientScope, route::Route};
 
-use super::ActiveRoot;
 use crate::{RuneShellState, plugins::TreeScope, state::FetchedTreeCache};
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Scope {
+pub(crate) struct Scope {
     pub(super) route: Route,
     pub(super) owner: heiko_ui_plugin::OwnerId,
     peer: Option<ClientScope>,
@@ -20,7 +19,7 @@ pub(super) struct Scope {
 }
 
 impl Scope {
-    pub(super) fn new(
+    pub(crate) fn new(
         state: &RuneShellState,
         route: Route,
         owner: heiko_ui_plugin::OwnerId,
@@ -38,7 +37,7 @@ impl Scope {
         self
     }
 
-    pub(super) fn active(&self, state: &RuneShellState) -> bool {
+    pub(crate) fn active(&self, state: &RuneShellState) -> bool {
         self.setup_revision
             .is_none_or(|revision| revision == state.setup_revision)
             && self.peer == state.client_scope
@@ -162,7 +161,7 @@ fn permitted(
     token: &Weak<()>,
 ) -> bool {
     token.strong_count() > 0
-        && matches!(&state.window_root, ActiveRoot::Installed { installation: active, .. } if *active == installation)
+        && state.window_root.installation() == Some(installation)
         && !super::super::shortcuts::has_overlay(state)
         && scope.active(state)
 }

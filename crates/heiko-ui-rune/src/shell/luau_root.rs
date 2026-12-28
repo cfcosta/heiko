@@ -37,6 +37,7 @@ mod overlays;
 mod plugin_helpers;
 pub(crate) use plugin_helpers::plugin_scope_denied;
 mod scoped_plugin;
+pub(crate) use scoped_plugin::Scope as ScreenScope;
 mod secret_slot;
 mod slot_mounts;
 pub(crate) mod ui_dispatch;
@@ -1434,6 +1435,7 @@ impl Live {
                 crate::composer::workspace_run_footer(
                     state,
                     input?.selected_run_id.as_ref()?,
+                    self.installation,
                     frame.layout,
                     frame.theme,
                 )
@@ -1479,21 +1481,14 @@ impl Live {
                 )
             }
             native_slots::inbox::REPLY => {
-                let permits = input?
-                    .inbox_preview_slot
-                    .as_ref()?
-                    .reply_authority(self.installation)?;
-                let submit: crate::composer::ComposerSubmit =
-                    Rc::new(|state| {
-                        state.apply(crate::ShellAction::SubmitPrompt);
-                    });
-                Some(crate::composer::draw_inbox_reply(
+                let run = input?.inbox_preview_slot.as_ref()?.reply_run()?;
+                crate::composer::draw_inbox_reply(
                     state,
                     frame.layout,
                     frame.theme,
-                    permits,
-                    submit,
-                ))
+                    self.installation,
+                    run,
+                )
             }
             native_slots::inbox::PLUGIN_ROWS => Some(
                 input?

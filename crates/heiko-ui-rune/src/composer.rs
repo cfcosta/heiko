@@ -9,11 +9,10 @@ use heiko_ui_kit_rune::{
     theme::{Theme, Type, control, radius, size, sp, text_style},
 };
 use heiko_ui_plugin::points::{self, AtProject, AtRun};
-pub(crate) use heiko_ui_shell::ComposerMode as Mode;
 use heiko_ui_state::{
     route::Route,
     view::Ending,
-    workspace::headless::HeadlessWorkspace,
+    workspace::headless::ComposerTarget,
 };
 use rune::{
     Cursor,
@@ -32,6 +31,7 @@ use crate::{
     format::content_width,
     machines::ComposerPopover,
     plugins::{contributions_by, drawn_point},
+    shell::luau_root::ScreenScope,
     state::{RuneShellState, ShellAction, ShellLayout},
 };
 
@@ -94,76 +94,76 @@ fn render_ended_run_bar(ending: &Ending, is_phone: bool, t: &Theme) -> El {
         .child(inner)
 }
 
-pub(crate) type ComposerAuthority = Rc<dyn Fn(&RuneShellState) -> bool>;
-pub(crate) type ComposerSubmit = Rc<dyn Fn(&mut RuneShellState)>;
+/// A native editor may outlive the screen that drew it by one input frame.
+/// Bind every action to that screen and to the specific draft it displayed.
+/// The same inbox route can implicitly select a different waiting run.
+struct Editor {
+    screen: ScreenScope,
+    installation: u64,
+    draft: String,
+}
+
+impl Editor {
+    fn capture(state: &RuneShellState, installation: u64) -> Option<Rc<Self>> {
+        state.with_workspace(|ws| {
+            ws.composer_target()?;
+            Some(Rc::new(Self {
+                screen: ScreenScope::new(state, ws.route().clone(), ws.project),
+                installation,
+                draft: ws.composer_draft_key()?,
+            }))
+        })
+    }
+
+    fn active(&self, state: &RuneShellState) -> bool {
+        state.window_root.installation() == Some(self.installation)
+            && state.overlay == crate::machines::ShellOverlay::None
+            && self.screen.active(state)
+            && state.with_workspace(|ws| {
+                ws.composer_target().is_some()
+                    && ws.composer_draft_key().as_ref() == Some(&self.draft)
+            })
+    }
+
+    fn press<F>(self: &Rc<Self>, f: F) -> impl Fn(&mut RuneShellState) + use<F>
+    where
+        F: Fn(&mut RuneShellState) + 'static,
+    {
+        let editor = Rc::clone(self);
+        move |state| {
+            if editor.active(state) {
+                f(state);
+            }
+        }
+    }
+}
+
+enum Composer<'a> {
+    NewRun,
+    Chat(&'a str),
+    Inbox,
+}
 
 pub(crate) fn draw_inbox_reply(
     state: &RuneShellState,
     layout: ShellLayout,
     theme: &Theme,
-    permits: ComposerAuthority,
-    submit: ComposerSubmit,
-) -> El {
-    draw_composer(
-        state,
-        layout,
-        "Send",
-        "Or answer in your own words",
-        ComposerLook::Run,
-        theme,
-        Some(permits),
-        Some(submit),
-        true,
-        Mode::Preview,
-    )
-}
-
-pub(crate) fn composer_mode(workspace: &HeadlessWorkspace) -> Option<Mode> {
-    use heiko_ui_state::workspace::headless::ComposerTarget;
-    match workspace.composer_target()? {
-        ComposerTarget::NewRun(_) => Some(Mode::NewRun),
-        ComposerTarget::Reply(_)
-            if matches!(workspace.route(), Route::Inbox { .. }) =>
-        {
-            Some(Mode::Preview)
-        }
-        ComposerTarget::Reply(_) => Some(Mode::Run),
-    }
-}
-
-pub(crate) fn draw_scoped_composer(
-    state: &RuneShellState,
-    layout: ShellLayout,
-    theme: &Theme,
-    permits: ComposerAuthority,
+    installation: u64,
+    run: &str,
 ) -> Option<El> {
-    let mode = state.with_workspace(|workspace| composer_mode(workspace))?;
-    let (verb, placeholder, look) = match mode {
-        Mode::NewRun => ("Start", "Describe the task", ComposerLook::New),
-        Mode::Run => (
-            "Send",
-            "Steer the run",
-            if layout.is_phone() {
-                ComposerLook::Phone
-            } else {
-                ComposerLook::Run
-            },
-        ),
-        Mode::Preview => {
-            ("Send", "Or answer in your own words", ComposerLook::Run)
-        }
-    };
+    if !state.with_workspace(|ws| {
+        ws.inbox_preview_run()
+            .is_some_and(|entry| entry.id.0.as_ref() == run)
+    }) {
+        return None;
+    }
+    let editor = Editor::capture(state, installation)?;
     Some(draw_composer(
         state,
         layout,
-        verb,
-        placeholder,
-        look,
         theme,
-        Some(permits),
-        None,
-        false,
-        mode,
+        Composer::Inbox,
+        &editor,
     ))
 }
 
@@ -186,6 +186,7 @@ fn popover_box(key: &'static str, max_h: Option<f32>, t: &Theme) -> El {
 }
 
 fn popover_option(
+    editor: &Rc<Editor>,
     key: impl Into<String>,
     label: impl Into<String>,
     active: bool,
@@ -208,7 +209,7 @@ fn popover_option(
         .radius(radius::CONTROL)
         .hover_fill(t.card)
         .cursor(Cursor::Pointer)
-        .on_press(on_press);
+        .on_press(editor.press(on_press));
     if active {
         item = item.fill(t.card);
     }
@@ -216,13 +217,14 @@ fn popover_option(
 }
 
 fn work_option(
+    editor: &Rc<Editor>,
     key: impl Into<String>,
     label: &str,
     active: bool,
     action: ShellAction,
     t: &Theme,
 ) -> El {
-    popover_option(key, label.to_owned(), active, t, move |state| {
+    popover_option(editor, key, label.to_owned(), active, t, move |state| {
         state.apply(action.clone());
     })
     .child(
@@ -235,13 +237,18 @@ fn work_option(
     )
 }
 
-fn new_work_picker(s: &RuneShellState, t: &Theme) -> Option<El> {
+fn new_work_picker(
+    editor: &Rc<Editor>,
+    s: &RuneShellState,
+    t: &Theme,
+) -> Option<El> {
     match s.composer_popover {
         ComposerPopover::Checkout => Some(s.with_workspace(|ws| {
             let picked = ws.new_run_checkout();
             let mut picker =
                 popover_box("checkout-picker-popover", Some(240.0), t).child(
                     work_option(
+                        editor,
                         "pick-checkout-none",
                         "No checkout",
                         picked.is_none(),
@@ -251,6 +258,7 @@ fn new_work_picker(s: &RuneShellState, t: &Theme) -> Option<El> {
                 );
             for repo in ws.synced.catalog.listed() {
                 picker = picker.child(work_option(
+                    editor,
                     format!("pick-checkout-{}", repo.id.0),
                     &repo.name,
                     picked == Some(&repo.id),
@@ -267,6 +275,7 @@ fn new_work_picker(s: &RuneShellState, t: &Theme) -> Option<El> {
             let mut picker =
                 popover_box("issue-picker-popover", Some(240.0), t).child(
                     work_option(
+                        editor,
                         "pick-issue-none",
                         "No issue",
                         picked.is_none(),
@@ -280,6 +289,7 @@ fn new_work_picker(s: &RuneShellState, t: &Theme) -> Option<El> {
                 for issue in &book.issues {
                     picker = picker.child(
                         work_option(
+                            editor,
                             format!("pick-issue-{}", issue.id),
                             &issue.title,
                             picked.as_ref() == Some(&issue.id),
@@ -297,6 +307,7 @@ fn new_work_picker(s: &RuneShellState, t: &Theme) -> Option<El> {
 }
 
 fn picker_word_btn(
+    editor: &Rc<Editor>,
     key: &'static str,
     text_label: &str,
     aria_label: impl Into<String>,
@@ -310,12 +321,13 @@ fn picker_word_btn(
         .focusable(true)
         .cursor(Cursor::Pointer)
         .hover_fill(t.card)
-        .on_press(move |state: &mut RuneShellState| {
-            state.apply(ShellAction::ToggleComposerPopover(popover));
-        })
+        .on_press(editor.press(move |state| {
+            state.apply(ShellAction::ToggleComposerPopover(popover))
+        }))
 }
 
 fn hint_kbd_btn(
+    editor: &Rc<Editor>,
     glyph: &'static str,
     key: &'static str,
     label: &'static str,
@@ -328,9 +340,9 @@ fn hint_kbd_btn(
         .label(label)
         .focusable(true)
         .cursor(Cursor::Pointer)
-        .on_press(move |state: &mut RuneShellState| {
-            state.apply(ShellAction::ToggleComposerPopover(popover));
-        })
+        .on_press(editor.press(move |state| {
+            state.apply(ShellAction::ToggleComposerPopover(popover))
+        }))
 }
 
 fn draw_composer_field(
@@ -338,18 +350,17 @@ fn draw_composer_field(
     is_new: bool,
     placeholder: &str,
     t: &Theme,
-    permits: Option<ComposerAuthority>,
-    submit: Option<ComposerSubmit>,
+    editor: &Rc<Editor>,
 ) -> El {
     let field_style = text_style(if is_new {
         Type::COMPOSER_LARGE
     } else {
         Type::COMPOSER
     });
-    let may_edit = permits.clone();
-    let may_notify = permits.clone();
-    let may_paste = permits.clone();
-    let may_enter = permits;
+    let may_edit = editor.clone();
+    let may_notify = editor.clone();
+    let may_paste = editor.clone();
+    let may_enter = editor.clone();
     let field = text_input(&s.composer, field_style)
         .key("composer-input")
         .label("Prompt")
@@ -363,23 +374,23 @@ fn draw_composer_field(
         .color(t.text)
         .placeholder(placeholder, t.dim)
         .on_edit(edit_access(move |state: &mut RuneShellState| {
-            if may_edit.as_ref().is_none_or(|allows| allows(state)) {
+            if may_edit.active(state) {
                 &mut state.composer
             } else {
                 &mut state.ignored_edit
             }
         }))
         .on_input_change(move |state: &mut RuneShellState, _tx| {
-            if may_notify.as_ref().is_none_or(|allows| allows(state)) {
+            if may_notify.active(state) {
                 state.composer_input_changed();
             }
         })
         .on_input_paste(move |state: &mut RuneShellState, content, _tx| {
-            may_paste.as_ref().is_none_or(|allows| allows(state))
-                && state.attach_clipboard_content(content)
+            may_paste.active(state) && state.attach_clipboard_content(content)
         })
         .on_submit(move |state: &mut RuneShellState, _tx| {
-            if state.composer.is_composing()
+            if !may_enter.active(state)
+                || state.composer.is_composing()
                 || (state.composer_popover.is_open()
                     && state.composer_popover != ComposerPopover::Slash)
             {
@@ -389,23 +400,18 @@ fn draw_composer_field(
             if let Some(command) =
                 suggestions.get(state.selected_slash(suggestions.len()))
             {
-                if may_enter.as_ref().is_none_or(|allows| allows(state)) {
-                    state.select_slash(command);
-                }
-                return;
-            }
-            if may_enter.as_ref().is_none_or(|allows| allows(state)) {
-                if let Some(submit) = &submit {
-                    submit(state);
-                } else {
-                    state.apply(ShellAction::SubmitPrompt);
-                }
+                state.select_slash(command);
+            } else {
+                state.apply(ShellAction::SubmitPrompt);
             }
         });
 
     if s.focus_plugin_composer {
-        field.on_mount(|state: &mut RuneShellState, tx| {
-            if std::mem::take(&mut state.focus_plugin_composer) {
+        let editor = editor.clone();
+        field.on_mount(move |state: &mut RuneShellState, tx| {
+            if editor.active(state)
+                && std::mem::take(&mut state.focus_plugin_composer)
+            {
                 tx.focus_when_shown("composer-input", false);
             }
         })
@@ -414,19 +420,25 @@ fn draw_composer_field(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_composer(
     s: &RuneShellState,
     layout: ShellLayout,
-    submit_verb: &'static str,
-    placeholder: &str,
-    look: ComposerLook,
     t: &Theme,
-    permits: Option<ComposerAuthority>,
-    submit: Option<ComposerSubmit>,
-    wrap_field: bool,
-    mode: Mode,
+    composer: Composer<'_>,
+    editor: &Rc<Editor>,
 ) -> El {
+    let (placeholder, look) = match composer {
+        Composer::NewRun => ("Describe the task", ComposerLook::New),
+        Composer::Chat(placeholder) => (
+            placeholder,
+            if layout.is_phone() {
+                ComposerLook::Phone
+            } else {
+                ComposerLook::Run
+            },
+        ),
+        Composer::Inbox => ("Or answer in your own words", ComposerLook::Run),
+    };
     let suggestions = s.slash_suggestions();
     let is_new = look == ComposerLook::New;
     let model = composer_model_name(s).to_owned();
@@ -435,9 +447,12 @@ fn draw_composer(
     let mut container = col().w_full().min_w(0.0).gap(sp(2.0));
 
     if !suggestions.is_empty() {
+        let keys = editor.clone();
+        let outside = editor.clone();
         container = container
-            .on_key_preview(|state: &mut RuneShellState, event, tx| {
-                if state.composer.is_composing()
+            .on_key_preview(move |state: &mut RuneShellState, event, tx| {
+                if !keys.active(state)
+                    || state.composer.is_composing()
                     || event.mods != rune::Mods::default()
                 {
                     return false;
@@ -456,8 +471,10 @@ fn draw_composer(
                     _ => false,
                 }
             })
-            .on_any_press(|state: &mut RuneShellState, _, p, _| {
-                if p.x < 0.0 || p.y < 0.0 || p.x >= p.w || p.y >= p.h {
+            .on_any_press(move |state: &mut RuneShellState, _, p, _| {
+                if outside.active(state)
+                    && (p.x < 0.0 || p.y < 0.0 || p.x >= p.w || p.y >= p.h)
+                {
                     state.dismiss_slash_suggestions();
                 }
             });
@@ -467,6 +484,7 @@ fn draw_composer(
             let choice = cmd.clone();
             popover = popover.child(
                 popover_option(
+                    editor,
                     cmd.key(),
                     cmd.name,
                     idx == selected,
@@ -520,6 +538,7 @@ fn draw_composer(
                 let id = model_id.clone();
                 picker = picker.child(
                     popover_option(
+                        editor,
                         format!("pick-model-{model_id}"),
                         model_id.clone(),
                         active,
@@ -562,6 +581,7 @@ fn draw_composer(
             let label = effort.label();
             picker = picker.child(
                 popover_option(
+                    editor,
                     format!("pick-effort-{label}"),
                     label,
                     active,
@@ -587,6 +607,7 @@ fn draw_composer(
             let label = speed.label();
             picker = picker.child(
                 popover_option(
+                    editor,
                     format!("pick-speed-{}", label.to_ascii_lowercase()),
                     label,
                     active,
@@ -614,7 +635,7 @@ fn draw_composer(
         container = container.child(picker);
     }
 
-    if is_new && let Some(picker) = new_work_picker(s, t) {
+    if is_new && let Some(picker) = new_work_picker(editor, s, t) {
         container = container.child(picker);
     }
 
@@ -635,6 +656,7 @@ fn draw_composer(
                 let display_name = repo_name.clone();
                 picker = picker.child(
                     popover_option(
+                        editor,
                         mention_key,
                         display_name,
                         false,
@@ -664,21 +686,8 @@ fn draw_composer(
         }
     }
 
-    let _ = (wrap_field, mode);
-    let field = draw_composer_field(
-        s,
-        is_new,
-        placeholder,
-        t,
-        permits.clone(),
-        submit.clone(),
-    );
-
-    let draft_key = s.active_draft_key();
-    let draft_attachments = draft_key
-        .as_deref()
-        .map(|key| s.draft_media.attachments_for(key))
-        .unwrap_or(&[]);
+    let field = draw_composer_field(s, is_new, placeholder, t, editor);
+    let draft_attachments = s.draft_media.attachments_for(&editor.draft);
     let input_area = if draft_attachments.is_empty() {
         field
     } else {
@@ -693,7 +702,7 @@ fn draw_composer(
             let image = &attachment.image;
             let id = attachment.id.clone();
             let meta = image.size_label();
-            let remove_key = draft_key.clone();
+            let remove_key = editor.draft.clone();
             let chip = row()
                 .key(format!("composer-attachment-{idx}"))
                 .min_w(0.0)
@@ -722,11 +731,9 @@ fn draw_composer(
                         .px(sp(1.0))
                         .radius(radius::CONTROL)
                         .hover_fill(t.card)
-                        .on_press(move |state: &mut RuneShellState| {
-                            if let Some(key) = remove_key.as_deref() {
-                                state.draft_media.remove(key, &id);
-                            }
-                        })
+                        .on_press(editor.press(move |state| {
+                            state.draft_media.remove(&remove_key, &id);
+                        }))
                         .child(
                             text("×")
                                 .font(text_style(Type::CONTROL))
@@ -739,6 +746,7 @@ fn draw_composer(
     };
 
     let model_btn = picker_word_btn(
+        editor,
         "composer-model-picker",
         &model,
         model.clone(),
@@ -747,6 +755,7 @@ fn draw_composer(
     );
     let effort_label = s.selected_effort.label();
     let effort_btn = picker_word_btn(
+        editor,
         "composer-effort-picker",
         effort_label,
         effort_label,
@@ -772,6 +781,7 @@ fn draw_composer(
         if let Some(label) = checkout {
             sentence.push(Phrase::Said("in".to_owned()));
             sentence.push(Phrase::Word(picker_word_btn(
+                editor,
                 "composer-checkout-picker",
                 &crate::shell::luau_root::display_capped(&label, 28),
                 label,
@@ -781,6 +791,7 @@ fn draw_composer(
         }
         sentence.push(Phrase::Said("for".to_owned()));
         sentence.push(Phrase::Word(picker_word_btn(
+            editor,
             "composer-issue-picker",
             &issue,
             issue.clone(),
@@ -796,6 +807,7 @@ fn draw_composer(
     if has_speed_picker {
         let speed_label = s.selected_speed.label();
         sentence.push(Phrase::Word(picker_word_btn(
+            editor,
             "composer-speed-picker",
             speed_label,
             format!("Speed: {speed_label}"),
@@ -807,6 +819,7 @@ fn draw_composer(
 
     let hints = vec![
         hint_kbd_btn(
+            editor,
             "@",
             "composer-mention-btn",
             "Mention",
@@ -814,6 +827,7 @@ fn draw_composer(
             t,
         ),
         hint_kbd_btn(
+            editor,
             "/",
             "composer-slash-btn",
             "Slash commands",
@@ -827,25 +841,6 @@ fn draw_composer(
     } else {
         BtnSize::Base
     };
-    let may_submit = permits.clone();
-    let submit_btn = pieces::btn_with(
-        None,
-        submit_verb,
-        Some(pieces::kbd_on("↵", t)),
-        BtnKind::Primary,
-        btn_sz,
-        false,
-        t,
-    )
-    .key("composer-submit")
-    .focusable(true)
-    .motion(tok::motion::SNAPPY)
-    .on_press(move |state: &mut RuneShellState| {
-        if may_submit.as_ref().is_none_or(|allows| allows(state)) {
-            state.apply(ShellAction::SubmitPrompt);
-        }
-    });
-
     let mut actions = Vec::new();
     if is_new && !layout.is_phone() {
         let save = s.composer_save();
@@ -862,16 +857,32 @@ fn draw_composer(
         } else {
             pieces::btn(label, BtnKind::Secondary, BtnSize::Base, t)
                 .focusable(true)
-                .on_press(move |state: &mut RuneShellState| {
-                    if permits.as_ref().is_none_or(|allows| allows(state)) {
-                        state.apply(ShellAction::SaveForLater)
-                    }
-                })
+                .on_press(
+                    editor
+                        .press(|state| state.apply(ShellAction::SaveForLater)),
+                )
         };
         actions.push(save_button.key("composer-save-later"));
     }
-    if submit.is_none() {
-        actions.push(submit_btn);
+    if !matches!(composer, Composer::Inbox) {
+        let verb = if is_new { "Start" } else { "Send" };
+        actions.push(
+            pieces::btn_with(
+                None,
+                verb,
+                Some(pieces::kbd_on("↵", t)),
+                BtnKind::Primary,
+                btn_sz,
+                false,
+                t,
+            )
+            .key("composer-submit")
+            .focusable(true)
+            .motion(tok::motion::SNAPPY)
+            .on_press(
+                editor.press(|state| state.apply(ShellAction::SubmitPrompt)),
+            ),
+        );
     }
 
     let shell =
@@ -897,18 +908,19 @@ fn draw_composer(
                     t,
                 )
                 .key("composer-save-restore")
-                .on_press(|state: &mut RuneShellState| {
-                    state.dismiss_composer_save(true)
-                }),
+                .on_press(
+                    editor.press(|state| state.dismiss_composer_save(true)),
+                ),
             );
         }
         container = container.child(
             recovery.child(
                 pieces::btn("Dismiss", BtnKind::Ghost, BtnSize::Small, t)
                     .key("composer-save-dismiss")
-                    .on_press(|state: &mut RuneShellState| {
-                        state.dismiss_composer_save(false)
-                    }),
+                    .on_press(
+                        editor
+                            .press(|state| state.dismiss_composer_save(false)),
+                    ),
             ),
         );
     }
@@ -918,6 +930,7 @@ fn draw_composer(
 pub(crate) fn workspace_run_footer(
     s: &RuneShellState,
     run_id: &heiko_agent::tool::RunId,
+    installation: u64,
     layout: ShellLayout,
     t: &Theme,
 ) -> Option<El> {
@@ -928,19 +941,6 @@ pub(crate) fn workspace_run_footer(
     })?;
     let pad_x = if layout.is_phone() { sp(3.5) } else { sp(6.0) };
     let thread_w = size::THREAD.min(content_width(s, layout));
-    Some(workspace_run_footer_for(
-        s, &run, layout, pad_x, thread_w, t,
-    ))
-}
-
-fn workspace_run_footer_for(
-    s: &RuneShellState,
-    run: &heiko_ui_state::view::RunView,
-    layout: ShellLayout,
-    pad_x: f32,
-    thread_w: f32,
-    t: &Theme,
-) -> El {
     let is_phone = layout.is_phone();
     let at_run = AtRun { run: run.info() };
     let composer_bands =
@@ -958,22 +958,8 @@ fn workspace_run_footer_for(
     } else {
         let placeholder =
             answer_placeholder.as_deref().unwrap_or("Steer the run");
-        draw_composer(
-            s,
-            layout,
-            "Send",
-            placeholder,
-            if is_phone {
-                ComposerLook::Phone
-            } else {
-                ComposerLook::Run
-            },
-            t,
-            None,
-            None,
-            true,
-            Mode::Run,
-        )
+        let editor = Editor::capture(s, installation)?;
+        draw_composer(s, layout, t, Composer::Chat(placeholder), &editor)
     };
 
     let mut composer_stack =
@@ -983,13 +969,15 @@ fn workspace_run_footer_for(
     }
     composer_stack = composer_stack.child(composer_inner);
 
-    col()
-        .w_full()
-        .min_w(0.0)
-        .items_center()
-        .px(pad_x)
-        .pb(sp(4.0))
-        .child(composer_stack)
+    Some(
+        col()
+            .w_full()
+            .min_w(0.0)
+            .items_center()
+            .px(pad_x)
+            .pb(sp(4.0))
+            .child(composer_stack),
+    )
 }
 
 pub(crate) fn draw_new_run_composer(
@@ -998,17 +986,17 @@ pub(crate) fn draw_new_run_composer(
     theme: &Theme,
     installation: u64,
 ) -> Option<El> {
-    let project = state.with_workspace(|ws| ws.project);
-    let permits: ComposerAuthority = Rc::new(move |s| {
-        matches!(
-            &s.window_root,
-            crate::shell::root::ActiveRoot::Installed {
-                installation: active,
-                ..
-            } if *active == installation
-        ) && s.with_workspace(|workspace| {
-            workspace.route() == &Route::NewRun && workspace.project == project
-        })
-    });
-    draw_scoped_composer(state, layout, theme, permits)
+    if !state.with_workspace(|ws| {
+        matches!(ws.composer_target(), Some(ComposerTarget::NewRun(_)))
+    }) {
+        return None;
+    }
+    let editor = Editor::capture(state, installation)?;
+    Some(draw_composer(
+        state,
+        layout,
+        theme,
+        Composer::NewRun,
+        &editor,
+    ))
 }

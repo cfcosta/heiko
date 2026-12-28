@@ -18,7 +18,6 @@ pub use text_buffer::{EditBuffer, TextBuffer};
 pub use types::{
     BuiltInSlashCommand,
     ComposerImage,
-    ComposerMode,
     ComposerSave,
     DesktopAction,
     FetchedTreeCache,

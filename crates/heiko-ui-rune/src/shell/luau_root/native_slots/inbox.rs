@@ -1,6 +1,6 @@
 //! Native plugin-row and preview slots backing the Inbox list and preview pane.
 
-use std::{collections::BTreeSet, rc::Rc};
+use std::collections::BTreeSet;
 
 use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::{
@@ -277,25 +277,8 @@ impl InboxPreview {
         }
     }
 
-    pub(crate) fn reply_authority(
-        &self,
-        installation: u64,
-    ) -> Option<crate::composer::ComposerAuthority> {
-        if !self.has_reply {
-            return None;
-        }
-        let run = self.open_run.clone()?;
-        let scope = self.scope.clone();
-        Some(Rc::new(move |state| {
-            matches!(&state.window_root, ActiveRoot::Installed { installation: active, .. } if *active == installation)
-                && scope.active(state)
-                && state.with_workspace(|workspace| {
-                    workspace
-                        .composer_target()
-                        .and_then(|t| t.run())
-                        .is_some_and(|entry| entry.id.0.as_ref() == run)
-                })
-        }))
+    pub(crate) fn reply_run(&self) -> Option<&str> {
+        self.has_reply.then_some(self.open_run.as_deref()).flatten()
     }
 }
 

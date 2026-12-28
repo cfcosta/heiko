@@ -162,6 +162,13 @@ pub(crate) enum ActiveRoot {
 }
 
 impl ActiveRoot {
+    pub(crate) fn installation(&self) -> Option<u64> {
+        match self {
+            Self::Bundled => None,
+            Self::Installed { installation, .. } => Some(*installation),
+        }
+    }
+
     fn choice(&self) -> Choice {
         match self {
             Self::Bundled => Choice::Bundled,

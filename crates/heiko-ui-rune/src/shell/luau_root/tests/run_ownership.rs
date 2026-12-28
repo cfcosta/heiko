@@ -118,3 +118,50 @@ fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
         "1 click on NewRun must emit exactly 1 NewRun"
     );
 }
+
+fn run_composer() -> RuneScreenRunner {
+    let mut state = seeded_run_state(1280., 800., false);
+    state.navigate_workspace(Route::run_id("run-a"));
+    let mut roots = Roots::default();
+    let installed = register_default_root(&mut roots);
+    let mut runner = RuneScreenRunner::with_root(
+        state,
+        (1280., 800.),
+        &roots,
+        &Choice::Installed(installed),
+    )
+    .unwrap();
+    runner.settle();
+    runner
+}
+
+#[test]
+fn mounted_composer_cannot_submit_the_next_draft_before_redraw() {
+    let mut runner = run_composer();
+    runner.set_composer("first");
+    let [x, y, w, h] = runner
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("composer-submit") && !e.exiting)
+        .unwrap()
+        .rect;
+    let state = runner.state_mut();
+    state.navigate_workspace(Route::run_id("run-b"));
+    state.set_composer_text("second");
+    state.take_workspace_events();
+    runner.click_xy(x + w / 2., y + h / 2.);
+    let events = runner.state_mut().take_workspace_events();
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, WorkspaceEvent::Say { .. })),
+        "{events:?}"
+    );
+    assert_eq!(runner.state().composer_text(), "second");
+    runner.invalidate();
+    runner.settle();
+    runner.click("composer-submit").unwrap();
+    assert!(runner.state_mut().take_workspace_events().iter().any(|event|
+        matches!(event, WorkspaceEvent::Say{run,text,..} if run.0.as_ref()=="run-b" && text=="second")
+    ));
+}

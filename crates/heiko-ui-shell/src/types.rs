@@ -30,14 +30,6 @@ pub fn default_agent(catalog: &Catalog) -> &str {
 /// Stable identifier for a run.
 pub type RunId = String;
 
-/// Which surface hosts the composer field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ComposerMode {
-    NewRun,
-    Run,
-    Preview,
-}
-
 /// Responsive layout tier derived from the viewport width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

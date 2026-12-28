@@ -14,7 +14,7 @@ use heiko_ui_state::{
 use crate::{
     RuneShellState,
     effect::ShellEffect,
-    shell::{luau_root::display_capped as capped, root::ActiveRoot},
+    shell::luau_root::display_capped as capped,
 };
 
 pub(crate) const REPO_LIST: &str = "repository-rows";
@@ -48,13 +48,6 @@ pub(crate) fn folder_status(state: &RuneShellState) -> Option<&'static str> {
 
 pub use crate::effect::FolderRequest;
 
-fn root_installation(state: &RuneShellState) -> Option<u64> {
-    match &state.window_root {
-        ActiveRoot::Bundled => None,
-        ActiveRoot::Installed { installation, .. } => Some(*installation),
-    }
-}
-
 pub(crate) fn supports_folder(state: &RuneShellState) -> bool {
     state.local_repo_folders_available
         && !state.is_compact()
@@ -63,7 +56,7 @@ pub(crate) fn supports_folder(state: &RuneShellState) -> bool {
 
 pub(crate) fn pending(state: &RuneShellState) -> bool {
     matches!(&state.local_repo_add, Flow::Choosing(request) | Flow::Adding(request)
-        if root_installation(state) == request.installation)
+        if state.window_root.installation() == request.installation)
 }
 
 pub(crate) fn choose_folder(state: &mut RuneShellState) -> Option<ShellEffect> {
@@ -75,7 +68,7 @@ pub(crate) fn choose_folder(state: &mut RuneShellState) -> Option<ShellEffect> {
     }
     let request = FolderRequest {
         id: RequestId::fresh(),
-        installation: root_installation(state),
+        installation: state.window_root.installation(),
     };
     state.local_repo_add = Flow::Choosing(request.clone());
     Some(ShellEffect::OpenRepoFolderDialog {
@@ -105,7 +98,7 @@ pub(crate) fn resolve_folder(
         }
     };
     if !supports_folder(state)
-        || root_installation(state) != request.installation
+        || state.window_root.installation() != request.installation
     {
         state.local_repo_add = Flow::AccessRevoked;
         return;
@@ -131,7 +124,7 @@ pub(crate) fn finish(
         return;
     }
     if state.client_scope.is_some()
-        || root_installation(state) != request.installation
+        || state.window_root.installation() != request.installation
     {
         state.local_repo_add = Flow::Idle;
         return;
