@@ -38,11 +38,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root agents native slot queries heiko-luau-plugins manager",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/native_slots/inbox.rs",
-        "heiko_direnv",
-        "Luau root inbox list projects pending direnv approvals",
-    ),
-    (
         "heiko-ui-rune/src/shell/luau_root/native_slots/phones_management.rs",
         "heiko_phones",
         "Luau root phones management slot binds heiko-phones",
@@ -91,11 +86,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "heiko-ui-rune/src/shell/luau_root/ui_state/models/decide_settings.rs",
         "heiko_decide",
         "Luau root decide settings model binds heiko-decide settings",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/nav.rs",
-        "heiko_direnv",
-        "Luau root nav state projects pending heiko-direnv approvals",
     ),
     (
         "heiko-ui-rune/src/shell/luau_root/ui_state/nav.rs",
