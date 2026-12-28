@@ -65,7 +65,7 @@ function M.tests_passed(answer: string): string?
 	return nil
 end
 
-local function unique_strings(list, exclude)
+local function unique_strings(list)
 	local out, seen = {}, {}
 	if type(list) ~= "table" then
 		return out
@@ -73,7 +73,7 @@ local function unique_strings(list, exclude)
 	for _, value in ipairs(list) do
 		if type(value) == "string" then
 			local trimmed = heiko.text.trim(value)
-			if trimmed ~= "" and trimmed ~= exclude and not seen[trimmed] then
+			if trimmed ~= "" and not seen[trimmed] then
 				seen[trimmed] = true
 				table.insert(out, trimmed)
 			end
@@ -105,14 +105,9 @@ function M.compose(input: { [string]: any }): { [string]: any }
 	if type(issue_title) == "string" and heiko.text.trim(issue_title) ~= "" then
 		title_source = issue_title
 	end
-	local target_repo = heiko.text.trim(tostring(heiko.values.opt(input.repo) or ""))
 	local extras = {}
 	for _, ref in ipairs(unique_strings(input.closes)) do
 		table.insert(extras, "Closes " .. ref)
-	end
-	local siblings = unique_strings(input.sibling_repos, target_repo)
-	if #siblings > 0 then
-		table.insert(extras, "Paired repositories in this change set: `" .. table.concat(siblings, "`, `") .. "`.")
 	end
 	local footer = "Made with heiko from run `" .. run_id .. "`"
 	if type(issue_id) == "string" and issue_id ~= "" then

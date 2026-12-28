@@ -9,26 +9,7 @@ const fn default_true() -> bool {
     true
 }
 
-/// A commit a pull request carries, with its line counts.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct PrCommit {
-    #[n(0)]
-    pub title: String,
-    #[n(1)]
-    pub added: u32,
-    #[n(2)]
-    pub removed: u32,
-}
+pub use heiko_ui_plugin::pr_draft::PrCommit;
 
 #[derive(
     Debug,

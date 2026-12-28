@@ -11,6 +11,7 @@ pub const PR_DRAFT: Slot<dyn PrDraft> = Slot::new("heiko.pr-draft");
 
 /// One commit included in the draft.
 #[derive(
+    Default,
     Debug,
     Clone,
     PartialEq,
@@ -20,7 +21,7 @@ pub const PR_DRAFT: Slot<dyn PrDraft> = Slot::new("heiko.pr-draft");
     minicbor::Encode,
     minicbor::Decode,
 )]
-pub struct PrDraftCommit {
+pub struct PrCommit {
     #[n(0)]
     pub title: String,
     #[n(1)]
@@ -61,12 +62,12 @@ pub struct PrDraftInput {
     #[n(8)]
     pub changed: usize,
     #[n(9)]
-    pub commits: Vec<PrDraftCommit>,
-    /// Project issue id working on this run, when present (ADR 0077).
+    pub commits: Vec<PrCommit>,
+    /// Id of the local issue associated with this change.
     #[n(10)]
     #[serde(default)]
     pub issue_id: Option<String>,
-    /// Project issue title, when titled (ADR 0077).
+    /// Title of the associated local issue.
     #[n(11)]
     #[serde(default)]
     pub issue_title: Option<String>,
@@ -74,10 +75,6 @@ pub struct PrDraftInput {
     #[n(12)]
     #[serde(default)]
     pub closes: Vec<String>,
-    /// Other project repositories touched in the same multi-repo PR set.
-    #[n(13)]
-    #[serde(default)]
-    pub sibling_repos: Vec<String>,
 }
 
 /// Output returned by the `heiko.pr-draft` slot.

@@ -62,7 +62,7 @@ t.case("pr_draft hook composes expected draft fields", function()
 	t.equal(out.keep_pushing, true)
 end)
 
-t.case("pr_draft embeds issue id, Closes refs, and sibling repositories when provided", function()
+t.case("pr_draft embeds issue id and Closes refs when provided", function()
 	local r = t.run({})
 	local out = r:pr_draft(draft_input({
 		run_id = "run-abcdef123456",
@@ -75,12 +75,10 @@ t.case("pr_draft embeds issue id, Closes refs, and sibling repositories when pro
 		issue_id = "is-42",
 		issue_title = "Sync auth tokens across services",
 		closes = { "acme/api#19" },
-		sibling_repos = { "acme/web" },
 	}))
 	t.equal(out.head, "heiko/is-42-auth-token-sync")
 	t.equal(out.title, "Sync auth tokens across services")
 	t.contains(out.body, "Closes acme/api#19")
-	t.contains(out.body, "Paired repositories in this change set: `acme/web`.")
 	t.contains(out.body, "(issue `is-42`)")
 end)
 
@@ -110,30 +108,23 @@ t.property("compose always starts head with heiko/ and embeds run_id in body", f
 	t.equal(out.summary, heiko.count.plural(changed, "file") .. " over " .. heiko.count.plural(turns, "turn"))
 end, { cases = 50 })
 
-t.case("compose deduplicates Closes refs and omits target repo from sibling_repos", function()
+t.case("compose deduplicates Closes refs", function()
 	local out = draft.compose(draft_input({
 		closes = { "acme/api#10", " acme/api#10 ", "", "acme/api#11" },
-		sibling_repos = { "acme/api", "acme/web", "acme/web", "" },
 	}))
 	local _, closes10 = string.gsub(out.body, "Closes acme/api#10", "")
 	t.equal(closes10, 1)
 	t.contains(out.body, "Closes acme/api#11")
-	t.contains(out.body, "Paired repositories in this change set: `acme/web`.")
 end)
 
-t.property("compose deduplicates Closes refs and never self-links target repo in sibling_repos", function(draw)
-	local repos = { "acme/api", "acme/web", "acme/cli", "acme/docs" }
-	local target = draw(g.sampled_from(repos))
+t.property("compose deduplicates Closes refs", function(draw)
 	local refs_pool = { "acme/api#1", "acme/api#2", "acme/web#3", "", " acme/api#1 " }
 	local closes = draw(g.lists(g.sampled_from(refs_pool), { max = 6 }))
-	local siblings = draw(g.lists(g.sampled_from({ "acme/api", "acme/web", "acme/cli", "acme/docs", "" }), { max = 6 }))
 	local out = draft.compose(draft_input({
-		repo = target,
 		run_id = "abcdef123456",
 		turns = 2,
 		changed = 2,
 		closes = closes,
-		sibling_repos = siblings,
 	}))
 	local seen_ref = {}
 	for _, ref in ipairs(closes) do
@@ -155,21 +146,5 @@ t.property("compose deduplicates Closes refs and never self-links target repo in
 			pos = at + #needle
 		end
 		t.equal(count, 1, "expected exactly one " .. needle .. " in:\n" .. out.body)
-	end
-	local paired_line = string.match(out.body, "Paired repositories in this change set: ([^\n]+)")
-	local expected_siblings = {}
-	local seen_sib = {}
-	for _, s in ipairs(siblings) do
-		local trimmed = heiko.text.trim(s)
-		if trimmed ~= "" and trimmed ~= target and not seen_sib[trimmed] then
-			seen_sib[trimmed] = true
-			table.insert(expected_siblings, trimmed)
-		end
-	end
-	if #expected_siblings == 0 then
-		t.equal(paired_line, nil)
-	else
-		t.equal(paired_line, "`" .. table.concat(expected_siblings, "`, `") .. "`.")
-		t.equal(string.find(paired_line, "`" .. target .. "`", 1, true), nil)
 	end
 end, { cases = 60 })

@@ -8,7 +8,7 @@
 
 use heiko_ui_plugin::{
     forge::{Forge, MergeMethod, Opened},
-    pr_draft::{PR_DRAFT, PrDraftCommit, PrDraftInput},
+    pr_draft::{PR_DRAFT, PrDraftInput},
     registry::HostFuture,
     vcs::ShipVcs,
 };
@@ -43,20 +43,8 @@ use crate::pull_request::{
     PrDraftEdit,
     PrState,
     PullRequest,
-    RepoPullRequest,
     Revisions,
 };
-
-/// What a draft written for `repo` is bound to (ADR 0082): the run's head
-/// there when it was written, which the tests it reports passed on.
-fn draft_revisions(snapshot: &DraftSnapshot, repo: &str) -> Revisions {
-    let head = snapshot.get(repo).cloned().flatten();
-    Revisions {
-        revision: head.clone(),
-        tests_on: head,
-        ..Revisions::default()
-    }
-}
 
 /// SQLite plugin entry tag under which shipped PR sets and local
 /// bookmarks are persisted across restarts (ADR 0077).
@@ -317,11 +305,8 @@ impl Host {
         forge.remote(full_name).await
     }
 
-    /// Writes a multi-repository pull request draft set from `run` (ADR
-    /// 0077): fetches `origin/<default-branch>` and replays commits across
-    /// every touched GitHub repository (aborting before pushing if any
-    /// repository conflicts or fetch fails), and prepares unique
-    /// `ship/<issue-or-slug>` bookmarks for touched local-only repositories.
+    /// Bind a draft to the current session head. A forge clone targets one
+    /// pull request. Other checkouts publish one local bookmark.
     pub async fn prepare_pull_request(
         &self,
         run: &RunId,
@@ -359,135 +344,53 @@ impl Host {
         let turns = view.as_ref().map_or(0, |view| view.turn);
         let run_title = self.title_of(run).await?;
         let slug = branch_slug(&prompt);
-        let tail = sanitize_branch_tail(issue_id.as_deref().unwrap_or(&slug));
-
-        struct TouchedForge {
-            repo_name: String,
-            forge_repo: String,
-            base: String,
-            changed: usize,
-            commits: Vec<PrCommit>,
-        }
-        let mut touched_forge: Vec<TouchedForge> = Vec::new();
-        let mut local_bookmarks: Vec<LocalBookmark> = Vec::new();
-        let mut draft_snapshot = DraftSnapshot::new();
-
-        {
-            let repository = self.repository(&slot).await?;
-            let run_head = repository.run_head(run).await?;
-            draft_snapshot.insert(slot.name.clone(), run_head);
-
-            let has_commits = repository.has_run_commits(run).await?;
-            let is_forge = self.local_has_no_remote(&slot.name).is_none()
-                && self.forge_of(&slot.name).is_some();
-            if is_forge {
-                let _forge = self.forge().ok_or_else(no_forge)?;
-                let forge_repo =
-                    self.forge_of(&slot.name).expect("checked is_some");
-                let remote = self.forge_remote(&slot.name).await?;
-                // Issue #6: propagate upstream fetch errors visibly.
-                repository.update(remote).await.map_err(|error| {
-                    anyhow::anyhow!(
-                        "Could not fetch upstream for {} ({forge_repo}): \
-                         {error:#}",
-                        slot.name
-                    )
-                })?;
-                // Issue #48: refuse before pushing when remote has no base.
-                if !repository.has_upstream().await? {
-                    let base = repository
-                        .trunk_name()
-                        .await
-                        .unwrap_or_else(|_| "main".into());
-                    anyhow::bail!(
-                        "Cannot open a pull request for {} ({forge_repo}): \
-                         remote base branch `{base}` does not exist yet. \
-                         Initialize `{base}` on the remote first, then retry \
-                         shipping.",
-                        slot.name
-                    );
-                }
-                let replayed = repository.replay_run(run, None).await?;
-                let commits = replayed
-                    .commits
-                    .iter()
-                    .map(|commit| PrCommit {
-                        title: commit
-                            .change
-                            .description
-                            .lines()
-                            .next()
-                            .unwrap_or_default()
-                            .to_owned(),
-                        added: commit.added,
-                        removed: commit.removed,
-                    })
-                    .collect::<Vec<_>>();
-                let base = repository.trunk_name().await?;
-                touched_forge.push(TouchedForge {
-                    repo_name: slot.name.clone(),
-                    forge_repo,
-                    base,
-                    changed: replayed.changed,
-                    commits,
-                });
-            } else if has_commits {
-                // Issue #5: allocate a unique non-colliding `ship/<tail>`.
-                let existing = repository.local_bookmarks("ship/").await?;
-                let bookmark = allocate_local_bookmark(&tail, &existing);
-                local_bookmarks.push(LocalBookmark {
-                    repo: slot.name.clone(),
-                    bookmark,
-                    target: None,
-                });
-            }
-        }
-
-        if touched_forge.is_empty() {
-            if !local_bookmarks.is_empty() {
-                let first = &local_bookmarks[0];
-                let draft = PullRequest {
-                    repo: String::new(),
-                    repo_name: first.repo.clone(),
-                    head: first.bookmark.clone(),
-                    base: "local".into(),
-                    mergeable: true,
-                    summary: format!(
-                        "{} local {}",
-                        local_bookmarks.len(),
-                        if local_bookmarks.len() == 1 {
-                            "repository"
-                        } else {
-                            "repositories"
-                        }
-                    ),
-                    title: issue_title.unwrap_or(run_title),
-                    body: answer,
-                    keep_pushing: true,
-                    state: PrState::Draft,
-                    revisions: draft_revisions(&draft_snapshot, &first.repo),
-                    local_bookmarks,
-                    ..PullRequest::default()
-                };
-                self.run_table()
-                    .entry(run)
-                    .shipping
-                    .save_draft(draft.clone(), draft_snapshot);
-                return Ok(draft);
-            }
-            if let Some(error) = self.local_has_no_remote(&slot.name) {
-                return Err(error);
-            }
+        let repository = self.repository(&slot).await?;
+        let head = repository.run_head(run).await?;
+        let revisions = Revisions {
+            revision: head.clone(),
+            tests_on: head.clone(),
+            ..Revisions::default()
+        };
+        let draft_snapshot = DraftSnapshot::from([(slot.name.clone(), head)]);
+        let draft = if let Some(remote) = slot.source.forge() {
             let forge = self.forge().ok_or_else(no_forge)?;
-            anyhow::bail!(
-                "Pull requests need a repository cloned from {}; {} has no \
-                 shippable commits",
-                forge.name(),
-                slot.name
-            );
-        }
-
-        let drafter = self
+            let upstream = forge.remote(remote).await?;
+            repository.update(upstream).await.map_err(|error| {
+                anyhow::anyhow!(
+                    "Could not fetch upstream for {} ({remote}): {error:#}",
+                    slot.name
+                )
+            })?;
+            let base = repository.trunk_name().await?;
+            if !repository.has_upstream().await? {
+                anyhow::bail!(
+                    "Cannot open a pull request for {remote}: remote base branch `{base}` does not exist yet."
+                );
+            }
+            let replayed = repository.replay_run(run, None).await?;
+            let commits: Vec<_> = replayed
+                .commits
+                .iter()
+                .map(|commit| PrCommit {
+                    title: commit
+                        .change
+                        .description
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    added: commit.added,
+                    removed: commit.removed,
+                })
+                .collect();
+            let repo = remote.to_string();
+            let closes = issue_head
+                .iter()
+                .flat_map(|head| &head.github_issues)
+                .filter(|gh| gh.repo == repo)
+                .map(|gh| format!("{}#{}", gh.repo, gh.number))
+                .collect();
+            let drafter = self
             .slots
             .lock()
             .expect("not poisoned")
@@ -500,100 +403,64 @@ impl Host {
             )
         })?;
 
-        let all_forge_names: Vec<String> =
-            touched_forge.iter().map(|t| t.forge_repo.clone()).collect();
-
-        let mut drafted_repos: Vec<RepoPullRequest> =
-            Vec::with_capacity(touched_forge.len());
-        let mut first_draft_flag = false;
-        let mut first_keep_pushing = true;
-
-        for (idx, item) in touched_forge.into_iter().enumerate() {
-            let closes: Vec<String> = issue_head
-                .as_ref()
-                .map(|head| {
-                    head.github_issues
-                        .iter()
-                        .filter(|gh| gh.repo == item.forge_repo)
-                        .map(|gh| format!("{}#{}", gh.repo, gh.number))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let sibling_repos: Vec<String> = all_forge_names
-                .iter()
-                .filter(|name| **name != item.forge_repo)
-                .cloned()
-                .collect();
             let composed = drafter
                 .draft(PrDraftInput {
-                    repo: item.forge_repo.clone(),
-                    base: item.base.clone(),
+                    repo: repo.clone(),
+                    base: base.clone(),
                     run_id: run.0.to_string(),
-                    run_title: run_title.clone(),
-                    slug: slug.clone(),
-                    prompt: prompt.clone(),
-                    answer: answer.clone(),
+                    run_title,
+                    slug,
+                    prompt,
+                    answer,
                     turns,
-                    changed: item.changed,
-                    commits: item
-                        .commits
-                        .iter()
-                        .map(|c| PrDraftCommit {
-                            title: c.title.clone(),
-                            added: c.added,
-                            removed: c.removed,
-                        })
-                        .collect(),
-                    issue_id: issue_id.clone(),
-                    issue_title: issue_title.clone(),
+                    changed: replayed.changed,
+                    commits: commits.clone(),
+                    issue_id,
+                    issue_title,
                     closes,
-                    sibling_repos,
                 })
                 .await?;
-            if idx == 0 {
-                first_draft_flag = composed.draft;
-                first_keep_pushing = composed.keep_pushing;
-            }
-            let revisions = draft_revisions(&draft_snapshot, &item.repo_name);
-            drafted_repos.push(RepoPullRequest {
-                repo: item.forge_repo,
-                repo_name: item.repo_name,
+            PullRequest {
+                repo,
+                repo_name: slot.name,
                 head: composed.head,
-                base: item.base,
+                base,
                 mergeable: true,
                 summary: composed.summary,
                 tests: composed.tests,
                 title: composed.title,
                 body: composed.body,
-                commits: item.commits,
+                commits,
                 draft: composed.draft,
-                push_error: None,
+                keep_pushing: composed.keep_pushing,
                 state: PrState::Draft,
                 revisions,
-            });
-        }
-
-        let mut iter = drafted_repos.into_iter();
-        let first = iter.next().expect("non-empty");
-        let siblings: Vec<RepoPullRequest> = iter.collect();
-        let draft = PullRequest {
-            repo: first.repo,
-            repo_name: first.repo_name,
-            head: first.head,
-            base: first.base,
-            mergeable: first.mergeable,
-            summary: first.summary,
-            tests: first.tests,
-            title: first.title,
-            body: first.body,
-            commits: first.commits,
-            draft: first_draft_flag,
-            keep_pushing: first_keep_pushing,
-            push_error: None,
-            state: PrState::Draft,
-            revisions: first.revisions,
-            siblings,
-            local_bookmarks,
+                ..PullRequest::default()
+            }
+        } else {
+            if !repository.has_run_commits(run).await? {
+                anyhow::bail!("{} has no shippable commits", slot.name);
+            }
+            let tail =
+                sanitize_branch_tail(issue_id.as_deref().unwrap_or(&slug));
+            let existing = repository.local_bookmarks("ship/").await?;
+            let bookmark = allocate_local_bookmark(&tail, &existing);
+            PullRequest {
+                repo_name: slot.name.clone(),
+                head: bookmark.clone(),
+                base: "local".into(),
+                summary: "1 local repository".into(),
+                title: issue_title.unwrap_or(run_title),
+                body: answer,
+                state: PrState::Draft,
+                revisions,
+                local_bookmarks: vec![LocalBookmark {
+                    repo: slot.name,
+                    bookmark,
+                    target: None,
+                }],
+                ..PullRequest::default()
+            }
         };
         self.run_table()
             .entry(run)
