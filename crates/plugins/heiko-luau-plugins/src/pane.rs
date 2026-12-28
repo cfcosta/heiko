@@ -393,7 +393,7 @@ pub(crate) fn render(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
         let fetch = to_value(&crate::Fetch::Settings {
             plugin: entry.to_owned(),
             settings: current,
-            fields: fields
+            fields
         });
         Node::Fetched {
             key: heiko_ui_plugin::client_surface::canonical_digest(&fetch),
