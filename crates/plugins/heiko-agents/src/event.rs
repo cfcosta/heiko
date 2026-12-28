@@ -80,6 +80,15 @@ pub struct Batch {
     rest: Vec<Event>,
 }
 
+impl From<Event> for Batch {
+    fn from(first: Event) -> Self {
+        Self {
+            first,
+            rest: Vec::new(),
+        }
+    }
+}
+
 impl Batch {
     pub fn gather(events: Vec<Event>) -> Option<Self> {
         let mut events = events.into_iter();

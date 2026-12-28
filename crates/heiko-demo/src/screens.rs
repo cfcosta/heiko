@@ -898,19 +898,17 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         .push(heiko_ui_state::catalog::Project::new(owner, "pr-triage"));
     pin_plugin_data(ws, host, heiko_agents::NAME, PluginValue::typed(overview));
 
-    let batch = Batch {
-        events: vec![Event {
-            trigger: "pulls".into(),
-            kind: Kind::Poll,
-            id: "pulls:412".into(),
-            at: now - 75,
-            data: json!({
-                "number": 412,
-                "title": "Fold the plugins tree on narrow windows",
-                "author": "cfcosta",
-            }),
-        }],
-    };
+    let batch = Batch::from(Event {
+        trigger: "pulls".into(),
+        kind: Kind::Poll,
+        id: "pulls:412".into(),
+        at: now - 75,
+        data: json!({
+            "number": 412,
+            "title": "Fold the plugins tree on narrow windows",
+            "author": "cfcosta",
+        }),
+    });
     let messages = [
         user_msg("Watch new pull requests on heiko-agent and label them."),
         user_msg(batch.message(0)),

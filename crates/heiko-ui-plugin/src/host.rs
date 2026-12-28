@@ -15,7 +15,7 @@ pub use heiko_identity::{
     SessionOrigin,
 };
 use heiko_store::{Entry, Store, TurnUsage};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{agents::work::IssueId, services::Services};

@@ -152,14 +152,13 @@ fn data_past_the_inline_limit_is_cut_at_a_character_and_says_its_size(
     }
     let json = format!("\"{text}\"");
     assert_eq!(json.len(), json_bytes);
-    let batch = Batch::gather(vec![Event {
+    let batch = Batch::from(Event {
         trigger: "feed".into(),
         kind: Kind::Poll,
         id: "feed:1".into(),
         at: 0,
         data: json!(text),
-    }])
-    .unwrap();
+    });
     let message = Message::parse(&batch.message(0)).unwrap();
     let expected = if json_bytes <= INLINE_DATA {
         tc.event("whole");
