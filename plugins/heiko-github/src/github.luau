@@ -191,12 +191,22 @@ local function str_field(tbl, key, fallback)
 	return fallback
 end
 
-local function int_id(number)
-	return string.format("%d", math.floor(tonumber(number) or 0))
+local function item_number(number)
+	if type(number) ~= "number" or number <= 0 or number > 9007199254740991 or number % 1 ~= 0 then
+		error("Expected a positive GitHub item number", 0)
+	end
+	return number
+end
+
+local function required(text, field)
+	if type(text) ~= "string" or not string.find(text, "%S") then
+		error("Missing " .. field, 0)
+	end
+	return text
 end
 
 local function pull_path(repo, number, suffix)
-	return "/repos/" .. repo .. "/pulls/" .. int_id(number) .. (suffix or "")
+	return "/repos/" .. repo .. "/pulls/" .. string.format("%d", item_number(number)) .. (suffix or "")
 end
 
 -- A repository as GitHub lists it, as the forge gives one.
@@ -366,9 +376,10 @@ function github.open_pull(pull)
 		base = pull.base,
 		draft = pull.draft == true,
 	}, "open the pull request")
-	local number = type(value) == "table" and type(value.number) == "number" and value.number or 0
+	local number = item_number(value.number)
+	local url = required(value.html_url, "pull request URL")
 	local reviewers = pull.reviewers or {}
-	if #reviewers > 0 and number > 0 then
+	if #reviewers > 0 then
 		-- Requesting reviewers is best-effort once POST /pulls has created the PR:
 		-- a 422/403 here must never discard an already-opened pull request.
 		pcall(
@@ -379,7 +390,7 @@ function github.open_pull(pull)
 			"ask for reviews"
 		)
 	end
-	return { number = number, url = str_field(value, "html_url", "") }
+	return { number = number, url = url }
 end
 
 -- How the check runs on `commit` stand: "none", "failed", "passed" or
@@ -460,31 +471,17 @@ end
 -- request (ADR 0077).
 function github.pull_status(repo, number)
 	local value = expect("GET", pull_path(repo, number), nil, "read the pull request")
-	local merged = type(value) == "table" and value.merged == true
-	local draft = type(value) == "table" and value.draft == true
-	local raw = str_field(value, "state", "open")
-	local state
-	if merged then
-		state = "merged"
-	elseif raw == "closed" then
-		state = "closed"
-	elseif draft then
-		state = "draft"
-	else
-		state = "open"
+	if (value.state ~= "open" and value.state ~= "closed") or type(value.merged) ~= "boolean" or type(value.draft) ~= "boolean" then
+		error("Invalid pull request status", 0)
 	end
-	local head_sha = str_field(type(value) == "table" and value.head or nil, "sha", "")
-	local mergeable = json.null
-	if type(value) == "table" and type(value.mergeable) == "boolean" then
-		mergeable = value.mergeable
-	end
+	local state = if value.merged then "merged" elseif value.state == "closed" then "closed" elseif value.draft then "draft" else "open"
+	local head_sha = required(str_field(value.head, "sha", nil), "pull request head")
+	local mergeable = if type(value.mergeable) == "boolean" then value.mergeable else json.null
 	local review = "none"
 	local checks = "none"
 	if state == "open" or state == "draft" then
-		review = review_standing(repo, number, type(value) == "table" and value.requested_reviewers or nil)
-		if head_sha ~= "" then
-			checks = github.checks(repo, head_sha)
-		end
+		review = review_standing(repo, number, value.requested_reviewers)
+		checks = github.checks(repo, head_sha)
 	end
 	return {
 		state = state,
@@ -498,32 +495,28 @@ end
 -- Merges pull request `number` guarded by `sha` using `method` ("squash",
 -- "merge", or "rebase").
 function github.merge_pull(repo, number, sha, method)
-	local body = { merge_method = method or "squash" }
-	if type(sha) == "string" and sha ~= "" then
-		body.sha = sha
-	end
+	local body = { merge_method = method or "squash", sha = required(sha, "expected pull request head") }
 	local value = expect("PUT", pull_path(repo, number, "/merge"), body, "merge the pull request")
-	return { sha = str_field(value, "sha", "") }
-end
-
--- Updates the Markdown body of pull request `number` (for cross-linking
--- sibling multi-repo pull requests).
-function github.update_pull(repo, number, body)
-	expect("PATCH", pull_path(repo, number), { body = tostring(body or "") }, "update the pull request")
-	return { ok = true }
+	if value.merged ~= true then
+		error(str_field(value, "message", "GitHub did not confirm the merge"), 0)
+	end
+	return { sha = required(value.sha, "merge commit") }
 end
 
 -- Fetches an issue from GitHub (`owner/repo#number`) for optional GitHub Issue
 -- linking (ADR 0077).
 function github.fetch_issue(repo, number)
-	local n = math.floor(tonumber(number) or 0)
-	local value = expect("GET", "/repos/" .. repo .. "/issues/" .. int_id(n), nil, "read the issue")
+	local path = "/repos/" .. repo .. "/issues/" .. string.format("%d", item_number(number))
+	local value = expect("GET", path, nil, "read the issue")
+	if value.number ~= number or (value.state ~= "open" and value.state ~= "closed") then
+		error("Invalid GitHub issue", 0)
+	end
 	return {
-		number = (type(value) == "table" and type(value.number) == "number") and value.number or n,
-		title = str_field(value, "title", ""),
+		number = number,
+		title = required(value.title, "issue title"),
 		body = str_field(value, "body", ""),
-		state = str_field(value, "state", "open"),
-		url = str_field(value, "html_url", ""),
+		state = value.state,
+		url = required(value.html_url, "issue URL"),
 	}
 end
 

@@ -308,7 +308,6 @@ local FORGE_HOOKS: { string } = table.freeze({
 	"refused",
 	"pull_status",
 	"merge_pull",
-	"update_pull",
 	"fetch_issue",
 })
 

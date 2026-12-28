@@ -104,6 +104,39 @@ t.case("can push trusts repository permissions for personal access tokens", func
 	t.equal(r:forge("can_push", { repo = "o/read" }), false)
 end)
 
+t.case("publication needs a PR number, a URL and a confirmed merge", function()
+	local function open(value, reason)
+		local r, asked = h.authed({ ["POST /repos/o/r/pulls"] = { status = 201, json = value } })
+		t.errors(function()
+			r:forge("open_pull", {
+				repo = "o/r", title = "T", head = "h", base = "main", reviewers = { "ann" },
+			})
+		end, reason)
+		t.equal(#asked, 1)
+	end
+	open({ number = 0, html_url = "https://github.com/o/r/pull/0" }, "Expected a positive GitHub item number")
+	open({ number = 2 }, "Missing pull request URL")
+	local r, asked = h.authed({
+		["PUT /repos/o/r/pulls/10/merge"] = { json = { merged = false, message = "Head changed" } },
+		["GET /repos/o/r/pulls/10"] = { json = { merged = false, draft = false, head = { sha = "a" } } },
+		["GET /repos/o/r/pulls/11"] = { json = { state = "open", merged = false, draft = false } },
+	})
+	t.errors(function()
+		r:forge("merge_pull", { repo = "o/r", number = 10, sha = "" })
+	end, "Missing expected pull request head")
+	t.equal(#asked, 0)
+	t.errors(function()
+		r:forge("merge_pull", { repo = "o/r", number = 10, sha = "a" })
+	end, "Head changed")
+	t.errors(function()
+		r:forge("pull_status", { repo = "o/r", number = 10 })
+	end, "Invalid pull request status")
+	t.errors(function()
+		r:forge("pull_status", { repo = "o/r", number = 11 })
+	end, "Missing pull request head")
+	t.equal(#asked, 3)
+end)
+
 t.case("a pull request opens and asks its reviewers", function()
 	local r, asked = h.authed({
 		["POST /repos/o/r/pulls"] = { status = 201, json = { number = 42, html_url = "https://github.com/o/r/pull/42" } },
@@ -293,14 +326,13 @@ t.case("pull_status reports open/draft/merged/closed, reviews, and check standin
 	})
 end)
 
-t.case("merge_pull, update_pull, and fetch_issue talk to GitHub's REST endpoints", function()
+t.case("merge_pull and fetch_issue talk to GitHub's REST endpoints", function()
 	local r, asked = h.authed({
 		["PUT /repos/o/r/pulls/10/merge"] = { json = { sha = "merged-sha", merged = true } },
-		["PATCH /repos/o/r/pulls/10"] = { json = { number = 10 } },
 		["GET /repos/o/r/issues/7"] = {
 			json = {
 				number = 7,
-				title = "Support multi-repo landing",
+				title = "Review an issue",
 				body = "Track PRs per issue.",
 				state = "open",
 				html_url = "https://github.com/o/r/issues/7",
@@ -312,11 +344,9 @@ t.case("merge_pull, update_pull, and fetch_issue talk to GitHub's REST endpoints
 		{ sha = "merged-sha" }
 	)
 	t.equal(json.decode(asked[1].body), { sha = "sha10", merge_method = "squash" })
-	t.equal(r:forge("update_pull", { repo = "o/r", number = 10, body = "Paired with o/web#4" }), { ok = true })
-	t.equal(json.decode(asked[2].body), { body = "Paired with o/web#4" })
 	t.equal(r:forge("fetch_issue", { repo = "o/r", number = 7 }), {
 		number = 7,
-		title = "Support multi-repo landing",
+		title = "Review an issue",
 		body = "Track PRs per issue.",
 		state = "open",
 		url = "https://github.com/o/r/issues/7",
