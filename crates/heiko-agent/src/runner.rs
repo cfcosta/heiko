@@ -51,7 +51,6 @@ use heiko_ai::{
         UserMessage,
     },
     model,
-    responses::request::Settings,
     retry::{AttemptBudget, RetryPolicy},
 };
 use heiko_store::{ContextEdit, Entry, Slot, Store, StoreError, TurnUsage};
@@ -157,14 +156,12 @@ pub(crate) struct Runner {
     pub limits: Limits,
     pub session: Box<dyn LlmSession>,
     pub store: Store,
-    /// The run's record, which [`Runner::end`] ends.
+    /// The run's record, closed by the final step.
     pub record: RunRecord,
     pub events: Option<mpsc::Sender<RunEvent>>,
     pub steering: mpsc::UnboundedReceiver<crate::agent::Prompt>,
     pub cancel: CancellationToken,
     pub clock: Clock,
-    /// Session history before this input.
-    pub history: History,
     /// Plugin records stored in the same write as the input
     /// ([`crate::plugin::RunPlan::record_with_input`]).
     pub with_input: Vec<Entry>,
@@ -194,41 +191,36 @@ pub(crate) struct Runner {
     pub context_blocks: usize,
 }
 
-/// How a run ended: only [`driver::BegunRun::end`] makes one.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub struct RunResult {
-    pub transcript: Vec<Message>,
-    pub stop: StopReason,
-    /// The model's usage over the whole run, cost included.
-    pub usage: Usage,
-    /// The text of the last assistant message.
-    pub text: String,
-    /// The settings the run's last request went with.
-    pub request: Settings,
-    /// Reports plugins emitted during [`PluginRun::finish`], after
-    /// `RunEnd` already went out on the event stream.
-    pub finish_reports: Vec<(Arc<str>, Value)>,
+/// An outcome already committed by this run. A driver can inspect it and
+/// hand it back, but cannot construct a completion or change its session.
+#[derive(Debug)]
+pub struct RunResult(pub(crate) crate::agent::Outcome);
+
+impl RunResult {
+    pub fn outcome(&self) -> &crate::agent::Outcome {
+        &self.0
+    }
 }
 
-/// Where a run's turns are: what [`Runner::begin`] gives and each
-/// [`Runner::turn`] carries on.
-pub struct Turns {
+/// A live session owns its driver, history, accounting and remaining budget.
+/// [`Self::advance`] consumes the only right to perform another turn.
+#[must_use]
+pub struct RunningSession {
+    runner: Box<Runner>,
     started: Instant,
     started_at: Timestamp,
     own: Usage,
     transcript: History,
-    turn: u32,
     /// The turns of this start, for limits: a resumed run gets a fresh
     /// budget.
     taken: u32,
     continuations: u32,
 }
 
-impl Turns {
+impl RunningSession {
     /// The last turn taken, counting the turns before this start.
     pub fn turn(&self) -> u32 {
-        self.turn
+        self.runner.turns_before + self.taken
     }
 
     /// The working transcript as the last step left it.
@@ -238,24 +230,13 @@ impl Turns {
 }
 
 impl Runner {
-    pub(crate) async fn run(
-        mut self,
-        input: UserContent,
-    ) -> Result<RunResult, StoreError> {
-        let mut turns = self.begin(input).await?;
-        loop {
-            if let Some(stop) = self.turn(&mut turns).await? {
-                return self.end(turns, stop).await;
-            }
-        }
-    }
-
     /// Commits the input before announcing the session. A resumed
     /// transcript can then be shortened before the first model turn.
-    pub(crate) async fn begin(
-        &mut self,
+    async fn begin(
+        mut self,
         input: UserContent,
-    ) -> Result<Turns, StoreError> {
+        mut transcript: History,
+    ) -> Result<RunningSession, StoreError> {
         let started = Instant::now();
         let mut own = Usage::default();
         if let Some(budget) =
@@ -298,7 +279,6 @@ impl Runner {
         entries.extend(std::mem::take(&mut self.with_input));
         let (record, agent) = (self.record.clone(), self.agent.clone());
         self.sink().begin(record, agent, entries, &own).await?;
-        let mut transcript = std::mem::take(&mut self.history);
         let inherited = !transcript.is_empty();
         transcript.push(first);
         if inherited {
@@ -313,65 +293,79 @@ impl Runner {
                 .await?;
         }
 
-        Ok(Turns {
+        Ok(RunningSession {
+            runner: Box::new(self),
             started,
             started_at,
             own,
             transcript,
-            turn: self.turns_before,
             taken: 0,
             continuations: 0,
         })
     }
+}
 
-    /// One turn, whole: the request, its tool calls, the turn stored,
-    /// `TurnEnd`, then a steer, a continuation and a rewrite. The run's
-    /// stop, once it stops.
-    pub(crate) async fn turn(
-        &mut self,
-        turns: &mut Turns,
-    ) -> Result<Option<StopReason>, StoreError> {
-        turns.turn += 1;
-        turns.taken += 1;
+impl RunningSession {
+    /// Take one turn. A terminal decision commits its own history and stop
+    /// reason before the driver observes the result.
+    pub async fn advance(mut self) -> Result<driver::Step, StoreError> {
+        let Some(stop) = self.perform_turn().await? else {
+            return Ok(driver::Step::Continue(self));
+        };
+        let runner = &mut self.runner;
+        runner.mirror_context(&self.transcript).await;
+        let request = runner.session.settings().clone();
+        let record = runner.record.clone();
+        let result = runner
+            .sink()
+            .finish_run(record, &self.transcript, stop, &self.own, request)
+            .await?;
+        Ok(driver::Step::Finished(result))
+    }
+
+    async fn perform_turn(&mut self) -> Result<Option<StopReason>, StoreError> {
+        self.taken += 1;
         let (started, started_at, turn, taken) =
-            (turns.started, turns.started_at, turns.turn, turns.taken);
-        let Turns {
+            (self.started, self.started_at, self.turn(), self.taken);
+        let Self {
+            runner,
             own,
             transcript,
             continuations,
             ..
-        } = turns;
-        self.emit(RunEvent::TurnStart {
-            run: self.run.clone(),
-            turn,
-        })
-        .await;
+        } = self;
+        runner
+            .emit(RunEvent::TurnStart {
+                run: runner.run.clone(),
+                turn,
+            })
+            .await;
 
-        self.choose_effort(transcript, turn).await;
+        runner.choose_effort(transcript, turn).await;
         let mut paid = Usage::default();
         let mut rolled_back = false;
         let mut rewritten = false;
         let (mut message, end, preempted, prefix_invalidated) = loop {
-            self.mirror_context(transcript).await;
+            runner.mirror_context(transcript).await;
             let invalidated = transcript.invalidated();
             let Reply {
                 answer: mut message,
                 end,
                 spent,
                 steer,
-            } = self.respond(transcript, turn, started).await;
+            } = runner.respond(transcript, turn, started).await;
             paid += &spent;
             paid += &message.usage;
             // Each repair changes the input. Pay for the previous response
             // and try each repair at most once, under the same deadline.
             if end == End::ContextOverflow && !rewritten {
                 if !rolled_back
-                    && self.rollback_clm_overflow(transcript).await?
+                    && runner.rollback_clm_overflow(transcript).await?
                 {
                     rolled_back = true;
                     continue;
                 }
-                match self
+                match runner
                     .rewrite_context(transcript, Trigger::Overflow, turn)
                     .await?
                 {
@@ -393,12 +387,12 @@ impl Runner {
             break (message, end, steer, invalidated);
         };
         let timed_out = end == End::Deadline
-            || (self
+            || (runner
                 .limits
                 .deadline(started)
                 .is_some_and(|at| at <= Instant::now())
                 && message.tool_calls().next().is_some()
-                && !self.cancel.is_cancelled());
+                && !runner.cancel.is_cancelled());
         if timed_out {
             message.stop_reason = MessageStop::Aborted;
             message.error_message = Some(respond::TIMED_OUT.to_owned());
@@ -414,12 +408,12 @@ impl Runner {
         let (results, symbolic_handles) = if failed || calls.is_empty() {
             (Vec::new(), Vec::new())
         } else if message.stop_reason == MessageStop::Length {
-            (self.fail_truncated(&calls).await, Vec::new())
+            (runner.fail_truncated(&calls).await, Vec::new())
         } else {
-            if let Some(mirror) = &self.context_mirror {
+            if let Some(mirror) = &runner.context_mirror {
                 mirror.begin_batch(calls.len());
             }
-            self.execute(&calls, transcript, &message).await
+            runner.execute(&calls, transcript, &message).await
         };
 
         // A response cut short before anything in it finished leaves
@@ -430,8 +424,8 @@ impl Runner {
         }
         new.extend(results.into_iter().map(Message::ToolResult));
         if !failed && preempted.is_none() {
-            let elapsed_ms = (self.clock)().saturating_sub(started_at);
-            self.attach_meter(
+            let elapsed_ms = (runner.clock)().saturating_sub(started_at);
+            runner.attach_meter(
                 transcript,
                 &mut new,
                 turn,
@@ -442,29 +436,30 @@ impl Runner {
             );
         }
         if symbolic_handles.is_empty() {
-            self.persist_turn(&new, &paid).await?;
+            runner.persist_turn(&new, &paid).await?;
         } else {
             let mut entries: Vec<Entry> =
                 new.iter().cloned().map(Entry::Message).collect();
             entries.extend(symbolic_handles.iter().map(symbolic_handle_entry));
-            self.persist_entries(entries, &paid, 1).await?;
+            runner.persist_entries(entries, &paid, 1).await?;
         }
         transcript.extend(new);
-        if let Some(edit) = self
+        if let Some(edit) = runner
             .context_mirror
             .as_ref()
             .and_then(|mirror| mirror.end_batch(transcript.len()))
-            && !self.cancel.is_cancelled()
+            && !runner.cancel.is_cancelled()
         {
             let tokens = estimate_context_tokens(transcript);
-            self.apply_rewrite(
-                transcript,
-                Arc::from(crate::context_mirror::PLUGIN_NAME),
-                edit,
-                tokens,
-                Trigger::Model,
-            )
-            .await?;
+            runner
+                .apply_rewrite(
+                    transcript,
+                    Arc::from(crate::context_mirror::PLUGIN_NAME),
+                    edit,
+                    tokens,
+                    Trigger::Model,
+                )
+                .await?;
         }
 
         let verdict = if timed_out {
@@ -474,35 +469,37 @@ impl Runner {
                 message.stop_reason,
                 message.error_message.as_deref(),
             ))
-        } else if self.cancel.is_cancelled() {
+        } else if runner.cancel.is_cancelled() {
             Some(StopReason::Cancelled)
         } else {
-            self.limits
-                .reached(taken, &self.total(own), started.elapsed())
+            runner
+                .limits
+                .reached(taken, &runner.total(own), started.elapsed())
                 .map(StopReason::Limit)
         };
-        self.emit(RunEvent::TurnEnd {
-            run: self.run.clone(),
-            turn,
-            usage: message.usage.clone(),
-        })
-        .await;
+        runner
+            .emit(RunEvent::TurnEnd {
+                run: runner.run.clone(),
+                turn,
+                usage: message.usage.clone(),
+            })
+            .await;
         if let Some(stop) = verdict {
             return Ok(Some(stop));
         }
 
         // One steering message per drain, after the tool batch: the
         // one that cut the response short first.
-        let steered = preempted.or_else(|| self.steering.try_recv().ok());
+        let steered = preempted.or_else(|| runner.steering.try_recv().ok());
         // Read once stored: a steer the run could not store stays
         // unread, for the host to hand on.
         if let Some(prompt) = steered.clone() {
             let text = prompt.text.clone();
             let request = prompt.request.clone();
-            let mut message = self.said(prompt);
+            let mut message = runner.said(prompt);
             let mut entries = Vec::new();
             if let (Some(config), Message::User(user)) =
-                (&self.symbolic_io, &mut message)
+                (&runner.symbolic_io, &mut message)
             {
                 let original = std::mem::replace(
                     &mut user.content,
@@ -512,7 +509,7 @@ impl Runner {
                     crate::symbolic_io::externalize_user_content(
                         config,
                         original,
-                        &self.cancel,
+                        &runner.cancel,
                     )
                     .await;
                 user.content = content;
@@ -521,76 +518,57 @@ impl Runner {
             } else {
                 entries.push(Entry::Message(message.clone()));
             }
-            self.persist_entries(entries, &Usage::default(), 0).await?;
-            self.emit(RunEvent::Steered {
-                run: self.run.clone(),
-                text,
-                request,
-            })
-            .await;
+            runner
+                .persist_entries(entries, &Usage::default(), 0)
+                .await?;
+            runner
+                .emit(RunEvent::Steered {
+                    run: runner.run.clone(),
+                    text,
+                    request,
+                })
+                .await;
             transcript.push(message);
         }
         if calls.is_empty() && steered.is_none() {
-            if *continuations >= self.limits.max_continuations {
+            if *continuations >= runner.limits.max_continuations {
                 return Ok(Some(StopReason::Stop));
             }
-            let Some((plugin, text)) = self.before_stop(&message).await else {
+            let Some((plugin, text)) = runner.before_stop(&message).await
+            else {
                 return Ok(Some(StopReason::Stop));
             };
             *continuations += 1;
-            let message = self.user(text.clone());
-            self.persist(std::slice::from_ref(&message), &Usage::default())
+            let message = runner.user(text.clone());
+            runner
+                .persist(std::slice::from_ref(&message), &Usage::default())
                 .await?;
-            self.emit(RunEvent::Continued {
-                run: self.run.clone(),
-                plugin,
-                message: text,
-            })
-            .await;
+            runner
+                .emit(RunEvent::Continued {
+                    run: runner.run.clone(),
+                    plugin,
+                    message: text,
+                })
+                .await;
             transcript.extend(vec![message]);
         }
         // Failures were reported as events; the run goes on with the
         // transcript as it is.
-        let _ = self
+        let _ = runner
             .rewrite_context(transcript, Trigger::TurnEnd, turn)
             .await?;
         Ok(None)
     }
+}
 
-    /// Ends the run with `stop`: its outcome stored, `RunEnd`, each
-    /// plugin's `finish`. A subscriber that sees `RunEnd` finds the run
-    /// ended so in the store.
-    pub(crate) async fn end(
-        mut self,
-        turns: Turns,
-        stop: StopReason,
-    ) -> Result<RunResult, StoreError> {
-        let Turns {
-            own, transcript, ..
-        } = turns;
-        self.mirror_context(&transcript).await;
-        let request = self.session.settings().clone();
-        let record = self.record;
-        let mut sink = RunSink {
-            run: &self.run,
-            plugins: &mut self.plugins,
-            store: &self.store,
-            events: &mut self.events,
-            reports: &self.reports,
-            charged: &self.charged,
-            idle: self.idle,
-        };
-        sink.finish_run(record, transcript.into_messages(), stop, &own, request)
-            .await
-    }
-
+impl Runner {
     /// Offers the transcript for a rewrite while the run is idle, and
     /// stops: no start, no turn, no end
     /// ([`crate::agent::Resumed::compact_idle`]).
-    pub(crate) async fn compact_idle(
+    async fn compact_idle(
         mut self,
+        mut transcript: History,
     ) -> Result<Option<Compacted>, StoreError> {
-        let mut transcript = std::mem::take(&mut self.history);
         if transcript.is_empty() {
             return Ok(None);
         }

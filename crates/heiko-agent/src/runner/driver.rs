@@ -10,59 +10,38 @@ use async_trait::async_trait;
 use heiko_ai::message::UserContent;
 use heiko_store::StoreError;
 
-use super::{RunResult, Runner, Turns};
-use crate::{agent::Compacted, event::StopReason};
+pub use super::RunningSession;
+use super::{History, RunResult, Runner};
+use crate::agent::Compacted;
 
-/// One run, assembled: its tools, plugins, session and store, ready to
-/// take its first message. What a [`Loop`] drives. Its steps keep the
-/// runner's invariants whole, and their types keep their order: it
-/// begins once, its turns come after, and only its end gives the
-/// [`RunResult`] a loop returns, so a run a loop drove is always ended in
-/// the store.
-pub struct LoopRun(pub(crate) Runner);
+/// A run ready to accept its initial input. A loop takes ownership once.
+pub struct LoopRun(pub(crate) Runner, pub(crate) History);
 
-/// A run that began: its turns, then its end.
-pub struct BegunRun(Runner);
+/// An idle run has no input, model turn or completion to drive.
+pub struct IdleRun(pub(crate) Runner, pub(crate) History);
 
-/// An idle run, assembled to offer its transcript for a rewrite: no
-/// start, no turn, no end.
-pub struct IdleRun(pub(crate) Runner);
-
-impl LoopRun {
-    /// Starts the run: `RunStart`, the first message stored, an inherited
-    /// transcript offered for a rewrite.
-    pub async fn begin(
-        mut self,
-        input: UserContent,
-    ) -> Result<(BegunRun, Turns), StoreError> {
-        let turns = self.0.begin(input).await?;
-        Ok((BegunRun(self.0), turns))
-    }
+/// A turn either yields the same session for the next turn or commits its
+/// terminal result. Only the first case can be advanced again.
+#[must_use]
+pub enum Step {
+    Continue(RunningSession),
+    Finished(RunResult),
 }
 
-impl BegunRun {
-    /// One turn, whole; the run's stop once it stops.
-    pub async fn turn(
-        &mut self,
-        turns: &mut Turns,
-    ) -> Result<Option<StopReason>, StoreError> {
-        self.0.turn(turns).await
-    }
-
-    /// Ends the run with `stop`, storing its outcome.
-    pub async fn end(
+impl LoopRun {
+    /// Commit the initial input and offer inherited history for a rewrite.
+    pub async fn begin(
         self,
-        turns: Turns,
-        stop: StopReason,
-    ) -> Result<RunResult, StoreError> {
-        self.0.end(turns, stop).await
+        input: UserContent,
+    ) -> Result<RunningSession, StoreError> {
+        self.0.begin(input, self.1).await
     }
 }
 
 impl IdleRun {
     /// Offers the idle run's transcript for a rewrite, and stops.
     pub async fn compact_idle(self) -> Result<Option<Compacted>, StoreError> {
-        self.0.compact_idle().await
+        self.0.compact_idle(self.1).await
     }
 }
 
@@ -97,13 +76,19 @@ impl Loop for Kernel {
         run: LoopRun,
         input: UserContent,
     ) -> Result<RunResult, StoreError> {
-        run.0.run(input).await
+        let mut session = run.begin(input).await?;
+        loop {
+            match session.advance().await? {
+                Step::Continue(next) => session = next,
+                Step::Finished(result) => return Ok(result),
+            }
+        }
     }
 
     async fn compact_idle(
         &self,
         run: IdleRun,
     ) -> Result<Option<Compacted>, StoreError> {
-        run.0.compact_idle().await
+        run.compact_idle().await
     }
 }

@@ -187,13 +187,13 @@ impl RunSink<'_> {
     pub(crate) async fn finish_run(
         &mut self,
         record: RunRecord,
-        transcript: Vec<Message>,
+        transcript: &[Message],
         stop: StopReason,
         own: &Usage,
         request: Settings,
     ) -> Result<RunResult, StoreError> {
         let total = self.total_usage(own);
-        let text = last_text(&transcript);
+        let text = last_text(transcript);
         self.save_charged().await?;
         let completion = match &stop {
             StopReason::Stop => Completion::Done { text: text.clone() },
@@ -217,7 +217,7 @@ impl RunSink<'_> {
         })
         .await;
         let finished = FinishedRun {
-            transcript: &transcript,
+            transcript,
             stop: &stop,
             usage: &total,
             text: &text,
@@ -229,14 +229,14 @@ impl RunSink<'_> {
         let finish_reports =
             std::mem::take(&mut *self.reports.lock().expect("not poisoned"));
         let usage = self.total_usage(own);
-        Ok(RunResult {
-            transcript,
+        Ok(RunResult(crate::agent::Outcome {
+            run: self.run.clone(),
             stop,
             usage,
             text,
             request,
             finish_reports,
-        })
+        }))
     }
 
     fn total_usage(&self, own: &Usage) -> Usage {

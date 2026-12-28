@@ -494,9 +494,11 @@ Each step lands on main by itself and leaves heiko working.
     As built: `heiko_agent::runner::driver::Loop` drives a run once the
     kernel assembled it (tools, plugins started, session opened with its
     lineage) and until its outcome: `run` and `compact_idle`, over a
-    `LoopRun` whose steps (`begin`, `turn`, `end`) keep the runner's
-    invariants whole, so a filler orders them and decides between them,
-    but cannot store, emit or drop a tool call outside them. `Kernel`
+    `LoopRun` whose `begin` commits the input and gives the driver one
+    `RunningSession`. Each `advance` consumes that session and returns
+    either the next live session or its stored result. Drivers can observe
+    the history between steps. Only the session can commit a turn or
+    choose its final stop reason. `Kernel`
     is heiko-agent's runner; an `Agent` drives with it unless given
     another (`Agent::with_loop`), and a run's sub-agents with its
     agent's. `heiko_ui_plugin::loop_::LOOP` is the slot, and the host

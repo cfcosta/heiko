@@ -10,7 +10,7 @@ use heiko_agent::{
     agent::Compacted,
     runner::{
         RunResult,
-        driver::{IdleRun, Loop, LoopRun},
+        driver::{IdleRun, Loop, LoopRun, Step},
     },
 };
 use heiko_ai::message::UserContent;
@@ -37,11 +37,7 @@ pub fn filler(tc: &hegel::TestCase) -> std::sync::Arc<dyn Loop> {
     }
 }
 
-/// A loop put together from the run's steps ([`LoopRun::begin`],
-/// [`BegunRun::turn`](heiko_agent::runner::driver::BegunRun::turn),
-/// [`BegunRun::end`](heiko_agent::runner::driver::BegunRun::end)), apart from
-/// [`heiko_agent::runner::driver::Kernel`]'s own: what the model checks of any
-/// filler, it checks of this one too.
+/// An independent driver that also checks the state exposed between steps.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stepwise;
 
@@ -52,14 +48,19 @@ impl Loop for Stepwise {
         run: LoopRun,
         input: UserContent,
     ) -> Result<RunResult, StoreError> {
-        let (mut run, mut turns) = run.begin(input).await?;
-        let stop = loop {
-            match run.turn(&mut turns).await? {
-                Some(stop) => break stop,
-                None => continue,
+        let mut session = run.begin(input).await?;
+        let mut turn = session.turn();
+        loop {
+            assert!(!session.transcript().is_empty());
+            match session.advance().await? {
+                Step::Continue(next) => {
+                    turn += 1;
+                    assert_eq!(next.turn(), turn);
+                    session = next;
+                }
+                Step::Finished(result) => return Ok(result),
             }
-        };
-        run.end(turns, stop).await
+        }
     }
 
     async fn compact_idle(

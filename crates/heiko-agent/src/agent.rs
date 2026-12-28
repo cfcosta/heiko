@@ -167,19 +167,6 @@ pub struct Outcome {
     pub finish_reports: Vec<(Arc<str>, serde_json::Value)>,
 }
 
-impl Outcome {
-    fn finished(run: RunId, result: crate::runner::RunResult) -> Self {
-        Self {
-            run,
-            text: result.text,
-            stop: result.stop,
-            usage: result.usage,
-            request: result.request,
-            finish_reports: result.finish_reports,
-        }
-    }
-}
-
 /// The result of a typed run: the final message as a value, and the run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Typed<T> {
@@ -648,7 +635,6 @@ impl Resumed {
             steering,
             cancel,
             clock: agent.0.clock.clone(),
-            history,
             with_input: Vec::new(),
             reports: shared.reports,
             charged: shared.charged,
@@ -664,7 +650,7 @@ impl Resumed {
         Ok(agent
             .0
             .driver
-            .compact_idle(crate::runner::driver::IdleRun(runner))
+            .compact_idle(crate::runner::driver::IdleRun(runner, history))
             .await?)
     }
 }
@@ -934,7 +920,7 @@ async fn run_task(
             Ok(result) => result,
             Err(error) => return Err(record.fail(error.into()).await),
         };
-        return Ok(Outcome::finished(id, result));
+        return Ok(result.0);
     }
 
     let mut tools = Vec::new();
@@ -986,7 +972,6 @@ async fn run_task(
         steering,
         cancel,
         clock: agent.0.clock.clone(),
-        history,
         with_input,
         reports: shared.reports,
         charged: shared.charged,
@@ -1002,7 +987,7 @@ async fn run_task(
     let result = match agent
         .0
         .driver
-        .run(crate::runner::driver::LoopRun(result), first)
+        .run(crate::runner::driver::LoopRun(result, history), first)
         .await
     {
         Ok(result) => result,
@@ -1010,7 +995,7 @@ async fn run_task(
         // ending was stored before.
         Err(error) => return Err(record.fail(error.into()).await),
     };
-    Ok(Outcome::finished(id, result))
+    Ok(result.0)
 }
 
 /// Fails a run that could not start: its record, then the `finish` of

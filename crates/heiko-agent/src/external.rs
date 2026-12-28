@@ -590,7 +590,7 @@ impl ExternalRunSession {
             charged: &self.charged,
             idle: false,
         };
-        sink.finish_run(record, transcript, stop, &own, request)
+        sink.finish_run(record, &transcript, stop, &own, request)
             .await
     }
 
