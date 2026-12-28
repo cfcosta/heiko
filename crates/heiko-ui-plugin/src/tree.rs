@@ -23,8 +23,8 @@ use heiko_ui_client::plan::{
     TextHierarchy,
 };
 use heiko_ui_data::theme;
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Deserializer, Serialize, de::IgnoredAny};
+use serde_json::{Map, Value};
 
 use crate::Link;
 
@@ -727,6 +727,544 @@ pub struct PieceSource<'a> {
     pub submit_action: Option<&'a str>,
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OrIgnore<T> {
+    Ok(T),
+    Ignore(IgnoredAny),
+}
+
+impl<T> OrIgnore<T> {
+    fn into_option(self) -> Option<T> {
+        match self {
+            Self::Ok(value) => Some(value),
+            Self::Ignore(_) => None,
+        }
+    }
+
+    fn unwrap_or_default(self) -> T
+    where
+        T: Default,
+    {
+        self.into_option().unwrap_or_default()
+    }
+}
+
+fn lenient_opt<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(OrIgnore::<T>::deserialize(deserializer)?.into_option())
+}
+
+fn lenient_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    Ok(OrIgnore::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn lenient_true<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(OrIgnore::<bool>::deserialize(deserializer)?
+        .into_option()
+        .unwrap_or(true))
+}
+
+fn present_lenient_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Some(
+        OrIgnore::<u64>::deserialize(deserializer)?
+            .into_option()
+            .unwrap_or(0),
+    ))
+}
+
+fn some_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
+fn empty_object() -> Value {
+    Value::Object(Map::new())
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum LinkWire {
+    Page(String),
+    Link(Link),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ToneWire {
+    #[serde(alias = "ok", alias = "green")]
+    Good,
+    #[serde(alias = "amber", alias = "yellow")]
+    Warn,
+    #[serde(alias = "err", alias = "error", alias = "red")]
+    Bad,
+    #[serde(alias = "accent", alias = "blue")]
+    Info,
+    #[serde(other)]
+    Neutral,
+}
+
+impl From<ToneWire> for GraphTone {
+    fn from(tone: ToneWire) -> Self {
+        match tone {
+            ToneWire::Good => Self::Good,
+            ToneWire::Warn => Self::Warn,
+            ToneWire::Bad => Self::Bad,
+            ToneWire::Info => Self::Info,
+            ToneWire::Neutral => Self::Neutral,
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ButtonKind {
+    Primary,
+    Danger,
+    #[serde(alias = "plain")]
+    Ghost,
+    #[default]
+    #[serde(other)]
+    Secondary,
+}
+
+impl From<ButtonKind> for ButtonVariant {
+    fn from(kind: ButtonKind) -> Self {
+        match kind {
+            ButtonKind::Primary => Self::Primary,
+            ButtonKind::Danger => Self::Danger,
+            ButtonKind::Ghost => Self::Ghost,
+            ButtonKind::Secondary => Self::Secondary,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ScalarText {
+    Str(String),
+    U64(u64),
+    I64(i64),
+}
+
+impl ScalarText {
+    fn into_non_empty(self) -> Option<String> {
+        match self {
+            Self::Str(s) if !s.is_empty() => Some(s),
+            Self::Str(_) => None,
+            Self::U64(n) => Some(n.to_string()),
+            Self::I64(n) => Some(n.to_string()),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TabActive {
+    Index(u64),
+    Label(String),
+}
+
+#[derive(Default, Deserialize)]
+struct SegmentChoiceWire {
+    #[serde(default, deserialize_with = "lenient_default")]
+    label: String,
+    #[serde(default)]
+    value: Value,
+}
+
+#[derive(Default, Deserialize)]
+struct KeyValueWire {
+    #[serde(default, deserialize_with = "lenient_default")]
+    key: String,
+    #[serde(default, deserialize_with = "lenient_default")]
+    value: String,
+}
+
+#[derive(Default, Deserialize)]
+struct GraphNodeWire {
+    #[serde(default, deserialize_with = "lenient_opt")]
+    id: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    label: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    x: Option<f64>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    y: Option<f64>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    to: Option<LinkWire>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    tone: Option<ToneWire>,
+    #[serde(default, deserialize_with = "lenient_default")]
+    focus: bool,
+}
+
+#[derive(Default, Deserialize)]
+struct TabWire {
+    #[serde(default, deserialize_with = "lenient_opt")]
+    label: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    badge: Option<ScalarText>,
+    #[serde(default, deserialize_with = "lenient_default")]
+    selected: bool,
+    #[serde(default, deserialize_with = "lenient_default")]
+    active: bool,
+    #[serde(default, deserialize_with = "lenient_default")]
+    children: Vec<Value>,
+}
+
+#[derive(Default, Deserialize)]
+struct BoardColumnWire {
+    #[serde(default, deserialize_with = "lenient_opt")]
+    title: Option<String>,
+    #[serde(default, deserialize_with = "lenient_default")]
+    cards: Vec<OrIgnore<BoardCardWire>>,
+}
+
+#[derive(Default, Deserialize)]
+struct BoardCardWire {
+    #[serde(default, deserialize_with = "lenient_opt")]
+    title: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct BarWire {
+    #[serde(default, deserialize_with = "lenient_opt")]
+    label: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct StepWire {
+    #[serde(default, deserialize_with = "lenient_opt")]
+    tool: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    title: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    label: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    name: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    verb: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    subject: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    text: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    receipt: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    detail: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    sub: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    summary: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    to: Option<LinkWire>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    action: Option<String>,
+    #[serde(default = "empty_object")]
+    args: Value,
+    #[serde(default, deserialize_with = "lenient_default")]
+    children: Vec<Value>,
+    #[serde(default, deserialize_with = "some_value")]
+    body: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct FallbackWire {
+    #[serde(default, deserialize_with = "lenient_opt")]
+    text: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    label: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireNode {
+    Piece(Box<PieceWire>),
+    Fallback(FallbackWire),
+    Text(String),
+    Empty(IgnoredAny),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "piece", rename_all = "snake_case")]
+enum PieceWire {
+    #[serde(alias = "scroll")]
+    Stack {
+        #[serde(default, deserialize_with = "lenient_default")]
+        children: Vec<Value>,
+    },
+    Modal {
+        #[serde(default, deserialize_with = "lenient_default")]
+        title: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        children: Vec<Value>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        dismiss: Option<String>,
+    },
+    List {
+        #[serde(default, deserialize_with = "lenient_default")]
+        items: Vec<Value>,
+    },
+    Card {
+        #[serde(default, deserialize_with = "lenient_default")]
+        children: Vec<Value>,
+    },
+    Ask {
+        #[serde(default, deserialize_with = "lenient_default")]
+        text: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        answers: Vec<Value>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        children: Vec<Value>,
+    },
+    #[serde(alias = "line")]
+    Row {
+        #[serde(default, deserialize_with = "lenient_default")]
+        children: Vec<Value>,
+    },
+    #[serde(alias = "say", alias = "empty", alias = "marked")]
+    Text {
+        #[serde(default, deserialize_with = "lenient_default")]
+        text: String,
+    },
+    Rich {
+        #[serde(default, deserialize_with = "lenient_default")]
+        text: String,
+    },
+    Mono {
+        #[serde(default, deserialize_with = "lenient_default")]
+        text: String,
+    },
+    Num {
+        #[serde(default, deserialize_with = "lenient_default")]
+        text: String,
+    },
+    #[serde(alias = "figure")]
+    Heading {
+        #[serde(default, deserialize_with = "lenient_default")]
+        text: String,
+    },
+    Title {
+        #[serde(default, deserialize_with = "lenient_default")]
+        text: String,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        sub: Option<String>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        subtitle: Option<String>,
+    },
+    Toned {
+        #[serde(default, deserialize_with = "lenient_default")]
+        text: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        mono: bool,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        tone: Option<ToneWire>,
+    },
+    #[serde(alias = "pill")]
+    Badge {
+        #[serde(default, deserialize_with = "lenient_default")]
+        text: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        hot: bool,
+    },
+    #[serde(alias = "markdown")]
+    Prose {
+        #[serde(default, deserialize_with = "lenient_opt")]
+        markdown: Option<String>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        text: Option<String>,
+    },
+    #[serde(alias = "diff")]
+    Code {
+        #[serde(default, deserialize_with = "lenient_opt")]
+        lang: Option<String>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        text: String,
+    },
+    Rule,
+    Button {
+        #[serde(default, deserialize_with = "lenient_default")]
+        label: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        action: String,
+        #[serde(default = "empty_object")]
+        args: Value,
+        #[serde(default, deserialize_with = "lenient_default")]
+        kind: ButtonKind,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        disabled: Option<bool>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        icon: Option<String>,
+    },
+    Link {
+        #[serde(default, deserialize_with = "lenient_default")]
+        label: String,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        to: Option<LinkWire>,
+    },
+    Toggle {
+        #[serde(default, deserialize_with = "lenient_opt")]
+        label: Option<String>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        key: String,
+    },
+    Switch {
+        #[serde(default, deserialize_with = "lenient_default")]
+        label: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        action: String,
+        #[serde(default = "empty_object")]
+        args: Value,
+        #[serde(default, deserialize_with = "lenient_default")]
+        on: bool,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        detail: Option<String>,
+    },
+    Segments {
+        #[serde(default, deserialize_with = "lenient_default")]
+        action: String,
+        #[serde(default = "empty_object")]
+        args: Value,
+        #[serde(default, deserialize_with = "some_value")]
+        picked: Option<Value>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        choices: Vec<OrIgnore<SegmentChoiceWire>>,
+    },
+    Section {
+        #[serde(default = "default_true", deserialize_with = "lenient_true")]
+        open: bool,
+        #[serde(default, deserialize_with = "lenient_default")]
+        title: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        lead: Vec<Value>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        children: Vec<Value>,
+    },
+    #[serde(alias = "field")]
+    Setting {
+        #[serde(default, deserialize_with = "lenient_default")]
+        label: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        children: Vec<Value>,
+    },
+    Header {
+        #[serde(default, deserialize_with = "lenient_default")]
+        title: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        meta: Vec<Value>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        right: Option<Vec<Value>>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        actions: Option<Vec<Value>>,
+    },
+    Table {
+        #[serde(default, deserialize_with = "lenient_opt")]
+        widths: Option<Vec<OrIgnore<f64>>>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        head: Vec<OrIgnore<String>>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        rows: Vec<OrIgnore<Vec<Value>>>,
+    },
+    Rows {
+        #[serde(default, deserialize_with = "lenient_default")]
+        rows: Vec<OrIgnore<KeyValueWire>>,
+    },
+    #[serde(alias = "search")]
+    Input {
+        #[serde(default, deserialize_with = "lenient_default")]
+        id: String,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        placeholder: Option<String>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        label: Option<String>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        multiline: bool,
+        #[serde(default, deserialize_with = "lenient_default")]
+        keep: bool,
+        #[serde(default, deserialize_with = "lenient_default")]
+        secret: bool,
+        #[serde(default, deserialize_with = "lenient_default")]
+        local: bool,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        action: Option<String>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        submit: Option<String>,
+        #[serde(default = "empty_object")]
+        args: Value,
+    },
+    Graph {
+        #[serde(default, deserialize_with = "lenient_opt")]
+        height: Option<f64>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        nodes: Vec<OrIgnore<GraphNodeWire>>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        edges: Vec<OrIgnore<[String; 2]>>,
+    },
+    Status {
+        #[serde(default, deserialize_with = "lenient_opt")]
+        state: Option<String>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        count: Option<ScalarText>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        label: Option<String>,
+    },
+    #[serde(
+        alias = "rule_row",
+        alias = "server",
+        alias = "change",
+        alias = "note"
+    )]
+    Step(Box<StepWire>),
+    Tabs {
+        #[serde(default, deserialize_with = "lenient_default")]
+        before: Vec<Value>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        id: Option<String>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        active: Option<TabActive>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        tabs: Option<Vec<OrIgnore<TabWire>>>,
+    },
+    Board {
+        #[serde(default, deserialize_with = "lenient_default")]
+        columns: Vec<OrIgnore<BoardColumnWire>>,
+    },
+    Bars {
+        #[serde(default, deserialize_with = "present_lenient_u64")]
+        lit: Option<u64>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        total: Option<u64>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        look: Option<String>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        bars: Vec<OrIgnore<BarWire>>,
+    },
+    Gap,
+    Spacer,
+}
+
 struct PieceLowerer<'a> {
     source: Option<&'a PieceSource<'a>>,
     next_id: u64,
@@ -773,10 +1311,10 @@ impl<'a> PieceLowerer<'a> {
         }
     }
 
-    fn qualify_link(&self, to: &Value) -> Option<Link> {
-        let link = match to {
-            Value::String(page) => Link::page(page),
-            _ => serde_json::from_value::<Link>(to.clone()).ok()?,
+    fn qualify_link(&self, to: Option<LinkWire>) -> Option<Link> {
+        let link = match to? {
+            LinkWire::Page(page) => Link::page(page),
+            LinkWire::Link(link) => link,
         };
         if link.page.trim().is_empty()
             || link.plugin.as_ref().is_some_and(|p| p.trim().is_empty())
@@ -789,56 +1327,60 @@ impl<'a> PieceLowerer<'a> {
         }
     }
 
-    fn lower_list(&mut self, value: &Value, depth: usize) -> Vec<PlanNode> {
-        value
-            .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .take(MAX_CHILDREN)
-                    .map(|item| self.lower(item, depth))
-                    .collect()
-            })
-            .unwrap_or_default()
+    fn lower_list(&mut self, items: &[Value], depth: usize) -> Vec<PlanNode> {
+        items
+            .iter()
+            .take(MAX_CHILDREN)
+            .map(|item| self.lower(item, depth))
+            .collect()
     }
 
     fn lower(&mut self, value: &Value, depth: usize) -> PlanNode {
         if depth > MAX_DEPTH {
             return text_node(String::new());
         }
-        let Some(obj) = value.as_object() else {
-            return match value {
-                Value::String(s) => text_node(s.clone()),
-                _ => text_node(String::new()),
-            };
+        let wire = match WireNode::deserialize(value) {
+            Ok(wire) => wire,
+            Err(_) => return text_node(String::new()),
         };
-        let piece =
-            obj.get("piece").and_then(Value::as_str).unwrap_or_default();
-        let next = depth + 1;
+        match wire {
+            WireNode::Text(text) => text_node(text),
+            WireNode::Empty(_) => text_node(String::new()),
+            WireNode::Fallback(fallback) => text_node(
+                fallback
+                    .text
+                    .or(fallback.label)
+                    .or(fallback.name)
+                    .unwrap_or_default(),
+            ),
+            WireNode::Piece(piece) => self.lower_piece(*piece, depth + 1),
+        }
+    }
+
+    fn lower_piece(&mut self, piece: PieceWire, next: usize) -> PlanNode {
         match piece {
-            "stack" | "scroll" | "modal" => {
+            PieceWire::Stack { children } => PlanNode::Stack {
+                key: None,
+                children: self.lower_list(&children, next),
+            },
+            PieceWire::Modal {
+                title,
+                children: raw_children,
+                dismiss,
+            } => {
                 let mut children = Vec::new();
-                if piece == "modal" {
-                    let title = str_field(obj, "title");
-                    if !title.is_empty() {
-                        children.push(styled_text(
-                            title,
-                            Some(TextHierarchy::Heading),
-                            None,
-                        ));
-                    }
+                if !title.is_empty() {
+                    children.push(styled_text(
+                        title,
+                        Some(TextHierarchy::Heading),
+                        None,
+                    ));
                 }
-                children.extend(self.lower_list(
-                    obj.get("children").unwrap_or(&Value::Null),
-                    next,
-                ));
-                if piece == "modal"
-                    && let Some(dismiss) =
-                        obj.get("dismiss").and_then(Value::as_str)
-                {
+                children.extend(self.lower_list(&raw_children, next));
+                if let Some(dismiss) = dismiss {
                     let key = self.alloc_key("dismiss");
                     let binding = self.bind(Act::Plugin {
-                        action: self.qualify_action(dismiss),
+                        action: self.qualify_action(&dismiss),
                         args: Value::Null,
                     });
                     children.push(PlanNode::Styled {
@@ -858,44 +1400,37 @@ impl<'a> PieceLowerer<'a> {
                     children,
                 }
             }
-            "list" => PlanNode::Stack {
+            PieceWire::List { items } => PlanNode::Stack {
                 key: None,
-                children: self
-                    .lower_list(obj.get("items").unwrap_or(&Value::Null), next),
+                children: self.lower_list(&items, next),
             },
-            "card" => PlanNode::Styled {
+            PieceWire::Card { children } => PlanNode::Styled {
                 style: Style {
                     surface: Some(Surface::Card),
                     ..Default::default()
                 },
                 content: Box::new(PlanNode::Stack {
                     key: None,
-                    children: self.lower_list(
-                        obj.get("children").unwrap_or(&Value::Null),
-                        next,
-                    ),
+                    children: self.lower_list(&children, next),
                 }),
             },
-            "ask" => {
+            PieceWire::Ask {
+                text,
+                answers,
+                children: raw_children,
+            } => {
                 let mut children = Vec::new();
-                let text = str_field(obj, "text");
                 if !text.is_empty() {
                     children.push(text_node(text));
                 }
-                let answers = self.lower_list(
-                    obj.get("answers").unwrap_or(&Value::Null),
-                    next,
-                );
+                let answers = self.lower_list(&answers, next);
                 if !answers.is_empty() {
                     children.push(PlanNode::Stack {
                         key: None,
                         children: answers,
                     });
                 }
-                children.extend(self.lower_list(
-                    obj.get("children").unwrap_or(&Value::Null),
-                    next,
-                ));
+                children.extend(self.lower_list(&raw_children, next));
                 PlanNode::Styled {
                     style: Style {
                         surface: Some(Surface::Card),
@@ -907,52 +1442,36 @@ impl<'a> PieceLowerer<'a> {
                     }),
                 }
             }
-            "row" | "line" => {
-                let children = self.lower_list(
-                    obj.get("children").unwrap_or(&Value::Null),
-                    next,
-                );
-                PlanNode::Row {
-                    key: None,
-                    children,
-                }
-            }
-            "text" | "say" | "empty" | "marked" => {
-                text_node(str_field(obj, "text"))
-            }
-            "rich" => PlanNode::Prose {
+            PieceWire::Row { children } => PlanNode::Row {
                 key: None,
-                markdown: str_field(obj, "text"),
+                children: self.lower_list(&children, next),
             },
-            "mono" => styled_text(
-                str_field(obj, "text"),
-                Some(TextHierarchy::Mono),
-                None,
-            ),
-            "num" => PlanNode::Badge {
+            PieceWire::Text { text } => text_node(text),
+            PieceWire::Rich { text } => PlanNode::Prose {
                 key: None,
-                text: str_field(obj, "text"),
+                markdown: text,
+            },
+            PieceWire::Mono { text } => {
+                styled_text(text, Some(TextHierarchy::Mono), None)
+            }
+            PieceWire::Num { text } => PlanNode::Badge {
+                key: None,
+                text,
                 hot: false,
             },
-            "heading" => styled_text(
-                str_field(obj, "text"),
-                Some(TextHierarchy::Heading),
-                None,
-            ),
-            "title" => {
-                let mut children = vec![styled_text(
-                    str_field(obj, "text"),
-                    Some(TextHierarchy::Title),
-                    None,
-                )];
-                if let Some(sub) = obj
-                    .get("sub")
-                    .or_else(|| obj.get("subtitle"))
-                    .and_then(Value::as_str)
-                    && !sub.is_empty()
-                {
+            PieceWire::Heading { text } => {
+                styled_text(text, Some(TextHierarchy::Heading), None)
+            }
+            PieceWire::Title {
+                text,
+                sub,
+                subtitle,
+            } => {
+                let mut children =
+                    vec![styled_text(text, Some(TextHierarchy::Title), None)];
+                if let Some(sub) = sub.or(subtitle).filter(|s| !s.is_empty()) {
                     children.push(styled_text(
-                        sub.to_owned(),
+                        sub,
                         Some(TextHierarchy::Caption),
                         None,
                     ));
@@ -962,74 +1481,48 @@ impl<'a> PieceLowerer<'a> {
                     children,
                 }
             }
-            "toned" => styled_text(
-                str_field(obj, "text"),
-                obj.get("mono")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                    .then_some(TextHierarchy::Mono),
-                parse_tone(obj.get("tone").and_then(Value::as_str)),
+            PieceWire::Toned { text, mono, tone } => styled_text(
+                text,
+                mono.then_some(TextHierarchy::Mono),
+                tone.map(Into::into),
             ),
-            "figure" => styled_text(
-                str_field(obj, "text"),
-                Some(TextHierarchy::Heading),
-                None,
-            ),
-            "pill" | "badge" => PlanNode::Badge {
+            PieceWire::Badge { text, hot } => PlanNode::Badge {
                 key: None,
-                text: str_field(obj, "text"),
-                hot: obj.get("hot").and_then(Value::as_bool).unwrap_or(false),
+                text,
+                hot,
             },
-            "markdown" | "prose" => PlanNode::Prose {
+            PieceWire::Prose { markdown, text } => PlanNode::Prose {
                 key: None,
-                markdown: obj
-                    .get("markdown")
-                    .or_else(|| obj.get("text"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
+                markdown: markdown.or(text).unwrap_or_default(),
             },
-            "code" | "diff" => PlanNode::Code {
+            PieceWire::Code { lang, text } => PlanNode::Code {
                 key: None,
-                lang: obj
-                    .get("lang")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                text: str_field(obj, "text"),
+                lang,
+                text,
             },
-            "rule" => PlanNode::Rule { key: None },
-            "button" => {
-                let raw_label = str_field(obj, "label");
+            PieceWire::Rule => PlanNode::Rule { key: None },
+            PieceWire::Button {
+                label: raw_label,
+                action,
+                args,
+                kind,
+                disabled,
+                icon,
+            } => {
                 let label = if raw_label.trim().is_empty() {
                     "Action".to_owned()
                 } else {
                     raw_label
                 };
-                let action = obj
-                    .get("action")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                let args = obj.get("args").cloned().unwrap_or(json!({}));
                 let key = self.alloc_key("btn");
                 let binding = self.bind(Act::Plugin {
-                    action: self.qualify_action(action),
+                    action: self.qualify_action(&action),
                     args,
                 });
-                let variant = match obj.get("kind").and_then(Value::as_str) {
-                    Some("primary") => Some(ButtonVariant::Primary),
-                    Some("danger") => Some(ButtonVariant::Danger),
-                    Some("plain" | "ghost") => Some(ButtonVariant::Ghost),
-                    _ => Some(ButtonVariant::Secondary),
-                };
-                let disabled = obj.get("disabled").and_then(Value::as_bool);
-                let icon = obj
-                    .get("icon")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
+                let icon = icon.filter(|s| !s.is_empty());
                 PlanNode::Styled {
                     style: Style {
-                        variant,
+                        variant: Some(kind.into()),
                         disabled,
                         icon,
                         ..Default::default()
@@ -1041,9 +1534,7 @@ impl<'a> PieceLowerer<'a> {
                     }),
                 }
             }
-            "link" => {
-                let label = str_field(obj, "label");
-                let to = obj.get("to").unwrap_or(&Value::Null);
+            PieceWire::Link { label, to } => {
                 let Some(link) = self.qualify_link(to) else {
                     return text_node(label);
                 };
@@ -1061,17 +1552,12 @@ impl<'a> PieceLowerer<'a> {
                     }),
                 }
             }
-            "toggle" => {
-                let label = obj
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Toggle")
-                    .to_owned();
-                let ui_key = str_field(obj, "key");
+            PieceWire::Toggle { label, key: ui_key } => {
+                let label = label.unwrap_or_else(|| "Toggle".to_owned());
                 let key = self.alloc_key("toggle");
                 let binding = self.bind(Act::Ui {
                     key: ui_key,
-                    value: Some(json!(true)),
+                    value: Some(Value::Bool(true)),
                 });
                 PlanNode::Button {
                     key,
@@ -1079,12 +1565,13 @@ impl<'a> PieceLowerer<'a> {
                     binding,
                 }
             }
-            "switch" => {
-                let label = str_field(obj, "label");
-                let action = str_field(obj, "action");
-                let args = obj.get("args").cloned().unwrap_or(json!({}));
-                let on =
-                    obj.get("on").and_then(Value::as_bool).unwrap_or(false);
+            PieceWire::Switch {
+                label,
+                action,
+                args,
+                on,
+                detail,
+            } => {
                 let key = self.alloc_key("switch");
                 let binding = self.bind(Act::Plugin {
                     action: self.qualify_action(&action),
@@ -1102,17 +1589,13 @@ impl<'a> PieceLowerer<'a> {
                         binding,
                     }),
                 };
-                if let Some(detail) = obj
-                    .get("detail")
-                    .and_then(Value::as_str)
-                    .filter(|d| !d.is_empty())
-                {
+                if let Some(detail) = detail.filter(|d| !d.is_empty()) {
                     PlanNode::Stack {
                         key: None,
                         children: vec![
                             switch,
                             styled_text(
-                                detail.to_owned(),
+                                detail,
                                 Some(TextHierarchy::Caption),
                                 None,
                             ),
@@ -1122,28 +1605,20 @@ impl<'a> PieceLowerer<'a> {
                     switch
                 }
             }
-            "segments" => {
-                let action = str_field(obj, "action");
-                let args = obj.get("args").cloned().unwrap_or(json!({}));
-                let picked = obj.get("picked");
-                let choices = obj
-                    .get("choices")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+            PieceWire::Segments {
+                action,
+                args,
+                picked,
+                choices,
+            } => {
                 let children = choices
                     .into_iter()
                     .map(|choice| {
-                        let label = choice
-                            .get("label")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        let val =
-                            choice.get("value").cloned().unwrap_or(Value::Null);
-                        let is_selected = picked.is_some_and(|p| p == &val);
+                        let SegmentChoiceWire { label, value: val } =
+                            choice.unwrap_or_default();
+                        let is_selected = picked.as_ref() == Some(&val);
                         let mut call_args = args.clone();
-                        if let Some(map) = call_args.as_object_mut() {
+                        if let Value::Object(map) = &mut call_args {
                             map.insert("value".into(), val);
                         }
                         let key = self.alloc_key("seg");
@@ -1170,10 +1645,13 @@ impl<'a> PieceLowerer<'a> {
                     children,
                 }
             }
-            "section" => {
+            PieceWire::Section {
+                open,
+                title,
+                lead,
+                children: body,
+            } => {
                 let mut children = Vec::new();
-                let open =
-                    obj.get("open").and_then(Value::as_bool).unwrap_or(true);
                 let chevron = if open { "down" } else { "chevron" };
                 let mut lead_children = vec![PlanNode::Styled {
                     style: Style {
@@ -1182,7 +1660,6 @@ impl<'a> PieceLowerer<'a> {
                     },
                     content: Box::new(text_node(String::new())),
                 }];
-                let title = str_field(obj, "title");
                 if !title.is_empty() {
                     lead_children.push(styled_text(
                         title,
@@ -1190,9 +1667,7 @@ impl<'a> PieceLowerer<'a> {
                         None,
                     ));
                 }
-                if let Some(lead) = obj.get("lead") {
-                    lead_children.extend(self.lower_list(lead, next));
-                }
+                lead_children.extend(self.lower_list(&lead, next));
                 children.push(PlanNode::Styled {
                     style: Style {
                         align: Some(Alignment::Center),
@@ -1204,21 +1679,21 @@ impl<'a> PieceLowerer<'a> {
                         children: lead_children,
                     }),
                 });
-                if let Some(body) = obj.get("children") {
-                    let body_nodes = self.lower_list(body, next);
-                    if !body_nodes.is_empty() {
-                        children.push(PlanNode::Rule { key: None });
-                        children.extend(body_nodes);
-                    }
+                let body_nodes = self.lower_list(&body, next);
+                if !body_nodes.is_empty() {
+                    children.push(PlanNode::Rule { key: None });
+                    children.extend(body_nodes);
                 }
                 PlanNode::Stack {
                     key: None,
                     children,
                 }
             }
-            "setting" | "field" => {
+            PieceWire::Setting {
+                label,
+                children: body,
+            } => {
                 let mut children = Vec::new();
-                let label = str_field(obj, "label");
                 if !label.is_empty() {
                     children.push(styled_text(
                         label,
@@ -1226,32 +1701,29 @@ impl<'a> PieceLowerer<'a> {
                         None,
                     ));
                 }
-                if let Some(body) = obj.get("children") {
-                    children.extend(self.lower_list(body, next));
-                }
+                children.extend(self.lower_list(&body, next));
                 PlanNode::Stack {
                     key: None,
                     children,
                 }
             }
-            "header" => {
+            PieceWire::Header {
+                title,
+                meta,
+                right,
+                actions,
+            } => {
                 let mut children = Vec::new();
-                if let Some(title) = obj.get("title").and_then(Value::as_str)
-                    && !title.is_empty()
-                {
+                if !title.is_empty() {
                     children.push(styled_text(
-                        title.to_owned(),
+                        title,
                         Some(TextHierarchy::Title),
                         None,
                     ));
                 }
-                if let Some(meta) = obj.get("meta") {
-                    children.extend(self.lower_list(meta, next));
-                }
-                if let Some(right) =
-                    obj.get("right").or_else(|| obj.get("actions"))
-                {
-                    let actions = self.lower_list(right, next);
+                children.extend(self.lower_list(&meta, next));
+                if let Some(right) = right.or(actions) {
+                    let actions = self.lower_list(&right, next);
                     if !actions.is_empty() {
                         children.push(spacer_node());
                         children.extend(actions);
@@ -1269,26 +1741,26 @@ impl<'a> PieceLowerer<'a> {
                     }),
                 }
             }
-            "table" => {
-                let widths: Option<Vec<f64>> = obj
-                    .get("widths")
-                    .and_then(Value::as_array)
+            PieceWire::Table {
+                widths,
+                head,
+                rows: body,
+            } => {
+                let widths: Option<Vec<f64>> = widths
                     .map(|arr| {
-                        arr.iter()
-                            .map(|v| v.as_f64().unwrap_or(1.0).max(0.1))
+                        arr.into_iter()
+                            .map(|v| v.into_option().unwrap_or(1.0).max(0.1))
                             .collect()
                     })
                     .filter(|ws: &Vec<f64>| !ws.is_empty());
                 let mut rows = Vec::new();
-                if let Some(head) = obj.get("head").and_then(Value::as_array)
-                    && !head.is_empty()
-                {
+                if !head.is_empty() {
                     let cells = head
-                        .iter()
+                        .into_iter()
                         .enumerate()
                         .map(|(col_idx, h)| {
                             let label = styled_text(
-                                h.as_str().unwrap_or_default().to_owned(),
+                                h.unwrap_or_default(),
                                 Some(TextHierarchy::Caption),
                                 None,
                             );
@@ -1308,97 +1780,76 @@ impl<'a> PieceLowerer<'a> {
                         }),
                     });
                 }
-                if let Some(body) = obj.get("rows").and_then(Value::as_array) {
-                    for row in body.iter().take(MAX_CHILDREN) {
-                        let cells = self
-                            .lower_list(row, next)
-                            .into_iter()
-                            .enumerate()
-                            .map(|(col_idx, cell)| {
-                                table_cell(cell, widths.as_deref(), col_idx)
-                            })
-                            .collect();
-                        rows.push(PlanNode::Styled {
-                            style: Style {
-                                align: Some(Alignment::Start),
-                                spacing: Some(Spacing::Normal),
-                                ..Default::default()
-                            },
-                            content: Box::new(PlanNode::Row {
-                                key: None,
-                                children: cells,
-                            }),
-                        });
-                    }
+                for row in body.into_iter().take(MAX_CHILDREN) {
+                    let row_cells = row.unwrap_or_default();
+                    let cells = self
+                        .lower_list(&row_cells, next)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(col_idx, cell)| {
+                            table_cell(cell, widths.as_deref(), col_idx)
+                        })
+                        .collect();
+                    rows.push(PlanNode::Styled {
+                        style: Style {
+                            align: Some(Alignment::Start),
+                            spacing: Some(Spacing::Normal),
+                            ..Default::default()
+                        },
+                        content: Box::new(PlanNode::Row {
+                            key: None,
+                            children: cells,
+                        }),
+                    });
                 }
                 PlanNode::Stack {
                     key: None,
                     children: rows,
                 }
             }
-            "rows" => {
-                let rows = obj
-                    .get("rows")
-                    .and_then(Value::as_array)
-                    .map(|entries| {
-                        entries
-                            .iter()
-                            .take(MAX_CHILDREN)
-                            .map(|entry| {
-                                let k = entry
-                                    .get("key")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default()
-                                    .to_owned();
-                                let v = entry
-                                    .get("value")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default()
-                                    .to_owned();
-                                PlanNode::Row {
-                                    key: None,
-                                    children: vec![
-                                        styled_text(
-                                            k,
-                                            Some(TextHierarchy::Caption),
-                                            None,
-                                        ),
-                                        text_node(v),
-                                    ],
-                                }
-                            })
-                            .collect()
+            PieceWire::Rows { rows } => {
+                let rows = rows
+                    .into_iter()
+                    .take(MAX_CHILDREN)
+                    .map(|entry| {
+                        let KeyValueWire { key, value } =
+                            entry.unwrap_or_default();
+                        PlanNode::Row {
+                            key: None,
+                            children: vec![
+                                styled_text(
+                                    key,
+                                    Some(TextHierarchy::Caption),
+                                    None,
+                                ),
+                                text_node(value),
+                            ],
+                        }
                     })
-                    .unwrap_or_default();
+                    .collect();
                 PlanNode::Stack {
                     key: None,
                     children: rows,
                 }
             }
-            "input" | "search" => {
-                let raw_id =
-                    obj.get("id").and_then(Value::as_str).unwrap_or_default();
-                let placeholder = obj
-                    .get("placeholder")
-                    .or_else(|| obj.get("label"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-                let multiline = obj
-                    .get("multiline")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                let keep =
-                    obj.get("keep").and_then(Value::as_bool).unwrap_or(false);
-                let secret =
-                    obj.get("secret").and_then(Value::as_bool).unwrap_or(false);
-                let local =
-                    obj.get("local").and_then(Value::as_bool).unwrap_or(false);
+            PieceWire::Input {
+                id: raw_id,
+                placeholder,
+                label,
+                multiline,
+                keep,
+                secret,
+                local,
+                action,
+                submit,
+                args,
+            } => {
+                let placeholder = placeholder.or(label);
 
                 // If `action` is explicitly set alongside a `submit` button
                 // label (as in sandbox/form specs), render the input plus an
                 // explicit submit button.
-                if let Some(action) = obj.get("action").and_then(Value::as_str)
-                {
+                if let Some(action) = action {
                     let mut children = Vec::new();
                     children.push(PlanNode::Styled {
                         style: Style {
@@ -1413,19 +1864,16 @@ impl<'a> PieceLowerer<'a> {
                         }),
                     });
                     if let Some(submit_label) =
-                        obj.get("submit").and_then(Value::as_str)
-                        && !submit_label.trim().is_empty()
+                        submit.filter(|s| !s.trim().is_empty())
                     {
-                        let args =
-                            obj.get("args").cloned().unwrap_or(json!({}));
                         let key = self.alloc_key("submit");
                         let binding = self.bind(Act::Plugin {
-                            action: self.qualify_action(action),
+                            action: self.qualify_action(&action),
                             args,
                         });
                         children.push(PlanNode::Button {
                             key,
-                            label: submit_label.to_owned(),
+                            label: submit_label,
                             binding,
                         });
                     }
@@ -1438,28 +1886,26 @@ impl<'a> PieceLowerer<'a> {
                 let field = if raw_id.is_empty() {
                     self.alloc_key("input").0
                 } else {
-                    self.own_id(raw_id)
+                    self.own_id(&raw_id)
                 };
                 let key = self.alloc_key("input");
-                let submit =
-                    obj.get("submit").and_then(Value::as_str).map(|s| {
-                        let qualified = if self
-                            .source
-                            .and_then(|source| source.submit_action)
-                            == Some(s)
+                let submit = submit.map(|s| {
+                    let qualified =
+                        if self.source.and_then(|source| source.submit_action)
+                            == Some(s.as_str())
                         {
                             self.qualify_action(&format!("{s}/{field}"))
                         } else {
-                            self.qualify_action(s)
+                            self.qualify_action(&s)
                         };
-                        self.bind(Act::Submit {
-                            field: field.clone(),
-                            action: qualified,
-                            keep,
-                            secret,
-                            local,
-                        })
-                    });
+                    self.bind(Act::Submit {
+                        field: field.clone(),
+                        action: qualified,
+                        keep,
+                        secret,
+                        local,
+                    })
+                });
                 self.inputs.insert(
                     field.clone(),
                     InputMeta {
@@ -1477,85 +1923,50 @@ impl<'a> PieceLowerer<'a> {
                     submit,
                 }
             }
-            "graph" => {
-                let height = obj
-                    .get("height")
-                    .and_then(Value::as_f64)
+            PieceWire::Graph {
+                height,
+                nodes,
+                edges,
+            } => {
+                let height = height
                     .and_then(|h| GraphHeight::try_from(h).ok())
                     .unwrap_or_default();
-                let nodes = obj
-                    .get("nodes")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .take(MAX_CHILDREN)
-                            .enumerate()
-                            .map(|(idx, n)| {
-                                let id = n
-                                    .get("id")
-                                    .and_then(Value::as_str)
-                                    .map(str::to_owned)
-                                    .unwrap_or_else(|| format!("n-{idx}"));
-                                let label = n
-                                    .get("label")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or(&id)
-                                    .to_owned();
-                                let x = n
-                                    .get("x")
-                                    .and_then(Value::as_f64)
-                                    .unwrap_or(0.5)
-                                    .clamp(0.0, 1.0);
-                                let y = n
-                                    .get("y")
-                                    .and_then(Value::as_f64)
-                                    .unwrap_or(0.5)
-                                    .clamp(0.0, 1.0);
-                                let binding = n
-                                    .get("to")
-                                    .and_then(|to| self.qualify_link(to))
-                                    .map(|link| self.bind(Act::Navigate(link)));
-                                PlanGraphNode {
-                                    id: NodeKey(id),
-                                    label,
-                                    x: Coordinate::try_from(x).unwrap_or_else(
-                                        |_| Coordinate::try_from(0.5).unwrap(),
-                                    ),
-                                    y: Coordinate::try_from(y).unwrap_or_else(
-                                        |_| Coordinate::try_from(0.5).unwrap(),
-                                    ),
-                                    tone: parse_tone(
-                                        n.get("tone").and_then(Value::as_str),
-                                    )
-                                    .unwrap_or_default(),
-                                    focus: n
-                                        .get("focus")
-                                        .and_then(Value::as_bool)
-                                        .unwrap_or(false),
-                                    binding,
-                                }
-                            })
-                            .collect()
+                let nodes = nodes
+                    .into_iter()
+                    .take(MAX_CHILDREN)
+                    .enumerate()
+                    .map(|(idx, n)| {
+                        let node = n.unwrap_or_default();
+                        let id = node.id.unwrap_or_else(|| format!("n-{idx}"));
+                        let label = node.label.unwrap_or_else(|| id.clone());
+                        let x = node.x.unwrap_or(0.5).clamp(0.0, 1.0);
+                        let y = node.y.unwrap_or(0.5).clamp(0.0, 1.0);
+                        let binding = self
+                            .qualify_link(node.to)
+                            .map(|link| self.bind(Act::Navigate(link)));
+                        PlanGraphNode {
+                            id: NodeKey(id),
+                            label,
+                            x: Coordinate::try_from(x).unwrap_or_else(|_| {
+                                Coordinate::try_from(0.5).unwrap()
+                            }),
+                            y: Coordinate::try_from(y).unwrap_or_else(|_| {
+                                Coordinate::try_from(0.5).unwrap()
+                            }),
+                            tone: node.tone.map(Into::into).unwrap_or_default(),
+                            focus: node.focus,
+                            binding,
+                        }
                     })
-                    .unwrap_or_default();
-                let edges = obj
-                    .get("edges")
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .take(MAX_CHILDREN)
-                            .filter_map(|e| {
-                                let pair = e.as_array()?;
-                                let from = pair.first()?.as_str()?;
-                                let to = pair.get(1)?.as_str()?;
-                                Some([
-                                    NodeKey(from.to_owned()),
-                                    NodeKey(to.to_owned()),
-                                ])
-                            })
-                            .collect()
+                    .collect();
+                let edges = edges
+                    .into_iter()
+                    .take(MAX_CHILDREN)
+                    .filter_map(|e| {
+                        let [from, to] = e.into_option()?;
+                        Some([NodeKey(from), NodeKey(to)])
                     })
-                    .unwrap_or_default();
+                    .collect();
                 PlanNode::Graph {
                     key: self.alloc_key("graph"),
                     height,
@@ -1563,27 +1974,14 @@ impl<'a> PieceLowerer<'a> {
                     edges,
                 }
             }
-            "status" => {
-                let mark = obj
-                    .get("state")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-                let count = obj.get("count").and_then(|v| {
-                    v.as_u64()
-                        .map(|n| n.to_string())
-                        .or_else(|| v.as_i64().map(|n| n.to_string()))
-                        .or_else(|| {
-                            v.as_str()
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_owned)
-                        })
-                });
-                let label = obj
-                    .get("label")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
+            PieceWire::Status {
+                state,
+                count,
+                label,
+            } => {
+                let mark = state.filter(|s| !s.is_empty());
+                let count = count.and_then(ScalarText::into_non_empty);
+                let label = label.filter(|s| !s.is_empty());
                 let text = match (count, label) {
                     (Some(c), Some(l)) if !l.contains(&c) => {
                         format!("{c} {l}")
@@ -1601,26 +1999,41 @@ impl<'a> PieceLowerer<'a> {
                     content: Box::new(text_node(text)),
                 }
             }
-            "step" | "rule_row" | "server" | "change" | "note" => {
+            PieceWire::Step(step) => {
+                let StepWire {
+                    tool,
+                    title,
+                    label,
+                    name,
+                    verb,
+                    subject,
+                    text,
+                    receipt,
+                    detail,
+                    sub,
+                    summary,
+                    to,
+                    action,
+                    args,
+                    children: raw_children,
+                    body,
+                } = *step;
                 let mut children = Vec::new();
                 for field in [
-                    "tool", "title", "label", "name", "verb", "subject",
-                    "text", "receipt", "detail", "sub", "summary",
+                    &tool, &title, &label, &name, &verb, &subject, &text,
+                    &receipt, &detail, &sub, &summary,
                 ] {
-                    if let Some(s) = obj.get(field).and_then(Value::as_str)
+                    if let Some(s) = field
                         && !s.is_empty()
                     {
-                        children.push(text_node(s.to_owned()));
+                        children.push(text_node(s.clone()));
                     }
                 }
-                if let Some(link) =
-                    obj.get("to").and_then(|to| self.qualify_link(to))
-                {
+                if let Some(link) = self.qualify_link(to) {
                     let key = self.alloc_key("link");
                     let binding = self.bind(Act::Navigate(link));
-                    let label = obj
-                        .get("title")
-                        .and_then(Value::as_str)
+                    let label = title
+                        .as_deref()
                         .filter(|s| !s.is_empty())
                         .unwrap_or("Open")
                         .to_owned();
@@ -1635,18 +2048,14 @@ impl<'a> PieceLowerer<'a> {
                             binding,
                         }),
                     });
-                } else if let Some(action) =
-                    obj.get("action").and_then(Value::as_str)
-                {
-                    let args = obj.get("args").cloned().unwrap_or(json!({}));
+                } else if let Some(action) = action {
                     let key = self.alloc_key("act");
                     let binding = self.bind(Act::Plugin {
-                        action: self.qualify_action(action),
+                        action: self.qualify_action(&action),
                         args,
                     });
-                    let label = obj
-                        .get("title")
-                        .and_then(Value::as_str)
+                    let label = title
+                        .as_deref()
                         .filter(|s| !s.is_empty())
                         .unwrap_or("Open")
                         .to_owned();
@@ -1662,77 +2071,66 @@ impl<'a> PieceLowerer<'a> {
                         }),
                     });
                 }
-                if let Some(body) = obj.get("children") {
-                    children.extend(self.lower_list(body, next));
-                }
-                if let Some(body) = obj.get("body") {
-                    children.push(self.lower(body, next));
+                children.extend(self.lower_list(&raw_children, next));
+                if let Some(body) = body {
+                    children.push(self.lower(&body, next));
                 }
                 PlanNode::Stack {
                     key: None,
                     children,
                 }
             }
-            "tabs" => {
+            PieceWire::Tabs {
+                before,
+                id,
+                active,
+                tabs,
+            } => {
                 let mut children = Vec::new();
-                let mut bar_children = Vec::new();
-                if let Some(before) = obj.get("before") {
-                    bar_children.extend(self.lower_list(before, next));
-                }
-                let raw_id =
-                    obj.get("id").and_then(Value::as_str).unwrap_or("tabs");
-                let tab_ui_key = self.own_id(raw_id);
-                let tabs = obj.get("tabs").and_then(Value::as_array);
+                let mut bar_children = self.lower_list(&before, next);
+                let tab_ui_key = self.own_id(id.as_deref().unwrap_or("tabs"));
+                let tabs: Option<Vec<TabWire>> = tabs.map(|arr| {
+                    arr.into_iter().map(OrIgnore::unwrap_or_default).collect()
+                });
                 let active_idx = tabs
-                    .map(|arr| {
-                        if let Some(idx) =
-                            obj.get("active").and_then(Value::as_u64)
-                        {
-                            return (idx as usize)
-                                .min(arr.len().saturating_sub(1));
+                    .as_deref()
+                    .map(|arr| match active.as_ref() {
+                        Some(TabActive::Index(idx)) => {
+                            (*idx as usize).min(arr.len().saturating_sub(1))
                         }
-                        if let Some(name) =
-                            obj.get("active").and_then(Value::as_str)
-                            && let Some(pos) = arr.iter().position(|t| {
-                                t.get("label").and_then(Value::as_str)
-                                    == Some(name)
-                            })
-                        {
-                            return pos;
-                        }
-                        arr.iter()
-                            .position(|t| {
-                                t.get("selected").and_then(Value::as_bool)
-                                    == Some(true)
-                                    || t.get("active").and_then(Value::as_bool)
-                                        == Some(true)
-                            })
-                            .unwrap_or(0)
+                        Some(TabActive::Label(name)) => arr
+                            .iter()
+                            .position(|t| t.label.as_deref() == Some(name))
+                            .unwrap_or_else(|| {
+                                arr.iter()
+                                    .position(|t| t.selected || t.active)
+                                    .unwrap_or(0)
+                            }),
+                        None => arr
+                            .iter()
+                            .position(|t| t.selected || t.active)
+                            .unwrap_or(0),
                     })
                     .unwrap_or(0);
-                if let Some(tabs) = tabs {
+                if let Some(tabs) = tabs.as_deref() {
                     for (idx, tab) in tabs.iter().take(MAX_CHILDREN).enumerate()
                     {
-                        let raw_label = tab
-                            .get("label")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default();
-                        let label = if raw_label.trim().is_empty() {
-                            format!("Tab {}", idx + 1)
-                        } else {
-                            raw_label.to_owned()
+                        let label = match tab.label.as_deref() {
+                            Some(s) if !s.trim().is_empty() => s.to_owned(),
+                            _ => format!("Tab {}", idx + 1),
                         };
-                        let badge = tab.get("badge").and_then(|v| {
-                            v.as_str()
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_owned)
-                                .or_else(|| v.as_u64().map(|n| n.to_string()))
-                                .or_else(|| v.as_i64().map(|n| n.to_string()))
+                        let badge = tab.badge.as_ref().and_then(|b| match b {
+                            ScalarText::Str(s) if !s.is_empty() => {
+                                Some(s.clone())
+                            }
+                            ScalarText::Str(_) => None,
+                            ScalarText::U64(n) => Some(n.to_string()),
+                            ScalarText::I64(n) => Some(n.to_string()),
                         });
                         let key = self.alloc_key("tab");
                         let binding = self.bind(Act::Ui {
                             key: tab_ui_key.clone(),
-                            value: Some(json!(idx)),
+                            value: Some(Value::from(idx)),
                         });
                         bar_children.push(PlanNode::Styled {
                             style: Style {
@@ -1763,40 +2161,30 @@ impl<'a> PieceLowerer<'a> {
                     });
                 }
                 if let Some(active_tab) =
-                    tabs.and_then(|arr| arr.get(active_idx))
-                    && let Some(body) = active_tab.get("children")
+                    tabs.as_deref().and_then(|arr| arr.get(active_idx))
                 {
-                    children.extend(self.lower_list(body, next));
+                    children
+                        .extend(self.lower_list(&active_tab.children, next));
                 }
                 PlanNode::Stack {
                     key: None,
                     children,
                 }
             }
-            "board" => {
+            PieceWire::Board { columns } => {
                 let mut children = Vec::new();
-                if let Some(cols) = obj.get("columns").and_then(Value::as_array)
-                {
-                    for col in cols.iter().take(MAX_CHILDREN) {
-                        if let Some(title) =
-                            col.get("title").and_then(Value::as_str)
-                        {
-                            children.push(styled_text(
-                                title.to_owned(),
-                                Some(TextHierarchy::Heading),
-                                None,
-                            ));
-                        }
-                        if let Some(cards) =
-                            col.get("cards").and_then(Value::as_array)
-                        {
-                            for card in cards.iter().take(MAX_CHILDREN) {
-                                if let Some(title) =
-                                    card.get("title").and_then(Value::as_str)
-                                {
-                                    children.push(text_node(title.to_owned()));
-                                }
-                            }
+                for col in columns.into_iter().take(MAX_CHILDREN) {
+                    let col = col.unwrap_or_default();
+                    if let Some(title) = col.title {
+                        children.push(styled_text(
+                            title,
+                            Some(TextHierarchy::Heading),
+                            None,
+                        ));
+                    }
+                    for card in col.cards.into_iter().take(MAX_CHILDREN) {
+                        if let Some(title) = card.unwrap_or_default().title {
+                            children.push(text_node(title));
                         }
                     }
                 }
@@ -1805,21 +2193,17 @@ impl<'a> PieceLowerer<'a> {
                     children,
                 }
             }
-            "bars" => {
-                if obj.get("lit").is_some() {
-                    let total = obj
-                        .get("total")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(20)
-                        .max(1);
-                    let lit = obj
-                        .get("lit")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0)
-                        .min(total);
-                    let tone = (obj.get("look").and_then(Value::as_str)
-                        == Some("hot"))
-                    .then_some(GraphTone::Warn);
+            PieceWire::Bars {
+                lit,
+                total,
+                look,
+                bars,
+            } => {
+                if let Some(lit) = lit {
+                    let total = total.unwrap_or(20).max(1);
+                    let lit = lit.min(total);
+                    let tone = (look.as_deref() == Some("hot"))
+                        .then_some(GraphTone::Warn);
                     return PlanNode::Styled {
                         style: Style {
                             text: Some(TextHierarchy::Caption),
@@ -1832,13 +2216,9 @@ impl<'a> PieceLowerer<'a> {
                     };
                 }
                 let mut children = Vec::new();
-                if let Some(bars) = obj.get("bars").and_then(Value::as_array) {
-                    for bar in bars.iter().take(MAX_CHILDREN) {
-                        if let Some(label) =
-                            bar.get("label").and_then(Value::as_str)
-                        {
-                            children.push(text_node(label.to_owned()));
-                        }
+                for bar in bars.into_iter().take(MAX_CHILDREN) {
+                    if let Some(label) = bar.unwrap_or_default().label {
+                        children.push(text_node(label));
                     }
                 }
                 PlanNode::Stack {
@@ -1846,27 +2226,10 @@ impl<'a> PieceLowerer<'a> {
                     children,
                 }
             }
-            "gap" => text_node(String::new()),
-            "spacer" => spacer_node(),
-            _ => {
-                let fallback = obj
-                    .get("text")
-                    .or_else(|| obj.get("label"))
-                    .or_else(|| obj.get("name"))
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                text_node(fallback)
-            }
+            PieceWire::Gap => text_node(String::new()),
+            PieceWire::Spacer => spacer_node(),
         }
     }
-}
-
-fn str_field(obj: &Map<String, Value>, key: &str) -> String {
-    obj.get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
 }
 
 fn text_node(text: String) -> PlanNode {
@@ -1934,16 +2297,6 @@ fn styled_text(
             ..Default::default()
         },
         content: Box::new(node),
-    }
-}
-
-fn parse_tone(tone: Option<&str>) -> Option<GraphTone> {
-    match tone? {
-        "good" | "ok" | "green" => Some(GraphTone::Good),
-        "warn" | "amber" | "yellow" => Some(GraphTone::Warn),
-        "bad" | "err" | "error" | "red" => Some(GraphTone::Bad),
-        "info" | "accent" | "blue" => Some(GraphTone::Info),
-        _ => Some(GraphTone::Neutral),
     }
 }
 
@@ -2091,6 +2444,8 @@ fn rebase_plan_node(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
@@ -2520,6 +2875,111 @@ mod tests {
                 style: Style { icon: Some(ic), .. },
                 ..
             } if ic == "back"
+        ));
+    }
+
+    #[test]
+    fn lower_handles_lenient_lua_wire_shapes_and_aliases() {
+        // Empty Lua tables serialize as `{}` instead of `[]`.
+        let stack = Node::piece(&json!({ "piece": "stack", "children": {} }));
+        assert!(matches!(
+            assert_valid_plan(&stack),
+            PlanNode::Stack { children, .. } if children.is_empty()
+        ));
+
+        // Unknown / missing piece falls back to text -> label -> name.
+        let unknown =
+            Node::piece(&json!({ "piece": "future_widget", "label": "Hi" }));
+        assert!(matches!(
+            assert_valid_plan(&unknown),
+            PlanNode::Text { text, .. } if text == "Hi"
+        ));
+
+        // Tone aliases and button kind aliases.
+        let toned = Node::piece(
+            &json!({ "piece": "toned", "text": "ok", "tone": "green", "mono": true }),
+        );
+        assert!(matches!(
+            assert_valid_plan(&toned),
+            PlanNode::Styled {
+                style: Style {
+                    text: Some(TextHierarchy::Mono),
+                    tone: Some(GraphTone::Good),
+                    ..
+                },
+                ..
+            }
+        ));
+
+        let plain_btn = Node::piece(
+            &json!({ "piece": "button", "label": "   ", "kind": "plain", "action": "go" }),
+        );
+        assert!(matches!(
+            assert_valid_plan(&plain_btn),
+            PlanNode::Styled {
+                style: Style { variant: Some(ButtonVariant::Ghost), .. },
+                content,
+            } if matches!(content.as_ref(), PlanNode::Button { label, .. } if label == "Action")
+        ));
+
+        // Segments with `picked` matching value and merging into args.
+        let segs = Node::piece(&json!({
+            "piece": "segments",
+            "action": "pick",
+            "args": { "scope": "all" },
+            "picked": "b",
+            "choices": [
+                { "label": "A", "value": "a" },
+                { "label": "B", "value": "b" }
+            ]
+        }));
+        let PlanNode::Row { children, .. } = assert_valid_plan(&segs) else {
+            panic!("expected Row for segments");
+        };
+        assert_eq!(children.len(), 2);
+        assert!(matches!(
+            &children[1],
+            PlanNode::Styled {
+                style: Style {
+                    variant: Some(ButtonVariant::Segment),
+                    selected: Some(true),
+                    ..
+                },
+                ..
+            }
+        ));
+
+        // Tabs active by label and integer badge.
+        let tabs = Node::piece(&json!({
+            "piece": "tabs",
+            "active": "Second",
+            "tabs": [
+                { "label": "First", "badge": 1, "children": [{ "piece": "text", "text": "one" }] },
+                { "label": "Second", "badge": 2, "children": [{ "piece": "text", "text": "two" }] }
+            ]
+        }));
+        let PlanNode::Stack { children, .. } = assert_valid_plan(&tabs) else {
+            panic!("expected Stack for tabs");
+        };
+        assert!(matches!(
+            &children[1],
+            PlanNode::Text { text, .. } if text == "two"
+        ));
+
+        // Bars with `"lit": null` still renders a meter (0/20).
+        let bars = Node::piece(
+            &json!({ "piece": "bars", "lit": null, "look": "hot" }),
+        );
+        assert!(matches!(
+            assert_valid_plan(&bars),
+            PlanNode::Styled {
+                style: Style {
+                    tone: Some(GraphTone::Warn),
+                    meter: Some(m),
+                    ..
+                },
+                ..
+            } if m == "0/20"
         ));
     }
 }
