@@ -131,7 +131,7 @@ from [`heiko-ui-data`](../../crates/heiko-ui-data/src/lib.rs). When adding
 the VM, extract those types into a small protocol crate and generate Luau
 declarations and fixtures from it. A separate client adapter can depend
 on the protocol and `mlua` without the plugin host. Keep
-[plugin wire formats](../../crates/heiko-ui-plugin/src/wire.rs) behind a
+[plugin payloads](../../crates/heiko-ui-plugin/src/value.rs) behind a
 Rune adapter. `heiko-ui-state` supplies the snapshots and handles
 intents. A client VM implements the following component contract. Rune
 draws the last valid plan and forwards input. Neither the VM nor a callback
