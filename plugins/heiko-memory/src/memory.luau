@@ -32,18 +32,6 @@ export type NoteDraft = {
 	source: EntrySource?,
 }
 
-export type WrittenNote = {
-	id: number,
-	prefix: string,
-	qualified_id: string,
-	date: string,
-	text: string,
-	detail: string?,
-	files: { string }?,
-	supersedes: number?,
-	redacted: number,
-}
-
 export type EntriesOpts = {
 	lo: number?,
 	hi: number?,
@@ -213,7 +201,7 @@ end
 
 -- Appends one memory to the chronological log in an atomic SQLite CAS
 -- transaction. Returns `written, nil` or `nil, why, kind`.
-function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: string?): (WrittenNote?, string?, string?)
+function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: string?): (entries.WrittenNote?, string?, string?)
 	local headline: string?, bad_head: string? = tree.check_headline(draft.text)
 	if headline == nil then
 		return nil, bad_head, "refused"
@@ -346,7 +334,7 @@ end
 
 -- Computes and fetches the age-decayed `wake` cover in 2 SQLite queries
 -- (`get("meta")` + `get_many(keys)`), never blocking on unmerged tail blocks.
-function Scope.wake(self: Scope, budget: number): { [string]: any }
+function Scope.wake(self: Scope, budget: number): entries.Wake
 	local meta = self:meta()
 	local T = meta.count
 	if T == 0 then
@@ -354,7 +342,6 @@ function Scope.wake(self: Scope, budget: number): { [string]: any }
 			count = 0,
 			omitted_before = 0,
 			pending = 0,
-			updated = meta.updated,
 			items = {},
 			lines = {},
 		}
@@ -365,7 +352,7 @@ function Scope.wake(self: Scope, budget: number): { [string]: any }
 		table.insert(keys, tree.block_key(b[1], b[2]) :: any)
 	end
 	local fetched = self.store.get_many(keys)
-	local items: { any } = {}
+	local items: { entries.WakeItem } = {}
 	local lines: { string } = {}
 	for _, b in blocks do
 		local lo, hi = b[1], b[2]
@@ -374,14 +361,7 @@ function Scope.wake(self: Scope, budget: number): { [string]: any }
 			if type(entry) == "table" then
 				local line: string = render.format_entry_line(entry, self.prefix)
 				table.insert(lines, line)
-				table.insert(items, {
-					kind = "entry",
-					lo = lo,
-					hi = hi,
-					id = tostring(lo),
-					entry = entry,
-					line = line,
-				})
+				table.insert(items, { kind = "entry", entry = entry })
 			end
 		else
 			local row = fetched[tree.tree_key(lo, hi)]
@@ -395,8 +375,6 @@ function Scope.wake(self: Scope, budget: number): { [string]: any }
 				id = tree.format_id(lo, hi),
 				text = summary or "not compressed yet",
 				at = if type(row) == "table" then row.at else nil,
-				model = if type(row) == "table" then row.model else nil,
-				line = line,
 			})
 		end
 	end
@@ -404,7 +382,6 @@ function Scope.wake(self: Scope, budget: number): { [string]: any }
 		count = T,
 		omitted_before = omitted_before,
 		pending = tree.pending_count(T, meta.levels),
-		updated = meta.updated,
 		items = items,
 		lines = lines,
 	}
@@ -803,7 +780,7 @@ end
 -- normalization after retry, preventing permanent level stalls.
 local function extractive_fallback(item: PreparedItem): SummaryItem
 	local parts: { string } = {}
-	for _, raw_line in item.lines or {} do
+	for _, raw_line in item.lines do
 		local cleaned = raw_line
 		cleaned = (string.gsub(cleaned, "^%s*#[%d%-]+%s+", ""))
 		cleaned = (string.gsub(cleaned, "^%d%d%d%d%-%d%d%-%d%d%s+", ""))
@@ -831,7 +808,7 @@ end
 -- Returns the number of summary blocks newly settled.
 function Scope.nap_batch(
 	self: Scope,
-	infer_all_fn: (requests: { { [string]: any } }) -> { any }?,
+	infer_all_fn: (requests: { { [string]: any } }) -> { any },
 	writer: NapWriter?,
 	max_batch: number?,
 	now_ms: number?
@@ -933,7 +910,7 @@ function Scope.nap_batch(
 	local summaries: { [number]: SummaryItem } = {}
 	local pending: { [number]: PendingRetry } = {} -- idx -> { kind = "length" | "poison", last_text?, messages?, attempts = n }
 
-	for i, ans in answers or {} do
+	for i, ans in answers do
 		if ans and ans.ok then
 			local cleaned = normalize_summary_reply(ans.value)
 			if cleaned ~= nil then
@@ -985,7 +962,7 @@ function Scope.nap_batch(
 		for j, entry in batch_meta do
 			local idx = entry.idx
 			local st = entry.state
-			local ans = if retried ~= nil then retried[j] else nil
+			local ans = retried[j]
 			local cleaned: string? = if ans ~= nil and ans.ok then normalize_summary_reply(ans.value) else nil
 			if cleaned ~= nil and #cleaned <= tree.ENTRY_BYTES then
 				summaries[idx] = { text = cleaned }
@@ -1092,7 +1069,7 @@ end
 
 -- Inspects a block `<lo>-<hi>` for the UI: returns `{ id, lo, hi, text, model,
 -- at, children, entries }`.
-function Scope.block_detail(self: Scope, lo: number, hi: number): { [string]: any }
+function Scope.block_detail(self: Scope, lo: number, hi: number): entries.BlockDetail
 	local summary, row = self:tree_get(lo, hi)
 	local zoomed = self:zoom(tree.format_id(lo, hi))
 	local entries = self:entries({ lo = lo, hi = hi, limit = 200, reverse = false })

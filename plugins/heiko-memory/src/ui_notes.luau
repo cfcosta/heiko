@@ -14,38 +14,7 @@ local entries = require("./entries")
 type EntrySource = entries.EntrySource
 type MemoryEntry = entries.MemoryEntry
 
-export type WakeItem = {
-	kind: string,
-	id: string,
-	lo: number,
-	hi: number,
-	text: string?,
-	at: number?,
-	entry: MemoryEntry?,
-}
-
-export type WakeView = {
-	count: number?,
-	items: { WakeItem }?,
-}
-
-export type BlockChild = {
-	id: string,
-	summary: string?,
-	entry: MemoryEntry?,
-}
-
-export type BlockDetail = {
-	id: string,
-	lo: number,
-	hi: number,
-	text: string?,
-	model: string?,
-	at: number?,
-	settled: boolean?,
-	children: { BlockChild }?,
-	entries: { MemoryEntry }?,
-}
+local memory = require("./memory")
 
 export type PageParams = {
 	note: string?,
@@ -154,7 +123,7 @@ local function entry_matches(entry: MemoryEntry, q: string): boolean
 	if string.find(string.lower(entry.date), q, 1, true) ~= nil then
 		return true
 	end
-	for _, path in entry.files or {} do
+	for _, path in ipairs(entry.files or {}) do
 		if string.find(string.lower(path), q, 1, true) ~= nil then
 			return true
 		end
@@ -162,14 +131,14 @@ local function entry_matches(entry: MemoryEntry, q: string): boolean
 	return false
 end
 
-local function block_matches(item: WakeItem, q: string): boolean
+local function block_matches(item: entries.WakeBlock, q: string): boolean
 	if q == "" then
 		return true
 	end
 	if string.find(`#{item.id}`, q, 1, true) ~= nil then
 		return true
 	end
-	return string.find(unicode.lowercase(item.text or ""), q, 1, true) ~= nil
+	return string.find(unicode.lowercase(item.text), q, 1, true) ~= nil
 end
 
 local function entry_row(entry: MemoryEntry, now: number): any
@@ -197,7 +166,7 @@ local function entry_row(entry: MemoryEntry, now: number): any
 	return ui.card(children)
 end
 
-local function block_row(item: WakeItem, now: number): any
+local function block_row(item: entries.WakeBlock, now: number): any
 	local span = item.hi - item.lo
 	local head: { any } = {
 		ui.link(`#{item.id}`, "notes", {
@@ -210,15 +179,11 @@ local function block_row(item: WakeItem, now: number): any
 		table.insert(head, ui.toned(M.ago(now, item.at), "neutral") :: any)
 	end
 	local children: { any } = { ui.row(head) }
-	local summary = (string.gsub(item.text or "", "`", ""))
+	local summary = (string.gsub(item.text, "`", ""))
 	if summary ~= "" then
 		table.insert(children, ui.toned(summary, "neutral") :: any)
 	end
 	return ui.card(children)
-end
-
-function M.yours(): any
-	return ui.header("Your notes")
 end
 
 local function link_params(owner: string?, note_id: string): { [string]: string }
@@ -275,7 +240,7 @@ function M.entry_tree(entry: MemoryEntry, now: number, owner: string?): any
 	end
 	table.insert(article, ui.rule() :: any)
 	local foot: { any } = {}
-	for _, p in entry.files or {} do
+	for _, p in ipairs(entry.files or {}) do
 		table.insert(foot, ui.pill(p, true) :: any)
 	end
 	if #foot > 0 then
@@ -291,7 +256,7 @@ function M.entry_tree(entry: MemoryEntry, now: number, owner: string?): any
 	})
 end
 
-function M.block_tree(block: BlockDetail, now: number, owner: string?): any
+function M.block_tree(block: entries.BlockDetail, now: number, owner: string?): any
 	local back_args: { [string]: string } = if owner ~= nil
 		then { page = "notes", owner = owner }
 		else { page = "notes" }
@@ -321,7 +286,7 @@ function M.block_tree(block: BlockDetail, now: number, owner: string?): any
 		}),
 	}
 
-	local block_children = block.children or {}
+	local block_children = block.children
 	if #block_children > 0 and span > 2 then
 		local child_rows: { any } = {}
 		for _, child in block_children do
@@ -343,7 +308,7 @@ function M.block_tree(block: BlockDetail, now: number, owner: string?): any
 		table.insert(children, ui.card(child_rows) :: any)
 	end
 
-	local block_entries = block.entries or {}
+	local block_entries = block.entries
 	if #block_entries > 0 then
 		local raw_rows: { any } = {}
 		for i = #block_entries, 1, -1 do
@@ -357,42 +322,15 @@ function M.block_tree(block: BlockDetail, now: number, owner: string?): any
 	return ui.stack(children)
 end
 
-function M.list_tree(
-	wake: WakeView,
-	entries: { MemoryEntry }?,
-	now: number,
-	top: { any }?,
-	query: string?,
-	button: any?
-): any
-	local q: string = unicode.lowercase(heiko.text.trim(query or ""))
-	local head: any = nil
-	local rest: { any } = {}
-	for _, piece in top or {} do
-		if head == nil and piece.piece == "header" then
-			head = piece
-		else
-			table.insert(rest, piece)
-		end
-	end
-	head = head or ui.header("Memory")
-	if button ~= nil then
-		head.actions = head.actions or array({})
-		table.insert(head.actions, button)
-	end
-	local children: { any } = { head }
-	for _, piece in rest do
-		table.insert(children, piece)
-	end
-	if #rest > 0 then
-		table.insert(children, ui.gap("small") :: any)
-	end
-
+local function list_tree(wake: entries.Wake, notes: { MemoryEntry }, now: number, params: PageParams): any
+	local drafts = params.drafts or {}
+	local q = unicode.lowercase(heiko.text.trim(drafts[M.SEARCH] or ""))
+	local title = if params.owner then "Memory" else "Your notes"
 	local wake_rows: { any } = {}
-	local wake_items = wake.items or {}
+	local wake_items = wake.items
 	for i = #wake_items, 1, -1 do
 		local item = wake_items[i]
-		if item.kind == "entry" and item.entry ~= nil then
+		if item.kind == "entry" then
 			if entry_matches(item.entry, q) then
 				table.insert(wake_rows, entry_row(item.entry, now) :: any)
 			end
@@ -402,7 +340,7 @@ function M.list_tree(
 			end
 		end
 	end
-	local total_count = wake.count or 0
+	local total_count = wake.count
 	if #wake_rows == 0 then
 		table.insert(
 			wake_rows,
@@ -411,7 +349,7 @@ function M.list_tree(
 	end
 
 	local all_rows: { any } = {}
-	for _, entry in entries or {} do
+	for _, entry in notes do
 		if entry_matches(entry, q) then
 			table.insert(all_rows, entry_row(entry, now) :: any)
 		end
@@ -423,23 +361,18 @@ function M.list_tree(
 		)
 	end
 
-	local tabs: { any } = {
-		{ "Wake view", { ui.stack(wake_rows) }, badge = #wake_items, count = #wake_items },
-		{ "All memories", { ui.stack(all_rows) }, badge = total_count, count = total_count },
+	local tabs: { { [number]: any, badge: string } } = {
+		{ "Wake view", { ui.stack(wake_rows) }, badge = tostring(#wake_items) },
+		{ "All memories", { ui.stack(all_rows) }, badge = tostring(total_count) },
 	}
 	local search = ui.search(M.SEARCH, { placeholder = "Search memories" })
-	table.insert(children, ui.tabs(M.TABS, tabs, { before = { search } }) :: any)
-	return ui.stack(children)
+	return ui.stack({ ui.header(title), ui.tabs(M.TABS, tabs, { before = { search } }) })
 end
 
 -- Draws a scope's Memory page: either an opened raw entry (`params.note = "42"`),
 -- an opened summary block (`params.note = "0-15"`), or the two-tab list.
-function M.page(scope: any, budget: number, now: number, params: PageParams?, top: { any }?, button: any?): any
-	local p: PageParams = params or {}
-	if scope == nil then
-		return M.list_tree({ count = 0, items = {} }, {}, now, top, "", button)
-	end
-	if type(p.note) == "string" and p.note ~= "" then
+function M.page(scope: memory.Scope, budget: number, now: number, p: PageParams): any
+	if p.note then
 		local lo, hi = tree.parse_target(p.note, false)
 		if lo ~= nil and type(hi) == "number" then
 			if hi - lo == 1 then
@@ -455,11 +388,7 @@ function M.page(scope: any, budget: number, now: number, params: PageParams?, to
 			end
 		end
 	end
-	local wake = scope:wake(budget)
-	local entries = scope:entries({ limit = 500, reverse = true })
-	local drafts = p.drafts or {}
-	local query = drafts[M.SEARCH] or ""
-	return M.list_tree(wake, entries, now, top, query, button)
+	return list_tree(scope:wake(budget), scope:entries(), now, p)
 end
 
 local function saved_link(note: Saved, owner: string?): any

@@ -92,22 +92,13 @@ type RewrittenInfo = {
 	drops_conversation: boolean?,
 }
 
-type PageParams = {
-	owner: string?,
-	note: string?,
-	drafts: { [string]: string }?,
-}
-
 type RunEndEvent = {
 	stop: string?,
 	turns: number?,
 }
 
-type DeltaWake = {
-	count: number,
-	omitted_before: number,
-	lines: { string },
-}
+local entries = require("./entries")
+type DeltaWake = entries.WakeView
 
 local MAX_ROUNDS = 4
 local EDITS: { string } = { "edit", "write" }
@@ -709,8 +700,7 @@ local plugin = heiko.plugin({
 	end,
 
 	owner_data = function(_: any, _model: PluginModel, env: MemoryEnv): { [string]: any }
-		local scopes = memory.scopes(env)
-		local meta = if scopes.owner ~= nil then scopes.owner:meta() else { count = 0 }
+		local meta = assert(memory.scopes(env).owner):meta()
 		return {
 			nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 			notes = meta.count,
@@ -719,17 +709,12 @@ local plugin = heiko.plugin({
 	end,
 
 	pages = {
-		notes = function(params: PageParams, _model: PluginModel, env: MemoryEnv): any
-			local scopes = memory.scopes(env)
-			local top: { any } = {}
-			local now: number = now_ms(env)
+		notes = function(params: ui_notes.PageParams, _model: PluginModel, env: MemoryEnv): any
 			if params.owner == nil then
-				table.insert(top, ui_notes.yours() :: any)
-				local u_budget: number = ui_settings.user_wake_lines(env.settings)
-				return ui_notes.page(scopes.user, u_budget, now, params, top)
+				return ui_notes.page(memory.user_scope(), ui_settings.user_wake_lines(env.settings), now_ms(env), params)
 			end
-			local p_budget: number = ui_settings.wake_lines(env.settings)
-			return ui_notes.page(scopes.owner, p_budget, now, params, top)
+			local scope = assert(memory.scopes(env).owner)
+			return ui_notes.page(scope, ui_settings.wake_lines(env.settings), now_ms(env), params)
 		end,
 	},
 

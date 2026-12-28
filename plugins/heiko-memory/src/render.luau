@@ -13,18 +13,7 @@ local tree = require("./tree")
 local entries = require("./entries")
 type MemoryEntry = entries.MemoryEntry
 
-export type WakeView = {
-	count: number?,
-	omitted_before: number?,
-	lines: { string },
-}
-
-export type NotedResult = {
-	qualified_id: string,
-	supersedes: number?,
-	prefix: string?,
-	redacted: number?,
-}
+type WakeView = entries.WakeView
 
 export type TranscriptCall = {
 	name: string,
@@ -117,8 +106,8 @@ end
 -- (`scope:wake(budget)` outputs). On cold start (both scopes empty), emits a
 -- brief hint on the first turn and nothing for an empty delta.
 function M.start_context(owner_wake: WakeView?, user_wake: WakeView?, is_delta: boolean?): string?
-	local p_count = if owner_wake ~= nil then owner_wake.count or 0 else 0
-	local u_count = if user_wake ~= nil then user_wake.count or 0 else 0
+	local p_count = if owner_wake ~= nil then owner_wake.count else 0
+	local u_count = if user_wake ~= nil then user_wake.count else 0
 	if p_count == 0 and u_count == 0 then
 		if is_delta then
 			return nil
@@ -130,11 +119,11 @@ function M.start_context(owner_wake: WakeView?, user_wake: WakeView?, is_delta: 
 		how ..= ", record new durable findings with `memory_note`, and rebuild a flawed `#a-b` summary with `memory_forget`"
 	local out: { string } = { `<memory note="{how}">\n` }
 	local function append_wake(scope_name: string, prefix: string, wake: WakeView?): ()
-		if wake == nil or (wake.count or 0) <= 0 then
+		if wake == nil or wake.count == 0 then
 			return
 		end
-		table.insert(out, string.format('<wake scope="%s" memories="%d">\n', scope_name, wake.count or 0))
-		local omitted = wake.omitted_before or 0
+		table.insert(out, string.format('<wake scope="%s" memories="%d">\n', scope_name, wake.count))
+		local omitted = wake.omitted_before
 		if omitted > 0 then
 			table.insert(
 				out,
@@ -211,17 +200,17 @@ function M.render_hits(page: entries.Page): string
 end
 
 -- Renders confirmation returned by `memory_note`.
-function M.render_noted(written: NotedResult): string
+function M.render_noted(written: entries.WrittenNote): string
 	local out = string.format("Saved as #%s.", written.qualified_id)
 	if written.supersedes ~= nil then
 		out = string.format(
 			"Saved as #%s (superseding #%s%d, which stays in the log).",
 			written.qualified_id,
-			written.prefix or "",
+			written.prefix,
 			written.supersedes
 		)
 	end
-	local redacted = written.redacted or 0
+	local redacted = written.redacted
 	if redacted > 0 then
 		out ..= string.format(" %d secret(s) redacted.", redacted)
 	end
@@ -239,7 +228,7 @@ function M.serialize(messages: { TranscriptMessage }): string
 			if message.text ~= nil and message.text ~= "" then
 				table.insert(out, `[assistant]\n{message.text}\n\n`)
 			end
-			for _, call in message.calls or {} do
+			for _, call in ipairs(message.calls or {}) do
 				table.insert(out, `[call {call.name}]\n{heiko.compaction.format_call_json(call)}\n\n`)
 			end
 		elseif message.role == "toolResult" then

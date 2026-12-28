@@ -20,6 +20,53 @@ export type MemoryEntry = {
 	search: string,
 }
 
+export type WrittenNote = {
+	id: number,
+	prefix: string,
+	qualified_id: string,
+	date: string,
+	text: string,
+	detail: string?,
+	files: { string }?,
+	supersedes: number?,
+	redacted: number,
+}
+
+export type BlockChild = {
+	id: string,
+	summary: string?,
+	entry: MemoryEntry?,
+}
+
+export type BlockDetail = {
+	id: string,
+	lo: number,
+	hi: number,
+	text: string,
+	model: string?,
+	at: number?,
+	settled: boolean,
+	children: { BlockChild },
+	entries: { MemoryEntry },
+}
+
+export type WakeView = {
+	count: number,
+	omitted_before: number,
+	lines: { string },
+}
+
+export type WakeBlock = {
+	kind: "block",
+	id: string,
+	lo: number,
+	hi: number,
+	text: string,
+	at: number?,
+}
+export type WakeItem = { kind: "entry", entry: MemoryEntry } | WakeBlock
+export type Wake = WakeView & { items: { WakeItem }, pending: number }
+
 export type RecallHit = {
 	id: string,
 	prefix: string,

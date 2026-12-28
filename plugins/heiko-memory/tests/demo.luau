@@ -220,7 +220,7 @@ local function build_demo()
 	for owner, budget in pairs(OWNERS) do
 		with_owner(owner, function(scope)
 			local meta = scope:meta()
-			pages[owner] = ui_notes.page(scope, budget, NOW, { owner = owner }, {})
+			pages[owner] = ui_notes.page(scope, budget, NOW, { owner = owner })
 			owner_data[owner] = {
 				nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 				notes = meta.count,
@@ -230,10 +230,10 @@ local function build_demo()
 	end
 
 	local app = with_owner("personal", function(ha_scope, user)
-		pages["personal/0"] = ui_notes.page(ha_scope, 5, NOW, { owner = "personal", note = "0" }, {})
-		pages["personal/0-3"] = ui_notes.page(ha_scope, 5, NOW, { owner = "personal", note = "0-3" }, {})
-		pages.you = ui_notes.page(user, 32, NOW, {}, { ui_notes.yours() })
-		pages["you/0"] = ui_notes.page(user, 32, NOW, { note = "0" }, { ui_notes.yours() })
+		pages["personal/0"] = ui_notes.page(ha_scope, 5, NOW, { owner = "personal", note = "0" })
+		pages["personal/0-3"] = ui_notes.page(ha_scope, 5, NOW, { owner = "personal", note = "0-3" })
+		pages.you = ui_notes.page(user, 32, NOW, {})
+		pages["you/0"] = ui_notes.page(user, 32, NOW, { note = "0" })
 
 		local user_meta = user:meta()
 		return {
