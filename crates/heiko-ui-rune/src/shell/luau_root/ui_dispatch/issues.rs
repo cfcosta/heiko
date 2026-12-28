@@ -3,7 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use heiko_ui_client::{bridge::command::MoveChoice, operation::OperationId};
+use heiko_ui_client::{
+    bridge::command::{IssueTarget, MoveChoice},
+    operation::OperationId,
+};
 use heiko_ui_plugin::points::{IssueBook, IssueHead};
 use heiko_ui_state::{
     launch::LaunchState,
@@ -53,14 +56,24 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
         IssuesDispatchEvent::IssuesBoardOpenView { view } => {
             apply_board_open_view(state, &view);
         }
-        IssuesDispatchEvent::IssuesBoardOpenIssue { issue }
-        | IssuesDispatchEvent::IssueDetailOpenDep { issue } => {
-            if !issue.is_empty() {
-                state.navigate_workspace(Route::issue(issue));
+        IssuesDispatchEvent::IssuesBoardOpenIssue { target } => {
+            if resolve_board_issue(state, &target).is_some() {
+                state.navigate_workspace(Route::issue(target.id));
             }
         }
-        IssuesDispatchEvent::IssuesBoardStartRun { id } => {
-            apply_board_start_run(state, &id);
+        IssuesDispatchEvent::IssueDetailOpenDep { target, dependency } => {
+            if let Some((_, _, head)) = resolve_live_issue(state, &target)
+                && head
+                    .waits_on
+                    .iter()
+                    .chain(&head.blocks)
+                    .any(|link| link.id == dependency)
+            {
+                state.navigate_workspace(Route::issue(dependency));
+            }
+        }
+        IssuesDispatchEvent::IssuesBoardStartRun { target } => {
+            apply_board_start_run(state, &target)
         }
         IssuesDispatchEvent::IssuesBoardNewIssue => {
             state.navigate_workspace(Route::NewRun);
@@ -68,16 +81,11 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
         IssuesDispatchEvent::IssueDetailBack => {
             state.update_workspace(|ws| ((), ws.return_to_issues()));
         }
-        IssuesDispatchEvent::IssueDetailStartRun { project, issue } => {
-            apply_detail_start_run(state, &project, &issue);
+        IssuesDispatchEvent::IssueDetailStartRun { target } => {
+            apply_detail_start_run(state, &target);
         }
-        IssuesDispatchEvent::IssueDetailOpenRun {
-            project,
-            issue,
-            run,
-        } => {
-            if let Some((_, _, head)) =
-                resolve_live_issue(state, &project, &issue)
+        IssuesDispatchEvent::IssueDetailOpenRun { target, run } => {
+            if let Some((_, _, head)) = resolve_live_issue(state, &target)
                 && let Some((id, _)) =
                     linked_runs(&head).find(|(id, _)| id.0.as_ref() == run)
                 && state.with_workspace(|ws| ws.owned_run(id).is_some())
@@ -85,28 +93,19 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
                 state.navigate_workspace(Route::Run(id.clone()));
             }
         }
-        IssuesDispatchEvent::IssueDetailOpenEdit { project, issue } => {
+        IssuesDispatchEvent::IssueDetailOpenEdit { target } => {
             if let Some((plugin, book, head)) =
-                resolve_live_issue(state, &project, &issue)
+                resolve_live_issue(state, &target)
                 && book.edit.is_some()
             {
                 open_issue_edit(state, plugin, &head);
             }
         }
-        IssuesDispatchEvent::IssueTriageSetPriority {
-            project,
-            issue,
-            priority,
-        } => {
-            apply_triage_set_priority(state, &project, &issue, &priority);
+        IssuesDispatchEvent::IssueTriageSetPriority { target, priority } => {
+            apply_triage_set_priority(state, &target, &priority);
         }
-        IssuesDispatchEvent::IssueTriageMove {
-            project,
-            issue,
-            to,
-            reason,
-        } => {
-            apply_triage_move(state, &project, &issue, &to, reason.as_deref());
+        IssuesDispatchEvent::IssueTriageMove { target, to, reason } => {
+            apply_triage_move(state, &target, &to, reason.as_deref());
         }
         IssuesDispatchEvent::IssueTriageAnswer { revision, choice } => {
             apply_triage_proposal(state, &revision, choice)
@@ -145,7 +144,7 @@ fn update_board_route(
     }
 }
 
-fn active_board_project(
+fn active_board_owner(
     state: &RuneShellState,
 ) -> Option<heiko_ui_plugin::OwnerId> {
     state.with_workspace(|ws| {
@@ -155,18 +154,16 @@ fn active_board_project(
 
 fn resolve_live_issue(
     state: &RuneShellState,
-    project: &str,
-    issue_id: &str,
+    target: &IssueTarget,
 ) -> Option<(&'static str, IssueBook, IssueHead)> {
-    let owner = state.with_workspace(|ws| {
-        matches!(ws.route(), Route::Issue {issue} if issue == issue_id)
-            .then_some(ws.project)
-    })?;
-    if owner.to_string() != project {
+    if !state.with_workspace(|ws| {
+        ws.project == target.owner
+            && matches!(ws.route(),Route::Issue{issue} if issue==&target.id)
+    }) {
         return None;
     }
-    let (plugin, book) = tracker(state, owner)?;
-    let head = book.issue(issue_id)?.clone();
+    let (plugin, book) = tracker(state, target.owner)?;
+    let head = book.issue(&target.id)?.clone();
     Some((plugin, book, head))
 }
 
@@ -199,7 +196,7 @@ fn launch_issue_run(state: &mut RuneShellState, issue_id: String, title: &str) {
 }
 
 fn apply_board_open_view(state: &mut RuneShellState, view_id: &str) {
-    let Some(project) = active_board_project(state) else {
+    let Some(project) = active_board_owner(state) else {
         return;
     };
     let Some((book_plugin, book)) = tracker(state, project) else {
@@ -235,16 +232,21 @@ fn apply_board_open_view(state: &mut RuneShellState, view_id: &str) {
     }
 }
 
-fn apply_board_start_run(state: &mut RuneShellState, issue_id: &str) {
-    let Some(project) = active_board_project(state) else {
+fn resolve_board_issue(
+    state: &RuneShellState,
+    target: &IssueTarget,
+) -> Option<IssueHead> {
+    if active_board_owner(state)? != target.owner {
+        return None;
+    }
+    let (_, book) = tracker(state, target.owner)?;
+    book.issues.into_iter().find(|head| head.id == target.id)
+}
+fn apply_board_start_run(state: &mut RuneShellState, target: &IssueTarget) {
+    let Some(issue) = resolve_board_issue(state, target) else {
         return;
     };
-    let Some((_, book)) = tracker(state, project) else {
-        return;
-    };
-    let Some(issue) = book.issue(issue_id) else {
-        return;
-    };
+    let issue_id = target.id.as_str();
     let is_pending = state.with_workspace(|ws| {
         matches!(
             ws.issue_launch(issue_id).map(|l| &l.state),
@@ -261,11 +263,8 @@ fn apply_board_start_run(state: &mut RuneShellState, issue_id: &str) {
     launch_issue_run(state, issue_id.to_owned(), &issue.title);
 }
 
-fn apply_detail_start_run(
-    state: &mut RuneShellState,
-    project: &str,
-    issue_id: &str,
-) {
+fn apply_detail_start_run(state: &mut RuneShellState, target: &IssueTarget) {
+    let issue_id = target.id.as_str();
     let is_pending = state.with_workspace(|ws| {
         matches!(
             ws.issue_launch(issue_id).map(|l| &l.state),
@@ -275,8 +274,7 @@ fn apply_detail_start_run(
     if is_pending {
         return;
     }
-    let Some((_, _, head)) = resolve_live_issue(state, project, issue_id)
-    else {
+    let Some((_, _, head)) = resolve_live_issue(state, target) else {
         return;
     };
     launch_issue_run(state, issue_id.to_owned(), &head.title);
@@ -392,16 +390,13 @@ fn dispatch_triage_action(
 
 fn apply_triage_set_priority(
     state: &mut RuneShellState,
-    project: &str,
-    issue_id: &str,
+    target: &IssueTarget,
     priority: &str,
 ) {
     if !PRIORITIES.contains(&priority) {
         return;
     }
-    let Some((plugin, book, head)) =
-        resolve_live_issue(state, project, issue_id)
-    else {
+    let Some((plugin, book, head)) = resolve_live_issue(state, target) else {
         return;
     };
     if display(&head.priority, 32) == priority {
@@ -414,24 +409,21 @@ fn apply_triage_set_priority(
     dispatch_triage_action(
         state,
         plugin,
-        project,
-        issue_id,
+        &target.owner.to_string(),
+        &target.id,
         edit_action,
-        &json!({ "issue": issue_id, "priority": priority }),
+        &json!({ "issue": &target.id, "priority": priority }),
         format!("Priority {priority}"),
     );
 }
 
 fn apply_triage_move(
     state: &mut RuneShellState,
-    project: &str,
-    issue_id: &str,
+    target: &IssueTarget,
     to: &str,
     reason: Option<&str>,
 ) {
-    let Some((plugin, _book, head)) =
-        resolve_live_issue(state, project, issue_id)
-    else {
+    let Some((plugin, _book, head)) = resolve_live_issue(state, target) else {
         return;
     };
     let Some(offered) = head.triage.iter().find(|answer| {
@@ -460,7 +452,10 @@ fn apply_triage_move(
             needs_reason.then(|| {
                 plugin_input_text(
                     state,
-                    &triage_reason_input_key(project, issue_id),
+                    &triage_reason_input_key(
+                        &target.owner.to_string(),
+                        &target.id,
+                    ),
                 )
                 .trim()
                 .to_owned()
@@ -475,8 +470,8 @@ fn apply_triage_move(
     dispatch_triage_action(
         state,
         plugin,
-        project,
-        issue_id,
+        &target.owner.to_string(),
+        &target.id,
         &offered.action,
         &args,
         label,

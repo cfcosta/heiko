@@ -193,7 +193,7 @@ t.screen("client_issue_detail rejects removed issue, project switch with same id
 		make_issue_project("beta", empty),
 	}))
 	require_client_root(app, 'Issue { issue: "42" }')
-	app:assert_text("This issue is no longer available in this project.")
+	app:assert_text("This issue is no longer available in this workspace.")
 	assert(find_button(app, "Start run") == nil, "removed issue cannot launch a run")
 	assert(find_button(app, "← Issues") ~= nil, "removed issue still allows returning to Issues")
 end)

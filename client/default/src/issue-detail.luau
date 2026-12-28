@@ -6,11 +6,11 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 local chunk_rows = kit.chunk_rows
 
-local function render_dep(relation: string, dep: any, project: string, compact: boolean): heiko.Piece
+local function render_dep(relation: string, dep: any, target: any, compact: boolean): heiko.Piece
 	local btn = ui.style(
 		ui.button(
 			dep.title,
-			kit.dispatch({ kind = "issue_detail_open_dep", project = project, issue = dep.id }),
+			kit.dispatch({ kind = "issue_detail_open_dep", target = target, dependency = dep.id }),
 			"issue-dep-" .. dep.id
 		),
 		{ accessible_name = dep.title, variant = "ghost" }
@@ -63,7 +63,7 @@ local function render(
 			ui.button("← Issues", kit.dispatch({ kind = "issue_detail_back" }), "issue-back-btn"),
 			{ variant = "ghost" }
 		),
-		kit.caption(detail.issue),
+		kit.caption(detail.target.id),
 	}
 	if kit.non_empty(detail.column) then
 		table.insert(meta_items, ui.badge(detail.column, false))
@@ -79,7 +79,7 @@ local function render(
 			ui.style(
 				ui.button(
 					"Edit",
-					kit.dispatch({ kind = "issue_detail_open_edit", project = detail.project, issue = detail.issue }),
+					kit.dispatch({ kind = "issue_detail_open_edit", target = detail.target }),
 					"issue-edit"
 				),
 				{ variant = "secondary" }
@@ -95,7 +95,7 @@ local function render(
 			ui.style(
 				ui.button(
 					launch_label,
-					kit.dispatch({ kind = "issue_detail_start_run", project = detail.project, issue = detail.issue }),
+					kit.dispatch({ kind = "issue_detail_start_run", target = detail.target }),
 					"issue-start-run"
 				),
 				{ variant = "primary" }
@@ -134,7 +134,7 @@ local function render(
 			ui.style(
 				ui.stack({
 					kit.heading(detail.title),
-					ui.style(ui.text("This issue is no longer available in this project."), { tone = "neutral" }),
+					ui.style(ui.text("This issue is no longer available in this workspace."), { tone = "neutral" }),
 				}),
 				{ spacing = "normal" }
 			)
@@ -142,7 +142,7 @@ local function render(
 	end
 
 	local body_items: { heiko.Piece } = {
-		ui.row({ ui.badge(detail.issue, false) }),
+		ui.row({ ui.badge(detail.target.id, false) }),
 		kit.title(detail.title),
 	}
 
@@ -178,7 +178,7 @@ local function render(
 						ui.style(
 							ui.button(
 								"Save",
-								kit.dispatch({ kind = "issue_detail_save_edit", project = detail.project, issue = detail.issue }),
+								kit.dispatch({ kind = "issue_detail_save_edit", target = detail.target }),
 								"issue-edit-save"
 							),
 							{ variant = "primary" }
@@ -186,7 +186,7 @@ local function render(
 						ui.style(
 							ui.button(
 								"Cancel",
-								kit.dispatch({ kind = "issue_detail_cancel_edit", project = detail.project, issue = detail.issue }),
+								kit.dispatch({ kind = "issue_detail_cancel_edit", target = detail.target }),
 								"issue-edit-cancel"
 							),
 							{ variant = "secondary" }
@@ -226,7 +226,7 @@ local function render(
 		}
 		for _, run in detail.runs do
 			local open = ui.style(
-				ui.button(run.title, kit.dispatch({ kind = "issue_detail_open_run", project = detail.project, issue = detail.issue, run = run.id }), "issue-run-" .. run.id),
+				ui.button(run.title, kit.dispatch({ kind = "issue_detail_open_run", target = detail.target, run = run.id }), "issue-run-" .. run.id),
 				{ accessible_name = run.title, variant = "ghost" }
 			)
 			if compact then
@@ -255,10 +255,10 @@ local function render(
 			kit.caption("Dependencies"),
 		}
 		for _, dep in detail.waits_on do
-			table.insert(dep_items, render_dep("Blocked by", dep, detail.project, compact))
+			table.insert(dep_items, render_dep("Blocked by", dep, detail.target, compact))
 		end
 		for _, dep in detail.blocks do
-			table.insert(dep_items, render_dep("Blocks", dep, detail.project, compact))
+			table.insert(dep_items, render_dep("Blocks", dep, detail.target, compact))
 		end
 		table.insert(body_items, ui.style(ui.stack(dep_items), { surface = "panel", spacing = "small" }))
 	end

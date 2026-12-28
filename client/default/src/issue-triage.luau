@@ -51,8 +51,7 @@ local function render(
 						level,
 						kit.dispatch({
 							kind = "issue_triage_set_priority",
-							project = triage.project,
-							issue = triage.issue,
+							target = triage.target,
 							priority = level,
 						}),
 						"issue-priority-" .. level
@@ -74,11 +73,10 @@ local function render(
 					mv.label,
 					kit.dispatch({
 						kind = "issue_triage_move",
-						project = triage.project,
-						issue = triage.issue,
+						target = triage.target,
 						to = mv.to,
 					}),
-					"issue-triage-" .. triage.issue .. "-" .. mv.to
+					"issue-triage-" .. triage.target.id .. "-" .. mv.to
 				),
 				{ accessible_name = mv.label, variant = "secondary" }
 			)

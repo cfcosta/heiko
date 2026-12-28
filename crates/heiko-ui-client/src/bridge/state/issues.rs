@@ -3,6 +3,8 @@
 
 use serde::Serialize;
 
+use crate::bridge::command::IssueTarget;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct IssueColumnView {
     pub id: String,
@@ -27,8 +29,7 @@ pub struct IssueSavedView {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct IssueCardView {
-    pub id: String,
-    pub revision: String,
+    pub target: IssueTarget,
     pub title: String,
     pub column: String,
     pub column_title: String,
@@ -46,8 +47,6 @@ pub struct IssueCardView {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct IssuesBoardState {
     pub revision: String,
-    pub controls_revision: String,
-    pub project: String,
     pub mode: &'static str,
     pub has_book: bool,
     pub proposals: Vec<IssueTriageProposal>,
@@ -85,8 +84,7 @@ pub struct IssuePrLink {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct IssueDetailState {
     pub revision: String,
-    pub project: String,
-    pub issue: String,
+    pub target: IssueTarget,
     pub found: bool,
     pub title: String,
     pub description: String,
@@ -128,8 +126,7 @@ pub struct IssueTriageProposal {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct IssueTriageState {
-    pub project: String,
-    pub issue: String,
+    pub target: IssueTarget,
     pub revision: String,
     pub current_column: String,
     pub priority: String,

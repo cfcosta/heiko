@@ -3,19 +3,22 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_ui_client::bridge::state::issues::{
-    IssueCardView,
-    IssueColumnView,
-    IssueDepLink,
-    IssueDetailState,
-    IssueFilterView,
-    IssuePrLink,
-    IssueRunLink,
-    IssueSavedView,
-    IssueTriageMove,
-    IssueTriageProposal,
-    IssueTriageState,
-    IssuesBoardState,
+use heiko_ui_client::bridge::{
+    command::IssueTarget,
+    state::issues::{
+        IssueCardView,
+        IssueColumnView,
+        IssueDepLink,
+        IssueDetailState,
+        IssueFilterView,
+        IssuePrLink,
+        IssueRunLink,
+        IssueSavedView,
+        IssueTriageMove,
+        IssueTriageProposal,
+        IssueTriageState,
+        IssuesBoardState,
+    },
 };
 use heiko_ui_plugin::{
     OwnerId,
@@ -49,7 +52,7 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
         insert_view(map, "issues_board", board);
         return;
     }
-    let Some((issue_id, project, launch_state_raw)) =
+    let Some((issue_id, owner, launch_state_raw)) =
         state.with_workspace(|workspace| {
             let Route::Issue { issue } = workspace.route() else {
                 return None;
@@ -65,19 +68,17 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
     else {
         return;
     };
-    let found = tracker(state, project).and_then(|(plugin, book)| {
+    let found = tracker(state, owner).and_then(|(plugin, book)| {
         let issue = book.issue(&issue_id)?.clone();
         Some((plugin, book, issue))
     });
-    let owner = project;
-    let project = project.to_string();
     insert_view(
         map,
         "issue_detail",
         capture_issue_detail(
             state,
             &issue_id,
-            &project,
+            owner,
             launch_state_raw,
             found.as_ref(),
         ),
@@ -100,7 +101,7 @@ fn label_or(primary: &str, fallback: &str, limit: usize) -> String {
 }
 
 fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
-    let (route_view, route_column, route_filters, project, ws_runs) = state
+    let (route_view, route_column, route_filters, owner, ws_runs) = state
         .with_workspace(|workspace| {
             let Route::Issues {
                 view,
@@ -136,17 +137,17 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
         IssuesView::Board | IssuesView::Page(_) => "board",
     };
 
-    let book_entry = tracker(state, project);
-    let owner = project;
-    let project = project.to_string();
+    let book_entry = tracker(state, owner);
 
     let Some((book_plugin, book)) = book_entry else {
-        let controls_revision =
-            digest(("empty", &project, mode, &route_column, &route_filters));
         return Some(IssuesBoardState {
-            revision: controls_revision.clone(),
-            controls_revision,
-            project,
+            revision: digest((
+                "empty",
+                owner,
+                mode,
+                &route_column,
+                &route_filters,
+            )),
             mode,
             ..Default::default()
         });
@@ -251,10 +252,10 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
             .clone()
             .unwrap_or_else(|| book_plugin.to_owned());
         let mut params = entry.link.params.clone();
-        if !project.is_empty() {
+        {
             params
                 .entry(PROJECT_PARAM.to_owned())
-                .or_insert_with(|| project.clone());
+                .or_insert_with(|| owner.to_string());
         }
         let base_id =
             digest((&target_plugin, &entry.link.page, &params, &entry.label));
@@ -273,25 +274,7 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
             ),
         });
     }
-
-    let can_create_issue = book.save.is_some() && !project.is_empty();
-    let controls_revision = digest((
-        &project,
-        mode,
-        &selected_column,
-        &route_filters,
-        raw_columns
-            .iter()
-            .map(|(id, _, _)| id.as_str())
-            .collect::<Vec<_>>(),
-        book.filters
-            .iter()
-            .map(|f| f.id.as_str())
-            .collect::<Vec<_>>(),
-        &views,
-        can_create_issue,
-    ));
-
+    let can_create_issue = book.save.is_some();
     let pending_issue_launches: BTreeSet<String> = state.with_workspace(|ws| {
         visible_issues
             .iter()
@@ -334,20 +317,16 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
                 .first()
                 .map(|dep| display(&dep.id, 64))
                 .filter(|id| !id.is_empty());
-            let can_start_run = !project.is_empty()
-                && !pending_issue_launches.contains(&issue.id)
+            let can_start_run = !pending_issue_launches.contains(&issue.id)
                 && issue.runs.is_empty()
                 && issue.waits_on.is_empty()
                 && column == "ready";
 
             IssueCardView {
-                id: issue.id.clone(),
-                revision: digest((
-                    &controls_revision,
-                    &issue.id,
-                    column,
-                    can_start_run,
-                )),
+                target: IssueTarget {
+                    owner,
+                    id: issue.id.clone(),
+                },
                 title: label_or(&issue.title, &issue.id, 180),
                 column: column.to_owned(),
                 column_title: column_title.to_owned(),
@@ -366,9 +345,17 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
         .map(proposal_view)
         .collect();
     Some(IssuesBoardState {
-        revision: digest((&controls_revision, &issues, &proposals)),
-        controls_revision,
-        project,
+        revision: digest((
+            owner,
+            mode,
+            &selected_column,
+            &columns,
+            &filters,
+            &views,
+            can_create_issue,
+            &issues,
+            &proposals,
+        )),
         mode,
         has_book: true,
         proposals,
@@ -386,7 +373,7 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
 fn capture_issue_detail(
     state: &RuneShellState,
     issue_id: &str,
-    project: &str,
+    owner: OwnerId,
     launch_state_raw: Option<LaunchState>,
     found: Option<&(&'static str, IssueBook, IssueHead)>,
 ) -> IssueDetailState {
@@ -538,13 +525,11 @@ fn capture_issue_detail(
     };
 
     let is_found = found_issue.is_some();
-    let can_launch =
-        is_found && !project.is_empty() && launch_state != "pending";
-    let can_edit = is_found
-        && !project.is_empty()
-        && found_book.is_some_and(|book| book.edit.is_some());
+    let can_launch = is_found && launch_state != "pending";
+    let can_edit =
+        is_found && found_book.is_some_and(|book| book.edit.is_some());
     let revision = digest((
-        project,
+        owner,
         issue_id,
         is_found,
         &title,
@@ -563,8 +548,10 @@ fn capture_issue_detail(
 
     IssueDetailState {
         revision,
-        project: project.to_owned(),
-        issue: issue_id.to_owned(),
+        target: IssueTarget {
+            owner,
+            id: issue_id.to_owned(),
+        },
         found: is_found,
         title,
         description,
@@ -607,7 +594,6 @@ fn capture_issue_triage(
     book: &IssueBook,
     issue: &IssueHead,
 ) -> IssueTriageState {
-    let project = &owner.to_string();
     let current_column = &issue.column;
     let priority = display(&issue.priority, 32);
     let can_edit_priority = book.edit.as_deref().is_some_and(|a| !a.is_empty());
@@ -624,7 +610,7 @@ fn capture_issue_triage(
             to == "blocked" || bool_field(&answer.args, "needs_reason");
         has_reason_slot |= needs_reason;
         let move_rev = digest((
-            project,
+            owner,
             issue_id,
             current_column,
             to,
@@ -647,12 +633,12 @@ fn capture_issue_triage(
     let feedback = local_ui_get_raw(
         state,
         TRIAGE_UI_NAMESPACE,
-        &format!("feedback:{project}:{issue_id}"),
+        &format!("feedback:{owner}:{issue_id}"),
     )
     .and_then(|v| v.get("feedback").cloned());
 
     let revision = digest((
-        project,
+        owner,
         issue_id,
         current_column,
         &priority,
@@ -663,8 +649,10 @@ fn capture_issue_triage(
     ));
 
     IssueTriageState {
-        project: project.to_owned(),
-        issue: issue_id.to_owned(),
+        target: IssueTarget {
+            owner,
+            id: issue_id.to_owned(),
+        },
         revision,
         current_column: current_column.clone(),
         priority,
@@ -717,8 +705,13 @@ mod tests {
         let (book, issue) = sample_book_and_issue();
         let found = ("test-issues", book, issue);
 
-        let before =
-            capture_issue_detail(&state, "is-1", "heiko", None, Some(&found));
+        let before = capture_issue_detail(
+            &state,
+            "is-1",
+            heiko_ui_plugin::OwnerId::Personal,
+            None,
+            Some(&found),
+        );
         assert_eq!(before.tags, vec!["reliability", "http"]);
         assert!(!before.editing);
         assert_eq!(before.edit_title, "");
@@ -732,8 +725,13 @@ mod tests {
                 value: Some(json!(true)),
             },
         );
-        let editing_default =
-            capture_issue_detail(&state, "is-1", "heiko", None, Some(&found));
+        let editing_default = capture_issue_detail(
+            &state,
+            "is-1",
+            heiko_ui_plugin::OwnerId::Personal,
+            None,
+            Some(&found),
+        );
         assert!(editing_default.editing);
         assert_eq!(editing_default.edit_title, "Honor Retry-After");
         assert_eq!(
@@ -746,8 +744,13 @@ mod tests {
             "test-issues:issue-edit.is-1.title.draft".to_owned(),
             TextEdit::new("Updated title".to_owned()),
         );
-        let editing_draft =
-            capture_issue_detail(&state, "is-1", "heiko", None, Some(&found));
+        let editing_draft = capture_issue_detail(
+            &state,
+            "is-1",
+            heiko_ui_plugin::OwnerId::Personal,
+            None,
+            Some(&found),
+        );
         assert_eq!(editing_draft.edit_title, "Updated title");
         assert_ne!(editing_default.revision, editing_draft.revision);
     }

@@ -230,6 +230,44 @@ fn an_issue_can_only_link_to_the_owners_own_work() {
 }
 
 #[test]
+fn a_board_action_cannot_jump_to_another_owners_matching_issue() {
+    let peer = heiko_ui_plugin::agents::AgentId::allocate().scope();
+    for label in ["Start a run", "Honor Retry-After"] {
+        let mut state = state(DESKTOP.0);
+        let mut catalog =
+            make_catalog(&[("personal", "heiko"), (&peer.to_string(), "peer")]);
+        let both = json!({"personal":book(), (peer.to_string()):book()});
+        catalog
+            .plugin_data
+            .insert(PLUGIN.into(), PluginValue::from_json(both));
+        state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 2);
+        state.navigate_workspace(Route::board());
+        let mut runner = RuneScreenRunner::new(state, DESKTOP);
+        runner.settle();
+        let [x, y, w, h] =
+            button_by_label(&runner, label).expect("board action").rect;
+        runner.state_mut().select_owner(peer);
+        runner.state_mut().navigate_workspace(Route::board());
+        assert_eq!(runner.state().active_owner(), peer);
+        runner.state_mut().take_workspace_events();
+        runner.click_xy(x + w / 2., y + h / 2.);
+        assert!(
+            runner.state_mut().take_workspace_events().is_empty(),
+            "stale {label} started work in another tracker"
+        );
+        assert_eq!(runner.state().route(), Route::board());
+        runner.invalidate();
+        runner.settle();
+        click_label(&mut runner, label);
+        if label == "Start a run" {
+            assert!(!runner.state_mut().take_workspace_events().is_empty());
+        } else {
+            assert_eq!(runner.state().route(), Route::issue("is-1"));
+        }
+    }
+}
+
+#[test]
 fn a_proposal_click_belongs_to_the_offer_drawn() {
     for route in [Route::board(), Route::issue("is-1")] {
         let mut before = book();

@@ -1434,13 +1434,18 @@ impl Live {
                 )
             }
             native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT => {
-                let triage = input?.ui_state.get("issue_triage")?;
-                let project = triage.get("project")?.as_str()?;
-                let issue_id = triage.get("issue")?.as_str()?;
+                let heiko_ui_state::route::Route::Issue { issue: id } =
+                    state.route()
+                else {
+                    return None;
+                };
+                let target = heiko_ui_client::bridge::command::IssueTarget {
+                    owner: state.active_owner(),
+                    id,
+                };
                 Some(native_slots::widgets::draw_issue_triage_reason_input(
                     state,
-                    project,
-                    issue_id,
+                    target,
                     frame.theme,
                 ))
             }

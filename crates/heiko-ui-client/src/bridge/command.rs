@@ -169,6 +169,14 @@ pub enum ModelsCommand {
 }
 
 /// Issues board, issue detail, and issue triage commands.
+/// Issue IDs are local to a tracker. A retained control always carries
+/// the workspace it was rendered for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, Deserialize)]
+pub struct IssueTarget {
+    pub owner: heiko_identity::OwnerId,
+    pub id: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum IssuesCommand {
@@ -185,37 +193,33 @@ pub enum IssuesCommand {
         view: String,
     },
     IssuesBoardOpenIssue {
-        issue: String,
+        target: IssueTarget,
     },
     IssuesBoardStartRun {
-        id: String,
+        target: IssueTarget,
     },
     IssuesBoardNewIssue,
     IssueDetailBack,
     IssueDetailStartRun {
-        project: String,
-        issue: String,
+        target: IssueTarget,
     },
     IssueDetailOpenDep {
-        issue: String,
+        target: IssueTarget,
+        dependency: String,
     },
     IssueDetailOpenRun {
-        project: String,
-        issue: String,
+        target: IssueTarget,
         run: String,
     },
     IssueDetailOpenEdit {
-        project: String,
-        issue: String,
+        target: IssueTarget,
     },
     IssueTriageSetPriority {
-        project: String,
-        issue: String,
+        target: IssueTarget,
         priority: String,
     },
     IssueTriageMove {
-        project: String,
-        issue: String,
+        target: IssueTarget,
         to: String,
         #[serde(default)]
         reason: Option<String>,

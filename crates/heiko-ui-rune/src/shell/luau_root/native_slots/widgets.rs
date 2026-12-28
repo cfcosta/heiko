@@ -37,16 +37,14 @@ pub(crate) struct TranscriptScrollState {
 
 pub(crate) fn draw_issue_triage_reason_input(
     state: &RuneShellState,
-    project: &str,
-    issue_id: &str,
+    target: heiko_ui_client::bridge::command::IssueTarget,
     theme: &Theme,
 ) -> El {
-    let field_key = format!("heiko-issue-triage:reason:{project}:{issue_id}");
+    let field_key =
+        format!("heiko-issue-triage:reason:{}:{}", target.owner, target.id);
     let fallback = TextEdit::new("");
     let edit_ref = state.plugin_inputs.get(&field_key).unwrap_or(&fallback);
     let edit_key = field_key.clone();
-    let expected_project = project.to_owned();
-    let expected_issue = issue_id.to_owned();
     draw_bordered_input_col(
         theme,
         text_input(edit_ref, text_style(Type::BODY))
@@ -59,11 +57,11 @@ pub(crate) fn draw_issue_triage_reason_input(
             .placeholder("Reason for blocking (optional)", theme.dim)
             .on_edit(edit_access(move |s: &mut RuneShellState| {
                 let active_matches = s.with_workspace(|ws| {
-                    ws.project.to_string() == expected_project
+                    ws.project == target.owner
                         && matches!(
-                            ws.route(),
-                            Route::Issue { issue } if *issue == expected_issue
-                        )
+                                                    ws.route(),
+                        Route::Issue { issue } if *issue == target.id
+                                                )
                 });
                 if !active_matches {
                     return &mut s.ignored_edit;

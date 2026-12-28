@@ -33,7 +33,7 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 		table.insert(top_right, ui.badge(item.priority, false))
 	end
 
-	local id_text = kit.mono(item.id)
+	local id_text = kit.mono(item.target.id)
 	local top_row: heiko.Piece = if #top_right > 0
 		then ui.style(
 			ui.row({
@@ -45,7 +45,7 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 		else id_text
 
 	local open = ui.style(
-		ui.button(item.title, kit.dispatch({ kind = "issues_board_open_issue", issue = item.id }), "issue-" .. item.id),
+		ui.button(item.title, kit.dispatch({ kind = "issues_board_open_issue", target = item.target }), "issue-" .. item.target.id),
 		{ accessible_name = item.title, variant = "ghost", grow = true }
 	)
 
@@ -62,8 +62,8 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 					ui.style(
 						ui.button(
 							"Start a run",
-							kit.dispatch({ kind = "issues_board_start_run", id = item.id }),
-							"issue-start-run-" .. item.id
+							kit.dispatch({ kind = "issues_board_start_run", target = item.target }),
+							"issue-start-run-" .. item.target.id
 						),
 						{ variant = "secondary" }
 					),
@@ -108,9 +108,9 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 end
 
 local function issue_list_row(item: any, compact: boolean): heiko.Piece
-	local id_text = kit.mono(item.id)
+	local id_text = kit.mono(item.target.id)
 	local open = ui.style(
-		ui.button(item.title, kit.dispatch({ kind = "issues_board_open_issue", issue = item.id }), "issue-" .. item.id),
+		ui.button(item.title, kit.dispatch({ kind = "issues_board_open_issue", target = item.target }), "issue-" .. item.target.id),
 		{ accessible_name = item.title, variant = "ghost", grow = true }
 	)
 	if compact then
@@ -130,8 +130,8 @@ local function issue_list_row(item: any, compact: boolean): heiko.Piece
 		run_cell = ui.style(
 			ui.button(
 				"Start a run",
-				kit.dispatch({ kind = "issues_board_start_run", id = item.id }),
-				"issue-start-run-" .. item.id
+				kit.dispatch({ kind = "issues_board_start_run", target = item.target }),
+				"issue-start-run-" .. item.target.id
 			),
 			{ variant = "secondary" }
 		)
@@ -243,7 +243,7 @@ local function virtual_issues(
 			local content = if list_style
 				then issue_list_row(item, compact)
 				else issue_piece(item, show_column)
-			return { id = item.id, content = content }
+			return { id = item.target.id, content = content }
 		end,
 	})
 end
@@ -415,7 +415,7 @@ local function render(
 		else kit.stack(header_items, "small")
 
 	if not board.has_book or board.total_count == 0 then
-		return ui.with_header(header, ui.text("No issues in this project."))
+		return ui.with_header(header, ui.text("No issues in this workspace."))
 	end
 
 	if board.filtered_count == 0 then
