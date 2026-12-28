@@ -106,10 +106,10 @@ t.screen("client_history renders empty state when scoped project has no runs", f
 	app:desktop()
 	app:open("client-inbox")
 	app:seed_catalog({
-		projects = {
+		owners = fixtures.owners({
 			{ id = "personal", name = "Personal" },
 			{ id = fixtures.scope("gamma"), name = "Empty" },
-		},
+		}),
 	})
 	click_button(app, "Empty")
 	t.equal(app:active_project(), fixtures.scope("gamma"))

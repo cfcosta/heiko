@@ -15,8 +15,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 #[derive(Default, Deserialize)]
-#[serde(default)]
-struct Seed {
+#[serde(default, deny_unknown_fields)]
+pub struct CatalogSeed {
     agent: Option<String>,
     signed_in: bool,
     pull_requests: bool,
@@ -25,15 +25,8 @@ struct Seed {
     providers: Vec<ProviderAccess>,
     unready: Vec<UnreadyProvider>,
     models: Vec<Model>,
-    projects: Vec<Owner>,
+    owners: Option<OwnerCatalog>,
     repos: Vec<Checkout>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Owner {
-    id: heiko_ui_plugin::OwnerId,
-    name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -75,49 +68,44 @@ impl From<Model> for ModelOption {
     }
 }
 
-pub fn catalog(spec: &Value) -> Result<Catalog, String> {
-    let seed = Seed::deserialize(spec)
-        .map_err(|e| format!("invalid catalog fixture: {e}"))?;
-    let mut catalog = Catalog {
-        agent: seed.agent.unwrap_or_else(|| "coder".to_owned()),
-        pull_requests: seed.pull_requests,
-        ..Default::default()
-    };
-    catalog.models.access.signed_in = seed.signed_in;
-    catalog.models.access.providers = seed.providers;
-    catalog.models.unready = seed.unready;
-    if seed.chatgpt_connected {
-        catalog.plugin_data.insert(
-            heiko_chatgpt::NAME.into(),
-            heiko_ui_plugin::PluginValue::typed(crate::chatgpt(
-                crate::connected(),
-            )),
-        );
-    }
-    catalog.models.options =
-        seed.models.into_iter().map(ModelOption::from).collect();
-    if let Some(first) = catalog.models.options.first() {
-        let id = seed.default_model.unwrap_or_else(|| first.id.clone());
-        catalog.models.settings.set_default(
-            &catalog.agent,
-            ModelChoice::new(id, Effort::default()),
-        );
-    }
-    if !seed.projects.is_empty() {
-        catalog.owners =
-            Some(OwnerCatalog::new(seed.projects.into_iter().map(|owner| {
-                (owner.id, owner.name.unwrap_or_else(|| owner.id.to_string()))
-            })));
-    }
-    for checkout in seed.repos {
-        let mut repo = Repo::new(checkout.name, "");
-        if let Some(id) = checkout.id {
-            repo.id = heiko_ui_plugin::RepoId(id);
+impl From<CatalogSeed> for Catalog {
+    fn from(seed: CatalogSeed) -> Self {
+        let mut catalog = Catalog {
+            agent: seed.agent.unwrap_or_else(|| "coder".to_owned()),
+            pull_requests: seed.pull_requests,
+            owners: seed.owners,
+            ..Default::default()
+        };
+        catalog.models.access.signed_in = seed.signed_in;
+        catalog.models.access.providers = seed.providers;
+        catalog.models.unready = seed.unready;
+        if seed.chatgpt_connected {
+            catalog.plugin_data.insert(
+                heiko_chatgpt::NAME.into(),
+                heiko_ui_plugin::PluginValue::typed(crate::chatgpt(
+                    crate::connected(),
+                )),
+            );
         }
-        repo.trunk = checkout.branch;
-        catalog.repos.push(repo);
+        catalog.models.options =
+            seed.models.into_iter().map(ModelOption::from).collect();
+        if let Some(first) = catalog.models.options.first() {
+            let id = seed.default_model.unwrap_or_else(|| first.id.clone());
+            catalog.models.settings.set_default(
+                &catalog.agent,
+                ModelChoice::new(id, Effort::default()),
+            );
+        }
+        for checkout in seed.repos {
+            let mut repo = Repo::new(checkout.name, "");
+            if let Some(id) = checkout.id {
+                repo.id = heiko_ui_plugin::RepoId(id);
+            }
+            repo.trunk = checkout.branch;
+            catalog.repos.push(repo);
+        }
+        catalog
     }
-    Ok(catalog)
 }
 
 pub fn set_origin(view: &mut RunView, spec: &Value) -> Result<(), String> {

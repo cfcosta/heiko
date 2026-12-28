@@ -1,4 +1,5 @@
 -- Ported model, effort, and conditional speed menus for one composer.
+local fixtures = require("fixtures")
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -42,9 +43,9 @@ local function seed_models(app, default_model, models)
 		pull_requests = true,
 		default_model = default_model,
 		models = models,
-		projects = {
+		owners = fixtures.owners({
 			{ id = "personal", name = "Alpha" },
-		},
+		}),
 		repos = { { name = "acme/api", branch = "main" } },
 	})
 end

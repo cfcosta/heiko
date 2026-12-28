@@ -5,10 +5,10 @@ local t = heiko.test
 local ui = require("ui")
 local function setup_catalog(app)
 	app:seed_catalog({
-		projects = {
+		owners = fixtures.owners({
 			{ id = "personal", name = "Alpha" },
 			{ id = fixtures.scope("beta"), name = "Beta" },
-		},
+		}),
 		repos = { { id = "alpha-code", name = "alpha" } },
 	})
 end

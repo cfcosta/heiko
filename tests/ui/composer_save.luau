@@ -167,7 +167,7 @@ t.screen_machine("#162 correlated saves preserve per-owner drafts through genera
 t.screen("#162 saving without an issue contribution keeps the draft", function(app)
 	app:desktop()
 	app:open("new-run")
-	app:seed_catalog({ projects = { { id = "personal" } } })
+	app:seed_catalog({ owners = fixtures.owners({ { id = "personal" } }) })
 	app:click("New run")
 	write(app, "Keep my work")
 	app:take_events()

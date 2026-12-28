@@ -16,10 +16,10 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:desktop()
 	app:open("active")
 	app:seed_catalog({
-		projects = {
+		owners = fixtures.owners({
 			{ id = "personal", name = "Alpha" },
 			{ id = fixtures.scope("beta"), name = "Beta" },
-		},
+		}),
 	})
 	app:host_update({ History = json.decode("[]") })
 	app:seed_run({

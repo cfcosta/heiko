@@ -980,22 +980,26 @@ impl RuneSession {
                 Ok(Value::Null)
             }
             "seed_catalog" => {
-                let catalog = crate::fixtures::catalog(&args["spec"])?;
-                if let Some(closed) = args["spec"]["closed_runs"].as_array() {
-                    self.runner.state_mut().update_workspace(|ws| {
-                        for name in closed.iter().filter_map(Value::as_str) {
-                            let _ = ws.close_run(
-                                &heiko_agent::tool::RunId(name.into()),
-                                0,
-                            );
+                #[derive(serde::Deserialize)]
+                struct CatalogInput {
+                    #[serde(default)]
+                    closed_runs: Vec<heiko_agent::tool::RunId>,
+                    #[serde(flatten)]
+                    seed: crate::fixtures::CatalogSeed,
+                }
+                let CatalogInput { closed_runs, seed } =
+                    serde::Deserialize::deserialize(&args["spec"])
+                        .map_err(|e| format!("invalid catalog fixture: {e}"))?;
+                let state = self.runner.state_mut();
+                if !closed_runs.is_empty() {
+                    state.update_workspace(|ws| {
+                        for id in closed_runs {
+                            let _ = ws.close_run(&id, 0);
                         }
                         ((), Vec::new())
                     });
                 }
-                self.runner.state_mut().apply_host_update(
-                    &HostUpdate::Catalog(Box::new(catalog)),
-                    0,
-                );
+                state.apply_host_update(&HostUpdate::catalog(seed.into()), 0);
                 self.settle();
                 Ok(Value::Null)
             }

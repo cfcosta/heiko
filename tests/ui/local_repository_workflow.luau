@@ -76,7 +76,7 @@ t.screen("local repository workflow survives a catalog replacement during the ch
 	app:open("repositories")
 	app:take_events()
 	choose(app)
-	app:seed_catalog({ projects = { { id = fixtures.scope("beta"), name = "heiko-agent" } } })
+	app:seed_catalog({ owners = fixtures.owners({ { id = fixtures.scope("beta"), name = "heiko-agent" } }) })
 	app:take_events()
 	local attempt = import(app, "/tmp/local checkout")
 	reply(app, attempt, "Added")
@@ -84,7 +84,7 @@ t.screen("local repository workflow survives a catalog replacement during the ch
 	app:assert_hittable(button)
 end)
 
-local third_projects = {
+local third_owners = {
 	{id = fixtures.scope("alpha"), name = "Alpha team"},
 	{id = fixtures.scope("beta"), name = "Beta team"},
 	{id = fixtures.scope("gamma"), name = "Gamma team"},
@@ -92,7 +92,7 @@ local third_projects = {
 
 local function third_project(app, phone)
 	if phone then app:phone() else app:desktop() end
-	app:seed_catalog({projects = third_projects, pull_requests = true})
+	app:seed_catalog({owners = fixtures.owners(third_owners), pull_requests = true})
 	app:open("client-repository-add-third")
 	t.equal(app:root().owner.package, "heiko-default-root")
 	app:take_events()

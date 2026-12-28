@@ -150,19 +150,18 @@ end
 -- Fresh clients start in Personal. Alpha is its display name in these fixtures.
 function fixtures.seed_alpha(app)
 	app:seed_catalog({
-		projects = {
+		owners = fixtures.owners({
 			{ id = "personal", name = "Alpha" },
-		},
+		}),
 	})
 end
 
 function fixtures.seed_alpha_beta(app)
 	app:seed_catalog({
-		projects = {
-			-- Keep the default workspace second so catalog order cannot select it.
+		owners = fixtures.owners({
 			{ id = fixtures.scope("beta"), name = "Beta" },
 			{ id = "personal", name = "Alpha" },
-		},
+		}),
 	})
 end
 

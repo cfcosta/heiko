@@ -1,4 +1,5 @@
 -- Ported transcript message, notice, and anchor rows around native rich text (#343).
+local fixtures = require("fixtures")
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -6,9 +7,9 @@ local click_button, has_text = ui.click_button, ui.has_text
 
 local function setup_catalog(app)
 	app:seed_catalog({
-		projects = {
+		owners = fixtures.owners({
 			{ id = "personal", name = "TextProject" },
-		},
+		}),
 	})
 end
 

@@ -3,7 +3,7 @@
 -- Custom scripts passed via `heiko --demo-script <path>` follow this exact
 -- contract: return a table with `init(demo)` and `on_event(demo, event)`.
 
-local DOCS = "agent-0199b283-f06a-722b-8c75-476700ee1001"
+local DOCS = "0199b283-f06a-722b-8c75-476700ee1001"
 local state = {
 	signed_in = true,
 	pull_requests = true,
@@ -12,9 +12,9 @@ local state = {
 		{ id = "gpt-6.2-sol", name = "GPT-6.2 Sol", provider = "ChatGPT", context = 272000 },
 		{ id = "gpt-5.4", name = "GPT-5.4", provider = "ChatGPT", context = 256000 },
 	},
-	projects = {
-		{ id = "personal", name = "Personal" },
-		{ id = DOCS, name = "Docs" },
+	owners = {
+		personal = { name = "Personal", plugins = {} },
+		agents = { [DOCS] = { name = "Docs", plugins = {} } },
 	},
 	repos = {
 		{ name = "acme/api", branch = "main" },
@@ -36,7 +36,7 @@ local function push_catalog(demo)
 		pull_requests = state.pull_requests,
 		default_model = state.default_model,
 		models = state.models,
-		projects = state.projects,
+		owners = state.owners,
 		repos = state.repos,
 	})
 end
@@ -65,7 +65,7 @@ function M.init(demo)
 	demo.seed_run({
 		id = "demo-2",
 		title = "Audit API docs for v2 endpoints",
-		project = DOCS,
+		project = "agent-" .. DOCS,
 		checkout = "acme/docs",
 		model = "gpt-5.4",
 		prompt = "Check the v2 endpoint docs against the current OpenAPI schema.",

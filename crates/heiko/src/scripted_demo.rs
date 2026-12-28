@@ -191,14 +191,12 @@ fn build_demo_api(
     api.set(
         "seed_catalog",
         lua.create_function(move |lua, spec_val: LuaValue| {
-            let spec: Value = lua.from_value(spec_val)?;
+            let seed: heiko_demo::fixtures::CatalogSeed =
+                lua.from_value(spec_val)?;
             push_effect(
                 &q,
-                DemoEffect::HostUpdate(Box::new(HostUpdate::Catalog(
-                    Box::new(
-                        heiko_demo::fixtures::catalog(&spec)
-                            .map_err(mlua::Error::external)?,
-                    ),
+                DemoEffect::HostUpdate(Box::new(HostUpdate::catalog(
+                    seed.into(),
                 ))),
             );
             Ok(())

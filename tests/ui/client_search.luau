@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 local t = require("heiko").test
 
 local function open(app)
@@ -26,7 +27,7 @@ local function search(app, width)
 end
 
 t.screen("client_search keeps a result by identity when paging, resizing and editing", function(app)
-	app:seed_catalog({ projects = { { id = "personal", name = "Palette" } } })
+	app:seed_catalog({ owners = fixtures.owners({ { id = "personal", name = "Palette" } }) })
 	for i = 1, 27 do
 		app:seed_run({ id = "palette-" .. i, title = "Palette match " .. i, project = "personal" })
 	end
@@ -53,7 +54,7 @@ end)
 
 t.screen("client_search opens the exact repository action and excludes first-run setup", function(app)
 	app:seed_catalog({
-		projects = { { id = "personal", name = "Palette" } },
+		owners = fixtures.owners({ { id = "personal", name = "Palette" } }),
 		repos = { { name = "same-prefix-one" }, { name = "same-prefix-two" } },
 	})
 	open(app)

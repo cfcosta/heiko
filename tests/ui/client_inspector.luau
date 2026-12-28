@@ -1,4 +1,5 @@
 -- Ported run inspector: desktop pane, phone drawer, collapsed Events, run isolation, and opt-in boundary.
+local fixtures = require("fixtures")
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -7,7 +8,7 @@ local click_button, find_by_id, find_button, has_text = ui.click_button, ui.find
 
 local function setup_catalog(app)
 	app:seed_catalog({
-		projects = { { id = "personal", name = "Alpha" } },
+		owners = fixtures.owners({ { id = "personal", name = "Alpha" } }),
 		repos = { { id = "repo-1", name = "demo-repo", branch = "main" } },
 	})
 end

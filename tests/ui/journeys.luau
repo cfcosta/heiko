@@ -21,7 +21,7 @@ function ScriptedHost.new(app, viewport, spec)
 		default_model = spec.default_model or "gpt-6.2-sol",
 		signed_in = spec.signed_in or false,
 		pull_requests = spec.pull_requests or false,
-		projects = spec.projects or { { id = "personal", name = "Personal" } },
+		owners = spec.owners or { { id = "personal", name = "Personal" } },
 		repos = spec.repos or {},
 		available_repos = spec.available_repos or (mobile and {
 			{ name = "acme/mobile", description = "Mobile app", branch = "main" },
@@ -46,7 +46,7 @@ function ScriptedHost:push_catalog()
 		pull_requests = self.pull_requests,
 		default_model = self.default_model,
 		models = self.models,
-		projects = self.projects,
+		owners = fixtures.owners(self.owners),
 		repos = if #self.repos > 0 then self.repos else nil,
 	})
 end
@@ -174,7 +174,7 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 	local host = ScriptedHost.new(app, "desktop", {
 		signed_in = true,
 		pull_requests = true,
-		projects = {
+		owners = {
 			{ id = "personal", name = "acme-app" },
 			{ id = fixtures.scope("docbert"), name = "docs" },
 		},
@@ -283,7 +283,7 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 	local host = ScriptedHost.new(app, "phone", {
 		signed_in = true,
 		pull_requests = true,
-		projects = {
+		owners = {
 			{ id = "personal", name = "mobile-ws" },
 		},
 		repos = { { name = "acme/mobile", branch = "main" } },

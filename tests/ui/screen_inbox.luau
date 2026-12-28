@@ -1,4 +1,5 @@
 -- Inbox triage, routes, and plugin actions.
+local fixtures = require("fixtures")
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -104,7 +105,7 @@ end)
 
 local function inbox_catalog(app, closed)
 	app:seed_catalog({
-		projects = {{id = "personal", name = "Triage"}},
+		owners = fixtures.owners({{id = "personal", name = "Triage"}}),
 		closed_runs = closed,
 	})
 end

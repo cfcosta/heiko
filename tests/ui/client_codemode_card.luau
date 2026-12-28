@@ -1,4 +1,5 @@
 -- Stream nested calls, reopen their stored results, and isolate malformed details.
+local fixtures = require("fixtures")
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -10,9 +11,9 @@ local INERT_SCRIPT = '-- INERT_MARKER_DO_NOT_EVAL\nerror("must never execute")\n
 
 local function setup_run(app, run_id, title)
 	app:seed_catalog({
-		projects = {
+		owners = fixtures.owners({
 			{ id = "personal", name = "Alpha" },
-		},
+		}),
 	})
 	app:host_update({ History = json.decode("[]") })
 	app:open("client-inbox")
