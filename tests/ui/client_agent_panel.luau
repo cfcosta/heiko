@@ -80,14 +80,10 @@ local function publish_catalog(app, agents)
 			{
 				id = fixtures.scope("pr-triage"),
 				name = "pr-triage",
-				repos = empty,
-				hidden = false,
 			},
 			{
 				id = "proj-home",
 				name = "Home",
-				repos = empty,
-				hidden = false,
 			},
 		},
 		plugin_data = {
@@ -122,7 +118,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 					title = "pr-triage",
 					model = "gpt-6-luna",
 					project = fixtures.scope("pr-triage"),
-					repos = empty,
 					status = "Running",
 					items = {
 						{ User = long_event_message() },

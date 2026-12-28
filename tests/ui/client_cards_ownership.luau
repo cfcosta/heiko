@@ -35,8 +35,6 @@ local function publish_audit_catalog(app)
 			{
 				id = "proj-audit",
 				name = "Audit Project",
-				repos = empty,
-				hidden = false,
 				plugins = {
 					["heiko-mcp"] = {
 						started = true,

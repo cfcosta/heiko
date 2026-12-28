@@ -18,21 +18,21 @@ local function seed_projects_and_runs(app)
 		id = "hist-alpha-1",
 		title = "Repeated title",
 		project = "proj-a",
-		repo = "alpha-repo",
+		checkout = "alpha-repo",
 		inbox_status = "done",
 	})
 	app:seed_run({
 		id = "hist-alpha-2",
 		title = "Repeated title",
 		project = "proj-a",
-		repo = "alpha-repo",
+		checkout = "alpha-repo",
 		inbox_status = "done",
 	})
 	app:seed_run({
 		id = "hist-beta-1",
 		title = "Beta-only run",
 		project = "proj-b",
-		repo = "beta-repo",
+		checkout = "beta-repo",
 		inbox_status = "done",
 	})
 	app:take_events()

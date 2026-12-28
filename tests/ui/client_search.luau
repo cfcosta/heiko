@@ -53,7 +53,8 @@ end)
 
 t.screen("client_search opens the exact repository action and excludes first-run setup", function(app)
 	app:seed_catalog({
-		projects = { { id = "palette", name = "Palette", repos = { "same-prefix-one", "same-prefix-two" } } },
+		projects = { { id = "palette", name = "Palette" } },
+		repos = { { name = "same-prefix-one" }, { name = "same-prefix-two" } },
 	})
 	open(app)
 	search(app)

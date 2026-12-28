@@ -79,8 +79,8 @@ end
 
 local function seed_cross_project(app)
 	app:host_update(make_catalog({
-		{ id = "alpha", name = "alpha", repos = empty, hidden = false },
-		{ id = "beta", name = "beta", repos = empty, hidden = false },
+		{ id = "alpha", name = "alpha" },
+		{ id = "beta", name = "beta" },
 	}))
 	app:host_update({
 		Run = make_run(
@@ -199,15 +199,14 @@ t.screen("client_active_work close and late status update do not resurrect close
 	t.equal(has_text(app, "beta · #42", 244), false, "late update must not resurrect closed row")
 	ui.quiet(app)
 
-	-- Hiding beta removes its remaining rows cleanly without selecting adjacent project.
+	-- Removing an owner from the roster also removes their remaining rows.
 	app:host_update(make_catalog({
-		{ id = "alpha", name = "alpha", repos = empty, hidden = false },
-		{ id = "beta", name = "beta", repos = empty, hidden = true },
+		{ id = "alpha", name = "alpha" },
 	}))
 	app:assert_route("Active")
-	t.equal(has_text(app, "beta · #99", 244), false, "hidden project idle run removed")
-	t.equal(has_text(app, "beta · #22", 244), false, "hidden project live run removed")
-	t.equal(has_text(app, "alpha · #10", 244), true, "visible project run remains")
+	t.equal(has_text(app, "beta · #99", 244), false, "removed owner idle run removed")
+	t.equal(has_text(app, "beta · #22", 244), false, "removed owner live run removed")
+	t.equal(has_text(app, "alpha · #10", 244), true, "remaining owner run remains")
 	app:assert_layout_clean()
 end)
 
@@ -215,7 +214,7 @@ t.screen("client_active_work opens directly on bundled client root and preserves
 	app:desktop()
 	app:open("active")
 	app:host_update(make_catalog({
-		{ id = "heiko", name = "heiko", repos = empty, hidden = false },
+		{ id = "heiko", name = "heiko" },
 	}))
 	require_client_root(app)
 	app:assert_route("Active")

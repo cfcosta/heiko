@@ -12,19 +12,15 @@ local empty = json.decode("[]")
 
 local function seed_projects()
 	return {
-		{ id = "home", name = "Home", repos = empty, hidden = false },
+		{ id = "home", name = "Home" },
 		{
 			id = fixtures.scope("alpha"),
 			name = "alpha",
-			repos = empty,
-			hidden = false,
 
 		},
 		{
 			id = fixtures.scope("beta"),
 			name = "beta",
-			repos = empty,
-			hidden = false,
 
 		},
 	}

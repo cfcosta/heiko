@@ -7,15 +7,8 @@ local click_button, find_by_id, find_button, has_text = ui.click_button, ui.find
 
 local function setup_catalog(app)
 	app:seed_catalog({
-		projects = {
-			{
-				id = "proj-a",
-				name = "Alpha",
-				repos = {
-					{ id = "repo-1", name = "demo-repo", branch = "main" },
-				},
-			},
-		},
+		projects = { { id = "proj-a", name = "Alpha" } },
+		repos = { { id = "repo-1", name = "demo-repo", branch = "main" } },
 	})
 end
 
@@ -44,7 +37,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 
 	app:seed_run({
 		id = "run-insp",
-		repo = "repo-1",
+		checkout = "repo-1",
 		title = "Inspector target run",
 		project = "proj-a",
 		inbox_status = "waiting",

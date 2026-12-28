@@ -220,8 +220,8 @@ t.screen("repository search reveals an offscreen row and drops its actions when 
 	app:phone()
 	app:open("inbox")
 	local repos = {}
-	for n = 1, 28 do repos[n] = "repo-" .. n end
-	app:seed_catalog({ projects = { { id = "team", repos = repos } } })
+	for n = 1, 28 do repos[n] = { name = "repo-" .. n } end
+	app:seed_catalog({ projects = { { id = "team" } }, repos = repos })
 	open_search(app)
 	app:type("repositories")
 	app:key("enter")
@@ -233,7 +233,7 @@ t.screen("repository search reveals an offscreen row and drops its actions when 
 	app:assert_hittable("repo-28")
 	app:assert_hittable("Update")
 	repos[28] = nil
-	app:seed_catalog({ projects = { { id = "team", repos = repos } } })
+	app:seed_catalog({ projects = { { id = "team" } }, repos = repos })
 	ui.assert_not_hittable(app, "Remove")
 end)
 

@@ -17,8 +17,6 @@ use heiko_agent::{
 };
 use heiko_ui_rune::RuneShellState;
 use heiko_ui_state::{
-    catalog::{Catalog, Project, Repo},
-    models::{Effort, ModelChoice, ModelOption},
     route::Route,
     setup::SetupStep,
     update::HostUpdate,
@@ -197,7 +195,10 @@ fn build_demo_api(
             push_effect(
                 &q,
                 DemoEffect::HostUpdate(Box::new(HostUpdate::Catalog(
-                    Box::new(catalog_from_spec(&spec)),
+                    Box::new(
+                        heiko_demo::fixtures::catalog(&spec)
+                            .map_err(mlua::Error::external)?,
+                    ),
                 ))),
             );
             Ok(())
@@ -277,86 +278,11 @@ fn build_demo_api(
     Ok(api)
 }
 
-fn catalog_from_spec(spec: &Value) -> Catalog {
-    let mut catalog = Catalog {
-        agent: spec["agent"].as_str().unwrap_or("coder").to_owned(),
-        pull_requests: spec["pull_requests"].as_bool().unwrap_or(false),
-        ..Default::default()
-    };
-    catalog.models.access.signed_in =
-        spec["signed_in"].as_bool().unwrap_or(false);
-
-    if let Some(models) = spec["models"].as_array() {
-        for m in models {
-            let id = m["id"].as_str().unwrap_or_default().to_owned();
-            if id.is_empty() {
-                continue;
-            }
-            let provider =
-                m["provider"].as_str().unwrap_or("openai").to_owned();
-            let name = m["name"].as_str().map(str::to_owned);
-            let context = m["context"].as_u64().unwrap_or(200_000);
-            catalog.models.options.push(ModelOption {
-                id,
-                name,
-                context,
-                reasoning: false,
-                speeds: Vec::new(),
-                efforts: Vec::new(),
-                provider: provider.clone(),
-                provider_label: provider,
-                tier: None,
-            });
-        }
-        if let Some(first) = catalog.models.options.first() {
-            let default_id = spec["default_model"]
-                .as_str()
-                .unwrap_or(&first.id)
-                .to_owned();
-            let agent = catalog.agent.clone();
-            catalog.models.settings.set_default(
-                &agent,
-                ModelChoice::new(default_id, Effort::default()),
-            );
-        }
-    }
-
-    if let Some(projects) = spec["projects"].as_array() {
-        for p in projects {
-            let id = p["id"].as_str().unwrap_or_default();
-            let name = p["name"].as_str().unwrap_or(id);
-            if id.is_empty() {
-                continue;
-            }
-            if let Some(repos) = p["repos"].as_array() {
-                for r in repos {
-                    let rname = r["name"]
-                        .as_str()
-                        .or_else(|| r.as_str())
-                        .unwrap_or_default();
-                    if rname.is_empty() {
-                        continue;
-                    }
-                    let mut repo = Repo::new(rname, "");
-                    if let Some(trunk) = r["branch"].as_str() {
-                        repo.trunk = Some(trunk.to_owned());
-                    }
-                    catalog.repos.push(repo);
-                }
-            }
-            catalog.projects.push(Project::new(id, name));
-        }
-    }
-
-    catalog
-}
-
 fn run_from_spec(spec: &Value) -> RunView {
     let id = spec["id"].as_str().unwrap_or("demo-1");
     let title = spec["title"].as_str().unwrap_or("Demo run");
     let agent = spec["agent"].as_str().unwrap_or("coder");
     let model = spec["model"].as_str().unwrap_or("gpt-6.2-sol");
-    let project = spec["project"].as_str().unwrap_or_default();
     let prompt = spec["prompt"].as_str().unwrap_or(title);
     let messages = vec![heiko_ai::message::Message::User(
         heiko_ai::message::UserMessage {
@@ -371,7 +297,7 @@ fn run_from_spec(spec: &Value) -> RunView {
         model,
         &messages,
     );
-    view.project = project.into();
+    heiko_demo::fixtures::set_origin(&mut view, spec);
     // The launch request the run answers (issue #102).
     view.status = match spec["status"].as_str() {
         Some("done") => RunStatus::Finished(StopReason::Stop),
@@ -394,22 +320,22 @@ mod tests {
             ScriptedDemoHost::default_demo().expect("default demo loads");
         host.init(&mut state, 1).expect("default demo initializes");
 
-        assert!(
-            state.with_workspace(|ws| {
-                ws.synced
-                    .catalog
-                    .projects
-                    .iter()
-                    .any(|p| p.id.0 == "acme-app")
-            }),
-            "default demo seeds acme-app project"
-        );
-        assert!(
-            state.with_workspace(|ws| {
-                ws.synced.runs.iter().any(|r| r.id.0.as_ref() == "demo-1")
-            }),
-            "default demo seeds demo-1 run"
-        );
+        state.with_workspace(|ws| {
+            let catalog = &ws.synced.catalog;
+            assert_eq!(catalog.projects.len(), 2);
+            assert_eq!(catalog.repos.len(), 3);
+            let run = ws
+                .synced
+                .runs
+                .iter()
+                .find(|r| r.id.0.as_ref() == "demo-1")
+                .unwrap();
+            assert_eq!(run.project, heiko_ui_plugin::ProjectId::personal());
+            assert_eq!(
+                run.checkout.as_ref(),
+                Some(&catalog.repo("acme/api").unwrap().id)
+            );
+        });
         assert_eq!(state.route(), Route::run_id("demo-1"));
 
         // Start a new run via ShellAction::SubmitPrompt and let the Luau host react.

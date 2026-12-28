@@ -69,24 +69,18 @@ end
 
 local function seed_projects()
 	return {
-		{ id = "home", name = "Home", repos = empty, hidden = false },
+		{ id = "home", name = "Home" },
 		{
 			id = fixtures.scope("triage-bot-alpha"),
 			name = "triage-bot-alpha",
-			repos = empty,
-			hidden = false,
 		},
 		{
 			id = fixtures.scope("triage-bot-beta"),
 			name = "triage-bot-beta",
-			repos = empty,
-			hidden = false,
 		},
 		{
 			id = fixtures.scope("triage-bot-pending"),
 			name = "triage-bot-pending",
-			repos = empty,
-			hidden = false,
 		},
 	}
 end
@@ -192,7 +186,7 @@ t.screen("client_agents_overview renders empty state and omits removed agent wit
 	app:desktop()
 	app:open("client-inbox")
 	app:open("agents")
-	publish(app, { { id = "home", name = "Home", repos = empty, hidden = false } }, empty)
+	publish(app, { { id = "home", name = "Home" } }, empty)
 	app:take_events()
 
 	require_client_root(app)

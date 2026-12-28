@@ -5,9 +5,10 @@ local ui = require("ui")
 local function setup_catalog(app)
 	app:seed_catalog({
 		projects = {
-			{ id = "proj-a", name = "Alpha", repos = { { id = "alpha-code", name = "alpha" } } },
+			{ id = "proj-a", name = "Alpha" },
 			{ id = "proj-b", name = "Beta" },
 		},
+		repos = { { id = "alpha-code", name = "alpha" } },
 	})
 end
 local click_button, count_text, has_text = ui.click_button, ui.count_text, ui.has_text
@@ -45,7 +46,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 		id = "run-b",
 		title = "Unrelated beta run",
 		project = "proj-a",
-		repo = "alpha-code",
+		checkout = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Other prompt",
 	})
@@ -53,7 +54,7 @@ t.screen("client_run_header updates title and review state, activates review, an
 		id = "run-a",
 		title = "Initial alpha run",
 		project = "proj-a",
-		repo = "alpha-code",
+		checkout = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Long transcript prompt content",
 	})
@@ -121,7 +122,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		id = "run-waiting",
 		title = "Waiting work",
 		project = "proj-a",
-		repo = "alpha-code",
+		checkout = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Waiting prompt",
 	})
@@ -142,7 +143,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		id = "run-vanish",
 		title = "Soon replaced run",
 		project = "proj-a",
-		repo = "alpha-code",
+		checkout = "alpha-code",
 		inbox_status = "waiting",
 		prompt = "Prompt",
 	})
@@ -155,7 +156,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 		id = "run-vanish",
 		title = "Replacement live run",
 		project = "proj-a",
-		repo = "alpha-code",
+		checkout = "alpha-code",
 		prompt = "Running again",
 	})
 	t.equal(has_text(app, "Soon replaced run", 244), false, "no stale title after replacement")

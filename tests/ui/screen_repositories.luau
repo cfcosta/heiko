@@ -165,10 +165,10 @@ local source = { id = "source-id", name = "source-repo", branch = "trunk" }
 local other = { id = "other-id", name = "other-repo", branch = "dev" }
 
 local function publish(app, reorder)
-	app:seed_catalog({ projects = { {
-		id = "team-alpha", name = "Alpha team",
+	app:seed_catalog({
+		projects = { { id = "team-alpha", name = "Alpha team" } },
 		repos = if reorder then { other, source } else { source, other },
-	} } })
+	})
 end
 
 local function command(app, action, id)
@@ -240,8 +240,8 @@ t.screen("client_repository_rows search opens the offscreen selected repository"
 	app:phone()
 	app:open("client-search")
 	local repos = {}
-	for n = 1, 55 do repos[n] = "unique-repository-" .. n end
-	app:seed_catalog({ projects = { { id = "team", repos = repos } } })
+	for n = 1, 55 do repos[n] = { name = "unique-repository-" .. n } end
+	app:seed_catalog({ projects = { { id = "team" } }, repos = repos })
 	click(app, "Search")
 	app:type("unique-repository-55")
 	app:key("enter")
@@ -250,6 +250,6 @@ t.screen("client_repository_rows search opens the offscreen selected repository"
 	app:assert_hittable("Update")
 	app:assert_text("Branch: main")
 	repos[55] = nil
-	app:seed_catalog({ projects = { { id = "team", repos = repos } } })
+	app:seed_catalog({ projects = { { id = "team" } }, repos = repos })
 	ui.assert_not_hittable(app, "Update")
 end)

@@ -267,8 +267,9 @@ t.screen("composer speed follows the model catalog and is independent of effort"
 			{ id = "gpt-6.2-luna", provider = "ChatGPT" },
 		},
 		projects = {
-			{ id = "acme", name = "acme", repos = { { name = "acme/api", branch = "main" } } },
+			{ id = "acme", name = "acme" },
 		},
+		repos = { { name = "acme/api", branch = "main" } },
 	})
 	app:host_update({ History = json.decode("[]") })
 	app:open("client-inbox")
@@ -371,8 +372,9 @@ t.screen("creating a run from NewRun auto-navigates to the created run on HostUp
 			{ id = "gpt-6.2-sol", name = "GPT-6.2 Sol", provider = "ChatGPT", context = 272000 },
 		},
 		projects = {
-			{ id = "acme", name = "acme", repos = { { name = "acme/api", branch = "main" } } },
+			{ id = "acme", name = "acme" },
 		},
+		repos = { { name = "acme/api", branch = "main" } },
 	})
 	app:host_update({ History = json.decode("[]") })
 	app:open("client-inbox")

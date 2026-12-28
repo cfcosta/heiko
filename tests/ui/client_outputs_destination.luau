@@ -50,8 +50,6 @@ t.screen(
 			{
 				id = "heiko-agent",
 				name = "heiko-agent",
-				repos = empty,
-				hidden = false,
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-308",
@@ -133,8 +131,6 @@ t.screen(
 			{
 				id = "heiko-agent",
 				name = "heiko-agent",
-				repos = empty,
-				hidden = false,
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-308",
@@ -161,8 +157,6 @@ t.screen(
 			{
 				id = "heiko-agent",
 				name = "heiko-agent",
-				repos = empty,
-				hidden = false,
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-308",
@@ -190,8 +184,6 @@ t.screen(
 			{
 				id = "heiko-agent",
 				name = "heiko-agent",
-				repos = empty,
-				hidden = false,
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-308",
@@ -220,8 +212,6 @@ t.screen(
 			{
 				id = "heiko-agent",
 				name = "heiko-agent",
-				repos = empty,
-				hidden = false,
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-308",

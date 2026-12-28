@@ -20,7 +20,8 @@ function ScriptedHost.new(app, viewport, spec)
 		default_model = spec.default_model or "gpt-6.2-sol",
 		signed_in = spec.signed_in or false,
 		pull_requests = spec.pull_requests or false,
-		projects = spec.projects or {},
+		projects = spec.projects or { { id = "personal", name = "Personal" } },
+		repos = spec.repos or {},
 		available_repos = spec.available_repos or (mobile and {
 			{ name = "acme/mobile", description = "Mobile app", branch = "main" },
 			{ name = "acme/api", description = "Backend API", branch = "main" },
@@ -45,6 +46,7 @@ function ScriptedHost:push_catalog()
 		default_model = self.default_model,
 		models = self.models,
 		projects = self.projects,
+		repos = if #self.repos > 0 then self.repos else nil,
 	})
 end
 
@@ -63,10 +65,7 @@ function ScriptedHost:step()
 			local failed = self.fail_first_clone
 			self.fail_first_clone = false
 			if not failed then
-				table.insert(self.projects, {
-					id = req.name, name = req.name,
-					repos = {{ name = req.name, branch = "main" }},
-				})
+				table.insert(self.repos, { name = req.name, branch = "main" })
 				self:push_catalog()
 			end
 			require("checkout").complete(self.app, req.request, if failed then "Failed" else "Added")
@@ -81,6 +80,7 @@ function ScriptedHost:step()
 				id = id,
 				title = req.prompt,
 				project = req.project,
+				checkout = req.checkout,
 				model = req.model.model ~= "" and req.model.model or self.default_model,
 				prompt = req.prompt,
 				-- Echoed so the interface opens the run it asked for.
@@ -163,7 +163,7 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 	app:assert_text("Cloned")
 	app:click("Skip to app")
 	app:assert_route("NewRun")
-	t.equal(host.projects[1].repos[1].name, "acme/api")
+	t.equal(host.repos[1].name, "acme/api")
 	app:assert_layout_clean()
 end)
 
@@ -174,9 +174,10 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 		signed_in = true,
 		pull_requests = true,
 		projects = {
-			{ id = "acme-app", name = "acme-app", repos = { { name = "acme/api", branch = "main" } } },
-			{ id = "docs", name = "docs", repos = { { name = "acme/docs", branch = "main" } } },
+			{ id = "acme-app", name = "acme-app" },
+			{ id = "docs", name = "docs" },
 		},
+		repos = { { name = "acme/api", branch = "main" }, { name = "acme/docs", branch = "main" } },
 	})
 	host:push_catalog()
 
@@ -269,7 +270,7 @@ t.screen("phone onboarding clones a selected repository and opens the workspace"
 
 	app:click("Skip to app")
 	app:assert_route("NewRun")
-	t.equal(host.projects[1].repos[1].name, "acme/mobile")
+	t.equal(host.repos[1].name, "acme/mobile")
 	app:assert_layout_clean()
 end)
 
@@ -281,8 +282,9 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 		signed_in = true,
 		pull_requests = true,
 		projects = {
-			{ id = "mobile-ws", name = "mobile-ws", repos = { { name = "acme/mobile", branch = "main" } } },
+			{ id = "mobile-ws", name = "mobile-ws" },
 		},
+		repos = { { name = "acme/mobile", branch = "main" } },
 	})
 	host:push_catalog()
 

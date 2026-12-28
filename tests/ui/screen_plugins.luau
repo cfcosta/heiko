@@ -391,7 +391,7 @@ local function open_plugins_yours_writable(app)
 		},
 		slots = empty,
 		projects = {
-			{ id = "heiko-agent", name = "heiko-agent", repos = empty },
+			{ id = "heiko-agent", name = "heiko-agent" },
 		},
 		plugin_data = {
 			["heiko-luau-plugins"] = {

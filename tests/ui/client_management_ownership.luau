@@ -42,8 +42,6 @@ local function publish_management_catalog(app, providers, servers)
 			{
 				id = "heiko-agent",
 				name = "Heiko",
-				repos = empty,
-				hidden = false,
 				plugins = {
 					["heiko-mcp"] = {
 						started = true,

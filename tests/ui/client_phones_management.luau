@@ -14,7 +14,7 @@ local EXPIRED_MS = 1000
 local function make_phones_catalog(phones_data)
 	return fixtures.catalog({
 		projects = {
-			{ id = "heiko", name = "heiko", repos = empty, hidden = false },
+			{ id = "heiko", name = "heiko" },
 		},
 		plugin_data = {
 			["heiko-phones"] = phones_data,

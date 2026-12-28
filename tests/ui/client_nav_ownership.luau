@@ -25,14 +25,14 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 		id = "hist-run-a",
 		title = "Alpha active run",
 		project = "proj-a",
-		repo = "alpha-repo",
+		checkout = "alpha-repo",
 		status = "running",
 	})
 	app:seed_run({
 		id = "hist-run-b",
 		title = "Beta historical run",
 		project = "proj-b",
-		repo = "beta-repo",
+		checkout = "beta-repo",
 		status = "done",
 		inbox_status = "done",
 	})

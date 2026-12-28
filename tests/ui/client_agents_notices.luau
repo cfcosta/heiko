@@ -42,7 +42,7 @@ end
 local function publish(app, agents)
 	app:host_update(fixtures.catalog({
 		projects = {
-			{ id = "home", name = "Home", repos = empty, hidden = false },
+			{ id = "home", name = "Home" },
 		},
 		plugin_data = {
 			["heiko-agents"] = { agents = agents },

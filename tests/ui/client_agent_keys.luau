@@ -36,19 +36,15 @@ end
 local function publish_agents(app, triage_secrets, release_secrets)
 	app:host_update(fixtures.catalog({
 		projects = {
-			{ id = "home", name = "Home", repos = empty, hidden = false },
+			{ id = "home", name = "Home" },
 			{
 				id = fixtures.scope("triage-bot"),
 				name = "triage-bot",
-				repos = empty,
-				hidden = false,
 
 			},
 			{
 				id = fixtures.scope("release-bot"),
 				name = "release-bot",
-				repos = empty,
-				hidden = false,
 
 			},
 		},

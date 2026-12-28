@@ -12,21 +12,13 @@ local state = {
 		{ id = "gpt-5.4", name = "GPT-5.4", provider = "ChatGPT", context = 256000 },
 	},
 	projects = {
-		{
-			id = "acme-app",
-			name = "acme-app",
-			repos = {
-				{ name = "acme/api", branch = "main" },
-				{ name = "acme/web", branch = "main" },
-			},
-		},
-		{
-			id = "docs",
-			name = "docs",
-			repos = {
-				{ name = "acme/docs", branch = "main" },
-			},
-		},
+		{ id = "personal", name = "Personal" },
+		{ id = "docs", name = "Docs" },
+	},
+	repos = {
+		{ name = "acme/api", branch = "main" },
+		{ name = "acme/web", branch = "main" },
+		{ name = "acme/docs", branch = "main" },
 	},
 	available_repos = {
 		{ name = "acme/api", description = "Core HTTP API", branch = "main", selected = false },
@@ -44,6 +36,7 @@ local function push_catalog(demo)
 		default_model = state.default_model,
 		models = state.models,
 		projects = state.projects,
+		repos = state.repos,
 	})
 end
 
@@ -55,7 +48,8 @@ function M.init(demo)
 	demo.seed_run({
 		id = "demo-1",
 		title = "Add rate limiting to HTTP gateway",
-		project = "acme-app",
+		project = "personal",
+		checkout = "acme/api",
 		model = state.default_model,
 		prompt = "Add per-token rate limiting to the HTTP gateway with a 100 req/min default.",
 	})
@@ -71,6 +65,7 @@ function M.init(demo)
 		id = "demo-2",
 		title = "Audit API docs for v2 endpoints",
 		project = "docs",
+		checkout = "acme/docs",
 		model = "gpt-5.4",
 		prompt = "Check the v2 endpoint docs against the current OpenAPI schema.",
 	})
@@ -95,9 +90,7 @@ function M.on_event(demo, ev)
 		})
 	elseif type(ev) == "table" and ev.CloneRepo ~= nil then
 		local req = ev.CloneRepo
-		table.insert(state.projects, {
-			id = req.name, name = req.name, repos = {{name = req.name, branch = "main"}},
-		})
+		table.insert(state.repos, { name = req.name, branch = "main" })
 		push_catalog(demo)
 		demo.host_update({Setup = {CloneFinished = {request = req.request, result = "Added"}}})
 	elseif type(ev) == "table" and ev.SetDefaultModel ~= nil then
@@ -112,6 +105,7 @@ function M.on_event(demo, ev)
 			id = id,
 			title = req.prompt,
 			project = req.project,
+			checkout = req.checkout,
 			model = model,
 			prompt = req.prompt,
 			-- Echoed so the interface opens the run it asked for.

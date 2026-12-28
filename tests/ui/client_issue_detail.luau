@@ -12,8 +12,6 @@ local function make_issue_project(id, issues)
 	return {
 		id = id,
 		name = id,
-		repos = empty,
-		hidden = false,
 		plugins = {
 			["heiko-luau-plugins"] = {
 				["heiko-issues"] = {

@@ -43,6 +43,7 @@ pub use self::{
 };
 
 mod chart;
+pub mod fixtures;
 pub mod github;
 mod host;
 #[cfg(feature = "test-harness")]

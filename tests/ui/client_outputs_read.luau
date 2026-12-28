@@ -47,8 +47,8 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 	app:open("outputs-page")
 
 	app:host_update(make_catalog({
-		{ id = "heiko-agent", name = "heiko-agent", repos = empty, hidden = false },
-		{ id = "other-project", name = "other-project", repos = empty, hidden = false },
+		{ id = "heiko-agent", name = "heiko-agent" },
+		{ id = "other-project", name = "other-project" },
 	}))
 	app:host_update({
 		Run = make_run("run-alpha", "heiko-agent", {
@@ -88,13 +88,11 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 		{
 			id = "heiko-agent",
 			name = "heiko-agent",
-			repos = empty,
-			hidden = false,
 			plugins = {
 				["heiko-outputs"] = { stale = true },
 			},
 		},
-		{ id = "other-project", name = "other-project", repos = empty, hidden = false },
+		{ id = "other-project", name = "other-project" },
 	}))
 	app:host_update({
 		Run = make_run("run-beta", "heiko-agent", {
@@ -137,8 +135,8 @@ t.screen("client_outputs_read: stale click after project switch or revoked acces
 	app:open("outputs-page")
 
 	app:host_update(make_catalog({
-		{ id = "heiko-agent", name = "heiko-agent", repos = empty, hidden = false },
-		{ id = "other-project", name = "other-project", repos = empty, hidden = false },
+		{ id = "heiko-agent", name = "heiko-agent" },
+		{ id = "other-project", name = "other-project" },
 	}))
 	app:host_update({
 		Run = make_run("run-alpha", "heiko-agent", {
@@ -155,7 +153,7 @@ t.screen("client_outputs_read: stale click after project switch or revoked acces
 
 	-- The current owner disappeared from the catalog. Keep other outputs private.
 	app:host_update(make_catalog({
-		{ id = "other-project", name = "other-project", repos = empty, hidden = false },
+		{ id = "other-project", name = "other-project" },
 	}))
 	app:take_events()
 	t.equal(has_text(app, "Outputs are unavailable for this project.", 244), true, "denied state shown")

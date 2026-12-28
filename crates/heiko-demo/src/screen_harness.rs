@@ -963,7 +963,7 @@ impl RuneSession {
                 Ok(Value::Null)
             }
             "seed_catalog" => {
-                let catalog = build_seeded_catalog(&args["spec"])?;
+                let catalog = crate::fixtures::catalog(&args["spec"])?;
                 if let Some(closed) = args["spec"]["closed_runs"].as_array() {
                     self.runner.state_mut().update_workspace(|ws| {
                         for name in closed.iter().filter_map(Value::as_str) {
@@ -1273,111 +1273,6 @@ fn parse_key_event(keystrokes: &str) -> KeyEvent {
     KeyEvent { key, mods }
 }
 
-fn build_seeded_catalog(
-    spec: &Value,
-) -> Result<heiko_ui_state::catalog::Catalog, String> {
-    use heiko_ai::responses::request::ReasoningEffort as RE;
-    let mut catalog = heiko_ui_state::catalog::Catalog {
-        agent: spec["agent"].as_str().unwrap_or("coder").to_owned(),
-        pull_requests: spec["pull_requests"].as_bool().unwrap_or(false),
-        ..Default::default()
-    };
-    catalog.models.access.signed_in =
-        spec["signed_in"].as_bool().unwrap_or(false);
-    if let Some(providers) = spec["providers"].as_array() {
-        catalog.models.access.providers =
-            serde_json::from_value(Value::Array(providers.clone()))
-                .map_err(|e| format!("invalid provider fixture: {e}"))?;
-    }
-    if let Some(unready) = spec["unready"].as_array() {
-        catalog.models.unready =
-            serde_json::from_value(Value::Array(unready.clone()))
-                .map_err(|e| format!("invalid unready fixture: {e}"))?;
-    }
-    if spec["chatgpt_connected"].as_bool().unwrap_or(false) {
-        catalog.plugin_data.insert(
-            heiko_chatgpt::NAME.into(),
-            heiko_ui_plugin::PluginValue::typed(crate::chatgpt(
-                crate::connected(),
-            )),
-        );
-    }
-    if let Some(models) = spec["models"].as_array() {
-        for m in models {
-            let id = m["id"].as_str().unwrap_or_default().to_owned();
-            if id.is_empty() {
-                continue;
-            }
-            let provider =
-                m["provider"].as_str().unwrap_or("openai").to_owned();
-            let efforts: Vec<RE> = if m["efforts"].is_array() {
-                serde_json::from_value(m["efforts"].clone()).unwrap_or_default()
-            } else {
-                vec![RE::Low, RE::Medium, RE::High, RE::Max]
-            };
-            catalog
-                .models
-                .options
-                .push(heiko_ui_state::models::ModelOption {
-                    id,
-                    name: m["name"].as_str().map(str::to_owned),
-                    context: m["context"].as_u64().unwrap_or(200_000),
-                    reasoning: !efforts.is_empty(),
-                    speeds: serde_json::from_value(m["speeds"].clone())
-                        .unwrap_or_default(),
-                    efforts,
-                    provider: provider.clone(),
-                    provider_label: provider,
-                    tier: None,
-                });
-        }
-        if let Some(first) = catalog.models.options.first() {
-            let default_id = spec["default_model"]
-                .as_str()
-                .unwrap_or(&first.id)
-                .to_owned();
-            let agent = catalog.agent.clone();
-            catalog.models.settings.set_default(
-                &agent,
-                heiko_ui_state::models::ModelChoice::new(
-                    default_id,
-                    heiko_ui_state::models::Effort::default(),
-                ),
-            );
-        }
-    }
-    if let Some(projects) = spec["projects"].as_array() {
-        for p in projects {
-            let id = p["id"].as_str().unwrap_or_default();
-            if id.is_empty() {
-                continue;
-            }
-            for r in p["repos"].as_array().into_iter().flatten() {
-                let rname = r["name"]
-                    .as_str()
-                    .or_else(|| r.as_str())
-                    .unwrap_or_default();
-                if rname.is_empty() {
-                    continue;
-                }
-                let mut repo = heiko_ui_state::catalog::Repo::new(rname, "");
-                if let Some(rid) = r["id"].as_str() {
-                    repo.id = heiko_ui_plugin::RepoId(rid.to_owned());
-                }
-                if let Some(trunk) = r["branch"].as_str() {
-                    repo.trunk = Some(trunk.to_owned());
-                }
-                catalog.repos.push(repo);
-            }
-            catalog.projects.push(heiko_ui_state::catalog::Project::new(
-                id,
-                p["name"].as_str().unwrap_or(id),
-            ));
-        }
-    }
-    Ok(catalog)
-}
-
 fn build_seeded_run(
     spec: &Value,
 ) -> Result<heiko_ui_state::view::RunView, String> {
@@ -1387,11 +1282,7 @@ fn build_seeded_run(
         spec["agent"].as_str().unwrap_or("coder"),
         spec["model"].as_str().unwrap_or("gpt-6.2-sol"),
     );
-    if let Some(repo) = spec["repo"].as_str() {
-        view = view.in_project(spec["project"].as_str().unwrap_or(repo), repo);
-    } else if let Some(project) = spec["project"].as_str() {
-        view.project = project.into();
-    }
+    crate::fixtures::set_origin(&mut view, spec);
     if matches!(spec["inbox_status"].as_str(), Some("waiting" | "done")) {
         view.status = heiko_ui_state::view::RunStatus::Finished(
             heiko_agent::event::StopReason::Stop,

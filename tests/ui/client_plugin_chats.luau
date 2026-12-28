@@ -18,9 +18,9 @@ local function publish(app, source_available, with_manager)
 		plugins = plugins,
 		slots = empty,
 		projects = {
-			{ id = "acme-app", name = "Acme", repos = empty },
-			{ id = "acme-api", name = "Acme API", repos = empty },
-			{ id = "plugins-ws", name = "Plugins", repos = empty },
+			{ id = "acme-app", name = "Acme" },
+			{ id = "acme-api", name = "Acme API" },
+			{ id = "plugins-ws", name = "Plugins" },
 		},
 		plugin_data = {
 			["heiko-luau-plugins"] = {
@@ -43,7 +43,6 @@ local function publish(app, source_available, with_manager)
 			{
 				id = "heiko-plugins",
 				kind = "plugins",
-				project = "plugins-ws",
 				name = "heiko-plugins",
 				path = "/home/alice/secret/heiko-plugins",
 			},

@@ -44,8 +44,6 @@ local function make_outputs_catalog(offline)
 			{
 				id = "heiko-agent",
 				name = "heiko-agent",
-				repos = empty,
-				hidden = false,
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-408",

@@ -8,7 +8,7 @@ local function publish(app, overview)
 	local empty = json.decode("[]")
 	app:host_update(fixtures.catalog({
 		plugins = { { name = "heiko-luau-plugins", description = "Luau plugins", ui = true } },
-		projects = { { id = "work", name = "Work", repos = empty, hidden = false } },
+		projects = { { id = "work", name = "Work" } },
 		slots = empty,
 		plugin_data = { ["heiko-luau-plugins"] = overview },
 	}))

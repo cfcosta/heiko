@@ -43,8 +43,9 @@ local function seed_models(app, default_model, models)
 		default_model = default_model,
 		models = models,
 		projects = {
-			{ id = "proj-a", name = "Alpha", repos = { { name = "acme/api", branch = "main" } } },
+			{ id = "proj-a", name = "Alpha" },
 		},
+		repos = { { name = "acme/api", branch = "main" } },
 	})
 end
 

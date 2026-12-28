@@ -22,8 +22,6 @@ local function make_catalog(servers, pending)
 			{
 				id = "proj-a",
 				name = "Alpha Project",
-				repos = empty,
-				hidden = false,
 				plugins = {
 					["heiko-mcp"] = {
 						started = true,
