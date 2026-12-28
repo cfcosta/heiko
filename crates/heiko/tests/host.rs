@@ -637,8 +637,8 @@ fn repositories_are_listed_and_remembered() {
 
 /// A repository gets its id once, as it is listed, and keeps it: the
 /// catalog and plugins see the same one, a reload brings it back, and
-/// cloning it again after it was removed lists it under it. Plugins see
-/// where a clone from GitHub is fetched from.
+/// cloning it again after it was removed lists it under it. The catalog keeps
+/// the forge identity and plugins see the main workspace.
 #[test]
 fn a_listed_repository_keeps_its_id() {
     // Every plugin's host half, as the app has them: heiko.forge is
@@ -670,19 +670,24 @@ fn a_listed_repository_keeps_its_id() {
     assert_eq!(unique.len(), 3, "{listed:?}");
     let ctx = host.repo("proj").unwrap();
     assert_eq!(ctx.id, a.id);
+    assert_eq!(a.forge.as_deref(), Some("a/proj"));
+    assert_eq!(ctx.checkout, ctx.dir.join("main"));
+    assert!(ctx.checkout.join(".jj").is_dir());
+    assert_eq!(ctx.purpose, heiko_ui_plugin::RepoPurpose::Code);
     assert_eq!(
-        ctx.remote,
-        Some(format!("file://{}/a/proj.git", remote.path().display()))
+        host.repo("heiko-plugins").unwrap().purpose,
+        heiko_ui_plugin::RepoPurpose::PluginSource
     );
-    assert_eq!(ctx.folder, None, "a clone heiko keeps");
-    assert_eq!(host.repo("heiko-plugins").unwrap().remote, None);
     drop(host);
 
     let (host, _events) = Host::new(config_on(data.path())).unwrap();
     let host = on_github(host, remote.path());
     assert_eq!(ids(&host), listed);
     assert_eq!(host.repo("proj-2").unwrap().id, b.id);
-    assert!(host.repo("proj-2").unwrap().remote.is_some());
+    assert_eq!(
+        host.catalog_now().repo("proj-2").unwrap().forge.as_deref(),
+        Some("b/proj")
+    );
     let project = host.project_of("proj").unwrap();
     host.block_on(host.hide_project(&project)).unwrap();
     let again = host.block_on(host.clone_from_forge("a/proj")).unwrap();

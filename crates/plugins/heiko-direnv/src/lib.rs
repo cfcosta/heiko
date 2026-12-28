@@ -5,14 +5,14 @@
 //! direnv, as it would in the person's shell. The first time a run
 //! starts in such a repository, the person says whether heiko loads it
 //! (in the composer's place); the answer is kept per repository and
-//! changes on its project's menu. Once allowed, each workspace's
+//! changes in environment settings. Once allowed, each workspace's
 //! environment loads in the background, and `exec_command`'s commands and the
 //! repository's MCP servers start through `direnv exec <workspace>`.
 //!
 //! - [`Record`]: what the plugin publishes about a run's workspace,
 //!   folded by its UI.
 //! - [`ui`]: the question, the loading and failure cards, and the
-//!   project menu's toggles.
+//!   settings toggles.
 //! - `host` (feature `host`): direnv, heiko's direnv configuration, the
 //!   loads, and the launcher commands start through.
 
@@ -26,10 +26,9 @@ pub mod host;
 pub mod launch;
 pub mod ui;
 
-use std::collections::BTreeMap;
-
 #[cfg(feature = "host")]
 pub use half::DirenvHost;
+use heiko_ui_plugin::{RepoId, client_surface::canonical_digest};
 use serde::{Deserialize, Serialize};
 pub use ui::DirenvUi;
 
@@ -43,7 +42,7 @@ pub const NAME: &str = "heiko-direnv";
 pub enum Record {
     /// The repository has an `.envrc` and the person has not said
     /// whether heiko loads it: its text. Commands wait for the answer.
-    Asked { repo: String, envrc: String },
+    Asked { repo: RepoId, envrc: String },
     /// The environment is loading, since `since` (Unix milliseconds).
     /// Commands wait for it.
     Loading { since: u64 },
@@ -64,24 +63,38 @@ pub enum Record {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
-    pub repos: std::collections::BTreeMap<String, bool>,
+    pub repos: std::collections::BTreeMap<RepoId, bool>,
 }
 
-/// What the host knows of a project, for its menu.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct ProjectData {
-    /// Its repositories whose main workspace has an `.envrc`, by name,
-    /// in the project's order: each loads or not on its own.
-    pub envrc: Vec<String>,
-    /// direnv is on heiko's `PATH`.
+pub struct Data {
     pub direnv: bool,
-    /// Optional content digests keyed by repository ID.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub digests: BTreeMap<String, String>,
-    /// Optional display labels keyed by repository ID.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub labels: BTreeMap<String, String>,
+    pub repos: Vec<Repository>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Repository {
+    pub id: RepoId,
+    pub name: String,
+}
+
+/// Bind an answer to the prompt the person saw. A late click must
+/// never reverse a decision already made in another client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Review {
+    pub repo: RepoId,
+    pub run: String,
+    revision: String,
+}
+
+impl Review {
+    pub fn new(repo: &RepoId, run: &str, envrc: &str) -> Self {
+        Self {
+            repo: repo.clone(),
+            run: run.to_owned(),
+            revision: canonical_digest((repo, run, envrc)),
+        }
+    }
 }
 
 /// What the UI asks the host half.
@@ -89,7 +102,16 @@ pub struct ProjectData {
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
     /// Load `repo`'s `.envrc` for agent commands, or stop.
-    Decide { repo: String, load: bool },
+    Decide {
+        repo: RepoId,
+        load: bool,
+    },
+    Answer {
+        review: Review,
+        load: bool,
+    },
     /// Load `run`'s workspace's environment again, after it failed.
-    Reload { run: String },
+    Reload {
+        run: String,
+    },
 }

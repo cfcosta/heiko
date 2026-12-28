@@ -66,7 +66,7 @@ fn state(run: usize, look: &Look) -> State {
         now: match look.now {
             0 => None,
             1 => Some(Record::Asked {
-                repo: repo_of(run, look.repo),
+                repo: heiko_ui_plugin::RepoId(repo_of(run, look.repo)),
                 envrc: format!("use flake # {}\n", repo_of(run, look.repo)),
             }),
             2 => Some(Record::Loading { since: 0 }),
@@ -203,7 +203,6 @@ fn the_inbox_holds_each_envrc_that_asks_once(tc: hegel::TestCase) {
                 assert!(seen.insert(item_id.to_owned()), "{item_id} twice");
                 assert_eq!(item["repo"].as_str().unwrap(), repo);
                 assert_eq!(item["run_id"].as_str().unwrap(), RUNS[*run].0);
-                assert_eq!(item["project_id"].as_str().unwrap(), project);
             }
         }
     };

@@ -243,11 +243,17 @@ impl Host {
             id: slot.id.clone(),
             project,
             name: slot.name.clone(),
-            remote: self.remote_of(slot),
-            folder: local.then(|| slot.path.clone()),
-            checkout: slot.path.clone(),
-            dir: dir.clone(),
-            workspaces: dir,
+            purpose: match slot.source {
+                config::RepoSource::Plugins => {
+                    heiko_ui_plugin::RepoPurpose::PluginSource
+                }
+                _ => heiko_ui_plugin::RepoPurpose::Code,
+            },
+            checkout: slot.source.local().map_or_else(
+                || dir.join("main"),
+                |setup| setup.main_dir.clone(),
+            ),
+            dir,
         }
     }
 

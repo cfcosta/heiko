@@ -238,14 +238,16 @@ fn checkout_files_cannot_grant_themselves_tools() {
         names::WORKSPACE_DIR,
         WorkspaceDir(workspace.path().to_owned()),
     );
-    for (name, folder, expected) in [
-        (REPO, "plugins", vec!["plugin_test"]),
-        (REPO, "other", vec![]),
-        ("renamed", "plugins", vec!["plugin_test"]),
+    use heiko_ui_plugin::RepoPurpose::{Code, PluginSource};
+    for (name, purpose, expected) in [
+        (REPO, PluginSource, vec!["plugin_test"]),
+        (REPO, Code, vec![]),
+        ("renamed", PluginSource, vec!["plugin_test"]),
     ] {
         let repo = run.checkout.as_mut().unwrap();
         repo.name = name.into();
-        repo.checkout = home.path().join(folder);
+        repo.purpose = purpose;
+        repo.checkout = home.path().join("plugins");
         let plugins = block_on_io(LuauPluginsHost.agent_plugins(
             &registry,
             &run,
@@ -257,8 +259,29 @@ fn checkout_files_cannot_grant_themselves_tools() {
             .flat_map(|p| p.tools())
             .map(|t| t.name().to_owned())
             .collect::<Vec<_>>();
-        assert_eq!(tools, expected, "{name} at {folder}");
+        assert_eq!(tools, expected, "{name} as {purpose:?}");
     }
+    use heiko_ui_plugin::agents::{Acting, AgentId, Identity};
+    let identity = Identity {
+        id: AgentId::allocate(),
+        name: String::from("alex").try_into().unwrap(),
+        purpose: String::from("write").try_into().unwrap(),
+        servers: Default::default(),
+    };
+    run.project = identity.context();
+    run.services = run.services.offer(names::ACTOR, Acting::from(identity));
+    let plugins = block_on_io(LuauPluginsHost.agent_plugins(
+        &registry,
+        &run,
+        &LuauSettings::default(),
+    ))
+    .unwrap();
+    assert!(
+        plugins
+            .iter()
+            .flat_map(|p| p.tools())
+            .all(|t| t.name() != "plugin_test")
+    );
 }
 
 /// A button's action runs on the state the run has, under the person's
@@ -1240,31 +1263,16 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
 fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     let home = tempfile::tempdir().unwrap();
     let registry = greet_registry(home.path(), APP_PAGES, None);
-    let repo = |project: &str, name: &str, remote: Option<&str>| {
-        heiko_ui_plugin::RepoCtx {
-            id: heiko_ui_plugin::RepoId(format!("id-{name}")),
-            project: project.into(),
-            name: name.to_owned(),
-            remote: remote.map(str::to_owned),
-            folder: None,
-            checkout: home.path().join(name),
-            dir: home.path().join("heiko").join(name),
-            workspaces: home.path().join("ws"),
-        }
-    };
     registry.lists_projects(&[
         heiko_ui_plugin::ProjectCtx {
             id: "p-1".into(),
             name: "Acme".into(),
-            repos: vec![
-                repo("p-1", "shop", Some("git@github.com:Acme/Shop.git")),
-                repo("p-1", "docs", None),
-            ],
+            repos: vec![],
         },
         heiko_ui_plugin::ProjectCtx {
             id: "p-2".into(),
             name: "Web".into(),
-            repos: vec![repo("p-2", "web", None)],
+            repos: vec![],
         },
     ]);
     let params = std::collections::BTreeMap::from([

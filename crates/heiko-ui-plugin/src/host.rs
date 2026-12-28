@@ -139,28 +139,24 @@ impl ProjectCtx {
     }
 }
 
-/// A repository runs work in.
+/// A repository's role comes from the registration that created it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepoPurpose {
+    Code,
+    PluginSource,
+}
+
+/// Filesystem access for a single registered repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoCtx {
-    /// Its own id, which no path is made into.
     pub id: RepoId,
-    /// The project it belongs to: exactly one.
     pub project: ProjectId,
-    /// The name the sidebar lists it under.
     pub name: String,
-    /// Where it is fetched from and pushed to, such as
-    /// `https://github.com/owner/name`, when it has a remote.
-    pub remote: Option<String>,
-    /// The person's own folder, for a repository heiko works on in place
-    /// (ADR 0043); `None` for a clone heiko keeps.
-    pub folder: Option<PathBuf>,
-    /// Its checkout.
+    pub purpose: RepoPurpose,
+    /// Main jj workspace, including for a local checkout.
     pub checkout: PathBuf,
-    /// heiko's own directory for it, outside the repository: archives,
-    /// memory notes.
+    /// Heiko's data directory containing workspaces and plugin state.
     pub dir: PathBuf,
-    /// Where its workspaces are, main's and every chat's.
-    pub workspaces: PathBuf,
 }
 
 /// The directory a session works in: its workspace. The

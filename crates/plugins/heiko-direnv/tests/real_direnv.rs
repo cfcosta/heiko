@@ -45,12 +45,10 @@ fn the_real_direnv_loads_through_heikos_whitelist() {
     let repo = RepoCtx {
         id: heiko_ui_plugin::RepoId("repo".into()),
         project: heiko_ui_plugin::ProjectId("project".into()),
-        remote: None,
-        folder: None,
+        purpose: heiko_ui_plugin::RepoPurpose::Code,
         name: "repo".into(),
         checkout: root.join("checkout"),
         dir: root.clone(),
-        workspaces: root.clone(),
     };
     let cx = UnscopedHostCx::new(
         runtime.block_on(heiko_store_sqlite::memory()).unwrap(),
@@ -62,7 +60,7 @@ fn the_real_direnv_loads_through_heikos_whitelist() {
     )
     .scoped(heiko_direnv::NAME, &[]);
     let host = runtime.block_on(Host::with_direnv(&cx, Some(direnv.clone())));
-    runtime.block_on(host.decide("repo", true)).unwrap();
+    runtime.block_on(host.decide(&repo.id, true)).unwrap();
     let launcher = runtime.block_on(host.launcher(&repo)).unwrap();
     let launch = runtime.block_on(launcher.launch(&workspace));
     assert_eq!(host.status(&workspace), Status::Ready);

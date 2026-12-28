@@ -98,12 +98,10 @@ pub fn repo_ctx(project: &str, name: &str) -> RepoCtx {
     RepoCtx {
         id: crate::RepoId(name.into()),
         project: crate::ProjectId(project.into()),
-        remote: None,
-        folder: None,
+        purpose: crate::RepoPurpose::Code,
         name: name.into(),
         checkout: format!("/tmp/{name}").into(),
         dir: format!("/tmp/heiko/{name}").into(),
-        workspaces: format!("/tmp/heiko/{name}").into(),
     }
 }
 

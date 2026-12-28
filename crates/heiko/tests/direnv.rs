@@ -100,6 +100,15 @@ fn exec_then_done(llm: ScriptedModel, command: &str) -> ScriptedModel {
 
 const PROBE: &str = "echo probe=${HEIKO_PROBE:-none}";
 
+fn repository(host: &Host) -> heiko_ui_plugin::RepoId {
+    host.catalog_now()
+        .repos
+        .into_iter()
+        .find(|r| r.name == REPO)
+        .unwrap()
+        .id
+}
+
 /// heiko-direnv's records for `run`, as stored.
 fn records(host: &Host, run: &RunId) -> Vec<Record> {
     host.block_on(host.plugin_records(run, NAME))
@@ -195,7 +204,7 @@ fn exec_command_sees_the_environment_only_once_the_person_allows_it() {
     assert_eq!(
         asked,
         Record::Asked {
-            repo: REPO.into(),
+            repo: repository(&host),
             envrc: "export HEIKO_PROBE=1\n".into()
         }
     );
@@ -207,7 +216,7 @@ fn exec_command_sees_the_environment_only_once_the_person_allows_it() {
     act(
         &host,
         Act::Decide {
-            repo: REPO.into(),
+            repo: repository(&host),
             load: true,
         },
     );
@@ -241,7 +250,7 @@ fn run_without_it_leaves_commands_as_they_were() {
     act(
         &host,
         Act::Decide {
-            repo: REPO.into(),
+            repo: repository(&host),
             load: false,
         },
     );
@@ -264,7 +273,7 @@ fn a_failed_load_runs_without_it_until_tried_again() {
     act(
         &host,
         Act::Decide {
-            repo: REPO.into(),
+            repo: repository(&host),
             load: true,
         },
     );
@@ -318,7 +327,7 @@ fn the_repositorys_mcp_servers_start_in_the_environment() {
     act(
         &host,
         Act::Decide {
-            repo: REPO.into(),
+            repo: repository(&host),
             load: true,
         },
     );
@@ -338,69 +347,76 @@ fn the_repositorys_mcp_servers_start_in_the_environment() {
 }
 
 #[test]
-fn client_direnv_settings_pane_owned_by_luau_root() {
-    use std::collections::BTreeMap;
+fn client_direnv_settings_applies_the_selected_repository_id() {
+    use heiko_ui_state::{WorkspaceEvent, route::Route};
 
-    use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
-    use heiko_ui_state::{
-        catalog::{Catalog, Project, Repo},
-        route::Route,
-        update::HostUpdate,
+    use crate::common::screen::{HostScreen, click_button};
+
+    let (host, events, _dir) = host(ScriptedModel::new(), "use flake\n");
+    let repo = repository(&host);
+    let route = Route::Plugin {
+        plugin: NAME.into(),
+        page: "settings".into(),
+        params: Default::default(),
     };
-
-    heiko::install();
-
-    let mut catalog = Catalog::default();
-    let mut alpha =
-        Project::new("proj-alpha", "Alpha", [RepoId("repo-a".into())]);
-    alpha.plugins.insert(
-        NAME.to_owned(),
-        PluginValue::from_json(json!({
-            "envrc": ["repo-a"],
-            "direnv": true,
-            "digests": { "repo-a": "digest-a1" },
-            "labels": { "repo-a": "service" },
-        })),
+    let catalog = host.catalog_now();
+    let data = catalog.plugin_data[NAME]
+        .try_decode::<heiko_direnv::Data>()
+        .unwrap();
+    assert!(
+        data.direnv
+            && data
+                .repos
+                .iter()
+                .any(|row| row.id == repo && row.name == "repo"),
+        "{data:?}"
     );
-    catalog.projects.push(alpha);
-    catalog.repos.push(Repo {
-        id: RepoId("repo-a".into()),
-        project: ProjectId("proj-alpha".into()),
-        name: "service".into(),
-        ..Repo::default()
-    });
-    catalog.plugin_settings.insert(
-        NAME.to_owned(),
-        PluginValue::from_json(json!({ "repos": { "repo-a": false } })),
-    );
-
-    for project in [Some("proj-alpha"), None] {
-        let mut params = BTreeMap::new();
-        if let Some(pid) = project {
-            params.insert("project".to_owned(), pid.to_owned());
-        }
-        let route = Route::Plugin {
-            plugin: NAME.to_owned(),
-            page: "settings".to_owned(),
-            params,
-        };
-        let mut screen = crate::common::screen::desktop_screen(
-            route.clone(),
-            vec![HostUpdate::Catalog(Box::new(catalog.clone()))],
+    let mut ui = HostScreen::new(host, events, route);
+    ui.screen.settle();
+    ui.screen.state_mut().take_workspace_events();
+    for (button, load) in [("repo: ask first", true), ("repo: enabled", false)]
+    {
+        click_button(&mut ui.screen, button);
+        let events = ui.screen.state_mut().take_workspace_events();
+        let actions = events
+            .iter()
+            .filter_map(|event| match event {
+                WorkspaceEvent::PluginAct { plugin, action, .. }
+                    if plugin == NAME =>
+                {
+                    Some(serde_json::from_value::<Act>(action.clone()).unwrap())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actions,
+            [Act::Decide {
+                repo: repo.clone(),
+                load
+            }]
         );
-        screen
-            .state_mut()
-            .select_workspace_project(&ProjectId::from("proj-alpha"));
-        screen.state_mut().navigate_workspace(route.clone());
-        screen.invalidate();
-        screen.settle();
-
-        assert!(
-            !screen
+        ui.send(events);
+        ui.wait_for(|screen, _| {
+            screen
                 .elements()
                 .iter()
-                .any(|el| el.key.as_deref() == Some("plugin-settings-child")),
-            "{route:?} must not fall back to legacy plugin-settings-child"
-        );
+                .any(|el| {
+                    el.label.as_deref()
+                        == Some(if load {
+                            "repo: enabled"
+                        } else {
+                            "repo: disabled"
+                        })
+                        && !el.exiting
+                })
+                .then_some(())
+        });
+        let saved = ui
+            .host
+            .host_cx()
+            .scoped(NAME, &[])
+            .settings::<heiko_direnv::Settings>(NAME);
+        assert_eq!(saved.repos.get(&repo), Some(&load));
     }
 }

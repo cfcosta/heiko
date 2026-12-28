@@ -1,6 +1,4 @@
--- Milestone gate (#408): Inbox, New run, and Run share the public composer without
--- a hidden native body, plus offline prior Outputs and #442 direnv Settings scopes.
--- Portable across both native and packaged roots (--screen-root-matrix native,packaged).
+-- Inbox and changes share the public composer. Prior outputs remain readable offline.
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -85,60 +83,6 @@ local function make_outputs_run(id)
 						state = "handed",
 					},
 				},
-			},
-		},
-	})
-end
-
-local function make_direnv_catalog(decisions)
-	return fixtures.catalog({
-		plugins = { { name = "heiko-direnv", description = "direnv", ui = true } },
-		projects = {
-			{
-				id = "proj-alpha",
-				name = "proj-alpha",
-				repos = { "repo-service-1", "repo-service-2" },
-				hidden = false,
-				plugins = {
-					["heiko-direnv"] = {
-						envrc = { "repo-service-1", "repo-service-2" },
-						direnv = true,
-						digests = {
-							["repo-service-1"] = "digest-a1",
-							["repo-service-2"] = "digest-a2",
-						},
-						labels = {
-							["repo-service-1"] = "service",
-							["repo-service-2"] = "service",
-						},
-					},
-				},
-			},
-			{
-				id = "proj-beta",
-				name = "proj-beta",
-				repos = { "repo-beta-1" },
-				hidden = false,
-				plugins = {
-					["heiko-direnv"] = {
-						envrc = { "repo-beta-1" },
-						direnv = true,
-						digests = { ["repo-beta-1"] = "digest-b1" },
-						labels = { ["repo-beta-1"] = "worker" },
-					},
-				},
-			},
-		},
-		repos = {
-			{ id = "repo-service-1", project = "proj-alpha", name = "service", path = "/tmp/fake/repo-service-1" },
-			{ id = "repo-service-2", project = "proj-alpha", name = "service", path = "/tmp/fake/repo-service-2" },
-			{ id = "repo-beta-1", project = "proj-beta", name = "worker", path = "/tmp/fake/repo-beta-1" },
-		},
-		open_projects = { "proj-alpha" },
-		plugin_data = {},
-		plugin_settings = {
-			["heiko-direnv"] = {
-				repos = decisions,
 			},
 		},
 	})
@@ -249,8 +193,8 @@ t.screen("client_run_ownership_inbox_item_b_run_inspector_draft_layout_new_run_b
 	assert_no_legacy_body_when_luau(app)
 end)
 
-t.screen("client_run_ownership_offline_prior_output_and_direnv_settings_scopes", function(app)
-	-- 1. Offline prior Output disables Save and emits zero save events.
+t.screen("client_run_ownership_offline_prior_output", function(app)
+	-- Offline prior Output disables Save and emits zero save events.
 	app:desktop()
 	app:open("outputs-page")
 	app:host_update(make_outputs_catalog(true))
@@ -274,48 +218,4 @@ t.screen("client_run_ownership_offline_prior_output_and_direnv_settings_scopes",
 	app:resize(390, 844)
 	assert_no_legacy_body_when_luau(app)
 	app:assert_layout_clean()
-
-	-- 2. #442 direnv Settings pane across both project menu scope and all-project Settings scope.
-	app:reset()
-	app:desktop()
-	local decisions = {
-		["repo-service-1"] = false,
-		["repo-service-2"] = true,
-		["repo-beta-1"] = false,
-	}
-	app:open("page:heiko-direnv/settings?project=proj-alpha")
-	app:host_update(make_direnv_catalog(decisions))
-	app:take_events()
-	assert_no_legacy_body_when_luau(app)
-	app:assert_layout_clean()
-
-	if app:root().kind == "luau" then
-		ui.assert_not_hittable(app, "plugin-settings-child", "legacy direnv settings tree must not own project scope")
-		local found_service = false
-		for _, el in ipairs(app:elements()) do
-			if el.kind == "button" and (el.text == "service: disabled" or el.text == "Load .envrc") then
-				found_service = true
-				break
-			end
-		end
-		t.equal(found_service, true, "project direnv settings scope renders Luau toggle button")
-	end
-
-	app:open("page:heiko-direnv/settings")
-	app:take_events()
-	assert_no_legacy_body_when_luau(app)
-	app:assert_layout_clean()
-
-	if app:root().kind == "luau" then
-		ui.assert_not_hittable(app, "plugin-settings-child", "legacy direnv settings tree must not own global Settings scope")
-		t.equal(ui.has_text(app, "worker", 244), true, "all-project Settings scope lists proj-beta repo")
-		local found_worker = false
-		for _, el in ipairs(app:elements()) do
-			if el.kind == "button" and (el.text == "worker: disabled" or el.text == "Load .envrc") then
-				found_worker = true
-				break
-			end
-		end
-		t.equal(found_worker, true, "global direnv settings scope renders Luau toggle button")
-	end
 end)

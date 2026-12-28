@@ -17,10 +17,7 @@ use heiko_vcs::{Checkout, CheckoutRepo, Identity};
 
 /// Open the independent jj view of a saved clone for assertions.
 pub fn checkout(host: &Host, repo: &str) -> Checkout {
-    let root = host
-        .repo(repo)
-        .expect("the repository is listed")
-        .workspaces;
+    let root = host.repo(repo).expect("the repository is listed").dir;
     CheckoutRepo::open(root, Identity::default())
         .map(Checkout::from)
         .expect("its checkout opens")

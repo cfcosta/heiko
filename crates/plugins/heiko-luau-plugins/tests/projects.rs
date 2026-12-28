@@ -96,11 +96,9 @@ fn repo(home: &Path, project: &str, name: &str) -> RepoCtx {
         id: RepoId(format!("id-{name}")),
         project: project.into(),
         name: name.to_owned(),
-        remote: None,
-        folder: None,
+        purpose: heiko_ui_plugin::RepoPurpose::Code,
         checkout: home.join("checkouts").join(name),
         dir: home.join("heiko").join(name),
-        workspaces: home.join("ws").join(name),
     }
 }
 

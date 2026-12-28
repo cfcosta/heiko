@@ -1,17 +1,10 @@
 //! heiko-direnv's host half (ADR 0030).
 
 use heiko_agent::plugin::Plugin;
-use heiko_ui_plugin::{
-    HostHalf,
-    PluginInfo,
-    ProjectCtx,
-    RepoCtx,
-    RunCtx,
-    ScopedHostCx,
-};
+use heiko_ui_plugin::{HostHalf, PluginInfo, RepoCtx, RunCtx, ScopedHostCx};
 use serde_json::Value;
 
-use crate::{Act, DirenvUi, ProjectData, Settings, host::Host};
+use crate::{Act, Data, DirenvUi, Settings, host::Host};
 
 /// heiko-direnv on the host.
 #[derive(Debug, Clone, Copy, Default)]
@@ -78,13 +71,18 @@ impl HostHalf for DirenvHost {
         }
     }
 
-    async fn project_data(
-        &self,
-        host: &Host,
-        project: &ProjectCtx,
-        _cx: &ScopedHostCx,
-    ) -> ProjectData {
-        host.project_data(project).await
+    async fn data(&self, host: &Host, cx: &ScopedHostCx) -> Data {
+        Data {
+            direnv: host.installed(),
+            repos: cx
+                .repos
+                .iter()
+                .map(|repo| crate::Repository {
+                    id: repo.id.clone(),
+                    name: repo.name.clone(),
+                })
+                .collect(),
+        }
     }
 
     async fn act(
@@ -96,11 +94,14 @@ impl HostHalf for DirenvHost {
         let act: Act = serde_json::from_value(action)?;
         match act {
             Act::Decide { repo, load } => {
-                if let Some(repo_ctx) = cx.repo(&repo) {
-                    host.know(repo_ctx).await;
-                }
+                let context =
+                    cx.repos.iter().find(|r| r.id == repo).ok_or_else(
+                        || anyhow::anyhow!("unknown repository {repo}"),
+                    )?;
+                host.know(context).await;
                 host.decide(&repo, load).await?;
             }
+            Act::Answer { review, load } => host.answer(&review, load).await?,
             Act::Reload { run } => host.reload(&run)?,
         }
         Ok(None)

@@ -31,14 +31,14 @@ use heiko_agent::{
     plugin::{Plugin, PluginCtx, PluginError, PluginRun, RunPlan},
     tool::RunId,
 };
-use heiko_ui_plugin::{PluginHost, ProjectCtx, RepoCtx, ScopedHostCx};
+use heiko_ui_plugin::{PluginHost, RepoCtx, RepoId, ScopedHostCx};
 use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::{
     NAME,
-    ProjectData,
     Record,
+    Review,
     Settings,
     launch::{Direnv, Status},
 };
@@ -68,12 +68,12 @@ struct Inner {
 }
 
 struct Grants {
-    allowed: BTreeMap<String, bool>,
-    roots: BTreeMap<String, PathBuf>,
+    allowed: BTreeMap<RepoId, bool>,
+    roots: BTreeMap<RepoId, PathBuf>,
 }
 
 struct Workspace {
-    repo: String,
+    repo: RepoId,
     phase: watch::Sender<Phase>,
     runs: Vec<RunId>,
 }
@@ -122,7 +122,7 @@ impl Phase {
         }
     }
 
-    fn record(&self, repo: &str) -> Option<Record> {
+    fn record(&self, repo: &RepoId) -> Option<Record> {
         Some(match self {
             Self::Absent => return None,
             Self::Asking(envrc) => Record::Asked {
@@ -200,9 +200,7 @@ impl Host {
                 roots: cx
                     .repos
                     .iter()
-                    .map(|repo| {
-                        (repo.name.clone(), dir_prefix(&repo.workspaces))
-                    })
+                    .map(|repo| (repo.id.clone(), dir_prefix(&repo.dir)))
                     .collect(),
             }),
             workspaces: Mutex::default(),
@@ -236,7 +234,7 @@ impl Host {
         Some(Arc::new(RepoEnvironment {
             direnv,
             host: self.clone(),
-            repo: repo.name.clone(),
+            repo: repo.id.clone(),
         }))
     }
 
@@ -244,28 +242,8 @@ impl Host {
     pub fn plugin(&self, repo: &RepoCtx, dir: PathBuf) -> DirenvPlugin {
         DirenvPlugin {
             host: self.clone(),
-            repo: repo.name.clone(),
+            repo: repo.id.clone(),
             dir,
-        }
-    }
-
-    /// What the project's menu shows: each of its repositories with an
-    /// `.envrc`.
-    pub async fn project_data(&self, project: &ProjectCtx) -> ProjectData {
-        self.0.know_all(&project.repos).await;
-        let mut envrc = Vec::new();
-        for repo in &project.repos {
-            if tokio::fs::metadata(repo.checkout.join(ENVRC))
-                .await
-                .is_ok_and(|meta| meta.is_file())
-            {
-                envrc.push(repo.name.clone());
-            }
-        }
-        ProjectData {
-            envrc,
-            direnv: self.installed(),
-            ..ProjectData::default()
         }
     }
 
@@ -282,8 +260,51 @@ impl Host {
     }
 
     /// The saved setting controls every checkout of this repository.
-    pub async fn decide(&self, repo: &str, load: bool) -> anyhow::Result<()> {
+    pub async fn decide(
+        &self,
+        repo: &RepoId,
+        load: bool,
+    ) -> anyhow::Result<()> {
         let mut grants = self.0.grants.lock().await;
+        self.save(&mut grants, repo, load).await
+    }
+
+    pub async fn answer(
+        &self,
+        review: &Review,
+        load: bool,
+    ) -> anyhow::Result<()> {
+        let mut grants = self.0.grants.lock().await;
+        let matches = self
+            .0
+            .workspaces
+            .lock()
+            .expect("not poisoned")
+            .values()
+            .any(|workspace| {
+                let Phase::Asking(text) = &*workspace.phase.borrow() else {
+                    return false;
+                };
+                workspace
+                    .runs
+                    .iter()
+                    .any(|run| run.0.as_ref() == review.run)
+                    && Review::new(&workspace.repo, &review.run, text)
+                        == *review
+            });
+        anyhow::ensure!(
+            matches,
+            "this environment review is no longer current"
+        );
+        self.save(&mut grants, &review.repo, load).await
+    }
+
+    async fn save(
+        &self,
+        grants: &mut Grants,
+        repo: &RepoId,
+        load: bool,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(
             grants.roots.contains_key(repo),
             "unknown repository {repo}"
@@ -298,7 +319,7 @@ impl Host {
                 self.0.workspaces.lock().expect("not poisoned");
             workspaces
                 .iter_mut()
-                .filter(|(_, workspace)| workspace.repo == repo)
+                .filter(|(_, workspace)| &workspace.repo == repo)
                 .map(|(dir, workspace)| {
                     let absent =
                         matches!(*workspace.phase.borrow(), Phase::Absent);
@@ -309,7 +330,7 @@ impl Host {
                 })
                 .collect::<Vec<_>>()
         };
-        self.0.write_config(&grants).await;
+        self.0.write_config(grants).await;
         let Some(direnv) = &self.0.direnv else {
             return Ok(());
         };
@@ -356,7 +377,7 @@ impl Host {
         Ok(())
     }
 
-    pub async fn attend(&self, run: RunId, repo: &str, dir: &Path) {
+    pub async fn attend(&self, run: RunId, repo: &RepoId, dir: &Path) {
         self.0.inspect(repo, dir, Some(run)).await;
     }
 }
@@ -376,9 +397,9 @@ impl Inner {
         let mut grants = self.grants.lock().await;
         let mut changed = false;
         for repo in repos {
-            let next = dir_prefix(&repo.workspaces);
-            if grants.roots.get(&repo.name) != Some(&next) {
-                grants.roots.insert(repo.name.clone(), next);
+            let next = dir_prefix(&repo.dir);
+            if grants.roots.get(&repo.id) != Some(&next) {
+                grants.roots.insert(repo.id.clone(), next);
                 changed = true;
             }
         }
@@ -412,7 +433,7 @@ impl Inner {
 
     async fn inspect(
         self: &Arc<Self>,
-        repo: &str,
+        repo: &RepoId,
         dir: &Path,
         run: Option<RunId>,
     ) -> watch::Receiver<Phase> {
@@ -427,6 +448,9 @@ impl Inner {
                         phase: watch::Sender::new(Phase::Absent),
                         runs: Vec::new(),
                     });
+            if &workspace.repo != repo {
+                return watch::channel(Phase::Off).1;
+            }
             let current = workspace.phase.borrow();
             if let Some(run) = run
                 && !workspace.runs.contains(&run)
@@ -626,7 +650,7 @@ fn tail(text: &str) -> String {
 struct RepoEnvironment {
     direnv: Direnv,
     host: Host,
-    repo: String,
+    repo: RepoId,
 }
 
 #[async_trait]
@@ -654,7 +678,7 @@ impl Launcher for RepoEnvironment {
 /// environment from its first turn.
 pub struct DirenvPlugin {
     host: Host,
-    repo: String,
+    repo: RepoId,
     dir: PathBuf,
 }
 
@@ -680,7 +704,7 @@ impl Plugin for DirenvPlugin {
 
 struct Attend {
     host: Host,
-    repo: String,
+    repo: RepoId,
     dir: PathBuf,
     done: bool,
 }

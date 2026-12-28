@@ -6,10 +6,7 @@ local kit = require("./ui-kit")
 
 local REVIEW_SLOT = "native/direnv-review"
 
-local function render_banner(
-	view: heiko.DirenvContributions,
-	_nav: heiko.Navigation
-): heiko.Piece?
+local function render_banner(view: heiko.DirenvContributions, _nav: heiko.Navigation): heiko.Piece?
 	local banner = view.banner
 	if banner.kind == "none" then
 		return nil
@@ -29,14 +26,10 @@ local function render_banner(
 				ui.row({
 					kit.body(".envrc did not load", "bad"),
 					kit.caption(banner.exit_code, "bad"),
-					ui.button(
-						"Try again",
-						{
-							kind = "direnv_contributions_reload",
-							run_id = banner.run_id,
-						},
-						"direnv-reload"
-					),
+					ui.button("Try again", {
+						kind = "direnv_contributions_reload",
+						run_id = banner.run_id,
+					}, "direnv-reload"),
 				}),
 				{ spacing = "small" }
 			),
@@ -68,16 +61,10 @@ local function render_composer(
 	return ui.style(
 		ui.stack({
 			kit.body(pending.repo .. "'s .envrc asks to load"),
-			ui.button(
-				"Review .envrc",
-				{
-					kind = "direnv_contributions_open_review",
-					project_id = pending.project_id,
-					repo = pending.repo,
-					content_digest = pending.content_digest,
-				},
-				"direnv-composer-review"
-			),
+			ui.button("Review .envrc", {
+				kind = "direnv_contributions_open_review",
+				review = pending.review,
+			}, "direnv-composer-review"),
 		}),
 		{ spacing = "small" }
 	)
@@ -107,16 +94,10 @@ local function render_inbox(
 				ui.row({
 					kit.caption("direnv"),
 					kit.body(pending.repo .. "'s .envrc asks to load"),
-					ui.button(
-						"Review .envrc",
-						{
-							kind = "direnv_contributions_open_review",
-							project_id = pending.project_id,
-							repo = pending.repo,
-							content_digest = pending.content_digest,
-						},
-						"direnv-inbox-review-" .. pending.repo
-					),
+					ui.button("Review .envrc", {
+						kind = "direnv_contributions_open_review",
+						review = pending.review,
+					}, "direnv-inbox-review-" .. pending.review.repo),
 				}),
 				{ spacing = "small" }
 			)
@@ -125,75 +106,8 @@ local function render_inbox(
 	return kit.stack(items, "small")
 end
 
-local function render_project_menu(
-	view: heiko.DirenvContributions,
-	_nav: heiko.Navigation
-): heiko.Piece?
-	if view.menu_project == nil or #view.menu_repos == 0 then
-		return nil
-	end
-	if not view.direnv_installed then
-		return ui.style(
-			ui.stack({
-				kit.body("Load .envrc for agent commands"),
-				kit.caption("direnv is not installed"),
-			}),
-			{ spacing = "small" }
-		)
-	end
-	local items: { heiko.Piece } = {
-		kit.caption("Load .envrc for agent commands"),
-	}
-	for _, entry in view.menu_repos do
-		local state_label = if entry.enabled then "On" else "Off"
-		local btn = ui.button(
-			entry.repo .. " (" .. state_label .. ")",
-			{
-				kind = "direnv_contributions_toggle_menu_repo",
-				project_id = entry.project_id,
-				repo = entry.repo,
-				load = not entry.enabled,
-			},
-			"direnv-menu-toggle-" .. entry.repo
-		)
-		table.insert(items, ui.style(btn, { selected = entry.enabled }))
-	end
-	return kit.stack(items, "small")
-end
-
-local function render(
-	view: heiko.DirenvContributions,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren
-): heiko.Piece?
-	local items: { heiko.Piece } = {}
-	local banner = render_banner(view, nav)
-	if banner ~= nil then
-		table.insert(items, banner)
-	end
-	local composer = render_composer(view, nav, children)
-	if composer ~= nil then
-		table.insert(items, composer)
-	end
-	local inbox = render_inbox(view, nav, children, composer ~= nil)
-	if inbox ~= nil then
-		table.insert(items, inbox)
-	end
-	local menu = render_project_menu(view, nav)
-	if menu ~= nil then
-		table.insert(items, menu)
-	end
-	if #items == 0 then
-		return nil
-	end
-	return kit.stack(items, "normal")
-end
-
 return table.freeze({
-	REVIEW_SLOT = REVIEW_SLOT,
 	render_banner = render_banner,
 	render_composer = render_composer,
 	render_inbox = render_inbox,
-	render_project_menu = render_project_menu,
-	render = render,
 })

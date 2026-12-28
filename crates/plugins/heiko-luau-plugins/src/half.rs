@@ -147,7 +147,13 @@ impl HostHalf for LuauPluginsHost {
             .get::<heiko_ui_plugin::WorkspaceDir>()
             .map(|dir| dir.0.clone());
         if let Some(dir) = &workspace
-            && checkout.is_some_and(|repo| host.is_source(repo))
+            && run
+                .services
+                .get::<heiko_ui_plugin::agents::Acting>()
+                .is_none()
+            && checkout.is_some_and(|repo| {
+                repo.purpose == heiko_ui_plugin::RepoPurpose::PluginSource
+            })
         {
             plugins.push(Box::new(crate::testing::PluginTesting::new(
                 dir.clone(),
@@ -574,7 +580,9 @@ impl HostHalf for LuauPluginsHost {
         overview.source = cx
             .repos
             .iter()
-            .find(|repo| host.is_source(repo))
+            .find(|repo| {
+                repo.purpose == heiko_ui_plugin::RepoPurpose::PluginSource
+            })
             .map(|repo| repo.id.clone());
         overview
     }

@@ -6,98 +6,29 @@ local fixtures = require("fixtures")
 local has_text, require_client_root = ui.has_text, ui.assert_default_root
 
 local empty = json.decode("[]")
-local SECRET_CANARY = "DIRENV_SECRET_CANARY_442=hunter2-never-leak"
 
-local function make_catalog(projects_spec, decisions)
-	local projects = {}
-	local repos = {}
-	for _, spec in ipairs(projects_spec) do
-		local envrc = {}
-		local labels = {}
-		local digests = {}
-		local repo_ids = {}
-		for _, repo in ipairs(spec.repos) do
-			table.insert(envrc, repo.id)
-			table.insert(repo_ids, repo.id)
-			labels[repo.id] = repo.label
-			if repo.digest then
-				digests[repo.id] = repo.digest
-			end
-			table.insert(repos, {
-				id = repo.id,
-				project = spec.id,
-				name = repo.label,
-				path = "/tmp/fake/" .. repo.id,
-			})
-		end
-		table.insert(projects, {
-			id = spec.id,
-			name = spec.id,
-			repos = if #repo_ids == 0 then empty else repo_ids,
-			hidden = false,
-			plugins = {
-				["heiko-direnv"] = {
-					envrc = if #envrc == 0 then empty else envrc,
-					direnv = spec.direnv,
-					digests = digests,
-					labels = labels,
-				},
-			},
-		})
-	end
+local function make_catalog(repos, decisions, installed)
 	return fixtures.catalog({
 		plugins = { { name = "heiko-direnv", description = "direnv", ui = true } },
-		projects = projects,
-		repos = if #repos == 0 then empty else repos,
-		open_projects = { "proj-alpha" },
-		plugin_data = {},
+		plugin_data = {
+			["heiko-direnv"] = { repos = repos, direnv = installed ~= false },
+		},
 		plugin_settings = {
-			["heiko-direnv"] = {
-				repos = decisions,
-			},
+			["heiko-direnv"] = { repos = decisions },
 		},
 	})
 end
 
-local function take_direnv_decisions(app)
-	local out = {}
-	for _, act in ipairs(ui.events(app, "PluginAct")) do
-		if act.plugin == "heiko-direnv" then
-			table.insert(out, act.action)
-		end
-	end
-	return out
-end
-
-local function assert_no_canary(app)
-	for _, el in ipairs(app:elements()) do
-		assert(not string.find(el.text, SECRET_CANARY, 1, true), "secret canary leaked into text")
-		assert(not string.find(el.id, SECRET_CANARY, 1, true), "secret canary leaked into id")
-	end
-end
-
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(
-		"client_direnv_settings " .. mode .. " distinguishes similar repo names, persists on reopen, and honors scopes",
+		"client_direnv_settings " .. mode .. " distinguishes similar repo names, persists on reopen, using stable IDs",
 		function(app)
 			app[mode](app)
 			local min_x = mode == "desktop" and 244 or nil
-			local projects = {
-				{
-					id = "proj-alpha",
-					direnv = true,
-					repos = {
-						{ id = "repo-service-1", label = "service", digest = "digest-a1" },
-						{ id = "repo-service-2", label = "service", digest = "digest-a2" },
-					},
-				},
-				{
-					id = "proj-beta",
-					direnv = true,
-					repos = {
-						{ id = "repo-beta-1", label = "worker", digest = "digest-b1" },
-					},
-				},
+			local repos = {
+				{ id = "repo-service-1", name = "service" },
+				{ id = "repo-service-2", name = "service" },
+				{ id = "repo-beta-1", name = "worker" },
 			}
 			local decisions = {
 				["repo-service-1"] = false,
@@ -106,27 +37,24 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			}
 
 			app:open("client-inbox")
-			app:open("page:heiko-direnv/settings?project=proj-alpha")
-			app:host_update(make_catalog(projects, decisions))
+			app:open("page:heiko-direnv/settings")
+			app:host_update(make_catalog(repos, decisions))
 			app:take_events()
 			require_client_root(app)
 			app:assert_layout_clean()
-			assert_no_canary(app)
 
 			-- Client owns pane; legacy native plugin-settings-child must not be mounted.
 			ui.assert_not_hittable(app, "plugin-settings-child", "legacy settings_pane callback must not own pane")
 
-			-- Project scope shows only proj-alpha repos, not proj-beta.
 			t.equal(has_text(app, "direnv", min_x), true, "direnv heading rendered")
 			t.equal(has_text(app, "service", min_x), true, "service label rendered")
-			t.equal(has_text(app, "worker", min_x), false, "out-of-scope project repo hidden")
 
 			-- Click first similar-named row (disabled) -> enables repo-service-1 only.
 			local first_btn = ui.find_button(app, "service: disabled", min_x)
 			assert(first_btn ~= nil, "first service toggle rendered")
 			app:assert_hittable(first_btn.id)
 			app:click(first_btn.id)
-			local first = take_direnv_decisions(app)
+			local first = ui.plugin_actions(app, "heiko-direnv")
 			t.equal(#first, 1, "one decision emitted for repo-service-1")
 			t.equal(first[1].act, "decide")
 			t.equal(first[1].repo, "repo-service-1")
@@ -134,9 +62,9 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 			-- Persist decision, leave and reopen pane -> saved state persists, sibling unchanged.
 			decisions["repo-service-1"] = true
-			app:host_update(make_catalog(projects, decisions))
+			app:host_update(make_catalog(repos, decisions))
 			app:open("client-inbox")
-			app:open("page:heiko-direnv/settings?project=proj-alpha")
+			app:open("page:heiko-direnv/settings")
 			app:take_events()
 			require_client_root(app)
 			app:assert_layout_clean()
@@ -151,20 +79,19 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(#enabled_btns, 2, "both service toggles enabled after persist")
 			app:assert_hittable(enabled_btns[2].id)
 			app:click(enabled_btns[2].id)
-			local second = take_direnv_decisions(app)
+			local second = ui.plugin_actions(app, "heiko-direnv")
 			t.equal(#second, 1, "one decision emitted for repo-service-2")
 			t.equal(second[1].act, "decide")
 			t.equal(second[1].repo, "repo-service-2")
 			t.equal(second[1].load, false)
 
-			-- All-project scope lists both proj-alpha and proj-beta repositories.
 			app:open("page:heiko-direnv/settings")
 			app:take_events()
 			require_client_root(app)
 			app:assert_layout_clean()
-			t.equal(has_text(app, "worker", min_x), true, "all-project scope lists proj-beta repo")
+			t.equal(has_text(app, "worker", min_x), true, "third repository present")
 			local worker_btn = ui.find_button(app, "worker: disabled", min_x)
-			assert(worker_btn ~= nil, "all-project scope renders worker toggle")
+			assert(worker_btn ~= nil, "worker toggle rendered")
 			app:assert_hittable(worker_btn.id)
 		end
 	)
@@ -174,38 +101,22 @@ t.screen("client_direnv_settings renders empty and missing-loader states without
 	app:desktop()
 	local min_x = 244
 
-	-- Missing loader disables switches across selected projects.
 	app:open("client-inbox")
 	app:open("page:heiko-direnv/settings")
 	app:host_update(make_catalog({
-		{
-			id = "proj-alpha",
-			direnv = true,
-			repos = { { id = "repo-a", label = "alpha", digest = "d1" } },
-		},
-		{
-			id = "proj-beta",
-			direnv = false,
-			repos = { { id = "repo-b", label = "beta", digest = "d2" } },
-		},
-	}, { ["repo-a"] = false, ["repo-b"] = false }))
+		{ id = "repo-a", name = "alpha" },
+		{ id = "repo-b", name = "beta" },
+	}, { ["repo-a"] = false, ["repo-b"] = false }, false))
 	app:take_events()
 	require_client_root(app)
 	app:assert_layout_clean()
 	t.equal(has_text(app, "direnv is not installed.", min_x), true, "missing loader notice shown")
-	ui.assert_not_hittable(app, "direnv-settings-repo-proj-alpha-repo-a", "no toggle when direnv unavailable")
-	ui.assert_not_hittable(app, "direnv-settings-repo-proj-beta-repo-b", "no toggle when direnv unavailable")
+	ui.assert_not_hittable(app, "direnv-settings-repo-repo-a", "no toggle when direnv unavailable")
+	ui.assert_not_hittable(app, "direnv-settings-repo-repo-b", "no toggle when direnv unavailable")
 
-	-- Empty state when no repository has an .envrc.
-	app:host_update(make_catalog({
-		{
-			id = "proj-alpha",
-			direnv = true,
-			repos = empty,
-		},
-	}, {}))
+	app:host_update(make_catalog(empty, {}))
 	app:take_events()
 	require_client_root(app)
 	app:assert_layout_clean()
-	t.equal(has_text(app, "No repository has an .envrc.", min_x), true, "empty state shown")
+	t.equal(has_text(app, "No repositories are registered.", min_x), true, "empty state shown")
 end)

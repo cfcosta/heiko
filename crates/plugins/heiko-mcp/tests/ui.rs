@@ -281,12 +281,10 @@ impl Fixture {
         let repo = RepoCtx {
             id: heiko_ui_plugin::RepoId("repo".into()),
             project: heiko_ui_plugin::ProjectId("r".into()),
-            remote: None,
-            folder: None,
+            purpose: heiko_ui_plugin::RepoPurpose::Code,
             name: "r".into(),
             checkout: repo_dir.path().to_owned(),
             dir: repo_dir.path().join("heiko"),
-            workspaces: repo_dir.path().join("heiko"),
         };
         let pushes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let pushed = pushes.clone();

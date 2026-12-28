@@ -1496,11 +1496,6 @@ impl Registry {
         self.0.state.read().expect("not poisoned").active.clone()
     }
 
-    /// The configured plugin source can be edited under any display name.
-    pub(crate) fn is_source(&self, repo: &heiko_ui_plugin::RepoCtx) -> bool {
-        repo.checkout == self.0.root
-    }
-
     /// The repository as last read, for the Plugins screen.
     pub async fn overview(&self) -> Overview {
         self.0.state.read().expect("not poisoned").overview.clone()

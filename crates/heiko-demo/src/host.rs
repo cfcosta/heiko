@@ -124,12 +124,10 @@ impl DemoHost {
                 Ok(RepoCtx {
                     id: repo.id.clone(),
                     project: repo.project.clone(),
-                    remote: None,
-                    folder: None,
+                    purpose: heiko_ui_plugin::RepoPurpose::Code,
                     name: repo.name.clone(),
                     checkout,
                     dir: project_dir.clone(),
-                    workspaces: project_dir,
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
@@ -282,6 +280,20 @@ impl DemoHost {
         catalog.plugins = plugins;
         catalog.plugin_data = data;
         catalog.plugin_data.insert(
+            heiko_direnv::NAME.to_owned(),
+            PluginValue::typed(heiko_direnv::Data {
+                direnv: true,
+                repos: catalog
+                    .repos
+                    .iter()
+                    .map(|r| heiko_direnv::Repository {
+                        id: r.id.clone(),
+                        name: r.name.clone(),
+                    })
+                    .collect(),
+            }),
+        );
+        catalog.plugin_data.insert(
             heiko_mcp::NAME.to_owned(),
             PluginValue::typed(heiko_mcp::demo::servers()),
         );
@@ -363,14 +375,6 @@ impl DemoHost {
                         "page",
                     )["project_data"]
                         .clone(),
-                );
-                repo.plugins.insert(
-                    heiko_direnv::NAME.to_owned(),
-                    PluginValue::typed(heiko_direnv::ProjectData {
-                        envrc: vec!["heiko-agent".to_owned()],
-                        direnv: true,
-                        ..Default::default()
-                    }),
                 );
             }
             if !values.is_empty() {

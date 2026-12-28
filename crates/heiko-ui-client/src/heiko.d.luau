@@ -106,17 +106,27 @@ export type PluginChats = {
 }
 
 export type DirenvRepoSetting = {
-	project_id: string,
 	repo_id: string,
 	label: string,
-	enabled: boolean,
-	content_digest: string?,
+	enabled: boolean?,
 }
 
 export type DirenvSettings = {
 	direnv_available: boolean,
 	rows: { DirenvRepoSetting },
-	has_review_slot: boolean?,
+	has_review_slot: boolean,
+}
+
+type DirenvPrompt = {
+	repo: string,
+	review: {repo:string,run:string,revision:string},
+}
+
+export type DirenvContributions = {
+	banner: {kind: "none"} | {kind: "loading"} | {kind: "failed", exit_code: string, output_preview: string, run_id: string},
+	composer_pending: DirenvPrompt?,
+	inbox_pending: { DirenvPrompt },
+	has_review_slot: boolean,
 }
 
 export type Window = {

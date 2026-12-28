@@ -1567,8 +1567,6 @@ return heiko.plugin({{
         let home = tempfile::tempdir().unwrap();
         let loaded =
             crate::common::load_described_plugin("probe", "Probe.", &source);
-        let repo_dir = home.path().join("repo-data");
-        std::fs::create_dir_all(&repo_dir).unwrap();
         let registry = crate::common::open_registry(home.path())
             .with_built_in(vec![loaded])
             .with_decide(Arc::new(ConstantDecider));
@@ -1576,16 +1574,7 @@ return heiko.plugin({{
         registry.knows_project(&heiko_ui_plugin::ProjectCtx {
             id: "r1".into(),
             name: "r1".into(),
-            repos: vec![heiko_ui_plugin::RepoCtx {
-                id: heiko_ui_plugin::RepoId("r1".into()),
-                project: "r1".into(),
-                name: "r1".into(),
-                remote: None,
-                folder: None,
-                dir: repo_dir.clone(),
-                checkout: repo_dir.clone(),
-                workspaces: repo_dir,
-            }],
+            repos: Vec::new(),
         });
 
         let expected = json!({

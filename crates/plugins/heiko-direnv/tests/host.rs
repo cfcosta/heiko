@@ -55,13 +55,11 @@ impl Fixture {
         let root = dir.path().join("repo");
         std::fs::create_dir_all(root.join("checkout")).unwrap();
         let repo = RepoCtx {
-            id: heiko_ui_plugin::RepoId("repo".into()),
+            id: heiko_ui_plugin::RepoId("r-a".into()),
             project: heiko_ui_plugin::ProjectId("project".into()),
-            remote: None,
-            folder: None,
+            purpose: heiko_ui_plugin::RepoPurpose::Code,
             name: "repo".into(),
             checkout: root.join("checkout"),
-            workspaces: root.clone(),
             dir: root,
         };
         Self {
@@ -120,7 +118,7 @@ impl Fixture {
 
     /// A workspace of the repository, with `envrc` as its `.envrc`.
     fn workspace(&self, name: &str, envrc: Option<&str>) -> PathBuf {
-        let dir = self.repo.workspaces.join("runs").join(name);
+        let dir = self.repo.dir.join("runs").join(name);
         std::fs::create_dir_all(&dir).unwrap();
         if let Some(envrc) = envrc {
             std::fs::write(dir.join(".envrc"), envrc).unwrap();
@@ -143,11 +141,52 @@ fn failed_settings_write_does_not_grant_permission() {
         |_, _, _| Box::pin(async { anyhow::bail!("cannot save settings") }),
     );
     let host = fixture.host(Some(fixture.direnv(&[])));
-    assert!(fixture.runtime.block_on(host.decide("repo", true)).is_err());
+    assert!(
+        fixture
+            .runtime
+            .block_on(host.decide(&fixture.repo.id, true))
+            .is_err()
+    );
     let dir = fixture.workspace("run", Some(PROBE));
     let run = heiko_agent::tool::RunId("run".into());
-    fixture.runtime.block_on(host.attend(run, "repo", &dir));
+    fixture
+        .runtime
+        .block_on(host.attend(run, &fixture.repo.id, &dir));
     assert_eq!(host.status(&dir), Status::Asking);
+}
+
+#[test]
+fn a_review_cannot_replace_a_newer_answer() {
+    let fixture = Fixture::new();
+    let host = fixture.host(Some(fixture.direnv(&[])));
+    let dir = fixture.workspace("review", Some(PROBE));
+    let id = &fixture.repo.id;
+    fixture.runtime.block_on(host.attend(
+        heiko_agent::tool::RunId("a".into()),
+        id,
+        &dir,
+    ));
+    for (run, preview) in [("b", PROBE), ("a", "other")] {
+        let stale = heiko_direnv::Review::new(id, run, preview);
+        assert!(fixture.runtime.block_on(host.answer(&stale, true)).is_err());
+    }
+    assert_eq!(host.status(&dir), Status::Asking);
+    let review = heiko_direnv::Review::new(id, "a", PROBE);
+    fixture
+        .runtime
+        .block_on(host.answer(&review, false))
+        .unwrap();
+    assert!(
+        fixture
+            .runtime
+            .block_on(host.answer(&review, true))
+            .is_err()
+    );
+    assert_eq!(host.status(&dir), Status::Off);
+    assert_eq!(
+        fixture.saved.read(NAME, None),
+        Some(json!({"repos":{"r-a":false}}))
+    );
 }
 
 #[test]
@@ -156,16 +195,21 @@ fn reload_requires_explicit_permission() {
     let host = fixture.host(Some(fixture.direnv(&[])));
     let dir = fixture.workspace("run", Some(PROBE));
     let run = heiko_agent::tool::RunId("run".into());
-    fixture.runtime.block_on(host.attend(run, "repo", &dir));
+    fixture
+        .runtime
+        .block_on(host.attend(run, &fixture.repo.id, &dir));
     assert!(host.reload("run").is_err());
     assert_eq!(host.status(&dir), Status::Asking);
     fixture
         .runtime
-        .block_on(host.decide("repo", false))
+        .block_on(host.decide(&fixture.repo.id, false))
         .unwrap();
     assert!(host.reload("run").is_err());
     assert_eq!(host.status(&dir), Status::Off);
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     wait_for(&host, &dir, &Status::Ready);
     host.reload("run").unwrap();
     wait_for(&host, &dir, &Status::Ready);
@@ -249,7 +293,10 @@ fn the_person_is_asked_once_then_commands_run_in_the_environment() {
 
     // Only a launch that waited for the answer goes through direnv: one
     // made while asking would run the command as it is.
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     let launch = fixture.runtime.block_on(waiting).unwrap();
     assert_eq!(
         launch.prefix[1..3],
@@ -259,7 +306,7 @@ fn the_person_is_asked_once_then_commands_run_in_the_environment() {
     assert_eq!(host.status(&first), Status::Ready);
     assert_eq!(
         fixture.saved.read(NAME, None),
-        Some(json!({ "repos": { "repo": true } }))
+        Some(json!({ "repos": { "r-a": true } }))
     );
 
     // Another workspace loads without asking.
@@ -296,7 +343,7 @@ fn without_the_persons_leave_commands_run_as_they_are() {
     let dir = fixture.workspace("a", Some(PROBE));
     fixture
         .runtime
-        .block_on(host.decide("repo", false))
+        .block_on(host.decide(&fixture.repo.id, false))
         .unwrap();
     let launch = fixture.launch(&launcher, &dir);
     assert_eq!(launch, Launch::default());
@@ -305,7 +352,10 @@ fn without_the_persons_leave_commands_run_as_they_are() {
     assert!(!log.exists(), "direnv never ran");
 
     // Allowed later from the menu: it loads.
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     wait_for(&host, &dir, &Status::Ready);
     let launch = fixture.launch(&launcher, &dir);
     assert_eq!(run(&launch, &dir, "echo $HEIKO_PROBE"), "1");
@@ -320,7 +370,10 @@ fn a_command_waits_while_the_environment_loads() {
     let host = fixture.host(Some(
         fixture.direnv(&[("FAKE_DIRENV_GATE", gate.to_str().unwrap())]),
     ));
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     let launcher = fixture
         .runtime
         .block_on(host.launcher(&fixture.repo))
@@ -348,7 +401,10 @@ fn a_revoked_or_closed_workspace_releases_waiting_commands() {
         let host = fixture.host(Some(
             fixture.direnv(&[("FAKE_DIRENV_GATE", gate.to_str().unwrap())]),
         ));
-        fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+        fixture
+            .runtime
+            .block_on(host.decide(&fixture.repo.id, true))
+            .unwrap();
         let launcher = fixture
             .runtime
             .block_on(host.launcher(&fixture.repo))
@@ -364,7 +420,7 @@ fn a_revoked_or_closed_workspace_releases_waiting_commands() {
         } else {
             fixture
                 .runtime
-                .block_on(host.decide("repo", false))
+                .block_on(host.decide(&fixture.repo.id, false))
                 .unwrap();
         }
         let launch = fixture.runtime.block_on(async {
@@ -393,7 +449,10 @@ fn a_load_asked_for_while_one_runs_runs_after_it() {
         ("FAKE_DIRENV_GATE", gate.to_str().unwrap()),
         ("FAKE_DIRENV_LOG", log.to_str().unwrap()),
     ])));
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     let launcher = fixture
         .runtime
         .block_on(host.launcher(&fixture.repo))
@@ -407,7 +466,10 @@ fn a_load_asked_for_while_one_runs_runs_after_it() {
     };
     wait_for(&host, &dir, &Status::Loading);
     std::fs::write(dir.join(".envrc"), "export HEIKO_PROBE=2\n").unwrap();
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     std::fs::write(&gate, "").unwrap();
     let launch = fixture.runtime.block_on(waiting).unwrap();
     wait_for(&host, &dir, &Status::Ready);
@@ -426,7 +488,10 @@ fn a_load_asked_for_while_one_runs_runs_after_it() {
 fn a_failed_load_runs_commands_without_it() {
     let fixture = Fixture::new();
     let host = fixture.host(Some(fixture.direnv(&[])));
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     let launcher = fixture
         .runtime
         .block_on(host.launcher(&fixture.repo))
@@ -455,13 +520,7 @@ fn nothing_to_load_changes_nothing() {
             .block_on(host.launcher(&fixture.repo))
             .is_none()
     );
-    assert!(
-        !fixture
-            .runtime
-            .block_on(host.project_data(&fixture.project()))
-            .direnv
-    );
-
+    assert!(!host.installed());
     let host = fixture.host(Some(fixture.direnv(&[])));
     let dir = fixture.workspace("plain", None);
     let launch = fixture.launch(
@@ -472,53 +531,11 @@ fn nothing_to_load_changes_nothing() {
         &dir,
     );
     assert_eq!(launch, Launch::default());
-    assert!(
-        fixture
-            .runtime
-            .block_on(host.project_data(&fixture.project()))
-            .direnv
-    );
-    assert!(
-        fixture
-            .runtime
-            .block_on(host.project_data(&fixture.project()))
-            .envrc
-            .is_empty()
-    );
+    assert!(host.installed());
 }
 
-/// A project's data lists each of its repositories that has an
-/// `.envrc`, and no other: the choice is each repository's own.
 #[test]
-fn a_projects_data_lists_each_repository_with_an_envrc() {
-    let fixture = Fixture::new();
-    let host = fixture.host(Some(fixture.direnv(&[])));
-    let mut project = fixture.project();
-    for name in ["with", "plain", "also"] {
-        let root = fixture.dir.path().join(name);
-        std::fs::create_dir_all(root.join("checkout")).unwrap();
-        if name != "plain" {
-            std::fs::write(root.join("checkout/.envrc"), "use flake\n")
-                .unwrap();
-        }
-        project.repos.push(RepoCtx {
-            id: heiko_ui_plugin::RepoId(name.into()),
-            name: name.into(),
-            checkout: root.join("checkout"),
-            workspaces: root.clone(),
-            dir: root,
-            ..fixture.repo.clone()
-        });
-    }
-    let data = fixture.runtime.block_on(host.project_data(&project));
-    assert_eq!(data.envrc, ["with", "also"]);
-    assert!(data.direnv);
-}
-
-/// The answer is a repository's: allowing one repository of a project
-/// leaves the project's other repository asked.
-#[test]
-fn allowing_one_repository_leaves_the_projects_other_asked() {
+fn a_grant_does_not_follow_a_reused_name() {
     let fixture = Fixture::new();
     let host = fixture.host(Some(fixture.direnv(&[])));
     let root = fixture.dir.path().join("other");
@@ -526,9 +543,8 @@ fn allowing_one_repository_leaves_the_projects_other_asked() {
     std::fs::write(root.join("runs/a/.envrc"), "export B=2\n").unwrap();
     let other = RepoCtx {
         id: heiko_ui_plugin::RepoId("other".into()),
-        name: "other".into(),
+        name: fixture.repo.name.clone(),
         checkout: root.join("checkout"),
-        workspaces: root.clone(),
         dir: root.clone(),
         ..fixture.repo.clone()
     };
@@ -542,7 +558,10 @@ fn allowing_one_repository_leaves_the_projects_other_asked() {
     };
     wait_for(&host, &asked, &Status::Asking);
 
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     let mine = fixture
         .runtime
         .block_on(host.launcher(&fixture.repo))
@@ -553,7 +572,7 @@ fn allowing_one_repository_leaves_the_projects_other_asked() {
     assert_eq!(host.status(&asked), Status::Asking);
     assert_eq!(
         fixture.saved.read(NAME, None),
-        Some(json!({ "repos": { "repo": true } }))
+        Some(json!({ "repos": { "r-a": true } }))
     );
     waiting.abort();
 }
@@ -588,17 +607,20 @@ fn the_configuration_mirrors_the_persons_and_allows_the_repositories() {
     // even a dangling one.
     assert!(std::fs::symlink_metadata(direnv.config.join("direnvrc")).is_err());
 
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     let prefixes = read()["whitelist"]["prefix"].clone();
     assert_eq!(
         prefixes,
         toml::Value::Array(vec![
-            format!("{}/", fixture.repo.workspaces.display()).into(),
+            format!("{}/", fixture.repo.dir.display()).into(),
         ])
     );
     fixture
         .runtime
-        .block_on(host.decide("repo", false))
+        .block_on(host.decide(&fixture.repo.id, false))
         .unwrap();
     assert_eq!(read()["whitelist"]["prefix"].as_array().unwrap().len(), 0);
 }
@@ -613,7 +635,10 @@ fn a_load_of_a_forgotten_workspace_says_nothing_of_its_next() {
     let host = fixture.host(Some(
         fixture.direnv(&[("FAKE_DIRENV_GATE", gate.to_str().unwrap())]),
     ));
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     let launcher = fixture
         .runtime
         .block_on(host.launcher(&fixture.repo))
@@ -630,7 +655,7 @@ fn a_load_of_a_forgotten_workspace_says_nothing_of_its_next() {
     host.forget_workspace(&dir);
     fixture
         .runtime
-        .block_on(host.decide("repo", false))
+        .block_on(host.decide(&fixture.repo.id, false))
         .unwrap();
     let _ = fixture.launch(&launcher, &dir);
     assert_eq!(host.status(&dir), Status::Off);
@@ -653,11 +678,16 @@ fn an_envrc_written_after_the_first_look_loads_once_allowed() {
         .unwrap();
     let dir = fixture.workspace("later", None);
     let id = heiko_agent::tool::RunId("run".into());
-    fixture.runtime.block_on(host.attend(id, "repo", &dir));
+    fixture
+        .runtime
+        .block_on(host.attend(id, &fixture.repo.id, &dir));
     assert_eq!(host.status(&dir), Status::Absent);
 
     std::fs::write(dir.join(".envrc"), PROBE).unwrap();
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     wait_for(&host, &dir, &Status::Ready);
     let launch = fixture.launch(&launcher, &dir);
     assert_eq!(run(&launch, &dir, "echo $HEIKO_PROBE"), "1");
@@ -677,7 +707,7 @@ fn a_command_after_an_envrc_appears_looks_again() {
     let dir = fixture.workspace("appears", None);
     fixture.runtime.block_on(host.attend(
         heiko_agent::tool::RunId("run".into()),
-        "repo",
+        &fixture.repo.id,
         &dir,
     ));
     assert_eq!(host.status(&dir), Status::Absent);
@@ -690,7 +720,10 @@ fn a_command_after_an_envrc_appears_looks_again() {
             .spawn(async move { launcher.launch(&dir).await })
     };
     wait_for(&host, &dir, &Status::Asking);
-    fixture.runtime.block_on(host.decide("repo", true)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&fixture.repo.id, true))
+        .unwrap();
     let launch = fixture.runtime.block_on(waiting).unwrap();
     assert_eq!(run(&launch, &dir, "echo $HEIKO_PROBE"), "1");
 }
@@ -764,9 +797,11 @@ impl Workspaces {
         self.runs += 1;
         let run = heiko_agent::tool::RunId(format!("run-{}", self.runs).into());
         let dir = self.dirs[at].clone();
-        self.fixture
-            .runtime
-            .block_on(self.host.attend(run, "repo", &dir));
+        self.fixture.runtime.block_on(self.host.attend(
+            run,
+            &self.fixture.repo.id,
+            &dir,
+        ));
         // Looked at again only when it was never looked at, or had
         // nothing to load and has an `.envrc` now.
         if !self.looked[at] || (!self.saw[at] && self.envrc[at]) {
@@ -787,7 +822,7 @@ impl Workspaces {
         let load = tc.draw(hegel::generators::booleans());
         self.fixture
             .runtime
-            .block_on(self.host.decide("repo", load))
+            .block_on(self.host.decide(&self.fixture.repo.id, load))
             .unwrap();
         self.decided = Some(load);
         for at in 0..2 {
@@ -861,21 +896,17 @@ fn granting_and_revoking_a_repository_stays_inside_its_checkout_prefix() {
     let app = RepoCtx {
         id: heiko_ui_plugin::RepoId("r-app".into()),
         project: project_id.clone(),
-        remote: None,
-        folder: None,
+        purpose: heiko_ui_plugin::RepoPurpose::Code,
         name: "app".into(),
         checkout: app_root.join("checkout"),
-        workspaces: app_root.clone(),
         dir: app_root,
     };
     let app_admin = RepoCtx {
         id: heiko_ui_plugin::RepoId("r-admin".into()),
         project: project_id.clone(),
-        remote: None,
-        folder: None,
+        purpose: heiko_ui_plugin::RepoPurpose::Code,
         name: "app-admin".into(),
         checkout: admin_root.join("checkout"),
-        workspaces: admin_root.clone(),
         dir: admin_root,
     };
     let project = ProjectCtx {
@@ -911,10 +942,13 @@ fn granting_and_revoking_a_repository_stays_inside_its_checkout_prefix() {
         .unwrap();
 
     // Allow `app`, deny `app-admin`.
-    fixture.runtime.block_on(host.decide("app", true)).unwrap();
     fixture
         .runtime
-        .block_on(host.decide("app-admin", false))
+        .block_on(host.decide(&app.id, true))
+        .unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&app_admin.id, false))
         .unwrap();
 
     let app_launcher = fixture.runtime.block_on(host.launcher(&app)).unwrap();
@@ -946,7 +980,10 @@ fn granting_and_revoking_a_repository_stays_inside_its_checkout_prefix() {
     assert_eq!(parsed["state"]["foundRC"]["allowed"].as_u64(), Some(1));
 
     // Revoking `app` removes its checkout from the whitelist too.
-    fixture.runtime.block_on(host.decide("app", false)).unwrap();
+    fixture
+        .runtime
+        .block_on(host.decide(&app.id, false))
+        .unwrap();
     assert_eq!(host.status(&app_ws), Status::Off);
     let revoked_out = std::process::Command::new(&direnv.program)
         .args(["status", "--json"])

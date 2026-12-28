@@ -87,6 +87,7 @@ pub use host::{
     RepoCtx,
     RepoId,
     RepoLauncher,
+    RepoPurpose,
     ResourceSource,
     ResourceWatch,
     RunCommands,

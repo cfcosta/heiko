@@ -876,25 +876,6 @@ impl Host {
         }
     }
 
-    /// Where the listed repository `listed` is fetched from: the forge's
-    /// URL for a clone from there, and for a local repository whose
-    /// pushes go there.
-    pub(super) fn remote_of(&self, listed: &Listed) -> Option<String> {
-        let forge = self.forge()?;
-        let remote = match &listed.source {
-            RepoSource::Clone { remote }
-            | RepoSource::Local {
-                setup:
-                    Local {
-                        push: PushTo::Forge(remote),
-                        ..
-                    },
-            } => remote,
-            _ => return None,
-        };
-        Some(forge.clone_url(remote))
-    }
-
     /// Whether the listed repository `name` is a local one, worked in
     /// the person's folder (ADR 0043), and where its pushes go.
     pub(super) fn local_push_of(&self, name: &str) -> Option<PushTo> {

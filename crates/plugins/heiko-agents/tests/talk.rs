@@ -234,12 +234,10 @@ fn only_an_agents_runs_have_its_tools() {
             heiko_ui_plugin::ProjectCtx::of_one(RepoCtx {
                 id: heiko_ui_plugin::RepoId("repo".into()),
                 project: heiko_ui_plugin::ProjectId("project".into()),
-                remote: None,
-                folder: None,
+                purpose: heiko_ui_plugin::RepoPurpose::Code,
                 name: "triage".into(),
                 checkout: f.home.path().join("agents/triage"),
                 dir: f.home.path().join("dir"),
-                workspaces: f.home.path().join("workspaces"),
             })
         };
         RunCtx {

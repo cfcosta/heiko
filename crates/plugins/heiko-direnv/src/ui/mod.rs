@@ -7,7 +7,7 @@ pub mod client_surface;
 use heiko_ui_plugin::{Fold, Manifest, RunCx, UiPlugin};
 use serde::{Deserialize, Serialize};
 
-use crate::{NAME, ProjectData, Record, Settings};
+use crate::{Data, NAME, Record, Settings};
 
 /// heiko-direnv with its UI.
 #[derive(Debug, Clone, Copy, Default)]
@@ -30,8 +30,8 @@ impl Fold for State {
 
 impl UiPlugin for DirenvUi {
     type State = State;
-    type Data = ();
-    type ProjectData = ProjectData;
+    type Data = Data;
+    type ProjectData = ();
     type Settings = Settings;
 
     fn name(&self) -> &'static str {
