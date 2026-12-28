@@ -371,8 +371,7 @@ struct Input {
     inbox_slot: Option<inbox::PluginRows>,
     inbox_preview_slot: Option<inbox::InboxPreview>,
     inspector_slot: Option<native_slots::inspector::Inspector>,
-    phones_pairing_slot:
-        Option<native_slots::phones_management::PhonesManagement>,
+    phones_pairing_slot: Option<native_slots::phones_management::PairingSlot>,
     transcript_text_slot: Option<native_slots::transcript_text::TranscriptText>,
     transcript_tools_slot:
         Option<native_slots::transcript_tools::TranscriptTools>,
@@ -474,11 +473,6 @@ impl Input {
             native_slots::transcript_tools::TranscriptTools::capture(state);
         let plugin_details_settings =
             native_slots::agents::PluginDetailsSettingsSlot::capture(state);
-        let phones_pairing_slot = state.with_workspace(|ws| {
-            native_slots::phones_management::PhonesManagement::capture(
-                state, ws,
-            )
-        });
         let selected_inspector_section = state
             .inspector_selected
             .as_ref()
@@ -507,6 +501,8 @@ impl Input {
         let (inbox_slot, inbox_preview_slot) = inbox
             .map(|page| (page.notices, page.preview))
             .unwrap_or_default();
+        let phones_pairing_slot =
+            native_slots::phones_management::capture(state, &mut ui_state);
         client_surfaces.populate_state(&mut ui_state);
         let search = search::Snapshot::capture(
             state,
@@ -624,9 +620,7 @@ impl Input {
                 native_slots::inspector::PANEL_SLOT,
             ),
             (
-                self.phones_pairing_slot
-                    .as_ref()
-                    .is_some_and(|s| s.has_pairing_slot()),
+                self.phones_pairing_slot.is_some(),
                 native_slots::phones_management::PAIRING_SLOT,
             ),
         ] {

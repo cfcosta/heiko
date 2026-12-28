@@ -136,7 +136,6 @@ pub struct PhonesManagementState {
     pub error: Option<String>,
     pub addresses: Vec<PhoneAddressRow>,
     pub paired: Vec<PairedPhoneRow>,
-    pub has_pairing_slot: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

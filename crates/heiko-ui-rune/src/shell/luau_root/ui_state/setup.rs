@@ -1,12 +1,7 @@
-//! Direct Luau bridge state for Setup, Pairing, Phones, Repositories, and Settings screens.
-
-use std::collections::BTreeSet;
+//! Direct Luau bridge state for Setup, Pairing, Repositories, and Settings screens.
 
 use heiko_ui_client::bridge::state::setup::{
     PairFlowState,
-    PairedPhoneRow,
-    PhoneAddressRow,
-    PhonesManagementState,
     RepositoryAddState,
     RepositoryRow,
     RepositoryRowsState,
@@ -23,11 +18,7 @@ use heiko_ui_client::bridge::state::setup::{
     SetupStepRef,
 };
 use heiko_ui_data::format::counted;
-use heiko_ui_plugin::{
-    ENTRY,
-    phones::{NAME as PHONES_PLUGIN, PAGE as PHONES_PAGE},
-    points::SetupAt,
-};
+use heiko_ui_plugin::{ENTRY, points::SetupAt};
 use heiko_ui_state::{
     catalog::Repo,
     pairing::{PairStep, Progress as PairProgress},
@@ -36,7 +27,6 @@ use heiko_ui_state::{
     setup::{CloneState, ReposState, SetupStep, Stage},
     workspace::{SetupGoal, headless::HeadlessWorkspace},
 };
-use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::insert_opt;
@@ -46,42 +36,30 @@ use crate::{
     shell::luau_root::{
         canonical_digest as digest,
         display_capped as capped,
-        plugin_helpers::{catalog_plugin_data, is_desktop_local},
         ui_state::setup_helpers as repository_add,
     },
 };
-const MAX_ADDRESSES: usize = 64;
-const MAX_PAIRED: usize = 256;
 const SETUP_PROVIDER_SLOT: &str = "native/setup-provider";
 const SETTINGS_SLOT: &str = "native/plugin-settings";
 
 pub(super) fn populate(state: &RuneShellState, map: &mut Map<String, Value>) {
-    let (
-        route,
-        setup_repos,
-        setup_ready,
-        pair_flow,
-        phones,
-        repo_rows,
-        repo_add,
-    ) = state.with_workspace(|ws| {
-        let route = ws.route().clone();
-        (
-            route,
-            capture_setup_repos(state, ws),
-            capture_setup_ready(ws),
-            capture_pair_flow(ws),
-            capture_phones_management(state, ws),
-            capture_repository_rows(state, ws),
-            capture_repository_add(state, ws),
-        )
-    });
+    let (route, setup_repos, setup_ready, pair_flow, repo_rows, repo_add) =
+        state.with_workspace(|ws| {
+            let route = ws.route().clone();
+            (
+                route,
+                capture_setup_repos(state, ws),
+                capture_setup_ready(ws),
+                capture_pair_flow(ws),
+                capture_repository_rows(state, ws),
+                capture_repository_add(state, ws),
+            )
+        });
 
     insert_opt(map, "setup", capture_setup(state, &route));
     insert_opt(map, "setup_repos", setup_repos);
     insert_opt(map, "setup_ready", setup_ready);
     insert_opt(map, "pair_flow", pair_flow);
-    insert_opt(map, "phones_management", phones);
     insert_opt(map, "repository_rows", repo_rows);
     insert_opt(map, "repository_add", repo_add);
     insert_opt(map, "settings", capture_settings(state, &route));
@@ -282,106 +260,6 @@ fn capture_pair_flow(ws: &HeadlessWorkspace) -> Option<PairFlowState> {
         has_native_controls: *step != PairStep::Welcome,
         can_back,
         can_cancel,
-    })
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct RawPhonesData {
-    #[serde(default)]
-    allowed: bool,
-    #[serde(default)]
-    addresses: Vec<RawLocalAddress>,
-    #[serde(default)]
-    listening: Option<String>,
-    #[serde(default)]
-    paired: Vec<RawPaired>,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct RawLocalAddress {
-    ip: String,
-    label: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct RawPaired {
-    id: String,
-    name: String,
-    paired_at: String,
-    #[serde(default)]
-    last_seen: Option<String>,
-}
-
-fn format_when(stamp: &str) -> String {
-    stamp
-        .get(..16)
-        .map_or_else(|| stamp.to_owned(), |minute| minute.replace('T', " "))
-}
-
-fn capture_phones_management(
-    state: &RuneShellState,
-    workspace: &HeadlessWorkspace,
-) -> Option<PhonesManagementState> {
-    let Route::Plugin { plugin, page, .. } = workspace.route() else {
-        return None;
-    };
-    if plugin != PHONES_PLUGIN
-        || page != PHONES_PAGE
-        || !is_desktop_local(state, false)
-    {
-        return None;
-    }
-    let raw: RawPhonesData =
-        catalog_plugin_data(workspace, PHONES_PLUGIN).unwrap_or_default();
-    let chosen = raw
-        .listening
-        .as_deref()
-        .and_then(|address| address.rsplit_once(':'))
-        .map(|(host, _)| host);
-
-    let mut addresses = Vec::new();
-    let mut seen_addrs = BTreeSet::new();
-    for addr in raw.addresses.into_iter().take(MAX_ADDRESSES) {
-        let id = digest(("phones-address", &addr.ip));
-        if !seen_addrs.insert(id.clone()) {
-            continue;
-        }
-        let active = chosen == Some(addr.ip.as_str());
-        addresses.push(PhoneAddressRow {
-            id,
-            label: capped(&addr.label, 80),
-            ip: capped(&addr.ip, 80),
-            active,
-        });
-    }
-
-    let mut paired = Vec::new();
-    let mut seen_devices = BTreeSet::new();
-    for device in raw.paired.into_iter().take(MAX_PAIRED) {
-        let id = digest(("phones-device", &device.id));
-        if !seen_devices.insert(id.clone()) {
-            continue;
-        }
-        paired.push(PairedPhoneRow {
-            id,
-            name: capped(&device.name, 120),
-            paired_at: capped(&format_when(&device.paired_at), 64),
-            last_seen: device
-                .last_seen
-                .as_deref()
-                .map(|s| capped(&format_when(s), 64)),
-        });
-    }
-
-    Some(PhonesManagementState {
-        allowed: raw.allowed,
-        listening: raw.listening.as_deref().map(|l| capped(l, 120)),
-        error: raw.error.as_deref().map(|e| capped(e, 240)),
-        addresses,
-        paired,
-        has_pairing_slot: raw.allowed,
     })
 }
 

@@ -1,17 +1,13 @@
-//! Direct Luau dispatch handlers for Setup, Pairing, Phones, and Repositories screens.
+//! Direct Luau dispatch handlers for Setup, Pairing, and Repositories screens.
 
-use heiko_ui_plugin::{
-    phones::{NAME as PHONES_PLUGIN, PAGE as PHONES_PAGE},
-    points::{SetupAt, SetupView},
-};
+use heiko_ui_client::bridge::SetupCommand as SetupDispatchEvent;
+use heiko_ui_plugin::points::{SetupAt, SetupView};
 use heiko_ui_state::{
     pairing::{PairRequest, PairStep, PairingUpdate, Progress as PairProgress},
     route::Route,
     setup::{ReposState, SetupStep},
     workspace::{SetupGoal, WorkspaceEvent, headless::PluginSetupStep},
 };
-use serde::Deserialize;
-use serde_json::json;
 
 use crate::{
     RuneShellState,
@@ -19,19 +15,10 @@ use crate::{
     plugins::{plugin_setup_meta, plugin_setup_steps},
     shell::luau_root::{
         canonical_digest as digest,
-        display_capped as capped,
-        plugin_helpers::{
-            catalog_plugin_data,
-            emit_plugin_act,
-            is_desktop_local,
-        },
+        native_slots::phones_management,
         ui_state::setup_helpers as repository_add,
     },
 };
-const MAX_ADDRESSES: usize = 64;
-const MAX_PAIRED: usize = 256;
-
-use heiko_ui_client::bridge::SetupCommand as SetupDispatchEvent;
 
 pub(super) fn apply(
     state: &mut RuneShellState,
@@ -138,21 +125,10 @@ pub(super) fn apply(
             state.navigate_workspace(Route::inbox());
         }
         SetupDispatchEvent::PhonesSetAllowed { allowed } => {
-            if let Some(raw) = live_phones_data(state)
-                && raw.allowed != allowed
-            {
-                emit_plugin_act(
-                    state,
-                    PHONES_PLUGIN,
-                    json!({ "act": "allow", "allow": allowed }),
-                );
-            }
+            phones_management::allow(state, allowed)
         }
-        SetupDispatchEvent::PhonesListenOn { id } => {
-            apply_phones_listen_on(state, &id);
-        }
-        SetupDispatchEvent::PhonesRevoke { id, paired_at } => {
-            apply_phones_revoke(state, &id, &paired_at);
+        SetupDispatchEvent::PhonesChoose { id } => {
+            phones_management::choose(state, &id)
         }
         SetupDispatchEvent::RepoRowToggle { repository } => {
             apply_repo_row(state, &repository, None);
@@ -287,98 +263,6 @@ fn apply_setup_ready_retry(state: &mut RuneShellState, row: &str) {
             .and_then(|request| ws.setup.retry_clone(request));
         ((), retry.into_iter().collect())
     });
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct RawPhonesData {
-    #[serde(default)]
-    allowed: bool,
-    #[serde(default)]
-    addresses: Vec<RawLocalAddress>,
-    #[serde(default)]
-    listening: Option<String>,
-    #[serde(default)]
-    paired: Vec<RawPaired>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct RawLocalAddress {
-    ip: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct RawPaired {
-    id: String,
-    paired_at: String,
-}
-
-fn format_when(stamp: &str) -> String {
-    stamp
-        .get(..16)
-        .map_or_else(|| stamp.to_owned(), |minute| minute.replace('T', " "))
-}
-
-fn live_phones_data(state: &RuneShellState) -> Option<RawPhonesData> {
-    if !is_desktop_local(state, false) {
-        return None;
-    }
-    state.with_workspace(|ws| {
-        let Route::Plugin { plugin, page, .. } = ws.route() else {
-            return None;
-        };
-        if plugin != PHONES_PLUGIN || page != PHONES_PAGE {
-            return None;
-        }
-        Some(catalog_plugin_data(ws, PHONES_PLUGIN).unwrap_or_default())
-    })
-}
-
-fn apply_phones_listen_on(state: &mut RuneShellState, id: &str) {
-    let Some(raw) = live_phones_data(state) else {
-        return;
-    };
-    if !raw.allowed {
-        return;
-    }
-    let chosen = raw
-        .listening
-        .as_deref()
-        .and_then(|address| address.rsplit_once(':'))
-        .map(|(host, _)| host);
-    let ip = raw
-        .addresses
-        .into_iter()
-        .take(MAX_ADDRESSES)
-        .find_map(|addr| {
-            (digest(("phones-address", &addr.ip)) == id
-                && chosen != Some(addr.ip.as_str()))
-            .then_some(addr.ip)
-        });
-    if let Some(ip) = ip {
-        emit_plugin_act(
-            state,
-            PHONES_PLUGIN,
-            json!({ "act": "listen-on", "ip": ip }),
-        );
-    }
-}
-
-fn apply_phones_revoke(state: &mut RuneShellState, id: &str, paired_at: &str) {
-    let Some(raw) = live_phones_data(state) else {
-        return;
-    };
-    let device_id = raw.paired.into_iter().take(MAX_PAIRED).find_map(|dev| {
-        (digest(("phones-device", &dev.id)) == id
-            && capped(&format_when(&dev.paired_at), 64) == paired_at)
-            .then_some(dev.id)
-    });
-    if let Some(device_id) = device_id {
-        emit_plugin_act(
-            state,
-            PHONES_PLUGIN,
-            json!({ "act": "revoke", "id": device_id }),
-        );
-    }
 }
 
 use heiko_ui_state::workspace::RepoAction;

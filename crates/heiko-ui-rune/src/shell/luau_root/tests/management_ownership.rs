@@ -236,3 +236,74 @@ fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
             if plugin == "heiko-agents" && action == &json!({"act":"resume", "agent":agent})
     ));
 }
+
+#[test]
+fn phone_revoke_is_bound_to_the_exact_pairing_shown_on_screen() {
+    use heiko_ui_plugin::phones::{NAME, PAGE};
+
+    let catalog = |stamp: &str| {
+        let mut catalog = management_catalog("phones");
+        catalog.plugin_data.insert(NAME.into(), PluginValue::from_json(json!({
+            "allowed": true, "addresses": [{"ip":"::1","label":"Loopback"}], "listening":"[::1]:7443", "paired": [
+                {"id":"phone", "name":"Office", "paired_at": stamp}
+            ]
+        })));
+        HostUpdate::catalog(catalog)
+    };
+    let mut state = seeded_management_state(1280., 800., false, "phones");
+    state.apply_host_update(&catalog("2026-09-30T12:03:11Z"), 1);
+    state.navigate_workspace(Route::plugin_page(NAME, PAGE));
+    let mut roots = Roots::default();
+    let installed = register_default_root(&mut roots);
+    let mut runner = RuneScreenRunner::with_root(
+        state,
+        (1280., 800.),
+        &roots,
+        &Choice::Installed(installed),
+    )
+    .unwrap();
+    runner.settle();
+    let live = live_root(&runner);
+    let button = || {
+        let live = live.lock().unwrap();
+        let mut choices = live
+            .rendered
+            .as_ref()
+            .unwrap()
+            .frame
+            .targets
+            .values()
+            .filter_map(|effect| match effect {
+                Effect::Dispatch(payload)
+                    if payload["kind"] == "phones_choose" =>
+                {
+                    Some(payload.clone())
+                }
+                _ => None,
+            });
+        let revoke = choices.next().expect("rendered revoke button");
+        assert!(
+            choices.next().is_none(),
+            "the active IPv6 listener must not be selectable"
+        );
+        revoke
+    };
+    let old = button();
+    runner
+        .state_mut()
+        .apply_host_update(&catalog("2026-09-30T12:03:47Z"), 2);
+    runner.invalidate();
+    runner.settle();
+    runner.state_mut().take_workspace_events();
+    ui_dispatch::apply(runner.state_mut(), old);
+    assert!(
+        runner.state_mut().take_workspace_events().is_empty(),
+        "the old button cannot revoke a replacement even within the same minute"
+    );
+    ui_dispatch::apply(runner.state_mut(), button());
+    let sent = runner.state_mut().take_workspace_events();
+    assert!(
+        matches!(sent.as_slice(), [WorkspaceEvent::Command(HostCommand::PluginAct {plugin,action,..})] if plugin==NAME && action["act"]=="revoke" && action["id"]=="phone"),
+        "{sent:?}"
+    );
+}

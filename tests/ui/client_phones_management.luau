@@ -179,7 +179,7 @@ t.screen("client_phones_management_enables_renders_single_qr_and_revokes_duplica
 	end
 end)
 
-t.screen("client_phones_management_rejects_stale_revoke_hides_expired_and_blocks_phone_reach", function(app)
+t.screen("client_phones_management_hides_expired_codes_and_blocks_phone_reach", function(app)
 	local dev_a = {
 		id = "dev-a",
 		name = "Pixel 9",

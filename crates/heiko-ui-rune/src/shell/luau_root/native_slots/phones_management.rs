@@ -3,8 +3,15 @@
 // Only available on the computer itself (`is_computer_local`). Pairing code
 // material (`code.text`, `code.secret`, `code.certificate`, `code.lines`)
 // is rendered exclusively inside [`PAIRING_SLOT`].
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
+use heiko_ui_client::bridge::{
+    UiStateSnapshot,
+    state::setup::{PairedPhoneRow, PhoneAddressRow, PhonesManagementState},
+};
 use heiko_ui_data::ticker;
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
@@ -20,14 +27,15 @@ use heiko_ui_kit_rune::{
         text_style_weighted,
     },
 };
-use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
+use heiko_ui_plugin::phones::{Act, NAME, PAGE, PhonesData, ShownCode};
+use heiko_ui_state::route::Route;
 use rune::{El, Shape, canvas_with, col, el, row, text};
-use serde::Deserialize;
-use serde_json::json;
 
 use crate::{
     shell::luau_root::{
         ContentFrame,
+        canonical_digest as digest,
+        display_capped as capped,
         plugin_helpers::{
             catalog_plugin_data,
             emit_plugin_act,
@@ -39,45 +47,144 @@ use crate::{
 
 pub(crate) const PAIRING_SLOT: &str = "native/phones-pairing";
 
-use heiko_ui_plugin::phones::{NAME as PLUGIN, PAGE};
 const QR_KEY: &str = "phones-pairing-qr";
 const QR_SIZE: f32 = 180.0;
 const CERTIFICATE_GROUPS: usize = 3;
-const SHOW_CODE_ACTION: &str = "show-code";
-
-#[derive(Debug, Clone, Default, Deserialize)]
-struct RawPhonesData {
-    #[serde(default)]
-    allowed: bool,
-    #[serde(default)]
-    listening: Option<String>,
-    #[serde(default)]
-    code: Option<NativeCode>,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-struct NativeCode {
-    text: String,
-    address: String,
-    secret: String,
-    certificate: String,
-    #[serde(default)]
-    lines: Vec<String>,
-    expires: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PairingSurface {
-    listening: bool,
-    has_error: bool,
-    code: Option<NativeCode>,
-}
-
+/// Only the pairing slot holds the code. No pairing material enters Luau.
 #[derive(PartialEq)]
-pub(crate) struct PhonesManagement {
-    pairing: Option<PairingSurface>,
+pub(crate) enum PairingSlot {
+    Starting,
+    Failed,
+    Listening(Option<ShownCode>),
+}
+
+struct Page {
+    view: PhonesManagementState,
+    choices: BTreeMap<String, Act>,
+    slot: Option<PairingSlot>,
+}
+
+fn when(stamp: &str) -> String {
+    stamp
+        .get(..16)
+        .map_or_else(|| capped(stamp, 64), |minute| minute.replace('T', " "))
+}
+
+fn current(state: &RuneShellState) -> Option<PhonesData> {
+    if !is_desktop_local(state, false) {
+        return None;
+    }
+    state.with_workspace(|ws| match ws.route() {
+        Route::Plugin { plugin, page, .. }
+            if plugin == NAME && page == PAGE =>
+        {
+            catalog_plugin_data(ws, NAME)
+        }
+        _ => None,
+    })
+}
+
+impl Page {
+    fn new(data: PhonesData) -> Self {
+        let active = data
+            .listening
+            .as_deref()
+            .and_then(|addr| addr.parse::<heiko_remote::Address>().ok());
+        let mut choices = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        let mut addresses = Vec::new();
+        if data.allowed {
+            for addr in data.addresses.into_iter().take(64) {
+                let id = digest(("phones-address", &addr.ip));
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                let active = active
+                    .as_ref()
+                    .is_some_and(|addr_now| addr_now.host == addr.ip);
+                addresses.push(PhoneAddressRow {
+                    id: id.clone(),
+                    label: capped(&addr.label, 80),
+                    ip: capped(&addr.ip, 80),
+                    active,
+                });
+                if !active {
+                    choices.insert(id, Act::ListenOn { ip: addr.ip });
+                }
+            }
+        }
+        let mut paired = Vec::new();
+        for device in data.paired.into_iter().take(256) {
+            // Display time is rounded to a minute. Bind the control to the full pairing.
+            let id = digest(("phones-device", &device.id, &device.paired_at));
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            paired.push(PairedPhoneRow {
+                id: id.clone(),
+                name: capped(&device.name, 120),
+                paired_at: when(&device.paired_at),
+                last_seen: device.last_seen.as_deref().map(when),
+            });
+            choices.insert(id, Act::Revoke { id: device.id });
+        }
+        let slot = data.allowed.then(|| {
+            if active.is_some() {
+                PairingSlot::Listening(
+                    data.code.filter(|code| code.expires > current_time_ms()),
+                )
+            } else if data.error.is_some() {
+                PairingSlot::Failed
+            } else {
+                PairingSlot::Starting
+            }
+        });
+        Self {
+            view: PhonesManagementState {
+                allowed: data.allowed,
+                listening: data.listening.as_deref().map(|s| capped(s, 120)),
+                error: data.error.as_deref().map(|s| capped(s, 240)),
+                addresses,
+                paired,
+            },
+            slot,
+            choices,
+        }
+    }
+}
+
+pub(crate) fn capture(
+    state: &RuneShellState,
+    snapshot: &mut UiStateSnapshot,
+) -> Option<PairingSlot> {
+    let page = Page::new(current(state)?);
+    snapshot.insert_domain(
+        "phones_management",
+        serde_json::to_value(page.view).expect("phone screen is serializable"),
+    );
+    page.slot
+}
+
+fn send(state: &mut RuneShellState, action: Act) {
+    emit_plugin_act(
+        state,
+        NAME,
+        serde_json::to_value(action).expect("phone command is serializable"),
+    );
+}
+
+pub(crate) fn allow(state: &mut RuneShellState, allow: bool) {
+    if current(state).is_some_and(|data| data.allowed != allow) {
+        send(state, Act::Allow { allow });
+    }
+}
+
+pub(crate) fn choose(state: &mut RuneShellState, id: &str) {
+    if let Some(action) =
+        current(state).and_then(|data| Page::new(data).choices.remove(id))
+    {
+        send(state, action);
+    }
 }
 
 fn current_time_ms() -> i64 {
@@ -86,35 +193,7 @@ fn current_time_ms() -> i64 {
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
-impl PhonesManagement {
-    pub(crate) fn has_pairing_slot(&self) -> bool {
-        self.pairing.is_some()
-    }
-
-    pub(crate) fn capture(
-        state: &RuneShellState,
-        workspace: &HeadlessWorkspace,
-    ) -> Option<Self> {
-        let Route::Plugin { plugin, page, .. } = workspace.route() else {
-            return None;
-        };
-        if plugin != PLUGIN || page != PAGE || !is_desktop_local(state, false) {
-            return None;
-        }
-
-        let now_ms = current_time_ms();
-        let raw: RawPhonesData =
-            catalog_plugin_data(workspace, PLUGIN).unwrap_or_default();
-
-        let pairing = raw.allowed.then(|| PairingSurface {
-            listening: raw.listening.is_some(),
-            has_error: raw.error.is_some(),
-            code: raw.code.filter(|code| code.expires > now_ms),
-        });
-
-        Some(Self { pairing })
-    }
-
+impl PairingSlot {
     pub(crate) fn draw(
         &self,
         state: &RuneShellState,
@@ -123,29 +202,28 @@ impl PhonesManagement {
         if !is_desktop_local(state, false) {
             return None;
         }
-        let surface = self.pairing.as_ref()?;
         let now_ms = current_time_ms();
         let theme = frame.theme;
         let width = frame.viewport.0.max(220.0);
-
-        let Some(code) =
-            surface.code.as_ref().filter(|code| code.expires > now_ms)
-        else {
-            let action = surface.listening.then(|| draw_new_code_button(theme));
+        let code = match self {
+            Self::Listening(Some(code)) if code.expires > now_ms => Some(code),
+            _ => None,
+        };
+        let Some(code) = code else {
+            let action = matches!(self, Self::Listening(_))
+                .then(|| draw_new_code_button(theme));
             let mut stack = col()
                 .w_full()
                 .min_w(0.0)
                 .gap(sp(2.0))
                 .child(draw_header(Vec::new(), action, theme));
-            let status_note = if surface.listening {
-                Some((
+            let status_note = match self {
+                Self::Listening(_) => Some((
                     "Pairing code expired. Generate a new code to pair a phone.",
                     theme.muted,
-                ))
-            } else if !surface.has_error {
-                Some(("Starting listener…", theme.dim))
-            } else {
-                None
+                )),
+                Self::Starting => Some(("Starting listener…", theme.dim)),
+                Self::Failed => None,
             };
             if let Some((msg, color)) = status_note {
                 stack = stack.child(
@@ -250,8 +328,10 @@ fn draw_new_code_button(theme: &Theme) -> El {
     pieces::btn("New code", BtnKind::Ghost, BtnSize::Medium, theme)
         .key("phones-pairing-new-code")
         .on_press(|s: &mut RuneShellState| {
-            if is_desktop_local(s, false) {
-                emit_plugin_act(s, PLUGIN, json!({ "act": SHOW_CODE_ACTION }));
+            if current(s)
+                .is_some_and(|data| data.allowed && data.listening.is_some())
+            {
+                send(s, Act::ShowCode);
             }
         })
 }
