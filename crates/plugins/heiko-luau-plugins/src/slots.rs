@@ -119,7 +119,6 @@ impl crate::runtime::Reach for ModelReach {
             self.chats.as_deref(),
             self.agents.as_deref(),
             &self.place,
-            self.listed.as_ref(),
         )
         .await
         {

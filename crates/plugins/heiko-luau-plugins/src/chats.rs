@@ -11,79 +11,30 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-/// Where `heiko.cmd.chats.start`'s args (`{ project?, repo?, text }`)
-/// start a chat, from a hook at `place`: the project's id and one of its
-/// repositories by name. With no `project`, the hook's own; with no
-/// `repo`, the hook's home in its own project, else the project's first
-/// repository. A `repo` is one of the project's, or it is refused.
-/// `listed` says what repositories a project the hook is not in has.
-pub fn start_at(
-    place: &crate::place::Place,
-    listed: Option<&crate::registry::Registry>,
-    args: &Value,
-) -> Result<(String, String), String> {
-    let named = |field: &str| args[field].as_str().filter(|s| !s.is_empty());
-    let project = named("project")
-        .or(place.id())
-        .ok_or("`heiko.cmd.chats.start` needs the project")?
-        .to_owned();
-    let own = place.id() == Some(project.as_str());
-    // As the host lists it now; else as the hook was given its own.
-    let known = listed
-        .and_then(|registry| registry.project_ctx(&project))
-        .map(|listed| crate::place::ProjectAt::from(&listed))
-        .or_else(|| place.project.clone().filter(|_| own));
-    let Some(known) = known else {
-        return Err(format!("heiko lists no project `{project}`"));
-    };
-    let repo = match named("repo") {
-        // A hook given none of its project's repositories names one
-        // unchecked: the host's chats refuse one they do not have.
-        Some(repo) if known.has(repo) || (own && known.repos.is_empty()) => {
-            repo.to_owned()
-        }
-        Some(repo) => {
-            return Err(format!(
-                "`{repo}` is not a repository of the project `{project}`"
-            ));
-        }
-        None => place
-            .home
-            .clone()
-            .filter(|_| own)
-            .or_else(|| known.repos.first().map(|repo| repo.name.clone()))
-            .ok_or_else(|| {
-                format!("the project `{project}` has no repository")
-            })?,
-    };
-    Ok((project, repo))
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Start {
+    text: String,
+    issue: Option<heiko_ui_plugin::agents::work::IssueId>,
 }
 
-/// Starts a new chat on `chats` from `heiko.cmd.chats.start` args
-/// (`{ project?, repo?, text, issue? }`, [`start_at`]), answering
-/// `{ run, project, repo }`. The chat works on the issue with the id
-/// `issue` (ADR 0075), or on a new one with none.
-pub async fn start(
+pub(crate) async fn start(
     chats: Option<&dyn Conversations>,
     place: &crate::place::Place,
-    listed: Option<&crate::registry::Registry>,
-    args: &Value,
+    args: Value,
 ) -> Result<Value, String> {
     let chats = chats.ok_or("this host starts and steers no chats")?;
-    let text = args["text"]
-        .as_str()
-        .ok_or("`heiko.cmd.chats.start` takes a `text` string")?
-        .to_owned();
-    let (project, repo) = start_at(place, listed, args)?;
-    let issue = args["issue"]
-        .as_str()
-        .filter(|issue| !issue.is_empty())
-        .map(str::to_owned);
+    let owner = place
+        .owner
+        .as_ref()
+        .ok_or("starting work requires an owner")?;
+    let Start { text, issue } =
+        serde_json::from_value(args).map_err(|error| error.to_string())?;
     let run = chats
-        .start(&repo, text, issue)
+        .start(owner.clone(), text, issue)
         .await
         .map_err(|error| format!("{error:#}"))?;
-    Ok(json!({ "run": run, "project": project, "repo": repo }))
+    Ok(json!({ "run":run,"project":owner }))
 }
 
 /// Steers an existing chat on `chats` from `heiko.cmd.chats.steer` args (`{ run, text }`).

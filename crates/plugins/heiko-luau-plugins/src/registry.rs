@@ -707,28 +707,6 @@ impl Registry {
         )
     }
 
-    /// Where a hook of the project with the id `project` starts chats
-    /// when it names no other place: in that project, in its repository
-    /// with the id `home` (a run's), else its first.
-    fn place_of(
-        &self,
-        project: Option<&str>,
-        home: Option<&str>,
-    ) -> crate::place::Place {
-        let Some(project) = project else {
-            return crate::place::Place::default();
-        };
-        let at = self.project_at(project);
-        let home = home
-            .and_then(|home| at.repos.iter().find(|repo| repo.id == home))
-            .map(|repo| repo.name.clone());
-        let mut place = crate::place::Place::of_project(at);
-        if home.is_some() {
-            place.home = home;
-        }
-        place
-    }
-
     /// [`Self::reach`] for an action: `home` is the id of the repository
     /// the run it is carried out on started in, when it is one's.
     #[allow(clippy::too_many_arguments)]
@@ -746,7 +724,10 @@ impl Registry {
         let base = crate::slots::ModelReach::full(
             self,
             active,
-            self.place_of(project, home),
+            crate::place::Place {
+                owner: project.map(Into::into),
+                actor: None,
+            },
             fallback_model,
             decide,
             chats,

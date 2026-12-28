@@ -296,12 +296,12 @@ impl Conversations for FakeChats {
 
     fn start(
         &self,
-        repo: &str,
+        owner: heiko_ui_plugin::ProjectId,
         text: String,
-        issue: Option<String>,
+        issue: Option<heiko_ui_plugin::agents::work::IssueId>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
-        self.started.lock().unwrap().push((repo.to_owned(), text));
-        self.issues.lock().unwrap().push(issue);
+        self.started.lock().unwrap().push((owner.0, text));
+        self.issues.lock().unwrap().push(issue.map(Into::into));
         let refuse = self.refuse;
         Box::pin(async move {
             if refuse {

@@ -1,11 +1,5 @@
-//! What a plugin's host half drives of this host's conversations (ADR
-//! 0037): an agent's repository, made and listed, turns of the chat it
-//! talks in that the agent's events start, and any chat a plugin wakes
-//! later (ADR 0039).
-//!
-//! Whether a chat is going is read here. Making an agent and starting a
-//! turn go to the interface, which shows the turn as it starts, then
-//! has the host start it ([`Host::attach`] answers them).
+//! Conversations requested by host plugins. All starts go through
+//! the same host driver so that every interface sees the new session.
 
 use heiko_ui_plugin::{Conversations, Turn, Waking, registry::HostFuture};
 use tokio::sync::oneshot;
@@ -29,12 +23,11 @@ pub(super) enum Ask {
         text: String,
         done: oneshot::Sender<anyhow::Result<Waking>>,
     },
-    /// A chat started in `repo` on the person's `text`, on the issue
-    /// `issue` or a new one; its id answers.
+    /// A new conversation in the requesting plugin’s scope.
     Start {
-        repo: String,
+        owner: ProjectId,
         text: String,
-        issue: Option<String>,
+        issue: Option<IssueId>,
         done: oneshot::Sender<anyhow::Result<RunId>>,
     },
     /// The person's `text` said to `run`.
@@ -121,13 +114,12 @@ impl Conversations for HostConversations {
 
     fn start(
         &self,
-        repo: &str,
+        owner: ProjectId,
         text: String,
-        issue: Option<String>,
+        issue: Option<IssueId>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
-        let repo = repo.to_owned();
         let started = self.ask(move |done| Ask::Start {
-            repo,
+            owner,
             text,
             issue,
             done,

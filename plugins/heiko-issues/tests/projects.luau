@@ -244,15 +244,14 @@ t.machine("what a project files never shows or changes in another", {
 			t.equal(others(w, project), before)
 		end,
 		starts = isolated(function(w, draw, project, home, _, r)
-			-- The board starts a chat on an issue: in its own project, in
-			-- the home of the run it was asked from.
+			-- Only this board owns the new chat.
 			local own = sorted_ids(w.filed[project])
 			t.assume(#own > 0)
 			r:action("start", { issue = draw(g.sampled_from(own)) })
 			for _, chat in ipairs(r.chats) do
 				t.equal(w.filed[project][chat.issue] ~= nil, true, "a run on an issue of " .. project)
 				t.equal(chat.project, project)
-				t.equal(chat.repo, REPOS[project][home])
+				t.equal(chat.repo, nil)
 				t.equal(tagged(chat.text), project)
 			end
 		end),
@@ -336,7 +335,7 @@ t.case("a run of the same name in two projects is each project's own", function(
 	t.equal(run_in(w, "beta", 1):tool("issue_show", { id = b }).issue.runs, { "r1" })
 end)
 
-t.case("the board starts a chat in its project, in the run's home", function()
+t.case("the board starts a chat without borrowing the current checkout", function()
 	local w = world()
 	local id = run_in(w, "beta", 1):tool("issue_create", { title = "Fix tag:beta:1" }).issue.id
 	local r = run_in(w, "beta", 2)
@@ -344,6 +343,6 @@ t.case("the board starts a chat in its project, in the run's home", function()
 	t.equal(#r.chats, 1)
 	t.equal(r.chats[1].issue, id)
 	t.equal(r.chats[1].project, "beta")
-	t.equal(r.chats[1].repo, "web")
+	t.equal(r.chats[1].repo, nil)
 	t.equal(w.stores.alpha, {})
 end)

@@ -40,7 +40,7 @@ local function start_and_claim(issue)
   local ok, started = pcall(heiko.await, heiko.cmd.chats.start { text = "Work on " .. issue })
   if not ok then return "not started: " .. tostring(started) end
   heiko.give(heiko.cmd.store.put("claim/" .. issue, started.run))
-  return "started " .. started.run .. " in " .. started.repo
+  return "started " .. started.run .. " in " .. started.project
 end
 return heiko.plugin { uses = { store = true, chats = true },
   tools = {
@@ -194,6 +194,7 @@ fn ask(answers: &[Answer], cancel: bool) -> Asked {
         run_of("chat", "home", "m"),
         None,
     )
+    .with_project(&registry.project_ctx("home").unwrap())
     .with_stores(registry.stores())
     .with_dispatch(registry_dispatch(&registry, Some(chats.clone())));
     let agent = Agent::new(llm.clone()).plugin(plugins);

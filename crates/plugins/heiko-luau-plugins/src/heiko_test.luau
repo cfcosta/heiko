@@ -973,22 +973,22 @@ function test.run(spec)
 		end)
 		local next_chat = 0
 		fakes.chat_start = function(args)
-			local at, repo = args.project or project, args.repo
-			if repo == nil and at == project then
-				repo = run_repos[1] and run_repos[1].name
+			for key in pairs(args) do
+				if key ~= "text" and key ~= "issue" then error("unknown field `" .. key .. "`", 0) end
 			end
-			if repo == nil then
-				error("this test's run does not know the project `" .. tostring(at) .. "`: name its `repo`", 0)
+			if type(args.text) ~= "string" then error("expected a chat message", 0) end
+			if args.issue ~= nil and (type(args.issue) ~= "string" or not args.issue:match("^%S") or not args.issue:match("%S$")) then
+				error("expected an issue id", 0)
 			end
-			local req = { project = at, repo = repo, text = args.text, issue = args.issue }
-			table.insert(chats_asked, { kind = "start", project = at, repo = repo, text = args.text, issue = args.issue })
+			local req = { project = project, text = args.text, issue = args.issue }
+			table.insert(chats_asked, { kind = "start", project = project, text = args.text, issue = args.issue })
 			local handler = spec.chats and spec.chats.start
 			if type(handler) == "function" then
 				local res = handler(req)
-				return if type(res) == "string" then { run = res, project = at, repo = repo } else res
+				return if type(res) == "string" then { run = res, project = project } else res
 			end
 			next_chat += 1
-			return { run = "chat_" .. next_chat, project = at, repo = repo }
+			return { run = "chat_" .. next_chat, project = project }
 		end
 		fakes.chat_steer = function(args)
 			table.insert(chats_asked, { kind = "steer", run = args.run, text = args.text })

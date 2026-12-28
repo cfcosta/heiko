@@ -10,6 +10,7 @@ use std::{path::Path, time::Duration};
 use heiko_agent::{
     agent::Agent,
     event::{RunEvent, StopReason},
+    tool::RunId,
 };
 use heiko_cli_agent::process::CliSearchPath;
 use heiko_testing::{git::git, scripted::ScriptedModel};
@@ -1609,7 +1610,7 @@ fn direct_checkout_starts_refuse_unowned_issues_before_the_first_model_call() {
         "start",
         &ModelChoice::default(),
         REPO,
-        Some("is-missing".to_owned()),
+        Some("is-missing".to_owned().try_into().unwrap()),
     ));
     assert!(result.is_err(), "an unverified issue acquired a checkout");
     assert!(host.block_on(host.history()).unwrap().is_empty());
@@ -2362,6 +2363,37 @@ fn rejected_resume_emits_no_turn_and_keeps_the_last_model() {
         matches!(events.try_recv(),Ok(heiko_ui::host::SessionEvent::Resumed(resume)) if resume.run==id)
     );
     finish_run(&host, &mut events, &id);
+}
+
+#[test]
+fn plugin_starts_stay_with_the_owner_and_never_acquire_a_default_checkout() {
+    let model = ScriptedModel::new()
+        .turn(|t| t.text("hello"))
+        .turn(|t| t.text("done"));
+    let (host, events) = host(model.clone());
+    let agent = register(&host, "dispatch");
+    let local = host.project_of(REPO).unwrap();
+    let (host, channels) = host.drive(events);
+    let service = host.conversations();
+    for owner in [local, agent.scope()] {
+        let chat = host
+            .block_on(service.start(owner.clone(), "hello".into(), None))
+            .unwrap();
+        let run = RunId(chat.into());
+        wait_until_done(&host, &run);
+        let history = host.block_on(host.history()).unwrap();
+        let view = history.iter().find(|view| view.id == run).unwrap();
+        assert_eq!(view.project, owner);
+        assert_eq!(view.checkout, None);
+    }
+    assert!(
+        instructions_of(model.requests().last().unwrap())
+            .contains("Your name is dispatch.")
+    );
+    model.assert_exhausted();
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
 }
 
 /// The plugin service must deliver messages even when nobody drains the UI.

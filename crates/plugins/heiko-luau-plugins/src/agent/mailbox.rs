@@ -171,13 +171,11 @@ impl Inner {
             .or_else(|| crate::place::project_of_run(&self.run))
     }
 
-    /// Where the run's hooks start chats when they name no other place:
-    /// its project, and its home.
     pub(super) fn place(&self) -> crate::place::Place {
-        let mut place =
-            crate::place::Place::of_run(&self.run, self.project_at());
-        place.actor = self.actor;
-        place
+        crate::place::Place {
+            owner: self.project.as_ref().map(|ctx| ctx.id.clone()),
+            actor: self.actor,
+        }
     }
 
     fn context(&self, run: &RunId, turn: u32, active: &Active) -> Context {

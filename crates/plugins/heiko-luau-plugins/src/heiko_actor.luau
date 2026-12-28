@@ -326,15 +326,7 @@ cmd.chats = {
 		return command("chat_wake", { run = tostring(run), text = tostring(text) })
 	end,
 	start = function(chat)
-		return command("chat_start", {
-			-- A project's id, and one of its repositories by name: the
-			-- hook's own project and its home without them.
-			project = chat.project and tostring(chat.project) or nil,
-			repo = chat.repo and tostring(chat.repo) or nil,
-			text = tostring(chat.text),
-			-- The issue the chat works on (ADR 0075): a new one without.
-			issue = chat.issue and tostring(chat.issue) or nil,
-		})
+		return command("chat_start", chat)
 	end,
 	steer = function(chat)
 		return command("chat_steer", {

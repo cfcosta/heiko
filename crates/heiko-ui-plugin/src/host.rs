@@ -774,18 +774,15 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { anyhow::bail!("This host wakes no chats") })
     }
 
-    /// Starts a chat in `repo` on the person's message `text`, on the
-    /// model they picked for new chats, as if they had written it, and
-    /// answers its id once its message is stored. The chat works on the
-    /// issue with the id `issue` (ADR 0075), or on a new one with none.
-    /// A host that starts no chats refuses.
+    /// A plugin starts work in its own tracker. Repository acquisition
+    /// requires a separate, explicit choice by the owner.
     fn start(
         &self,
-        repo: &str,
+        owner: ProjectId,
         text: String,
-        issue: Option<String>,
+        issue: Option<IssueId>,
     ) -> crate::registry::HostFuture<'_, anyhow::Result<String>> {
-        let _ = (repo, text, issue);
+        let _ = (owner, text, issue);
         Box::pin(async { anyhow::bail!("This host starts no chats") })
     }
 

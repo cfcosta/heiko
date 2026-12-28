@@ -1189,7 +1189,7 @@ impl Host {
         choice: &ModelChoice,
         id: heiko_ui_plugin::agents::AgentId,
         checkout: Option<&RepoId>,
-        issue: Option<String>,
+        issue: Option<IssueId>,
     ) -> anyhow::Result<RunView> {
         let profile = self.identity(id)?;
         let checkout = checkout.map(|repo| self.acquire(repo)).transpose()?;
@@ -1202,48 +1202,60 @@ impl Host {
         .await
     }
 
-    /// Start without a checkout unless there is exactly one choice.
     pub async fn start_in_project(
         &self,
         prompt: impl Into<Prompt>,
         choice: &ModelChoice,
         project: &ProjectId,
-        issue: Option<String>,
+        issue: Option<IssueId>,
     ) -> anyhow::Result<RunView> {
-        let prompt = prompt.into();
-        if let Some(profile) = self
-            .identities()
-            .into_iter()
-            .find(|profile| profile.id.scope() == *project)
-        {
-            return self
-                .start_as(prompt, choice, profile.id, None, issue)
-                .await;
-        }
         let checkout = {
             let cat = self.catalog_state();
-            let list = &cat.list;
-            anyhow::ensure!(
-                list.lists(project),
-                "No project {}",
-                project.as_str()
-            );
-            match list.repos_of(project).as_slice() {
+            match cat.list.repos_of(project).as_slice() {
                 [] => None,
-                [repo] => Some(repo.name.clone()),
+                [repo] => Some(repo.id.clone()),
                 _ => anyhow::bail!("Choose a repository for this change"),
             }
         };
-        if let Some(repo) = checkout {
-            return self.start_on(prompt, choice, &repo, issue).await;
+        self.start_scoped(
+            prompt.into(),
+            choice,
+            project,
+            checkout.as_ref(),
+            issue,
+        )
+        .await
+    }
+
+    async fn start_scoped(
+        &self,
+        prompt: Prompt,
+        choice: &ModelChoice,
+        owner: &ProjectId,
+        checkout: Option<&RepoId>,
+        issue: Option<IssueId>,
+    ) -> anyhow::Result<RunView> {
+        if let Some(profile) = self
+            .identities()
+            .into_iter()
+            .find(|profile| profile.id.scope() == *owner)
+        {
+            return self
+                .start_as(prompt, choice, profile.id, checkout, issue)
+                .await;
         }
-        let ctx = self.project_ctx(project).ok_or_else(|| {
-            anyhow::anyhow!("No project {}", project.as_str())
-        })?;
+        anyhow::ensure!(
+            self.catalog_state().list.lists(owner),
+            "No owner {owner}"
+        );
+        let ctx = self
+            .project_ctx(owner)
+            .ok_or_else(|| anyhow::anyhow!("No owner {owner}"))?;
+        let checkout = checkout.map(|id| self.acquire(id)).transpose()?;
         self.start_session(
             prompt,
             choice,
-            entering::Target::personal(ctx, None),
+            entering::Target::personal(ctx, checkout),
             issue,
         )
         .await
@@ -1280,7 +1292,7 @@ impl Host {
         prompt: impl Into<Prompt>,
         choice: &ModelChoice,
         repo: &str,
-        issue: Option<String>,
+        issue: Option<IssueId>,
     ) -> anyhow::Result<RunView> {
         let prompt = prompt.into();
         let repo = self
@@ -1300,12 +1312,8 @@ impl Host {
         prompt: Prompt,
         choice: &ModelChoice,
         target: entering::Target,
-        issue: Option<String>,
+        issue: Option<IssueId>,
     ) -> anyhow::Result<RunView> {
-        let issue = issue
-            .map(IssueId::try_from)
-            .transpose()
-            .map_err(anyhow::Error::msg)?;
         if let Some(issue) = &issue {
             self.ensure_issue_in(&target.origin().owner.scope(), issue)
                 .await?;

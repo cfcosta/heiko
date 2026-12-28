@@ -648,7 +648,7 @@ t.case("dispatch asks the person, and once allowed starts a run on the issue", f
 		allow = { allowed = true, reason = "" },
 		chats = {
 			start = function(chat)
-				return { run = "r-new", repo = chat.repo }
+				return { run = "r-new", project = chat.project }
 			end,
 		},
 	})

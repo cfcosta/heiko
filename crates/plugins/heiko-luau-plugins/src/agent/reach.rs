@@ -129,7 +129,6 @@ impl Reach for ToolReach {
             self.dispatch.as_ref().and_then(|d| d.chats.as_deref()),
             agents.as_deref(),
             &self.place,
-            self.dispatch.as_ref().map(|d| &d.registry),
         )
         .await
         {
@@ -217,7 +216,6 @@ impl Reach for RunReach {
             self.chats.as_deref(),
             self.agents.as_deref(),
             &self.place,
-            self.listed.as_ref(),
         )
         .await
         {

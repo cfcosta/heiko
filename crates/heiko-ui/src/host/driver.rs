@@ -637,12 +637,12 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
             wake_chat(host, run, text, done, out);
         }
         conversations::Ask::Start {
-            repo,
+            owner,
             text,
             issue,
             done,
         } => {
-            start_for_plugin(host, repo, text, issue, Answer::new(done), out);
+            start_for_plugin(host, owner, text, issue, Answer::new(done), out);
         }
         conversations::Ask::Steer { run, text, done } => {
             let model = host.choice_of(&run);
@@ -660,13 +660,12 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
     }
 }
 
-/// Starts a chat in `repo` on the person's `text`, using the host's default
-/// model choice, on the issue `issue` or a new one, then answers its id.
+/// Start a new checkout-free session in a plugin's scope.
 fn start_for_plugin(
     host: &Arc<Host>,
-    repo: String,
+    owner: ProjectId,
     text: String,
-    issue: Option<String>,
+    issue: Option<IssueId>,
     done: Answer<RunId>,
     out: &OutTx,
 ) {
@@ -676,7 +675,8 @@ fn start_for_plugin(
         host,
         out,
         async move |host| {
-            host.start_on(Prompt::new(text), &model, &repo, issue).await
+            host.start_scoped(Prompt::new(text), &model, &owner, None, issue)
+                .await
         },
         move |view, out| {
             let run = view.id.clone();

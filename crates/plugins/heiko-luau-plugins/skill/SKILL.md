@@ -959,18 +959,13 @@ tests, read it from `run:project_data().inbox` or `run:app().inbox`,
 carry an action out with `run:action(action.action, action.args)`, and
 draw `detail` with `t.screen` at both sizes.
 
-With `uses = { chats = true }`, hooks and actions start or steer chats
-directly via Elm commands: `local started = heiko.await(heiko.cmd.chats.start{
-project?, repo?, text })` starts a chat and returns `{ run, project, repo }`.
-`project` is a project's id, the hook's own when it names none; `repo` is
-one of that project's repositories, by name. With no `repo`, a chat in the
-hook's own project starts in the hook's repository (a run's home, else the
-project's first), and one in another project in that project's first. A
-`repo` that is not the project's, and a project heiko does not list, are
-refused. With `issue`, an issue's id, the chat works on that issue; with
-none, on a new one. `heiko.await(heiko.cmd.chats.steer{ run, text })`
-says `text` to the chat `run`, cutting into a turn going on, and returns
-`{ run }`.
+With `uses = { chats = true }`, call
+`heiko.await(heiko.cmd.chats.start{ text = message, issue = id })`.
+The host opens a conversation for the current owner and returns
+`{ run, project }`. The issue is optional and must belong to that owner.
+A conversation starts without a checkout. Send work to a peer through
+`heiko.cmd.agents.handoff`. To steer a chat, call
+`heiko.await(heiko.cmd.chats.steer{ run = id, text = message })`.
 
 A tool asks the person first by awaiting `local ans =
 heiko.await(heiko.cmd.allow{ title, text? })`: the run shows an Allow/Deny

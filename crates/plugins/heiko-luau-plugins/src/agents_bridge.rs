@@ -55,10 +55,5 @@ mod tests {
         ] {
             assert!(parse(op, &args).is_err(), "{op}: {args}");
         }
-        let place = crate::place::Place::of_run(
-            &json!({"repos":[{"name":"review"}],"agent":heiko_ui_plugin::agents::AgentId::allocate()}),
-            None,
-        );
-        assert!(place.actor.is_none());
     }
 }

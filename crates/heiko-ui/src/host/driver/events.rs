@@ -473,6 +473,10 @@ pub(super) fn handle_workspace_event(
                 &prompt,
                 request.clone(),
                 async move |host| {
+                    let issue = issue
+                        .map(IssueId::try_from)
+                        .transpose()
+                        .map_err(anyhow::Error::msg)?;
                     host.start_in_project(job_prompt, &model, &project, issue)
                         .await
                 },

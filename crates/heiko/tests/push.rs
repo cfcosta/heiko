@@ -155,7 +155,7 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
             "not mine",
             &ModelChoice::default(),
             &api_repo.name,
-            Some(issue_before.id.clone())
+            Some(issue_before.id.clone().try_into().unwrap())
         ))
         .is_err()
     );

@@ -14,8 +14,6 @@ use hegel::{TestCase, generators as gs};
 use heiko_agent::{agent::Agent, event::RunEvent};
 use heiko_luau_plugins::{
     agent::{Active, LuauPlugins},
-    chats::start_at,
-    place::{Place, ProjectAt, RepoAt},
     registry::Registry,
     runtime::JobRef,
     store::Stores,
@@ -409,92 +407,47 @@ fn recover_runs_in_each_project_by_id() {
 
 use crate::common::FakeChats as Chats;
 
-/// ADR 0075, `heiko.chats.start`: `{ project?, repo?, text }` answers
-/// `{ run, project, repo }`. With neither, the chat starts in the hook's
-/// own project, in its first repository; `repo` names one of the
-/// project's repositories; `project` another project, by id, whose first
-/// repository it then is. A repository that is not the project's, and a
-/// project heiko does not list, are refused, and start nothing.
 #[test]
-fn a_chat_starts_in_a_project_and_one_of_its_repositories() {
+fn only_the_host_selects_the_owner_for_a_chat() {
     let home = tempfile::tempdir().unwrap();
+    let registry = registry_of(home.path(), PROBE);
+    let chats = Arc::new(Chats::default());
     let projects = [
         project(home.path(), "p-1", "One", &["shop", "docs"]),
-        project(home.path(), "p-2", "Two", &["web"]),
+        project(home.path(), "p-2", "Two", &[]),
     ];
-    let registry = registry_of(home.path(), PROBE);
     registry.lists_projects(&projects);
-    let chats = Arc::new(Chats::default());
-    let start = |args: Value| {
+    let start = |owner: &str, args: Value| {
         block_on_io(registry.project_action(
             "probe",
-            "p-1",
+            owner,
             "start",
             args,
             Some(chats.clone()),
             None,
         ))
-        .map_err(|error| error.to_string())
     };
-    let answer = |project: &str, repo: &str| {
-        Ok(json!({ "run": "r-new", "project": project, "repo": repo }))
-    };
-    assert_eq!(start(json!({})), answer("p-1", "shop"));
-    assert_eq!(start(json!({ "repo": "docs" })), answer("p-1", "docs"));
-    assert_eq!(start(json!({ "project": "p-2" })), answer("p-2", "web"));
-    assert_eq!(
-        start(json!({ "project": "p-2", "repo": "web" })),
-        answer("p-2", "web")
-    );
-    let before = chats.started.lock().unwrap().len();
-    let other = start(json!({ "repo": "web" })).unwrap_err();
-    assert!(
-        other.contains("`web` is not a repository of the project `p-1`"),
-        "{other}"
-    );
-    let cross = start(json!({ "project": "p-2", "repo": "shop" })).unwrap_err();
-    assert!(
-        cross.contains("not a repository of the project `p-2`"),
-        "{cross}"
-    );
-    let unknown = start(json!({ "project": "shop" })).unwrap_err();
-    assert!(
-        unknown.contains("heiko lists no project `shop`"),
-        "{unknown}"
-    );
-    let started = chats.started.lock().unwrap().clone();
-    assert_eq!(started.len(), before, "a refused start starts nothing");
-    let repos: Vec<&str> =
-        started.iter().map(|(repo, _)| repo.as_str()).collect();
-    assert_eq!(repos, ["shop", "docs", "web", "web"]);
-}
-
-/// ADR 0075, `heiko.chats.start`'s `issue`: the chat starts on the issue
-/// with that id; with none, or an empty one, on a new issue.
-#[test]
-fn a_chat_starts_on_the_issue_it_names() {
-    let home = tempfile::tempdir().unwrap();
-    let registry = registry_of(home.path(), PROBE);
-    registry.lists_projects(&[project(home.path(), "p-1", "One", &["shop"])]);
-    let chats = Arc::new(Chats::default());
-    for args in [
-        json!({ "issue": "is-7a20" }),
-        json!({}),
-        json!({ "issue": "" }),
-    ] {
-        block_on_io(registry.project_action(
-            "probe",
-            "p-1",
-            "start",
-            args,
-            Some(chats.clone()),
-            None,
-        ))
-        .unwrap();
+    for owner in ["p-1", "p-2"] {
+        assert_eq!(
+            start(owner, json!({"issue":"is-7a20"})).unwrap(),
+            json!({"run":"r-new","project":owner})
+        );
+        for args in [
+            json!({"project":"p-1"}),
+            json!({"repo":"shop"}),
+            json!({"issue":" "}),
+            json!({"issue":0}),
+        ] {
+            assert!(start(owner, args.clone()).is_err(), "{args}");
+        }
     }
     assert_eq!(
+        *chats.started.lock().unwrap(),
+        [("p-1".into(), "go".into()), ("p-2".into(), "go".into())]
+    );
+    assert_eq!(
         *chats.issues.lock().unwrap(),
-        [Some("is-7a20".to_owned()), None, None]
+        [Some("is-7a20".to_owned()), Some("is-7a20".to_owned())]
     );
 }
 
@@ -603,44 +556,6 @@ fn run_started_names_the_runs_issue_and_run_landed_hears_the_landing() {
     }
 }
 
-/// The same rule where no registry lists projects, as in a run's own
-/// reach: the run's home is where a chat starts by default, not its
-/// project's first repository; and a hook in no project names one.
-#[test]
-fn a_runs_chat_starts_in_its_home_by_default() {
-    let at = |name: &str| RepoAt {
-        id: format!("id-{name}"),
-        name: name.to_owned(),
-        path: format!("/{name}"),
-    };
-    let own = ProjectAt {
-        id: "p-1".into(),
-        name: "One".into(),
-        repos: vec![at("shop"), at("docs")],
-    };
-    let run = json!({ "project": "p-1", "repos": [at("docs")] });
-    let place = Place::of_run(&run, Some(own.clone()));
-    assert_eq!(place.home.as_deref(), Some("docs"));
-    assert_eq!(
-        start_at(&place, None, &json!({})),
-        Ok(("p-1".to_owned(), "docs".to_owned()))
-    );
-    assert_eq!(
-        start_at(&place, None, &json!({ "repo": "shop" })),
-        Ok(("p-1".to_owned(), "shop".to_owned()))
-    );
-    assert!(start_at(&place, None, &json!({ "repo": "web" })).is_err());
-    assert!(start_at(&place, None, &json!({ "project": "p-2" })).is_err());
-    // A project's hook outside a run: its first repository.
-    assert_eq!(
-        start_at(&Place::of_project(own), None, &json!({})),
-        Ok(("p-1".to_owned(), "shop".to_owned()))
-    );
-    // Of the app: no project of its own.
-    let error = start_at(&Place::default(), None, &json!({})).unwrap_err();
-    assert!(error.contains("needs the project"), "{error}");
-}
-
 /// ADR 0075, a package's declaration: `project_nav`, `project_menu` and
 /// `project_data` are what a plugin's table says, and what its
 /// declaration carries. The old names `repo_nav`, `repo_menu` and
@@ -694,10 +609,8 @@ return heiko.plugin({
     assert!(declared["hooks"].get("repo_data").is_none(), "{declared}");
 }
 
-/// ADR 0075, an action on a run: `env.run` has the run's project and,
-/// of its repositories, those the run works in, its home first; a chat
-/// it starts with no place named starts in the run's home, and its
-/// `repository` folder is its home's, not the project's first.
+/// A plugin action can use the session's files, yet the new chat
+/// stays in the owner's tracker and acquires no checkout.
 #[test]
 fn an_action_on_a_run_works_in_the_runs_repositories() {
     let home = tempfile::tempdir().unwrap();
@@ -730,7 +643,7 @@ fn an_action_on_a_run_works_in_the_runs_repositories() {
     act("start");
     assert_eq!(
         chats.started.lock().unwrap().as_slice(),
-        [("docs".to_owned(), "go".to_owned())]
+        [("p-1".to_owned(), "go".to_owned())]
     );
     // Its store is the project's.
     act("put_seen");
@@ -949,15 +862,12 @@ t.case("a fake run takes its project and repositories", function()
   t.equal(run.job_state.mine, "mine")
   t.equal(run.stores.other.swept, true)
   t.equal(run.store.swept, nil)
-  -- A chat starts in the run's project and home, and answers both.
-  t.equal(run:action("start", { text = "go" }), { run = "chat_1", project = "p-1", repo = "docs" })
-  t.equal(run:action("start", { text = "go", project = "p-2", repo = "web" }),
-    { run = "chat_2", project = "p-2", repo = "web" })
-  t.errors(function() run:action("start", { text = "go", project = "p-2" }) end, "name its `repo`")
-  t.equal(run.chats[1], { kind = "start", project = "p-1", repo = "docs", text = "go" })
-  -- A chat started on an issue says which.
+  t.equal(run:action("start", { text = "go" }), { run = "chat_1", project = "p-1" })
+  t.errors(function() run:action("start", { text = "go", repo = "web" }) end, "unknown field")
+  t.errors(function() run:action("start", { text = "go", project = "p-2" }) end, "unknown field")
+  t.equal(run.chats[1], { kind = "start", project = "p-1", text = "go" })
   run:action("start", { text = "go", issue = "is-7a20" })
-  t.equal(run.chats[3], { kind = "start", project = "p-1", repo = "docs", text = "go", issue = "is-7a20" })
+  t.equal(run.chats[2], { kind = "start", project = "p-1", text = "go", issue = "is-7a20" })
 end)
 t.case("a fake run tells the plugin of runs that start and land", function()
   local run = t.run({ project = "p-1", run_repos = { { name = "docs" } } })
@@ -978,8 +888,8 @@ t.case("the old names are gone", function()
   t.equal(type(heiko.cmd.projects), "function")
   t.equal(heiko.cmd.projects().op, "project_stores")
   t.equal(heiko.cmd.stores("p").get("k"), { op = "project_store_get", args = { project = "p", key = "k" } })
-  t.equal(heiko.cmd.chats.start({ project = "p", repo = "r", text = "x" }),
-    { op = "chat_start", args = { project = "p", repo = "r", text = "x" } })
+  t.equal(heiko.cmd.chats.start({ text = "x" }),
+    { op = "chat_start", args = { text = "x" } })
 end)
 "#,
     );

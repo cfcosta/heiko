@@ -981,11 +981,10 @@ pub(crate) async fn dispatch_host_command(
     chats: Option<&dyn heiko_ui_plugin::Conversations>,
     agents: Option<&dyn heiko_ui_plugin::agents::AgentsControl>,
     place: &crate::place::Place,
-    listed: Option<&crate::registry::Registry>,
 ) -> Option<Result<ToolReply, String>> {
     match call.name.as_str() {
         "chat_start" => Some(
-            crate::chats::start(chats, place, listed, &call.args)
+            crate::chats::start(chats, place, call.args.clone())
                 .await
                 .map(ToolReply::success),
         ),

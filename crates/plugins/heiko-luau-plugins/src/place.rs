@@ -72,11 +72,6 @@ impl ProjectAt {
     pub fn run(&self) -> Value {
         json!({ "project": self.id, "repos": self.repos })
     }
-
-    /// Whether `name` is one of its repositories.
-    pub fn has(&self, name: &str) -> bool {
-        self.repos.iter().any(|repo| repo.name == name)
-    }
 }
 
 /// Public session information. The optional agent name is descriptive.
@@ -113,39 +108,9 @@ pub fn project_of_run(run: &Value) -> Option<ProjectAt> {
     })
 }
 
-/// The location of a hook and the host identity allowed to act there.
+/// Authority is separate from the metadata exposed to a Luau hook.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Place {
-    pub project: Option<ProjectAt>,
-    /// The hook's repository, by name.
-    pub home: Option<String>,
-    /// Only the host can supply this. A checkout name grants no identity.
-    pub actor: Option<heiko_ui_plugin::agents::Actor>,
-}
-
-impl Place {
-    /// A hook of `project` outside any run: its first repository is its
-    /// home.
-    pub fn of_project(project: ProjectAt) -> Self {
-        Self {
-            home: project.repos.first().map(|repo| repo.name.clone()),
-            project: Some(project),
-            actor: None,
-        }
-    }
-
-    /// A run's, from its `env.run` and what the host gave of its
-    /// project: its home is the first repository it works in.
-    pub fn of_run(run: &Value, project: Option<ProjectAt>) -> Self {
-        Self {
-            home: run["repos"][0]["name"].as_str().map(str::to_owned),
-            project: project.or_else(|| project_of_run(run)),
-            actor: None,
-        }
-    }
-
-    /// The id of the hook's project.
-    pub fn id(&self) -> Option<&str> {
-        self.project.as_ref().map(|project| project.id.as_str())
-    }
+pub(crate) struct Place {
+    pub(crate) owner: Option<heiko_ui_plugin::ProjectId>,
+    pub(crate) actor: Option<heiko_ui_plugin::agents::Actor>,
 }

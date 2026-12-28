@@ -460,7 +460,7 @@ impl Hosts {
                 text.as_str(),
                 &ModelChoice::default(),
                 REPO,
-                given.clone(),
+                given.clone().map(|id| id.try_into().unwrap()),
             ))
             .unwrap();
         self.wait(&view.id);
