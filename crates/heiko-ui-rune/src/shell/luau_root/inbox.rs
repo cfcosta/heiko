@@ -90,7 +90,7 @@ impl InboxPage {
                     started,
                 ))
             })?;
-        let project = scope.owner;
+        let owner = scope.owner;
         let plugins = state.plugin_inbox_items();
         let resolved = state.done_inbox_entries_with(&plugins);
         let wait = state.waiting_inbox_runs();
@@ -127,29 +127,25 @@ impl InboxPage {
             Target::Done(e) => Some(e.id.clone()),
             Target::Plugin { .. } => None,
         });
-        let controls_revision = digest((&project, done, compact));
-        let mut run_ids = Vec::new();
         let mut rows = Vec::new();
         // A waiting row is a run, and says its state; a resolved one is
         // drawn done, whatever it was.
         let mut push_inbox_row =
-            |item_id: &InboxSelection,
+            |item: InboxSelection,
              run: Option<&RunId>,
              title: &str,
              caption: &str,
-             status: Option<&'static str>| {
-                let key = digest((&project, done, item_id, run));
+             status: &'static str| {
                 rows.push(InboxListRow {
-                    id: key.clone(),
-                    revision: digest((&controls_revision, &key)),
+                    id: digest((owner, done, &item, run)),
+                    selected: selected.as_ref() == Some(&item),
+                    item,
+                    run: run.map(ToString::to_string),
                     title: display(title, 156),
                     caption: display(caption, 190),
-                    selected: selected.as_ref() == Some(item_id),
-                    selectable: !compact || run.is_some(),
                     status,
                     timestamp: run.and_then(|id| started.get(id)).cloned(),
                 });
-                run_ids.push(key);
             };
         if done {
             for entry in &resolved {
@@ -159,36 +155,36 @@ impl InboxPage {
                     &entry.resolution
                 };
                 push_inbox_row(
-                    &entry.id,
+                    entry.id.clone(),
                     entry.run_id.as_ref(),
                     &entry.title,
                     caption,
-                    None,
+                    "done",
                 );
             }
         } else {
             for entry in &wait {
                 push_inbox_row(
-                    &InboxSelection::run(&entry.run_id),
+                    InboxSelection::run(&entry.run_id),
                     Some(&entry.run_id),
                     &entry.title,
                     &entry.summary,
-                    Some(entry.display.word()),
+                    entry.display.word(),
                 );
             }
         }
 
         let list = InboxListState {
-            revision: digest((&controls_revision, &run_ids)),
-            controls_revision,
+            revision: digest((
+                owner,
+                done,
+                compact,
+                rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
+            )),
             waiting: wait.len() + visible_plugins,
             done: resolved.len(),
             showing_done: done,
             loaded,
-            preview: selected.is_some(),
-            has_plugin_rows: !done && visible_plugins > 0,
-            count: run_ids.len(),
-            start: 0,
             rows,
         };
         let notices = (!done && visible_plugins > 0).then(|| PluginRows {

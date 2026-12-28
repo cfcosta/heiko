@@ -3,10 +3,7 @@
 //! `inbox_preview`, and `plugin_directory`.
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::{
-    bridge::NavCommand as NavDispatch,
-    route::InboxSelection,
-};
+use heiko_ui_client::bridge::NavCommand as NavDispatch;
 use heiko_ui_plugin::{
     points::{self, AtApp, AtProject},
     title::TitlePolicyChoice,
@@ -28,8 +25,7 @@ use crate::{
         plugin_roles,
     },
     shell::luau_root::{
-        canonical_digest as digest,
-        inbox::InboxPreview,
+        inbox::{InboxPage, InboxPreview},
         phone_layout,
         ui_state::nav::{MANAGER, address_id, directory_target},
     },
@@ -387,37 +383,18 @@ fn apply_phone_nav(state: &mut RuneShellState, action: &str) {
 
 fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
     let compact = phone_layout(state);
-    let Some((done, project)) = state.with_workspace(|ws| {
-        let Route::Inbox { done, .. } = ws.route() else {
-            return None;
-        };
-        Some((*done, ws.project.to_string()))
+    let Some(row) = InboxPage::capture(state, compact).and_then(|page| {
+        page.list.rows.into_iter().find(|row| row.id == row_id)
     }) else {
         return;
     };
-    let found = if done {
-        let plugins = state.plugin_inbox_items();
-        state
-            .done_inbox_entries_with(&plugins)
-            .into_iter()
-            .find_map(|entry| {
-                (digest((&project, done, &entry.id, &entry.run_id)) == row_id)
-                    .then_some((entry.id, entry.run_id))
-            })
+    if compact
+        && !preview
+        && let Some(run) = row.run
+    {
+        state.apply(ShellAction::Navigate(Route::run_id(run)));
     } else {
-        state.waiting_inbox_runs().into_iter().find_map(|entry| {
-            let id = InboxSelection::run(&entry.run_id);
-            (digest((&project, done, &id, &entry.run_id)) == row_id)
-                .then_some((id, Some(entry.run_id)))
-        })
-    };
-    let Some((item_id, run_id)) = found else {
-        return;
-    };
-    if preview || !compact {
-        state.apply(ShellAction::SelectInboxItem(item_id));
-    } else if let Some(run) = run_id {
-        state.apply(ShellAction::Navigate(Route::Run(run)));
+        state.apply(ShellAction::SelectInboxItem(row.item));
     }
 }
 

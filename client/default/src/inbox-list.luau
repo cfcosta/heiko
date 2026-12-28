@@ -30,7 +30,7 @@ local function render_preview(
 		top_row = if compact or narrow then kit.stack({leading, open}, "small")
 			else ui.style(ui.row({ui.style(ui.stack({leading}), {grow = true}), open}), {justify = "between"})
 	end
-	local header: heiko.Piece = if type(preview.caption) == "string" and #preview.caption > 0
+	local header: heiko.Piece = if #preview.caption > 0
 		then kit.stack({
 			top_row,
 			kit.caption(preview.caption),
@@ -101,36 +101,28 @@ local function render(inbox_view: heiko.InboxList, window: heiko.Window, nav: he
 	local header = if compact then tabs else ui.style(ui.row({tabs, new_run}), {justify = "between"})
 	local source: heiko.VirtualSource = {
 		key = if inbox_view.showing_done then "inbox-done" else "inbox-waiting",
-		count = inbox_view.count,
+		count = #inbox_view.rows,
 		revision = inbox_view.revision,
 		row_height = if compact then 84 else 68,
 		locate = function(anchor: string): number?
 			for i, entry in inbox_view.rows do
 				if entry.id == anchor then
-					return inbox_view.start + i - 1
+					return i - 1
 				end
 			end
-			return inbox_view.anchor_index
+			return nil
 		end,
 		read_rows = function(start, length)
 			local rows: {heiko.VirtualRow} = {}
 			for index = start, start + length - 1 do
-				local entry = inbox_view.rows[index - inbox_view.start + 1]
+				local entry = inbox_view.rows[index + 1]
 				if entry ~= nil then
-					local name_style: heiko.Style = if entry.selectable
-						then {grow = true, selected = entry.selected, variant = "ghost"}
-						else {grow = true}
-					-- A waiting row says its run's state; a resolved one is done.
-					name_style.mark = if type(entry.status) == "string"
-						then entry.status
-						else "done"
-					local name: heiko.Piece = if entry.selectable
-						then ui.style(ui.button(entry.title, kit.dispatch({kind = "inbox_select", row = entry.id}), "open"), name_style)
-						else ui.style(ui.text(entry.title), name_style)
-					local ts: heiko.Piece? = if type(entry.timestamp) == "string" and #entry.timestamp > 0
+					local name_style: heiko.Style = {grow = true, selected = entry.selected, variant = "ghost", mark = entry.status}
+					local name = ui.style(ui.button(entry.title, kit.dispatch({kind = "inbox_select", row = entry.id}), "open"), name_style)
+					local ts: heiko.Piece? = if entry.timestamp
 						then kit.caption(entry.timestamp)
 						else nil
-					local preview_btn: heiko.Piece? = if compact and entry.selectable
+					local preview_btn: heiko.Piece? = if compact and entry.run
 						then ui.button("Preview", kit.dispatch({kind = "inbox_preview", row = entry.id}), "preview")
 						else nil
 					local trailing: heiko.Piece? = if ts and preview_btn
@@ -173,13 +165,13 @@ local function render(inbox_view: heiko.InboxList, window: heiko.Window, nav: he
 		then inbox_banners[1]
 		elseif #inbox_banners > 1 then kit.stack(inbox_banners, "small")
 		else nil
-	local body = if inbox_view.count > 0 then ui.virtual_list(source, window.virtual_lists[source.key]) else top_banners or plugins or ui.text(waiting)
-	if inbox_view.count > 0 and top_banners then
+	local body = if #inbox_view.rows > 0 then ui.virtual_list(source, window.virtual_lists[source.key]) else top_banners or plugins or ui.text(waiting)
+	if #inbox_view.rows > 0 and top_banners then
 		body = ui.with_header(top_banners, body)
-	elseif inbox_view.count == 0 and top_banners and plugins then
+	elseif #inbox_view.rows == 0 and top_banners and plugins then
 		body = ui.with_footer(top_banners, plugins)
 	end
-	if inbox_view.count > 0 and plugins then
+	if #inbox_view.rows > 0 and plugins then
 		body = ui.with_footer(body, plugins)
 	end
 	local list = ui.with_header(header, body)
@@ -187,7 +179,7 @@ local function render(inbox_view: heiko.InboxList, window: heiko.Window, nav: he
 		return list
 	end
 	local preview = if preview_view then render_preview(preview_view, false, window.viewport.width < 960, children) else nil
-	return ui.split(list, preview or ui.text(if inbox_view.count > 0 then "Select an item to preview." else ""), if window.viewport.width >= 1100 then 320 else 256)
+	return ui.split(list, preview or ui.text(if #inbox_view.rows > 0 then "Select an item to preview." else ""), if window.viewport.width >= 1100 then 320 else 256)
 end
 
 return table.freeze({render = render})

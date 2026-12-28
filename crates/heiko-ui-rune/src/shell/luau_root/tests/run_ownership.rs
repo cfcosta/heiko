@@ -458,10 +458,39 @@ fn a_done_answer_never_previews_another_owners_transcript() {
         summary: String::new(),
         resolution: "Decision here".into(),
     });
-    runner.open(Route::Inbox {
-        done: true,
-        item: Some(id),
-    });
-    assert!(has_text_substr(&runner, "Decision here"));
-    assert!(!has_text_substr(&runner, "private-text-from-peer"));
+    for width in [390., 1280.] {
+        runner.resize(width, 844.);
+        runner.open(Route::Inbox {
+            done: true,
+            item: None,
+        });
+        let key = runner
+            .elements()
+            .into_iter()
+            .find(|element| {
+                !element.exiting
+                    && element.role == "button"
+                    && (element.label.as_deref() == Some("Question")
+                        || element.text.as_deref() == Some("Question"))
+            })
+            .and_then(|element| element.key)
+            .unwrap_or_else(|| {
+                panic!("resolved notice is unreachable at {width}")
+            });
+        runner.click(&key).unwrap();
+        assert_eq!(
+            runner.state().route(),
+            Route::Inbox {
+                done: true,
+                item: Some(id.clone())
+            }
+        );
+        assert!(has_text_substr(&runner, "Decision here"));
+        assert!(!has_text_substr(&runner, "private-text-from-peer"));
+        assert!(
+            !runner.elements().iter().any(|element| !element.exiting
+                && element.label.as_deref() == Some("Open the run")),
+            "no cross-owner action at {width}"
+        );
+    }
 }
