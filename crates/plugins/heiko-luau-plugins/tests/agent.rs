@@ -1581,6 +1581,60 @@ fn a_result_is_shortened_unflagged() {
 
 /// A plugin whose action awaits the decider before it notes the answer, and
 /// whose `start` notes that it started, for its mailbox to be made.
+#[test]
+fn a_malformed_open_journal_cannot_be_skipped_or_consumed_on_failure() {
+    let source = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+    view = function() return {} end,
+    start = function(_, model) model.visits = (model.visits or 0) + 1 end,
+}
+"#;
+    let llm = ScriptedModel::new()
+        .turn(|t| t.text("first"))
+        .turn(|t| t.text("blocked"))
+        .turn(|t| t.text("recovered"));
+    let store = memory_store();
+    let package = active("visitor", source);
+    let digest = package.loaded.digest.clone();
+    let agent = Agent::new(llm).plugin(LuauPlugins::new(
+        vec![package],
+        &run_of("m"),
+        Default::default(),
+    ));
+    let run = block_on_io(agent.run("go", &store)).unwrap().run;
+    let append = |record: Record| {
+        block_on_io(store.append_turn(
+            &run.0,
+            &[heiko_store::Entry::Plugin {
+                plugin: NAME.into(),
+                body: json!(record).to_string(),
+            }],
+            heiko_store::TurnUsage::default(),
+        ))
+        .unwrap();
+    };
+    append(Record::Checkpoint {
+        plugin: "visitor".into(),
+        model: json!({"visits":8}),
+        digest,
+    });
+    append(Record::Taken {
+        plugin: "visitor".into(),
+        message: json!({"kind":"answer","id":"h7"}),
+    });
+    block_on_io(agent.resume(&run).run("blocked", &store)).unwrap();
+    let blocked = records(&store, &run);
+    // Both view and start try to open the mailbox. Neither may create a new one.
+    assert_eq!(blocked.iter().filter(|record|matches!(record, Record::Error {error,..} if error.contains("invalid journal message 1"))).count(), 2, "{blocked:?}");
+    assert_eq!(last_state(&blocked).unwrap()["visits"], 1);
+    append(Record::Quiet {
+        plugin: "visitor".into(),
+    });
+    block_on_io(agent.resume(&run).run("again", &store)).unwrap();
+    assert_eq!(last_state(&records(&store, &run)).unwrap()["visits"], 2);
+}
+
 const NOTER: &str = r#"
 local heiko = require("heiko")
 return heiko.plugin { uses = { decide = true },

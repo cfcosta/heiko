@@ -114,10 +114,15 @@ impl AgentTool for LuauTool {
             files: inner.files_of(&active),
             run: inner.run_reach(&active, &plugin, None, None),
         });
-        let shared = inner.run_state(&ctx.run);
-        let failures_map =
-            shared.lock().expect("not poisoned").failures.clone();
-        let failures_before = failures_of(&failures_map, &self.plugin);
+        let shared = inner
+            .runs
+            .lock()
+            .expect("not poisoned")
+            .get(&ctx.run)
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or("the plugin session ended")?;
+        let failures_map = &shared.failures;
+        let failures_before = failures_of(failures_map, &self.plugin);
         let ready = inner
             .ready_hook(
                 &active,
@@ -147,13 +152,13 @@ impl AgentTool for LuauTool {
             }
             Some(outcome) => {
                 inner
-                    .apply(&active, &tool, outcome, &failures_map, &plugin)
+                    .apply(&active, &tool, outcome, failures_map, &plugin)
                     .await
             }
             None => None,
         };
         let Some(value) = value else {
-            if inner.off(&failures_map, &self.plugin)
+            if inner.off(failures_map, &self.plugin)
                 && failures_before >= MAX_FAILURES
             {
                 return Err(format!(

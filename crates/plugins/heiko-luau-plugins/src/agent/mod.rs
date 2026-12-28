@@ -19,6 +19,8 @@
 mod hooks;
 mod mailbox;
 mod reach;
+mod recovery;
+pub(crate) use recovery::last_model;
 mod tools;
 
 use std::{
@@ -97,7 +99,7 @@ struct Inner {
     /// for `turn_end` (ADR 0050, gap L).
     commit: Mutex<Option<heiko_ui_plugin::TurnCommit>>,
     /// The state of each run going on, by run.
-    runs: Mutex<HashMap<RunId, Arc<Mutex<RunState>>>>,
+    runs: Mutex<HashMap<RunId, std::sync::Weak<RunState>>>,
 }
 
 /// Each plugin's failed hooks in a run, by name.
@@ -129,17 +131,7 @@ type LastViews = Arc<std::sync::Mutex<HashMap<String, Value>>>;
 /// One run's state for every plugin, by name.
 #[derive(Debug, Default)]
 struct RunState {
-    /// Each plugin's model as the run inherits it, for its mailbox to
-    /// start from.
-    models: HashMap<String, Value>,
-    /// Each plugin's journal the run inherits open: a hook of it was under
-    /// way when the run stopped, and its mailbox takes it again.
-    journals: HashMap<String, crate::Journal>,
-    /// Each plugin's mailbox (ADR 0056), with the digest of the version
-    /// its actor runs.
-    mailboxes: HashMap<String, (String, Arc<Mailbox>)>,
-    /// Each plugin's failed hooks in this run, shared with the keep of
-    /// its mailbox, which counts the views its steps fail to draw.
+    mailboxes: Mutex<HashMap<String, recovery::Slot>>,
     failures: Failures,
     /// The last view published for each plugin in this run.
     last_views: LastViews,

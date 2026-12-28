@@ -21,28 +21,16 @@ use super::{
     is_off,
     now,
     reach::RunReach,
+    recovery::Session,
 };
 use crate::{
     Record,
-    actor::{Actor, HookError, HookResult},
+    actor::{HookError, HookResult},
     mailbox::{Keep, Mailbox},
     runtime::{Context, Hook, NoReach, Reach},
 };
 
 impl Inner {
-    pub(super) fn run_state(
-        &self,
-        run: &RunId,
-    ) -> Arc<std::sync::Mutex<RunState>> {
-        self.runs
-            .lock()
-            .expect("not poisoned")
-            .entry(run.clone())
-            .or_default()
-            .clone()
-    }
-
-    /// The versions as last taken.
     pub(super) fn active(&self) -> Arc<Vec<Active>> {
         self.active.lock().expect("not poisoned").clone()
     }
@@ -185,7 +173,7 @@ impl Inner {
         active: &Active,
         hook: Hook,
         input: Value,
-        shared: &std::sync::Mutex<RunState>,
+        shared: &RunState,
         ctx: &PluginCtx,
         reach: Arc<dyn Reach>,
     ) -> Option<Value> {
@@ -205,7 +193,7 @@ impl Inner {
         active: &Active,
         hook: &Hook,
         input: Value,
-        shared: &std::sync::Mutex<RunState>,
+        shared: &RunState,
         ctx: &PluginCtx,
         reach: Arc<dyn Reach>,
         call: Option<&str>,
@@ -217,16 +205,11 @@ impl Inner {
             return None;
         }
         let name = &active.loaded.declaration.name;
-        let (failures, turn) = {
-            let state = shared.lock().expect("not poisoned");
-            if self.off(&state.failures, name) {
-                return None;
-            }
-            (
-                state.failures.clone(),
-                state.live_turn.load(std::sync::atomic::Ordering::Relaxed),
-            )
-        };
+        if self.off(&shared.failures, name) {
+            return None;
+        }
+        let failures = shared.failures.clone();
+        let turn = shared.turn();
         let context = self.context(&ctx.run, turn, active, call).await;
         let started = std::time::Instant::now();
         let mailbox = self.mailbox(active, shared, ctx).await;
@@ -278,188 +261,96 @@ impl Inner {
     async fn mailbox(
         &self,
         active: &Active,
-        shared: &std::sync::Mutex<RunState>,
+        shared: &RunState,
         ctx: &PluginCtx,
     ) -> Result<Arc<Mailbox>, String> {
         let name = active.loaded.declaration.name.clone();
-        let slot = match &self.bindings.dispatch {
+        let local = shared.slot(&name);
+        let mut session = local.lock().await;
+        if let Session::Live { digest, mailbox } = &*session
+            && *digest == active.loaded.digest
+        {
+            return Ok(mailbox.clone());
+        }
+
+        let registry = match &self.bindings.dispatch {
             Some(dispatch) => {
                 Some(dispatch.registry.slot(&ctx.run, &name).await)
             }
             None => None,
         };
-        enum Lookup {
-            Hit(Arc<Mailbox>),
-            Reload {
-                existing: Arc<Mailbox>,
-                journal: Option<crate::Journal>,
-                failures: Failures,
-                last_views: LastViews,
-                live_turn: Arc<std::sync::atomic::AtomicU32>,
-            },
-            Cold {
-                model: Value,
-                journal: Option<crate::Journal>,
-                failures: Failures,
-                last_views: LastViews,
-                live_turn: Arc<std::sync::atomic::AtomicU32>,
-            },
-        }
-        let lookup = {
-            let mut state = shared.lock().expect("not poisoned");
-            match state.mailboxes.get(&name) {
-                Some((digest, mailbox)) if *digest == active.loaded.digest => {
-                    Lookup::Hit(mailbox.clone())
+        let (model, replay) = match &*session {
+            Session::Live { mailbox, .. } => {
+                if !mailbox.waiting().await?.is_empty() {
+                    return Ok(mailbox.clone());
                 }
-                Some((_, mailbox)) => Lookup::Reload {
-                    existing: mailbox.clone(),
-                    journal: state.journals.remove(&name),
-                    failures: state.failures.clone(),
-                    last_views: state.last_views.clone(),
-                    live_turn: state.live_turn.clone(),
-                },
-                None => Lookup::Cold {
-                    model: state
-                        .models
-                        .get(&name)
-                        .cloned()
-                        .unwrap_or_else(|| json!({})),
-                    journal: state.journals.remove(&name),
-                    failures: state.failures.clone(),
-                    last_views: state.last_views.clone(),
-                    live_turn: state.live_turn.clone(),
-                },
+                (mailbox.model().await?, None)
             }
-        };
-        let (model, journal, failures, last_views, live_turn) = match lookup {
-            Lookup::Hit(mailbox) => return Ok(mailbox),
-            Lookup::Reload {
-                existing,
-                journal,
-                failures,
-                last_views,
-                live_turn,
-            } => {
-                if !existing.waiting().await?.is_empty() {
-                    return Ok(existing);
-                }
-                let model = existing.model().await?;
-                (model, journal, failures, last_views, live_turn)
-            }
-            Lookup::Cold {
-                model,
-                journal,
-                failures,
-                last_views,
-                live_turn,
-            } => {
-                // An action may have committed between run planning and this
-                // plugin's first hook, including a lazily loaded tool.
-                let model = if slot.is_some()
-                    && !active.loaded.declaration.actions.is_empty()
-                {
-                    let records = ctx
-                        .records()
-                        .await
-                        .map_err(|error| error.to_string())?;
-                    crate::last_states(&records).remove(&name).unwrap_or(model)
+            Session::Pending(saved) => {
+                let replay = saved
+                    .journal
+                    .as_ref()
+                    .filter(|journal| journal.digest == active.loaded.digest);
+                if let Some(journal) = replay {
+                    (journal.model.clone(), Some(journal.messages()?))
                 } else {
-                    model
-                };
-                (model, journal, failures, last_views, live_turn)
+                    if saved.journal.is_some() {
+                        ctx.publish(&Record::Quiet {
+                            plugin: name.clone(),
+                        })
+                        .await;
+                    }
+                    let fresh = if registry.is_some()
+                        && !active.loaded.declaration.actions.is_empty()
+                    {
+                        let records = ctx
+                            .records()
+                            .await
+                            .map_err(|error| error.to_string())?;
+                        super::last_model(&records, &name)?
+                    } else {
+                        None
+                    };
+                    (
+                        fresh
+                            .or_else(|| saved.model.clone())
+                            .unwrap_or_else(|| json!({})),
+                        None,
+                    )
+                }
             }
         };
-        // A journal left open is taken again by the version that kept it;
-        // another starts from the run's last model, and closes it.
-        let (replay, model) = match journal {
-            Some(journal) if journal.digest == active.loaded.digest => {
-                let model = journal.model.clone();
-                (Some(journal), model)
-            }
-            Some(_) => {
-                ctx.publish(&Record::Quiet {
-                    plugin: name.clone(),
-                })
-                .await;
-                (None, model)
-            }
-            None => (None, model),
-        };
-        // Making a VM loads the plugin's modules, and a replay takes its
-        // steps again: both on a thread that may block (ADR 0028).
-        let actor = active.loaded.actor(model.clone()).await?;
         let mailbox = self
-            .build_mailbox(
-                active, actor, model, replay, failures, last_views, live_turn,
-                ctx,
-            )
+            .build_mailbox(active, model, replay, shared, ctx)
             .await?;
-        let mut state = shared.lock().expect("not poisoned");
-        if let Some((digest, existing)) = state.mailboxes.get(&name)
-            && *digest == active.loaded.digest
-        {
-            return Ok(existing.clone());
-        }
-        if let Some(mut slot) = slot {
+        if let Some(mut slot) = registry {
             *slot = Arc::downgrade(&mailbox);
         }
-        state
-            .mailboxes
-            .insert(name, (active.loaded.digest.clone(), mailbox.clone()));
+        *session = Session::Live {
+            digest: active.loaded.digest.clone(),
+            mailbox: mailbox.clone(),
+        };
         Ok(mailbox)
     }
 
-    /// Pre-constructs missing `Actor` VMs for `actives` concurrently outside
-    /// `shared`'s lock so cold run startup runs Luau VM initialization across
-    /// worker threads instead of serially under the run-state mutex.
     pub(super) async fn warm_mailboxes(
         &self,
         actives: &[Active],
-        shared: &std::sync::Mutex<RunState>,
+        shared: &RunState,
         ctx: &PluginCtx,
     ) {
-        let warm = {
-            let state = shared.lock().expect("not poisoned");
-            actives
-                .iter()
-                .filter(|active| {
-                    let plugin = &active.loaded.declaration;
-                    (plugin.hooks.view || plugin.hooks.start)
-                        && !self.off(&state.failures, &plugin.name)
-                        && !state.mailboxes.contains_key(&plugin.name)
-                        && !state.journals.contains_key(&plugin.name)
+        let warm = actives.iter().filter(|active| {
+            let plugin = &active.loaded.declaration;
+            (plugin.hooks.view || plugin.hooks.start)
+                && !self.off(&shared.failures, &plugin.name)
+                && shared.slot(&plugin.name).try_lock().is_ok_and(|state| {
+                    matches!(&*state, Session::Pending(saved) if saved.journal.is_none())
                 })
-                .collect::<Vec<_>>()
-        };
-        // Subsequent hook dispatch reports failures in declaration order.
+        });
         futures_util::future::join_all(
-            warm.into_iter()
-                .map(|active| self.mailbox(active, shared, ctx)),
+            warm.map(|active| self.mailbox(active, shared, ctx)),
         )
         .await;
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn make_keep(
-        active: &Active,
-        model: Value,
-        open: bool,
-        failures: Failures,
-        last_views: LastViews,
-        ctx: &PluginCtx,
-    ) -> Arc<RunKeep> {
-        Arc::new(RunKeep {
-            ctx: ctx.clone(),
-            plugin: active.loaded.declaration.name.clone(),
-            failures,
-            last_views,
-            digest: active.loaded.digest.clone(),
-            journal: std::sync::Mutex::new(JournalKept {
-                quiet: model,
-                open,
-                pending: Vec::new(),
-            }),
-        })
     }
 
     fn attach_view_drawer(
@@ -507,53 +398,44 @@ impl Inner {
         mailbox
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn build_mailbox(
         &self,
         active: &Active,
-        actor: Actor,
         model: Value,
-        replay: Option<crate::Journal>,
-        failures: Failures,
-        last_views: LastViews,
-        live_turn: Arc<std::sync::atomic::AtomicU32>,
+        replay: Option<Vec<crate::actor::Message>>,
+        shared: &RunState,
         ctx: &PluginCtx,
     ) -> Result<Arc<Mailbox>, String> {
         let name = active.loaded.declaration.name.clone();
-        let keep = Self::make_keep(
-            active,
-            model,
-            replay.is_some(),
-            failures,
-            last_views,
-            ctx,
-        );
-        let mailbox = match &replay {
-            Some(journal) => {
-                let messages: Vec<crate::actor::Message> = journal
-                    .messages
-                    .iter()
-                    .filter_map(|message| {
-                        serde_json::from_value(message.clone()).ok()
-                    })
-                    .collect();
-                tokio::task::spawn_blocking(move || {
-                    Mailbox::replayed(actor, &messages, keep, RESUME_LIMIT)
-                })
-                .await
-                .map_err(|error| {
-                    format!("the plugin's VM stopped: {error}")
-                })??
-            }
+        let actor = active.loaded.actor(model.clone()).await?;
+        let restoring = replay.is_some();
+        let keep = Arc::new(RunKeep {
+            ctx: ctx.clone(),
+            plugin: name.clone(),
+            failures: shared.failures.clone(),
+            last_views: shared.last_views.clone(),
+            digest: active.loaded.digest.clone(),
+            journal: std::sync::Mutex::new(JournalKept {
+                quiet: (!restoring).then_some(model),
+                pending: Vec::new(),
+            }),
+        });
+        let mailbox = match replay {
+            Some(messages) => tokio::task::spawn_blocking(move || {
+                Mailbox::replayed(actor, &messages, keep, RESUME_LIMIT)
+            })
+            .await
+            .map_err(|error| format!("the plugin's VM stopped: {error}"))??,
             None => Mailbox::new(actor, keep),
         };
-        let turn = live_turn.load(std::sync::atomic::Ordering::Relaxed);
+        let live_turn = shared.live_turn.clone();
         let mailbox =
             Arc::new(self.attach_view_drawer(mailbox, active, live_turn, ctx));
         // The hooks the journal had under way go on, each awaiting what
         // it awaited: what answers them now, they take.
-        if replay.is_some() {
-            let context = self.context(&ctx.run, turn, active, None).await;
+        if restoring {
+            let context =
+                self.context(&ctx.run, shared.turn(), active, None).await;
             for id in mailbox.waiting().await?.into_keys() {
                 let executor = crate::runtime::Executor::new(
                     &active.loaded,
@@ -608,12 +490,11 @@ impl Inner {
     pub(super) async fn draw_initial_views(
         &self,
         actives: &[Active],
-        shared: &std::sync::Mutex<RunState>,
+        shared: &RunState,
         ctx: &PluginCtx,
         drawn: &mut HashMap<String, String>,
     ) -> Vec<Value> {
-        let last_views =
-            shared.lock().expect("not poisoned").last_views.clone();
+        let last_views = shared.last_views.clone();
         let mut prepared = Vec::with_capacity(actives.len());
         for active in actives {
             let name = active.loaded.declaration.name.clone();
@@ -666,7 +547,7 @@ impl Inner {
     pub(super) async fn draw_record_unlocked(
         &self,
         active: &Active,
-        shared: &std::sync::Mutex<RunState>,
+        shared: &RunState,
         ctx: &PluginCtx,
         place: Option<&str>,
     ) -> Option<Value> {
@@ -681,8 +562,7 @@ impl Inner {
                 None,
             )
             .await?;
-        let last_views =
-            shared.lock().expect("not poisoned").last_views.clone();
+        let last_views = shared.last_views.clone();
         let outcome = ready.await;
         let name = active.loaded.declaration.name.clone();
         let view = self
@@ -700,7 +580,7 @@ impl Inner {
     pub(super) async fn draw_unlocked(
         &self,
         active: &Active,
-        shared: &std::sync::Mutex<RunState>,
+        shared: &RunState,
         ctx: &PluginCtx,
         place: Option<&str>,
     ) {
@@ -729,8 +609,7 @@ struct RunKeep {
 /// awaited, whether its journal is open in the run's records, and the
 /// messages taken since it was last quiet, kept only once a hook awaits.
 struct JournalKept {
-    quiet: Value,
-    open: bool,
+    quiet: Option<Value>,
     pending: Vec<crate::actor::Message>,
 }
 
@@ -774,9 +653,8 @@ const RESUME_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 impl JournalKept {
     fn close(&mut self, model: Value) -> bool {
-        self.quiet = model;
         self.pending.clear();
-        std::mem::replace(&mut self.open, false)
+        self.quiet.replace(model).is_none()
     }
 }
 
@@ -890,9 +768,8 @@ impl Keep for RunKeep {
                 step.waits.values().any(crate::mailbox::needs_journal);
             let flush = {
                 let mut journal = self.journal.lock().expect("not poisoned");
-                if journal.open || durable {
-                    let opens = (!journal.open).then(|| journal.quiet.clone());
-                    journal.open = true;
+                if journal.quiet.is_none() || durable {
+                    let opens = journal.quiet.take();
                     Some((opens, std::mem::take(&mut journal.pending)))
                 } else {
                     None

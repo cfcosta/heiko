@@ -668,12 +668,7 @@ impl Plugin for LuauPlugins {
         plan: &mut RunPlan,
         ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
-        let shared = self.0.run_state(&ctx.run);
-        let live_turn = {
-            let mut state = shared.lock().expect("not poisoned");
-            inherit(plan, &mut state);
-            state.live_turn.clone()
-        };
+        let shared = self.0.begin(ctx, plan.records())?;
         let actives = self.0.active();
         self.0.warm_mailboxes(&actives, &shared, ctx).await;
         let mut drawn = HashMap::new();
@@ -745,17 +740,7 @@ impl Plugin for LuauPlugins {
             }
             apply_start(plan, answer, &mut replaced);
         }
-        Ok(Box::new(LuauRun {
-            plugins: self.clone(),
-            state: shared,
-            live_turn,
-            drawn,
-            continued: HashMap::new(),
-            turn: 0,
-            text: String::new(),
-            names: HashMap::new(),
-            calls: Vec::new(),
-        }))
+        Ok(Box::new(LuauRun::new(self.clone(), shared, drawn)))
     }
 
     /// An idle run's compaction takes the plugins in when one of them
@@ -773,57 +758,45 @@ impl Plugin for LuauPlugins {
         {
             return Ok(None);
         }
-        let shared = self.0.run_state(&ctx.run);
-        let live_turn = {
-            let mut state = shared.lock().expect("not poisoned");
-            inherit(plan, &mut state);
-            state.live_turn.clone()
-        };
-        Ok(Some(Box::new(LuauRun {
-            plugins: self.clone(),
-            state: shared,
-            live_turn,
-            drawn: HashMap::new(),
-            continued: HashMap::new(),
-            turn: 0,
-            text: String::new(),
-            names: HashMap::new(),
-            calls: Vec::new(),
-        })))
+        let shared = self.0.begin(ctx, plan.records())?;
+        Ok(Some(Box::new(LuauRun::new(
+            self.clone(),
+            shared,
+            HashMap::new(),
+        ))))
     }
-}
-
-/// The state a fork, a resumed or an idle run inherits: each plugin's
-/// last.
-fn inherit(plan: &RunPlan, state: &mut RunState) {
-    for (plugin, kept) in crate::last_states(plan.records()) {
-        state.models.insert(plugin, kept);
-    }
-    {
-        let mut last =
-            state.last_views.lock().unwrap_or_else(|e| e.into_inner());
-        for (plugin, view) in crate::last_views(plan.records()) {
-            last.insert(plugin, view);
-        }
-    }
-    state.journals = crate::open_journals(plan.records());
 }
 
 /// The plugins' part in one run.
 struct LuauRun {
     plugins: LuauPlugins,
-    state: Arc<std::sync::Mutex<RunState>>,
-    /// Shared live turn counter read by hooks and mailbox `view()` draws.
-    live_turn: Arc<std::sync::atomic::AtomicU32>,
+    state: Arc<RunState>,
     /// The digest of each plugin's version the run last drew.
     drawn: HashMap<String, String>,
     /// Times each plugin's `before_stop` kept the run going.
     continued: HashMap<String, u32>,
-    turn: u32,
     /// The current turn's text and its calls, by id.
     text: String,
     names: HashMap<String, String>,
     calls: Vec<TurnCall>,
+}
+
+impl LuauRun {
+    fn new(
+        plugins: LuauPlugins,
+        state: Arc<RunState>,
+        drawn: HashMap<String, String>,
+    ) -> Self {
+        Self {
+            plugins,
+            state,
+            drawn,
+            continued: HashMap::new(),
+            text: String::new(),
+            names: HashMap::new(),
+            calls: Vec::new(),
+        }
+    }
 }
 
 #[async_trait]
@@ -1163,7 +1136,7 @@ impl PluginRun for LuauRun {
             .collect();
         let input = to_value(&BeforeStopInput {
             text: &text,
-            turn: self.turn,
+            turn: self.state.turn(),
             reason: "stop",
         });
         for active in inner.active().iter() {
@@ -1273,7 +1246,9 @@ impl PluginRun for LuauRun {
 
     async fn on_event(&mut self, event: &RunEvent, ctx: &PluginCtx) {
         let inner = &self.plugins.0;
-        if let Some((kind, input)) = luau_event(event, self.turn, &self.names) {
+        if let Some((kind, input)) =
+            luau_event(event, self.state.turn(), &self.names)
+        {
             for active in inner.active().iter() {
                 if !active.loaded.declaration.events.iter().any(|e| e == kind) {
                     continue;
@@ -1292,8 +1267,8 @@ impl PluginRun for LuauRun {
         }
         let turn_end_input = match event {
             RunEvent::TurnStart { turn, .. } => {
-                self.turn = *turn;
-                self.live_turn
+                self.state
+                    .live_turn
                     .store(*turn, std::sync::atomic::Ordering::Relaxed);
                 self.text.clear();
                 self.calls.clear();
@@ -1372,7 +1347,7 @@ impl PluginRun for LuauRun {
         let inner = &self.plugins.0;
         let input = to_value(&RunEndInput {
             stop: format!("{:?}", run.stop),
-            turns: self.turn,
+            turns: self.state.turn(),
             cost: run.usage.cost.total,
             usage: run.usage.into(),
             text: run.text,
@@ -1389,6 +1364,5 @@ impl PluginRun for LuauRun {
                 )
                 .await;
         }
-        inner.runs.lock().expect("not poisoned").remove(&ctx.run);
     }
 }

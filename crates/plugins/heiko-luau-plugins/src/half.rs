@@ -510,11 +510,11 @@ impl HostHalf for LuauPluginsHost {
                                 async {
                                     let records =
                                         cx.records(id, crate::NAME).await?;
-                                    Ok(crate::last_states(&records)
-                                        .remove(&plugin)
-                                        .unwrap_or_else(|| {
-                                            serde_json::json!({})
-                                        }))
+                                    Ok(crate::agent::last_model(
+                                        &records, &plugin,
+                                    )
+                                    .map_err(anyhow::Error::msg)?
+                                    .unwrap_or_else(|| serde_json::json!({})))
                                 },
                             )
                             .await?;
