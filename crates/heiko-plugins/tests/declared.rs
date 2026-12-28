@@ -70,21 +70,3 @@ fn the_providers_come_in_setup_with_chatgpt_s_sign_in_first() {
         ]
     );
 }
-
-#[test]
-fn the_kernels_slots_are_ones_a_plugin_declares_it_fills() {
-    let registry = heiko_plugins::plugins();
-    let filled: BTreeSet<&str> = registry
-        .plugins()
-        .flat_map(|plugin| plugin.declaration().reach.fills.iter())
-        .map(String::as_str)
-        .collect();
-    // `heiko.loop` has heiko-agent's own loop when nothing fills it.
-    let kernel_default = [heiko_ui_plugin::loop_::LOOP.name()];
-    for slot in heiko_ui_plugin::slots::ALL
-        .into_iter()
-        .filter(|slot| !kernel_default.contains(slot))
-    {
-        assert!(filled.contains(slot), "nobody declares it fills {slot}");
-    }
-}

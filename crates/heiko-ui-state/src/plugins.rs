@@ -9,9 +9,7 @@ use std::{
 use heiko_ui_plugin::{PointCx, Registry};
 use serde_json::Value;
 
-/// The plugins this process has: the ones it [`install`]ed, or none, as
-/// a phone has (ADR 0046). The kernel names no plugin: heiko-plugins lists
-/// them, and the computer installs them.
+/// The installed client plugins. Only the computer attaches host halves.
 pub fn registry() -> &'static Registry {
     static NONE: LazyLock<Registry> = LazyLock::new(Registry::new);
     INSTALLED.get().unwrap_or(&NONE)

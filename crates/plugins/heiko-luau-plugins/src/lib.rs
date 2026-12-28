@@ -25,10 +25,9 @@ pub mod built_in;
 #[cfg(feature = "host")]
 pub mod chats;
 #[cfg(feature = "host")]
-#[cfg(feature = "host")]
-#[cfg(feature = "host")]
 mod command_op;
 mod interface;
+mod issue_book;
 pub use interface::InterfaceAction;
 #[cfg(feature = "host")]
 pub mod desktop;
@@ -697,6 +696,7 @@ pub enum Audience {
 }
 
 impl Audience {
+    #[cfg(feature = "host")]
     fn includes(self, agent: bool) -> bool {
         match self {
             Self::All => true,

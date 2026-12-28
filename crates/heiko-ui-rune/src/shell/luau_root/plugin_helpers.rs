@@ -281,9 +281,8 @@ pub(crate) fn plugin_scope_denied(
 ) -> bool {
     let disabled =
         crate::plugins::is_plugin_disabled(&workspace.synced.catalog, plugin);
-    let scope_revoked = state.remote_connection().is_some()
-        && (state.client_scope.is_none()
-            || state.client_scope.as_ref() != workspace.client_peer());
+    let scope_revoked =
+        state.remote_connection().is_some() && state.client_scope.is_none();
     disabled || scope_revoked
 }
 

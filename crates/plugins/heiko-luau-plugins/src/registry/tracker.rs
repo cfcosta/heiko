@@ -9,7 +9,7 @@ use heiko_ui_plugin::{
         AgentId,
         work::{Brief, IssueId, Request, Tracker, Update},
     },
-    points::{IssueBook, IssueHead},
+    points::IssueHead,
     registry::HostFuture,
 };
 use serde_json::Value;
@@ -77,9 +77,12 @@ impl Tracker for WeakRegistry {
             let data = self
                 .issue_hook(owner, Hook::ProjectData, Value::Null)
                 .await?;
-            let (book, _) = parse_book(&data["issues"]).ok_or_else(|| {
-                anyhow::anyhow!("Local tracker returned an invalid issue book")
-            })?;
+            let (book, _) = crate::issue_book::parse(&data["issues"])
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Local tracker returned an invalid issue book"
+                    )
+                })?;
             Ok(book
                 .issues
                 .into_iter()
@@ -103,44 +106,5 @@ impl Tracker for WeakRegistry {
                 .await?;
             Ok(serde_json::from_value(result)?)
         })
-    }
-}
-
-/// The board and the tracker share a single Luau decoding boundary.
-/// View links need their plugin and scope, and are bound by the UI.
-pub(crate) fn parse_book(issues: &Value) -> Option<(IssueBook, Value)> {
-    let mut table = issues.as_object()?.clone();
-    let views = table.remove("views").unwrap_or_default();
-    // An empty Luau table reads as no list.
-    as_lists(&mut table, &["columns", "issues", "moves", "filters"]);
-    for issue in table.get_mut("issues")?.as_array_mut()? {
-        as_lists(
-            issue.as_object_mut()?,
-            &[
-                "runs",
-                "waits_on",
-                "blocks",
-                "tags",
-                "prs",
-                "github_issues",
-                "triage",
-            ],
-        );
-    }
-    let book: IssueBook = serde_json::from_value(Value::Object(table)).ok()?;
-    Some((book, views))
-}
-
-/// Makes each of `table`'s `keys` a list: one left out, or an empty
-/// table, is an empty one.
-fn as_lists(table: &mut serde_json::Map<String, Value>, keys: &[&str]) {
-    for key in keys {
-        let value = table.entry(*key).or_insert(Value::Null);
-        if value
-            .as_object()
-            .map_or(value.is_null(), |map| map.is_empty())
-        {
-            *value = Value::Array(Vec::new());
-        }
     }
 }

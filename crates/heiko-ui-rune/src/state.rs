@@ -138,7 +138,7 @@ pub struct RuneShellState {
     pub run_alert: Option<RunAlert>,
     pub(crate) models_page_error: Option<&'static str>,
     pub(crate) open_model_selector: Option<String>,
-    pub client_scope: Option<heiko_ui_state::pairing::ClientScope>,
+    pub(crate) client_scope: Option<heiko_ui_state::pairing::ClientScope>,
     pub(crate) setup_route: Option<heiko_ui_state::setup::SetupStep>,
     pub(crate) setup_revision: u64,
     pair_scope: Option<(
@@ -867,6 +867,27 @@ impl RuneShellState {
         if let Some(remote) = &mut self.remote_connection {
             *remote = connected;
         }
+    }
+
+    /// A window can reconnect to the same pairing. Switching pairings
+    /// discards the old host's drafts, requests and secret fields.
+    pub fn bind_client(
+        &mut self,
+        scope: Option<heiko_ui_state::pairing::ClientScope>,
+    ) {
+        if self.client_scope == scope {
+            return;
+        }
+        self.client_scope = scope;
+        self.plugin_inputs.clear();
+        self.synced_plugin_inputs.clear();
+        self.local_plugin_ui.clear();
+        self.plugin_saves.clear();
+        self.pending_workspace_events.clear();
+        self.pending_clipboard.clear();
+        self.issue_edits.clear();
+        self.fetched_trees = Default::default();
+        self.pending_fetches = Default::default();
     }
 
     pub(crate) fn remote_connection(&self) -> Option<bool> {

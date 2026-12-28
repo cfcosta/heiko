@@ -561,7 +561,12 @@ impl DriverActor {
     async fn apply_step(&mut self, step: MachineStep) {
         let mut after_commands = Vec::new();
         for out in step.outs {
-            if matches!(out, RemoteOut::ClientScopeChanged(_)) {
+            // On a switch the machine invalidates the old replica before
+            // binding the new pairing. Deliver both in that order.
+            if matches!(
+                out,
+                RemoteOut::ResetCrdt | RemoteOut::ClientScopeChanged(_)
+            ) {
                 let _ = self.out_tx.send(out);
             } else {
                 after_commands.push(out);

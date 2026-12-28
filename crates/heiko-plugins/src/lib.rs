@@ -1,6 +1,6 @@
 //! The plugins heiko comes with: the one place they are named (ADR 0045).
-//! The kernel, heiko-ui-remote, names none; the computer installs these,
-//! and a phone has none of its own (ADR 0046).
+//! Both clients install the UI halves. The computer adds host halves
+//! and the SQLite store when starting its driver.
 
 use heiko_ui_plugin::Registry;
 
@@ -23,7 +23,6 @@ pub fn plugins() -> Registry {
         .with(heiko_outputs::OutputsUi)
         .with(heiko_mcp::McpUi)
         .with(heiko_phones::PhonesUi)
-        .with(heiko_store_sqlite::SqliteUi)
         .with(heiko_tools::ui::ToolsUi)
         .with(heiko_vcs::ui::VcsUi)
         // Who fills each slot first when several plugins can, until the

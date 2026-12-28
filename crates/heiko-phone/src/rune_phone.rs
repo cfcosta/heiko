@@ -215,7 +215,7 @@ impl PhoneBridge {
             (applied, events)
         });
         if reset {
-            shell.client_scope = None;
+            shell.bind_client(None);
             shell.set_remote_connection(false);
             self.paired_computer = None;
             shell.reset_composer_media();
@@ -271,7 +271,7 @@ impl PhoneBridge {
                 self.last_alert = Some((title, message));
             }
             RemoteOut::ClientScopeChanged(scope) => {
-                shell.client_scope = scope;
+                shell.bind_client(scope);
             }
             _ => return false,
         }
@@ -374,6 +374,7 @@ impl PhoneRuneState {
     /// Creates an unconnected, `HeadlessWorkspace`-backed phone state sized at
     /// [`PHONE_VIEWPORT`].
     pub fn new(phone_name: impl Into<String>) -> Self {
+        heiko_ui_state::plugins::install_if_unset(heiko_plugins::plugins);
         let mut shell = RuneShellState::new_workspace(PHONE_VIEWPORT.0);
         shell.use_remote_shell();
         shell.local_repo_folders_available = false;
@@ -981,6 +982,47 @@ mod tests {
         assert_eq!(decoded.as_deref(), Some(SAMPLE_PAIRING_CODE));
         assert_eq!(phone.last_scanned_code(), Some(SAMPLE_PAIRING_CODE));
         assert!(phone.connection_status().contains("cfcosta-desk"));
+    }
+
+    fn scope(seed: u8) -> heiko_ui_state::pairing::ClientScope {
+        heiko_ui_state::pairing::ClientScope {
+            host: test_replica_id(seed),
+            pairing: format!("phone-{seed}"),
+        }
+    }
+
+    #[test]
+    fn a_paired_phone_opens_local_agent_controls_and_forgets_their_inputs() {
+        let mut phone = PhoneRuneState::new_with_embedded_client("phone");
+        phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope(1))));
+        let submit = |shell: &mut RuneShellState| {
+            shell.navigate_workspace(Route::NewRun);
+            shell.set_composer_text("/agent review private changes");
+            shell.take_workspace_events();
+            shell.apply(ShellAction::SubmitPrompt);
+            assert!(!shell.take_workspace_events().iter().any(
+                |event| matches!(
+                    event,
+                    WorkspaceEvent::NewRun { .. }
+                        | WorkspaceEvent::PluginAct { .. }
+                )
+            ));
+            matches!(shell.route(), Route::Plugin { page, .. } if page == "new-agent")
+        };
+        assert!(submit(&mut phone.shell));
+        assert!(
+            phone
+                .shell
+                .plugin_inputs
+                .values()
+                .any(|edit| edit.text == "review private changes")
+        );
+        phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope(2))));
+        assert!(phone.shell.plugin_inputs.is_empty());
+        assert!(submit(&mut phone.shell));
+        phone.apply_remote_out(RemoteOut::ClientScopeChanged(None));
+        assert!(phone.shell.plugin_inputs.is_empty());
+        assert!(!submit(&mut phone.shell));
     }
 
     #[test]

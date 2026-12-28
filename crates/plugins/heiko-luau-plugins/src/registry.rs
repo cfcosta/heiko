@@ -31,7 +31,7 @@ pub use crate::{
 };
 
 mod title_policy;
-pub(crate) mod tracker;
+mod tracker;
 
 pub use title_policy::{TitlePolicy, UnavailableTitlePolicy};
 

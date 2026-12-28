@@ -262,7 +262,6 @@ struct NavigationEntry {
 
 /// The workspace's state without a toolkit (see the module's docs).
 pub struct HeadlessWorkspace {
-    pub(super) client_peer: Option<heiko_remote::outbox::ClientScope>,
     /// What every interface of one heiko shows alike.
     pub synced: Synced,
     /// Cached ADR 0046 plugin views replicated from the host (Class B `views`).
@@ -310,7 +309,6 @@ impl HeadlessWorkspace {
     /// Class A edits carry `replica`.
     pub fn new(replica: ReplicaId) -> Self {
         let mut workspace = Self {
-            client_peer: None,
             synced: Synced::default(),
             views: BTreeMap::new(),
             hlc: HlcClock::new(replica),
@@ -362,18 +360,6 @@ impl HeadlessWorkspace {
     /// persistence (`replica.cbor`).
     pub fn persisted_replica(&self) -> PersistedReplica {
         PersistedReplica::new(self.hlc, self.synced.clone(), self.views.clone())
-    }
-
-    pub fn bind_client_graph_peer(
-        &mut self,
-        peer: Option<heiko_remote::outbox::ClientScope>,
-    ) {
-        self.client_peer = peer;
-    }
-
-    /// The paired scope currently bound to the workspace replica.
-    pub fn client_peer(&self) -> Option<&crate::pairing::ClientScope> {
-        self.client_peer.as_ref()
     }
 
     /// Restores a persisted offline phone replica (`replica.cbor`), replacing

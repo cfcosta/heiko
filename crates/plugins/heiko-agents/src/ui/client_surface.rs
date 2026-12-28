@@ -140,7 +140,10 @@ impl Page {
         else {
             return None;
         };
-        if plugin != NAME || (page != "settings" && !creating(host)) {
+        if plugin != NAME
+            || host.plugin_scope_denied(NAME)
+            || (page != "settings" && !creating(host))
+        {
             return None;
         }
         let data = host.plugin_data::<Overview>(NAME).unwrap_or_default();

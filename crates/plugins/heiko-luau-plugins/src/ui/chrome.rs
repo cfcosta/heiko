@@ -293,7 +293,7 @@ pub(super) fn issue_book(
             return None;
         };
         let issues = &kept?.0.get(&entry.name)?["issues"];
-        let (mut book, views) = crate::registry::tracker::parse_book(issues)?;
+        let (mut book, views) = crate::issue_book::parse(issues)?;
         let own = |action: &mut String| {
             if !action.is_empty() {
                 *action = format!("{LUAU_PROJECT}{}/{action}", entry.name);

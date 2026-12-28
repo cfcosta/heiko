@@ -308,3 +308,22 @@ fn the_store_is_opened_by_what_fills_its_slot() {
     assert!(path.exists(), "the store is kept where the host asked");
     assert!(runtime.block_on(store.recent_runs(1)).unwrap().is_empty());
 }
+
+#[test]
+fn the_kernels_slots_are_ones_a_plugin_declares_it_fills() {
+    use std::collections::BTreeSet;
+    let registry = heiko::plugins();
+    let filled: BTreeSet<&str> = registry
+        .plugins()
+        .flat_map(|plugin| plugin.declaration().reach.fills.iter())
+        .map(String::as_str)
+        .collect();
+    // `heiko.loop` has heiko-agent's own loop when nothing fills it.
+    let kernel_default = [heiko_ui_plugin::loop_::LOOP.name()];
+    for slot in heiko_ui_plugin::slots::ALL
+        .into_iter()
+        .filter(|slot| !kernel_default.contains(slot))
+    {
+        assert!(filled.contains(slot), "nobody declares it fills {slot}");
+    }
+}
