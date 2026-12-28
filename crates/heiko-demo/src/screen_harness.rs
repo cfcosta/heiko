@@ -1278,6 +1278,51 @@ mod event_tests {
     use super::*;
 
     #[test]
+    fn a_suggestion_fills_a_draft_without_starting_a_session() {
+        ensure_plugins_installed();
+        let mut screen = RuneSession::new().unwrap();
+        screen
+            .handle(json!({"op":"open","screen":"suggestions"}))
+            .unwrap();
+        let events = screen.handle(json!({"op":"take_events"})).unwrap();
+        let fetch = &events[0]["PluginFetch"];
+        let reply = screen
+            .host
+            .as_ref()
+            .unwrap()
+            .act(fetch["plugin"].as_str().unwrap(), fetch["action"].clone())
+            .unwrap()
+            .unwrap();
+        screen
+            .handle(json!({"op":"host_update","update":{"PluginFetched":{
+                "plugin":fetch["plugin"],"key":fetch["key"],"reply":reply
+            }}}))
+            .unwrap();
+        screen
+            .handle(json!({"op":"click","selector":"Put in composer"}))
+            .unwrap();
+        assert_eq!(screen.runner.state().route_debug(), "NewRun");
+        assert!(
+            screen
+                .runner
+                .state()
+                .composer_text()
+                .starts_with("Add jitter on top of the Retry-After hint")
+        );
+        assert!(
+            !screen
+                .runner
+                .state_mut()
+                .take_workspace_events()
+                .iter()
+                .any(|e| matches!(
+                    e,
+                    WorkspaceEvent::NewRun { .. } | WorkspaceEvent::Say { .. }
+                ))
+        );
+    }
+
+    #[test]
     fn plugin_fetch_is_observed_in_order_and_follows_the_settings_scope() {
         ensure_plugins_installed();
         let mut session = RuneSession::new().unwrap();

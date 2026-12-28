@@ -224,10 +224,20 @@ t.case("a prompt suggested in one project is not taken by a run of another", fun
 	t.equal(w.stores.alpha.suggestions[1].status, "taken")
 end)
 
-t.case("the page starts a run in its own project", function()
+t.case("the page offers each prompt from the selected workspace once", function()
 	local w = seed("beta", 1)
-	local start = t.ui.find(run_in(w, "beta", 2):page("suggested", {}), "button", function(node)
-		return node.action == "heiko.start"
-	end)[1]
-	t.equal(start.args.project, "beta")
+	local buttons = t.ui.find(run_in(w, "beta", 2):page("suggested", {}), "button", function(node)
+		return node.action == "heiko.composer"
+	end)
+	local prompts = {}
+	for _, suggestion in w.stores.beta.suggestions do
+		t.equal(suggestion.status, "pending")
+		prompts[suggestion.prompt] = true
+	end
+	t.equal(#buttons, 2)
+	for _, button in buttons do
+		t.equal(prompts[button.args.text], true)
+		prompts[button.args.text] = nil
+	end
+	t.equal(prompts, {})
 end)

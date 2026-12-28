@@ -42,10 +42,6 @@ type StartPlan = {
 	input: unknown,
 }
 
-type SuggestedParams = {
-	project: string?,
-}
-
 type DismissArgs = {
 	id: unknown,
 }
@@ -190,10 +186,8 @@ return heiko.plugin({
 	project_nav = { label = "Suggestions", page = "suggested", icon = "arrow" },
 
 	pages = {
-		-- What is suggested in the project, newest first: a card each,
-		-- its title, why, the prompt, the model and when, and what can
-		-- be done with it; the page's bar counts them and asks again.
-		suggested = function(params: SuggestedParams, _: any, env: SuggestEnv): any
+		-- Show the newest pending suggestions first.
+		suggested = function(_: any, _: any, env: SuggestEnv): any
 			local now: number = heiko.now(env)
 			local pending = suggest.pending(heiko.store.get("suggestions") or {}, now)
 			local body: { any } = {
@@ -216,7 +210,6 @@ return heiko.plugin({
 							ui.num(`{s.model} · {ago(s.at, now)}`),
 							ui.spacer(),
 							ui.button("Dismiss", "dismiss", { id = s.id }, "ghost", nil, "small"),
-							ui.button("Start", "heiko.start", { project = params.project, text = s.prompt }, "plain", nil, "small"),
 							ui.button("Put in composer", "heiko.composer", { text = s.prompt }, "primary", nil, "small"),
 						}),
 					}) :: any

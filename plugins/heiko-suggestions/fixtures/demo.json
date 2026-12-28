@@ -58,17 +58,6 @@
                   "size": "small"
                 },
                 {
-                  "action": "heiko.start",
-                  "args": {
-                    "project": "personal",
-                    "text": "Add jitter on top of the Retry-After hint so clients do not retry in lockstep."
-                  },
-                  "kind": "plain",
-                  "label": "Start",
-                  "piece": "button",
-                  "size": "small"
-                },
-                {
                   "action": "heiko.composer",
                   "args": {
                     "text": "Add jitter on top of the Retry-After hint so clients do not retry in lockstep."
@@ -116,17 +105,6 @@
                   },
                   "kind": "ghost",
                   "label": "Dismiss",
-                  "piece": "button",
-                  "size": "small"
-                },
-                {
-                  "action": "heiko.start",
-                  "args": {
-                    "project": "personal",
-                    "text": "Log a malformed Retry-After header once per run instead of on every retry."
-                  },
-                  "kind": "plain",
-                  "label": "Start",
                   "piece": "button",
                   "size": "small"
                 },
