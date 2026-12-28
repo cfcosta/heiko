@@ -424,7 +424,7 @@ pub fn standing_of(registry: &Registry, name: &str) -> Standing {
 pub fn active_names(registry: &Registry) -> Vec<String> {
     block_on_io(registry.active())
         .into_iter()
-        .map(|active| active.loaded.declaration.name)
+        .map(|active| active.loaded.declaration.name.clone())
         .collect()
 }
 

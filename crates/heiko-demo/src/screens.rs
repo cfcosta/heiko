@@ -759,7 +759,7 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
         description: desc.into(),
         version: "0.1.0".into(),
         state: EntryState::Active {
-            declaration: Box::new(Declaration {
+            declaration: std::sync::Arc::new(Declaration {
                 name: name.into(),
                 description: desc.into(),
                 uses: Uses::default(),

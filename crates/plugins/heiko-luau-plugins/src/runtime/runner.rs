@@ -20,12 +20,12 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use super::{Files, Loaded, Modules};
+use super::{Files, Modules, Package};
 use crate::{TestKind, TestResult};
 
 const TEST_LIMIT: Duration = Duration::from_secs(30);
 
-impl Loaded {
+impl Package {
     /// Runs the plugin's tests, each file in a fresh VM against fake
     /// runs, reaching nothing. A file that fails outside its cases is one
     /// failed result, named after the file.

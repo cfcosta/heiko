@@ -676,7 +676,7 @@ impl Registry {
                     description: declaration.description.clone(),
                     version: plugin.files.manifest.version.clone(),
                     state: EntryState::Active {
-                        declaration: Box::new(declaration),
+                        declaration,
                         app: None,
                         origin: PluginOrigin::BuiltIn {
                             setup: None,
@@ -1445,7 +1445,7 @@ impl Registry {
             let version = loaded.files.manifest.version.clone();
             let description = loaded.declaration.description.clone();
             let entry = if tests.iter().all(|test| test.passed) {
-                let declaration = Box::new(loaded.declaration.clone());
+                let declaration = loaded.declaration.clone();
                 let settings = declaration.default_settings();
                 state.active.push(Active { loaded, settings });
                 let origin = if source == PackageSource::Override {

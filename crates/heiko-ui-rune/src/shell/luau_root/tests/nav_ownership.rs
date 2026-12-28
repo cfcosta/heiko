@@ -533,7 +533,9 @@ mod plugin_manager {
                     description: String::new(),
                     tests: vec![],
                     state: EntryState::Active {
-                        declaration: Box::new(Declaration::named(name)),
+                        declaration: std::sync::Arc::new(Declaration::named(
+                            name,
+                        )),
                         app: None,
                         origin: PluginOrigin::BuiltIn {
                             setup: None,
@@ -623,7 +625,7 @@ mod plugin_manager {
                     description: String::new(),
                     tests: vec![],
                     state: EntryState::Active {
-                        declaration: Box::new(declaration),
+                        declaration: std::sync::Arc::new(declaration),
                         origin: PluginOrigin::User {},
                         app: None,
                     },

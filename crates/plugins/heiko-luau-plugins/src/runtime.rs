@@ -1115,20 +1115,21 @@ pub struct Outcome {
     pub wall: Duration,
 }
 
-/// A plugin read from its folder and checked: what it declares, and the
-/// modules its hooks run from.
-#[derive(Clone)]
-pub struct Loaded {
+/// Sessions share the checked package. Settings and hook state stay local.
+pub type Loaded = Arc<Package>;
+
+/// The immutable sources, declaration and modules for a single version.
+pub struct Package {
     pub files: Files,
     /// [`Files::digest`].
     pub digest: String,
-    pub declaration: Declaration,
+    pub declaration: Arc<Declaration>,
     pub(crate) modules: Arc<Modules>,
 }
 
-impl std::fmt::Debug for Loaded {
+impl std::fmt::Debug for Package {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Loaded")
+        f.debug_struct("Package")
             .field("digest", &self.digest)
             .field("declaration", &self.declaration)
             .finish()
@@ -1146,16 +1147,16 @@ pub(crate) async fn layout_test_subject(
     subject.source = "return {}".to_owned();
     let std = std_parts_async().await?;
     let modules = Arc::new(subject.build_modules(&std)?);
-    Ok(Loaded {
+    Ok(Arc::new(Package {
         digest: files.digest(),
-        declaration: Declaration {
+        declaration: Arc::new(Declaration {
             name: files.manifest.name.clone(),
             description: files.manifest.description.clone(),
             ..Declaration::default()
-        },
+        }),
         files,
         modules,
-    })
+    }))
 }
 
 /// Reads what `files` declare, in a fresh VM, and checks it: the
@@ -1292,15 +1293,15 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
             ));
         }
     }
-    Ok(Loaded {
+    Ok(Arc::new(Package {
         digest: files.digest(),
         files,
-        declaration,
+        declaration: Arc::new(declaration),
         modules,
-    })
+    }))
 }
 
-impl Loaded {
+impl Package {
     /// Starts a fresh plugin actor initialized with `model`.
     pub fn actor(&self, model: &Value) -> Result<crate::actor::Actor, String> {
         crate::actor::Actor::new(&self.modules, "plugin", model)
@@ -1898,7 +1899,7 @@ async fn store_op(
 /// through `ctx`, now carried out by the host for one awaited command at
 /// a time, or for the commands a step gave, in one turn with the store.
 pub struct Executor {
-    declaration: Declaration,
+    declaration: Arc<Declaration>,
     reach: Arc<dyn Reach>,
     secrets: Option<heiko_net::secrets::SecretStore>,
     store: Option<StoreRef>,
@@ -1926,7 +1927,7 @@ const MAX_ALL_DEPTH: usize = 4;
 impl Executor {
     /// What `loaded`'s commands reach in `context`, through `reach`.
     pub fn new(
-        loaded: &Loaded,
+        loaded: &Package,
         context: &Context,
         reach: Arc<dyn Reach>,
     ) -> Self {
@@ -2039,7 +2040,7 @@ mod tests {
         declaration.uses.store = true;
         declaration.uses.chats = true;
         Executor {
-            declaration,
+            declaration: Arc::new(declaration),
             reach: Arc::new(EmptyReach),
             secrets: None,
             store: Some(StoreRef(own.clone())),
@@ -2067,7 +2068,7 @@ mod tests {
         let stores = Arc::new(crate::store::Stores::at(home.path().to_owned()));
         let own = stores.of("p", crate::Scope::App).await.unwrap();
         let mut exec = test_executor(stores.clone(), own.clone());
-        exec.declaration.uses.store = false;
+        Arc::make_mut(&mut exec.declaration).uses.store = false;
         for (op, field) in [
             ("owner_stores", "store"),
             ("store_get", "store"),
@@ -2084,8 +2085,8 @@ mod tests {
                 .unwrap_err();
             assert!(error.contains(&format!("uses.{field}")), "{op}: {error}");
         }
-        exec.declaration.uses.store = true;
-        exec.declaration.uses.chats = false;
+        Arc::make_mut(&mut exec.declaration).uses.store = true;
+        Arc::make_mut(&mut exec.declaration).uses.chats = false;
         let error = exec
             .give(&[
                 cmd("store_put", json!({"key":"local","value":1})),

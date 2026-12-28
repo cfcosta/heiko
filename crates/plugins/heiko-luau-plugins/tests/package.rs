@@ -160,7 +160,7 @@ fn the_declaration_says_what_the_manifest_says() {
     let loaded = block_on_io(load("greet", files)).unwrap();
     assert_eq!(loaded.declaration.name, "greet");
     assert_eq!(loaded.declaration.description, "Says hello.");
-    assert_eq!(loaded.declaration.nav.unwrap().label, "greet");
+    assert_eq!(loaded.declaration.nav.as_ref().unwrap().label, "greet");
 }
 
 use crate::common::write_file as write;

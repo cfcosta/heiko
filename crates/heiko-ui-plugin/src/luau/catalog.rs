@@ -710,7 +710,7 @@ pub enum PluginOrigin {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryState {
     Active {
-        declaration: Box<Declaration>,
+        declaration: std::sync::Arc<Declaration>,
         app: Option<Box<AppView>>,
         origin: PluginOrigin,
     },

@@ -213,6 +213,16 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
     );
     let declared = &block_on_io(registry.overview()).plugins[0];
     assert!(declared.declaration().unwrap().hooks.settings_view);
+
+    let mut first = registry
+        .plugin("greet", heiko_luau_plugins::Scope::App)
+        .unwrap();
+    let second = registry
+        .plugin("greet", heiko_luau_plugins::Scope::App)
+        .unwrap();
+    assert!(Arc::ptr_eq(&first.loaded, &second.loaded));
+    first.settings["loud"] = serde_json::json!(true);
+    assert_eq!(second.settings["loud"], false);
     assert!(
         block_on_io(registry.settings_page("other", serde_json::json!({})))
             .page
@@ -1825,12 +1835,6 @@ fn corrupted_preferences_and_failed_saves_preserve_confirmed_state() {
     };
     let defaults: std::collections::BTreeSet<String> =
         ["opt_a".to_owned()].into_iter().collect();
-    let active_names = |reg: &Registry| -> Vec<String> {
-        block_on_io(reg.active())
-            .into_iter()
-            .map(|a| a.loaded.declaration.name)
-            .collect()
-    };
     let make_registry = |refreshes: Arc<AtomicUsize>| {
         Registry::at(
             root.clone(),
@@ -2011,10 +2015,7 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
                     setup(),
                 );
                 block_on_io(cold.load_built_in());
-                let cold_active: Vec<String> = block_on_io(cold.active())
-                    .into_iter()
-                    .map(|a| a.loaded.declaration.name)
-                    .collect();
+                let cold_active = active_names(&cold);
                 if corrupted {
                     assert!(cold.preferences_error().is_some());
                     assert!(cold_active.is_empty());
@@ -2030,10 +2031,7 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
             }
         }
 
-        let actual_active: Vec<String> = block_on_io(reg.active())
-            .into_iter()
-            .map(|a| a.loaded.declaration.name)
-            .collect();
+        let actual_active = active_names(&reg);
         let expected_active: Vec<String> = names
             .iter()
             .filter(|n| !model_disabled.contains(**n))

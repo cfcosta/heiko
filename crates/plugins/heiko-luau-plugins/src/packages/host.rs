@@ -296,8 +296,8 @@ pub async fn summary(files: Files) -> Result<Summary, String> {
         reaches: loaded.declaration.uses.describe(&name),
         name,
         version,
-        digest: loaded.digest,
-        declaration: loaded.declaration,
+        digest: loaded.digest.clone(),
+        declaration: loaded.declaration.as_ref().clone(),
     })
 }
 

@@ -862,8 +862,8 @@ return heiko.plugin({
 fn a_sidebar_entry_must_address_a_declared_page() {
     use heiko_luau_plugins::runtime::load;
     let declaration =
-        load_described_plugin("probe", "Probe.", PROBE).declaration;
-    let owner = declaration.owner_nav.unwrap();
+        &load_described_plugin("probe", "Probe.", PROBE).declaration;
+    let owner = declaration.owner_nav.as_ref().unwrap();
     assert_eq!(
         (&*owner.label, &*owner.page, &*owner.icon),
         ("Probe", "seen", "plug")
