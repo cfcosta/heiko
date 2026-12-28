@@ -7,44 +7,444 @@ use heiko_ui_plugin::{
     step::{Body, Name, Receipt, Step},
     tree::{KeyValue, Tone},
 };
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MaybeStr<'a> {
+    Str(&'a str),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl Default for MaybeStr<'_> {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl<'a> MaybeStr<'a> {
+    fn as_str(&self) -> Option<&'a str> {
+        match self {
+            Self::Str(s) => Some(s),
+            Self::Other(_) => None,
+        }
+    }
+
+    fn trimmed(&self) -> Option<&'a str> {
+        self.as_str().map(str::trim).filter(|s| !s.is_empty())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MaybeU64 {
+    Num(u64),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl Default for MaybeU64 {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl MaybeU64 {
+    fn as_u64(&self) -> Option<u64> {
+        match self {
+            Self::Num(n) => Some(*n),
+            Self::Other(_) => None,
+        }
+    }
+
+    fn as_u32(&self) -> Option<u32> {
+        self.as_u64().and_then(|n| u32::try_from(n).ok())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MaybeI64 {
+    Num(i64),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl Default for MaybeI64 {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl MaybeI64 {
+    fn as_i64(&self) -> Option<i64> {
+        match self {
+            Self::Num(n) => Some(*n),
+            Self::Other(_) => None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MaybeList<T> {
+    List(Vec<T>),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl<T> Default for MaybeList<T> {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl<T> MaybeList<T> {
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Self::List(items) => items,
+            Self::Other(_) => &[],
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MaybeObj<T> {
+    Obj(T),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl<T> Default for MaybeObj<T> {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl<T> MaybeObj<T> {
+    fn as_ref(&self) -> Option<&T> {
+        match self {
+            Self::Obj(value) => Some(value),
+            Self::Other(_) => None,
+        }
+    }
+}
+
+fn parse_value<'a, T: Deserialize<'a> + Default>(value: &'a Value) -> T {
+    T::deserialize(value).unwrap_or_default()
+}
+
+fn first_trimmed<'a>(
+    candidates: impl IntoIterator<Item = &'a MaybeStr<'a>>,
+) -> Option<&'a str> {
+    candidates.into_iter().find_map(MaybeStr::trimmed)
+}
+
+#[derive(Deserialize, Default)]
+struct ReadArgs<'a> {
+    #[serde(default, borrow, rename = "Path")]
+    path_pascal: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "AbsolutePath")]
+    absolute_path: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    file_path: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    path: MaybeStr<'a>,
+    #[serde(default, rename = "StartLine")]
+    start_line: MaybeU64,
+    #[serde(default)]
+    offset: MaybeU64,
+}
+
+#[derive(Deserialize, Default)]
+struct ReadDetails<'a> {
+    #[serde(default, borrow)]
+    file: MaybeObj<ReadFileDetails<'a>>,
+}
+
+#[derive(Deserialize, Default)]
+struct ReadFileDetails<'a> {
+    #[serde(default, borrow)]
+    content: MaybeStr<'a>,
+    #[serde(default, rename = "numLines")]
+    num_lines: MaybeU64,
+}
+
+#[derive(Deserialize, Default)]
+struct EditArgs<'a> {
+    #[serde(default, borrow, rename = "Path")]
+    path_pascal: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "TargetFile")]
+    target_file: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    file_path: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    path: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    old_string: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    new_string: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Target")]
+    target: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "TargetContent")]
+    target_content: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Replacement")]
+    replacement: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "ReplacementContent")]
+    replacement_content: MaybeStr<'a>,
+}
+
+#[derive(Deserialize, Default)]
+struct MultiEditArgs<'a> {
+    #[serde(default, borrow, rename = "TargetFile")]
+    target_file: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Path")]
+    path_pascal: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    file_path: MaybeStr<'a>,
+    #[serde(default, rename = "ReplacementChunks")]
+    replacement_chunks: MaybeList<IgnoredAny>,
+}
+
+#[derive(Deserialize, Default)]
+struct WriteArgs<'a> {
+    #[serde(default, borrow, rename = "Path")]
+    path_pascal: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "TargetFile")]
+    target_file: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    file_path: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    path: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    notebook_path: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Content")]
+    content_pascal: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "CodeContent")]
+    code_content: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    content: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    new_source: MaybeStr<'a>,
+}
+
+#[derive(Deserialize, Default)]
+struct CommandArgs<'a> {
+    #[serde(default, borrow, rename = "CommandLine")]
+    command_line: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    command: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    cmd: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    description: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "toolSummary")]
+    tool_summary: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "TaskId")]
+    task_id: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "CommandId")]
+    command_id: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Action")]
+    action: MaybeStr<'a>,
+}
+
+#[derive(Deserialize, Default)]
+struct CommandDetails {
+    #[serde(default)]
+    exit_code: MaybeI64,
+    #[serde(default, rename = "exitCode")]
+    exit_code_camel: MaybeI64,
+}
+
+#[derive(Deserialize, Default)]
+struct SearchArgs<'a> {
+    #[serde(default, borrow, rename = "Query")]
+    query: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    pattern: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "SearchPath")]
+    search_path: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    path: MaybeStr<'a>,
+}
+
+#[derive(Deserialize, Default)]
+struct NamesArgs<'a> {
+    #[serde(default, borrow, rename = "Pattern")]
+    pattern_pascal: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    pattern: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "SearchDirectory")]
+    search_directory: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "DirectoryPath")]
+    directory_path: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    path: MaybeStr<'a>,
+}
+
+#[derive(Deserialize, Default)]
+struct SubjectArgs<'a> {
+    #[serde(default, borrow)]
+    url: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Url")]
+    url_pascal: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    query: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    description: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    subagent_type: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    prompt: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    skill: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    name: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Role")]
+    role: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Name")]
+    name_pascal: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Description")]
+    description_pascal: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Action")]
+    action: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Prompt")]
+    prompt_pascal: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "ToolName")]
+    tool_name: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "Uri")]
+    uri: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "ServerName")]
+    server_name: MaybeStr<'a>,
+    #[serde(default, borrow, rename = "CronExpression")]
+    cron_expression: MaybeStr<'a>,
+}
+
+#[derive(Deserialize, Default)]
+struct AskArgs<'a> {
+    #[serde(default, borrow)]
+    questions: MaybeList<MaybeObj<AskQuestion<'a>>>,
+}
+
+#[derive(Deserialize, Default)]
+struct AskQuestion<'a> {
+    #[serde(default, borrow)]
+    question: MaybeStr<'a>,
+}
+
+#[derive(Deserialize, Default)]
+struct TodoArgs<'a> {
+    #[serde(default, borrow)]
+    todos: MaybeList<MaybeObj<TodoItem<'a>>>,
+}
+
+#[derive(Deserialize, Default)]
+struct TodoItem<'a> {
+    #[serde(default, borrow)]
+    content: MaybeStr<'a>,
+    #[serde(default)]
+    status: TodoStatus,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+enum TodoStatus {
+    Completed,
+    InProgress,
+    #[default]
+    #[serde(other)]
+    Other,
+}
 
 /// Builds a Spine [`Step`] for a Claude Code tool call (`Read`, `Edit`,
 /// `Write`, `Bash`, `Grep`, `Glob`, `WebFetch`, `WebSearch`, `Agent`, etc.).
 /// Returns `None` if `tool` is not a Claude Code tool.
 pub fn claude_code_step(tool: &str, data: &CallData) -> Option<Step> {
     match tool {
-        "Read" => Some(read_step(data, &["file_path", "path"], &["offset"])),
-        "Edit" => Some(edit_step(
-            data,
-            &["file_path", "path"],
-            "old_string",
-            "new_string",
-        )),
-        "Write" => Some(write_step(data, &["file_path", "path"], &["content"])),
-        "Bash" | "PowerShell" => {
-            Some(command_step(data, &["command", "cmd"], &["description"]))
+        "Read" => {
+            let args: ReadArgs = parse_value(&data.args);
+            let path = first_trimmed([&args.file_path, &args.path]);
+            Some(read_step(data, path, args.offset.as_u32()))
         }
-        "Grep" => Some(search_step(data, &["pattern"], &["path"])),
-        "Glob" => Some(names_step(
-            ToolKind::Search,
-            data,
-            &["pattern"],
-            &["path"],
-            "file",
-        )),
-        "WebFetch" | "WebSearch" => Some(reach_step(data, &["url", "query"])),
-        "Agent" | "Task" => Some(people_step(
-            data,
-            &["description", "subagent_type", "prompt"],
-        )),
+        "Edit" => {
+            let args: EditArgs = parse_value(&data.args);
+            let path = first_trimmed([&args.file_path, &args.path]);
+            Some(edit_step(
+                data,
+                path,
+                args.old_string.as_str().unwrap_or(""),
+                args.new_string.as_str().unwrap_or(""),
+            ))
+        }
+        "Write" => {
+            let args: WriteArgs = parse_value(&data.args);
+            let path = first_trimmed([&args.file_path, &args.path]);
+            Some(write_step(data, path, args.content.as_str().unwrap_or("")))
+        }
+        "Bash" | "PowerShell" => {
+            let args: CommandArgs = parse_value(&data.args);
+            let subject =
+                first_trimmed([&args.command, &args.cmd, &args.description]);
+            Some(command_step(data, subject))
+        }
+        "Grep" => {
+            let args: SearchArgs = parse_value(&data.args);
+            Some(search_step(
+                data,
+                args.pattern.trimmed(),
+                args.path.trimmed(),
+            ))
+        }
+        "Glob" => {
+            let args: NamesArgs = parse_value(&data.args);
+            Some(names_step(
+                ToolKind::Search,
+                data,
+                args.pattern.trimmed(),
+                args.path.trimmed(),
+                "file",
+            ))
+        }
+        "WebFetch" | "WebSearch" => {
+            let args: SubjectArgs = parse_value(&data.args);
+            Some(simple_output_step(
+                ToolKind::Reach,
+                data,
+                first_trimmed([&args.url, &args.query]),
+            ))
+        }
+        "Agent" | "Task" => {
+            let args: SubjectArgs = parse_value(&data.args);
+            Some(simple_output_step(
+                ToolKind::People,
+                data,
+                first_trimmed([
+                    &args.description,
+                    &args.subagent_type,
+                    &args.prompt,
+                ]),
+            ))
+        }
         "AskUserQuestion" => Some(ask_step(data)),
         "TodoWrite" => Some(todo_step(data)),
         "NotebookEdit" => {
-            Some(write_step(data, &["notebook_path"], &["new_source"]))
+            let args: WriteArgs = parse_value(&data.args);
+            Some(write_step(
+                data,
+                args.notebook_path.trimmed(),
+                args.new_source.as_str().unwrap_or(""),
+            ))
         }
         "Skill" => {
-            Some(simple_output_step(ToolKind::Look, data, &["skill", "name"]))
+            let args: SubjectArgs = parse_value(&data.args);
+            Some(simple_output_step(
+                ToolKind::Look,
+                data,
+                first_trimmed([&args.skill, &args.name]),
+            ))
         }
         name if name.starts_with("mcp__") => Some(mcp_step(name, data)),
         _ => None,
@@ -58,101 +458,145 @@ pub fn claude_code_step(tool: &str, data: &CallData) -> Option<Step> {
 /// etc.). Returns `None` if `tool` is not an Antigravity tool.
 pub fn antigravity_step(tool: &str, data: &CallData) -> Option<Step> {
     match tool {
-        "read_file" | "view_file" => Some(read_step(
-            data,
-            &["Path", "AbsolutePath", "file_path", "path"],
-            &["StartLine", "offset"],
-        )),
-        "edit_file" | "replace_file_content" => Some(edit_step(
-            data,
-            &["Path", "TargetFile", "file_path", "path"],
-            if data.args.get("Target").is_some() {
-                "Target"
-            } else {
-                "TargetContent"
-            },
-            if data.args.get("Replacement").is_some() {
-                "Replacement"
-            } else {
-                "ReplacementContent"
-            },
-        )),
+        "read_file" | "view_file" => {
+            let args: ReadArgs = parse_value(&data.args);
+            let path = first_trimmed([
+                &args.path_pascal,
+                &args.absolute_path,
+                &args.file_path,
+                &args.path,
+            ]);
+            let line =
+                args.start_line.as_u32().or_else(|| args.offset.as_u32());
+            Some(read_step(data, path, line))
+        }
+        "edit_file" | "replace_file_content" => {
+            let args: EditArgs = parse_value(&data.args);
+            let path = first_trimmed([
+                &args.path_pascal,
+                &args.target_file,
+                &args.file_path,
+                &args.path,
+            ]);
+            let old = args
+                .target
+                .as_str()
+                .or_else(|| args.target_content.as_str())
+                .unwrap_or("");
+            let new = args
+                .replacement
+                .as_str()
+                .or_else(|| args.replacement_content.as_str())
+                .unwrap_or("");
+            Some(edit_step(data, path, old, new))
+        }
         "multi_replace_file_content" | "sed_file" => {
             Some(multi_edit_step(data))
         }
-        "write_file" | "write_to_file" => Some(write_step(
-            data,
-            &["Path", "TargetFile", "file_path", "path"],
-            &["Content", "CodeContent", "content"],
-        )),
-        "run_command" => Some(command_step(
-            data,
-            &["CommandLine", "command", "cmd"],
-            &["toolSummary"],
-        )),
-        "send_command_input" | "command_status" | "manage_task" => {
-            Some(command_step(data, &["TaskId", "CommandId", "Action"], &[]))
+        "write_file" | "write_to_file" => {
+            let args: WriteArgs = parse_value(&data.args);
+            let path = first_trimmed([
+                &args.path_pascal,
+                &args.target_file,
+                &args.file_path,
+                &args.path,
+            ]);
+            let content = args
+                .content_pascal
+                .as_str()
+                .or_else(|| args.code_content.as_str())
+                .or_else(|| args.content.as_str())
+                .unwrap_or("");
+            Some(write_step(data, path, content))
         }
-        "grep_search" => Some(search_step(
-            data,
-            &["Query", "pattern"],
-            &["SearchPath", "path"],
-        )),
-        "find_by_name" => Some(names_step(
-            ToolKind::Search,
-            data,
-            &["Pattern", "pattern"],
-            &["SearchDirectory", "path"],
-            "file",
-        )),
-        "list_dir" => Some(names_step(
-            ToolKind::Look,
-            data,
-            &["DirectoryPath", "path"],
-            &[],
-            "entry",
-        )),
+        "run_command" => {
+            let args: CommandArgs = parse_value(&data.args);
+            let subject = first_trimmed([
+                &args.command_line,
+                &args.command,
+                &args.cmd,
+                &args.tool_summary,
+            ]);
+            Some(command_step(data, subject))
+        }
+        "send_command_input" | "command_status" | "manage_task" => {
+            let args: CommandArgs = parse_value(&data.args);
+            let subject =
+                first_trimmed([&args.task_id, &args.command_id, &args.action]);
+            Some(command_step(data, subject))
+        }
+        "grep_search" => {
+            let args: SearchArgs = parse_value(&data.args);
+            let pattern = first_trimmed([&args.query, &args.pattern]);
+            let path = first_trimmed([&args.search_path, &args.path]);
+            Some(search_step(data, pattern, path))
+        }
+        "find_by_name" => {
+            let args: NamesArgs = parse_value(&data.args);
+            let primary = first_trimmed([&args.pattern_pascal, &args.pattern]);
+            let secondary = first_trimmed([&args.search_directory, &args.path]);
+            Some(names_step(
+                ToolKind::Search,
+                data,
+                primary,
+                secondary,
+                "file",
+            ))
+        }
+        "list_dir" => {
+            let args: NamesArgs = parse_value(&data.args);
+            let primary = first_trimmed([&args.directory_path, &args.path]);
+            Some(names_step(ToolKind::Look, data, primary, None, "entry"))
+        }
         "search_web"
         | "read_url_content"
         | "open_browser_url"
         | "read_browser_page"
         | "capture_browser_screenshot"
         | "browser_subagent" => {
-            Some(reach_step(data, &["query", "Url", "url"]))
+            let args: SubjectArgs = parse_value(&data.args);
+            Some(simple_output_step(
+                ToolKind::Reach,
+                data,
+                first_trimmed([&args.query, &args.url_pascal, &args.url]),
+            ))
         }
         "invoke_subagent" | "define_subagent" | "manage_subagents"
-        | "send_message" | "run_workflow" => Some(people_step(
-            data,
-            &["Role", "Name", "Description", "Action", "Prompt"],
-        )),
+        | "send_message" | "run_workflow" => {
+            let args: SubjectArgs = parse_value(&data.args);
+            Some(simple_output_step(
+                ToolKind::People,
+                data,
+                first_trimmed([
+                    &args.role,
+                    &args.name_pascal,
+                    &args.description_pascal,
+                    &args.action,
+                    &args.prompt_pascal,
+                ]),
+            ))
+        }
         "ask_question" | "ask_permission" | "ask_custom_permission" => {
             Some(ask_step(data))
         }
         "call_mcp_tool" | "read_resource" | "list_resources" => {
-            Some(reach_step(data, &["ToolName", "Uri", "ServerName"]))
+            let args: SubjectArgs = parse_value(&data.args);
+            Some(simple_output_step(
+                ToolKind::Reach,
+                data,
+                first_trimmed([&args.tool_name, &args.uri, &args.server_name]),
+            ))
         }
-        "update_steps" | "schedule" => Some(simple_record_step(
-            ToolKind::Change,
-            data,
-            &["Prompt", "CronExpression"],
-        )),
+        "update_steps" | "schedule" => {
+            let args: SubjectArgs = parse_value(&data.args);
+            Some(simple_record_step(
+                ToolKind::Change,
+                data,
+                first_trimmed([&args.prompt_pascal, &args.cron_expression]),
+            ))
+        }
         _ => None,
     }
-}
-
-fn str_arg<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
-    keys.iter().find_map(|key| {
-        args.get(*key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    })
-}
-
-fn u32_arg(args: &Value, keys: &[&str]) -> Option<u32> {
-    keys.iter()
-        .find_map(|key| args.get(*key).and_then(Value::as_u64))
-        .and_then(|n| u32::try_from(n).ok())
 }
 
 fn failed_text(data: &CallData) -> Option<String> {
@@ -196,9 +640,13 @@ fn count_lines(text: &str) -> usize {
     }
 }
 
-fn read_step(data: &CallData, path_keys: &[&str], line_keys: &[&str]) -> Step {
-    let path = str_arg(&data.args, path_keys).map(str::to_owned);
-    let first_line = u32_arg(&data.args, line_keys).or(Some(1));
+fn read_step(
+    data: &CallData,
+    path: Option<&str>,
+    first_line: Option<u32>,
+) -> Step {
+    let path = path.map(str::to_owned);
+    let first_line = first_line.or(Some(1));
     let mut step = Step {
         kind: Some(ToolKind::Look),
         subject: path.clone(),
@@ -206,17 +654,14 @@ fn read_step(data: &CallData, path_keys: &[&str], line_keys: &[&str]) -> Step {
         ..Step::default()
     };
     if let Some(result) = &data.result {
-        let raw_content = result
-            .details
-            .as_ref()
-            .and_then(|d| d.pointer("/file/content"))
-            .and_then(Value::as_str)
+        let details: ReadDetails =
+            result.details.as_ref().map(parse_value).unwrap_or_default();
+        let file = details.file.as_ref();
+        let raw_content = file
+            .and_then(|f| f.content.as_str())
             .unwrap_or(&result.text);
-        let lines = result
-            .details
-            .as_ref()
-            .and_then(|d| d.pointer("/file/numLines"))
-            .and_then(Value::as_u64)
+        let lines = file
+            .and_then(|f| f.num_lines.as_u64())
             .map(|n| n as usize)
             .unwrap_or_else(|| count_lines(raw_content));
         if lines > 0 {
@@ -237,13 +682,11 @@ fn read_step(data: &CallData, path_keys: &[&str], line_keys: &[&str]) -> Step {
 
 fn edit_step(
     data: &CallData,
-    path_keys: &[&str],
-    old_key: &str,
-    new_key: &str,
+    path: Option<&str>,
+    old: &str,
+    new: &str,
 ) -> Step {
-    let path = str_arg(&data.args, path_keys).map(str::to_owned);
-    let old = data.args.get(old_key).and_then(Value::as_str).unwrap_or("");
-    let new = data.args.get(new_key).and_then(Value::as_str).unwrap_or("");
+    let path = path.map(str::to_owned);
     let (diff_text, added, removed) = build_simple_diff(old, new);
 
     let mut step = Step {
@@ -273,14 +716,11 @@ fn edit_step(
 }
 
 fn multi_edit_step(data: &CallData) -> Step {
-    let path = str_arg(&data.args, &["TargetFile", "Path", "file_path"])
-        .map(str::to_owned);
-    let chunks = data
-        .args
-        .get("ReplacementChunks")
-        .and_then(Value::as_array)
-        .map(Vec::len)
-        .unwrap_or(0);
+    let args: MultiEditArgs = parse_value(&data.args);
+    let path =
+        first_trimmed([&args.target_file, &args.path_pascal, &args.file_path])
+            .map(str::to_owned);
+    let chunks = args.replacement_chunks.as_slice().len();
     let mut step = Step {
         kind: Some(ToolKind::Change),
         subject: path,
@@ -298,16 +738,8 @@ fn multi_edit_step(data: &CallData) -> Step {
     step
 }
 
-fn write_step(
-    data: &CallData,
-    path_keys: &[&str],
-    content_keys: &[&str],
-) -> Step {
-    let path = str_arg(&data.args, path_keys).map(str::to_owned);
-    let content = content_keys
-        .iter()
-        .find_map(|key| data.args.get(*key).and_then(Value::as_str))
-        .unwrap_or("");
+fn write_step(data: &CallData, path: Option<&str>, content: &str) -> Step {
+    let path = path.map(str::to_owned);
     let added = count_lines(content) as u64;
     let mut step = Step {
         kind: Some(ToolKind::Change),
@@ -332,26 +764,20 @@ fn write_step(
     step
 }
 
-fn command_step(
-    data: &CallData,
-    cmd_keys: &[&str],
-    fallback_keys: &[&str],
-) -> Step {
-    let subject = str_arg(&data.args, cmd_keys)
-        .or_else(|| str_arg(&data.args, fallback_keys))
-        .map(str::to_owned);
+fn command_step(data: &CallData, subject: Option<&str>) -> Step {
     let mut step = Step {
         kind: Some(ToolKind::Run),
-        subject,
+        subject: subject.map(str::to_owned),
         failed: failed_text(data),
         ..Step::default()
     };
     if let Some(result) = &data.result {
-        if let Some(code) = result
-            .details
-            .as_ref()
-            .and_then(|d| d.get("exit_code").or_else(|| d.get("exitCode")))
-            .and_then(Value::as_i64)
+        let details: CommandDetails =
+            result.details.as_ref().map(parse_value).unwrap_or_default();
+        if let Some(code) = details
+            .exit_code
+            .as_i64()
+            .or_else(|| details.exit_code_camel.as_i64())
         {
             let tone = if code == 0 { Tone::Good } else { Tone::Bad };
             step.receipt
@@ -368,11 +794,9 @@ fn command_step(
 
 fn search_step(
     data: &CallData,
-    pattern_keys: &[&str],
-    path_keys: &[&str],
+    pattern: Option<&str>,
+    path: Option<&str>,
 ) -> Step {
-    let pattern = str_arg(&data.args, pattern_keys);
-    let path = str_arg(&data.args, path_keys);
     let subject = match (pattern, path) {
         (Some(p), Some(dir)) => Some(format!("\"{p}\" {dir}")),
         (Some(p), None) => Some(format!("\"{p}\"")),
@@ -400,12 +824,10 @@ fn search_step(
 fn names_step(
     kind: ToolKind,
     data: &CallData,
-    primary_keys: &[&str],
-    secondary_keys: &[&str],
+    primary: Option<&str>,
+    secondary: Option<&str>,
     noun: &str,
 ) -> Step {
-    let primary = str_arg(&data.args, primary_keys);
-    let secondary = str_arg(&data.args, secondary_keys);
     let subject = match (primary, secondary) {
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
         (Some(a), None) => Some(a.to_owned()),
@@ -440,23 +862,14 @@ fn names_step(
     step
 }
 
-fn reach_step(data: &CallData, subject_keys: &[&str]) -> Step {
-    simple_output_step(ToolKind::Reach, data, subject_keys)
-}
-
-fn people_step(data: &CallData, subject_keys: &[&str]) -> Step {
-    simple_output_step(ToolKind::People, data, subject_keys)
-}
-
 fn simple_output_step(
     kind: ToolKind,
     data: &CallData,
-    subject_keys: &[&str],
+    subject: Option<&str>,
 ) -> Step {
-    let subject = str_arg(&data.args, subject_keys).map(str::to_owned);
     let mut step = Step {
         kind: Some(kind),
-        subject,
+        subject: subject.map(str::to_owned),
         failed: failed_text(data),
         ..Step::default()
     };
@@ -473,9 +886,8 @@ fn simple_output_step(
 fn simple_record_step(
     kind: ToolKind,
     data: &CallData,
-    subject_keys: &[&str],
+    subject: Option<&str>,
 ) -> Step {
-    let subject = str_arg(&data.args, subject_keys).map(str::to_owned);
     let mut pairs = Vec::new();
     if let Some(obj) = data.args.as_object() {
         for (k, v) in obj {
@@ -491,7 +903,7 @@ fn simple_record_step(
     }
     Step {
         kind: Some(kind),
-        subject,
+        subject: subject.map(str::to_owned),
         failed: failed_text(data),
         body: (!pairs.is_empty()).then_some(Body::Record { pairs }),
         ..Step::default()
@@ -499,13 +911,13 @@ fn simple_record_step(
 }
 
 fn ask_step(data: &CallData) -> Step {
-    let first_q = data
-        .args
-        .get("questions")
-        .and_then(Value::as_array)
-        .and_then(|arr| arr.first())
-        .and_then(|q| q.get("question"))
-        .and_then(Value::as_str)
+    let args: AskArgs = parse_value(&data.args);
+    let first_q = args
+        .questions
+        .as_slice()
+        .first()
+        .and_then(MaybeObj::as_ref)
+        .and_then(|q| q.question.as_str())
         .map(str::to_owned);
     let mut step = Step {
         kind: Some(ToolKind::People),
@@ -522,32 +934,25 @@ fn ask_step(data: &CallData) -> Step {
 }
 
 fn todo_step(data: &CallData) -> Step {
-    let items: Vec<Name> = data
-        .args
-        .get("todos")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| {
-                    let content =
-                        item.get("content").and_then(Value::as_str)?;
-                    let status = item
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .unwrap_or("pending");
-                    let tone = match status {
-                        "completed" => Tone::Good,
-                        "in_progress" => Tone::Info,
-                        _ => Tone::Neutral,
-                    };
-                    Some(Name {
-                        text: content.to_owned(),
-                        tone: Some(tone),
-                    })
-                })
-                .collect()
+    let args: TodoArgs = parse_value(&data.args);
+    let items: Vec<Name> = args
+        .todos
+        .as_slice()
+        .iter()
+        .filter_map(MaybeObj::as_ref)
+        .filter_map(|item| {
+            let content = item.content.as_str()?;
+            let tone = match item.status {
+                TodoStatus::Completed => Tone::Good,
+                TodoStatus::InProgress => Tone::Info,
+                TodoStatus::Other => Tone::Neutral,
+            };
+            Some(Name {
+                text: content.to_owned(),
+                tone: Some(tone),
+            })
         })
-        .unwrap_or_default();
+        .collect();
     Step {
         kind: Some(ToolKind::Change),
         subject: None,

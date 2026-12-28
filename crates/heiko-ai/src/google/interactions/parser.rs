@@ -3,6 +3,14 @@
 
 use std::collections::HashSet;
 
+use serde::{
+    Deserialize,
+    Deserializer,
+    de::{
+        IgnoredAny,
+        value::{Error as DeError, StrDeserializer},
+    },
+};
 use serde_json::{Map, Value};
 
 use crate::{
@@ -11,6 +19,295 @@ use crate::{
     retry::Class,
     sse::{JsonEvents, SseParser},
 };
+
+#[derive(Default)]
+enum FieldPresence<T> {
+    #[default]
+    Absent,
+    Present(T),
+}
+
+fn deserialize_present<'de, D, T>(
+    deserializer: D,
+) -> Result<FieldPresence<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(FieldPresence::Present)
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MaybeStr<'a> {
+    Str(&'a str),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl Default for MaybeStr<'_> {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl<'a> MaybeStr<'a> {
+    fn as_str(&self) -> Option<&'a str> {
+        match self {
+            Self::Str(s) => Some(s),
+            Self::Other(_) => None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum MaybeU64 {
+    Num(u64),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl Default for MaybeU64 {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl MaybeU64 {
+    fn as_u64(&self) -> Option<u64> {
+        match self {
+            Self::Num(n) => Some(*n),
+            Self::Other(_) => None,
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct WireEvent<'a> {
+    #[serde(default, borrow, deserialize_with = "deserialize_present")]
+    event_type: FieldPresence<MaybeStr<'a>>,
+    #[serde(default, borrow, rename = "type")]
+    kind: MaybeStr<'a>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    index: FieldPresence<MaybeU64>,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
+enum WireEventKind {
+    #[serde(rename = "interaction.start")]
+    InteractionStart,
+    #[serde(rename = "interaction.created")]
+    InteractionCreated,
+    #[serde(rename = "interaction.status_update")]
+    InteractionStatusUpdate,
+    #[serde(rename = "interaction.completed", alias = "interaction.complete")]
+    InteractionCompleted,
+    #[serde(rename = "step.start")]
+    StepStart,
+    #[serde(rename = "step.delta")]
+    StepDelta,
+    #[serde(rename = "step.stop")]
+    StepStop,
+    #[serde(rename = "error")]
+    Error,
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireErrorCode<'a> {
+    Str(&'a str),
+    Num(u64),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl Default for WireErrorCode<'_> {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct WireError<'a> {
+    #[serde(default, borrow)]
+    status: MaybeStr<'a>,
+    #[serde(default, borrow)]
+    code: WireErrorCode<'a>,
+    #[serde(default, borrow)]
+    message: MaybeStr<'a>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireTextPart<'a> {
+    Obj {
+        #[serde(default, borrow)]
+        text: MaybeStr<'a>,
+    },
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl Default for WireTextPart<'_> {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireTextParts<'a> {
+    List(#[serde(borrow)] Vec<WireTextPart<'a>>),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl Default for WireTextParts<'_> {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl WireTextParts<'_> {
+    fn join_text(&self) -> String {
+        match self {
+            Self::List(parts) => parts
+                .iter()
+                .filter_map(|part| match part {
+                    WireTextPart::Obj { text } => text.as_str(),
+                    WireTextPart::Other(_) => None,
+                })
+                .collect(),
+            Self::Other(_) => String::new(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum WireStep<'a> {
+    #[serde(rename = "thought")]
+    Thought {
+        #[serde(default, borrow)]
+        signature: MaybeStr<'a>,
+        #[serde(default, borrow)]
+        summary: WireTextParts<'a>,
+    },
+    #[serde(rename = "model_output")]
+    ModelOutput {
+        #[serde(default, borrow)]
+        content: WireTextParts<'a>,
+    },
+    #[serde(rename = "function_call")]
+    FunctionCall {
+        #[serde(default, borrow)]
+        id: MaybeStr<'a>,
+        #[serde(default, borrow)]
+        name: MaybeStr<'a>,
+        #[serde(default, deserialize_with = "deserialize_present")]
+        arguments: FieldPresence<Value>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireThoughtContent<'a> {
+    Str(&'a str),
+    Obj {
+        #[serde(default, borrow)]
+        text: MaybeStr<'a>,
+    },
+    Parts(#[serde(borrow)] Vec<WireTextPart<'a>>),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl Default for WireThoughtContent<'_> {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl WireThoughtContent<'_> {
+    fn into_text(self) -> String {
+        match self {
+            Self::Str(s) => s.to_owned(),
+            Self::Obj { text } => text.as_str().unwrap_or_default().to_owned(),
+            Self::Parts(parts) => WireTextParts::List(parts).join_text(),
+            Self::Other(_) => String::new(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum WireDelta<'a> {
+    #[serde(rename = "arguments", alias = "arguments_delta")]
+    Arguments {
+        #[serde(default, borrow, deserialize_with = "deserialize_present")]
+        arguments: FieldPresence<MaybeStr<'a>>,
+        #[serde(default, borrow)]
+        text: MaybeStr<'a>,
+    },
+    #[serde(rename = "text")]
+    Text {
+        #[serde(default, borrow)]
+        text: MaybeStr<'a>,
+    },
+    #[serde(
+        rename = "thought",
+        alias = "thought_summary",
+        alias = "raw_thought"
+    )]
+    Thought {
+        #[serde(default, borrow)]
+        text: MaybeStr<'a>,
+        #[serde(default, borrow)]
+        content: WireThoughtContent<'a>,
+    },
+    #[serde(rename = "thought_signature")]
+    ThoughtSignature {
+        #[serde(default, borrow)]
+        signature: MaybeStr<'a>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize, Default)]
+struct WireSignatureFallback<'a> {
+    #[serde(default, deserialize_with = "deserialize_present")]
+    text: FieldPresence<IgnoredAny>,
+    #[serde(default, borrow)]
+    signature: MaybeStr<'a>,
+}
+
+#[derive(Deserialize, Default)]
+struct WireInteractionStatus<'a> {
+    #[serde(default, borrow)]
+    status: MaybeStr<'a>,
+}
+
+#[derive(Deserialize, Default)]
+struct WireUsage {
+    #[serde(default)]
+    total_input_tokens: MaybeU64,
+    #[serde(default)]
+    total_cached_tokens: MaybeU64,
+    #[serde(default)]
+    total_output_tokens: MaybeU64,
+    #[serde(default)]
+    total_thought_tokens: MaybeU64,
+    #[serde(default)]
+    total_tool_use_tokens: MaybeU64,
+    #[serde(default)]
+    total_tokens: MaybeU64,
+}
 
 // A step owns one buffer. An unobserved argument stream differs from
 // one that supplied an empty (invalid) JSON fragment.
@@ -207,54 +504,70 @@ impl InteractionsParser {
         event: &'a Value,
         out: &mut Vec<AssistantEvent>,
     ) -> Result<(), &'a str> {
-        let kind = event
-            .get("event_type")
-            .or_else(|| event.get("type"))
-            .and_then(Value::as_str)
-            .ok_or("Missing Interactions event type")?;
+        let wire = WireEvent::deserialize(event).unwrap_or_default();
+        let kind_str = match &wire.event_type {
+            FieldPresence::Present(value) => value.as_str(),
+            FieldPresence::Absent => wire.kind.as_str(),
+        }
+        .ok_or("Missing Interactions event type")?;
+        let kind = WireEventKind::deserialize(StrDeserializer::<DeError>::new(
+            kind_str,
+        ))
+        .unwrap_or(WireEventKind::Other);
         let interaction = event.get("interaction");
         self.response.report(event, interaction, parse_usage);
         // A bare id belongs to a generation only on its own envelope.
         let id = match kind {
-            "interaction.start"
-            | "interaction.created"
-            | "interaction.completed"
-            | "interaction.complete" => interaction.unwrap_or(event).get("id"),
+            WireEventKind::InteractionStart
+            | WireEventKind::InteractionCreated
+            | WireEventKind::InteractionCompleted => {
+                interaction.unwrap_or(event).get("id")
+            }
             _ => interaction.and_then(|v| v.get("id")),
         };
         self.response.bind(id, event.get("interaction_id"))?;
         self.response.accepted |= matches!(
             kind,
-            "interaction.created"
-                | "interaction.start"
-                | "interaction.status_update"
-                | "step.start"
-                | "step.stop"
+            WireEventKind::InteractionCreated
+                | WireEventKind::InteractionStart
+                | WireEventKind::InteractionStatusUpdate
+                | WireEventKind::StepStart
+                | WireEventKind::StepStop
         );
         self.response.start(out);
         match kind {
-            "error" => {
-                let error = event.get("error").unwrap_or(event);
-                self.response.error_code = error["status"]
-                    .as_str()
-                    .or_else(|| error["code"].as_str())
-                    .map(str::to_owned)
-                    .or_else(|| error["code"].as_u64().map(|n| n.to_string()));
-                return Err(error["message"]
+            WireEventKind::Error => {
+                let error_val = event.get("error").unwrap_or(event);
+                let error =
+                    WireError::deserialize(error_val).unwrap_or_default();
+                self.response.error_code =
+                    error.status.as_str().map(str::to_owned).or_else(|| {
+                        match error.code {
+                            WireErrorCode::Str(s) => Some(s.to_owned()),
+                            WireErrorCode::Num(n) => Some(n.to_string()),
+                            WireErrorCode::Other(_) => None,
+                        }
+                    });
+                return Err(error
+                    .message
                     .as_str()
                     .unwrap_or("Google Interactions stream failed"));
             }
-            "step.start" | "step.delta" | "step.stop" => {
-                let index = self.step_index(kind, event)?;
+            WireEventKind::StepStart
+            | WireEventKind::StepDelta
+            | WireEventKind::StepStop => {
+                let index = self.step_index(kind, &wire.index)?;
                 match kind {
-                    "step.start" => {
+                    WireEventKind::StepStart => {
                         self.start_step(&event["step"], index, out)?
                     }
-                    "step.delta" => self.delta(&event["delta"], out)?,
+                    WireEventKind::StepDelta => {
+                        self.delta(&event["delta"], out)?
+                    }
                     _ => self.close_active(out),
                 }
             }
-            "interaction.completed" | "interaction.complete" => {
+            WireEventKind::InteractionCompleted => {
                 self.complete(event, interaction.unwrap_or(event), out)?;
             }
             _ => {}
@@ -266,17 +579,19 @@ impl InteractionsParser {
     // streams omit the index consistently. A new step never ends a call.
     fn step_index(
         &mut self,
-        kind: &str,
-        event: &Value,
+        kind: WireEventKind,
+        raw_index: &FieldPresence<MaybeU64>,
     ) -> Result<Option<u64>, &'static str> {
-        let starting = kind == "step.start";
+        let starting = kind == WireEventKind::StepStart;
         if starting && matches!(self.kind(), Some(Kind::ToolCall { .. })) {
             return Err("Unfinished Google function call");
         }
-        let index = event
-            .get("index")
-            .map(|v| v.as_u64().ok_or("Invalid Google step index"))
-            .transpose()?;
+        let index = match raw_index {
+            FieldPresence::Absent => None,
+            FieldPresence::Present(value) => {
+                Some(value.as_u64().ok_or("Invalid Google step index")?)
+            }
+        };
         if starting && index.is_some_and(|n| !self.steps.insert(n)) {
             return Err("Repeated Google step index");
         }
@@ -297,33 +612,39 @@ impl InteractionsParser {
         if !step.is_object() {
             return Err("Malformed Interactions step");
         }
-        match step["type"].as_str() {
-            Some("thought")
+        let Ok(wire_step) = WireStep::deserialize(step) else {
+            return Ok(());
+        };
+        match wire_step {
+            WireStep::Thought { signature, summary }
                 if !matches!(self.kind(), Some(Kind::Thinking(_))) =>
             {
-                let sig = step["signature"].as_str().map(str::to_owned);
+                let sig = signature.as_str().map(str::to_owned);
                 self.open(Kind::Thinking(sig), out)?
-                    .append(join_text_parts(&step["summary"]), out);
+                    .append(summary.join_text(), out);
             }
-            Some("model_output") => {
-                self.open(Kind::Text, out)?
-                    .append(join_text_parts(&step["content"]), out);
+            WireStep::ModelOutput { content } => {
+                self.open(Kind::Text, out)?.append(content.join_text(), out);
             }
-            Some("function_call") => {
-                let field = |key: &str| {
-                    step[key]
-                        .as_str()
-                        .filter(|s| !s.trim().is_empty())
-                        .map(str::to_owned)
-                };
-                let id =
-                    field("id").ok_or("Missing Google function call ID")?;
-                let name =
-                    field("name").ok_or("Missing Google function name")?;
-                let initial = match step.get("arguments") {
-                    None => None,
-                    Some(Value::Object(args)) => Some(args.clone()),
-                    _ => {
+            WireStep::FunctionCall {
+                id,
+                name,
+                arguments,
+            } => {
+                let id = id
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned)
+                    .ok_or("Missing Google function call ID")?;
+                let name = name
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_owned)
+                    .ok_or("Missing Google function name")?;
+                let initial = match arguments {
+                    FieldPresence::Absent => None,
+                    FieldPresence::Present(Value::Object(args)) => Some(args),
+                    FieldPresence::Present(_) => {
                         return Err(
                             "Google function arguments must be an object",
                         );
@@ -352,15 +673,15 @@ impl InteractionsParser {
         if !delta.is_object() {
             return Err("Malformed Interactions delta");
         }
-        let kind = delta["type"].as_str().unwrap_or("");
         let call = matches!(self.kind(), Some(Kind::ToolCall { .. }));
-        let fragment = match kind {
-            "arguments" | "arguments_delta" => {
-                let text = delta
-                    .get("arguments")
-                    .unwrap_or(&delta["text"])
-                    .as_str()
-                    .ok_or("Google argument delta must be a string")?;
+        let wire = WireDelta::deserialize(delta).unwrap_or(WireDelta::Other);
+        let fragment = match wire {
+            WireDelta::Arguments { arguments, text } => {
+                let text = match arguments {
+                    FieldPresence::Present(value) => value.as_str(),
+                    FieldPresence::Absent => text.as_str(),
+                }
+                .ok_or("Google argument delta must be a string")?;
                 if !call {
                     return Err(
                         "Google argument delta without a function call",
@@ -369,10 +690,9 @@ impl InteractionsParser {
                 text.to_owned()
             }
             _ if call => return Err("Unfinished Google function call"),
-            "text" => {
-                let text = delta["text"]
-                    .as_str()
-                    .ok_or("Malformed Google text delta")?;
+            WireDelta::Text { text } => {
+                let text =
+                    text.as_str().ok_or("Malformed Google text delta")?;
                 if text.is_empty() {
                     return Ok(());
                 }
@@ -381,8 +701,10 @@ impl InteractionsParser {
                 }
                 text.to_owned()
             }
-            "thought" | "thought_summary" | "raw_thought" => {
-                let text = extract_thought_delta(delta);
+            WireDelta::Thought { text, content } => {
+                let text = text
+                    .as_str()
+                    .map_or_else(|| content.into_text(), str::to_owned);
                 if text.is_empty() {
                     return Ok(());
                 }
@@ -391,19 +713,15 @@ impl InteractionsParser {
                 }
                 text
             }
-            _ => {
-                if (kind == "thought_signature" || delta.get("text").is_none())
-                    && let Some(sig) =
-                        delta["signature"].as_str().filter(|s| !s.is_empty())
-                {
-                    let slot = match &mut self.active {
-                        Some(Block {
-                            kind: Kind::Thinking(signature),
-                            ..
-                        }) => signature,
-                        _ => &mut self.pending_signature,
-                    };
-                    *slot = Some(sig.to_owned());
+            WireDelta::ThoughtSignature { signature } => {
+                self.record_signature(signature.as_str());
+                return Ok(());
+            }
+            WireDelta::Other => {
+                let fallback = WireSignatureFallback::deserialize(delta)
+                    .unwrap_or_default();
+                if matches!(fallback.text, FieldPresence::Absent) {
+                    self.record_signature(fallback.signature.as_str());
                 }
                 return Ok(());
             }
@@ -415,13 +733,28 @@ impl InteractionsParser {
         Ok(())
     }
 
+    fn record_signature(&mut self, sig: Option<&str>) {
+        if let Some(sig) = sig.filter(|s| !s.is_empty()) {
+            let slot = match &mut self.active {
+                Some(Block {
+                    kind: Kind::Thinking(signature),
+                    ..
+                }) => signature,
+                _ => &mut self.pending_signature,
+            };
+            *slot = Some(sig.to_owned());
+        }
+    }
+
     fn complete(
         &mut self,
         event: &Value,
         interaction: &Value,
         out: &mut Vec<AssistantEvent>,
     ) -> Result<(), &'static str> {
-        let status = interaction["status"].as_str().unwrap_or("");
+        let wire =
+            WireInteractionStatus::deserialize(interaction).unwrap_or_default();
+        let status = wire.status.as_str().unwrap_or("");
         // A truncated interaction ends with Length even mid-call.
         let reason = if status.eq_ignore_ascii_case("incomplete") {
             DoneReason::Length
@@ -477,50 +810,29 @@ impl SseParser for InteractionsParser {
     }
 }
 
-fn join_text_parts(value: &Value) -> String {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|part| part["text"].as_str())
-        .collect()
-}
-
-fn extract_thought_delta(delta: &Value) -> String {
-    let content = &delta["content"];
-    delta["text"]
-        .as_str()
-        .or_else(|| content.as_str())
-        .or_else(|| content["text"].as_str())
-        .map_or_else(|| join_text_parts(content), str::to_owned)
-}
-
 fn parse_usage(usage: &Value) -> Usage {
-    let u64_of =
-        |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
-    let prompt_tokens = u64_of("total_input_tokens");
-    let cache_read = u64_of("total_cached_tokens");
-    let candidates = u64_of("total_output_tokens");
-    let thought = u64_of("total_thought_tokens");
-    let tool_use = u64_of("total_tool_use_tokens");
+    let wire = WireUsage::deserialize(usage).unwrap_or_default();
+    let prompt_tokens = wire.total_input_tokens.as_u64().unwrap_or(0);
+    let cache_read = wire.total_cached_tokens.as_u64().unwrap_or(0);
+    let candidates = wire.total_output_tokens.as_u64().unwrap_or(0);
+    let reasoning = wire.total_thought_tokens.as_u64();
+    let thought = reasoning.unwrap_or(0);
+    let tool_use = wire.total_tool_use_tokens.as_u64().unwrap_or(0);
     let output = candidates.saturating_add(thought);
     let input = prompt_tokens
         .saturating_sub(cache_read)
         .saturating_add(tool_use);
-    let total_tokens = usage
-        .get("total_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or_else(|| {
-            prompt_tokens
-                .saturating_add(output)
-                .saturating_add(tool_use)
-        });
+    let total_tokens = wire.total_tokens.as_u64().unwrap_or_else(|| {
+        prompt_tokens
+            .saturating_add(output)
+            .saturating_add(tool_use)
+    });
     Usage {
         input,
         output,
         cache_read,
         cache_write: 0,
-        reasoning: usage.get("total_thought_tokens").and_then(Value::as_u64),
+        reasoning,
         total_tokens,
         ..Usage::default()
     }

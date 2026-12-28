@@ -2,6 +2,7 @@
 //! --include-partial-messages`.
 
 use heiko_ai::message::{Usage, UsageCost};
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::Value;
 
 /// Parsed high-level events emitted by one line of Claude Code `stream-json`.
@@ -33,115 +34,271 @@ pub enum ClaudeEvent {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum WireLine {
+    #[serde(rename = "system")]
+    System {
+        #[serde(default)]
+        subtype: Option<String>,
+        #[serde(default)]
+        session_id: Option<String>,
+    },
+    #[serde(rename = "stream_event")]
+    StreamEvent {
+        #[serde(default)]
+        event: Option<WireStreamEvent>,
+    },
+    #[serde(rename = "assistant")]
+    Assistant {
+        #[serde(default)]
+        message: Option<WireAssistantMessage>,
+    },
+    #[serde(rename = "user")]
+    User {
+        #[serde(default)]
+        message: Option<WireUserMessage>,
+        #[serde(default)]
+        tool_use_result: Option<Value>,
+    },
+    #[serde(rename = "result")]
+    Result {
+        #[serde(default)]
+        session_id: Option<String>,
+        #[serde(default)]
+        is_error: Option<bool>,
+        #[serde(default)]
+        result: Option<String>,
+        #[serde(default)]
+        total_cost_usd: Option<f64>,
+        #[serde(default)]
+        usage: Option<WireUsage>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum WireStreamEvent {
+    #[serde(rename = "content_block_delta")]
+    ContentBlockDelta {
+        #[serde(default)]
+        delta: Option<WireStreamDelta>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum WireStreamDelta {
+    #[serde(rename = "text_delta")]
+    TextDelta {
+        #[serde(default)]
+        text: Option<String>,
+    },
+    #[serde(rename = "thinking_delta")]
+    ThinkingDelta {
+        #[serde(default)]
+        thinking: Option<String>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize, Default)]
+struct WireAssistantMessage {
+    #[serde(default)]
+    content: Vec<WireAssistantBlock>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum WireAssistantBlock {
+    #[serde(rename = "tool_use")]
+    ToolUse {
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default = "default_empty_object")]
+        input: Value,
+    },
+    #[serde(rename = "text")]
+    Text {
+        #[serde(default)]
+        text: Option<String>,
+    },
+    #[serde(rename = "thinking")]
+    Thinking {
+        #[serde(default)]
+        thinking: Option<String>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize, Default)]
+struct WireUserMessage {
+    #[serde(default)]
+    content: Vec<WireUserBlock>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum WireUserBlock {
+    #[serde(rename = "tool_result")]
+    ToolResult {
+        #[serde(default)]
+        tool_use_id: Option<String>,
+        #[serde(default)]
+        is_error: Option<bool>,
+        #[serde(default)]
+        content: Option<WireToolResultContent>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireToolResultContent {
+    Text(String),
+    Parts(Vec<WireToolResultPart>),
+    Other(Value),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WireToolResultPart {
+    Text(String),
+    Block(WireToolResultBlock),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+enum WireToolResultBlock {
+    #[serde(rename = "text")]
+    Text {
+        #[serde(default)]
+        text: Option<String>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize, Default)]
+struct WireUsage {
+    #[serde(default)]
+    input_tokens: Option<u64>,
+    #[serde(default)]
+    output_tokens: Option<u64>,
+    #[serde(default)]
+    cache_read_input_tokens: Option<u64>,
+    #[serde(default)]
+    cache_creation_input_tokens: Option<u64>,
+    #[serde(default)]
+    output_tokens_details: Option<WireOutputTokensDetails>,
+}
+
+#[derive(Deserialize, Default)]
+struct WireOutputTokensDetails {
+    #[serde(default)]
+    thinking_tokens: Option<u64>,
+}
+
+fn default_empty_object() -> Value {
+    Value::Object(Default::default())
+}
+
 /// Parses one NDJSON line from Claude Code's `stream-json` stdout into zero
 /// or more [`ClaudeEvent`]s. Unrecognized or non-JSON lines are ignored.
 pub fn parse_line(line: &str) -> Vec<ClaudeEvent> {
-    let Ok(val) = serde_json::from_str::<Value>(line) else {
+    let Ok(wire) = serde_json::from_str::<WireLine>(line) else {
         return Vec::new();
     };
-    let Some(kind) = val.get("type").and_then(Value::as_str) else {
-        return Vec::new();
-    };
-    match kind {
-        "system" => parse_system(&val),
-        "stream_event" => parse_stream_event(&val),
-        "assistant" => parse_assistant(&val),
-        "user" => parse_user(&val),
-        "result" => parse_result(&val),
-        _ => Vec::new(),
+    match wire {
+        WireLine::System {
+            subtype,
+            session_id,
+        } => {
+            if subtype.as_deref() == Some("init")
+                && let Some(session_id) = session_id.filter(|s| !s.is_empty())
+            {
+                vec![ClaudeEvent::Init { session_id }]
+            } else {
+                Vec::new()
+            }
+        }
+        WireLine::StreamEvent {
+            event:
+                Some(WireStreamEvent::ContentBlockDelta { delta: Some(delta) }),
+        } => match delta {
+            WireStreamDelta::TextDelta { text: Some(text) }
+                if !text.is_empty() =>
+            {
+                vec![ClaudeEvent::TextDelta(text)]
+            }
+            WireStreamDelta::ThinkingDelta {
+                thinking: Some(thinking),
+            } if !thinking.is_empty() => {
+                vec![ClaudeEvent::ThinkingDelta(thinking)]
+            }
+            _ => Vec::new(),
+        },
+        WireLine::Assistant {
+            message: Some(message),
+        } => parse_assistant(message),
+        WireLine::User {
+            message: Some(message),
+            tool_use_result,
+        } => parse_user(message, tool_use_result),
+        WireLine::Result {
+            session_id,
+            is_error,
+            result,
+            total_cost_usd,
+            usage,
+        } => vec![ClaudeEvent::Result {
+            session_id: session_id.filter(|s| !s.is_empty()),
+            text: result.unwrap_or_default(),
+            is_error: is_error.unwrap_or(false),
+            usage: usage
+                .unwrap_or_default()
+                .into_usage(total_cost_usd.unwrap_or(0.0)),
+        }],
+        WireLine::StreamEvent { .. }
+        | WireLine::Assistant { .. }
+        | WireLine::User { .. }
+        | WireLine::Other => Vec::new(),
     }
 }
 
-fn parse_system(val: &Value) -> Vec<ClaudeEvent> {
-    if val.get("subtype").and_then(Value::as_str) == Some("init")
-        && let Some(sid) = val.get("session_id").and_then(Value::as_str)
-        && !sid.is_empty()
-    {
-        return vec![ClaudeEvent::Init {
-            session_id: sid.to_owned(),
-        }];
-    }
-    Vec::new()
-}
-
-fn parse_stream_event(val: &Value) -> Vec<ClaudeEvent> {
-    let Some(ev) = val.get("event") else {
-        return Vec::new();
-    };
-    if ev.get("type").and_then(Value::as_str) != Some("content_block_delta") {
-        return Vec::new();
-    }
-    let Some(delta) = ev.get("delta") else {
-        return Vec::new();
-    };
-    match delta.get("type").and_then(Value::as_str) {
-        Some("text_delta") => delta
-            .get("text")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(|s| ClaudeEvent::TextDelta(s.to_owned()))
-            .into_iter()
-            .collect(),
-        Some("thinking_delta") => delta
-            .get("thinking")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(|s| ClaudeEvent::ThinkingDelta(s.to_owned()))
-            .into_iter()
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn parse_assistant(val: &Value) -> Vec<ClaudeEvent> {
-    let Some(content) = val
-        .get("message")
-        .and_then(|m| m.get("content"))
-        .and_then(Value::as_array)
-    else {
-        return Vec::new();
-    };
+fn parse_assistant(message: WireAssistantMessage) -> Vec<ClaudeEvent> {
     let mut out = Vec::new();
-    for block in content {
-        match block.get("type").and_then(Value::as_str) {
-            Some("tool_use") => {
-                let id = block
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned();
-                let name = block
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("tool")
-                    .to_owned();
-                let input = block
-                    .get("input")
-                    .cloned()
-                    .unwrap_or_else(|| Value::Object(Default::default()));
-                if !id.is_empty() {
-                    out.push(ClaudeEvent::ToolUse { id, name, input });
+    for block in message.content {
+        match block {
+            WireAssistantBlock::ToolUse { id, name, input } => {
+                if let Some(id) = id.filter(|s| !s.is_empty()) {
+                    out.push(ClaudeEvent::ToolUse {
+                        id,
+                        name: name.unwrap_or_else(|| "tool".to_owned()),
+                        input,
+                    });
                 }
             }
-            Some("text") => {
-                if let Some(text) = block
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                {
-                    out.push(ClaudeEvent::AssistantText(text.to_owned()));
-                }
+            WireAssistantBlock::Text { text: Some(text) }
+                if !text.is_empty() =>
+            {
+                out.push(ClaudeEvent::AssistantText(text));
             }
-            Some("thinking") => {
-                if let Some(thinking) = block
-                    .get("thinking")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.is_empty())
-                {
-                    out.push(ClaudeEvent::AssistantThinking(
-                        thinking.to_owned(),
-                    ));
-                }
+            WireAssistantBlock::Thinking {
+                thinking: Some(thinking),
+            } if !thinking.is_empty() => {
+                out.push(ClaudeEvent::AssistantThinking(thinking));
             }
             _ => {}
         }
@@ -149,118 +306,74 @@ fn parse_assistant(val: &Value) -> Vec<ClaudeEvent> {
     out
 }
 
-fn parse_user(val: &Value) -> Vec<ClaudeEvent> {
-    let Some(content) = val
-        .get("message")
-        .and_then(|m| m.get("content"))
-        .and_then(Value::as_array)
-    else {
-        return Vec::new();
-    };
-    let details = val.get("tool_use_result").cloned();
+fn parse_user(
+    message: WireUserMessage,
+    details: Option<Value>,
+) -> Vec<ClaudeEvent> {
     let mut out = Vec::new();
-    for block in content {
-        if block.get("type").and_then(Value::as_str) != Some("tool_result") {
-            continue;
-        }
-        let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else {
+    for block in message.content {
+        let WireUserBlock::ToolResult {
+            tool_use_id: Some(tool_use_id),
+            is_error,
+            content,
+        } = block
+        else {
             continue;
         };
-        let is_error = block
-            .get("is_error")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-        let text = extract_tool_result_text(block.get("content"));
         out.push(ClaudeEvent::ToolResult {
-            tool_use_id: id.to_owned(),
-            text,
+            tool_use_id,
+            text: extract_tool_result_text(content),
             details: details.clone(),
-            is_error,
+            is_error: is_error.unwrap_or(false),
         });
     }
     out
 }
 
-fn extract_tool_result_text(content: Option<&Value>) -> String {
+fn extract_tool_result_text(content: Option<WireToolResultContent>) -> String {
     match content {
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(|item| {
-                if item.get("type").and_then(Value::as_str) == Some("text") {
-                    item.get("text").and_then(Value::as_str)
-                } else {
-                    item.as_str()
-                }
+        Some(WireToolResultContent::Text(s)) => s,
+        Some(WireToolResultContent::Parts(items)) => items
+            .into_iter()
+            .filter_map(|item| match item {
+                WireToolResultPart::Text(s) => Some(s),
+                WireToolResultPart::Block(WireToolResultBlock::Text {
+                    text,
+                }) => text,
+                WireToolResultPart::Block(WireToolResultBlock::Other)
+                | WireToolResultPart::Other(_) => None,
             })
             .collect::<Vec<_>>()
             .join("\n"),
-        Some(other) if !other.is_null() => other.to_string(),
+        Some(WireToolResultContent::Other(other)) if !other.is_null() => {
+            other.to_string()
+        }
         _ => String::new(),
     }
 }
 
-fn parse_result(val: &Value) -> Vec<ClaudeEvent> {
-    let session_id = val
-        .get("session_id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let is_error = val
-        .get("is_error")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let text = val
-        .get("result")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let usage = parse_usage(val);
-    vec![ClaudeEvent::Result {
-        session_id,
-        text,
-        is_error,
-        usage,
-    }]
-}
-
-fn parse_usage(val: &Value) -> Usage {
-    let u = val.get("usage");
-    let input = u
-        .and_then(|u| u.get("input_tokens"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let output = u
-        .and_then(|u| u.get("output_tokens"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let cache_read = u
-        .and_then(|u| u.get("cache_read_input_tokens"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let cache_write = u
-        .and_then(|u| u.get("cache_creation_input_tokens"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let reasoning = u
-        .and_then(|u| u.pointer("/output_tokens_details/thinking_tokens"))
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let total_cost = val
-        .get("total_cost_usd")
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0);
-    Usage {
-        input,
-        output,
-        cache_read,
-        cache_write,
-        reasoning: (reasoning > 0).then_some(reasoning),
-        total_tokens: input + output + cache_read + cache_write,
-        cost: UsageCost {
-            total: total_cost,
-            ..UsageCost::default()
-        },
+impl WireUsage {
+    fn into_usage(self, total_cost: f64) -> Usage {
+        let input = self.input_tokens.unwrap_or(0);
+        let output = self.output_tokens.unwrap_or(0);
+        let cache_read = self.cache_read_input_tokens.unwrap_or(0);
+        let cache_write = self.cache_creation_input_tokens.unwrap_or(0);
+        let reasoning = self
+            .output_tokens_details
+            .and_then(|d| d.thinking_tokens)
+            .unwrap_or(0);
+        Usage {
+            input,
+            output,
+            cache_read,
+            cache_write,
+            reasoning: (reasoning > 0).then_some(reasoning),
+            total_tokens: input + output + cache_read + cache_write,
+            cost: UsageCost {
+                total: total_cost,
+                ..UsageCost::default()
+            },
+        }
     }
 }
 

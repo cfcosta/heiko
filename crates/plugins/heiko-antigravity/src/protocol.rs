@@ -1,6 +1,7 @@
 //! Pure NDJSON parser for `agy --output-format stream-json`.
 
 use heiko_ai::message::Usage;
+use serde::Deserialize;
 use serde_json::Value;
 
 /// Parsed high-level events emitted by one line of `agy --output-format stream-json`.
@@ -33,149 +34,191 @@ pub enum AgyEvent {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "event")]
+enum WireLine {
+    #[serde(rename = "init")]
+    Init {
+        #[serde(default)]
+        conversation_id: Option<String>,
+    },
+    #[serde(rename = "step_update")]
+    StepUpdate {
+        #[serde(default)]
+        step_update: Option<WireStepUpdate>,
+    },
+    #[serde(rename = "result")]
+    Result {
+        #[serde(default)]
+        result: Option<WireResult>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "step_type")]
+enum WireStepUpdate {
+    #[serde(rename = "agent_response")]
+    AgentResponse {
+        #[serde(default)]
+        step_index: Option<u64>,
+        #[serde(default)]
+        state: Option<String>,
+        #[serde(default)]
+        text_delta: Option<String>,
+        #[serde(default)]
+        thinking_delta: Option<String>,
+        #[serde(default)]
+        usage: Option<WireUsage>,
+    },
+    #[serde(rename = "tool")]
+    Tool {
+        #[serde(default)]
+        step_index: Option<u64>,
+        #[serde(default)]
+        state: Option<String>,
+        #[serde(default)]
+        tool_name: Option<String>,
+        #[serde(default)]
+        tool_info: Option<WireToolInfo>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize, Default)]
+struct WireToolInfo {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default = "default_empty_object")]
+    parameters: Value,
+    #[serde(default)]
+    output: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+struct WireResult {
+    #[serde(default)]
+    conversation_id: Option<String>,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    response: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    usage: Option<WireUsage>,
+}
+
+#[derive(Deserialize, Default)]
+struct WireUsage {
+    #[serde(default)]
+    input_tokens: Option<u64>,
+    #[serde(default)]
+    output_tokens: Option<u64>,
+    #[serde(default)]
+    cache_read_tokens: Option<u64>,
+    #[serde(default)]
+    thinking_tokens: Option<u64>,
+    #[serde(default)]
+    total_tokens: Option<u64>,
+}
+
+fn default_empty_object() -> Value {
+    Value::Object(Default::default())
+}
+
 /// Parses one NDJSON line from `agy --output-format stream-json`.
 pub fn parse_line(line: &str) -> Option<AgyEvent> {
-    let val = serde_json::from_str::<Value>(line).ok()?;
-    let event = val.get("event").and_then(Value::as_str)?;
-    match event {
-        "init" => {
-            let cid = val
-                .get("conversation_id")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())?
-                .to_owned();
-            Some(AgyEvent::Init {
-                conversation_id: cid,
-            })
-        }
-        "step_update" => parse_step_update(val.get("step_update")?),
-        "result" => parse_result(val.get("result")?),
-        _ => None,
+    match serde_json::from_str::<WireLine>(line).ok()? {
+        WireLine::Init { conversation_id } => Some(AgyEvent::Init {
+            conversation_id: conversation_id.filter(|s| !s.is_empty())?,
+        }),
+        WireLine::StepUpdate {
+            step_update: Some(step),
+        } => parse_step_update(step),
+        WireLine::Result { result: Some(res) } => Some(parse_result(res)),
+        WireLine::StepUpdate { .. }
+        | WireLine::Result { .. }
+        | WireLine::Other => None,
     }
 }
 
-fn parse_step_update(step: &Value) -> Option<AgyEvent> {
-    let step_index =
-        step.get("step_index").and_then(Value::as_u64).unwrap_or(0);
-    let state = step
-        .get("state")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let step_type = step.get("step_type").and_then(Value::as_str)?;
-    match step_type {
-        "agent_response" => {
-            let text_delta = step
-                .get("text_delta")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            let thinking_delta = step
-                .get("thinking_delta")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-            let usage = step.get("usage").map(parse_usage);
-            Some(AgyEvent::AgentResponse {
-                step_index,
-                state,
-                text_delta,
-                thinking_delta,
-                usage,
-            })
-        }
-        "tool" => {
-            let tool_info = step.get("tool_info");
-            let tool_name = step
-                .get("tool_name")
-                .and_then(Value::as_str)
-                .or_else(|| {
-                    tool_info
-                        .and_then(|ti| ti.get("name"))
-                        .and_then(Value::as_str)
-                })
-                .unwrap_or("tool")
-                .to_owned();
-            let parameters = tool_info
-                .and_then(|ti| ti.get("parameters"))
-                .cloned()
-                .unwrap_or_else(|| Value::Object(Default::default()));
-            let output = tool_info
-                .and_then(|ti| ti.get("output"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            let error = tool_info
-                .and_then(|ti| ti.get("error"))
-                .and_then(Value::as_str)
-                .or_else(|| step.get("error").and_then(Value::as_str))
-                .map(str::to_owned);
+fn parse_step_update(step: WireStepUpdate) -> Option<AgyEvent> {
+    match step {
+        WireStepUpdate::AgentResponse {
+            step_index,
+            state,
+            text_delta,
+            thinking_delta,
+            usage,
+        } => Some(AgyEvent::AgentResponse {
+            step_index: step_index.unwrap_or(0),
+            state: state.unwrap_or_default(),
+            text_delta: text_delta.filter(|s| !s.is_empty()),
+            thinking_delta: thinking_delta.filter(|s| !s.is_empty()),
+            usage: usage.map(WireUsage::into_usage),
+        }),
+        WireStepUpdate::Tool {
+            step_index,
+            state,
+            tool_name,
+            tool_info,
+            error,
+        } => {
+            let (info_name, parameters, output, info_error) = match tool_info {
+                Some(info) => {
+                    (info.name, info.parameters, info.output, info.error)
+                }
+                None => (None, default_empty_object(), None, None),
+            };
             Some(AgyEvent::Tool {
-                step_index,
-                state,
-                tool_name,
+                step_index: step_index.unwrap_or(0),
+                state: state.unwrap_or_default(),
+                tool_name: tool_name
+                    .or(info_name)
+                    .unwrap_or_else(|| "tool".to_owned()),
                 parameters,
                 output,
-                error,
+                error: info_error.or(error),
             })
         }
-        _ => None,
+        WireStepUpdate::Other => None,
     }
 }
 
-fn parse_result(res: &Value) -> Option<AgyEvent> {
-    let conversation_id = res
-        .get("conversation_id")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let status = res
-        .get("status")
-        .and_then(Value::as_str)
-        .unwrap_or("SUCCESS")
-        .to_owned();
-    let response = res
-        .get("response")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let error = res
-        .get("error")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    let usage = res.get("usage").map(parse_usage).unwrap_or_default();
-    Some(AgyEvent::Result {
-        conversation_id,
-        status,
-        response,
-        error,
-        usage,
-    })
+fn parse_result(res: WireResult) -> AgyEvent {
+    AgyEvent::Result {
+        conversation_id: res.conversation_id.filter(|s| !s.is_empty()),
+        status: res.status.unwrap_or_else(|| "SUCCESS".to_owned()),
+        response: res.response.unwrap_or_default(),
+        error: res.error.filter(|s| !s.is_empty()),
+        usage: res.usage.map(WireUsage::into_usage).unwrap_or_default(),
+    }
 }
 
-fn parse_usage(u: &Value) -> Usage {
-    let input = u.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
-    let output = u.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
-    let cache_read = u
-        .get("cache_read_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let reasoning = u
-        .get("thinking_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0);
-    let total_tokens = u
-        .get("total_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(input + output + cache_read);
-    Usage {
-        input,
-        output,
-        cache_read,
-        cache_write: 0,
-        reasoning: (reasoning > 0).then_some(reasoning),
-        total_tokens,
-        cost: Default::default(),
+impl WireUsage {
+    fn into_usage(self) -> Usage {
+        let input = self.input_tokens.unwrap_or(0);
+        let output = self.output_tokens.unwrap_or(0);
+        let cache_read = self.cache_read_tokens.unwrap_or(0);
+        let reasoning = self.thinking_tokens.unwrap_or(0);
+        let total_tokens =
+            self.total_tokens.unwrap_or(input + output + cache_read);
+        Usage {
+            input,
+            output,
+            cache_read,
+            cache_write: 0,
+            reasoning: (reasoning > 0).then_some(reasoning),
+            total_tokens,
+            cost: Default::default(),
+        }
     }
 }
 
