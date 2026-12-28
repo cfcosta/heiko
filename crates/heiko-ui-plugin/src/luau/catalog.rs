@@ -10,6 +10,7 @@ use crate::Seam;
 
 /// The host plugin's name, shared by the registry and both clients.
 pub const MANAGER: &str = "heiko-luau-plugins";
+pub const MANAGER_PAGE: &str = "luau-plugins";
 
 /// What a plugin may reach. The host refuses anything else.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

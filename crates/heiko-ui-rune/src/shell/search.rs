@@ -262,18 +262,6 @@ pub(super) fn dialog(
         .child(content)
 }
 
-fn desktop_phones_route(is_phone: bool) -> Option<Route> {
-    if is_phone {
-        return None;
-    }
-    heiko_ui_state::plugins::registry().get("heiko-phones")?;
-    Some(Route::Plugin {
-        plugin: "heiko-phones".to_owned(),
-        page: "phones".to_owned(),
-        params: Default::default(),
-    })
-}
-
 struct Entry {
     label: String,
     meta: String,
@@ -296,14 +284,8 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     };
 
-    // 1. Core screens (with desktop Phones routed to the `heiko-phones` plugin).
-    let phones_target = desktop_phones_route(layout.is_phone())
-        .map(SearchTarget::Route)
-        .unwrap_or_else(|| {
-            SearchTarget::Route(Route::Pair(
-                heiko_ui_state::pairing::PairStep::Welcome,
-            ))
-        });
+    let phones_target =
+        SearchTarget::Route(super::phones_route(layout.is_phone()));
     let mut routes: Vec<(&str, SearchTarget)> = vec![
         ("Inbox", SearchTarget::Route(Route::inbox())),
         ("New run", SearchTarget::Route(Route::NewRun)),

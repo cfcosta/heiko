@@ -33,6 +33,16 @@ pub(crate) use luau_root::{
     reconcile_account_slices,
 };
 
+/// Desktop manages paired devices. A phone connects to a computer.
+fn phones_route(compact: bool) -> Route {
+    use heiko_ui_plugin::phones::{NAME, PAGE};
+    if !compact && heiko_ui_state::plugins::registry().get(NAME).is_some() {
+        Route::plugin_page(NAME, PAGE)
+    } else {
+        Route::Pair(heiko_ui_state::pairing::PairStep::Welcome)
+    }
+}
+
 /// Top-level Rune view function for Heiko's shell.
 pub fn view(s: &RuneShellState, cx: &mut Cx<RuneShellState>) -> El {
     frame::render(s, cx, |state, frame| match &state.window_root {

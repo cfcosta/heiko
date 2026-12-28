@@ -5,7 +5,10 @@ use std::{sync::Arc, time::Duration};
 
 use heiko_agent::event::RunEvent;
 use heiko_crdt::dot::{HlcClock, ReplicaId};
-use heiko_ui_plugin::app::{Feed, Sink};
+use heiko_ui_plugin::{
+    app::{Feed, Sink},
+    phones::{Act, NAME, PhonesData, ShownCode},
+};
 #[cfg(test)]
 use heiko_ui_state::class_a::ClassAState;
 use heiko_ui_state::{
@@ -13,26 +16,6 @@ use heiko_ui_state::{
     update::HostUpdate,
     workspace::Synced,
 };
-use serde::Deserialize;
-
-const DEFAULT_PHONES_PLUGIN: &str = "phones";
-
-#[derive(Debug, Default, Deserialize)]
-struct PhonesStatus {
-    listening: Option<String>,
-    code: Option<ShownCode>,
-    #[serde(default)]
-    paired: Vec<serde_json::Value>,
-    error: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ShownCode {
-    text: String,
-    address: String,
-    secret: String,
-    certificate: String,
-}
 
 #[cfg(test)]
 use crate::mirror::{Ask, MirrorEffect, MirrorTarget};
@@ -42,25 +25,13 @@ use crate::{
 };
 
 /// Configuration for running `heiko serve`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ServeConfig {
-    /// Plugin name carrying the remote server (supplied by the app binary).
-    pub phones_plugin: String,
     /// Optional explicit `(ip, port)` listener address override.
     pub listen: Option<(String, u16)>,
     /// Open and display a pairing QR code on startup even if phones are
     /// already paired.
     pub pair: bool,
-}
-
-impl Default for ServeConfig {
-    fn default() -> Self {
-        Self {
-            phones_plugin: DEFAULT_PHONES_PLUGIN.to_owned(),
-            listen: None,
-            pair: false,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -253,14 +224,13 @@ fn print_pairing_code(code: &ShownCode) {
     println!();
 }
 
-async fn phones_status(
-    host: &Host,
-    plugin: &str,
-) -> anyhow::Result<PhonesStatus> {
+async fn phones_status(host: &Host) -> anyhow::Result<PhonesData> {
     let reply = host
-        .plugin_act(plugin, serde_json::json!({ "act": "status" }))
+        .plugin_act(NAME, serde_json::to_value(Act::Status)?)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("{plugin} did not return status"))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!("The phone listener did not return its status")
+        })?;
     Ok(serde_json::from_value(reply)?)
 }
 
@@ -339,31 +309,24 @@ async fn serve_driven(
     channels: HostChannels,
     config: ServeConfig,
 ) -> anyhow::Result<()> {
-    let plugin = config.phones_plugin;
     let closed = channels.closed.clone();
     let mirror_task = run_headless_mirror(host.clone(), channels);
 
     if let Some((ip, port)) = config.listen {
-        host.plugin_act(
-            &plugin,
-            serde_json::json!({ "act": "listen", "ip": ip, "port": port }),
-        )
-        .await?;
+        host.plugin_act(NAME, serde_json::to_value(Act::Listen { ip, port })?)
+            .await?;
     }
-    host.plugin_act(
-        &plugin,
-        serde_json::json!({ "act": "allow", "allow": true }),
-    )
-    .await?;
+    host.plugin_act(NAME, serde_json::to_value(Act::Allow { allow: true })?)
+        .await?;
 
     // Wait briefly for the TLS WebSocket listener to bind.
-    let mut status = phones_status(&host, &plugin).await?;
+    let mut status = phones_status(&host).await?;
     for _ in 0..40 {
         if status.listening.is_some() || status.error.is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
-        status = phones_status(&host, &plugin).await?;
+        status = phones_status(&host).await?;
     }
 
     if let Some(error) = &status.error {
@@ -377,9 +340,9 @@ async fn serve_driven(
     println!("Paired devices: {}", status.paired.len());
 
     if config.pair || status.paired.is_empty() {
-        host.plugin_act(&plugin, serde_json::json!({ "act": "show-code" }))
+        host.plugin_act(NAME, serde_json::to_value(Act::ShowCode)?)
             .await?;
-        let with_code = phones_status(&host, &plugin).await?;
+        let with_code = phones_status(&host).await?;
         if let Some(code) = &with_code.code {
             print_pairing_code(code);
         }

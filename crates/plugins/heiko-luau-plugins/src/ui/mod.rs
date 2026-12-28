@@ -57,6 +57,8 @@ pub use commands::read_command;
 use commands::{command_popover, commands, run_command, start_plugin_chat};
 use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PROJECT, allow_card};
 pub use embed::{PAGE_PARAM, PROJECT_PARAM, embed, embed_page};
+/// The page of the person's own plugins, and, with an entry, of one.
+pub use heiko_ui_plugin::luau::catalog::MANAGER_PAGE as PAGE;
 use pages::page;
 pub use pages::{PageParams, entry_link, page_link};
 use run::{
@@ -70,9 +72,6 @@ use run::{
     user_message,
 };
 pub use state::{PluginState, RewriteEntry, State};
-
-/// The page of the person's own plugins, and, with an entry, of one.
-pub const PAGE: &str = "luau-plugins";
 
 /// The command that writes or changes a plugin.
 const COMMAND: &str = "plugin";

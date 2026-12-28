@@ -269,8 +269,8 @@ impl Route {
             return None;
         };
         let get = |key| params.get(key).map(String::as_str);
-        if plugin != "heiko-luau-plugins"
-            || page != "luau-plugins"
+        if plugin != heiko_ui_plugin::luau::catalog::MANAGER
+            || page != heiko_ui_plugin::luau::catalog::MANAGER_PAGE
             || get("entry") != Some("heiko-issues")
             || get("page") != Some("board")
             || get("view").is_some_and(|view| view != "graph")

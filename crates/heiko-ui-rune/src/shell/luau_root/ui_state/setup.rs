@@ -23,7 +23,11 @@ use heiko_ui_client::bridge::state::setup::{
     SetupStepRef,
 };
 use heiko_ui_data::format::counted;
-use heiko_ui_plugin::{ENTRY, points::SetupAt};
+use heiko_ui_plugin::{
+    ENTRY,
+    phones::{NAME as PHONES_PLUGIN, PAGE as PHONES_PAGE},
+    points::SetupAt,
+};
 use heiko_ui_state::{
     catalog::Repo,
     pairing::{PairStep, Progress as PairProgress},
@@ -46,9 +50,6 @@ use crate::{
         ui_state::setup_helpers as repository_add,
     },
 };
-
-const PHONES_PLUGIN: &str = "heiko-phones";
-const PHONES_PAGE: &str = "phones";
 const MAX_ADDRESSES: usize = 64;
 const MAX_PAIRED: usize = 256;
 const SETUP_PROVIDER_SLOT: &str = "native/setup-provider";
@@ -463,8 +464,8 @@ fn capture_settings(
         return None;
     };
     let is_settings = page == "settings"
-        || (plugin == "heiko-luau-plugins"
-            && page == "luau-plugins"
+        || (plugin == heiko_ui_plugin::luau::catalog::MANAGER
+            && page == heiko_ui_plugin::luau::catalog::MANAGER_PAGE
             && params.contains_key(ENTRY)
             && params.get("page").is_none_or(|page| page == "settings"));
 

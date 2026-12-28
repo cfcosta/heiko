@@ -46,9 +46,10 @@ use crate::{
 };
 
 const ACTIVE_WORK_MAX_ROWS: usize = 64;
-pub(in crate::shell::luau_root) use heiko_ui_plugin::luau::catalog::MANAGER;
-
-pub(in crate::shell::luau_root) const MANAGER_PAGE: &str = "luau-plugins";
+pub(in crate::shell::luau_root) use heiko_ui_plugin::luau::catalog::{
+    MANAGER,
+    MANAGER_PAGE,
+};
 const SIDEBAR_KEY: &str = "desktop-sidebar";
 const PHONE_DRAWER_KEY: &str = "phone-sidebar";
 
@@ -505,12 +506,9 @@ fn capture_sidebar(
         ),
     );
 
-    let phones_selected = if !compact
-        && registry().get("heiko-phones").is_some()
-    {
-        matches!(&route, Route::Plugin { plugin, .. } if plugin == "heiko-phones")
-    } else {
-        matches!(route, Route::Pair(_))
+    let phones_selected = match crate::shell::phones_route(compact) {
+        Route::Pair(_) => matches!(route, Route::Pair(_)),
+        target => route == target,
     };
     for (id, label, selected) in [
         ("nav-plugins", "Plugins", route == Route::Plugins),

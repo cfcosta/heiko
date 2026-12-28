@@ -1295,7 +1295,6 @@ fn run_serve(args: ServeArgs) {
         }
     };
     let serve_config = heiko_ui::serve::ServeConfig {
-        phones_plugin: heiko_phones::NAME.to_owned(),
         listen: args.listen,
         pair: args.pair,
     };

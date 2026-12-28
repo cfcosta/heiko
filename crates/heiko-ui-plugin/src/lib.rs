@@ -43,6 +43,7 @@ pub mod manifest;
 pub mod model;
 pub mod model_cache;
 pub mod notify;
+pub mod phones;
 pub mod points;
 pub mod pr_draft;
 pub mod provider;

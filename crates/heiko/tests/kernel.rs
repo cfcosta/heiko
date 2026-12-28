@@ -9,14 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Where a plugin may still be named, and why. `*` is every plugin.
+/// Where a plugin may still be named, and why.
 const ALLOWED: &[(&str, &str, &str)] = &[
-    (
-        "heiko-ui/src/hosted.rs",
-        "*",
-        "the host halves heiko-ui gives the plugins: the app's composition, \
-         as heiko-plugins is the interface's",
-    ),
     (
         "heiko-ui-kit-rune/src/assets.rs",
         "heiko_memory",
@@ -26,21 +20,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "heiko-ui-plugin/src/agents/overview.rs",
         "heiko_agents",
         "the shared agent overview declares its plugin identifier",
-    ),
-    (
-        "heiko-ui-rune/src/plugins.rs",
-        "heiko_luau_plugins",
-        "plugin registry projects Luau plugin overview from heiko-luau-plugins",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/native_slots/agents.rs",
-        "heiko_luau_plugins",
-        "Luau root agents native slot queries heiko-luau-plugins manager",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/native_slots/phones_management.rs",
-        "heiko_phones",
-        "Luau root phones management slot binds heiko-phones",
     ),
     (
         "heiko-ui-rune/src/shell/luau_root/oauth_adapter.rs",
@@ -58,64 +37,9 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root OAuth adapter binds heiko-openrouter settings",
     ),
     (
-        "heiko-ui-rune/src/shell/luau_root/ui_dispatch/nav.rs",
-        "heiko_phones",
-        "Luau root navigation opens the heiko-phones plugin surface",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_dispatch/setup.rs",
-        "heiko_phones",
-        "Luau root setup dispatch routes to heiko-phones",
-    ),
-    (
         "heiko-ui-rune/src/shell/luau_root/ui_state.rs",
         "heiko_tools",
         "Luau root UI state projects enabled heiko-tools state",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/plugin_details.rs",
-        "heiko_luau_plugins",
-        "Luau root plugin details UI state projects heiko-luau-plugins data",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/models/agent_keys.rs",
-        "heiko_agents",
-        "Luau root agent keys model reads heiko-agents catalog data",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/models/decide_settings.rs",
-        "heiko_decide",
-        "Luau root decide settings model binds heiko-decide settings",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/nav.rs",
-        "heiko_luau_plugins",
-        "Luau root nav state projects heiko-luau-plugins entries",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/nav.rs",
-        "heiko_phones",
-        "Luau root nav state exposes the heiko-phones plugin surface",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/setup.rs",
-        "heiko_luau_plugins",
-        "Luau root setup state projects heiko-luau-plugins setup steps",
-    ),
-    (
-        "heiko-ui-rune/src/shell/luau_root/ui_state/setup.rs",
-        "heiko_phones",
-        "Luau root setup state projects heiko-phones setup steps",
-    ),
-    (
-        "heiko-ui-rune/src/shell/search.rs",
-        "heiko_phones",
-        "shell search routes to the heiko-phones plugin surface",
-    ),
-    (
-        "heiko-ui-rune/src/state.rs",
-        "heiko_luau_plugins",
-        "shell state projects Luau plugin state from heiko-luau-plugins",
     ),
     (
         "heiko-ui-state/src/route.rs",
@@ -123,9 +47,19 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "route classification recognizes heiko-issues pages",
     ),
     (
-        "heiko-ui-state/src/route.rs",
+        "heiko-ui-plugin/src/decide.rs",
+        "heiko_decide",
+        "the shared decision service contract declares its plugin identifier",
+    ),
+    (
+        "heiko-ui-plugin/src/luau/catalog.rs",
         "heiko_luau_plugins",
-        "route classification recognizes heiko-luau-plugins pages",
+        "the shared plugin catalog declares its manager identifier",
+    ),
+    (
+        "heiko-ui-plugin/src/phones.rs",
+        "heiko_phones",
+        "the pairing and listener contract declares its plugin identifier",
     ),
 ];
 
@@ -259,9 +193,9 @@ fn the_kernel_names_no_plugin_but_what_is_listed() {
         }
     }
     let allowed = |file: &str, plugin: &str| {
-        ALLOWED.iter().any(|(at, name, _)| {
-            *at == file && (*name == "*" || *name == plugin)
-        })
+        ALLOWED
+            .iter()
+            .any(|(at, name, _)| *at == file && *name == plugin)
     };
     let named: Vec<String> = found
         .iter()
@@ -280,10 +214,9 @@ fn the_kernel_names_no_plugin_but_what_is_listed() {
     let stale: Vec<String> = ALLOWED
         .iter()
         .filter(|(file, plugin, _)| {
-            *plugin != "*"
-                && !found
-                    .get(*file)
-                    .is_some_and(|names| names.contains(*plugin))
+            !found
+                .get(*file)
+                .is_some_and(|names| names.contains(*plugin))
         })
         .map(|(file, plugin, _)| format!("{file} no longer names {plugin}"))
         .collect();

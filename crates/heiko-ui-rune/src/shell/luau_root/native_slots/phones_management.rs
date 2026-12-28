@@ -39,8 +39,7 @@ use crate::{
 
 pub(crate) const PAIRING_SLOT: &str = "native/phones-pairing";
 
-const PLUGIN: &str = "heiko-phones";
-const PAGE: &str = "phones";
+use heiko_ui_plugin::phones::{NAME as PLUGIN, PAGE};
 const QR_KEY: &str = "phones-pairing-qr";
 const QR_SIZE: f32 = 180.0;
 const CERTIFICATE_GROUPS: usize = 3;

@@ -1,6 +1,9 @@
 //! Direct Luau dispatch handlers for Setup, Pairing, Phones, and Repositories screens.
 
-use heiko_ui_plugin::points::{SetupAt, SetupView};
+use heiko_ui_plugin::{
+    phones::{NAME as PHONES_PLUGIN, PAGE as PHONES_PAGE},
+    points::{SetupAt, SetupView},
+};
 use heiko_ui_state::{
     pairing::{PairRequest, PairStep, PairingUpdate, Progress as PairProgress},
     route::Route,
@@ -25,9 +28,6 @@ use crate::{
         ui_state::setup_helpers as repository_add,
     },
 };
-
-const PHONES_PLUGIN: &str = "heiko-phones";
-const PHONES_PAGE: &str = "phones";
 const MAX_ADDRESSES: usize = 64;
 const MAX_PAIRED: usize = 256;
 

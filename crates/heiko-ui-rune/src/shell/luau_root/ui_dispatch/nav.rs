@@ -10,7 +10,6 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{
     pairing::PairStep,
-    plugins::registry,
     route::{IssuesView, Route, Tab as WorkspaceTab},
 };
 use serde_json::Value;
@@ -293,18 +292,9 @@ fn resolve_sidebar_target(
         "nav-history" => return Some(SidebarTarget::Route(Route::History)),
         "nav-models" => return Some(SidebarTarget::Route(Route::Models)),
         "nav-pairing" => {
-            return Some(
-                if !compact && registry().get("heiko-phones").is_some() {
-                    SidebarTarget::Route(Route::plugin_page(
-                        "heiko-phones",
-                        "phones",
-                    ))
-                } else {
-                    SidebarTarget::Route(Route::Pair(
-                        heiko_ui_state::pairing::PairStep::Welcome,
-                    ))
-                },
-            );
+            return Some(SidebarTarget::Route(crate::shell::phones_route(
+                compact,
+            )));
         }
         _ => {}
     }

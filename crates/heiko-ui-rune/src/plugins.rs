@@ -599,7 +599,7 @@ pub fn apply_plugin_request(
         }
         Request::AuthorPlugin { checkout, text } => {
             state.update_workspace(|ws| {
-                if plugin != "heiko-luau-plugins"
+                if plugin != heiko_ui_plugin::luau::catalog::MANAGER
                     || ws.synced.catalog.plugin_source() != Some(&checkout)
                 {
                     return ((), Vec::new());
@@ -1089,7 +1089,7 @@ mod tests {
             state.set_composer_text(text);
         }
         let plugin_route = Route::Plugin {
-            plugin: "heiko-luau-plugins".into(),
+            plugin: heiko_ui_plugin::luau::catalog::MANAGER.into(),
             page: "yours".into(),
             params: BTreeMap::new(),
         };
@@ -1129,7 +1129,7 @@ end }
 
             apply_plugin_request(
                 state,
-                "heiko-luau-plugins",
+                heiko_ui_plugin::luau::catalog::MANAGER,
                 Request::Composer("/plugin ".to_owned()),
             );
             assert!(state.take_workspace_events().iter().all(
@@ -1256,12 +1256,12 @@ end }
         let mut state = RuneShellState::new_workspace(1280.0);
         apply_plugin_request(
             &mut state,
-            "heiko-luau-plugins",
+            heiko_ui_plugin::luau::catalog::MANAGER,
             Request::Copy("ABCD-1234".to_owned()),
         );
         apply_plugin_request(
             &mut state,
-            "heiko-luau-plugins",
+            heiko_ui_plugin::luau::catalog::MANAGER,
             Request::OpenUrl("https://github.com/login/device".to_owned()),
         );
         apply_plugin_request(
@@ -1297,7 +1297,10 @@ end }
         {
             let mut cache = state.fetched_trees.lock().unwrap();
             cache.insert(
-                ("heiko-luau-plugins".to_owned(), "setup-key".to_owned()),
+                (
+                    heiko_ui_plugin::luau::catalog::MANAGER.to_owned(),
+                    "setup-key".to_owned(),
+                ),
                 None,
             );
             cache.insert(
@@ -1308,7 +1311,7 @@ end }
         {
             let mut pending = state.pending_fetches.lock().unwrap();
             pending.push((
-                "heiko-luau-plugins".to_owned(),
+                heiko_ui_plugin::luau::catalog::MANAGER.to_owned(),
                 "setup-key".to_owned(),
                 serde_json::json!({}),
             ));
@@ -1321,13 +1324,13 @@ end }
 
         apply_plugin_request(
             &mut state,
-            "heiko-luau-plugins",
+            heiko_ui_plugin::luau::catalog::MANAGER,
             Request::Refresh,
         );
 
         let cache = state.fetched_trees.lock().unwrap();
         assert!(!cache.contains_key(&(
-            "heiko-luau-plugins".to_owned(),
+            heiko_ui_plugin::luau::catalog::MANAGER.to_owned(),
             "setup-key".to_owned(),
         )));
         assert!(cache.contains_key(&(
