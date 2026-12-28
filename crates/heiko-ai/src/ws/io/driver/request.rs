@@ -14,10 +14,10 @@ use tokio::time::Instant;
 
 use super::{deadline::EXPIRED, queue::Events};
 use crate::{
-    event::{Accumulator, AssistantEvent, ErrorReason},
-    message::{Timestamp, Usage},
+    event::{AssistantEvent, ErrorReason, Grammar, GrammarError},
+    message::{AssistantBlock, Timestamp, Usage},
     refusal::Refusal,
-    responses::{input::response_items, stream::StreamProcessor},
+    responses::{input::completed_items, stream::StreamProcessor},
     retry::{AttemptOutcome, Class, activity::Activity},
     ws::{
         io::connection::SocketError,
@@ -42,36 +42,28 @@ pub(super) struct Request {
 /// One attempt's stream, from the connection it was sent on.
 pub(super) struct Attempt {
     processor: StreamProcessor,
-    /// Check the same grammar as the caller and retain completed blocks
-    /// for the next turn on this connection.
-    accumulator: Accumulator,
+    grammar: Grammar,
+    blocks: Vec<AssistantBlock>,
 }
 
 impl Attempt {
-    /// Continuation needs only the authoritative blocks from the End
-    /// events. Validate every delta with the same grammar as the caller
-    /// without copying or accumulating partial strings a second time.
-    fn record(
-        &mut self,
-        event: &AssistantEvent,
-    ) -> Result<(), crate::event::GrammarError> {
-        use AssistantEvent::{TextDelta, ThinkingDelta, ToolCallDelta};
-
-        self.accumulator.push(match *event {
-            TextDelta { index, .. } => TextDelta {
-                index,
-                delta: String::new(),
-            },
-            ThinkingDelta { index, .. } => ThinkingDelta {
-                index,
-                delta: String::new(),
-            },
-            ToolCallDelta { index, .. } => ToolCallDelta {
-                index,
-                delta: String::new(),
-            },
-            _ => event.clone(),
-        })
+    /// Validate borrowed fragments. Only authoritative blocks belong to
+    /// the next request, including any corrected arguments or signatures.
+    fn record(&mut self, event: &AssistantEvent) -> Result<(), GrammarError> {
+        self.grammar.check(event)?;
+        self.blocks.push(match event {
+            AssistantEvent::TextEnd { content, .. } => {
+                AssistantBlock::Text(content.clone())
+            }
+            AssistantEvent::ThinkingEnd { content, .. } => {
+                AssistantBlock::Thinking(content.clone())
+            }
+            AssistantEvent::ToolCallEnd { tool_call, .. } => {
+                AssistantBlock::ToolCall(tool_call.clone())
+            }
+            _ => return Ok(()),
+        });
+        Ok(())
     }
 }
 
@@ -144,7 +136,8 @@ impl Request {
         self.activity.dispatch();
         Attempt {
             processor: StreamProcessor::new(self.model.clone(), self.timestamp),
-            accumulator: Accumulator::new(),
+            grammar: Grammar::default(),
+            blocks: Vec::new(),
         }
     }
 
@@ -160,28 +153,6 @@ impl Request {
             self.start_sent = true;
         }
         self.events.send(event);
-    }
-
-    /// Keeps `event` in `attempt`'s stream and sends it to the caller.
-    fn forward(
-        &mut self,
-        attempt: &mut Attempt,
-        event: AssistantEvent,
-        context: &mut Effects,
-    ) -> Result<(), &'static str> {
-        attempt
-            .record(&event)
-            .map_err(|_| "invalid WebSocket event sequence")?;
-        if matches!(
-            event,
-            AssistantEvent::Start { .. } | AssistantEvent::Error { .. }
-        ) {
-            self.send(event);
-            Ok(())
-        } else {
-            context.pending.push(event);
-            Ok(())
-        }
     }
 
     fn abort(
@@ -413,6 +384,13 @@ impl Request {
             context.progress = true;
         }
         for event in events {
+            if attempt.record(&event).is_err() {
+                return self.abort(
+                    context,
+                    "invalid WebSocket event sequence",
+                    attempt.processor.usage(),
+                );
+            }
             if let AssistantEvent::Error { usage, .. }
             | AssistantEvent::Done { usage, .. } = &event
                 && let Err(reason) = self.events.flush(&mut context.pending)
@@ -441,44 +419,18 @@ impl Request {
                     });
                     return Transition(State::held(event));
                 }
-                AssistantEvent::Done { .. } => {
-                    let mut accumulator =
-                        std::mem::take(&mut attempt.accumulator);
-                    let message = match accumulator.push(event.clone()) {
-                        Ok(()) => accumulator.finish(),
-                        Err(error) => Err(error),
-                    };
-                    let message = match message {
-                        Ok(message) => message,
-                        // The stream does not hold up, so it cannot be
-                        // done: the request fails as the server's answer
-                        // would.
-                        Err(error) => {
-                            self.activity.finish(AttemptOutcome::Interrupted);
-                            context
-                                .lane
-                                .push(lane::Event::ServerError { code: None });
-                            return Transition(State::held(
-                                AssistantEvent::Error {
-                                    reason: ErrorReason::Error,
-                                    message: format!(
-                                        "The response did not hold up: {error}"
-                                    ),
-                                    usage: attempt.processor.usage(),
-                                    class: Class::Fatal,
-                                },
-                            ));
-                        }
-                    };
+                AssistantEvent::Done {
+                    ref response_id, ..
+                } => {
+                    context.lane.push(lane::Event::Completed {
+                        response_id: response_id.clone().unwrap_or_default(),
+                        output_items: completed_items(
+                            response_id.as_deref(),
+                            &attempt.blocks,
+                        ),
+                    });
                     self.activity.finish(AttemptOutcome::Completed);
                     self.send(event);
-                    context.lane.push(lane::Event::Completed {
-                        response_id: message
-                            .response_id
-                            .clone()
-                            .unwrap_or_default(),
-                        output_items: response_items(&message),
-                    });
                     return Transition(State::over());
                 }
                 _ => {
@@ -488,12 +440,10 @@ impl Request {
                         context.progress = true;
                     }
                     context.progress |= self.activity.observe(&event);
-                    if let Err(reason) = self.forward(attempt, event, context) {
-                        return self.abort(
-                            context,
-                            reason,
-                            attempt.processor.usage(),
-                        );
+                    if start {
+                        self.send(event);
+                    } else {
+                        context.pending.push(event);
                     }
                 }
             }

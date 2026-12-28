@@ -188,12 +188,10 @@ pub struct GrammarError {
 /// stream grammar as it goes.
 #[derive(Debug, Default)]
 pub struct Accumulator {
-    position: usize,
+    grammar: Grammar,
     message: Option<AssistantMessage>,
-    open: Option<OpenBlock>,
     /// Raw JSON of the open tool call's arguments, as streamed so far.
     arguments: String,
-    finished: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,6 +199,91 @@ enum OpenBlock {
     Text(usize),
     Thinking(usize),
     ToolCall(usize),
+}
+
+/// Borrowed validation is shared by live assembly and socket continuation.
+/// Only accepted events can change the current block.
+#[derive(Debug, Default)]
+pub(crate) struct Grammar {
+    position: usize,
+    phase: response::Phase,
+    next: usize,
+    open: Option<OpenBlock>,
+}
+
+impl Grammar {
+    #[inline]
+    pub(crate) fn check(
+        &mut self,
+        event: &AssistantEvent,
+    ) -> Result<(), GrammarError> {
+        use AssistantEvent::*;
+        use OpenBlock::*;
+        use response::Phase::*;
+
+        let position = self.position;
+        self.position += 1;
+        let fail = |reason| Err(GrammarError { position, reason });
+        let opening = |index| self.open.is_none() && index == self.next;
+        match *event {
+            _ if self.phase == Finished => {
+                return fail("event after the terminal event");
+            }
+            Start { .. } if self.phase == Opening => self.phase = Streaming,
+            _ if self.phase == Opening => {
+                return fail("stream must begin with Start");
+            }
+            Start { .. } => return fail("second Start"),
+            TextStart { index } if opening(index) => {
+                self.open = Some(Text(index))
+            }
+            ThinkingStart { index } if opening(index) => {
+                self.open = Some(Thinking(index))
+            }
+            ToolCallStart { index, .. } if opening(index) => {
+                self.open = Some(ToolCall(index))
+            }
+            TextStart { .. } => return fail("TextStart out of sequence"),
+            ThinkingStart { .. } => {
+                return fail("ThinkingStart out of sequence");
+            }
+            ToolCallStart { .. } => {
+                return fail("ToolCallStart out of sequence");
+            }
+            TextDelta { index, .. } if self.open != Some(Text(index)) => {
+                return fail("TextDelta for a block that is not open");
+            }
+            ThinkingDelta { index, .. }
+                if self.open != Some(Thinking(index)) =>
+            {
+                return fail("ThinkingDelta for a block that is not open");
+            }
+            ToolCallDelta { index, .. }
+                if self.open != Some(ToolCall(index)) =>
+            {
+                return fail("ToolCallDelta for a block that is not open");
+            }
+            TextDelta { .. } | ThinkingDelta { .. } | ToolCallDelta { .. } => {}
+            TextEnd { index, .. } if self.open != Some(Text(index)) => {
+                return fail("TextEnd for a block that is not open");
+            }
+            ThinkingEnd { index, .. } if self.open != Some(Thinking(index)) => {
+                return fail("ThinkingEnd for a block that is not open");
+            }
+            ToolCallEnd { index, .. } if self.open != Some(ToolCall(index)) => {
+                return fail("ToolCallEnd for a block that is not open");
+            }
+            TextEnd { .. } | ThinkingEnd { .. } | ToolCallEnd { .. } => {
+                self.open = None;
+                self.next += 1;
+            }
+            Done { .. } if self.open.is_some() => {
+                return fail("Done while a block is open");
+            }
+            Done { .. } | Error { .. } => self.phase = Finished,
+        }
+        Ok(())
+    }
 }
 
 impl Accumulator {
@@ -227,13 +310,13 @@ impl Accumulator {
 
     /// The raw JSON arguments streamed so far for the open tool call.
     pub fn partial_arguments(&self) -> Option<&str> {
-        matches!(self.open, Some(OpenBlock::ToolCall(_)))
+        matches!(self.grammar.open, Some(OpenBlock::ToolCall(_)))
             .then_some(self.arguments.as_str())
     }
 
     /// Whether a terminal event has been applied.
     pub fn is_finished(&self) -> bool {
-        self.finished
+        self.grammar.phase == response::Phase::Finished
     }
 
     /// What a response cut off mid-stream leaves to keep: its finished
@@ -244,7 +327,7 @@ impl Accumulator {
     /// response that did not end. `None` when nothing is left.
     pub fn cut(self) -> Option<AssistantMessage> {
         let mut message = self.message?;
-        match self.open {
+        match self.grammar.open {
             Some(OpenBlock::Thinking(index) | OpenBlock::ToolCall(index)) => {
                 message.content.truncate(index);
             }
@@ -278,9 +361,13 @@ impl Accumulator {
     /// The final message, once a terminal event has been applied.
     pub fn finish(self) -> Result<AssistantMessage, GrammarError> {
         match self.message {
-            Some(message) if self.finished => Ok(message),
+            Some(message)
+                if self.grammar.phase == response::Phase::Finished =>
+            {
+                Ok(message)
+            }
             _ => Err(GrammarError {
-                position: self.position,
+                position: self.grammar.position,
                 reason: "stream ended without a terminal event",
             }),
         }
@@ -303,55 +390,35 @@ impl Accumulator {
         &mut self,
         event: AssistantEvent,
     ) -> Result<Update<'_>, GrammarError> {
-        let position = self.position;
-        self.position += 1;
-        let fail = |reason| Err(GrammarError { position, reason });
-        if self.finished {
-            return fail("event after the terminal event");
+        self.grammar.check(&event)?;
+        if let AssistantEvent::Start {
+            model,
+            response_id,
+            timestamp,
+        } = event
+        {
+            self.message = Some(AssistantMessage {
+                model,
+                timestamp,
+                response_id,
+                content: Vec::new(),
+                usage: Usage::default(),
+                stop_reason: StopReason::Stop,
+                error_message: None,
+            });
+            return Ok(Update::Boundary);
         }
-        let message = match &mut self.message {
-            Some(message) => message,
-            empty @ None => {
-                let AssistantEvent::Start {
-                    model,
-                    response_id,
-                    timestamp,
-                } = event
-                else {
-                    return fail("stream must begin with Start");
-                };
-                *empty = Some(AssistantMessage {
-                    content: Vec::new(),
-                    model,
-                    response_id,
-                    usage: Usage::default(),
-                    stop_reason: StopReason::Stop,
-                    error_message: None,
-                    timestamp,
-                });
-                return Ok(Update::Boundary);
-            }
-        };
-        let next = message.content.len();
-
+        let message = self.message.as_mut().expect("validated Start");
         match event {
-            AssistantEvent::Start { .. } => fail("second Start"),
-
-            AssistantEvent::TextStart { index } => {
-                if self.open.is_some() || index != next {
-                    return fail("TextStart out of sequence");
-                }
+            AssistantEvent::Start { .. } => unreachable!("handled above"),
+            AssistantEvent::TextStart { .. } => {
                 message.content.push(AssistantBlock::Text(TextContent {
                     text: String::new(),
                     text_signature: None,
                 }));
-                self.open = Some(OpenBlock::Text(index));
                 Ok(Update::Boundary)
             }
             AssistantEvent::TextDelta { index, delta } => {
-                if self.open != Some(OpenBlock::Text(index)) {
-                    return fail("TextDelta for a block that is not open");
-                }
                 if let Some(AssistantBlock::Text(block)) =
                     message.content.last_mut()
                 {
@@ -360,18 +427,11 @@ impl Accumulator {
                 Ok(Update::Fragment(Delta::Text { index, delta }))
             }
             AssistantEvent::TextEnd { index, content } => {
-                if self.open != Some(OpenBlock::Text(index)) {
-                    return fail("TextEnd for a block that is not open");
-                }
                 message.content[index] = AssistantBlock::Text(content);
-                self.open = None;
                 Ok(Update::Boundary)
             }
 
-            AssistantEvent::ThinkingStart { index } => {
-                if self.open.is_some() || index != next {
-                    return fail("ThinkingStart out of sequence");
-                }
+            AssistantEvent::ThinkingStart { .. } => {
                 message.content.push(AssistantBlock::Thinking(
                     ThinkingContent {
                         thinking: String::new(),
@@ -379,13 +439,9 @@ impl Accumulator {
                         redacted: None,
                     },
                 ));
-                self.open = Some(OpenBlock::Thinking(index));
                 Ok(Update::Boundary)
             }
             AssistantEvent::ThinkingDelta { index, delta } => {
-                if self.open != Some(OpenBlock::Thinking(index)) {
-                    return fail("ThinkingDelta for a block that is not open");
-                }
                 if let Some(AssistantBlock::Thinking(block)) =
                     message.content.last_mut()
                 {
@@ -394,18 +450,11 @@ impl Accumulator {
                 Ok(Update::Fragment(Delta::Thinking { index, delta }))
             }
             AssistantEvent::ThinkingEnd { index, content } => {
-                if self.open != Some(OpenBlock::Thinking(index)) {
-                    return fail("ThinkingEnd for a block that is not open");
-                }
                 message.content[index] = AssistantBlock::Thinking(content);
-                self.open = None;
                 Ok(Update::Boundary)
             }
 
-            AssistantEvent::ToolCallStart { index, id, name } => {
-                if self.open.is_some() || index != next {
-                    return fail("ToolCallStart out of sequence");
-                }
+            AssistantEvent::ToolCallStart { id, name, .. } => {
                 message.content.push(AssistantBlock::ToolCall(ToolCall {
                     id,
                     name,
@@ -413,17 +462,13 @@ impl Accumulator {
                     arguments_error: None,
                 }));
                 self.arguments.clear();
-                self.open = Some(OpenBlock::ToolCall(index));
                 Ok(Update::Boundary)
             }
             AssistantEvent::ToolCallDelta { index, delta } => {
-                if self.open != Some(OpenBlock::ToolCall(index)) {
-                    return fail("ToolCallDelta for a block that is not open");
-                }
                 let Some(AssistantBlock::ToolCall(call)) =
                     message.content.last()
                 else {
-                    return fail("missing open tool call");
+                    unreachable!("validated tool call");
                 };
                 self.arguments.push_str(&delta);
                 Ok(Update::Fragment(Delta::ToolCall {
@@ -433,12 +478,8 @@ impl Accumulator {
                 }))
             }
             AssistantEvent::ToolCallEnd { index, tool_call } => {
-                if self.open != Some(OpenBlock::ToolCall(index)) {
-                    return fail("ToolCallEnd for a block that is not open");
-                }
                 message.content[index] = AssistantBlock::ToolCall(tool_call);
                 self.arguments.clear();
-                self.open = None;
                 Ok(Update::Boundary)
             }
 
@@ -447,15 +488,11 @@ impl Accumulator {
                 usage,
                 response_id,
             } => {
-                if self.open.is_some() {
-                    return fail("Done while a block is open");
-                }
                 message.stop_reason = reason.into();
                 message.usage = usage;
                 if response_id.is_some() {
                     message.response_id = response_id;
                 }
-                self.finished = true;
                 Ok(Update::Terminal)
             }
             AssistantEvent::Error {
@@ -470,7 +507,6 @@ impl Accumulator {
                 message.stop_reason = reason.into();
                 message.error_message = Some(error);
                 message.usage = usage;
-                self.finished = true;
                 Ok(match reason {
                     ErrorReason::Error => Update::Failure(message, class),
                     ErrorReason::Aborted => Update::Terminal,

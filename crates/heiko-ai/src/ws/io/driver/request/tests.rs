@@ -1,9 +1,10 @@
 use serde_json::json;
 
-use super::{Accumulator, AssistantEvent, Attempt, StreamProcessor};
+use super::{AssistantEvent, Attempt, StreamProcessor};
 use crate::{
-    event::DoneReason,
+    event::{Accumulator, DoneReason},
     message::{AssistantBlock, ToolCall, Usage},
+    responses::input::{completed_items, response_items},
 };
 
 #[test]
@@ -19,7 +20,8 @@ fn continuation_validates_deltas_and_keeps_only_the_final_call() {
 
     let mut driver = Attempt {
         processor: StreamProcessor::new("test".into(), 0),
-        accumulator: Accumulator::new(),
+        grammar: Default::default(),
+        blocks: Vec::new(),
     };
     let mut caller = Accumulator::new();
     for event in [
@@ -42,7 +44,7 @@ fn continuation_validates_deltas_and_keeps_only_the_final_call() {
         caller.push(event).unwrap();
     }
     assert_eq!(caller.partial_arguments(), Some("{\"q\":"));
-    assert_eq!(driver.accumulator.partial_arguments(), Some(""));
+    assert!(driver.blocks.is_empty(), "no preview held for replay");
 
     // A bad kind or index must fail at the very same position.
     for invalid in [
@@ -81,7 +83,54 @@ fn continuation_validates_deltas_and_keeps_only_the_final_call() {
         driver.record(&event).unwrap();
         caller.push(event).unwrap();
     }
-    let continuation = driver.accumulator.finish().unwrap();
-    assert_eq!(continuation.content, [AssistantBlock::ToolCall(call)]);
-    assert_eq!(continuation, caller.finish().unwrap());
+    let message = caller.finish().unwrap();
+    assert_eq!(driver.blocks, [AssistantBlock::ToolCall(call)]);
+    assert_eq!(
+        completed_items(Some("r"), &driver.blocks),
+        response_items(&message)
+    );
+}
+
+/// Every prefix has exactly the completed blocks, and only the terminal
+/// supplies the ID used for unsigned text. Corrected fragments cannot affect
+/// the next request.
+#[hegel::test(test_cases = 250)]
+fn successful_continuations_agree_with_a_full_conversion(tc: hegel::TestCase) {
+    use heiko_testing::openai::{draw_response_frames, wire_assistant_message};
+    let message = tc.draw(wire_assistant_message());
+    let mut driver = Attempt {
+        processor: StreamProcessor::new(
+            message.model.clone(),
+            message.timestamp,
+        ),
+        grammar: Default::default(),
+        blocks: Vec::new(),
+    };
+    let mut caller = Accumulator::new();
+    let mut completed = 0;
+    for frame in draw_response_frames(&tc, &message) {
+        for event in driver.processor.push(&frame) {
+            driver.record(&event).unwrap();
+            if matches!(
+                event,
+                AssistantEvent::TextEnd { .. }
+                    | AssistantEvent::ThinkingEnd { .. }
+                    | AssistantEvent::ToolCallEnd { .. }
+            ) {
+                completed += 1;
+            }
+            assert_eq!(driver.blocks, message.content[..completed]);
+            if let AssistantEvent::Done {
+                ref response_id, ..
+            } = event
+            {
+                assert_eq!(
+                    completed_items(response_id.as_deref(), &driver.blocks),
+                    response_items(&message)
+                );
+            }
+            caller.push(event).unwrap();
+        }
+    }
+    assert_eq!(caller.finish().unwrap(), message);
 }

@@ -248,7 +248,16 @@ fn select(groups: &[impl AsRef<[ConvertedItem]>]) -> Vec<Arc<Value>> {
 /// `transformMessages`, so an errored/aborted turn (rule 3) contributes
 /// nothing there too.
 pub fn response_items(message: &AssistantMessage) -> Vec<Value> {
-    let mut items = build_assistant_group(message);
+    completed_items(message.response_id.as_deref(), replayable(message))
+}
+
+/// A socket can continue from the closed blocks alone, once its final
+/// generation ID is known. Use the same conversion as a later full send.
+pub(crate) fn completed_items(
+    response_id: Option<&str>,
+    blocks: &[AssistantBlock],
+) -> Vec<Value> {
+    let mut items = build_assistant_group(response_id, blocks);
     trim_trailing_reasoning(&mut items);
     items
         .into_iter()
@@ -298,7 +307,10 @@ fn build_group(message: &Message) -> Vec<ConvertedItem> {
             .map(|item| ConvertedItem::Plain(Arc::new(item)))
             .collect(),
         Message::ToolResult(result) => vec![build_tool_output(result)],
-        Message::Assistant(assistant) => build_assistant_group(assistant),
+        Message::Assistant(assistant) => build_assistant_group(
+            assistant.response_id.as_deref(),
+            replayable(assistant),
+        ),
     }
 }
 
@@ -349,25 +361,25 @@ fn build_input_block(block: &InputBlock) -> Value {
     }
 }
 
-/// Builds the raw, unfiltered items for one assistant message (every
-/// tool call kept, no reasoning trimmed), dropping the whole message
-/// when its turn errored or was aborted (invariant 3). [`to_input`] pairs
-/// and trims this further; [`response_items`] only trims trailing
-/// reasoning.
-fn build_assistant_group(assistant: &AssistantMessage) -> Vec<ConvertedItem> {
-    if matches!(
-        assistant.stop_reason,
-        StopReason::Error | StopReason::Aborted
-    ) {
-        return Vec::new();
+/// Invariant 3 filters out the entire failed or aborted assistant message.
+fn replayable(assistant: &AssistantMessage) -> &[AssistantBlock] {
+    match assistant.stop_reason {
+        StopReason::Error | StopReason::Aborted => &[],
+        _ => &assistant.content,
     }
+}
+
+fn build_assistant_group(
+    response_id: Option<&str>,
+    blocks: &[AssistantBlock],
+) -> Vec<ConvertedItem> {
     let mut items = Vec::new();
     let mut text_block_index = 0usize;
-    for block in &assistant.content {
+    for block in blocks {
         match block {
             AssistantBlock::Text(text) => {
                 items.push(ConvertedItem::Plain(Arc::new(build_text_item(
-                    assistant.response_id.as_deref(),
+                    response_id,
                     text_block_index,
                     text,
                 ))));
