@@ -1,6 +1,6 @@
 -- Project isolation & shared user scope on SQLite stores (`heiko.store` per
 -- project and `heiko.store.app` for `user:`):
--- Every project (with 0, 1, or N repositories) has its own isolated SQLite
+-- Every owner has its own isolated SQLite
 -- store, runs search their own project plus `user:`, and memories of another
 -- project are never found, zoomed, forgotten, or listed.
 local heiko = require("heiko")
@@ -8,13 +8,6 @@ local t = heiko.test
 local g = t.gen
 
 local PROJECTS = { "empty", "alpha", "alpha-2", "beta" }
-local REPOS = {
-	empty = {},
-	alpha = { "core" },
-	["alpha-2"] = { "lib", "lib-docs" },
-	beta = { "api", "user", "web" },
-}
-
 local function world()
 	local w = {
 		stores = {},
@@ -30,24 +23,9 @@ local function world()
 end
 
 local function run_in(w, project, state)
-	local names = REPOS[project]
-	local all, listed, projects = {}, {}, {}
-	for _, name in ipairs(names) do
-		table.insert(all, { id = "id-" .. name, name = name, path = "/work/" .. name })
-	end
-	for _, each in ipairs(PROJECTS) do
-		table.insert(projects, { id = each, name = "The " .. each })
-		for _, name in ipairs(REPOS[each]) do
-			table.insert(listed, { id = "id-" .. name, name = name, project = each, folder = "/work/" .. name })
-		end
-	end
 	return t.run({
 		project = project,
 		project_name = "The " .. project,
-		run_repos = all,
-		project_repos = all,
-		repos = listed,
-		projects = projects,
 		store = w.stores[project],
 		stores = w.stores,
 		app_store = w.app_store,

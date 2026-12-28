@@ -790,17 +790,11 @@ function test.run(spec)
 	local offset = spec.offset or 0
 	local project = spec.project or "test"
 
-	local function repos_of(given)
-		local out = array({})
-		for _, repo in ipairs(given) do
-			local name = repo.name or repo.id
-			table.insert(out, { id = repo.id or name, name = name, path = repo.path or ("/" .. name) })
-		end
-		return out
+	local checkout = nil
+	if spec.checkout then
+		local name = spec.checkout.name
+		checkout = { id = spec.checkout.id or name, name = name }
 	end
-	local run_repos = repos_of(spec.run_repos or { { id = "test", name = "test", path = "/test" } })
-	local project_repos = if spec.project_repos then repos_of(spec.project_repos) else run_repos
-
 	local kept, app_kept, stores = spec.store or {}, spec.app_store or {}, spec.stores or {}
 	stores[project] = kept
 	local files, folders_made = spec.files or {}, {}
@@ -1039,12 +1033,12 @@ function test.run(spec)
 		data = {
 			run = {
 				id = spec.id or "test", kind = "chat", project = project,
-				repos = run_repos, agent = spec.agent, model = spec.model or "test",
+				checkout = checkout, agent = spec.agent, model = spec.model or "test",
 				external = if spec.external == true then true else nil, turn = 1,
 				live = spec.live == true, decide = spec.decide ~= nil,
 			},
 			now = now_of(now, offset),
-			project = { id = project, name = spec.project_name or project, repos = project_repos },
+			project = { id = project, name = spec.project_name or project },
 			settings = merge_settings(defaults, spec.settings),
 			models = spec.models or array({}),
 		},
@@ -1248,9 +1242,7 @@ function test.run(spec)
 		return call(need(plugin.receive_work, "receive_work"), input)
 	end
 	function run:started(input)
-		local given = table.clone(input or {})
-		given.repo = given.repo or (run_repos[1] and run_repos[1].name)
-		local id = call(need(plugin.run_started, "run_started"), given)
+		local id = call(need(plugin.run_started, "run_started"), input)
 		return if id == json.null then nil else id
 	end
 	function run:landed(input)

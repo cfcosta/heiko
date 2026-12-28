@@ -8,14 +8,10 @@ local heiko = require("heiko")
 local t = heiko.test
 local support = require("test_support")
 
-local SHOP = "/home/p/work/shop"
 
 local function run_with(spec)
 	spec = spec or {}
 	spec.project = spec.project or "the-shop"
-	spec.run_repos = spec.run_repos or { { id = "id-shop", name = "shop", path = SHOP } }
-	spec.repos = spec.repos or { { id = "id-shop", project = spec.project, name = "shop", folder = SHOP } }
-	spec.projects = spec.projects or { { id = spec.project, name = "Shop" } }
 	spec.models = spec.models or support.MODELS
 	return t.run(spec)
 end

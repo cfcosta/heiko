@@ -385,10 +385,10 @@ impl Registry {
             .cloned()
     }
 
-    pub(crate) fn project_at(&self, id: &str) -> crate::place::ProjectAt {
+    pub(crate) fn project_at(&self, id: &str) -> crate::ProjectName {
         self.project_ctx(id).map_or_else(
-            || crate::place::ProjectAt::unlisted(id),
-            |project| crate::place::ProjectAt::from(&project),
+            || crate::ProjectName::unlisted(id),
+            |project| crate::ProjectName::from(&project),
         )
     }
 
@@ -405,22 +405,12 @@ impl Registry {
         &self,
         declaration: &crate::Declaration,
         project: Option<&str>,
-        home: Option<&str>,
+        checkout: Option<&heiko_ui_plugin::RepoCtx>,
     ) -> Option<crate::files::Files> {
         if declaration.uses.files.is_empty() {
             return None;
         }
-        let repository = project.zip(home).and_then(|(project, id)| {
-            self.0
-                .projects
-                .read()
-                .expect("not poisoned")
-                .get(project)?
-                .repos
-                .iter()
-                .find(|r| r.id.0 == id)
-                .map(|repo| repo.dir.clone())
-        });
+        let repository = checkout.map(|repo| repo.dir.clone());
         crate::files::Files::for_declaration(
             declaration,
             crate::files::FilesContext {
@@ -466,10 +456,10 @@ impl Registry {
         &self,
         declaration: &crate::Declaration,
         project: Option<&str>,
-        home: Option<&str>,
+        checkout: Option<&heiko_ui_plugin::RepoCtx>,
         reach: Arc<dyn crate::runtime::Reach>,
     ) -> Arc<dyn crate::runtime::Reach> {
-        match self.files_at(declaration, project, home) {
+        match self.files_at(declaration, project, checkout) {
             Some(files) => Arc::new(crate::runtime::WithFiles {
                 reach,
                 files: Arc::new(files),
@@ -707,14 +697,13 @@ impl Registry {
         )
     }
 
-    /// [`Self::reach`] for an action: `home` is the id of the repository
-    /// the run it is carried out on started in, when it is one's.
+    /// Supply only the checkout resolved from the persisted session.
     #[allow(clippy::too_many_arguments)]
     fn action_reach(
         &self,
         active: &Active,
         project: Option<&str>,
-        home: Option<&str>,
+        checkout: Option<&heiko_ui_plugin::RepoCtx>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
         fallback_model: Option<&str>,
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
@@ -734,7 +723,7 @@ impl Registry {
             forms,
             interface,
         );
-        self.with_files_at(&active.loaded.declaration, project, home, base)
+        self.with_files_at(&active.loaded.declaration, project, checkout, base)
     }
 
     /// The registry, calling hooks asked from outside the host's runtime
@@ -901,10 +890,7 @@ impl Registry {
         Some(self.with_effective_settings(active, &(self.0.settings)()))
     }
 
-    /// A hook's context in the project with the id `project`, outside
-    /// any run: `env.run` is `{ project, repos }` with all the project's
-    /// repositories in its order, `env.project` the project, and with
-    /// them the person's settings for `active` and its store there.
+    /// Resolve the store and search index independently of checkout access.
     async fn build_context(
         &self,
         declaration: &crate::Declaration,
@@ -948,7 +934,7 @@ impl Registry {
             &active.loaded.declaration,
             active.settings.clone(),
             Some(project),
-            at.run(),
+            serde_json::json!({"project":at.id}),
             at.value(),
             serde_json::json!({}),
         )
@@ -1943,7 +1929,16 @@ impl Registry {
         let checkout = session
             .as_ref()
             .and_then(|session| session.origin.checkout.as_ref())
-            .map(|id| id.0.as_str());
+            .and_then(|id| {
+                self.0
+                    .projects
+                    .read()
+                    .expect("not poisoned")
+                    .values()
+                    .flat_map(|owner| &owner.repos)
+                    .find(|repo| repo.id == *id)
+                    .cloned()
+            });
         let empty = serde_json::json!({});
         let state = session.as_ref().map_or(&empty, |session| &session.state);
 
@@ -1996,9 +1991,9 @@ impl Registry {
         let mut info = serde_json::json!({ "id": run, "live": live.is_some(), "decide": decide.is_some() });
         if let Some(at) = &at {
             info["project"] = serde_json::json!(at.id);
-            let attached = checkout
-                .and_then(|id| at.repos.iter().find(|repo| repo.id == id));
-            info["repos"] = serde_json::json!(attached.as_slice());
+        }
+        if let Some(repo) = &checkout {
+            info["checkout"] = crate::place::checkout_info(repo);
         }
         let context = self
             .build_context(
@@ -2018,7 +2013,7 @@ impl Registry {
         let reach = self.action_reach(
             &active_for_reach,
             project,
-            checkout,
+            checkout.as_ref(),
             decide.clone(),
             None,
             chats,

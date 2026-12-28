@@ -68,8 +68,7 @@ impl Inner {
     /// What `ctx.files` and `ctx.blobs` reach for `active`, with
     /// `uses.files`: its folders, the run's workspace, its package when it
     /// is one of heiko's own, and its blobs in the run's project. A
-    /// `repository` folder is the run's home's, and reached in the
-    /// project's other repositories too.
+    /// `repository` folder is granted only for the active checkout.
     pub(super) fn files_of(
         &self,
         active: &Active,
@@ -77,7 +76,6 @@ impl Inner {
         if active.loaded.declaration.uses.files.is_empty() {
             return None;
         }
-        // The project's repositories: all the host listed of it.
         crate::files::Files::for_declaration(
             &active.loaded.declaration,
             crate::files::FilesContext {
@@ -163,12 +161,12 @@ impl Inner {
     }
 
     /// The run's project as a hook reads it (`env.project`): as the host
-    /// gave it, else under its id with the repositories the run works in.
-    pub(super) fn project_at(&self) -> Option<crate::place::ProjectAt> {
+    /// gave it, else under its id.
+    pub(super) fn project_at(&self) -> Option<crate::ProjectName> {
         self.project
             .as_ref()
-            .map(crate::place::ProjectAt::from)
-            .or_else(|| crate::place::project_of_run(&self.run))
+            .map(crate::ProjectName::from)
+            .or_else(|| self.project_id().map(crate::ProjectName::unlisted))
     }
 
     pub(super) fn place(&self) -> crate::place::Place {

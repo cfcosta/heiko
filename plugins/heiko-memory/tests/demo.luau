@@ -258,7 +258,7 @@ local function build_demo()
 			state = state,
 			view = t.run({
 				project = "heiko-agent",
-				run_repos = { { name = "heiko-agent" } },
+				checkout = { name = "heiko-agent" },
 				state = state,
 			}):view(),
 		}
@@ -289,7 +289,7 @@ end)
 
 t.case("the demo run's view marks Woke with 8 memories and Saved 2 memories", function()
 	local state = { notes = 8, log = { RECALLED, SAVED } }
-	local view = t.run({ project = "heiko-agent", run_repos = { { name = "heiko-agent" } }, state = state }):view()
+	local view = t.run({ project = "heiko-agent", checkout = { name = "heiko-agent" }, state = state }):view()
 	t.equal(view.status.text, "8 memories")
 	t.equal(view.notes.m0.text, "Woke with 8 memories")
 	t.equal(view.notes.m1.text, "Saved 2 memories")

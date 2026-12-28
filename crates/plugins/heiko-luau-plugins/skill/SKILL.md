@@ -365,14 +365,14 @@ why it failed. One that fails does not raise.
 
 `env` holds:
 
-| Field          | What it is                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `env.run`      | `{ id, kind = "chat", project, repos, repo_kind, model, turn }`: `project` is its project's id, `repos` the repositories it works in, `{ id, name, path }` each, its home first; in a tool's `call`, `call` too; in an action, `{ id, project, repos, live, decide }`: whether the run is going on, and a decider key is saved; in a hook of a project outside a run, `{ project, repos }` with all the project's repositories |
-| `env.project`  | in every hook that has a project: `{ id, name, repos }`, its id, the name the switcher lists it under, and all its repositories, `{ id, name, path }` each (below)                                                                                                                                                                                                                                                             |
-| `env.now`      | `{ unix, iso, weekday, local, offset, ms }`; `weekday` is `"Monday"` and so on, `local` the host's time as `YYYY-MM-DD HH:MM`, `offset` its seconds from UTC, `ms` milliseconds since 1970                                                                                                                                                                                                                                     |
-| `env.settings` | what the person set, over `settings.default`; per project when one keeps its own copy                                                                                                                                                                                                                                                                                                                                          |
-| `env.models`   | the plan's models, newest of each family: `{ id, family, efforts }`                                                                                                                                                                                                                                                                                                                                                            |
-| `env.drafts`   | in a command's `run`: what its popover's inputs say, by input id                                                                                                                                                                                                                                                                                                                                                               |
+| Field          | What it is                                                                                                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `env.run`      | `{ id, kind = "chat", project, checkout?, agent?, model, turn }` in a session. Actions also see `live` and `decide`. Owner hooks outside a session receive `{ project }`.                  |
+| `env.project`  | The owner’s `{ id, name }`, when present.                                                                                                                                                  |
+| `env.now`      | `{ unix, iso, weekday, local, offset, ms }`; `weekday` is `"Monday"` and so on, `local` the host's time as `YYYY-MM-DD HH:MM`, `offset` its seconds from UTC, `ms` milliseconds since 1970 |
+| `env.settings` | what the person set, over `settings.default`; per project when one keeps its own copy                                                                                                      |
+| `env.models`   | the plan's models, newest of each family: `{ id, family, efforts }`                                                                                                                        |
+| `env.drafts`   | in a command's `run`: what its popover's inputs say, by input id                                                                                                                           |
 
 The commands, in `heiko.cmd`:
 
@@ -847,27 +847,15 @@ turns, which cost.
 A plugin with `nav`, `{ label, icon? }`, has an entry in the sidebar that
 opens its page; `icon` names one of the interface's icons.
 
-### A project: its repositories, store, pages and chats
+### Store ownership and checkout access
 
-A project is what the sidebar's switcher selects, and the scope of
-everything a plugin keeps and draws: its store, its pages, its entry in
-the sidebar, its settings' copy. It holds one or more repositories. A
-project is known by its id, a string heiko gives it once: its name can
-change, so a name is never a key. A repository belongs to exactly one
-project.
+Use `env.run.project` as a stable store key. A display name can change.
+A session with a checkout exposes `env.run.checkout` as `{ id, name }`.
+Use the file operations for access to granted folders.
 
-- In a run, `env.run.project` is the id of the run's project and
-  `env.run.repos` the repositories the run works in, `{ id, name, path }`
-  each (`path` its checkout), its home first: the repository it started
-  in. There is no `env.run.repo`.
-- In a hook of a project outside a run (`project_data`, a page of the
-  project, an action from one, `recover`), `env.run` is
-  `{ project, repos }` with all the project's repositories, in the
-  project's order.
-- In both, `env.project` is `{ id, name, repos }`: the project's id, the
-  name the switcher lists it under, and all its repositories. `app`,
-  `setup`, a page of the app and a job have no project, and no
-  `env.project`.
+Pages, `project_data`, `recover` and other hooks outside a session have
+no checkout. They receive `env.run = { project }` and the owner's
+`env.project = { id, name }`. App pages, setup and jobs have no owner.
 
 With `uses = { store = true }`, a plugin keeps a store in each
 project, apart from heiko's and from every other plugin's and from its
@@ -1198,9 +1186,7 @@ t.case("what it checks", function()
     now = "2026-10-09T10:00:00Z",  -- an ISO date: a Friday
     id = "r1", project = "p-1",    -- the run's id and its project's id, else "test"
     project_name = "heiko",        -- env.project.name, else the project's id
-    run_repos = { { id = "r", name = "heiko", path = "/heiko" } },
-                                   -- env.run.repos, home first; else the one repository "test" at "/test"
-    project_repos = { ... },       -- env.project.repos, else the run's
+    checkout = { id = "r", name = "heiko" }, -- omit for a conversation without a checkout
     settings = { ... },            -- else the defaults
     state = { ... },               -- the model, else {}
     tools = { read = "text" },     -- what cmd.tool answers, by name (declared in uses.tools)
@@ -1252,11 +1238,9 @@ end)
   parent?, text, repo? }` calls `run_started` and returns the id it
   answers (`repo` is the run's home unless given), and `run:landed{ run,
   repos }` calls `run_landed`. `run.chats` is each chat
-  asked for, `{ kind = "start", project, repo, text, issue? }` or
-  `{ kind = "steer", run, text }`; a start that names no place is in the
-  run's project and its first repository (`run_repos`), and one in
-  another project names its `repo`. `run.stores` is every project's
-  store by id, the run's own (`run.store`) among them.
+  asked for, `{ kind = "start", project, text, issue? }` or
+  `{ kind = "steer", run, text }`. A new chat starts with the caller's
+  owner. `run.stores` includes the run's own store (`run.store`).
 - `run:at(iso)` moves the run's clock, `env.now`.
 - `run.notices` is each notice `cmd.notice` showed, in order.
 - `run.files` is `files` as the plugin left them, what it wrote too;

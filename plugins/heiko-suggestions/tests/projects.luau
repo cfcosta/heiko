@@ -39,18 +39,9 @@ end
 -- last asked for `n`. The model answers with the tag of what it was
 -- asked about.
 local function run_in(w, project, home, n)
-	local names = REPOS[project]
-	local repos, all = { { name = names[home] } }, {}
-	for at, name in ipairs(names) do
-		table.insert(all, { name = name })
-		if at ~= home then
-			table.insert(repos, { name = name })
-		end
-	end
 	return t.run({
 		project = project,
-		run_repos = repos,
-		project_repos = all,
+		checkout = { name = REPOS[project][home] },
 		stores = w.stores,
 		store = w.stores[project],
 		models = { { id = "gpt-6-luna", family = "luna" } },

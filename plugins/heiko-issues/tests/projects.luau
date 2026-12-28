@@ -39,19 +39,10 @@ end
 
 -- The run `id` of `project`, whose home is its repository number `home`.
 local function run_in(w, project, home, id)
-	local names = REPOS[project]
-	local repos, all = { { name = names[home] } }, {}
-	for at, name in ipairs(names) do
-		table.insert(all, { name = name })
-		if at ~= home then
-			table.insert(repos, { name = name })
-		end
-	end
 	return t.run({
 		id = id or "r1",
 		project = project,
-		run_repos = repos,
-		project_repos = all,
+		checkout = { name = REPOS[project][home] },
 		stores = w.stores,
 		store = w.stores[project],
 	})

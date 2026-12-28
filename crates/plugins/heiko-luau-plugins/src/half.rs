@@ -161,11 +161,9 @@ impl HostHalf for LuauPluginsHost {
             host.bind_agents(agents);
         }
         let actor = run.services.get::<heiko_ui_plugin::agents::Acting>();
-        // `env.run`: the project's id, which keys each plugin's store,
-        // and the repositories the run works in, its home first.
         let mut info = crate::place::run_info(
             run.project.id.as_str(),
-            run.checkout.as_slice(),
+            checkout,
             actor.map(|a| a.profile.name.as_str()),
             &run.model,
         );

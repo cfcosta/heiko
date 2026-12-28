@@ -89,14 +89,8 @@ struct Inner {
     versions: Arc<dyn Versions>,
     /// The versions as last taken, in the order they are active.
     active: Arc<Mutex<Arc<Vec<Active>>>>,
-    /// `{ kind, project, repos, agent, model }`
-    /// ([`crate::place::run_info`]): what `env.run` says besides the
-    /// run's id and turn. `project` is its project's id, which keys each
-    /// plugin's store and blobs; `repos` the repositories it works in,
-    /// its home first.
+    /// Public session details. The host supplies the owner separately.
     run: Value,
-    /// The run's project with all its repositories, as the host has it:
-    /// `env.project`, and heiko's directory for each.
     project: Option<heiko_ui_plugin::ProjectCtx>,
     actor: Option<heiko_ui_plugin::agents::Actor>,
     issue_link: Option<heiko_ui_plugin::IssueLink>,

@@ -322,18 +322,12 @@ impl Looped {
                 .iter()
                 .map(|(loaded, given)| over(loaded, given)),
         );
-        // In the project `project`, in its one repository `test`, whose
-        // checkout is the workspace.
-        let run = json!({
-            "kind": "chat",
-            "project": self.project,
-            "repos": [{
-                "id": "test",
-                "name": "test",
-                "path": self.dir.join("work").display().to_string(),
-            }],
-            "model": self.spec.name.as_deref().unwrap_or("m"),
-        });
+        let run = crate::place::run_info(
+            &self.project,
+            None,
+            None,
+            self.spec.name.as_deref().unwrap_or("m"),
+        );
         let plugins = LuauPlugins::new(
             active,
             run,

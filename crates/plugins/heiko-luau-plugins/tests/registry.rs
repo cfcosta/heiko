@@ -1216,18 +1216,10 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
   nav = { label = "Greet", page = "notes" },
   pages = {
     notes = function(params, model, env)
-      local repos = {}
-      for _, repo in ipairs(env.run.repos or {}) do
-        table.insert(repos, repo.id .. ":" .. repo.name .. ":" .. repo.path)
-      end
-      local of = {}
-      for _, repo in ipairs(env.project and env.project.repos or {}) do
-        table.insert(of, repo.name)
-      end
       return ui.stack({
         ui.text("project " .. tostring(params.project) .. "/" .. tostring(env.run.project)),
-        ui.text("named " .. tostring(env.project and env.project.name) .. " of " .. table.concat(of, "+")),
-        ui.text("repos " .. table.concat(repos, ",")),
+        ui.text("named " .. tostring(env.project and env.project.name)),
+        ui.text("checkout " .. tostring(env.run.checkout)),
         ui.text("search " .. tostring((params.drafts or {}).search)),
         ui.text("here " .. tostring(heiko.await(heiko.cmd.files.roots())["repository/greet"])),
         ui.link("Open", "notes", { params = { note = "a" } }),
@@ -1287,7 +1279,7 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
         block_on_io(registry.page("greet", "notes", &params, false, &drafts));
     let tree = page["tree"].to_string();
     assert!(tree.contains("project nil/nil"), "{tree}");
-    assert!(tree.contains("named nil of "), "{tree}");
+    assert!(tree.contains("named nil"), "{tree}");
     assert!(tree.contains("search milk"), "{tree}");
     assert!(tree.contains("here nil"), "{tree}");
     // Its links open its pages of the app, its switches its actions.
@@ -1306,16 +1298,8 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     ));
     let tree = shop["tree"].to_string();
     assert!(tree.contains("project p-1/p-1"), "{tree}");
-    assert!(tree.contains("named Acme of shop+docs"), "{tree}");
-    let path = |name: &str| home.path().join(name).display().to_string();
-    assert!(
-        tree.contains(&format!(
-            "repos id-shop:shop:{},id-docs:docs:{}",
-            path("shop"),
-            path("docs")
-        )),
-        "{tree}"
-    );
+    assert!(tree.contains("named Acme"), "{tree}");
+    assert!(tree.contains("checkout nil"), "{tree}");
     assert!(tree.contains("here nil"), "{tree}");
     assert!(tree.contains("luau-project/greet/tick"), "{tree}");
     // Its links open its pages of that project.

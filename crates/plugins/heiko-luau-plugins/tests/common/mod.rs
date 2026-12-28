@@ -126,11 +126,6 @@ pub fn run_of(kind: &str, project: &str, model: &str) -> Value {
     json!({
         "kind": kind,
         "project": project,
-        "repos": [{
-            "id": project,
-            "name": project,
-            "path": format!("/{project}"),
-        }],
         "model": model,
     })
 }

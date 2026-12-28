@@ -1,7 +1,4 @@
-//! A project is the scope of what a Luau plugin keeps and draws (ADR
-//! 0075): its store, its pages and its hooks outside a run are keyed by
-//! the project's id, and a hook reads the project's repositories in
-//! `env.run.repos` and `env.project`.
+//! Local stores belong to one owner. Only a session can grant a checkout.
 
 #![allow(
     clippy::disallowed_methods,
@@ -115,41 +112,24 @@ fn project(home: &Path, id: &str, name: &str, repos: &[&str]) -> ProjectCtx {
     }
 }
 
-/// `{ id, name, path }` of each of `repos`, as a hook reads them.
-fn repos_json(repos: &[RepoCtx]) -> Value {
-    json!(
-        repos
-            .iter()
-            .map(|repo| json!({
-                "id": repo.id.0.to_string(),
-                "name": repo.name,
-                "path": repo.checkout.display().to_string(),
-            }))
-            .collect::<Vec<_>>()
-    )
-}
-
 /// The project metadata is visible. No checkout folder was granted.
 fn assert_hook_is_in(seen: &Value, project: &ProjectCtx) {
-    let repos = repos_json(&project.repos);
-    assert_eq!(seen["run"]["project"], json!(project.id.0), "{seen}");
-    assert_eq!(seen["run"]["repos"], repos, "{seen}");
-    assert_eq!(seen["run"].get("repo"), None, "`run.repo` is gone: {seen}");
+    assert_eq!(seen["run"]["project"], project.id.0);
+    assert!(seen["run"].get("checkout").is_none());
     assert_eq!(
         seen["project"],
-        json!({ "id": project.id.0, "name": project.name, "repos": repos }),
-        "{seen}"
+        json!({"id":project.id.0,"name":project.name})
     );
     assert!(seen["roots"].get("repository/probe").is_none(), "{seen}");
 }
 
 #[hegel::test(test_cases = 20)]
-fn a_project_hook_works_in_exactly_its_projects_repositories(tc: TestCase) {
+fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
     let home = tempfile::tempdir().unwrap();
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
     let mut projects = Vec::new();
     for at in 0..count {
-        let repos = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
+        let repos = tc.draw(gs::integers::<usize>().min_value(0).max_value(3));
         // A repository's name may be another project's id or name: a
         // name keys nothing.
         let names: Vec<String> = (0..repos)
@@ -174,14 +154,7 @@ fn a_project_hook_works_in_exactly_its_projects_repositories(tc: TestCase) {
     for project in &projects {
         let kept = block_on_io(registry.project_data(project.id.as_str()));
         assert_hook_is_in(&kept.0["probe"], project);
-        assert_eq!(
-            kept.0["probe"]["run"],
-            json!({
-                "project": project.id.0,
-                "repos": repos_json(&project.repos),
-            }),
-            "a project hook's run is its project and repositories alone"
-        );
+        assert_eq!(kept.0["probe"]["run"], json!({"project":project.id.0}));
         let acted = block_on_io(registry.project_action(
             "probe",
             project.id.as_str(),
@@ -195,46 +168,15 @@ fn a_project_hook_works_in_exactly_its_projects_repositories(tc: TestCase) {
     }
 }
 
-/// Pin of the property above: a project of three repositories gives its
-/// hooks all three, in the project's order and not by name; the one
-/// repository of another project is not among them, though it is listed.
 #[test]
-fn a_project_of_three_repositories_gives_its_hooks_all_three_in_order() {
-    let home = tempfile::tempdir().unwrap();
-    let projects = [
-        project(home.path(), "p-1", "Acme", &["shop", "api", "docs"]),
-        project(home.path(), "p-2", "Site", &["web"]),
-    ];
-    let registry = registry_of(home.path(), PROBE);
-    registry.lists_projects(&projects);
-    let kept = block_on_io(registry.project_data("p-1"));
-    let seen = &kept.0["probe"];
-    assert_hook_is_in(seen, &projects[0]);
-    let names: Vec<&str> = seen["run"]["repos"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|repo| repo["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(names, ["shop", "api", "docs"]);
-    assert_eq!(seen["project"]["name"], "Acme");
-    let site = block_on_io(registry.project_data("p-2"));
-    assert_hook_is_in(&site.0["probe"], &projects[1]);
-}
-
-/// Pin: a project the host told the registry of but does not list yet
-/// (`knows_project`, as a run's host does) gives its hooks its
-/// repositories all the same; and one it never heard of is read under
-/// its id, with no repository, its store still its own.
-#[test]
-fn a_project_known_before_it_is_listed_has_its_repositories() {
+fn an_unlisted_owner_still_has_an_isolated_store() {
     let home = tempfile::tempdir().unwrap();
     let known = project(home.path(), "p-9", "Early", &["one", "two"]);
     let registry = registry_of(home.path(), PROBE);
     registry.knows_project(&known);
     let kept = block_on_io(registry.project_data("p-9"));
     let seen = &kept.0["probe"];
-    assert_eq!(seen["run"]["repos"], repos_json(&known.repos), "{seen}");
+    assert_hook_is_in(seen, &known);
     assert_eq!(seen["project"]["name"], "Early");
     assert_eq!(registry.project_ctx("p-9"), Some(known));
 
@@ -360,7 +302,7 @@ fn a_plugins_store_is_one_per_project_by_id() {
 }
 
 /// ADR 0075, `recover`: as heiko starts, each plugin's `recover` runs in
-/// each project by id, with `env.run = { project, repos }` and the store
+/// each project by id, with `env.run = { project }` and the store
 /// it keeps there; a project it keeps a store in is recovered whether or
 /// not heiko lists it yet.
 #[test]
@@ -395,7 +337,6 @@ fn recover_runs_in_each_project_by_id() {
             recovered["run"],
             json!({
                 "project": project.id.0,
-                "repos": repos_json(&project.repos),
             })
         );
         assert_eq!(recovered["project"]["name"], json!(project.name));
@@ -520,10 +461,7 @@ fn run_started_names_the_runs_issue_and_run_landed_hears_the_landing() {
         "a nil issue and parent are left out"
     );
     assert_eq!(started["project"], "p-1");
-    assert_eq!(
-        started["run"],
-        json!({ "project": "p-1", "repos": repos_json(&projects[0].repos) })
-    );
+    assert_eq!(started["run"], json!({ "project": "p-1" }));
     // The one before it heard it too, and answered nothing.
     assert_eq!(kept("quiet")["started"]["input"]["run"], "r-1");
     assert!(kept("probe").is_empty());
@@ -612,7 +550,7 @@ return heiko.plugin({
 /// A plugin action can use the session's files, yet the new chat
 /// stays in the owner's tracker and acquires no checkout.
 #[test]
-fn an_action_on_a_run_works_in_the_runs_repositories() {
+fn an_action_uses_only_the_attached_checkout() {
     let home = tempfile::tempdir().unwrap();
     let projects = [project(home.path(), "p-1", "One", &["shop", "docs"])];
     let registry = registry_of(home.path(), PROBE);
@@ -653,15 +591,10 @@ fn an_action_on_a_run_works_in_the_runs_repositories() {
     assert_eq!(seen["run"]["id"], "r1", "{seen}");
     assert_eq!(seen["run"]["project"], "p-1", "{seen}");
     assert_eq!(
-        seen["run"]["repos"],
-        repos_json(std::slice::from_ref(docs)),
-        "{seen}"
+        seen["run"]["checkout"],
+        json!({"id":"id-docs","name":"docs"})
     );
-    assert_eq!(
-        seen["project"]["repos"],
-        repos_json(&projects[0].repos),
-        "{seen}"
-    );
+    assert!(seen["project"].get("repos").is_none());
     assert_eq!(
         seen["roots"]["repository/probe"],
         json!(docs.dir.join("probe").display().to_string()),
@@ -692,23 +625,23 @@ return heiko.plugin({
 "#;
 
 #[test]
-fn a_runs_env_names_its_project_and_the_repositories_it_works_in() {
+fn a_run_sees_its_owner_and_optional_checkout() {
     let home = tempfile::tempdir().unwrap();
     let project = project(home.path(), "p-1", "Acme", &["shop", "docs"]);
     // The run works in `docs`, which is not the project's first.
-    let works_in = [project.repos[1].clone()];
+    let checkout = &project.repos[1];
     let loaded = load_described_plugin("probe", "Probe.", RUNS);
     let settings = loaded.declaration.default_settings();
     let stores = Arc::new(Stores::memory());
     let plugins = LuauPlugins::new(
         vec![Active { loaded, settings }],
-        heiko_luau_plugins::place::run_info("p-1", &works_in, None, "m"),
+        heiko_luau_plugins::place::run_info("p-1", Some(checkout), None, "m"),
         None,
     )
     .with_stores(stores.clone())
     .with_project(&project)
     .with_files(None, home.path().join("blobs"))
-    .with_folders(Some(works_in[0].dir.clone()), None);
+    .with_folders(Some(checkout.dir.clone()), None);
     let llm = ScriptedModel::new()
         .turn(|t| t.tool_call("where", json!({})))
         .turn(|t| t.text("done"));
@@ -734,25 +667,23 @@ fn a_runs_env_names_its_project_and_the_repositories_it_works_in() {
     let seen = &state["seen"];
     let docs = json!({
         "id": "id-docs", "name": "docs",
-        "path": project.repos[1].checkout.display().to_string(),
     });
     assert_eq!(seen["run"]["id"], json!(run.0.as_ref()), "{seen}");
     assert_eq!(seen["run"]["kind"], "chat");
     assert_eq!(seen["run"]["project"], "p-1");
-    assert_eq!(seen["run"]["repos"], json!([docs]), "{seen}");
+    assert_eq!(seen["run"]["checkout"], docs);
     assert_eq!(seen["run"]["model"], "m");
     assert_eq!(seen["run"].get("repo"), None, "`run.repo` is gone: {seen}");
     assert_eq!(
         seen["project"],
         json!({
             "id": "p-1", "name": "Acme",
-            "repos": repos_json(&project.repos),
         }),
         "{seen}"
     );
     assert_eq!(
         seen["roots"]["repository/probe"],
-        json!(works_in[0].dir.join("probe").display().to_string())
+        json!(checkout.dir.join("probe").display().to_string())
     );
 
     // Its store is its project's, by id.
@@ -802,14 +733,7 @@ return heiko.plugin({
 })
 "#;
 
-/// ADR 0075, the test framework: a fake run (`t.run`) is in a project.
-/// `spec.project` is its id (`test` unless given), `spec.project_name`
-/// its name, `spec.run_repos` the repositories the run works in
-/// (`env.run.repos`; the one repository `test` unless given) and
-/// `spec.project_repos` all the project's (`env.project.repos`; the
-/// run's unless given). Its own store is under its project's id among
-/// `run.stores`; a job's fakes are `cmd.projects()` and
-/// `cmd.stores(project)`; a fake chat starts in the run's project and
+/// The harness shares the real session contract, including no default checkout.
 #[test]
 fn the_fake_run_of_a_test_is_in_a_project() {
     let results = run_luau_tests(
@@ -821,11 +745,9 @@ local t = heiko.test
 t.case("a fake run is in the project `test` by default", function()
   local run = t.run({})
   local seen = run:action("seen")
-  local test = { { id = "test", name = "test", path = "/test" } }
   t.equal(seen.run.project, "test")
-  t.equal(seen.run.repos, test)
-  t.equal(seen.run.repo, nil, "run.repo is gone")
-  t.equal(seen.project, { id = "test", name = "test", repos = test })
+  t.equal(seen.run.checkout, nil)
+  t.equal(seen.project, { id = "test", name = "test" })
   t.equal(run:page("seen").params.project, "test")
   t.equal(run:page("seen").project.id, "test")
   t.equal(run:project_data().run.project, "test")
@@ -835,21 +757,17 @@ t.case("a fake run is in the project `test` by default", function()
   t.equal(run.stores.test, run.store)
   t.equal(run.store.k, 1)
 end)
-t.case("a fake run takes its project and repositories", function()
+t.case("a fake run takes one optional checkout", function()
   local run = t.run({
     project = "p-1", project_name = "Acme",
-    run_repos = { { id = "r-docs", name = "docs", path = "/w/docs" } },
-    project_repos = { { name = "shop" }, { id = "r-docs", name = "docs", path = "/w/docs" } },
+    checkout = { id = "r-docs", name = "docs" },
     stores = { other = { k = "theirs" } },
     store = { k = "mine" },
   })
   local seen = run:action("seen")
   t.equal(seen.run.project, "p-1")
-  t.equal(seen.run.repos, { { id = "r-docs", name = "docs", path = "/w/docs" } })
-  t.equal(seen.project, { id = "p-1", name = "Acme", repos = {
-    { id = "shop", name = "shop", path = "/shop" },
-    { id = "r-docs", name = "docs", path = "/w/docs" },
-  } })
+  t.equal(seen.run.checkout, { id = "r-docs", name = "docs" })
+  t.equal(seen.project, { id = "p-1", name = "Acme" })
   t.equal(run:page("seen").params.project, "p-1")
   t.equal(run:page("seen", { project = "p-9" }).params.project, "p-9")
   t.equal(run.stores["p-1"], run.store)
@@ -870,11 +788,10 @@ t.case("a fake run takes its project and repositories", function()
   t.equal(run.chats[2], { kind = "start", project = "p-1", text = "go", issue = "is-7a20" })
 end)
 t.case("a fake run tells the plugin of runs that start and land", function()
-  local run = t.run({ project = "p-1", run_repos = { { name = "docs" } } })
-  -- `run:started` answers the issue's id; `repo` is the run's home.
+  local run = t.run({ project = "p-1" })
   t.equal(run:started({ run = "r2", text = "Log once" }), "is-r2")
   t.equal(run.store["issue/is-r2"], {
-    input = { run = "r2", text = "Log once", repo = "docs" }, project = "p-1",
+    input = { run = "r2", text = "Log once" }, project = "p-1",
   })
   t.equal(run:started({ run = "r3", issue = "is-7a20", parent = "r2", text = "Again", repo = "shop" }), "is-7a20")
   t.equal(run.store["issue/is-7a20"].input.parent, "r2")
@@ -899,9 +816,7 @@ end)
     }
 }
 
-/// ADR 0075, `t.loop`: a loop's run is in the project `spec.project`
-/// (`test` unless given), working in the one repository `test`, whose
-/// path is the loop's workspace; what it came to says the project.
+/// The loop has a working directory, without a repository.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_loops_run_is_in_a_project() {
     let files = plugin_files(
@@ -929,16 +844,7 @@ return heiko.plugin({
         assert_eq!(came["project"], json!(id), "{came}");
         let state = &came["state"];
         assert_eq!(state["run"]["project"], json!(id), "{state}");
-        assert_eq!(state["run"]["repos"][0]["name"], "test", "{state}");
-        assert_eq!(state["run"]["repos"][0]["id"], "test", "{state}");
-        assert!(
-            state["run"]["repos"][0]["path"]
-                .as_str()
-                .is_some_and(|path| path.ends_with("/work")),
-            "{state}"
-        );
-        assert_eq!(state["run"].get("repo"), None, "{state}");
-        assert_eq!(state["project"]["id"], json!(id), "{state}");
-        assert_eq!(state["project"]["repos"], state["run"]["repos"], "{state}");
+        assert!(state["run"].get("checkout").is_none());
+        assert_eq!(state["project"], json!({"id":id,"name":id}));
     }
 }
