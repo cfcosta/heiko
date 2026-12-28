@@ -185,7 +185,7 @@ local function brief(all, issue)
 	if #(issue.labels or {}) > 0 then
 		out.labels = issue.labels
 	end
-	out.prs = issues.format_prs(issue.prs)
+	out.prs = issue.prs
 	out.github_issues = issues.format_github_issues(issue.github_issues)
 	return out
 end
@@ -434,7 +434,6 @@ local function headline(text)
 end
 
 -- `names` as a sentence lists them: "a", "a and b", "a, b and c".
-local listed = heiko.text.list
 
 local tools = {
 	issue_ready = {
@@ -1111,10 +1110,9 @@ return heiko.plugin({
 		end
 		return id
 	end),
-	-- A run landed or updated its PR set, in its project (ADR 0077). A
-	-- run with no issue proposes nothing.
-	run_landed = refreshing(function(input, model, env, store)
-		if issues.landed(store, heiko.now(env), input, listed) then
+	-- The host resolves the session owner before invoking this tracker.
+	run_published = refreshing(function(input, model, env, store)
+		if issues.published(store, heiko.now(env), input) then
 			store.bump()
 		end
 		return nil

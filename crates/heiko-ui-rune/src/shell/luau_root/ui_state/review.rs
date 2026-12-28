@@ -403,7 +403,7 @@ impl<'a> Screen<'a> {
             let on = checks_on.as_deref();
             validations.push(validation(
                 "Checks",
-                checks.as_issue_str(),
+                checks.label(),
                 on,
                 Some(&p.head),
             ));

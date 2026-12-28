@@ -293,7 +293,7 @@
       },
       "id": "mv-4",
       "issue": "is-c91f",
-      "line": "Landed. Move is-c91f to Done?",
+      "line": "Bookmark saved. Move is-c91f to Done?",
       "refuse": {
         "action": "refuse",
         "args": {
@@ -302,7 +302,7 @@
         "label": "Leave in In review"
       },
       "run": "jitter",
-      "title": "Landed in heiko-agent and heiko-plugins",
+      "title": "Bookmark saved in heiko-agent",
       "to": "done"
     }
   ],

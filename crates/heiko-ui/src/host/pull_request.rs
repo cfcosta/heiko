@@ -2,8 +2,9 @@
 //! forge read can run in parallel and applies only to its original snapshot.
 
 use heiko_ui_plugin::{
-    agents::work::Stage,
+    agents::work::PublishedChange,
     forge::{Forge, MergeMethod, PullState, PullStatus, RepositoryName},
+    points::{IssuePr, IssuePrState},
     pr_draft::{PR_DRAFT, PrDraftInput},
     vcs::{MissingReplayBase, PreparedPush, Replayed, local_bookmark},
 };
@@ -22,6 +23,47 @@ use crate::pull_request::{
     Proposal,
     Publish,
 };
+
+/// The tracker sees exactly the persisted state shown by the clients.
+/// Preparing a draft or retrying a push cannot close an issue.
+fn published_change(view: &ChangeReview) -> Option<PublishedChange> {
+    let change = match view {
+        ChangeReview::Bookmarked(l) => PublishedChange::Bookmark {
+            repo: l.label.clone(),
+            bookmark: l.bookmark.clone(),
+        },
+        ChangeReview::Pull(p) => {
+            let state = match p.state {
+                PrState::Open {
+                    draft: true,
+                    checks,
+                    review,
+                    ..
+                } => IssuePrState::Draft { checks, review },
+                PrState::Open {
+                    draft: false,
+                    checks,
+                    review,
+                    ..
+                } => IssuePrState::Open { checks, review },
+                PrState::Closed => IssuePrState::Closed,
+                PrState::Merged => IssuePrState::Merged,
+                PrState::FollowUp => IssuePrState::FollowUp,
+            };
+            PublishedChange::Pull {
+                pr: IssuePr {
+                    repo: p.proposal.repo.clone(),
+                    pull: p.pull.clone(),
+                    state,
+                },
+            }
+        }
+        ChangeReview::Local(_)
+        | ChangeReview::Draft(_)
+        | ChangeReview::Publishing(_) => return None,
+    };
+    Some(change)
+}
 
 fn is_push_refused(error: &anyhow::Error) -> bool {
     format!("{error:#}").contains("The requested URL returned error: 403")
@@ -161,14 +203,9 @@ impl Host {
         &self,
         run: &RunId,
         state: Publication,
-        stage: Option<Stage>,
     ) -> anyhow::Result<ChangeReview> {
         let view = state.view();
         let finished = state.ending().is_some();
-        let issue = match &state {
-            Publication::Merged(p) => Some(p.issue()),
-            _ => state.tracked().map(Tracked::issue),
-        };
         self.checkpoint(run, state).await?;
         self.review_changed(run);
         if finished {
@@ -177,14 +214,8 @@ impl Host {
                 self.workspace_closed(&local.workspace).await;
             }
         }
-        if let Some(stage) = stage {
-            self.notify_pr_stage(
-                run,
-                vec![view.label().to_owned()],
-                issue.into_iter().collect(),
-                stage,
-            )
-            .await;
+        if let Some(change) = published_change(&view) {
+            self.record_publication(run, change).await;
         }
         Ok(view)
     }
@@ -391,7 +422,7 @@ impl Host {
                 body: answer,
             })
         };
-        let review = self.report(run, proposal, None).await?;
+        let review = self.report(run, proposal).await?;
         // A restored session can be reviewed before its first new commit.
         self.notify_keep_push(run);
         Ok(review)
@@ -431,11 +462,7 @@ impl Host {
                 let vcs = self.repository(&slot).await?;
                 vcs.record_bookmark(run, &local.revision).await?;
                 return self
-                    .report(
-                        run,
-                        Publication::Bookmarked(local.clone()),
-                        Some(Stage::Merged),
-                    )
+                    .report(run, Publication::Bookmarked(local.clone()))
                     .await;
             }
             (Publication::Prepared(plan), Publish::Open(edits))
@@ -473,8 +500,7 @@ impl Host {
             proposal,
             reviewers: edits.reviewers,
         };
-        self.report(run, Publication::Pushing(job.clone()), None)
-            .await?;
+        self.report(run, Publication::Pushing(job.clone())).await?;
         self.push_submission(&claim, job).await
     }
 
@@ -530,8 +556,7 @@ impl Host {
         if tracked.state() == PullState::Merged {
             return self.finish_review(claim, tracked).await;
         }
-        self.report(run, Publication::Tracked(tracked), Some(Stage::Shipped))
-            .await
+        self.report(run, Publication::Tracked(tracked)).await
     }
 
     async fn prepare_update(
@@ -581,8 +606,7 @@ impl Host {
             match self.prepare_update(run, vcs.as_ref(), &pull).await {
                 Ok(None) => {
                     if pull.push_error.take().is_some() {
-                        self.report(run, Publication::Tracked(pull), None)
-                            .await?;
+                        self.report(run, Publication::Tracked(pull)).await?;
                     }
                     return Ok(false);
                 }
@@ -599,7 +623,7 @@ impl Host {
                 }
                 Err(error) => {
                     pull.push_error = Some(format!("{error:#}"));
-                    self.report(run, Publication::Tracked(pull), None).await?;
+                    self.report(run, Publication::Tracked(pull)).await?;
                     return Err(error);
                 }
             }
@@ -617,14 +641,12 @@ impl Host {
                     previous: pull,
                     next: target,
                 },
-                None,
             )
             .await?;
             return Err(error);
         }
         pull.advance(target);
-        self.report(run, Publication::Tracked(pull), Some(Stage::Updated))
-            .await?;
+        self.report(run, Publication::Tracked(pull)).await?;
         self.run_table().entry(run).pr_watch_wake.notify_one();
         Ok(true)
     }
@@ -693,9 +715,7 @@ impl Host {
             self.checkpoint(run, state).await?;
             return Ok(Some(view));
         }
-        self.report(run, state, Some(Stage::Updated))
-            .await
-            .map(Some)
+        self.report(run, state).await.map(Some)
     }
 
     pub async fn merge_pull_request(
@@ -739,7 +759,7 @@ impl Host {
         pull.observe(status);
         let ready = Publication::Tracked(pull.clone());
         if !ready.view().pull().is_some_and(|p| p.ready_to_merge()) {
-            self.report(run, ready, Some(Stage::Updated)).await?;
+            self.report(run, ready).await?;
             anyhow::bail!("Pull request is not ready to merge");
         }
         let forge = self.forge().ok_or_else(no_forge)?;
@@ -758,8 +778,7 @@ impl Host {
         let status = self.status(&pull).await?;
         pull.observe(status);
         if pull.state() != PullState::Merged {
-            self.report(run, Publication::Tracked(pull), Some(Stage::Updated))
-                .await?;
+            self.report(run, Publication::Tracked(pull)).await?;
             reply?;
             anyhow::bail!(
                 "The forge has not confirmed the merge. Refresh before retrying."
@@ -777,12 +796,12 @@ impl Host {
         let slot = self.checkout_for(run).await?;
         let vcs = self.repository(&slot).await?;
         let complete = published_all(vcs.as_ref(), run, &pull).await?;
-        let (state, stage) = if complete {
-            (Publication::Merged(pull), Stage::Merged)
+        let state = if complete {
+            Publication::Merged(pull)
         } else {
-            (Publication::Tracked(pull), Stage::Updated)
+            Publication::Tracked(pull)
         };
-        let view = self.report(run, state, Some(stage)).await?;
+        let view = self.report(run, state).await?;
         // The remote result and any unpushed files survive a fetch outage.
         if let Err(error) = self.update_listed(&slot).await {
             eprintln!(

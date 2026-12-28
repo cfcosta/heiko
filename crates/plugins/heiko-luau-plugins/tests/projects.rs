@@ -403,7 +403,7 @@ fn only_the_host_selects_the_owner_for_a_chat() {
 #[test]
 fn a_tracker_update_is_private_to_the_tracker_of_the_given_owner() {
     use heiko_luau_plugins::names::ISSUES;
-    use heiko_ui_plugin::agents::work::{Stage, Update};
+    use heiko_ui_plugin::agents::work::{PublishedChange, Update};
     const WATCH: &str = r#"
 local heiko = require("heiko")
 local cmd = heiko.cmd
@@ -414,7 +414,7 @@ end
 return heiko.plugin({
   uses = { store = true },
   run_started = keep,
-  run_landed = keep,
+  run_published = keep,
   project_data = function()
     return { event = heiko.await(cmd.store.get("event")) or json.null }
   end,
@@ -447,19 +447,30 @@ return heiko.plugin({
         &owner,
         Update::Published {
             run,
-            stage: Stage::Shipped,
-            repos: vec!["shop".into()],
-            prs: vec![heiko_ui_plugin::points::IssuePr {
-                repo: "shop".into(),
-                number: 17,
-                ..Default::default()
-            }],
+            change: PublishedChange::Pull {
+                pr: heiko_ui_plugin::points::IssuePr {
+                    repo: "org/shop".parse().unwrap(),
+                    pull: heiko_ui_plugin::forge::Opened {
+                        number: 17.try_into().unwrap(),
+                        url: "https://github.com/org/shop/pull/17".into(),
+                    },
+                    state: heiko_ui_plugin::points::IssuePrState::Open {
+                        checks: Default::default(),
+                        review: Default::default(),
+                    },
+                },
+            },
         },
     ))
     .unwrap();
     let published = read(ALPHA, ISSUES);
-    assert_eq!(published["stage"], "shipped");
-    assert_eq!(published["prs"][0]["number"], 17);
+    assert_eq!(published["change"]["kind"], "pull");
+    let pull = &published["change"]["pr"];
+    assert_eq!(pull["number"], 17);
+    let parsed: heiko_ui_plugin::points::IssuePr =
+        serde_json::from_value(pull.clone()).unwrap();
+    assert_eq!(parsed.repo.as_str(), "org/shop");
+    assert_eq!(serde_json::to_value(parsed).unwrap(), *pull);
     assert_eq!(read(ALPHA, "a-watcher"), Value::Null);
     assert_eq!(read(BETA, ISSUES), Value::Null);
 }
@@ -710,8 +721,8 @@ return heiko.plugin({
     heiko.give(cmd.store.put("issue/" .. id, { input = input, project = env.project.id }))
     return id
   end,
-  run_landed = function(input, model, env)
-    heiko.give(cmd.store.put("landed/" .. input.run, input.repos))
+  run_published = function(input, model, env)
+    heiko.give(cmd.store.put("published/" .. input.run, input.change))
   end,
   app = function(_, model, env) return { run = env.run, project = env.project or "none" } end,
   actions = {
@@ -788,7 +799,7 @@ t.case("a fake run takes one optional checkout", function()
   run:action("start", { text = "go", issue = "is-7a20" })
   t.equal(run.chats[2], { kind = "start", project = "p-1", text = "go", issue = "is-7a20" })
 end)
-t.case("a fake run tells the plugin of runs that start and land", function()
+t.case("a fake run tells the plugin of runs that start and publish", function()
   local run = t.run({ project = "p-1" })
   t.equal(run:started({ run = "r2", text = "Log once" }), "is-r2")
   t.equal(run.store["issue/is-r2"], {
@@ -798,8 +809,9 @@ t.case("a fake run tells the plugin of runs that start and land", function()
   t.equal(run.store["issue/is-7a20"].input.parent, "r2")
   t.equal(run.store["issue/is-7a20"].input.repo, "shop")
   t.equal(run:started({ run = "r4", text = "nothing" }), nil)
-  run:landed({ run = "r2", repos = { "docs", "shop" } })
-  t.equal(run.store["landed/r2"], { "docs", "shop" })
+  local change = { kind = "bookmark", repo = "shop", bookmark = "ship/r2" }
+  run:published({ run = "r2", change = change })
+  t.equal(run.store["published/r2"], change)
 end)
 t.case("the old names are gone", function()
   t.equal(heiko.cmd.repos, nil)

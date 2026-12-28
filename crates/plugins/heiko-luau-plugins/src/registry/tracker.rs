@@ -59,7 +59,7 @@ impl Tracker for WeakRegistry {
         Box::pin(async move {
             let hook = match update {
                 Update::Assigned { .. } => Hook::RunStarted,
-                Update::Published { .. } => Hook::RunLanded,
+                Update::Published { .. } => Hook::RunPublished,
             };
             self.issue_hook(owner, hook, serde_json::json!(update))
                 .await?;

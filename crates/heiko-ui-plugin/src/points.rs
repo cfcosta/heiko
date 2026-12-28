@@ -626,11 +626,11 @@ pub struct IssueHead {
     pub triage: Vec<MoveAnswer>,
 }
 
-/// A pull request tracked on an [`IssueHead`] (ADR 0077).
+/// The forge identity stays attached to one review, including when a
+/// merge left local work that still needs a follow-up.
 #[derive(
     Debug,
     Clone,
-    Default,
     PartialEq,
     Eq,
     Serialize,
@@ -639,26 +639,60 @@ pub struct IssueHead {
     minicbor::Decode,
 )]
 pub struct IssuePr {
-    /// Repository full name (`owner/name`) or short project repo name.
     #[n(0)]
-    pub repo: String,
+    pub repo: crate::forge::RepositoryName,
     #[n(1)]
-    pub number: u64,
+    #[serde(flatten)]
+    pub pull: crate::forge::Opened,
     #[n(2)]
-    #[serde(default)]
-    pub url: String,
-    /// `open`, `draft`, `merged`, `closed`.
+    #[serde(flatten)]
+    pub state: IssuePrState,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum IssuePrState {
+    #[n(0)]
+    Draft {
+        #[n(0)]
+        checks: crate::forge::Checks,
+        #[n(1)]
+        review: crate::forge::ReviewDecision,
+    },
+    #[n(1)]
+    Open {
+        #[n(0)]
+        checks: crate::forge::Checks,
+        #[n(1)]
+        review: crate::forge::ReviewDecision,
+    },
+    #[n(2)]
+    Closed,
     #[n(3)]
-    #[serde(default)]
-    pub state: String,
-    /// `none`, `running`, `passed`, `failed`.
+    Merged,
     #[n(4)]
-    #[serde(default)]
-    pub checks: String,
-    /// `none`, `pending`, `approved`, `changes_requested`.
-    #[n(5)]
-    #[serde(default)]
-    pub review: String,
+    FollowUp,
+}
+
+impl IssuePrState {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Draft { .. } => "draft",
+            Self::Open { .. } => "open",
+            Self::Closed => "closed",
+            Self::Merged => "merged",
+            Self::FollowUp => "merged with local changes",
+        }
+    }
 }
 
 /// An external GitHub Issue linked to an [`IssueHead`] (ADR 0077).
@@ -798,11 +832,11 @@ pub struct ProposedMove {
     #[n(3)]
     #[serde(default)]
     pub to: String,
-    /// `Landed in heiko-agent`.
+    /// `Bookmark saved in heiko-agent`.
     #[n(4)]
     #[serde(default)]
     pub title: String,
-    /// `Landed. Move is-7a20 to Done?`
+    /// `Bookmark saved. Move is-7a20 to Done?`
     #[n(5)]
     #[serde(default)]
     pub line: String,

@@ -1245,8 +1245,8 @@ function test.run(spec)
 		local id = call(need(plugin.run_started, "run_started"), input)
 		return if id == json.null then nil else id
 	end
-	function run:landed(input)
-		return call(need(plugin.run_landed, "run_landed"), input)
+	function run:published(input)
+		return call(need(plugin.run_published, "run_published"), input)
 	end
 	function run:step(name, c, result)
 		local tool = need((plugin.tools or {})[name], "tool " .. name)

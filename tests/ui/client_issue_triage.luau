@@ -41,7 +41,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			-- manual triage moves (Back to Ready, Block, Close) and proposed move mv-1.
 			click_button(app, "Spread out connection rotations with jitter", min_x)
 			require_client_root(app, 'Issue { issue: "is-7a20" }')
-			app:assert_text("Landed in heiko-agent and heiko-plugins")
+			app:assert_text("Merged in heiko/heiko-agent")
 			app:assert_visible("issue-triage-reason-input")
 			app:assert_layout_clean()
 

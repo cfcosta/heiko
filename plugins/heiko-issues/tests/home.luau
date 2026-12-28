@@ -26,7 +26,7 @@ end)
 
 -- The demo's project, as the boards draw it. The ids are the boards',
 -- so each issue is made with its id; everything after is what happens
--- in heiko: runs start on issues, propose, and one lands. The runs are
+-- in heiko: runs start on issues, propose, and one merges. The runs are
 -- the demo's own (crates/heiko-demo/src/lib.rs). retry-after is
 -- heiko-agent's main chat: a conversation, on no issue, that filed two.
 local function demo_run()
@@ -46,13 +46,12 @@ local function demo_run()
 		run:at("2026-11-05T" .. at .. ":00Z")
 		t.equal(run:started({ run = name, issue = id, text = "Work on " .. id .. "." }), id)
 	end
-	-- `name` ships pull requests (moving its issue to In review).
-	local function ship_prs(at, name, prs)
-		local of = t.run({ id = name, project = "personal", store = run.store, now = "2026-11-05T" .. at .. ":00Z" })
-		of:landed({ run = name, repos = { "heiko-agent", "heiko-plugins" }, stage = "shipped", prs = prs })
+	local function publish(at, name, number, fields)
+		run:at("2026-11-05T" .. at .. ":00Z")
+		H.publish(run, name, H.make_pr("heiko/heiko-agent", number, fields))
 	end
 
-	issue("03:50", "is-7a20", { title = "Spread out connection rotations with jitter" })
+	issue("03:50", "is-7a20", { title = "Spread out connection rotations with jitter", criteria = { "Verify rotation timing under load" } })
 	start("03:51", "rotation-jitter", "is-7a20")
 	issue("04:00", "is-b3e9", { title = "Add tests for every surviving mutant in heiko-ai" })
 	start("04:01", "mutants-triage", "is-b3e9")
@@ -81,21 +80,15 @@ local function demo_run()
 		found_while = "is-3f2a",
 		blocked_by = { "is-ced7" },
 	}, { maker = "agent", made_in = "retry-after" })
-	ship_prs("05:10", "rotation-jitter", {
-		H.make_pr("heiko/heiko-agent", 142, { checks = "passed", review = "approved" }),
-		H.make_pr("heiko/heiko-plugins", 38, { checks = "passed", review = "approved" }),
-	})
+	publish("05:10", "rotation-jitter", 142, { checks = "passed", review = "approved" })
 	run:action("link_github", {
 		issue = "is-7a20",
 		repo = "heiko/heiko-agent",
 		number = 18,
 		title = "Connection storms at top of minute",
 	})
-	ship_prs("05:20", "mutants-triage", {
-		H.make_pr("heiko/heiko-agent", 143, { checks = "running", review = "pending" }),
-	})
-	run:at("2026-11-05T05:30:00Z")
-	run:landed({ run = "rotation-jitter", repos = { "heiko-agent", "heiko-plugins" } })
+	publish("05:20", "mutants-triage", 143, { checks = "running", review = "pending" })
+	publish("05:30", "rotation-jitter", 142, { state = "merged" })
 	return run
 end
 
@@ -135,18 +128,18 @@ t.case("the demo's book is the boards', id for id", function()
 	for _, issue in ipairs(book.issues) do
 		t.equal(table.find(issue.runs, "retry-after"), nil, issue.id .. " lists the main chat")
 	end
-	-- The one move that waits: rotation-jitter landed.
+	-- The one move that waits: rotation-jitter merged with one criterion still open.
 	t.equal(#book.moves, 1)
 	local move = book.moves[1]
 	t.equal({ move.issue, move.run, move.to, move.title, move.line }, {
 		"is-7a20",
 		"rotation-jitter",
 		"done",
-		"Landed in heiko-agent and heiko-plugins",
-		"Landed. Move is-7a20 to Done?",
+		"Merged in heiko/heiko-agent",
+		"Merged. Move is-7a20 to Done?",
 	})
 	t.equal({ move.confirm.label, move.refuse.label }, { "Move to Done", "Leave in In review" })
-	t.equal(#by["is-7a20"].prs, 2)
+	t.equal(#by["is-7a20"].prs, 1)
 	t.equal(by["is-7a20"].github_issues[1].number, 18)
 	-- Beside Issues: the three that are ready, as the book has them.
 	t.equal(data.nav, { detail = "3" })

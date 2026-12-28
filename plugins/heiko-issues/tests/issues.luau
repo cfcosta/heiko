@@ -273,9 +273,9 @@ t.case("a run with no issue has no move of its own to propose", function()
 	t.errors(function()
 		r1:tool("issue_propose", { to = "in_review", reason = "it is" })
 	end, "this run works on no issue")
-	-- Its end and its landing propose nothing.
+	-- Its end and its bookmark propose nothing.
 	r1:run_end({ stop = "Stop", text = "Found it." })
-	r1:landed({ run = "r1", repos = { "heiko-agent" } })
+	H.bookmark(r1, "r1", "heiko-agent")
 	t.equal(#book(person).moves, 0)
 end)
 
@@ -539,26 +539,25 @@ t.case("a run's last words stay valid UTF-8 when cut", function()
 	t.equal(utf8.len(line), 120)
 end)
 
-t.case("a landed run proposes Done, naming where it landed", function()
+t.case("a saved bookmark suggests Done once and respects refusal", function()
 	local run = t.run({ id = "r1" })
 	local id = open_in(run, "r2", "Spread out rotations")
-	run:landed({ run = "r2", repos = { "heiko-agent", "heiko-plugins" } })
+	H.bookmark(run, "r2", "heiko-agent")
 	local move = move_of(run, id)
-	t.equal({ move.to, move.run, move.title, move.line }, { "done", "r2", "Landed in heiko-agent and heiko-plugins", "Landed. Move " .. id .. " to Done?" })
+	t.equal({ move.to, move.run, move.title, move.line }, { "done", "r2", "Bookmark saved in heiko-agent", "Bookmark saved. Move " .. id .. " to Done?" })
 	t.equal(move.confirm.label, "Move to Done")
 	t.equal(move.refuse.label, "Leave in In progress")
-	-- Refused, another landing asks again: it is news.
+	H.bookmark(run, "r2", "heiko-agent")
+	t.equal(move_of(run, id), move)
 	refuse(run, id)
-	run:landed({ run = "r2", repos = { "a", "b", "c" } })
-	t.equal(move_of(run, id).title, "Landed in a, b and c")
-	run:landed({ run = "r2", repos = { "a" } })
-	t.equal(move_of(run, id).title, "Landed in a")
+	H.bookmark(run, "r2", "heiko-agent")
+	t.equal(#book(run).moves, 0)
+	run:started({run = "r3", issue = id})
+	H.bookmark(run, "r3", "notes")
 	confirm(run, id)
 	t.equal(listed(run, id).column, "done")
-	t.equal(run:tool("issue_show", { id = id }).issue.close_reason, "Landed in a")
-	-- Done already, or no issue's: nothing to propose.
-	run:landed({ run = "r2", repos = { "a" } })
-	run:landed({ run = "stray", repos = { "a" } })
+	t.equal(run:tool("issue_show", { id = id }).issue.close_reason, "Bookmark saved in notes")
+	H.bookmark(run, "stray", "notes")
 	t.equal(#book(run).moves, 0)
 end)
 
@@ -595,10 +594,10 @@ t.case("an epic goes to Done once its children have, and counts them", function(
 		confirm(run, epic)
 	end, "1 of its 3 children not done")
 	t.equal(listed(run, epic).column, "ready")
-	-- A landing proposes nothing for it either.
+	-- A bookmark proposes nothing for it either.
 	run:started({ run = "r7", issue = epic, text = "Work on the board." })
 	local before = move_of(run, epic)
-	run:landed({ run = "r7", repos = { "a" } })
+	H.bookmark(run, "r7", "a")
 	t.equal(move_of(run, epic), before)
 end)
 
@@ -1009,7 +1008,7 @@ local function scripted(draw, store)
 	local run = t.run({ id = "r1", store = store, now = "2026-11-05T09:00:00Z" })
 	local made = {}
 	for n = 1, draw(g.integers({ min = 1, max = 8 })) do
-		local what = draw(g.sampled_from({ "save", "create", "start", "open", "start_on", "propose", "confirm", "land", "link" }))
+		local what = draw(g.sampled_from({ "save", "create", "start", "open", "start_on", "propose", "confirm", "bookmark", "link" }))
 		local id = #made > 0 and made[draw(g.integers({ min = 1, max = #made }))] or nil
 		pcall(function()
 			if what == "save" then
@@ -1029,8 +1028,8 @@ local function scripted(draw, store)
 				if #moves > 0 then
 					run:action("confirm", moves[1].confirm.args)
 				end
-			elseif what == "land" then
-				run:landed({ run = "run-" .. draw(g.integers({ min = 1, max = n })), repos = { "a" } })
+			elseif what == "bookmark" then
+				H.bookmark(run, "run-" .. draw(g.integers({ min = 1, max = n })), "a")
 			elseif what == "link" and id then
 				run:tool("issue_link", { id = id, kind = "blocked_by", on = made[1] })
 			end
@@ -1090,12 +1089,12 @@ t.fixture("book", function()
 	vendor_run:tool("issue_propose", { to = "blocked", reason = "the vendor's answer" })
 	vendor_run:action("confirm", book(vendor_run).moves[1].confirm.args)
 	run:at("2026-11-05T09:50:00Z")
-	run:landed({ run = "jitter", repos = { "heiko-agent", "heiko-plugins" } })
+	H.bookmark(run, "jitter", "heiko-agent")
 	t.equal({ jitter ~= nil, vendor ~= nil }, { true, true })
 	return book(run)
 end)
 
-t.case("tracks multi-repo PR lifecycles and linked GitHub issues across shipped, updated, and merged stages", function()
+t.case("independent sessions update one tracker without merging other pulls", function()
 	local store, person, run = pair("2026-11-05T10:00:00Z", "2026-11-05T10:05:00Z")
 	local id = run:tool("issue_open", { title = "Ship multi-repo auth" }).issue.id
 	run:tool("issue_update", { id = id, criteria = { "API passes", "UI passes" } })
@@ -1117,147 +1116,85 @@ t.case("tracks multi-repo PR lifecycles and linked GitHub issues across shipped,
 		H.make_gh("acme/web", 77, "Show expired session banner"),
 	})
 
-	-- Run ends, proposing In review; shipping PRs moves directly to In review
-	-- and settles the waiting move.
-	run:run_end({ stop = "Stop", text = "Ready for PRs." })
+	run:run_end({ stop = "Stop", text = "Ready for review." })
 	t.equal(#book(person).moves, 1)
-	person:landed({
-		run = "r1",
-		repos = { "api", "web" },
-		stage = "shipped",
-		prs = {
-			H.make_pr("acme/api", 101, { checks = "running", review = "pending" }),
-			H.make_pr("acme/web", 202, { checks = "running", review = "none" }),
-		},
-	})
+	person:started({ run = "r2", issue = id })
+	person:started({ run = "local", issue = id })
+	local api = H.make_pr("acme/api", 101, { checks = "running" })
+	local web = H.make_pr("acme/web", 101, { state = "draft" })
+	H.publish(person, "r1", api)
+	H.publish(person, "r2", web)
+	H.bookmark(person, "local", "notes")
 	t.equal(listed(person, id).column, "in_review")
+	t.equal(listed(person, id).prs, { api, web })
 	t.equal(#book(person).moves, 0)
-	t.equal(#listed(person, id).prs, 2)
 
-	-- Polling updates checks & review on one PR without losing the other.
-	person:landed({
-		run = "r1",
-		repos = { "api" },
-		stage = "updated",
-		prs = {
-			{
-				repo = "acme/api",
-				number = 101,
-				state = "open",
-				checks = "passed",
-				review = "approved",
-			},
-		},
-	})
-	t.equal(listed(person, id).prs[1].checks, "passed")
-	t.equal(listed(person, id).prs[1].review, "approved")
-	t.equal(listed(person, id).prs[2].number, 202)
-
-	-- Merging while criteria remain unchecked proposes Done instead of forcing it.
-	run:tool("issue_check", { id = id, criterion = 1 })
-	person:landed({
-		run = "r1",
-		repos = { "api", "web" },
-		stage = "merged",
-	})
+	local merged = H.make_pr(api.repo, api.number, { state = "merged" })
+	H.publish(person, "r1", merged)
+	t.equal(listed(person, id).prs, { merged, web })
+	t.equal(#book(person).moves, 0)
+	local last = H.make_pr(web.repo, web.number, { state = "merged" })
+	H.publish(person, "r2", last)
 	t.equal(listed(person, id).column, "in_review")
-	t.equal(listed(person, id).prs[1].state, "merged")
-	t.equal(listed(person, id).prs[2].state, "merged")
-	t.equal(move_of(person, id).title, "Merged in api and web")
-
-	-- With all criteria checked, merging moves directly to Done!
-	local r2 = t.run({ id = "r2", store = store, now = "2026-11-05T10:20:00Z" })
-	local id2 = r2:tool("issue_open", { title = "Hotfix header" }).issue.id
-	person:landed({
-		run = "r2",
-		repos = { "api" },
-		stage = "shipped",
-		prs = { { repo = "acme/api", number = 105, state = "open" } },
-	})
-	person:landed({
-		run = "r2",
-		repos = { "api" },
-		stage = "merged",
-	})
-	t.equal(listed(person, id2).column, "done")
-	t.equal(r2:tool("issue_show", {}).issue.close_reason, "Merged in api")
-
-	-- Unlinking removes the GitHub issue cleanly.
+	t.equal(move_of(person, id).title, "Merged in acme/web")
+	refuse(person, id)
+	H.publish(person, "r2", last)
+	t.equal(#book(person).moves, 0)
 	run:tool("issue_link_github", { repo = "acme/api", number = 12, remove = true })
 	t.equal(#listed(person, id).github_issues, 1)
 end)
 
-t.property("run_landed PR upserts never duplicate (repo, number), preserve siblings, and gate Done on criteria", function(draw)
-	local _, person, run = pair("2026-11-05T10:00:00Z", "2026-11-05T10:05:00Z")
-	local id = run:tool("issue_open", { title = "Multi-repo PR property" }).issue.id
-	local total_criteria = draw(g.integers({ min = 0, max = 2 }))
-	local checked_count = draw(g.integers({ min = 0, max = total_criteria }))
-	if total_criteria > 0 then
-		local criteria = {}
-		for i = 1, total_criteria do
-			table.insert(criteria, "Criterion " .. tostring(i))
-		end
-		run:tool("issue_update", { id = id, criteria = criteria })
-		for i = 1, checked_count do
-			run:tool("issue_check", { id = id, criterion = i })
-		end
-	end
-	local all_met = checked_count == total_criteria
+t.case("an external merge with local work keeps the issue open until the follow-up merges", function()
+	local _, person, run = pair("2026-11-05T10:00:00Z")
+	local id = run:tool("issue_open", { title = "Finish the change" }).issue.id
+	H.publish(person, "r1", H.make_pr("acme/api", 1))
+	H.publish(person, "r1", H.make_pr("acme/api", 1, { state = "follow_up" }))
+	t.equal(listed(person, id).column, "in_review")
+	t.equal(#book(person).moves, 0)
+	H.publish(person, "r1", H.make_pr("acme/api", 2))
+	local first = H.make_pr("acme/api", 1, { state = "merged" })
+	t.equal(listed(person, id).prs[1], first)
+	local last = H.make_pr("acme/api", 2, { state = "merged" })
+	H.publish(person, "r1", last)
+	t.equal(listed(person, id).column, "done")
+	t.equal(listed(person, id).prs, { first, last })
+	t.equal(run:tool("issue_show", {}).issue.close_reason, "Merged in acme/api")
+end)
 
-	local pool = {
-		{ repo = "acme/api", number = 10 },
-		{ repo = "acme/web", number = 20 },
-		{ repo = "acme/cli", number = 30 },
-	}
-	local expected_keys = {}
-	local reached_done = false
-	local steps = draw(g.integers({ min = 1, max = 8 }))
-	for _ = 1, steps do
-		local stage = draw(g.sampled_from({ "shipped", "updated", "merged" }))
-		local count = draw(g.integers({ min = 1, max = #pool }))
-		local batch = {}
-		for _ = 1, count do
-			local pick = pool[draw(g.integers({ min = 1, max = #pool }))]
-			local state = stage == "merged" and "merged" or draw(g.sampled_from({ "open", "draft" }))
-			local checks = draw(g.sampled_from({ "none", "running", "passed", "failed" }))
-			local review = draw(g.sampled_from({ "none", "pending", "approved", "changes_requested" }))
-			table.insert(batch, H.make_pr(pick.repo, pick.number, {
-				state = state,
-				checks = checks,
-				review = review,
-			}))
-			expected_keys[pick.repo .. "#" .. tostring(pick.number)] = true
-		end
-		person:landed({
-			run = "r1",
-			repos = { "api", "web" },
-			stage = stage,
-			prs = batch,
-		})
-		local head = listed(person, id)
-		-- No duplicate (repo, number) entries, and every previously seen PR stays tracked.
-		local seen = {}
-		for _, pr in ipairs(head.prs or {}) do
-			local key = pr.repo .. "#" .. tostring(pr.number)
-			t.equal(seen[key], nil, "duplicate PR " .. key)
-			seen[key] = pr
-		end
-		for key in pairs(expected_keys) do
-			t.equal(seen[key] ~= nil, true, "lost previously tracked PR " .. key)
-		end
-		if stage == "merged" and all_met then
-			reached_done = true
-		end
-		if reached_done then
-			t.equal(head.column, "done", "once done, later shipped/updated events must not regress column")
-		elseif stage == "merged" then
-			t.equal(head.column ~= "done", true, "unchecked criteria must never auto-move merged issue to done")
-			t.equal(move_of(person, id) ~= nil, true, "unchecked criteria must propose Done on merge")
-		elseif stage == "shipped" then
-			t.equal(head.column, "in_review")
-		end
+t.property("repeated reports for separate sessions preserve the exact PR set and gate Done", function(draw)
+	local _, person, run = pair("2026-11-05T10:00:00Z")
+	local id = run:tool("issue_open", { title = "Review changes" }).issue.id
+	local checked = draw(g.booleans())
+	if not checked then
+		run:tool("issue_update", {id = id, criteria = {"Verify release"}})
 	end
-end, { cases = 40 })
+	local expected = {}
+	local n = draw(g.integers({ min = 1, max = 4 }))
+	for i = 1, n do
+		local session = "r" .. i
+		if i > 1 then person:started({run = session, issue = id}) end
+		expected[i] = H.make_pr("org/repo-" .. i, 42)
+		H.publish(person, session, expected[i])
+	end
+	for _ = 1, draw(g.integers({min = 1, max = 6})) do
+		local i = draw(g.integers({min = 1, max = n}))
+		local pr = H.make_pr(expected[i].repo, 42, {
+			state = draw(g.sampled_from({"open", "draft"})),
+			checks = draw(g.sampled_from({"running", "passed", "failed"})),
+		})
+		expected[i] = pr
+		H.publish(person, "r" .. i, pr)
+		H.publish(person, "r" .. i, pr)
+		t.equal(listed(person, id).prs, expected)
+	end
+	for i = n, 1, -1 do
+		expected[i] = H.make_pr(expected[i].repo, 42, {state = "merged"})
+		H.publish(person, "r" .. i, expected[i])
+		t.equal(listed(person, id).prs, expected)
+		t.equal(listed(person, id).column, if i == 1 and checked then "done" else "in_review")
+		t.equal(move_of(person, id) ~= nil, i == 1 and not checked)
+	end
+end)
 
 t.property("issue_link_github and link_github actions maintain a unique (repo, number) set", function(draw)
 	local _, person, run = pair("2026-11-05T10:00:00Z", "2026-11-05T10:05:00Z")

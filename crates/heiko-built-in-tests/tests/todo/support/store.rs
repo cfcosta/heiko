@@ -63,10 +63,10 @@ pub enum Op {
     Refuse {
         mv: String,
     },
-    /// heiko tells that `run` landed in `repos`.
-    Landed {
+    /// The session saved a local bookmark.
+    Bookmarked {
         run: String,
-        repos: Vec<String>,
+        repo: String,
     },
     RunEnd,
     Check {
@@ -152,9 +152,10 @@ impl Step {
             Op::Refuse { mv } => {
                 (Hook::Action("refuse".into()), json!({ "move": mv }))
             }
-            Op::Landed { run, repos } => {
-                (Hook::RunLanded, json!({ "run": run, "repos": repos }))
-            }
+            Op::Bookmarked { run, repo } => (
+                Hook::RunPublished,
+                json!({ "run":run, "change":{"kind":"bookmark","repo":repo,"bookmark":format!("ship/{run}")} }),
+            ),
             Op::RunEnd => (
                 Hook::RunEnd,
                 json!({ "stop": "Stop", "text": "", "turns": 1, "cost": 0 }),
@@ -179,6 +180,7 @@ pub struct Store {
     pub issues: BTreeMap<String, Value>,
     pub retired: BTreeSet<String>,
     pub moves: BTreeMap<String, Value>,
+    bookmarks: BTreeSet<String>,
     /// How many moves were ever proposed: the next one's number.
     pub seq: i64,
 }
@@ -834,22 +836,17 @@ impl Store {
                 issue["declined"] = declined;
                 self.put(issue);
             }
-            Op::Landed { run, repos } => {
+            Op::Bookmarked { run, repo } => {
                 let Some(id) = self.of_run(run) else {
                     return Ok(());
                 };
-                if self.issues[&id]["column"] == json!("done")
+                if !self.bookmarks.insert(run.clone())
+                    || self.issues[&id]["column"] == json!("done")
                     || !self.may_close(&id)
                 {
                     return Ok(());
                 }
-                let title = match repos.as_slice() {
-                    [] => "Landed".to_owned(),
-                    [one] => format!("Landed in {one}"),
-                    [first @ .., last] => {
-                        format!("Landed in {} and {last}", first.join(", "))
-                    }
-                };
+                let title = format!("Bookmark saved in {repo}");
                 self.propose(
                     now,
                     Ask {
@@ -857,7 +854,7 @@ impl Store {
                         to: "done",
                         run,
                         title: title.clone(),
-                        line: format!("Landed. Move {id} to Done?"),
+                        line: format!("Bookmark saved. Move {id} to Done?"),
                         reason: Some(title),
                         on: None,
                         blocked: None,
@@ -1036,14 +1033,10 @@ pub fn draw_step(tc: &TestCase, model: &Store, now: &mut i64) -> Step {
         }
         13 | 14 => Op::Confirm { mv: mv() },
         15 => Op::Refuse { mv: mv() },
-        16 => Op::Landed {
+        16 => Op::Bookmarked {
             run: started(),
-            repos: tc.draw(gs::sampled_from(vec![
-                vec![],
-                vec!["a".to_owned()],
-                vec!["a".to_owned(), "b".to_owned()],
-                vec!["a".to_owned(), "b".to_owned(), "c".to_owned()],
-            ])),
+            repo: tc
+                .draw(gs::sampled_from(vec!["a".to_owned(), "b".to_owned()])),
         },
         17 => Op::RunEnd,
         18 => {

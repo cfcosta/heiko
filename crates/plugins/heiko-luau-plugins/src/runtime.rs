@@ -643,8 +643,8 @@ pub enum Hook {
     RunStarted,
     /// A host-addressed request for the local tracker.
     ReceiveWork,
-    /// A run of the project landed, with `{ run, repos }`.
-    RunLanded,
+    /// A session published one change to its tracker.
+    RunPublished,
     RunEnd,
     View,
     /// Its settings page, with the settings shown as input (ADR 0029).
@@ -691,7 +691,7 @@ impl Hook {
             Self::Recover => &["recover"],
             Self::ReceiveWork => &["receive_work"],
             Self::RunStarted => &["run_started"],
-            Self::RunLanded => &["run_landed"],
+            Self::RunPublished => &["run_published"],
             Self::RunEnd => &["run_end"],
             Self::View => &["view"],
             Self::SettingsView => &["settings", "view"],
@@ -736,7 +736,7 @@ impl Hook {
             | Self::Recover
             | Self::ReceiveWork
             | Self::RunStarted
-            | Self::RunLanded
+            | Self::RunPublished
             | Self::Notify => 10_000,
         })
     }
@@ -805,7 +805,7 @@ impl Hook {
             Self::Recover => declaration.hooks.recover,
             Self::ReceiveWork => declaration.hooks.receive_work,
             Self::RunStarted => declaration.hooks.run_started,
-            Self::RunLanded => declaration.hooks.run_landed,
+            Self::RunPublished => declaration.hooks.run_published,
             Self::Page(name) => declaration.pages.contains(name),
             Self::Forge(name) => declaration
                 .forge

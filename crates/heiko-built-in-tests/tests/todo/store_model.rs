@@ -144,7 +144,7 @@ fn an_issue_is_filed_as_the_one_its_run_works_on_is_deleted() {
 }
 
 /// A run moves no issue: its end proposes, the person confirms, and a
-/// landing asks again where the person refused. Each call one step on
+/// bookmark asks again where the person refused. Each call one step on
 /// the real store, held to the model.
 #[test]
 fn a_run_proposes_and_the_person_confirms() {
@@ -200,16 +200,16 @@ fn a_run_proposes_and_the_person_confirms() {
     step(
         &mut model,
         "r1",
-        Op::Landed {
+        Op::Bookmarked {
             run: "r1".into(),
-            repos: vec!["a".into(), "b".into()],
+            repo: "a".into(),
         },
     )
     .unwrap();
-    assert_eq!(model.moves[&id]["title"], "Landed in a and b");
+    assert_eq!(model.moves[&id]["title"], "Bookmark saved in a");
     step(&mut model, "r1", Op::Confirm { mv: "mv-2".into() }).unwrap();
     assert_eq!(model.shown(&id), "done");
-    assert_eq!(model.issues[&id]["close_reason"], "Landed in a and b");
+    assert_eq!(model.issues[&id]["close_reason"], "Bookmark saved in a");
     assert!(model.moves.is_empty());
 }
 

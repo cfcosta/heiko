@@ -127,18 +127,16 @@ pub enum Update {
     },
     Published {
         run: heiko_agent::tool::RunId,
-        stage: Stage,
-        repos: Vec<String>,
-        prs: Vec<crate::points::IssuePr>,
+        change: PublishedChange,
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stage {
-    Shipped,
-    Updated,
-    Merged,
+/// A publication names exactly one checkout or one remote pull.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PublishedChange {
+    Bookmark { repo: String, bookmark: String },
+    Pull { pr: crate::points::IssuePr },
 }
 
 /// The host resolves one authoritative local issue tracker.

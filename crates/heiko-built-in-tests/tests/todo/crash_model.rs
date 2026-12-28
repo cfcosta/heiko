@@ -247,9 +247,9 @@ fn every_write_is_a_place_to_close() {
         at(
             80,
             "r1",
-            Op::Landed {
+            Op::Bookmarked {
                 run: "r2".into(),
-                repos: vec!["home".into()],
+                repo: "home".into(),
             },
         ),
         confirm(85, 3),

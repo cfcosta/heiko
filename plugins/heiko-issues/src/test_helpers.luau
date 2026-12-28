@@ -117,6 +117,14 @@ function H.make_issue(fields)
 	return issue
 end
 
+function H.bookmark(run, id, repo)
+	return run:published({ run = id, change = { kind = "bookmark", repo = repo, bookmark = "ship/" .. id } })
+end
+
+function H.publish(run, id, pr)
+	return run:published({ run = id, change = { kind = "pull", pr = pr } })
+end
+
 function H.make_pr(repo, number, fields)
 	local pr = {
 		repo = repo,
@@ -124,10 +132,12 @@ function H.make_pr(repo, number, fields)
 		url = "https://github.com/" .. repo .. "/pull/" .. tostring(number),
 		state = "open",
 	}
-	if fields then
-		for k, v in pairs(fields) do
-			pr[k] = v
-		end
+	for k, v in pairs(fields or {}) do
+		pr[k] = v
+	end
+	if pr.state == "draft" or pr.state == "open" then
+		pr.checks = pr.checks or "none"
+		pr.review = pr.review or "none"
 	end
 	return pr
 end

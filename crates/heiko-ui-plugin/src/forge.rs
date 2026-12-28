@@ -241,19 +241,8 @@ pub enum ReviewDecision {
     ChangesRequested,
 }
 
-impl ReviewDecision {
-    pub fn as_issue_str(self) -> &'static str {
-        match self {
-            Self::None => "none",
-            Self::Pending => "pending",
-            Self::Approved => "approved",
-            Self::ChangesRequested => "changes_requested",
-        }
-    }
-}
-
 impl Checks {
-    pub fn as_issue_str(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::Running => "running",
             Self::Passed => "passed",

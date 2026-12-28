@@ -199,8 +199,8 @@ t.machine("what a project files never shows or changes in another", {
 			w.started[project][run] = got
 			t.equal(others(w, project), before)
 		end,
-		lands = isolated(function(_, draw, project, _, id, r)
-			r:landed({ run = id .. "-" .. draw(g.integers({ min = 1, max = 3 })), repos = REPOS[project] })
+		bookmarks = isolated(function(_, draw, project, _, id, r)
+			H.bookmark(r, id .. "-" .. draw(g.integers({ min = 1, max = 3 })), REPOS[project][1])
 		end),
 		shows = changes(function(r, id, w, _, project)
 			t.equal(r:tool("issue_show", { id = id }).issue.title, w.filed[project][id])
@@ -311,7 +311,7 @@ t.case("a run of the same name in two projects is each project's own", function(
 	run_in(w, "alpha", 1, "r1"):run_end({ stop = "Stop", text = "done" })
 	t.equal(#run_in(w, "alpha", 1):project_data().issues.moves, 1)
 	t.equal(#run_in(w, "beta", 1):project_data().issues.moves, 0)
-	run_in(w, "beta", 2, "r1"):landed({ run = "r1", repos = { "api" } })
+	H.bookmark(run_in(w, "beta", 2, "r1"), "r1", "api")
 	local move = run_in(w, "beta", 1):project_data().issues.moves[1]
 	t.equal({ move.issue, move.to }, { b, "done" })
 	-- A move's id is its project's: both are mv-1, and confirming one

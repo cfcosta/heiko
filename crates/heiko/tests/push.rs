@@ -248,5 +248,8 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
         host.block_on(host.issue_head_of(&run.id)).unwrap().unwrap();
     assert_eq!(issue_done.column, "done");
     assert_eq!(issue_done.prs.len(), 1);
-    assert!(issue_done.prs.iter().all(|pr| pr.state == "merged"));
+    assert!(issue_done.prs.iter().all(|pr| matches!(
+        pr.state,
+        heiko_ui_plugin::points::IssuePrState::Merged
+    )));
 }

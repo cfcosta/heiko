@@ -1,7 +1,7 @@
 //! Record the local issue a session starts on or chooses while working.
 //! Hosts forward changes in pull request status to the tracking plugin.
 
-use heiko_ui_plugin::agents::work::{Stage, Tracker, Update};
+use heiko_ui_plugin::agents::work::{PublishedChange, Tracker, Update};
 
 use super::*;
 
@@ -138,12 +138,10 @@ impl Host {
     }
 
     /// Only the session owner can record this change in a local issue.
-    pub(super) async fn notify_pr_stage(
+    pub(super) async fn record_publication(
         &self,
         run: &RunId,
-        repos: Vec<String>,
-        prs: Vec<heiko_ui_plugin::points::IssuePr>,
-        stage: Stage,
+        change: PublishedChange,
     ) {
         let record = match HostRecord::load(&self.store, &run.0).await {
             Ok(record) => record,
@@ -162,9 +160,7 @@ impl Host {
         };
         let update = Update::Published {
             run: run.clone(),
-            repos,
-            prs,
-            stage,
+            change,
         };
         if let Err(error) = tracker.record(&record.origin.owner, update).await {
             eprintln!("Could not record publication for {run}: {error}");

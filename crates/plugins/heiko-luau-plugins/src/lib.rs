@@ -415,7 +415,7 @@ pub struct Hooks {
     pub run_started: bool,
     /// The local tracker receives a pull request update.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub run_landed: bool,
+    pub run_published: bool,
     #[serde(default)]
     pub run_end: bool,
     #[serde(default)]
@@ -1687,7 +1687,7 @@ mod tests {
             recover: true,
             receive_work: true,
             run_started: true,
-            run_landed: true,
+            run_published: true,
             run_end: true,
             view: true,
             settings_view: true,

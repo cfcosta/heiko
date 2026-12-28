@@ -95,7 +95,7 @@ return heiko.plugin {
   project_data = function(_, model, env) end,   -- what its entry under a project shows
   recover = function(input, model, env) end,  -- as heiko starts: the runs cut off
   run_started = function(input, model, env) end,  -- local tracker assignment
-  run_landed = function(input, model, env) end,   -- publication update for the tracker
+  run_published = function(input, model, env) end,   -- publication update for the tracker
   commands = { name = { description, args, icon, popover, run = function(text, model, env) end } },
   jobs = { name = { every = 3600, label = "...", run = function(_, model, env) end } },
   fills = { "heiko.title" },  -- the slots it fills
@@ -908,9 +908,13 @@ The local tracker receives `run_started(input, model, env)` when a
 session starts or resumes on an assigned issue. Its input is
 `{ run, issue }`. Handle repeated delivery of the same assignment.
 The host stores the link and ignores hook return values.
-The tracker receives `run_landed` for publication changes with
-`{ run, stage, repos, prs }`, where `stage` is `shipped`, `updated` or
-`merged`. These updates stay within the owning tracker.
+The tracker receives `run_published({ run, change }, model, env)`.
+A local bookmark carries `{ kind = "bookmark", repo, bookmark }`.
+A remote publication carries `{ kind = "pull", pr }`. Each `pr` names
+one `repo`, `number`, `url` and `state`. Open and draft pulls also
+carry `checks` and `review`. A `follow_up` means that the forge merged
+while the session still has unpublished work. Apply repeated updates
+to the same pull by repository and number within the owning tracker.
 
 The plugin's `project_data.issues` is
 the project's issues as heiko shows them: `{ columns = { { id, title }
@@ -1232,7 +1236,7 @@ end)
   (`params.project` is its id unless given), `run:project_data()` what
   the plugin keeps of it and `run:recover(input)` its `recover`: each
   with the run's `env.run` and `env.project`. `run:started{ run, issue }`
-  calls `run_started` and `run:landed` calls `run_landed`. `run.chats` is each chat
+  calls `run_started` and `run:published` calls `run_published`. `run.chats` is each chat
   asked for, `{ kind = "start", project, text, issue? }` or
   `{ kind = "steer", run, text }`. A new chat starts with the caller's
   owner. `run.stores` includes the run's own store (`run.store`).

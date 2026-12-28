@@ -3,7 +3,6 @@
 
 use heiko_ui_plugin::{
     forge::{OpenPull, Opened, PullState, PullStatus},
-    points::IssuePr,
     vcs::{After, PreparedPush, PublishedStack},
 };
 use serde::{Deserialize, Serialize};
@@ -213,24 +212,6 @@ impl Tracked {
             revision: self.published.source.tip.clone(),
             pushed: self.published.push.commit.clone(),
             head: self.head().to_owned(),
-        }
-    }
-
-    pub fn issue(&self) -> IssuePr {
-        let state = match self.state() {
-            PullState::Draft => "draft",
-            PullState::Open => "open",
-            PullState::Closed => "closed",
-            PullState::Merged => "merged",
-        };
-        let (checks, review, _) = self.verdict();
-        IssuePr {
-            repo: self.proposal.repo.to_string(),
-            number: self.number(),
-            url: self.pull.url.clone(),
-            state: state.to_owned(),
-            checks: checks.as_issue_str().to_owned(),
-            review: review.as_issue_str().to_owned(),
         }
     }
 }

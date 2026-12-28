@@ -455,7 +455,7 @@
     "recover": true,
     "receive_work": true,
     "run_started": true,
-    "run_landed": true,
+    "run_published": true,
     "run_end": true,
     "view": true,
     "settings_view": false,

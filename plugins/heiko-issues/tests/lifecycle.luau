@@ -1,7 +1,7 @@
 -- Issues own runs (ADR 0075): the whole life of a project's issues,
 -- held to a plain model. Runs start with and without issues.
 -- runs with none research, then open their issue or join one; runs
--- propose moves and links, land and end; the person saves issues,
+-- propose moves and links, publish and end; the person saves issues,
 -- confirms and refuses. The model says, before each step, what the
 -- plugin must do: which column each issue is kept in and shows in, the
 -- runs it has, and the one move that may wait for it.
@@ -14,7 +14,7 @@
 -- A run started on no issue has none, and is in no issue's runs, until
 -- its agent opens one: one call makes it, the agent's, made in that
 -- run, In progress, with that run its run. A run with no issue proposes
--- no move of its own: its end and its landing propose nothing.
+-- no move of its own: its end and its bookmark propose nothing.
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
@@ -35,6 +35,7 @@ local function world()
 		issues = {},
 		ids = {},
 		runs = {},
+		bookmarks = {},
 		run_ids = {},
 		moves = {},
 		declined = {},
@@ -715,23 +716,24 @@ rules.refuse = {
 	end,
 }
 
--- A run lands: its issue is proposed for Done.
-rules.land = {
+-- A bookmark can suggest Done once. Replays respect the person's answer.
+rules.bookmark = {
 	weight = 3,
 	run = function(w, draw)
 		tick(w, draw)
 		local run = draw(g.booleans({ p = 0.9 })) and a_run(w, draw) or "stray"
-		local repos = draw(g.lists(g.sampled_from({ "heiko-agent", "heiko-plugins", "docs" }), { max = 3, unique = true }))
 		local id = w.runs[run]
-		local came = "none"
-		if id and w.issues[id].column ~= "done" and may_close(w, id) then
-			came = propose(w, { issue = id, to = "done", run = run, again = true })
-			t.equal(came, "made")
+		local first = id and not w.bookmarks[run]
+		if first then
+			w.bookmarks[run] = true
+			if w.issues[id].column ~= "done" and may_close(w, id) then
+				t.equal(propose(w, { issue = id, to = "done", run = run, again = true }), "made")
+			end
 		end
-		local before = came == "none" and kept(w) or nil
-		run_of(w):landed({ run = run, repos = repos })
+		local before = not first and kept(w)
+		H.bookmark(run_of(w), run, "heiko-agent")
 		if before then
-			t.equal(kept(w), before, "a landing with nothing to propose")
+			t.equal(kept(w), before, "duplicate or unassigned bookmark")
 		end
 	end,
 }
@@ -1135,8 +1137,8 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 		end,
 		confirm = { weight = 3, run = answer_move("confirm") },
 		refuse = answer_move("refuse"),
-		landed = function(r, draw, world)
-			r:landed({ run = a_started(world, draw), repos = { "heiko-agent" } })
+		bookmarked = function(r, draw, world)
+			H.bookmark(r, a_started(world, draw), "heiko-agent")
 		end,
 		run_end = function(r, draw, world)
 			r:run_end({ stop = draw(g.sampled_from({ "Stop", "Cancelled" })), text = "done" })

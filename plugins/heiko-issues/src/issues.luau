@@ -10,7 +10,7 @@
 -- An issue's column changes in `issues.started` (a run starts on a
 -- Ready issue), `issues.open` (a run's agent opens its issue, or joins
 -- a Ready one), `issues.confirm` (the person confirms a proposed move),
--- `issues.landed` (shipping PRs moves to In review; merging PRs with
+-- `issues.published` (shipping PRs moves to In review; merging PRs with
 -- all criteria checked moves to Done), and `issues.triage` (the person
 -- moves it by hand, ADR 0079).
 
@@ -22,6 +22,7 @@ local issues = {}
 
 local PREFIX = "issue/"
 local ASSIGNMENT = "assignment/"
+local PUBLICATION = "publication/"
 local RETIRED = "retired/"
 local MOVE = "move/"
 
@@ -765,129 +766,109 @@ function issues.link_github(store, now, args)
 	return issue, repo, number
 end
 
-local function upsert_prs(issue, prs)
-	local list = array({})
-	for _, existing in ipairs(issue.prs or {}) do
-		table.insert(list, table.clone(existing))
-	end
-	local touched = false
-	for _, pr in ipairs(prs or {}) do
-		local repo = type(pr) == "table" and tostring(pr.repo or "") or ""
-		local number = type(pr) == "table" and math.floor(tonumber(pr.number) or 0) or 0
-		if repo ~= "" and number > 0 then
-			touched = true
-			local at
-			for i, existing in ipairs(list) do
-				if existing.repo == repo and existing.number == number then
-					at = i
-					break
-				end
-			end
-			local prev = at and list[at] or {}
-			local entry = {
-				repo = repo,
-				number = number,
-				url = (type(pr.url) == "string" and pr.url ~= "") and pr.url or (prev.url or ""),
-				state = (type(pr.state) == "string" and pr.state ~= "") and pr.state or (prev.state or "open"),
-				checks = (type(pr.checks) == "string" and pr.checks ~= "") and pr.checks or (prev.checks or "none"),
-				review = (type(pr.review) == "string" and pr.review ~= "") and pr.review or (prev.review or "none"),
-			}
-			if at then
-				list[at] = entry
-			else
-				table.insert(list, entry)
-			end
+-- An issue may span several sessions. Each receipt belongs to one of
+-- them, and only the named pull can change.
+local function same_pull(a, b)
+	return a.repo == b.repo and a.number == b.number
+end
+
+local function record_pull(issue, previous, pr)
+	local list = issue.prs or array({})
+	for index, existing in ipairs(list) do
+		if same_pull(existing, pr) then
+			list[index] = pr
+			return
+		end
+		-- The same session has now published its outstanding work.
+		if previous and previous.state == "follow_up" and same_pull(existing, previous) then
+			existing.state = "merged"
 		end
 	end
-	if touched then
-		issue.prs = list
+	table.insert(list, pr)
+	issue.prs = list
+end
+
+local function pending_review(issue)
+	for _, pr in ipairs(issue.prs or {}) do
+		if pr.state == "open" or pr.state == "draft" or pr.state == "follow_up" then
+			return true
+		end
 	end
-	return touched
+	return false
 end
 
-local function propose_done(store, now, id, run, verb, where)
-	local title = where ~= "" and (verb .. " in " .. where) or verb
-	return issues.propose(store, now, {
-		issue = id,
-		to = "done",
-		run = run,
-		title = title,
-		line = verb .. ". Move " .. id .. " to Done?",
-		reason = title,
-		-- A landing/merge is news: it asks even where the person refused before.
-		again = true,
-	})
+local function unchanged(previous, change)
+	if not previous then
+		return false
+	end
+	if previous.kind == "bookmark" then
+		return true
+	end
+	local a, b = previous.pr, change.pr
+	return b and same_pull(a, b) and a.url == b.url and a.state == b.state
+		and a.checks == b.checks and a.review == b.review
 end
 
--- Applies a host `run_landed` event (`{ run, repos, prs?, stage? }`) to
--- the issue `input.run` works on (ADR 0077). Returns true when store
--- state changed so callers bump `rev`.
-function issues.landed(store, now, input, listed)
-	local id = issues.of_run(store, opt(input.run))
-	if id == nil then
+-- The host supplies one typed receipt. Replaying it cannot restore a
+-- refused move, change an unrelated PR or close an issue twice.
+function issues.published(store, now, input)
+	local id = issues.of_run(store, input.run)
+	if not id then
+		return false
+	end
+	local key = PUBLICATION .. input.run
+	local previous = store.get(key)
+	local change = input.change
+	if unchanged(previous, change) then
 		return false
 	end
 	local all = issues.all(store)
 	local issue = all[id]
-	local changed = upsert_prs(issue, opt(input.prs))
-	local stage = opt(input.stage)
-	if stage == "shipped" then
-		if issue.column == "ready" or issue.column == "in_progress" then
-			place(issue, "in_review")
-			changed = true
-		end
-		if changed then
-			save(store, issue, now)
-			issues.settle(store)
-		end
-		return changed
-	end
-	if stage == "updated" then
-		if changed then
-			save(store, issue, now)
-		end
-		return changed
-	end
-	if stage == "merged" then
-		if #(opt(input.prs) or {}) == 0 and #(issue.prs or {}) > 0 then
-			for _, pr in ipairs(issue.prs) do
-				if pr.state == "open" or pr.state == "draft" then
-					pr.state = "merged"
-					changed = true
-				end
+	local verb, repo
+	if change.kind == "bookmark" then
+		verb, repo = "Bookmark saved", change.repo
+	elseif change.kind == "pull" then
+		local pr = change.pr
+		local prior = previous and previous.pr
+		record_pull(issue, prior, pr)
+		if (not prior or not same_pull(prior, pr)) and (pr.state == "open" or pr.state == "draft") then
+			if issue.column == "ready" or issue.column == "in_progress" then
+				place(issue, "in_review")
 			end
 		end
-		if issue.column ~= "done" and graph.may_close(all, id) then
-			local done, total = graph.checked(issue)
-			local where = listed(opt(input.repos) or {})
-			if done == total then
-				place(issue, "done")
-				issue.closed = now
-				issue.close_reason = where ~= "" and ("Merged in " .. where) or "Merged"
-				save(store, issue, now)
-				store.delete(MOVE .. issue.id)
-				issues.settle(store)
-				return true
-			end
-			if changed then
-				save(store, issue, now)
-			end
-			local move = propose_done(store, now, id, input.run, "Merged", where)
-			return changed or move ~= nil
+		if pr.state == "merged" then
+			verb, repo = "Merged", pr.repo
 		end
-		if changed then
-			save(store, issue, now)
-		end
-		return changed
-	end
-	if changed then
 		save(store, issue, now)
+		issues.settle(store)
+	else
+		error("Unknown publication kind")
 	end
-	if issue.column == "done" or not graph.may_close(all, id) then
-		return changed
+	store.put(key, change)
+	if not verb or issue.column == "done" or pending_review(issue) or not graph.may_close(all, id) then
+		return true
 	end
-	local move = propose_done(store, now, id, input.run, "Landed", listed(opt(input.repos) or {}))
-	return changed or move ~= nil
+	local title = verb .. " in " .. repo
+	local checked, total = graph.checked(issue)
+	if change.kind == "pull" and checked == total then
+		place(issue, "done")
+		issue.closed = now
+		issue.close_reason = title
+		save(store, issue, now)
+		store.delete(MOVE .. id)
+		issues.settle(store)
+	else
+		issues.propose(store, now, {
+			issue = id,
+			to = "done",
+			run = input.run,
+			title = title,
+			line = verb .. ". Move " .. id .. " to Done?",
+			reason = title,
+			again = true,
+		})
+	end
+	return true
 end
 
 -- Deletes `id`: its id is kept as used, and links to it and the move
@@ -952,25 +933,6 @@ local TRIAGE_LABEL = {
 	end,
 }
 
--- Formats tracked PRs for book/tool projections, or nil when empty.
-function issues.format_prs(list)
-	if #(list or {}) == 0 then
-		return nil
-	end
-	local out = array({})
-	for _, pr in ipairs(list) do
-		table.insert(out, {
-			repo = pr.repo,
-			number = pr.number,
-			url = pr.url or "",
-			state = pr.state or "open",
-			checks = pr.checks or "none",
-			review = pr.review or "none",
-		})
-	end
-	return out
-end
-
 -- Formats linked GitHub issues for book/tool projections, or nil when empty.
 function issues.format_github_issues(list)
 	if #(list or {}) == 0 then
@@ -1030,7 +992,7 @@ function issues.book(store, now)
 				blocks = named(all, issue.column ~= "done" and graph.blocking(all, id) or {}),
 				blocked = issue.blocked,
 				tags = tags,
-				prs = issues.format_prs(issue.prs),
+				prs = issue.prs,
 				github_issues = issues.format_github_issues(issue.github_issues),
 				triage = triage,
 				-- A Done issue from before today shows only through "All done".

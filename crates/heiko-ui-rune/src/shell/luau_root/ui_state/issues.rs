@@ -545,9 +545,9 @@ fn capture_issue_detail(
                 .prs
                 .iter()
                 .map(|pr| IssuePrLink {
-                    repo: display(&pr.repo, 120),
-                    number: pr.number,
-                    state: display(&pr.state, 32),
+                    repo: display(pr.repo.as_str(), 120),
+                    number: pr.pull.number.get(),
+                    state: pr.state.label().to_owned(),
                 })
                 .collect()
         })
