@@ -1,7 +1,7 @@
 //! Full-text BM25 search for Luau plugins, backed by Tantivy.
 //!
-//! Modeled after [`crate::store`]: one Tantivy index per plugin and project
-//! (plus [`crate::store::APP`] for app-wide data), persistent on disk in
+//! Modeled after [`crate::store`]: one Tantivy index per plugin and owner
+//! (plus [`crate::store::Scope::App`] for app-wide data), persistent on disk in
 //! production via `MmapDirectory` and RAM-backed (`Index::create_in_ram`) in
 //! tests and `heiko-plugin test`.
 //!
@@ -135,9 +135,6 @@ pub const MAX_REINDEX_DOCS: usize = 50_000;
 
 /// Maximum open Tantivy indexes cached in [`SearchIndexes`].
 const MAX_OPEN_INDEXES: usize = 128;
-
-/// Maximum bytes in a project id a search index is named by.
-const MAX_PROJECT_ID_BYTES: usize = 128;
 
 /// Single-threaded writer heap budget (Tantivy minimum is 15 MiB).
 const WRITER_HEAP_BYTES: usize = 15 * 1024 * 1024;
@@ -847,32 +844,11 @@ fn build_filter_clause(
     }
 }
 
-/// Validates a project id segment for filesystem-backed search index paths.
-fn safe_segment(name: &str, label: &str) -> Result<String, String> {
-    if name.is_empty() || name.len() > MAX_PROJECT_ID_BYTES {
-        return Err(format!("{label} `{name}` is not a valid search scope"));
-    }
-    if name == "." || name == ".." || name.contains('/') || name.contains('\\')
-    {
-        return Err(format!("{label} `{name}` cannot contain path separators"));
-    }
-    // Percent-encode anything outside safe filename characters, matching store.rs.
-    let mut out = String::with_capacity(name.len());
-    for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02x}"));
-        }
-    }
-    Ok(out)
-}
-
-/// Per-plugin, per-project Tantivy search index manager (persistent on disk or
+/// Per-plugin, per-owner Tantivy search index manager (persistent on disk or
 /// RAM-backed for tests), parallel to [`crate::store::Stores`].
 pub struct SearchIndexes {
     root: Option<PathBuf>,
-    open: Mutex<HashMap<(String, String), Arc<SearchIndex>>>,
+    open: Mutex<HashMap<(String, crate::store::Scope), Arc<SearchIndex>>>,
 }
 
 impl std::fmt::Debug for SearchIndexes {
@@ -884,7 +860,7 @@ impl std::fmt::Debug for SearchIndexes {
 }
 
 impl SearchIndexes {
-    /// Persistent search indexes under `root/<plugin>/<project>/`.
+    /// Persistent search indexes under `root/<plugin>/<scope>/`.
     pub fn at(root: PathBuf) -> Self {
         Self {
             root: Some(root),
@@ -901,15 +877,15 @@ impl SearchIndexes {
     }
 
     /// Returns (opening or creating on demand) `plugin`'s search index for
-    /// `project` (or [`crate::store::APP`] for app-wide search).
+    /// the owner (or [`crate::store::Scope::App`] for app-wide search).
     pub fn of(
         &self,
         plugin: &str,
-        project: &str,
+        scope: impl Into<crate::store::Scope>,
     ) -> Result<Arc<SearchIndex>, String> {
-        let p_seg = safe_segment(plugin, "plugin")?;
-        let proj_seg = safe_segment(project, "project")?;
-        let key = (plugin.to_owned(), project.to_owned());
+        let folder = heiko_ui_plugin::luau::Manifest::folder(plugin)?;
+        let scope = scope.into();
+        let key = (plugin.to_owned(), scope);
 
         let mut guard = self.open.lock().expect("search indexes not poisoned");
         if let Some(existing) = guard.get(&key) {
@@ -918,16 +894,18 @@ impl SearchIndexes {
 
         // Evict one entry when at capacity (only for disk-backed indexes;
         // in-memory indexes hold ephemeral data that must not vanish).
-        if self.root.is_some()
-            && guard.len() >= MAX_OPEN_INDEXES
-            && let Some(evict_key) = guard.keys().next().cloned()
-        {
-            guard.remove(&evict_key);
+        if self.root.is_some() && guard.len() >= MAX_OPEN_INDEXES {
+            let idle = guard
+                .iter()
+                .find(|(_, index)| Arc::strong_count(index) == 1)
+                .map(|(key, _)| key.clone())
+                .ok_or("too many plugin search indexes are in use")?;
+            guard.remove(&idle);
         }
 
         let index = match &self.root {
             Some(root) => {
-                let dir = root.join(&p_seg).join(&proj_seg);
+                let dir = root.join(folder).join(scope.to_string());
                 Arc::new(SearchIndex::open(&dir)?)
             }
             None => Arc::new(SearchIndex::in_memory()?),
@@ -1256,6 +1234,41 @@ mod tests {
         let unicode_hits = idx.query("café", QueryOpts::default()).unwrap();
         assert_eq!(unicode_hits.len(), 1);
         assert_eq!(unicode_hits[0].id, "u1");
+    }
+
+    #[test]
+    fn search_indexes_keep_the_app_person_and_agent_apart_after_reopening() {
+        use crate::store::Scope;
+        let home = tempfile::tempdir().unwrap();
+        let scopes = [
+            Scope::App,
+            Scope::Owner(heiko_ui_plugin::OwnerId::Personal),
+            Scope::Owner(heiko_ui_plugin::agents::AgentId::allocate().scope()),
+        ];
+        {
+            let indexes = SearchIndexes::at(home.path().to_owned());
+            for scope in scopes {
+                let index = indexes.of("notes", scope).unwrap();
+                index
+                    .upsert(
+                        &scope.to_string(),
+                        &json!({"title":"morning"}),
+                        None,
+                    )
+                    .unwrap();
+                index.commit().unwrap();
+            }
+        }
+        let indexes = SearchIndexes::at(home.path().to_owned());
+        for scope in scopes {
+            let hits = indexes
+                .of("notes", scope)
+                .unwrap()
+                .query("morning", QueryOpts::default())
+                .unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].id, scope.to_string());
+        }
     }
 
     #[test]

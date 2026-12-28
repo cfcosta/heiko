@@ -21,7 +21,6 @@ pub use crate::TICK_UNDER;
 use crate::{
     registry::Registry,
     runtime::{Hook, JobRef},
-    slots::context,
 };
 
 /// How often the host looks for jobs that are due: as often as the
@@ -45,9 +44,8 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 fn file(dir: &Path, plugin: &str, job: &str) -> anyhow::Result<PathBuf> {
-    if !valid_name(plugin) {
-        anyhow::bail!("`{plugin}` is not a valid plugin name for a job file");
-    }
+    heiko_ui_plugin::luau::Manifest::folder(plugin)
+        .map_err(anyhow::Error::msg)?;
     if !valid_name(job) {
         anyhow::bail!("`{job}` is not a valid job name");
     }
@@ -183,13 +181,7 @@ pub async fn run(
         Some(state) if tick => Kept { state, ran_at: 0 },
         _ => kept(dir, plugin, job).await,
     };
-    let mut cx = context(registry, &active);
-    // Its plugin's store of the app, the one its actions and pages use:
-    // a job carries on what they began.
-    cx.store = registry.store_of(&active.loaded.declaration, None).await;
-    cx.app_store = cx.store.clone();
-    cx.search = registry.search_of(&active.loaded.declaration, None);
-    cx.app_search = cx.search.clone();
+    let mut cx = registry.outside_session(&active).await;
     cx.state = if before.state.is_null() {
         json!({})
     } else {

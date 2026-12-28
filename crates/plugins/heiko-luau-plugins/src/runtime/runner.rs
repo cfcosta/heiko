@@ -994,7 +994,9 @@ struct TestHost {
     modules: Arc<Modules>,
     hegel: Option<crate::hegel::Shared>,
     screen: Option<Arc<tokio::sync::Mutex<Box<dyn ScreenSession>>>>,
-    search: Arc<crate::search::SearchIndexes>,
+    search: std::sync::Mutex<
+        std::collections::HashMap<String, Arc<crate::search::SearchIndex>>,
+    >,
 }
 
 fn test_tool(name: &str, description: &str) -> ToolEntry {
@@ -1055,7 +1057,18 @@ impl Host for TestHost {
                 .as_str()
                 .ok_or("`search` test tool needs `op`")?;
             let args = &call.args["args"];
-            let index = self.search.of("test", scope)?;
+            let index = {
+                use std::collections::hash_map::Entry;
+                let mut scopes = self.search.lock().expect("not poisoned");
+                match scopes.entry(scope.to_owned()) {
+                    Entry::Occupied(e) => e.get().clone(),
+                    Entry::Vacant(e) => e
+                        .insert(Arc::new(
+                            crate::search::SearchIndex::in_memory()?,
+                        ))
+                        .clone(),
+                }
+            };
             let call_name = format!("search_{op}");
             return crate::search::dispatch_op(&index, op, args, &call_name)
                 .map(ToolReply::success);
@@ -1103,7 +1116,7 @@ async fn run_with_screen(
         modules,
         hegel,
         screen,
-        search: Arc::new(crate::search::SearchIndexes::in_memory()),
+        search: Default::default(),
     });
     let request = Request {
         call_id: format!("plugin:{name}"),

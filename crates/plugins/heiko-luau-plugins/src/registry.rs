@@ -457,36 +457,6 @@ impl Registry {
         self.0.agents.get().cloned()
     }
 
-    /// `plugin`'s store in the project with the id `project`, or of the
-    /// app with none, when its declaration uses one.
-    pub async fn store_of(
-        &self,
-        declaration: &crate::Declaration,
-        project: Option<OwnerId>,
-    ) -> Option<crate::runtime::StoreRef> {
-        if !declaration.uses.store {
-            return None;
-        }
-        let project = project.map_or(crate::store::Scope::App, Into::into);
-        let store = self.0.stores.of(&declaration.name, project).await.ok()?;
-        Some(crate::runtime::StoreRef(store))
-    }
-
-    /// `plugin`'s search index in the project with the id `project`, or of the
-    /// app with none, when its declaration uses one.
-    pub fn search_of(
-        &self,
-        declaration: &crate::Declaration,
-        project: Option<&str>,
-    ) -> Option<crate::runtime::SearchRef> {
-        if !declaration.uses.search {
-            return None;
-        }
-        let project = project.unwrap_or(".app");
-        let index = self.0.searches.of(&declaration.name, project).ok()?;
-        Some(crate::runtime::SearchRef(index))
-    }
-
     /// The person's model as the Luau plugin `plugin` asks it outside
     /// any run, booked to it.
     pub fn model_of(
@@ -793,15 +763,6 @@ impl Registry {
         project: serde_json::Value,
         state: serde_json::Value,
     ) -> crate::runtime::Context {
-        let app_store = self.store_of(declaration, None).await;
-        let app_search = self.search_of(declaration, None);
-        let (store, search) = match project_id {
-            Some(id) => (
-                self.store_of(declaration, Some(id)).await,
-                self.search_of(declaration, Some(&id.to_string())),
-            ),
-            None => (app_store.clone(), app_search.clone()),
-        };
         crate::runtime::Context {
             run,
             project,
@@ -809,12 +770,30 @@ impl Registry {
             settings,
             state,
             secrets: self.secrets_of(&declaration.name),
-            store,
-            app_store,
-            search,
-            app_search,
-            job: None,
+            ..Default::default()
         }
+        .with_data(
+            declaration,
+            project_id,
+            Some(&self.0.stores),
+            Some(&self.0.searches),
+        )
+        .await
+    }
+
+    pub(crate) async fn outside_session(
+        &self,
+        active: &Active,
+    ) -> crate::runtime::Context {
+        self.build_context(
+            &active.loaded.declaration,
+            active.settings.clone(),
+            None,
+            serde_json::json!({}),
+            serde_json::Value::Null,
+            serde_json::json!({}),
+        )
+        .await
     }
 
     async fn project_context(

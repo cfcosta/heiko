@@ -13,31 +13,7 @@ use heiko_ui_plugin::{
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    interned,
-    registry::Registry,
-    runtime::{Context, Hook},
-};
-
-/// What a hook outside any run has as its `ctx`: no run, no state.
-pub(crate) fn context(
-    registry: &Registry,
-    active: &crate::agent::Active,
-) -> Context {
-    Context {
-        run: json!({}),
-        project: serde_json::Value::Null,
-        now: crate::agent::now(),
-        settings: active.settings.clone(),
-        state: json!({}),
-        secrets: registry.secrets_of(&active.loaded.declaration.name),
-        store: None,
-        app_store: None,
-        search: None,
-        app_search: None,
-        job: None,
-    }
-}
+use crate::{interned, registry::Registry, runtime::Hook};
 
 /// Action-scoped collector for `heiko.cmd.interface(action, args)` (ADR 0067).
 pub(crate) struct InterfaceSink {
@@ -331,18 +307,6 @@ pub(crate) fn effort_for(
     }
 }
 
-async fn app_context(
-    registry: &Registry,
-    active: &crate::agent::Active,
-) -> Context {
-    let mut cx = context(registry, active);
-    cx.store = registry.store_of(&active.loaded.declaration, None).await;
-    cx.app_store = cx.store.clone();
-    cx.search = registry.search_of(&active.loaded.declaration, None);
-    cx.app_search = cx.search.clone();
-    cx
-}
-
 /// `heiko.pr-draft` from the active plugin that fills it (ADR 0070): fails
 /// closed if no active plugin fills the slot.
 pub struct LuauPrDraft(pub Registry);
@@ -361,7 +325,7 @@ impl PrDraft for LuauPrDraft {
                 .ok_or_else(|| {
                     anyhow::anyhow!("no active plugin fills heiko.pr-draft")
                 })?;
-            let cx = app_context(&self.0, &active).await;
+            let cx = self.0.outside_session(&active).await;
             let body = serde_json::to_value(&input)?;
             let outcome = active
                 .loaded
@@ -402,7 +366,7 @@ impl Title for LuauTitle {
             let Some(active) = self.0.title_filler()? else {
                 return Ok(None);
             };
-            let cx = app_context(&self.0, &active).await;
+            let cx = self.0.outside_session(&active).await;
             let outcome = active
                 .loaded
                 .call(
@@ -452,7 +416,7 @@ impl Notify for LuauNotify {
             else {
                 return;
             };
-            let cx = app_context(&registry, &active).await;
+            let cx = registry.outside_session(&active).await;
             let outcome = active
                 .loaded
                 .call(
@@ -545,7 +509,7 @@ impl LuauForge {
             }
         );
         // Its store of the app: where a sign-in keeps who it is (gap H).
-        let context = app_context(&self.0, &active).await;
+        let context = self.0.outside_session(&active).await;
         let outcome = active
             .loaded
             .call(

@@ -94,6 +94,18 @@ struct WrittenManifest {
 }
 
 impl Manifest {
+    /// A package's name is exactly one visible directory component.
+    /// All durable services use the same component as the manifest.
+    pub fn folder(name: &str) -> Result<&std::path::Path, String> {
+        if name.is_empty()
+            || name.starts_with('.')
+            || name.contains(['/', '\\', '\0', ':'])
+        {
+            return Err(format!("{name:?} is not a folder's name"));
+        }
+        Ok(std::path::Path::new(name))
+    }
+
     /// The package entry, with the selected role's default filled in.
     pub fn entry_for(&self, root: Root) -> &str {
         if self.entry.is_empty() {
@@ -109,15 +121,7 @@ impl Manifest {
         let written: WrittenManifest = toml::from_str(text)
             .map_err(|error| format!("{MANIFEST}: {}", error.message()))?;
         let bad = |why: String| format!("{MANIFEST}: {why}");
-        if written.name.is_empty()
-            || written.name.contains(['/', '\\'])
-            || written.name.starts_with('.')
-        {
-            return Err(bad(format!(
-                "{:?} is not a folder's name",
-                written.name
-            )));
-        }
+        Self::folder(&written.name).map_err(bad)?;
         let numbers: Vec<&str> = written.version.split('.').collect();
         if numbers.len() != 3
             || numbers.iter().any(|number| {
@@ -359,6 +363,27 @@ pub trait LuauPackages: Send + Sync {
 #[cfg(test)]
 mod client_manifest_tests {
     use super::*;
+
+    #[test]
+    fn a_package_name_is_one_visible_folder() {
+        for name in
+            ["", ".", "..", ".app", "/tmp", "x/y", "x\\y", "x\0y", "C:x"]
+        {
+            assert!(Manifest::folder(name).is_err(), "{name:?}");
+            assert!(
+                Manifest::parse(&Manifest::text(name, "package")).is_err(),
+                "{name:?}"
+            );
+        }
+        for name in ["journal", "my notes", "heiko.schedule", "日記"] {
+            let parsed =
+                Manifest::parse(&Manifest::text(name, "package")).unwrap();
+            assert_eq!(
+                Manifest::folder(&parsed.name).unwrap(),
+                std::path::Path::new(name)
+            );
+        }
+    }
 
     #[test]
     fn client_manifest_round_trips_supported_roles() {

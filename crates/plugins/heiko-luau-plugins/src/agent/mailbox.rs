@@ -145,7 +145,12 @@ impl Inner {
         }
     }
 
-    fn context(&self, run: &RunId, turn: u32, active: &Active) -> Context {
+    async fn context(
+        &self,
+        run: &RunId,
+        turn: u32,
+        active: &Active,
+    ) -> Context {
         let mut info = self.chat.info(run, self.bindings.decide.is_some());
         info["turn"] = json!(turn);
         info["live"] = json!(true);
@@ -160,90 +165,15 @@ impl Inner {
                 .config
                 .as_deref()
                 .map(|config| crate::runtime::secrets_of(config, name)),
-            store: None,
-            app_store: None,
-            search: None,
-            app_search: None,
-            job: None,
+            ..Default::default()
         }
-    }
-
-    /// `active`'s store in the run's project, when it uses one.
-    async fn store_of(
-        &self,
-        active: &Active,
-    ) -> Option<crate::runtime::StoreRef> {
-        let declaration = &active.loaded.declaration;
-        if !declaration.uses.store {
-            return None;
-        }
-        let project = self.chat.owner.id();
-        let stores = self.bindings.stores.as_ref()?;
-        match stores.of(&declaration.name, project).await {
-            Ok(store) => Some(crate::runtime::StoreRef(store)),
-            Err(error) => {
-                eprintln!("{}'s store in {project}: {error}", declaration.name);
-                None
-            }
-        }
-    }
-
-    /// `active`'s store of the whole app (`store::Scope::App`), when it uses one.
-    async fn app_store_of(
-        &self,
-        active: &Active,
-    ) -> Option<crate::runtime::StoreRef> {
-        let declaration = &active.loaded.declaration;
-        if !declaration.uses.store {
-            return None;
-        }
-        let stores = self.bindings.stores.as_ref()?;
-        match stores.of(&declaration.name, crate::store::Scope::App).await {
-            Ok(store) => Some(crate::runtime::StoreRef(store)),
-            Err(error) => {
-                eprintln!("{}'s app store: {error}", declaration.name);
-                None
-            }
-        }
-    }
-
-    /// `active`'s full-text search index in the run's project, when it uses one.
-    fn search_of(&self, active: &Active) -> Option<crate::runtime::SearchRef> {
-        let declaration = &active.loaded.declaration;
-        if !declaration.uses.search {
-            return None;
-        }
-        let project = self.chat.owner.id().to_string();
-        let searches = self.bindings.searches.as_ref()?;
-        match searches.of(&declaration.name, &project) {
-            Ok(index) => Some(crate::runtime::SearchRef(index)),
-            Err(error) => {
-                eprintln!(
-                    "{}'s search index in {project}: {error}",
-                    declaration.name
-                );
-                None
-            }
-        }
-    }
-
-    /// `active`'s app-wide full-text search index (`store::Scope::App`), when it uses one.
-    fn app_search_of(
-        &self,
-        active: &Active,
-    ) -> Option<crate::runtime::SearchRef> {
-        let declaration = &active.loaded.declaration;
-        if !declaration.uses.search {
-            return None;
-        }
-        let searches = self.bindings.searches.as_ref()?;
-        match searches.of(&declaration.name, ".app") {
-            Ok(index) => Some(crate::runtime::SearchRef(index)),
-            Err(error) => {
-                eprintln!("{}'s app search index: {error}", declaration.name);
-                None
-            }
-        }
+        .with_data(
+            &active.loaded.declaration,
+            Some(self.chat.owner.id()),
+            self.bindings.stores.as_deref(),
+            self.bindings.searches.as_deref(),
+        )
+        .await
     }
 
     pub(super) fn off(&self, failures: &Failures, name: &str) -> bool {
@@ -298,13 +228,9 @@ impl Inner {
                 state.live_turn.load(std::sync::atomic::Ordering::Relaxed),
             )
         };
-        let mut context = self.context(&ctx.run, turn, active);
-        context.store = self.store_of(active).await;
-        context.app_store = self.app_store_of(active).await;
-        context.search = self.search_of(active);
-        context.app_search = self.app_search_of(active);
-        if let (Some(call), Some(run)) = (call, context.run.as_object_mut()) {
-            run.insert("call".into(), json!(call));
+        let mut context = self.context(&ctx.run, turn, active).await;
+        if let Some(call) = call {
+            context.run["call"] = json!(call);
         }
         let started = std::time::Instant::now();
         let mailbox = match self.mailbox(active, shared, ctx).await {
@@ -662,11 +588,7 @@ impl Inner {
         // The hooks the journal had under way go on, each awaiting what
         // it awaited: what answers them now, they take.
         if replay.is_some() {
-            let mut context = self.context(&ctx.run, turn, active);
-            context.store = self.store_of(active).await;
-            context.app_store = self.app_store_of(active).await;
-            context.search = self.search_of(active);
-            context.app_search = self.app_search_of(active);
+            let context = self.context(&ctx.run, turn, active).await;
             for id in mailbox.waiting().await?.into_keys() {
                 let executor = crate::runtime::Executor::new(
                     &active.loaded,

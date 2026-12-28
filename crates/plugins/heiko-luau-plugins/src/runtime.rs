@@ -907,6 +907,57 @@ pub struct Context {
 }
 
 impl Context {
+    /// A hook sees only the data its plugin declares. App hooks share one
+    /// handle for their own data and app data. Session hooks get both.
+    pub(crate) async fn with_data(
+        mut self,
+        declaration: &Declaration,
+        owner: Option<heiko_ui_plugin::OwnerId>,
+        stores: Option<&crate::store::Stores>,
+        searches: Option<&crate::search::SearchIndexes>,
+    ) -> Self {
+        use crate::store::Scope;
+        let name = &declaration.name;
+        if declaration.uses.store
+            && let Some(stores) = stores
+        {
+            let open = |scope: Scope| async move {
+                stores
+                    .of(name, scope)
+                    .await
+                    .inspect_err(|why| {
+                        eprintln!("{name} store in {scope}: {why}")
+                    })
+                    .ok()
+                    .map(StoreRef)
+            };
+            self.app_store = open(Scope::App).await;
+            self.store = match owner {
+                Some(id) => open(Scope::Owner(id)).await,
+                None => self.app_store.clone(),
+            };
+        }
+        if declaration.uses.search
+            && let Some(searches) = searches
+        {
+            let open = |scope: Scope| {
+                searches
+                    .of(name, scope)
+                    .inspect_err(|why| {
+                        eprintln!("{name} search in {scope}: {why}")
+                    })
+                    .ok()
+                    .map(SearchRef)
+            };
+            self.app_search = open(Scope::App);
+            self.search = match owner {
+                Some(id) => open(Scope::Owner(id)),
+                None => self.app_search.clone(),
+            };
+        }
+        self
+    }
+
     /// What a hook reads as `env`: the run, the project when the hook has
     /// one, the time, the person's settings and `models`.
     pub fn env(&self, models: Value) -> Value {
@@ -2016,7 +2067,7 @@ impl JobReaches {
                     .searches
                     .as_ref()
                     .ok_or("this host keeps no search indexes")?;
-                let index = searches.of(&self.plugin, &project.to_string())?;
+                let index = searches.of(&self.plugin, project)?;
                 let out = crate::search::dispatch_op(
                     &index,
                     search_op.as_str(),
@@ -2282,9 +2333,10 @@ impl Executor {
                 Some(s) => Some(s.clone()),
                 None => {
                     match self.job.as_ref().and_then(|j| j.searches.as_ref()) {
-                        Some(searches) => Some(SearchRef(
-                            searches.of(&self.declaration.name, ".app")?,
-                        )),
+                        Some(searches) => Some(SearchRef(searches.of(
+                            &self.declaration.name,
+                            crate::store::Scope::App,
+                        )?)),
                         None => None,
                     }
                 }

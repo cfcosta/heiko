@@ -1002,9 +1002,7 @@ impl Stores {
         scope: impl Into<Scope>,
     ) -> Result<Arc<Kv>, String> {
         let scope = scope.into();
-        if !crate::jobs::valid_name(plugin) {
-            return Err(format!("invalid plugin name `{plugin}`"));
-        }
+        let folder = heiko_ui_plugin::luau::Manifest::folder(plugin)?;
         let key = (plugin.to_owned(), scope);
         let cell = {
             let mut open = self.open.lock().expect("not poisoned");
@@ -1029,7 +1027,7 @@ impl Stores {
             let fuse = self.fuse.clone().unwrap_or_else(Fuse::never);
             let kv = match &self.dir {
                 Some(dir) => {
-                    let file = dir.join(plugin).join(format!("{scope}.db"));
+                    let file = dir.join(folder).join(format!("{scope}.db"));
                     Kv::open(&file, fuse).await?
                 }
                 None => Kv::memory(fuse).await?,
@@ -1053,9 +1051,9 @@ impl Stores {
     /// Owners with durable data, including workspaces no longer on the
     /// roster. Discover disk files once and retain each successful open.
     pub async fn owners_of(&self, plugin: &str) -> Vec<OwnerId> {
-        if !crate::jobs::valid_name(plugin) {
+        let Ok(folder) = heiko_ui_plugin::luau::Manifest::folder(plugin) else {
             return Vec::new();
-        }
+        };
         if let Some(found) =
             self.inventory.read().expect("not poisoned").get(plugin)
             && found.scanned
@@ -1064,7 +1062,7 @@ impl Stores {
         }
         let mut found = BTreeSet::new();
         if let Some(dir) = &self.dir
-            && let Ok(mut files) = tokio::fs::read_dir(dir.join(plugin)).await
+            && let Ok(mut files) = tokio::fs::read_dir(dir.join(folder)).await
         {
             while let Ok(Some(entry)) = files.next_entry().await {
                 if let Some(id) = entry
