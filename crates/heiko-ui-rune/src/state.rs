@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use heiko_agent::event::RunEvent;
+use heiko_agent::event::{RequestId, RunEvent};
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::{OwnerId, RepoId};
 pub use heiko_ui_shell::{
@@ -138,10 +138,8 @@ pub struct RuneShellState {
 
     pub(crate) ship_requests:
         std::collections::BTreeMap<heiko_agent::tool::RunId, ShipRequest>,
-    /// In-flight or undelivered steering messages keyed by run ID.
-    pub pending_steers: HashMap<RunId, Vec<PendingSteer>>,
-    next_steer_id: u64,
-    settled_steers: HashMap<RunId, HashSet<String>>,
+    steering: heiko_ui_shell::Steering,
+
     /// Most recent host alert, shown on the run that was on screen when it
     /// came (a message that could not be sent).
     pub run_alert: Option<RunAlert>,
@@ -266,9 +264,8 @@ impl RuneShellState {
             inspector_selected: None,
             expanded_cards: HashSet::new(),
             ship_requests: std::collections::BTreeMap::new(),
-            pending_steers: HashMap::new(),
-            next_steer_id: 1,
-            settled_steers: HashMap::new(),
+            steering:Default::default(),
+
             run_alert: None,
             models_page_error: None,
             open_model_selector: None,
@@ -662,31 +659,21 @@ impl RuneShellState {
                 }
             }
             HostUpdate::Steered { run, text, request } => {
-                self.acknowledge_steered(
-                    run.0.as_ref(),
-                    text,
-                    request.as_deref(),
-                );
+                self.steering.queued(run.0.as_ref(), *request, text);
             }
-            HostUpdate::Resumed(resume) => {
-                if matches!(
-                    resume.input.source,
-                    heiko_ai::message::InputSource::Person
-                ) {
-                    self.resolve_resumed_steers(
-                        resume.run.0.as_ref(),
-                        &resume.input.prompt,
-                    );
-                }
-            }
+
             HostUpdate::SayFinished {
                 run,
                 request,
                 error,
             } => {
-                self.finish_steer(run.0.as_ref(), request, error.as_deref());
+                self.steering.finish(
+                    run.0.as_ref(),
+                    *request,
+                    error.as_deref(),
+                );
             }
-            HostUpdate::Event(event) => self.apply_steering_event(event),
+            HostUpdate::Event(event) => self.steering.observe(event),
             HostUpdate::RepositoryFinished { scope, error } => {
                 self.repository_operations.finish(scope, error.as_deref());
             }
@@ -720,7 +707,7 @@ impl RuneShellState {
     /// [`HeadlessWorkspace`], returning what applying it derived for phones.
     pub fn apply_run_event(&mut self, event: &RunEvent) -> Vec<HostUpdate> {
         let applied = self.lock_workspace().apply_streamed(event);
-        self.apply_steering_event(event);
+        self.steering.observe(event);
         self.reconcile_workspace();
         applied.mirror_updates
     }
@@ -923,210 +910,19 @@ impl RuneShellState {
         }
     }
 
-    /// Records a submitted message until its own host reply arrives.
-    fn record_sending_steer(
+    fn take_undelivered(
         &mut self,
-        run_id: &str,
-        request: String,
-        text: String,
-        images: Vec<ComposerImage>,
-    ) {
-        let id = self.next_steer_id;
-        self.next_steer_id = self.next_steer_id.saturating_add(1);
-        self.pending_steers
-            .entry(run_id.to_owned())
-            .or_default()
-            .push(PendingSteer {
-                id,
-                text,
-                images,
-                request: Some(request),
-                delivery: SteeringDelivery::Sending,
-                error: None,
-            });
+        run: &str,
+        request: RequestId,
+    ) -> Option<PendingSteer> {
+        if self.active_run_id().as_deref() != Some(run) {
+            return None;
+        }
+        self.steering.take_undelivered(run, request)
     }
 
-    fn acknowledge_steered(
-        &mut self,
-        run_id: &str,
-        text: &str,
-        request: Option<&str>,
-    ) {
-        if request.is_some_and(|id| {
-            self.settled_steers
-                .get(run_id)
-                .is_some_and(|settled| settled.contains(id))
-        }) {
-            return;
-        }
-        let list = self.pending_steers.entry(run_id.to_owned()).or_default();
-        if let Some(entry) = request.and_then(|id| {
-            list.iter_mut()
-                .find(|entry| entry.request.as_deref() == Some(id))
-        }) {
-            if entry.delivery == SteeringDelivery::Sending {
-                entry.delivery = SteeringDelivery::Queued;
-            }
-            return;
-        }
-        let id = self.next_steer_id;
-        self.next_steer_id = self.next_steer_id.saturating_add(1);
-        list.push(PendingSteer {
-            id,
-            request: request.map(str::to_owned),
-            text: text.to_owned(),
-            images: Vec::new(),
-            delivery: SteeringDelivery::Queued,
-            error: None,
-        });
-    }
-
-    fn apply_steering_event(&mut self, event: &RunEvent) {
-        match event {
-            RunEvent::Steered {
-                run, text, request, ..
-            } => {
-                if let Some(request) = request {
-                    self.finish_steer(run.0.as_ref(), request, None);
-                } else {
-                    self.consume_legacy_steer(run.0.as_ref(), text);
-                }
-            }
-            RunEvent::RunEnd { run, stop, .. } => {
-                self.mark_unread_steers_stopped(run.0.as_ref(), stop);
-            }
-            _ => {}
-        }
-    }
-
-    fn consume_legacy_steer(&mut self, run_id: &str, text: &str) {
-        let Some(list) = self.pending_steers.get_mut(run_id) else {
-            return;
-        };
-        if let Some(pos) = list.iter().position(|entry| {
-            entry.request.is_none()
-                && entry.delivery == SteeringDelivery::Queued
-                && entry.text == text
-        }) {
-            list.remove(pos);
-        }
-        if list.is_empty() {
-            self.pending_steers.remove(run_id);
-        }
-    }
-
-    fn finish_steer(
-        &mut self,
-        run_id: &str,
-        request: &str,
-        error: Option<&str>,
-    ) {
-        if let Some(list) = self.pending_steers.get_mut(run_id)
-            && let Some(position) = list
-                .iter()
-                .position(|entry| entry.request.as_deref() == Some(request))
-        {
-            if let Some(error) = error {
-                let entry = &mut list[position];
-                if matches!(
-                    entry.delivery,
-                    SteeringDelivery::Sending | SteeringDelivery::Queued
-                ) {
-                    entry.delivery = SteeringDelivery::Failed;
-                    entry.error = Some(error.to_owned());
-                }
-            } else {
-                list.remove(position);
-            }
-            if list.is_empty() {
-                self.pending_steers.remove(run_id);
-            }
-        }
-        self.settled_steers
-            .entry(run_id.to_owned())
-            .or_default()
-            .insert(request.to_owned());
-    }
-
-    /// Settles queued steering messages when `run_id` stops before reading
-    /// them. A cancelled run drops what it did not read (the host clears it),
-    /// so those become `Cancelled` and keep their text for recovery. Any other
-    /// stop makes the host go on with them as one resumed message, which
-    /// shows in the transcript ([`Self::resolve_resumed_steers`]), so they
-    /// leave the pending list. `Sending` entries are untouched: the host has
-    /// not answered for them yet.
-    pub fn mark_unread_steers_stopped(
-        &mut self,
-        run_id: &str,
-        stop: &heiko_agent::event::StopReason,
-    ) {
-        let Some(list) = self.pending_steers.get_mut(run_id) else {
-            return;
-        };
-        if matches!(stop, heiko_agent::event::StopReason::Cancelled) {
-            for entry in list.iter_mut() {
-                if entry.delivery == SteeringDelivery::Queued {
-                    entry.delivery = SteeringDelivery::Cancelled;
-                }
-            }
-        } else {
-            list.retain(|entry| {
-                entry.request.is_some()
-                    || entry.delivery != SteeringDelivery::Queued
-            });
-        }
-        if list.is_empty() {
-            self.pending_steers.remove(run_id);
-        }
-    }
-
-    /// Removes the in-flight steering messages a `HostUpdate::Resumed` carried
-    /// into the transcript: the host goes on with a stopped run on what it
-    /// was sent (one message, or its unread messages joined in order).
-    pub fn resolve_resumed_steers(&mut self, run_id: &str, prompt: &str) {
-        let Some(list) = self.pending_steers.get_mut(run_id) else {
-            return;
-        };
-        let mut rest = prompt;
-        list.retain(|entry| {
-            if entry.request.is_some()
-                || !matches!(
-                    entry.delivery,
-                    SteeringDelivery::Sending | SteeringDelivery::Queued
-                )
-            {
-                return true;
-            }
-            match rest.find(entry.text.as_str()) {
-                Some(at) => {
-                    rest = &rest[at + entry.text.len()..];
-                    false
-                }
-                None => true,
-            }
-        });
-        if list.is_empty() {
-            self.pending_steers.remove(run_id);
-        }
-    }
-
-    /// Restores an undelivered steering message's text back into the composer
-    /// and removes the pending entry.
-    pub fn recover_pending_steer(&mut self, run_id: &str, steer_id: u64) {
-        let recovered = self.pending_steers.get_mut(run_id).and_then(|list| {
-            let pos = list.iter().position(|entry| {
-                entry.id == steer_id
-                    && matches!(
-                        entry.delivery,
-                        SteeringDelivery::Cancelled | SteeringDelivery::Failed
-                    )
-            })?;
-            Some(list.remove(pos))
-        });
-        if self.pending_steers.get(run_id).is_some_and(Vec::is_empty) {
-            self.pending_steers.remove(run_id);
-        }
-        if let Some(entry) = recovered {
+    pub fn recover_pending_steer(&mut self, run: &str, request: RequestId) {
+        if let Some(entry) = self.take_undelivered(run, request) {
             if !entry.text.is_empty() {
                 let merged = if self.composer.text.trim().is_empty() {
                     entry.text
@@ -1141,22 +937,12 @@ impl RuneShellState {
         }
     }
 
-    /// Dismisses a pending/undelivered steering entry without restoring it.
-    pub fn dismiss_pending_steer(&mut self, run_id: &str, steer_id: u64) {
-        if let Some(list) = self.pending_steers.get_mut(run_id) {
-            list.retain(|e| e.id != steer_id);
-            if list.is_empty() {
-                self.pending_steers.remove(run_id);
-            }
-        }
+    pub fn dismiss_pending_steer(&mut self, run: &str, request: RequestId) {
+        self.take_undelivered(run, request);
     }
 
-    /// Returns the pending steering messages for `run_id`, if any.
-    pub fn pending_steers_for(&self, run_id: &str) -> &[PendingSteer] {
-        self.pending_steers
-            .get(run_id)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+    pub fn pending_steers_for(&self, run: &str) -> &[PendingSteer] {
+        self.steering.pending(run)
     }
 
     /// Dismisses the active run alert banner.
@@ -1547,20 +1333,19 @@ impl RuneShellState {
                             &origin,
                         );
                     } else {
-                        let request = uuid::Uuid::new_v4().to_string();
-                        self.record_sending_steer(
+                        let request = self.steering.submit(
                             run.0.as_ref(),
-                            request.clone(),
                             prompt.clone(),
                             attached_images,
                         );
+
                         self.pending_workspace_events.push(
                             WorkspaceEvent::Say {
                                 run,
                                 text: prompt.clone(),
                                 model: model_choice,
                                 images: wire_images,
-                                request: Some(request),
+                                request,
                                 class_a: None,
                             },
                         );

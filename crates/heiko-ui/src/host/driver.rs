@@ -248,14 +248,14 @@ pub(super) struct Say {
 }
 
 enum Reply {
-    Interface(Option<String>),
+    Interface(Option<heiko_ui_state::RequestId>),
     Plugin(oneshot::Sender<anyhow::Result<()>>),
 }
 
 impl Say {
     pub(super) fn client(prompt: Prompt, model: ModelChoice) -> Self {
         Self {
-            reply: Reply::Interface(prompt.request.clone()),
+            reply: Reply::Interface(prompt.request),
             prompt,
             model,
         }
@@ -329,20 +329,17 @@ fn deliver(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
     let delivery = host.spawn(async move |host| {
         let where_to = host.steer(&job_run, prompt.clone()).await?;
         match where_to {
-            Delivery::Steered
-                if !matches!(
-                    prompt.source(),
-                    heiko_ai::message::InputSource::Person
-                ) => {}
             Delivery::Steered => {
-                send_update(
-                    &sender,
-                    HostUpdate::Steered {
-                        run: job_run,
-                        text: prompt.text,
-                        request: prompt.request,
-                    },
-                );
+                if let Some(request) = prompt.request {
+                    send_update(
+                        &sender,
+                        HostUpdate::Steered {
+                            run: job_run,
+                            text: prompt.text,
+                            request,
+                        },
+                    );
+                }
             }
             Delivery::GoOn => {
                 host.resume(&job_run, prompt, &model).await?;
@@ -1181,7 +1178,9 @@ mod tests {
     #[test]
     fn client_repository_add_host_replies_for_one_clone_attempt() {
         let (_dir, host) = test_host();
-        use crate::setup::{ImportOutcome, RequestId};
+        use heiko_ui_state::RequestId;
+
+        use crate::setup::ImportOutcome;
         let request = RequestId::fresh();
         let event = WorkspaceEvent::CloneRepo {
             name: "team/library".parse().unwrap(),
@@ -1401,10 +1400,11 @@ mod tests {
         let (_dir, host) = test_host();
         let (out, mut rx) = out_channel(&host);
         let run = RunId("missing-run".into());
+        let sent = heiko_ui_state::RequestId::fresh();
         let event = WorkspaceEvent::Say {
             run: run.clone(),
             text: "same text".into(),
-            request: Some("message-1".into()),
+            request: sent,
             model: ModelChoice::default(),
             images: Vec::new(),
             class_a: None,
@@ -1432,7 +1432,7 @@ mod tests {
         assert!(matches!(
             &update,
             HostUpdate::SayFinished { run: rejected, request, error: Some(error) }
-                if rejected == &run && request == "message-1" && !error.is_empty()
+                if rejected == &run && *request == sent && !error.is_empty()
         ));
         let wire = crate::mirror::to_phones(&update).unwrap();
         assert_eq!(

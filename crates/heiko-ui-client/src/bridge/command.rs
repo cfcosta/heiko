@@ -353,23 +353,47 @@ pub enum NavCommand {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RunCommand {
-    NewRunRetryLaunch { request: String },
-    NewRunEditLaunch { request: String },
-    NewRunDismissLaunch { request: String },
-    NewRunOpenRecentRun { run: String },
+    NewRunRetryLaunch {
+        request: String,
+    },
+    NewRunEditLaunch {
+        request: String,
+    },
+    NewRunDismissLaunch {
+        request: String,
+    },
+    NewRunOpenRecentRun {
+        run: String,
+    },
     RunHeaderOpenReview,
     RunHeaderCancel,
     RunHeaderDismissAlert,
-    RunSteerCancelRun { run: String },
-    RunSteerRecover { run: String, steer_id: u64 },
-    RunSteerDismiss { run: String, steer_id: u64 },
+    RunSteerCancelRun {
+        run: String,
+    },
+    RunSteerRecover {
+        run: String,
+        request: heiko_identity::RequestId,
+    },
+    RunSteerDismiss {
+        run: String,
+        request: heiko_identity::RequestId,
+    },
     RunSteerStartNewRun,
-    TranscriptSelect { item: String },
+    TranscriptSelect {
+        item: String,
+    },
     TranscriptJumpToLatest,
-    TranscriptOpenLink { url: String },
-    TranscriptToggleTool { call_id: String },
+    TranscriptOpenLink {
+        url: String,
+    },
+    TranscriptToggleTool {
+        call_id: String,
+    },
     InspectorToggle,
-    InspectorSelect { section: String },
+    InspectorSelect {
+        section: String,
+    },
     InspectorToggleEvents,
 }
 

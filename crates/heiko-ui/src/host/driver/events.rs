@@ -2,10 +2,7 @@
 
 use heiko_crdt::dot::Hlc;
 use heiko_ui_plugin::{app::Commit, forge::RepositoryName};
-use heiko_ui_state::{
-    class_a::ClassAState,
-    setup::{ImportOutcome, RequestId},
-};
+use heiko_ui_state::{RequestId, class_a::ClassAState, setup::ImportOutcome};
 
 enum Import {
     Local(std::path::PathBuf),
@@ -350,14 +347,14 @@ pub(super) fn handle_workspace_event(
             images,
             ..
         } => {
-            if !ctx.try_claim(request.as_deref()) {
+            if !ctx.try_claim(Some(&request.to_string())) {
                 return;
             }
             let delta =
                 ctx.host.mark_closed_crdt(&run, false, ctx.incoming.clone());
             ctx.send_crdt_and_save(delta, false);
             let mut prompt = Prompt::new(text).images(images);
-            prompt.request = request;
+            prompt.request = Some(request);
             submit(ctx.host, run, Say::client(prompt, model), ctx.out);
         }
         WorkspaceEvent::ResumeCutOff { run } => ctx

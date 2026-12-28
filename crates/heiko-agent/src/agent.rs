@@ -98,7 +98,7 @@ pub struct Prompt {
     pub text: String,
     pub images: Vec<ImageContent>,
     /// Identifies this message for delivery feedback, when submitted by an interface.
-    pub request: Option<String>,
+    pub request: Option<crate::event::RequestId>,
 }
 
 impl Prompt {

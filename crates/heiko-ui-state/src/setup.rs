@@ -14,6 +14,8 @@ use heiko_ui_plugin::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::RequestId;
+
 /// The screens of onboarding, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupStep {
@@ -110,36 +112,6 @@ impl SetupStep {
             Self::Plugin { .. } => "Set up",
             Self::Ready => "First run",
         }
-    }
-}
-
-/// Correlates a single folder import or forge clone with its initiator.
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    Eq,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(transparent)]
-#[cbor(transparent)]
-pub struct RequestId(
-    #[cbor(n(0), with = "heiko_crdt::canonical::cbor::uuid")] uuid::Uuid,
-);
-
-impl RequestId {
-    pub fn fresh() -> Self {
-        Self(uuid::Uuid::new_v4())
-    }
-}
-
-impl std::fmt::Display for RequestId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
     }
 }
 

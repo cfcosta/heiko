@@ -227,41 +227,28 @@ fn capture_run_steer(state: &RuneShellState) -> Option<RunSteerState> {
             .pending_steers_for(run.id.0.as_ref())
             .iter()
             .map(|steer| {
-                let (status, recoverable) = match steer.delivery {
-                    SteeringDelivery::Sending => {
-                        (SteerDeliveryView::Sending, false)
-                    }
-                    SteeringDelivery::Queued => {
-                        (SteerDeliveryView::Queued, false)
-                    }
-                    SteeringDelivery::Cancelled => {
-                        (SteerDeliveryView::Cancelled, true)
-                    }
-                    SteeringDelivery::Failed => (
+                let status = match &steer.delivery {
+                    SteeringDelivery::Sending => SteerDeliveryView::Sending,
+                    SteeringDelivery::Queued => SteerDeliveryView::Queued,
+                    SteeringDelivery::Cancelled => SteerDeliveryView::Cancelled,
+                    SteeringDelivery::Failed(error) => {
                         SteerDeliveryView::Failed {
-                            error: capped(
-                                steer
-                                    .error
-                                    .as_deref()
-                                    .unwrap_or("Could not send"),
-                                MAX_ERROR_BYTES,
-                            ),
-                        },
-                        true,
-                    ),
+                            error: capped(error, MAX_ERROR_BYTES),
+                        }
+                    }
                 };
+
                 let image_labels: Vec<String> = steer
                     .images
                     .iter()
                     .map(|img| capped(&img.label, MAX_LABEL_BYTES))
                     .collect();
                 PendingSteerRow {
-                    id: steer.id,
-                    request: steer.request.clone().unwrap_or_default(),
+                    request: steer.request,
+
                     text: capped(&steer.text, MAX_TEXT_BYTES),
                     image_labels,
                     status,
-                    recoverable,
                 }
             })
             .collect();

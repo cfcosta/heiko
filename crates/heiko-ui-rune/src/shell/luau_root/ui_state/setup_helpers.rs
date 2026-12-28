@@ -4,9 +4,10 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use heiko_ui_plugin::RepoId;
 use heiko_ui_state::{
+    RequestId,
     catalog::{Catalog, Repo},
     route::Route,
-    setup::{ImportOutcome, RequestId},
+    setup::ImportOutcome,
     workspace::{RepoAction, RepoOperation, WorkspaceEvent},
 };
 

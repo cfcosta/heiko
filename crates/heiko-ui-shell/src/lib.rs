@@ -8,11 +8,12 @@ pub mod effect;
 pub mod format;
 pub mod machines;
 pub mod sample;
+mod steering;
 pub mod text_buffer;
 pub mod types;
-
 pub use effect::{FolderRequest, ShellEffect};
 pub use machines::{ComposerPopover, ShellOverlay, SyncedEdit};
+pub use steering::{PendingSteer, Steering, SteeringDelivery};
 pub use text_buffer::{EditBuffer, TextBuffer};
 pub use types::{
     BuiltInSlashCommand,
@@ -21,7 +22,6 @@ pub use types::{
     ComposerSave,
     DesktopAction,
     FetchedTreeCache,
-    PendingSteer,
     ResolvedInboxItem,
     RunAlert,
     RunId,
@@ -29,7 +29,6 @@ pub use types::{
     ShellAction,
     ShellEvent,
     ShellLayout,
-    SteeringDelivery,
     WaitingInboxRun,
     default_agent,
     inbox_plugin_resolution_id,

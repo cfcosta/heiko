@@ -237,20 +237,6 @@ pub enum ShellEvent {
     PromptSubmitted { route: Route, prompt: String },
 }
 
-/// Delivery state of a steering message sent while a run is active.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SteeringDelivery {
-    /// Emitted to the host, awaiting `HostUpdate::Steered` acknowledgment.
-    Sending,
-    /// Accepted by the host and waiting for the agent to read it.
-    Queued,
-    /// The run was cancelled before the agent read this message.
-    Cancelled,
-    /// The host could not send this message.
-    Failed,
-}
-
 /// A host alert shown on the run screen that was open when it arrived.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunAlert {
@@ -275,20 +261,6 @@ impl ComposerSave {
     pub fn submitted_text(&self) -> &str {
         self.draft.as_str().unwrap_or_default()
     }
-}
-
-/// One steering message waiting to be read (or retained after an unread stop).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PendingSteer {
-    pub id: u64,
-    pub text: String,
-    pub delivery: SteeringDelivery,
-    #[serde(default)]
-    pub request: Option<String>,
-    #[serde(default)]
-    pub images: Vec<ComposerImage>,
-    #[serde(default)]
-    pub error: Option<String>,
 }
 
 /// Actions applied to shell state by UI handlers, keyboard shortcuts, or tests.

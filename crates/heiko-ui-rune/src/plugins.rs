@@ -523,7 +523,7 @@ pub fn apply_plugin_request(
         text,
         model,
         images: Vec::new(),
-        request: None,
+        request: heiko_ui_state::RequestId::fresh(),
         class_a: None,
     };
     let new_run_event =
@@ -1345,14 +1345,7 @@ end }
             .collect();
         let prompt = format!("{expected} details");
         match submitted.as_slice() {
-            [
-                WorkspaceEvent::Say {
-                    run,
-                    text,
-                    request: Some(_),
-                    ..
-                },
-            ] if in_chat => {
+            [WorkspaceEvent::Say { run, text, .. }] if in_chat => {
                 assert_eq!(run.0.as_ref(), "test-chat");
                 assert_eq!(text, &prompt);
             }

@@ -90,7 +90,7 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
         assert!(
             matches!(
                 sends.as_slice(),
-                [WorkspaceEvent::Say { run, text, request: Some(_), .. }]
+                [WorkspaceEvent::Say { run, text,  .. }]
                     if run == &own && text == "send to the restored run"
             ),
             "{events:?}"
@@ -281,7 +281,10 @@ fn merged_sessions_refuse_submit_without_clearing_draft() {
     });
 }
 
-fn submit_steering(state: &mut RuneShellState, text: &str) -> String {
+fn submit_steering(
+    state: &mut RuneShellState,
+    text: &str,
+) -> heiko_agent::event::RequestId {
     state.set_composer_text(text);
     state.apply(ShellAction::SubmitPrompt);
     state
@@ -289,7 +292,7 @@ fn submit_steering(state: &mut RuneShellState, text: &str) -> String {
         .into_iter()
         .find_map(|event| {
             if let WorkspaceEvent::Say { request, .. } = event {
-                request
+                Some(request)
             } else {
                 None
             }
@@ -325,8 +328,11 @@ fn steering_delivery_state_machine_property() {
             view.status = RunStatus::Running;
             state.apply_host_update(&HostUpdate::Run(Box::new(view)), 1);
         }
-        let mut model: [Vec<(String, String, SteeringDelivery)>; 2] =
-            [Vec::new(), Vec::new()];
+        let mut model: [Vec<(
+            heiko_agent::event::RequestId,
+            String,
+            SteeringDelivery,
+        )>; 2] = [Vec::new(), Vec::new()];
         let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(24));
         for step in 0..steps {
             let at = (step as u64 + 1) * 10;
@@ -349,12 +355,12 @@ fn steering_delivery_state_machine_property() {
                     pending.push((request, text, Sending));
                 }
                 1 => {
-                    let request = format!("peer-{step}");
+                    let request = heiko_agent::event::RequestId::fresh();
                     state.apply_host_update(
                         &HostUpdate::Steered {
                             run: run.clone(),
                             text: text.clone(),
-                            request: Some(request.clone()),
+                            request,
                         },
                         at,
                     );
@@ -366,7 +372,7 @@ fn steering_delivery_state_machine_property() {
                         let ack = HostUpdate::Steered {
                             run: run.clone(),
                             text: text.clone(),
-                            request: Some(request.clone()),
+                            request: *request,
                         };
                         state.apply_host_update(&ack, at);
                         state.apply_host_update(&ack, at + 1);
@@ -382,13 +388,13 @@ fn steering_delivery_state_machine_property() {
                             source: heiko_ai::message::InputSource::Person,
                             run: run.clone(),
                             text: text.clone(),
-                            request: Some(request.clone()),
+                            request: Some(request),
                         });
                         state.apply_host_update(
                             &HostUpdate::Steered {
                                 run: run.clone(),
                                 text,
-                                request: Some(request),
+                                request,
                             },
                             at + 1,
                         );
@@ -400,13 +406,13 @@ fn steering_delivery_state_machine_property() {
                         state.apply_host_update(
                             &HostUpdate::SayFinished {
                                 run: run.clone(),
-                                request: request.clone(),
+                                request: *request,
                                 error: Some("offline".into()),
                             },
                             at,
                         );
                         if matches!(status, Sending | Queued) {
-                            *status = Failed;
+                            *status = Failed("offline".into());
                         }
                     }
                 }
@@ -428,10 +434,9 @@ fn steering_delivery_state_machine_property() {
                 }
                 6 => {
                     if let Some(pos) = target
-                        && matches!(pending[pos].2, Cancelled | Failed)
+                        && matches!(pending[pos].2, Cancelled | Failed(_))
                     {
-                        let id =
-                            state.pending_steers_for(run.0.as_ref())[pos].id;
+                        let id = pending[pos].0;
                         state.set_composer_text("newer draft");
                         state.recover_pending_steer(run.0.as_ref(), id);
                         assert_eq!(
@@ -443,10 +448,9 @@ fn steering_delivery_state_machine_property() {
                 }
                 7 => {
                     if let Some(pos) = target
-                        && matches!(pending[pos].2, Cancelled | Failed)
+                        && matches!(pending[pos].2, Cancelled | Failed(_))
                     {
-                        let id =
-                            state.pending_steers_for(run.0.as_ref())[pos].id;
+                        let id = pending[pos].0;
                         state.dismiss_pending_steer(run.0.as_ref(), id);
                         pending.remove(pos);
                     }
@@ -472,9 +476,9 @@ fn steering_delivery_state_machine_property() {
                     .iter()
                     .map(|entry| {
                         (
-                            entry.request.clone().unwrap(),
+                            entry.request,
                             entry.text.clone(),
-                            entry.delivery,
+                            entry.delivery.clone(),
                         )
                     })
                     .collect();
@@ -511,7 +515,7 @@ fn steering_messages_unread_at_stop_follow_the_host() {
                 &HostUpdate::Steered {
                     run: run_id.clone(),
                     text: "same words".into(),
-                    request: Some(request),
+                    request,
                 },
                 2,
             );
@@ -554,13 +558,15 @@ fn steering_messages_unread_at_stop_follow_the_host() {
             },
             input: heiko_ui_state::update::Input {
                 source: heiko_ai::message::InputSource::Person,
-                prompt: "same words\n\nsame words".into(),
+                prompt: "same words".into(),
                 pictures: Vec::new(),
             },
         })),
         4,
     );
-    for request in remaining.into_iter().map(|steer| steer.request.unwrap()) {
+    assert_eq!(state.pending_steers_for(run.0.as_ref()), remaining);
+    for (i, steer) in remaining.iter().enumerate() {
+        let request = steer.request;
         state.apply_host_update(
             &HostUpdate::SayFinished {
                 run: run.clone(),
@@ -568,6 +574,10 @@ fn steering_messages_unread_at_stop_follow_the_host() {
                 error: None,
             },
             5,
+        );
+        assert_eq!(
+            state.pending_steers_for(run.0.as_ref()),
+            &remaining[i + 1..]
         );
     }
     assert!(state.pending_steers_for("run-steer-error").is_empty());
@@ -589,7 +599,7 @@ fn steering_messages_unread_at_stop_follow_the_host() {
         .find(|p| p.text == "third")
         .cloned()
         .expect("failed steer kept");
-    assert_eq!(failed.delivery, SteeringDelivery::Failed);
-    state.recover_pending_steer(run.0.as_ref(), failed.id);
+    assert_eq!(failed.delivery, SteeringDelivery::Failed("offline".into()));
+    state.recover_pending_steer(run.0.as_ref(), failed.request);
     assert_eq!(state.composer.text, "third");
 }

@@ -2,6 +2,7 @@
 //! state machine shared by heiko's Rune (`heiko-ui-rune`) and headless
 //! (`heiko-ui`) frontends.
 
+pub use heiko_agent::event::RequestId;
 pub mod blobs;
 pub mod catalog;
 pub mod class_a;

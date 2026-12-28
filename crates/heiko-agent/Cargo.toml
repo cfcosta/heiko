@@ -31,6 +31,7 @@ hex.workspace = true
 heiko-ai.workspace = true
 heiko-artifacts.workspace = true
 heiko-cbor-json.workspace = true
+heiko-identity.workspace = true
 heiko-store.workspace = true
 
 [dev-dependencies]

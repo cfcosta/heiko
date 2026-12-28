@@ -2285,7 +2285,7 @@ fn assert_sequential_say_burst(messages: &[String], hide: bool) {
             text: text.clone(),
             model: ModelChoice::default(),
             images: Vec::new(),
-            request: None,
+            request: heiko_ui_state::RequestId::fresh(),
             class_a: None,
         });
     }

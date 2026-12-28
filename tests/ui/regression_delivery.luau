@@ -62,7 +62,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				if on_active then
 					return find_active_stop(app, "retry-after", min_x)
 				end
-				return ui.find_button(app, "Cancel the run", min_x)
+				return ui.find_button(app, if mode == "phone" then "Cancel" else "Cancel the run", min_x)
 			end
 			local on_active = path == "active"
 			app:take_events()
@@ -115,7 +115,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local second = send(cross and "pdf-ingest" or "retry-after", "identical")
 			t.equal(first.request == second.request, false)
 			t.equal(failed(), 0)
-			app:host_update({ Steered = { run = second.run, text = second.text, request = "peer" } })
+			app:host_update({ Steered = { run = second.run, text = second.text, request = "00000000-0000-0000-0000-000000000157" } })
 			app:host_update({ SayFinished = { run = first.run, request = first.request, error = "denied" } })
 			t.equal(failed(), cross and 0 or 1)
 			app:host_update({ Steered = { run = second.run, text = second.text, request = second.request } })

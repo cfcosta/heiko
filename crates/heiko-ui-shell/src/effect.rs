@@ -1,7 +1,7 @@
 //! Toolkit-agnostic side effects emitted by pure shell dispatchers and
 //! applied by the active UI renderer (e.g., Rune `Tx`) at the boundary.
 
-use heiko_ui_state::setup::RequestId;
+use heiko_ui_state::RequestId;
 
 /// Ticket identifying an in-flight repository folder-picker request.
 #[derive(Clone, Debug, PartialEq, Eq)]

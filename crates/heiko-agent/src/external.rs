@@ -484,7 +484,7 @@ impl<'run> ExternalRunSession<'run> {
                 &mut self.state.history,
                 user,
                 prompt.text.clone(),
-                prompt.request.clone(),
+                prompt.request,
                 &[],
             )
             .await?;

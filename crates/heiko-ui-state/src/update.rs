@@ -158,8 +158,7 @@ pub enum HostUpdate {
         #[n(1)]
         text: String,
         #[n(2)]
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        request: Option<String>,
+        request: crate::RequestId,
     },
     /// A tracked message was resumed, forwarded, or rejected.
     #[n(26)]
@@ -167,7 +166,7 @@ pub enum HostUpdate {
         #[n(0)]
         run: RunId,
         #[n(1)]
-        request: String,
+        request: crate::RequestId,
         #[n(2)]
         error: Option<String>,
     },

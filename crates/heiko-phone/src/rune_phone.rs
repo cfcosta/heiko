@@ -778,7 +778,7 @@ mod tests {
                 .collect();
             assert!(
                 matches!(observed.as_slice(),
-                    [WorkspaceEvent::Say { run, text, model, request: Some(_), .. }]
+                    [WorkspaceEvent::Say { run, text, model,  .. }]
                         if run.0.as_ref() == "a" && text == prompt && model.model == "before"
                 ),
                 "{observed:?}"
@@ -801,7 +801,7 @@ mod tests {
         let pending = phone.shell.peek_workspace_events();
         assert!(pending.iter().any(
             |event| matches!(event, WorkspaceEvent::Say {
-            run, text, request: Some(_), ..
+            run, text,  ..
         } if run.0.as_ref() == "run-1" && text == "retain the original write")
         ));
         assert!(!phone.forward_events(|_, _| panic!("no phone transport")));
@@ -879,7 +879,7 @@ mod tests {
             .filter(|event| matches!(event, WorkspaceEvent::Say { .. }))
             .collect();
         assert!(
-            matches!(replies.as_slice(), [WorkspaceEvent::Say { run, text, request: Some(_), .. }]
+            matches!(replies.as_slice(), [WorkspaceEvent::Say { run, text,  .. }]
             if run.0.as_ref() == "bridge-run" && text == "Continue live")
         );
         phone.poll_to(|_, event| {

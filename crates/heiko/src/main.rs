@@ -1593,7 +1593,7 @@ mod tests {
                 .collect();
             assert!(
                 matches!(observed.as_slice(),
-                [WorkspaceEvent::Say { run, text, model, request: Some(_), images, .. }]
+                [WorkspaceEvent::Say { run, text, model,  images, .. }]
                     if run.0.as_ref() == "a" && text == prompt && model.model == "before"
                         && images.len() == usize::from(via_key)
                         && images.iter().all(|sent| sent.data == image.data && sent.mime_type == image.mime_type)),

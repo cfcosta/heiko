@@ -1035,9 +1035,9 @@ mod tests {
     #[test]
     fn paired_phone_receives_repo_choices_and_targeted_clone_progress() {
         use heiko_remote::wire::Down;
-        use heiko_ui_state::remote::machine::decode_down;
+        use heiko_ui_state::{RequestId, remote::machine::decode_down};
 
-        use crate::setup::{ImportOutcome, RequestId, SetupUpdate};
+        use crate::setup::{ImportOutcome, SetupUpdate};
 
         let choice = heiko_ui_plugin::forge::ForgeRepo {
             name: "example/lib".parse().unwrap(),

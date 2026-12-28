@@ -163,11 +163,7 @@ fn assert_delivery(
         .into_iter()
         .filter_map(|event| match event {
             WorkspaceEvent::Say {
-                run,
-                text,
-                request: Some(_),
-                images,
-                ..
+                run, text, images, ..
             } if images.is_empty() => Some((run.0.to_string(), text)),
             WorkspaceEvent::Ui { .. } => None,
             event => panic!("unexpected sample dispatch: {event:?}"),

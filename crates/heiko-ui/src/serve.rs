@@ -1202,7 +1202,7 @@ mod tests {
                         HostUpdate::Steered {
                             run: main_id.clone(),
                             text: format!("steer-{step}"),
-                            request: None,
+                            request: heiko_ui_state::RequestId::fresh(),
                         },
                     );
                 }
@@ -1597,7 +1597,7 @@ mod tests {
             HostUpdate::Steered {
                 run: r1.clone(),
                 text: "stays closed".into(),
-                request: None,
+                request: heiko_ui_state::RequestId::fresh(),
             },
         );
         assert!(h.is_closed(&r1));

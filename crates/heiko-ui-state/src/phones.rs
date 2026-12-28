@@ -190,7 +190,7 @@ mod tests {
         let local_events = [
             WorkspaceEvent::Pair(crate::pairing::PairRequest::Scan),
             WorkspaceEvent::AddLocalRepo {
-                request: crate::setup::RequestId::fresh(),
+                request: crate::RequestId::fresh(),
                 folder: "/tmp/folder".into(),
             },
         ];

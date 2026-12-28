@@ -177,7 +177,7 @@ impl RunSink {
         history: &mut History,
         user: UserMessage,
         text: String,
-        request: Option<String>,
+        request: Option<crate::event::RequestId>,
         handles: &[crate::symbolic_io::ExternalizedHandle],
     ) -> Result<(), StoreError> {
         self.store_user(&user, &Usage::default(), handles, Vec::new())

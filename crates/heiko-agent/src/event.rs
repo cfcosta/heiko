@@ -121,6 +121,7 @@ pub enum StopReason {
     Error(#[n(0)] String),
 }
 
+pub use heiko_identity::RequestId;
 pub use heiko_store::LimitKind;
 
 impl StopReason {
@@ -270,7 +271,7 @@ pub enum RunEvent {
             feature = "serde",
             serde(default, skip_serializing_if = "Option::is_none")
         )]
-        request: Option<String>,
+        request: Option<RequestId>,
         #[n(3)]
         source: heiko_ai::message::InputSource,
     },
@@ -551,7 +552,10 @@ mod tests {
                 run,
                 source: heiko_ai::message::InputSource::Person,
                 text: text(tc),
-                request: Some(text(tc)),
+                request: Some(
+                    uuid::Uuid::from_u128(tc.draw(gs::integers::<u128>()))
+                        .into(),
+                ),
             },
             12 => RunEvent::Continued {
                 run,

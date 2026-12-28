@@ -81,12 +81,11 @@ pub enum SteerDeliveryView {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PendingSteerRow {
-    pub id: u64,
-    pub request: String,
+    pub request: heiko_identity::RequestId,
+
     pub text: String,
     pub image_labels: Vec<String>,
     pub status: SteerDeliveryView,
-    pub recoverable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

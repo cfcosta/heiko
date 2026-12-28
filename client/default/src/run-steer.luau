@@ -28,8 +28,8 @@ local function render_pending_row(
 	end
 
 	local meta: { heiko.Piece } = { status_piece }
-	if row.recoverable then
-		local id_str = tostring(row.id)
+	if row.status.kind == "cancelled" or row.status.kind == "failed" then
+		local id_str = row.request
 		table.insert(
 			meta,
 			ui.button(
@@ -37,7 +37,7 @@ local function render_pending_row(
 				{
 					kind = "run_steer_recover",
 					run = steer.run,
-					steer_id = row.id,
+					request = row.request,
 				},
 				"steer-recover-" .. id_str
 			)
@@ -49,7 +49,7 @@ local function render_pending_row(
 				{
 					kind = "run_steer_dismiss",
 					run = steer.run,
-					steer_id = row.id,
+					request = row.request,
 				},
 				"steer-dismiss-" .. id_str
 			)
@@ -61,7 +61,7 @@ local function render_pending_row(
 	return ui.style(
 		{
 			piece = "stack",
-			key = "pending-steer-" .. tostring(row.id),
+			key = "pending-steer-" .. row.request,
 			children = items,
 		},
 		{ spacing = "small" }

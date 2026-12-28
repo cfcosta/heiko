@@ -982,7 +982,7 @@ mod tests {
                 4 => crate::update::HostUpdate::Steered {
                     run: run_id.clone(),
                     text: format!("steer-{i}"),
-                    request: None,
+                    request: crate::RequestId::fresh(),
                 },
                 5 => crate::update::HostUpdate::Titled {
                     run: run_id.clone(),

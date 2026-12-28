@@ -363,8 +363,7 @@ define_workspace_events! {
             0 => run: RunId,
             1 => text: String,
             /// Correlates delivery with the interface that sent this message.
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            2 => request: Option<String>,
+            2 => request: crate::RequestId,
             3 => model: ModelChoice,
             /// Images that go with the text.
             #[serde(default)]
@@ -413,7 +412,7 @@ define_workspace_events! {
         /// Acquire one repository through the configured forge.
         35 => CloneRepo {
             0 => name: heiko_ui_plugin::forge::RepositoryName,
-            1 => request: crate::setup::RequestId,
+            1 => request: crate::RequestId,
         },
         /// Review the committed change in this checkout.
         37 => PrepareReview {0 => run:RunId},
@@ -449,7 +448,7 @@ define_workspace_events! {
         Pair(PairRequest),
         /// Adds a Git or Jujutsu folder selected on the host computer.
         AddLocalRepo {
-            request: crate::setup::RequestId,
+            request: crate::RequestId,
             folder: std::path::PathBuf,
         },
     }

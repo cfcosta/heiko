@@ -264,7 +264,7 @@ mod tests {
         let human = Prompt::new("same");
         let wake = Prompt::background("same");
         let mut next = Prompt::new("same");
-        next.request = Some("second".into());
+        next.request = Some(heiko_agent::event::RequestId::fresh());
         for input in [&human, &wake, &next] {
             assert_eq!(turn.admit(input).copied(), Some("first"));
         }

@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 minicbor.workspace = true
 serde.workspace = true
-uuid.workspace = true
+uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 serde_json.workspace = true

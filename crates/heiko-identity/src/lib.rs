@@ -3,6 +3,47 @@
 
 use serde::{Deserialize, Serialize};
 
+/// A client assigns one ID to a submission and reuses it on retransmission.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    PartialEq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(from = "uuid::Uuid", into = "uuid::Uuid")]
+#[cbor(transparent)]
+pub struct RequestId(#[cbor(n(0), with = "minicbor::bytes")] [u8; 16]);
+
+impl RequestId {
+    pub fn fresh() -> Self {
+        uuid::Uuid::new_v4().into()
+    }
+}
+
+impl From<uuid::Uuid> for RequestId {
+    fn from(value: uuid::Uuid) -> Self {
+        Self(value.into_bytes())
+    }
+}
+
+impl From<RequestId> for uuid::Uuid {
+    fn from(value: RequestId) -> Self {
+        Self::from_bytes(value.0)
+    }
+}
+
+impl std::fmt::Display for RequestId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        uuid::Uuid::from(*self).fmt(f)
+    }
+}
+
 /// A local tracker, its files and preferences belong to the person
 /// or to one registered agent. Labels and checkout paths carry no
 /// authority. JSON keys, stored records and phone messages all use

@@ -10,13 +10,7 @@ use super::super::ui_state::run::{
     TRANSCRIPT_LIST_KEY,
     is_permitted_url,
 };
-use crate::{
-    DesktopAction,
-    RuneShellState,
-    ShellAction,
-    effect::ShellEffect,
-    state::SteeringDelivery,
-};
+use crate::{DesktopAction, RuneShellState, ShellAction, effect::ShellEffect};
 
 #[derive(Copy, Clone)]
 enum LaunchOp {
@@ -98,11 +92,11 @@ pub(super) fn apply(
                 state.stop_run(&run_id);
             }
         }
-        RunAction::RunSteerRecover { run, steer_id } => {
-            apply_steer_recovery(state, &run, steer_id, true);
+        RunAction::RunSteerRecover { run, request } => {
+            state.recover_pending_steer(&run, request);
         }
-        RunAction::RunSteerDismiss { run, steer_id } => {
-            apply_steer_recovery(state, &run, steer_id, false);
+        RunAction::RunSteerDismiss { run, request } => {
+            state.dismiss_pending_steer(&run, request);
         }
         RunAction::RunSteerStartNewRun => {
             state.navigate_workspace(Route::NewRun);
@@ -199,35 +193,6 @@ fn apply_new_run_launch(
                 ((), Vec::new())
             });
         }
-    }
-}
-
-fn apply_steer_recovery(
-    state: &mut RuneShellState,
-    run: &str,
-    steer_id: u64,
-    recover: bool,
-) {
-    let Some(active) = active_run_id(state) else {
-        return;
-    };
-    if active.0.as_ref() != run {
-        return;
-    }
-    let recoverable = state.pending_steers_for(run).iter().any(|entry| {
-        entry.id == steer_id
-            && matches!(
-                entry.delivery,
-                SteeringDelivery::Cancelled | SteeringDelivery::Failed
-            )
-    });
-    if !recoverable {
-        return;
-    }
-    if recover {
-        state.recover_pending_steer(run, steer_id);
-    } else {
-        state.dismiss_pending_steer(run, steer_id);
     }
 }
 

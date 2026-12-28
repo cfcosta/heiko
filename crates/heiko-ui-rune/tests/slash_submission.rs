@@ -89,13 +89,8 @@ fn drain(
     for event in shell.take_workspace_events() {
         match event {
             WorkspaceEvent::Say {
-                run,
-                text,
-                model,
-                request,
-                ..
+                run, text, model, ..
             } => {
-                assert!(request.is_some());
                 actual.push(Submission {
                     target: Target::Run(run.0.to_string()),
                     prompt: text,
