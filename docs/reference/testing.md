@@ -929,9 +929,10 @@ after a change to heiko-ai went from 205 s to 115 s on one machine.
 
 The inference job runs [`scripts/check-inference.sh`](../../scripts/check-inference.sh).
 The [selection check](../../scripts/inference-tests.jq) fails if a required
-group has no linked, enabled, matching test. When moving one of these
-modules, update its selector too. Keep expensive properties in the
-nightly tier with a smaller version active by default.
+group has no linked, enabled, matching test. It also checks individual
+tests for retry safety, streaming, usage, cancellation and continuation.
+Keep their selectors current when moving or renaming a test. Keep expensive
+properties in the nightly tier with a smaller version active by default.
 
 Nightly builds optimized tests with the `release-tests` profile. The
 inference job uses `--release` and selects its packages explicitly.
