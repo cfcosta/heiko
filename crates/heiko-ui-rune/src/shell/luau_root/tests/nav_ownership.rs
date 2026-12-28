@@ -230,6 +230,8 @@ fn a_finished_run_is_the_same_word_on_every_list() {
 
 #[test]
 fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use heiko_ui_plugin::{
         Declaration,
         Manifest,
@@ -238,7 +240,7 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
         points::{AtProject, INBOX},
     };
     use serde_json::json;
-
+    static READS: AtomicUsize = AtomicUsize::new(0);
     struct Notices(&'static str);
     impl UiPlugin for Notices {
         type State = ();
@@ -254,7 +256,8 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
         fn manifest(&self) -> Manifest<Self> {
             let by = self.0;
             Manifest::new().contribute_many(INBOX, move |_: &AtProject, _| {
-                let mut notices =
+                READS.fetch_add(1,Ordering::Relaxed);
+            let mut notices =
                     vec![json!({"id":"local","title":by,"run":(by=="a").then_some("run-a"), "actions":[{"label":"Yes","action":"accept"}]})];
                 if by == "a" {
                     notices.extend([
@@ -309,6 +312,18 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
             .to_owned()
     };
     let personal = answer_id(&mut state);
+    for (width, height) in [(1280., 820.), (390., 840.)] {
+        state.window_size = (width, height);
+        READS.store(0, Ordering::Relaxed);
+        let input = super::super::Input::capture(&state, (width, height), None);
+        assert!(input.inbox_preview_slot.is_some());
+        assert_eq!(
+            READS.load(Ordering::Relaxed),
+            2,
+            "one read per provider at {width}"
+        );
+    }
+
     state.select_owner(
         "agent-0199b283-f06a-722b-8c75-476700ee1002"
             .parse()

@@ -392,7 +392,7 @@ struct Input {
     openrouter_slot: Option<ui_state::models::openrouter_account::Index>,
     google_slot: Option<ui_state::models::google_account::Index>,
     chatgpt_slot: Option<ui_state::models::chatgpt_account::Index>,
-    inbox_slot: Option<native_slots::inbox::InboxList>,
+    inbox_slot: Option<inbox::PluginRows>,
     inbox_preview_slot: Option<inbox::InboxPreview>,
     inspector_slot: Option<native_slots::inspector::Inspector>,
     issues_board_slot: Option<native_slots::issues::IssuesBoard>,
@@ -408,14 +408,12 @@ struct Input {
 }
 
 macro_rules! capture_slices {
-    ($state:expr, $compact:expr;
+($state:expr;
         state: [$($sf:ident = $st:ty),* $(,)?],
-        compact: [$($cf:ident = $ct:ty),* $(,)?],
         ws: [$($wf:ident = $wt:ty),* $(,)?],
         oauth: [$($of:ident = ($ot:ty, $otr:expr, $ol:literal)),* $(,)?],
     ) => {
         $(let $sf = <$st>::capture($state);)*
-        $(let $cf = <$ct>::capture($state, $compact);)*
         $(let $wf = $state.with_workspace(|ws| <$wt>::capture($state, ws));)*
         $(let $of = {
             let mut tracker = $otr.lock().expect($ol);
@@ -599,16 +597,13 @@ impl Input {
                 let selected_run_id = selected_run.map(|run| run.id.clone());
                 (workspace.route().clone(), run_header, selected_run_id)
             });
-        capture_slices!(state, compact;
+        capture_slices!(state;
             state: [
                 issues_board_slot = native_slots::issues::IssuesBoard,
                 issue_detail_slot = native_slots::issues::IssueDetail,
                 transcript_text_slot = native_slots::transcript_text::TranscriptText,
                 transcript_tools_slot = native_slots::transcript_tools::TranscriptTools,
                 plugin_details_settings = native_slots::agents::PluginDetailsSettingsSlot,
-            ],
-            compact: [
-                inbox_slot = native_slots::inbox::InboxList,
             ],
             ws: [
                 phones_pairing_slot = native_slots::phones_management::PhonesManagement,
@@ -632,8 +627,11 @@ impl Input {
         );
         let client_surfaces =
             client_surfaces::CapturedClientSurfaces::capture(state);
-        let (mut ui_state, inbox_preview_slot) =
+        let (mut ui_state, inbox) =
             ui_state::capture(state, viewport, ctx.inspector_drawer_open);
+        let (inbox_slot, inbox_preview_slot) = inbox
+            .map(|page| (page.notices, page.preview))
+            .unwrap_or_default();
         client_surfaces.populate_state(&mut ui_state);
         let search = search::Snapshot::capture(
             state,
@@ -741,24 +739,24 @@ impl Input {
             mount(native_slots::widgets::TRANSCRIPT_FOOTER_SLOT);
         }
         mount_if!(mount, self;
-                    some: [
-                        settings_slot => native_slots::settings::SLOT,
-                        model_accounts => ui_state::models::models_page::ACCOUNTS,
-                        setup_provider_slot => native_slots::setup::SLOT,
-                        plugin_details_settings => native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
-                        inbox_preview_slot => native_slots::inbox::BODY,
-                    ],
-                    cond: [
-                        inbox_slot => |s| s.has_plugin_rows => native_slots::inbox::PLUGIN_ROWS,
-        inbox_preview_slot => |s| s.reply_run().is_some() => native_slots::inbox::REPLY,
-                        issues_board_slot => |s| s.has_moves() => native_slots::issues::MOVES_SLOT,
-                        inspector_slot => |s| s.has_panel_body() => native_slots::inspector::PANEL_SLOT,
-                        phones_pairing_slot => |s| s.has_pairing_slot() => native_slots::phones_management::PAIRING_SLOT,
-                        openrouter_slot => |s| s.view.has_signin_slot => ui_state::models::openrouter_account::SIGNIN_SLOT,
-                        google_slot => |s| s.view.has_signin_slot => ui_state::models::google_account::SIGNIN_SLOT,
-                        chatgpt_slot => |s| s.view.has_signin_slot => ui_state::models::chatgpt_account::SIGNIN_SLOT,
-                    ],
-                );
+                            some: [
+                                settings_slot => native_slots::settings::SLOT,
+                                model_accounts => ui_state::models::models_page::ACCOUNTS,
+                                setup_provider_slot => native_slots::setup::SLOT,
+                                plugin_details_settings => native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
+        inbox_preview_slot => native_slots::inbox::BODY,
+        inbox_slot => native_slots::inbox::PLUGIN_ROWS,
+                            ],
+                            cond: [
+                inbox_preview_slot => |s| s.reply_run().is_some() => native_slots::inbox::REPLY,
+                                issues_board_slot => |s| s.has_moves() => native_slots::issues::MOVES_SLOT,
+                                inspector_slot => |s| s.has_panel_body() => native_slots::inspector::PANEL_SLOT,
+                                phones_pairing_slot => |s| s.has_pairing_slot() => native_slots::phones_management::PAIRING_SLOT,
+                                openrouter_slot => |s| s.view.has_signin_slot => ui_state::models::openrouter_account::SIGNIN_SLOT,
+                                google_slot => |s| s.view.has_signin_slot => ui_state::models::google_account::SIGNIN_SLOT,
+                                chatgpt_slot => |s| s.view.has_signin_slot => ui_state::models::chatgpt_account::SIGNIN_SLOT,
+                            ],
+                        );
         slot_mounts.collect_dynamic_mounts(self, &mut mounts);
         mounts
     }

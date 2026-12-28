@@ -2,6 +2,8 @@
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::state::nav::{
+    InboxListRow,
+    InboxListState,
     InboxPreviewAnswer,
     InboxPreviewState,
 };
@@ -40,43 +42,186 @@ pub(super) enum Target {
     },
 }
 
+pub(super) struct InboxPage {
+    pub(super) list: InboxListState,
+    pub(super) notices: Option<PluginRows>,
+    pub(super) preview: Option<InboxPreview>,
+}
+
+#[derive(PartialEq)]
+pub(super) struct PluginRows {
+    pub(super) scope: ScreenScope,
+    pub(super) has_run_rows: bool,
+    pub(super) compact: bool,
+    pub(super) plugin_rows: Vec<(&'static str, InboxItem)>,
+}
+
+impl InboxPage {
+    pub(super) fn capture(
+        state: &RuneShellState,
+        compact: bool,
+    ) -> Option<Self> {
+        let (done, item, scope, loaded, started) =
+            state.with_workspace(|workspace| {
+                let Route::Inbox { done, item } = workspace.route() else {
+                    return None;
+                };
+                let started: std::collections::HashMap<RunId, String> =
+                    workspace
+                        .synced
+                        .runs
+                        .iter()
+                        .filter(|run| workspace.run_in_active_project(run))
+                        .filter_map(|run| {
+                            let started = run.started.trim();
+                            (!started.is_empty())
+                                .then(|| (run.id.clone(), display(started, 32)))
+                        })
+                        .collect();
+                Some((
+                    *done,
+                    item.clone(),
+                    ScreenScope::new(
+                        state,
+                        workspace.route().clone(),
+                        workspace.project,
+                    ),
+                    workspace.inbox_history_available(),
+                    started,
+                ))
+            })?;
+        let project = scope.owner;
+        let plugins = state.plugin_inbox_items();
+        let resolved = state.done_inbox_entries_with(&plugins);
+        let wait = state.waiting_inbox_runs();
+        let visible_plugins = plugins.len();
+
+        let target = if compact && item.is_none() {
+            None
+        } else if done {
+            match item.as_ref() {
+                Some(id) => resolved.iter().find(|e| &e.id == id),
+                None => resolved.first(),
+            }
+            .cloned()
+            .map(Target::Done)
+        } else if let Some(id) =
+            item.as_ref().filter(|id| id.starts_with("inbox-plugin/"))
+        {
+            plugins
+                .iter()
+                .find(|(by, i)| inbox_plugin_resolution_id(by, &i.id) == *id)
+                .map(|(provider, item)| Target::Plugin {
+                    provider,
+                    item: Box::new(item.clone()),
+                })
+        } else {
+            match item.as_ref() {
+                Some(id) => wait
+                    .iter()
+                    .find(|e| &e.id == id || e.run_id.0.as_ref() == id),
+                None => wait.first(),
+            }
+            .cloned()
+            .map(|entry| {
+                let reply = state.with_workspace(|ws| {
+                    ws.composer_target()
+                        .and_then(|t| t.run())
+                        .is_some_and(|r| r.id == entry.run_id)
+                });
+                Target::Waiting { entry, reply }
+            })
+        };
+        let selected = target.as_ref().and_then(|t| match t {
+            Target::Waiting { entry, .. } => Some(entry.id.as_str()),
+            Target::Done(e) => Some(e.id.as_str()),
+            Target::Plugin { .. } => None,
+        });
+        let controls_revision = digest((&project, done, compact));
+        let mut run_ids = Vec::new();
+        let mut rows = Vec::new();
+        // A waiting row is a run, and says its state; a resolved one is
+        // drawn done, whatever it was.
+        let mut push_inbox_row =
+            |item_id: &str,
+             run: Option<&RunId>,
+             title: &str,
+             caption: &str,
+             status: Option<&'static str>| {
+                let key = digest((&project, done, item_id, run));
+                rows.push(InboxListRow {
+                    id: key.clone(),
+                    revision: digest((&controls_revision, &key)),
+                    title: display(title, 156),
+                    caption: display(caption, 190),
+                    selected: selected == Some(item_id),
+                    selectable: !compact || run.is_some(),
+                    status,
+                    timestamp: run.and_then(|id| started.get(id)).cloned(),
+                });
+                run_ids.push(key);
+            };
+        if done {
+            for entry in &resolved {
+                let caption = if entry.resolution.is_empty() {
+                    &entry.summary
+                } else {
+                    &entry.resolution
+                };
+                push_inbox_row(
+                    &entry.id,
+                    entry.run_id.as_ref(),
+                    &entry.title,
+                    caption,
+                    None,
+                );
+            }
+        } else {
+            for entry in &wait {
+                push_inbox_row(
+                    &entry.id,
+                    Some(&entry.run_id),
+                    &entry.title,
+                    &entry.summary,
+                    Some(entry.display.word()),
+                );
+            }
+        }
+
+        let list = InboxListState {
+            revision: digest((&controls_revision, &run_ids)),
+            controls_revision,
+            waiting: wait.len() + visible_plugins,
+            done: resolved.len(),
+            showing_done: done,
+            loaded,
+            preview: selected.is_some(),
+            has_plugin_rows: !done && visible_plugins > 0,
+            count: run_ids.len(),
+            start: 0,
+            rows,
+        };
+        let notices = (!done && visible_plugins > 0).then(|| PluginRows {
+            scope: scope.clone(),
+            compact,
+            has_run_rows: !wait.is_empty(),
+            plugin_rows: plugins,
+        });
+        let preview = target.map(|target| InboxPreview { scope, target });
+        Some(Self {
+            list,
+            notices,
+            preview,
+        })
+    }
+}
+
 impl InboxPreview {
     pub(super) fn capture(
         state: &RuneShellState,
         compact: bool,
     ) -> Option<Self> {
-        let scope = state.with_workspace(|ws| {
-            ScreenScope::new(state, ws.route().clone(), ws.project)
-        });
-        let Route::Inbox { done, item } = &scope.route else {
-            return None;
-        };
-        if compact && item.is_none() {
-            return None;
-        }
-        let target = if *done {
-            Target::Done(state.done_preview_item()?)
-        } else if let Some(id) =
-            item.as_ref().filter(|id| id.starts_with("inbox-plugin/"))
-        {
-            let (provider, item) = state
-                .plugin_inbox_items()
-                .into_iter()
-                .find(|(by, i)| inbox_plugin_resolution_id(by, &i.id) == *id)?;
-            Target::Plugin {
-                provider,
-                item: Box::new(item),
-            }
-        } else {
-            let entry = state.inbox_preview_run_entry()?;
-            let reply = state.with_workspace(|ws| {
-                ws.composer_target()
-                    .and_then(|t| t.run())
-                    .is_some_and(|r| r.id == entry.run_id)
-            });
-            Target::Waiting { entry, reply }
-        };
-        Some(Self { scope, target })
+        InboxPage::capture(state, compact)?.preview
     }
 
     pub(super) fn open_run(&self) -> Option<&RunId> {

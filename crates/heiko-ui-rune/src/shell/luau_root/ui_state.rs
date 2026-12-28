@@ -48,7 +48,7 @@ pub(super) fn capture(
     state: &RuneShellState,
     viewport: (f32, f32),
     inspector_drawer_open: bool,
-) -> (UiStateSnapshot, Option<super::inbox::InboxPreview>) {
+) -> (UiStateSnapshot, Option<super::inbox::InboxPage>) {
     let (width, height) = viewport;
     let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
@@ -118,13 +118,21 @@ pub(super) fn capture(
     models::populate(&mut map, state, owner.id);
     issues::insert(state, &mut map);
     setup::populate(state, &mut map);
-    nav::populate(&mut map, state, &route, owner.id);
-    let preview = super::inbox::InboxPreview::capture(state, compact);
-    insert_opt(
-        &mut map,
-        "inbox_preview",
-        preview.as_ref().map(|p| p.view(state, compact)),
-    );
+
+    let inbox = super::inbox::InboxPage::capture(state, compact);
+    let attention = inbox
+        .as_ref()
+        .map_or_else(|| state.attention_count(), |page| page.list.waiting);
+    nav::populate(&mut map, state, &route, owner.id, attention);
+    if let Some(page) = &inbox {
+        insert_view(&mut map, "inbox_list", &page.list);
+        insert_opt(
+            &mut map,
+            "inbox_preview",
+            page.preview.as_ref().map(|p| p.view(state, compact)),
+        );
+    }
+
     run::insert(&mut map, state, viewport, inspector_drawer_open);
     agents::insert(state, &mut map);
     plugin_details::insert(state, &mut map);
@@ -146,7 +154,7 @@ pub(super) fn capture(
             search: None,
             domains,
         },
-        preview,
+        inbox,
     )
 }
 

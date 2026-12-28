@@ -28,7 +28,7 @@ use crate::{
     shell::luau_root::{
         ActiveRoot,
         ContentFrame,
-        inbox::{InboxPreview, Target, apply_answer, origin},
+        inbox::{InboxPreview, PluginRows, Target, apply_answer, origin},
         plugin_helpers::{ScopedSlotSpec, draw_scoped_plugin_node},
         scoped_plugin,
     },
@@ -40,45 +40,7 @@ pub(crate) const BODY: &str = "native/inbox-preview-body";
 pub(crate) const REPLY: &str = "native/inbox-preview-reply";
 pub(crate) const FETCH_PREFIX: &str = "heiko-inbox-preview/";
 
-#[derive(PartialEq)]
-pub(crate) struct InboxList {
-    pub(crate) has_plugin_rows: bool,
-    has_run_rows: bool,
-    project: String,
-    compact: bool,
-    plugin_rows: Vec<(&'static str, PluginItem)>,
-}
-
-impl InboxList {
-    pub(crate) fn capture(
-        state: &RuneShellState,
-        compact: bool,
-    ) -> Option<Self> {
-        let (done, project) = state.with_workspace(|workspace| {
-            let Route::Inbox { done, .. } = workspace.route() else {
-                return None;
-            };
-            Some((*done, workspace.project))
-        })?;
-        let project = project.to_string();
-        let plugin_rows = if done {
-            Vec::new()
-        } else {
-            state.plugin_inbox_items()
-        };
-        let has_run_rows = !done
-            && state.with_workspace(|ws| {
-                ws.synced.runs.iter().any(|run| ws.run_in_inbox(run))
-            });
-        Some(Self {
-            has_plugin_rows: !plugin_rows.is_empty(),
-            has_run_rows,
-            project,
-            compact,
-            plugin_rows,
-        })
-    }
-
+impl PluginRows {
     pub(crate) fn draw_plugins(&self, installation: u64, theme: &Theme) -> El {
         let mut group = col()
             .key("inbox-plugin-rows")
@@ -94,7 +56,7 @@ impl InboxList {
                 inbox_plugin_row(
                     owner,
                     item,
-                    &self.project,
+                    &self.scope.owner.to_string(),
                     Some(installation),
                     theme,
                 )

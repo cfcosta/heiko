@@ -4,15 +4,12 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::state::nav::{
     ActiveWorkLane,
     ActiveWorkRow,
     ActiveWorkState,
     HistoryRow,
     HistoryState,
-    InboxListRow,
-    InboxListState,
     PhoneListState,
     PhoneNavigationState,
     PluginChatRow,
@@ -79,6 +76,7 @@ pub(super) fn populate(
     state: &RuneShellState,
     route: &heiko_ui_client::route::Route,
     project: heiko_ui_plugin::OwnerId,
+    attention: usize,
 ) {
     let compact = phone_layout(state);
     let (active_work, history, plugin_chats, plugin_directory) = state
@@ -92,15 +90,18 @@ pub(super) fn populate(
         });
     insert_opt(map, "active_work", active_work);
     insert_opt(map, "history", history);
-    let sidebar = capture_sidebar(state, project, compact);
+    let sidebar = capture_sidebar(state, project, compact, attention);
     if compact {
         insert_view(map, "phone_drawer", sidebar);
-        insert_view(map, "phone_navigation", capture_phone_navigation(state));
+        insert_view(
+            map,
+            "phone_navigation",
+            capture_phone_navigation(state, attention),
+        );
     } else {
         insert_view(map, "sidebar", sidebar);
     }
     insert_opt(map, "phone_list", capture_phone_list(state, route, project));
-    insert_opt(map, "inbox_list", capture_inbox_list(state, compact));
     insert_opt(map, "plugin_chats", plugin_chats);
     insert_opt(map, "plugin_directory", plugin_directory);
 }
@@ -441,6 +442,7 @@ fn capture_sidebar(
     state: &RuneShellState,
     project: heiko_ui_plugin::OwnerId,
     compact: bool,
+    attention: usize,
 ) -> SidebarPageState {
     let mut sb = SidebarBuilder::default();
     let (route, work, repo_count) = state.with_workspace(|ws| {
@@ -480,7 +482,7 @@ fn capture_sidebar(
         (
             "nav-inbox",
             "Inbox",
-            count_opt(state.attention_count()),
+            count_opt(attention),
             matches!(route, Route::Inbox { .. }),
         ),
         (
@@ -634,7 +636,10 @@ fn phone_tab_for_route(route: &Route) -> &'static str {
     }
 }
 
-fn capture_phone_navigation(state: &RuneShellState) -> PhoneNavigationState {
+fn capture_phone_navigation(
+    state: &RuneShellState,
+    attention: usize,
+) -> PhoneNavigationState {
     let (ws_route, back, project_name, unsent, active, route) = state
         .with_workspace(|ws| {
             let active = ws.project;
@@ -681,7 +686,6 @@ fn capture_phone_navigation(state: &RuneShellState) -> PhoneNavigationState {
                 .is_empty()
             })
     });
-    let attention = state.attention_count();
     let details = run.is_some();
     PhoneNavigationState {
         revision: digest((
@@ -707,124 +711,6 @@ fn capture_phone_navigation(state: &RuneShellState) -> PhoneNavigationState {
         details,
         has_run_banners,
     }
-}
-
-fn capture_inbox_list(
-    state: &RuneShellState,
-    compact: bool,
-) -> Option<InboxListState> {
-    let (done, item, project, loaded, started) =
-        state.with_workspace(|workspace| {
-            let Route::Inbox { done, item } = workspace.route() else {
-                return None;
-            };
-            let started: BTreeMap<String, String> = workspace
-                .synced
-                .runs
-                .iter()
-                .filter_map(|run| {
-                    let started = run.started.trim();
-                    (!started.is_empty())
-                        .then(|| (run.id.0.to_string(), display(started, 32)))
-                })
-                .collect();
-            Some((
-                *done,
-                item.clone(),
-                workspace.project,
-                workspace.inbox_history_available(),
-                started,
-            ))
-        })?;
-    let project = project.to_string();
-    let plugins = state.plugin_inbox_items();
-    let resolved = state.done_inbox_entries_with(&plugins);
-    let wait = state.waiting_inbox_runs();
-    let visible_plugins = plugins.len();
-
-    let selected = if compact && item.is_none() {
-        None
-    } else if done {
-        match item.as_ref() {
-            Some(id) => resolved.iter().find(|e| &e.id == id),
-            None => resolved.first(),
-        }
-        .map(|e| e.id.as_str())
-    } else {
-        match item.as_ref() {
-            Some(id) => wait
-                .iter()
-                .find(|e| &e.id == id || e.run_id.0.as_ref() == id),
-            None => wait.first(),
-        }
-        .map(|e| e.id.as_str())
-    };
-    let controls_revision = digest((&project, done, compact));
-    let mut run_ids = Vec::new();
-    let mut rows = Vec::new();
-    // A waiting row is a run, and says its state; a resolved one is
-    // drawn done, whatever it was.
-    let mut push_inbox_row =
-        |item_id: &str,
-         run: Option<&RunId>,
-         title: &str,
-         caption: &str,
-         status: Option<&'static str>| {
-            let key = digest((&project, done, item_id, run));
-            rows.push(InboxListRow {
-                id: key.clone(),
-                revision: digest((&controls_revision, &key)),
-                title: display(title, 156),
-                caption: display(caption, 190),
-                selected: selected == Some(item_id),
-                selectable: !compact || run.is_some(),
-                status,
-                timestamp: run
-                    .and_then(|id| started.get(id.0.as_ref()))
-                    .cloned(),
-            });
-            run_ids.push(key);
-        };
-    if done {
-        for entry in &resolved {
-            let caption = if entry.resolution.is_empty() {
-                &entry.summary
-            } else {
-                &entry.resolution
-            };
-            push_inbox_row(
-                &entry.id,
-                entry.run_id.as_ref(),
-                &entry.title,
-                caption,
-                None,
-            );
-        }
-    } else {
-        for entry in &wait {
-            push_inbox_row(
-                &entry.id,
-                Some(&entry.run_id),
-                &entry.title,
-                &entry.summary,
-                Some(entry.display.word()),
-            );
-        }
-    }
-
-    Some(InboxListState {
-        revision: digest((&controls_revision, &run_ids)),
-        controls_revision,
-        waiting: wait.len() + visible_plugins,
-        done: resolved.len(),
-        showing_done: done,
-        loaded,
-        preview: selected.is_some(),
-        has_plugin_rows: !done && visible_plugins > 0,
-        count: run_ids.len(),
-        start: 0,
-        rows,
-    })
 }
 
 pub(in crate::shell::luau_root) struct PluginChatsLive {
@@ -1363,7 +1249,7 @@ mod tests {
                 "heiko-memory".to_owned(),
             )]),
         });
-        let nav = capture_phone_navigation(&state);
+        let nav = capture_phone_navigation(&state, 0);
         assert_eq!(nav.title, "Memory");
         assert_eq!(nav.tab, "more");
 
@@ -1375,7 +1261,7 @@ mod tests {
                 "heiko-suggestions".to_owned(),
             )]),
         });
-        let nav = capture_phone_navigation(&state);
+        let nav = capture_phone_navigation(&state, 0);
         assert_eq!(nav.title, "Suggestions");
         assert_eq!(nav.tab, "more");
 
@@ -1387,7 +1273,7 @@ mod tests {
                 "personal".to_owned(),
             )]),
         });
-        let nav = capture_phone_navigation(&state);
+        let nav = capture_phone_navigation(&state, 0);
         assert_eq!(nav.title, "Servers");
         assert_eq!(nav.tab, "more");
 
@@ -1401,11 +1287,11 @@ mod tests {
                 ("project".to_owned(), "personal".to_owned()),
             ]),
         });
-        let nav = capture_phone_navigation(&state);
+        let nav = capture_phone_navigation(&state, 0);
         assert_eq!(nav.tab, "issues");
 
         state.navigate_workspace(Route::Repositories);
-        let nav = capture_phone_navigation(&state);
+        let nav = capture_phone_navigation(&state, 0);
         assert_eq!(nav.tab, "more");
 
         let mut run = RunView::new(
@@ -1421,7 +1307,7 @@ mod tests {
             0,
         );
         state.navigate_workspace(Route::Run(RunId("retry-after".into())));
-        let nav = capture_phone_navigation(&state);
+        let nav = capture_phone_navigation(&state, 0);
         assert_eq!(nav.title, "retry-after");
         assert_eq!(nav.tab, "runs");
         assert!(!nav.has_run_banners);

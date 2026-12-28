@@ -1504,11 +1504,6 @@ impl RuneShellState {
         history.insert(0, item);
     }
 
-    /// Resolved items shown on the Inbox Done tab for the active project.
-    pub fn done_inbox_entries(&self) -> Vec<ResolvedInboxItem> {
-        self.done_inbox_entries_with(&self.plugin_inbox_items())
-    }
-
     pub(crate) fn done_inbox_entries_with(
         &self,
         plugin_items: &[(&'static str, heiko_ui_plugin::points::InboxItem)],
@@ -1560,47 +1555,6 @@ impl RuneShellState {
                 .count()
         });
         waiting_runs + self.plugin_inbox_items().len()
-    }
-
-    /// The inbox item currently shown in the desktop preview pane, resolved
-    /// from [`HeadlessWorkspace::inbox_preview_run`].
-    pub(crate) fn inbox_preview_run_entry(&self) -> Option<WaitingInboxRun> {
-        if self.is_inbox_done_tab() {
-            return None;
-        }
-        self.with_workspace(|ws| {
-            let run = ws.inbox_preview_run()?;
-            let display = RunDisplay::of(run);
-            let unread = ws.unread(run);
-            Some(WaitingInboxRun {
-                id: format!("inbox-{}", run.id.0),
-                run_id: run.id.clone(),
-                title: run.title.clone(),
-                summary: display.summary(unread),
-                display,
-            })
-        })
-    }
-
-    /// The resolved Done item currently shown in the desktop Done preview pane.
-    pub fn done_preview_item(&self) -> Option<ResolvedInboxItem> {
-        if !self.is_inbox_done_tab() {
-            return None;
-        }
-        let entries = self.done_inbox_entries();
-        let selected_id = {
-            self.with_workspace(|ws| match ws.route() {
-                Route::Inbox {
-                    done: true,
-                    item: Some(id),
-                } => Some(id.clone()),
-                _ => None,
-            })
-        };
-        if let Some(selected) = selected_id {
-            return entries.into_iter().find(|entry| entry.id == selected);
-        }
-        entries.into_iter().next()
     }
 
     /// Sets the composer text directly (used by slash commands, plugin actions,
