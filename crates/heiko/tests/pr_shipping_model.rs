@@ -138,7 +138,7 @@ impl PrShippingMachine {
                 std::fs::write(notes.join("notes.md"), "init\n").unwrap();
                 git(&notes, &["add", "notes.md"]);
                 git(&notes, &["commit", "--quiet", "-m", "initial notes"]);
-                host.block_on(host.add_local_into(&notes, AddTo::Own, |_| {
+                host.block_on(host.add_local(&notes, |_| {
                     std::ops::ControlFlow::Continue(())
                 }))
                 .unwrap();

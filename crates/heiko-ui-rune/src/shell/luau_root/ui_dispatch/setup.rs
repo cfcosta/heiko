@@ -512,24 +512,7 @@ fn apply_repo_add_choose_folder(
     state: &mut RuneShellState,
     effects: &mut Vec<ShellEffect>,
 ) {
-    if !repository_add::supports_folder(state) || repository_add::pending(state)
-    {
-        return;
-    }
-    let project = state.with_workspace(|ws| {
-        if ws.route() != &Route::Repositories {
-            return None;
-        }
-        ws.project
-            .as_ref()
-            .filter(|id| ws.synced.catalog.is_listed_project(id))
-            .cloned()
-    });
-    if let Some(project) = project
-        && let Some(effect) = repository_add::choose_folder(state, project)
-    {
-        effects.push(effect);
-    }
+    effects.extend(repository_add::choose_folder(state));
 }
 
 fn apply_repo_add_retry_clone(state: &mut RuneShellState, row: &str) {

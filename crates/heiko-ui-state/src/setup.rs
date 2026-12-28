@@ -140,6 +140,51 @@ pub(crate) mod cbor_opt_uuid {
     }
 }
 
+/// Correlates a single folder import or forge clone with its initiator.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(transparent)]
+#[cbor(transparent)]
+pub struct RequestId(
+    #[cbor(n(0), with = "heiko_crdt::canonical::cbor::uuid")] uuid::Uuid,
+);
+
+impl RequestId {
+    pub fn fresh() -> Self {
+        Self(uuid::Uuid::new_v4())
+    }
+}
+
+/// The client already receives the catalog entry on success. Keep private
+/// local paths and forge diagnostics out of the completion message.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[cbor(index_only)]
+pub enum ImportOutcome {
+    #[n(0)]
+    Added,
+    #[n(1)]
+    Failed,
+}
+
 /// A repository on the forge the user can pick.
 #[derive(
     Debug,
@@ -368,9 +413,9 @@ pub enum SetupUpdate {
     #[n(5)]
     LocalRepoAdded {
         #[n(0)]
-        request: String,
+        request: RequestId,
         #[n(1)]
-        result: Result<String, String>,
+        result: ImportOutcome,
     },
 }
 

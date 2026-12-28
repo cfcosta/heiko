@@ -587,7 +587,6 @@ const STATE_KEY_SLOTS: &[(&str, &str)] = &[
         "setup_repos",
         native_slots::widgets::SETUP_REPOS_FILTER_SLOT,
     ),
-    ("repository_rows", ui_state::setup_helpers::REPO_ADD_SLOT),
 ];
 
 const STATE_FLAG_SLOTS: &[(&str, &str, &str)] = &[
@@ -1511,13 +1510,6 @@ impl Live {
         match slot {
             native_slots::widgets::SIDEBAR_BRAND_SLOT => {
                 Some(super::sidebar_brand(frame.titlebar_inset, frame.theme))
-            }
-            ui_state::setup_helpers::REPO_ADD_SLOT => {
-                Some(native_slots::setup::repository_add_actions(
-                    state,
-                    frame.layout,
-                    frame.theme,
-                ))
             }
             native_slots::widgets::TRANSCRIPT_FOOTER_SLOT => {
                 crate::composer::workspace_run_footer(

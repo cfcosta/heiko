@@ -185,9 +185,8 @@ mod tests {
         let local_events = [
             WorkspaceEvent::Pair(crate::pairing::PairRequest::Scan),
             WorkspaceEvent::AddLocalRepo {
-                request: "folder-pick".into(),
+                request: crate::setup::RequestId::fresh(),
                 folder: "/tmp/folder".into(),
-                project: "heiko".into(),
             },
         ];
         for event in local_events {

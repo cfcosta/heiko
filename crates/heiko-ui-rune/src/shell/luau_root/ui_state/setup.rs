@@ -541,29 +541,13 @@ fn capture_repository_add(
         .and_then(|id| catalog.project(id))
         .map(|project| capped(&project.name, 128));
     let can_choose_folder = !progressing
-        && project.is_some()
         && repository_add::supports_folder(state)
         && !repository_add::pending(state);
-    let status = state
-        .local_repo_add
-        .status()
-        .filter(|status| {
-            !progressing
-                && (!matches!(
-                    status,
-                    repository_add::FolderStatus::Choosing
-                        | repository_add::FolderStatus::Adding
-                ) || repository_add::pending(state))
-        })
-        .map(|status| match status {
-            repository_add::FolderStatus::Choosing => "choosing",
-            repository_add::FolderStatus::Adding => "adding",
-            repository_add::FolderStatus::Added => "added",
-            repository_add::FolderStatus::DestinationGone => "destination_gone",
-            repository_add::FolderStatus::AccessRevoked => "access_revoked",
-            repository_add::FolderStatus::ChooserFailed => "chooser_failed",
-            repository_add::FolderStatus::ImportFailed => "import_failed",
-        });
+    let status = if progressing {
+        None
+    } else {
+        repository_add::folder_status(state)
+    };
     let clones = project.filter(|_| progressing).map(|project| {
         let clones = &workspace.project_add_clones;
         let ids = clones

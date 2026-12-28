@@ -474,9 +474,8 @@ define_workspace_events! {
         Pair(PairRequest),
         /// Adds a Git or Jujutsu folder selected on the host computer.
         AddLocalRepo {
-            request: String,
+            request: crate::setup::RequestId,
             folder: std::path::PathBuf,
-            project: heiko_ui_plugin::ProjectId,
         },
     }
 }

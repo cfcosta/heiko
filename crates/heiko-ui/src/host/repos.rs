@@ -553,34 +553,7 @@ impl Host {
         + Send
         + 'static,
     ) -> Result<Repo, NotAdded> {
-        self.add_local_into(folder, AddTo::Own, progress).await
-    }
-
-    /// Adds the local repository at `folder` as [`Self::add_local`]
-    /// does, in the project `into` says.
-    pub async fn add_local_into(
-        &self,
-        folder: &Path,
-        into: AddTo,
-        progress: impl FnMut(
-            heiko_ui_plugin::vcs::SetupStep,
-        ) -> std::ops::ControlFlow<()>
-        + Send
-        + 'static,
-    ) -> Result<Repo, NotAdded> {
         let _turn = self.adding_local_repo.lock().await;
-        let ensure_target =
-            |list: &config::ProjectList| -> Result<(), NotAdded> {
-                if let AddTo::Project(project) = &into
-                    && !list.lists(project)
-                {
-                    return Err(NotAdded::Failed(anyhow::anyhow!(
-                        "The destination project is no longer listed"
-                    )));
-                }
-                Ok(())
-            };
-        ensure_target(&self.catalog_state().list)?;
         let vcs = self.vcs().ok_or_else(no_vcs);
         let vcs = vcs.map_err(NotAdded::Failed)?;
         let found = vcs.inspect(folder).await.map_err(NotAdded::Refused)?;
@@ -604,10 +577,7 @@ impl Host {
                 });
             }
             Some((name, true)) => {
-                return self
-                    .list_again_into(&name, &into)
-                    .await
-                    .map_err(NotAdded::Failed);
+                return self.list_again(&name).await.map_err(NotAdded::Failed);
             }
             None => {}
         }
@@ -674,8 +644,8 @@ impl Host {
         };
         let name = {
             let mut cat = self.catalog_state();
-            ensure_target(&cat.list)?;
-            let name = cat.list.list_local(id.clone(), folder, local, &into);
+            let name =
+                cat.list.list_local(id.clone(), folder, local, &AddTo::Own);
             cat.ready(id.clone(), repository);
             name
         };
@@ -695,27 +665,17 @@ impl Host {
     /// Lists the repository `name` again, which the person removed from
     /// the list, into `into` (or where it was for [`AddTo::Own`]).
     /// Returns it as the sidebar shows it.
-    async fn list_again_into(
-        &self,
-        name: &str,
-        into: &AddTo,
-    ) -> anyhow::Result<Repo> {
+    async fn list_again(&self, name: &str) -> anyhow::Result<Repo> {
         {
             let mut cat = self.catalog_state();
             let list = &mut cat.list;
-            if let AddTo::Project(project) = into {
-                anyhow::ensure!(
-                    list.lists(project),
-                    "The destination project is no longer listed"
-                );
-            }
             let was_shown = list.shows(name);
             let listed = list
                 .repo_mut(name)
                 .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
             listed.hidden = false;
             let id = listed.id.clone();
-            list.relist_into(&id, name, was_shown, into);
+            list.relist_into(&id, name, was_shown, &AddTo::Own);
         }
         self.save_list().await?;
         self.catalog_changed();

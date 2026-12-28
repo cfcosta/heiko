@@ -235,26 +235,25 @@ pub(super) fn handle_workspace_event(
                 drop(counted);
             });
         }
-        WorkspaceEvent::AddLocalRepo {
-            request,
-            folder,
-            project,
-        } => {
-            let failed_request = request.clone();
+        WorkspaceEvent::AddLocalRepo { request, folder } => {
+            use crate::setup::ImportOutcome;
+            let finished = move |result| {
+                HostUpdate::Setup(SetupUpdate::LocalRepoAdded {
+                    request,
+                    result,
+                })
+            };
             ctx.spawn_job(
                 async move |host| {
                     let repo = host
-                        .add_local_into(
-                            &folder,
-                            AddTo::Project(project),
-                            |_| std::ops::ControlFlow::Continue(()),
-                        )
+                        .add_local(&folder, |_| {
+                            std::ops::ControlFlow::Continue(())
+                        })
                         .await?;
                     let project = host.project_entry(&repo.project).await;
                     Ok((project, repo))
                 },
                 move |(project, repo), out| {
-                    let name = repo.name.clone();
                     send_update(
                         out,
                         HostUpdate::Repo {
@@ -262,22 +261,13 @@ pub(super) fn handle_workspace_event(
                             repo: Box::new(repo),
                         },
                     );
-                    send_update(
-                        out,
-                        HostUpdate::Setup(SetupUpdate::LocalRepoAdded {
-                            request,
-                            result: Ok(name),
-                        }),
-                    );
+                    send_update(out, finished(ImportOutcome::Added));
                 },
                 move |error, out| {
-                    send_update(
-                        out,
-                        HostUpdate::Setup(SetupUpdate::LocalRepoAdded {
-                            request: failed_request,
-                            result: Err(error),
-                        }),
+                    eprintln!(
+                        "heiko-ui: could not add local repository: {error}"
                     );
+                    send_update(out, finished(ImportOutcome::Failed));
                 },
             );
         }

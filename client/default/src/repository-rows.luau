@@ -8,7 +8,6 @@ local add_messages: { [string]: string } = {
 	choosing = "Choosing a folder…",
 	adding = "Adding local repository…",
 	added = "Local repository added",
-	destination_gone = "The destination project is no longer listed.",
 	access_revoked = "Folder access is no longer available.",
 	chooser_failed = "Could not open the folder chooser.",
 	import_failed = "Could not add local folder.",
@@ -124,7 +123,7 @@ local function repository_list(
 	})
 end
 
-local function render_header(window: heiko.Window, children: heiko.RootChildren, compact: boolean): heiko.Piece
+local function render_header(window: heiko.Window, compact: boolean): heiko.Piece
 	local state: any = (window :: any).state
 	local destination: any = if state and state.repository_add then state.repository_add else window.repository_add
 	if destination then
@@ -163,12 +162,7 @@ local function render_header(window: heiko.Window, children: heiko.RootChildren,
 			compact = compact,
 		})
 	end
-	local native_add = children["native/repository-add"]
-	return kit.page_header({
-		title = "Repositories",
-		actions = if native_add then { native_add } else nil,
-		compact = compact,
-	})
+	return kit.page_header({ title = "Repositories", compact = compact })
 end
 
 local function render(page: heiko.RepositoryRows, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
@@ -177,7 +171,7 @@ local function render(page: heiko.RepositoryRows, window: heiko.Window, _nav: he
 	local sidebar_open = (state and state.sidebar) or window.sidebar
 	local available = math.max(200, window.viewport.width - (if sidebar_open then 244 else 0))
 	local compact = available < 900
-	local head = render_header(window, children, compact)
+	local head = render_header(window, compact)
 	local repo = data.selected
 	local body = repository_list(data, window, compact, available)
 	if not compact then

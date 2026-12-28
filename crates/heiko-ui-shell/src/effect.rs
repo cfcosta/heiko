@@ -1,13 +1,12 @@
 //! Toolkit-agnostic side effects emitted by pure shell dispatchers and
 //! applied by the active UI renderer (e.g., Rune `Tx`) at the boundary.
 
-use heiko_ui_plugin::ProjectId;
+use heiko_ui_state::setup::RequestId;
 
 /// Ticket identifying an in-flight repository folder-picker request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FolderRequest {
-    pub id: String,
-    pub project: ProjectId,
+    pub id: RequestId,
     pub installation: Option<u64>,
 }
 

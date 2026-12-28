@@ -12,15 +12,15 @@ local function choose(app)
 	ui.assert_not_hittable(app, button)
 end
 
-local function import(app, folder, project)
+local function import(app, folder)
 	app:resolve_file_dialog(folder)
 	local events = app:take_events()
 	t.equal(#events, 1)
 	local ask = events[1].AddLocalRepo
-	t.equal(ask.project, project)
+	t.equal(ask.project, nil)
 	t.equal(ask.folder, folder)
 	t.equal(type(ask.request), "string")
-	t.equal(#ask.request > 0, true)
+	t.equal(#ask.request, 36)
 	app:assert_text("Adding local repository…")
 	ui.assert_not_hittable(app, button)
 	return ask.request
@@ -41,47 +41,45 @@ t.screen_property("local repository workflow binds chooser, failed imports and r
 	app:resolve_file_dialog(nil)
 	t.equal(#app:take_events(), 0)
 	choose(app)
-	local second = "heiko-agent"
 	if draw(g.booleans()) then
 		app:assert_hittable("docbert")
 		app:click("docbert")
 		app:assert_hittable("Repositories")
 		app:click("Repositories")
-		t.equal(app:take_events(), { { OpenProjects = { "heiko-agent", "docbert" } } })
-		second = "docbert"
+		t.equal(#app:take_events(), 0)
 	end
-	local first = import(app, "/tmp/local checkout", "heiko-agent")
-	reply(app, "unrelated", { Ok = "other" })
+	local first = import(app, "/tmp/local checkout")
+	reply(app, "00000000-0000-4000-8000-000000000007", "Added")
 	app:assert_text("Adding local repository…")
-	reply(app, first, { Err = "offline" })
+	reply(app, first, "Failed")
 	app:assert_text("Could not add local folder.")
 	choose(app)
 	local folder = draw(g.sampled_from({ "/tmp/local checkout", "/tmp/one-two", "/tmp/ação" }))
-	local retry = import(app, folder, second)
+	local retry = import(app, folder)
 	t.equal(first ~= retry, true)
 	if draw(g.booleans()) then
 		app:phone()
 		app:desktop()
 	end
-	reply(app, first, draw(g.sampled_from({ { Err = "old error" }, { Ok = "old repo" } })))
+	reply(app, first, draw(g.sampled_from({ "Failed", "Added" })))
 	app:assert_text("Adding local repository…")
-	reply(app, retry, { Ok = "current" })
+	reply(app, retry, "Added")
 	app:assert_text("Local repository added")
-	reply(app, retry, { Err = "late duplicate" })
+	reply(app, retry, "Failed")
 	app:assert_text("Local repository added")
 	app:assert_hittable(button)
 end, { cases = 12 })
 
-t.screen("local repository workflow rejects a destination removed during the chooser", function(app)
+t.screen("local repository workflow survives a catalog replacement during the chooser", function(app)
 	app:desktop()
 	app:open("repositories")
 	app:take_events()
 	choose(app)
 	app:seed_catalog({ projects = { { id = "replacement", name = "heiko-agent" } } })
 	app:take_events()
-	app:resolve_file_dialog("/tmp/local checkout")
-	t.equal(#app:take_events(), 0)
-	app:assert_text("The destination project is no longer listed.")
+	local attempt = import(app, "/tmp/local checkout")
+	reply(app, attempt, "Added")
+	app:assert_text("Local repository added")
 	app:assert_hittable(button)
 end)
 
@@ -102,7 +100,7 @@ end
 
 local click = ui.click
 
-t.screen("client_repository_add native chooser freezes its third-project destination and correlates retries", function(app)
+t.screen("client_repository_add keeps native paths private and correlates retries", function(app)
 	third_project(app, false)
 	if app:root().platform == "phone" then
 		ui.assert_not_hittable(app, "Add local folder")
@@ -117,45 +115,30 @@ t.screen("client_repository_add native chooser freezes its third-project destina
 	local function attempt()
 		click(app, "Add local folder")
 		ui.assert_not_hittable(app, "Add local folder")
-		app:resolve_file_dialog(path)
-		local events = app:take_events()
-		t.equal(#events, 1)
-		local request = assert(events[1].AddLocalRepo)
-		t.equal(request.folder, path)
-		t.equal(request.project, "team-gamma")
-		t.equal(type(request.request), "string")
-		app:assert_text("Adding local repository…")
-		return request.request
+		local id = import(app, path)
+		ui.assert_not_text(app, path)
+		return id
 	end
 	local first = attempt()
-	reply(app, first, {Err = "could not import " .. path})
+	reply(app, first, "Failed")
 	app:assert_text("Could not add local folder.")
 	ui.assert_not_text(app, path)
 	local second = attempt()
 	t.equal(first == second, false)
-	reply(app, first, {Ok = "old attempt"})
+	reply(app, first, "Added")
 	app:assert_text("Adding local repository…")
-	reply(app, second, {Ok = "current repository"})
+	reply(app, second, "Added")
 	app:assert_text("Local repository added")
-	app:assert_text("Adding to Gamma team")
-	reply(app, second, {Err = "late duplicate"})
+	reply(app, second, "Failed")
 	app:assert_text("Local repository added")
 end)
 
-t.screen("client_repository_add refuses a missing destination and revoked native chooser", function(app)
+t.screen("client_repository_add drops the reply to a revoked native chooser", function(app)
 	third_project(app, false)
 	if app:root().platform == "phone" then
 		ui.assert_not_hittable(app, "Add local folder")
 		return
 	end
-	click(app, "Add local folder")
-	app:seed_catalog({projects = {
-		{ id = "replacement", name = "Gamma team" },
-	}, pull_requests = true})
-	app:take_events()
-	app:resolve_file_dialog("/tmp/destination removed")
-	t.equal(#app:take_events(), 0)
-	app:assert_text("The destination project is no longer listed.")
 	click(app, "Add local folder")
 	app:open("client-repository-add-revoke")
 	app:resolve_file_dialog("/tmp/revoked")

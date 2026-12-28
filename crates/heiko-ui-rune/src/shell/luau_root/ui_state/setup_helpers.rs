@@ -2,10 +2,11 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use heiko_ui_plugin::{ProjectId, RepoId};
+use heiko_ui_plugin::RepoId;
 use heiko_ui_state::{
     catalog::{Catalog, Repo},
     route::Route,
+    setup::{ImportOutcome, RequestId},
     workspace::{RepoAction, RepoOperation, WorkspaceEvent},
 };
 
@@ -18,21 +19,6 @@ use crate::{
 pub(crate) const REPO_LIST: &str = "repository-rows";
 pub(crate) const REPO_SCROLLER: &str = "client-list-repository-rows";
 pub(crate) const REPO_ROW_HEIGHT: f32 = 72.0;
-pub(crate) const REPO_ADD_SLOT: &str = "native/repository-add";
-
-const GONE: &str = "The destination project is no longer listed.";
-const REVOKED: &str = "Folder access is no longer available.";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FolderStatus {
-    Choosing,
-    Adding,
-    Added,
-    DestinationGone,
-    AccessRevoked,
-    ChooserFailed,
-    ImportFailed,
-}
 
 #[derive(Clone, Default)]
 pub(crate) enum Flow {
@@ -40,28 +26,23 @@ pub(crate) enum Flow {
     Idle,
     Choosing(FolderRequest),
     Adding(FolderRequest),
-    Finished {
-        status: FolderStatus,
-        result: Result<String, String>,
-    },
+    Added,
+    AccessRevoked,
+    ChooserFailed,
+    ImportFailed,
 }
 
-impl Flow {
-    pub(crate) fn status(&self) -> Option<FolderStatus> {
-        match self {
-            Self::Idle => None,
-            Self::Choosing(_) => Some(FolderStatus::Choosing),
-            Self::Adding(_) => Some(FolderStatus::Adding),
-            Self::Finished { status, .. } => Some(*status),
-        }
-    }
-
-    fn failed(status: FolderStatus, message: impl Into<String>) -> Self {
-        Self::Finished {
-            status,
-            result: Err(message.into()),
-        }
-    }
+pub(crate) fn folder_status(state: &RuneShellState) -> Option<&'static str> {
+    Some(match &state.local_repo_add {
+        Flow::Idle => return None,
+        Flow::Choosing(_) | Flow::Adding(_) if !pending(state) => return None,
+        Flow::Choosing(_) => "choosing",
+        Flow::Adding(_) => "adding",
+        Flow::Added => "added",
+        Flow::AccessRevoked => "access_revoked",
+        Flow::ChooserFailed => "chooser_failed",
+        Flow::ImportFailed => "import_failed",
+    })
 }
 
 pub use crate::effect::FolderRequest;
@@ -84,22 +65,15 @@ pub(crate) fn pending(state: &RuneShellState) -> bool {
         if root_installation(state) == request.installation)
 }
 
-pub(crate) fn choose_folder(
-    state: &mut RuneShellState,
-    project: ProjectId,
-) -> Option<ShellEffect> {
+pub(crate) fn choose_folder(state: &mut RuneShellState) -> Option<ShellEffect> {
     if !supports_folder(state)
         || pending(state)
-        || !state.with_workspace(|ws| {
-            ws.route() == &Route::Repositories
-                && ws.synced.catalog.is_listed_project(&project)
-        })
+        || !state.with_workspace(|ws| ws.route() == &Route::Repositories)
     {
         return None;
     }
     let request = FolderRequest {
-        id: uuid::Uuid::new_v4().to_string(),
-        project,
+        id: RequestId::fresh(),
         installation: root_installation(state),
     };
     state.local_repo_add = Flow::Choosing(request.clone());
@@ -124,45 +98,35 @@ pub(crate) fn resolve_folder(
             state.local_repo_add = Flow::Idle;
             return;
         }
-        Err(error) => {
-            state.local_repo_add =
-                Flow::failed(FolderStatus::ChooserFailed, error);
+        Err(_) => {
+            state.local_repo_add = Flow::ChooserFailed;
             return;
         }
     };
     if !supports_folder(state)
         || root_installation(state) != request.installation
     {
-        state.local_repo_add =
-            Flow::failed(FolderStatus::AccessRevoked, REVOKED);
-        return;
-    }
-    if !state.with_workspace(|ws| {
-        ws.synced.catalog.is_listed_project(&request.project)
-    }) {
-        state.local_repo_add =
-            Flow::failed(FolderStatus::DestinationGone, GONE);
+        state.local_repo_add = Flow::AccessRevoked;
         return;
     }
     state
         .pending_workspace_events
         .push(WorkspaceEvent::AddLocalRepo {
-            request: request.id.clone(),
+            request: request.id,
             folder,
-            project: request.project.clone(),
         });
     state.local_repo_add = Flow::Adding(request.clone());
 }
 
 pub(crate) fn finish(
     state: &mut RuneShellState,
-    id: &str,
-    result: &Result<String, String>,
+    id: &RequestId,
+    result: &ImportOutcome,
 ) {
     let Flow::Adding(request) = &state.local_repo_add else {
         return;
     };
-    if id != request.id {
+    if *id != request.id {
         return;
     }
     if state.client_scope.is_some()
@@ -171,13 +135,9 @@ pub(crate) fn finish(
         state.local_repo_add = Flow::Idle;
         return;
     }
-    state.local_repo_add = Flow::Finished {
-        status: if result.is_ok() {
-            FolderStatus::Added
-        } else {
-            FolderStatus::ImportFailed
-        },
-        result: result.clone(),
+    state.local_repo_add = match result {
+        ImportOutcome::Added => Flow::Added,
+        ImportOutcome::Failed => Flow::ImportFailed,
     };
 }
 
