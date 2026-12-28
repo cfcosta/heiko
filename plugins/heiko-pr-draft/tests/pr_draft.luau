@@ -1,5 +1,5 @@
 -- heiko-pr-draft tests (ADR 0070): deterministic pins and Hegel property tests
--- for PR title normalization, test-count extraction, and branch composition.
+-- for PR title normalization, test-count extraction, and issue linkage.
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
@@ -11,7 +11,6 @@ local function draft_input(overrides)
 		base = "main",
 		run_id = "run-123456",
 		run_title = "Task",
-		slug = "task",
 		prompt = "ship feature",
 		answer = "Done.",
 		turns = 1,
@@ -47,13 +46,11 @@ t.case("pr_draft hook composes expected draft fields", function()
 		repo = "acme/widget",
 		run_id = "run-1234567890",
 		run_title = "Write c",
-		slug = "write-c-please",
 		prompt = "write c, please.",
 		answer = "Added c.txt. 7 passed.",
 		turns = 3,
 		commits = { { title = "feat: add c", added = 1, removed = 0 } },
 	}))
-	t.equal(out.head, "heiko/write-c-please-567890")
 	t.equal(out.title, "Write c, please")
 	t.equal(out.summary, "1 file over 3 turns")
 	t.equal(out.tests, "7 tests passed")
@@ -67,7 +64,6 @@ t.case("pr_draft embeds issue id and Closes refs when provided", function()
 	local out = r:pr_draft(draft_input({
 		run_id = "run-abcdef123456",
 		run_title = "Auth token sync",
-		slug = "auth-token-sync",
 		prompt = "sync auth tokens across api and web",
 		answer = "Implemented token refresh. 12 passed.",
 		turns = 4,
@@ -76,7 +72,6 @@ t.case("pr_draft embeds issue id and Closes refs when provided", function()
 		issue_title = "Sync auth tokens across services",
 		closes = { "acme/api#19" },
 	}))
-	t.equal(out.head, "heiko/is-42-auth-token-sync")
 	t.equal(out.title, "Sync auth tokens across services")
 	t.contains(out.body, "Closes acme/api#19")
 	t.contains(out.body, "(issue `is-42`)")
@@ -91,19 +86,16 @@ t.property("pr_title never exceeds 72 chars, has no trailing period, and is neve
 	t.equal(string.sub(title, -1) ~= ".", true)
 end, { cases = 60 })
 
-t.property("compose always starts head with heiko/ and embeds run_id in body", function(draw)
-	local slug = draw(g.from_regex("[a-z0-9-]{1,20}"))
+t.property("compose embeds run_id in the body and reports change size", function(draw)
 	local run_id = draw(g.from_regex("[a-f0-9]{6,16}"))
 	local turns = draw(g.integers({ min = 0, max = 50 }))
 	local changed = draw(g.integers({ min = 0, max = 100 }))
 	local out = draft.compose(draft_input({
 		repo = "acme/app",
 		run_id = run_id,
-		slug = slug,
 		turns = turns,
 		changed = changed,
 	}))
-	t.equal(out.head, "heiko/" .. slug .. "-" .. string.sub(run_id, -6))
 	t.contains(out.body, run_id)
 	t.equal(out.summary, heiko.count.plural(changed, "file") .. " over " .. heiko.count.plural(turns, "turn"))
 end, { cases = 50 })

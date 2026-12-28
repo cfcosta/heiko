@@ -30,7 +30,6 @@ use heiko_ui::host::shipping_coordinator::{
     ShippedRecord,
     ShippingCoordinator,
     ShippingPort,
-    allocate_local_bookmark,
     restore_from_record,
 };
 use heiko_ui_plugin::{
@@ -343,22 +342,6 @@ impl ShipVcs for FakeShipVcs {
             Ok(head)
         })();
         Box::pin(async move { res })
-    }
-
-    fn local_bookmarks<'a>(
-        &'a self,
-        prefix: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        let names = self
-            .inner
-            .lock()
-            .unwrap()
-            .local_bookmarks
-            .keys()
-            .filter(|k| k.starts_with(prefix))
-            .cloned()
-            .collect();
-        Box::pin(async move { Ok(names) })
     }
 
     fn keep_local_bookmark_cas<'a>(
@@ -941,13 +924,7 @@ async fn prepare_draft(
 
     let mut local_bookmarks = Vec::new();
     if !port.vcs(LOCAL_REPO).stack().is_empty() {
-        let existing: Vec<String> = port
-            .vcs(LOCAL_REPO)
-            .local_bookmarks_map()
-            .keys()
-            .cloned()
-            .collect();
-        let bookmark = allocate_local_bookmark("feat", &existing);
+        let bookmark = format!("ship/{}", run.storage_key());
         local_bookmarks.push(LocalBookmark {
             repo: LOCAL_REPO.to_owned(),
             bookmark,

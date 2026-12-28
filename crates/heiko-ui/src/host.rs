@@ -1741,25 +1741,6 @@ pub enum Delivery {
     GoOn,
 }
 
-/// A branch name's words from the prompt: its first four, or its
-/// goal's, lowercase and joined by dashes. The prompt is lowercased
-/// before it is split, as a letter can lowercase to more than a letter
-/// (`İ` to an `i` and a combining dot).
-pub fn branch_slug(prompt: &str) -> String {
-    let read = crate::plugins::read_prompt(prompt);
-    let prompt = read.as_deref().unwrap_or(prompt).to_lowercase();
-    let words: Vec<&str> = prompt
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .take(4)
-        .collect();
-    if words.is_empty() {
-        "untitled".into()
-    } else {
-        words.join("-")
-    }
-}
-
 /// A job the host is doing, counted by [`Host::busy`] until dropped.
 pub struct Job(Arc<std::sync::atomic::AtomicUsize>);
 
@@ -1789,87 +1770,6 @@ mod tests {
             assert!(key.starts_with("s-"));
             assert!(key[2..].bytes().all(|byte| byte.is_ascii_hexdigit()));
         }
-    }
-
-    /// A branch's slug is the prompt's first four words, lowercase and
-    /// joined by dashes, whatever separates them, or `untitled` when it
-    /// has none; a goal's slug is its condition's.
-    #[hegel::test(test_cases = 300)]
-    fn branch_slugs_are_the_first_four_words(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        crate::test_plugins::install();
-        let words: Vec<String> = tc.draw(
-            gs::vecs(gs::text().alphabet("aZq09éÅ").min_size(1).max_size(6))
-                .max_size(7),
-        );
-        let separator = || gs::text().alphabet(" ,.!?_/\n\t'").min_size(1);
-        let lead: String = tc.draw(gs::text().alphabet(" ,.!?").max_size(3));
-        let mut prompt = String::new();
-        let mut body = String::new();
-        for (n, word) in words.iter().enumerate() {
-            if n > 0 {
-                body.push_str(&tc.draw(separator()));
-            }
-            body.push_str(word);
-        }
-        body.push_str(&tc.draw(gs::text().alphabet(" .!?").max_size(3)));
-        prompt.push_str(&lead);
-        prompt.push_str(&body);
-        let expected = if words.is_empty() {
-            "untitled".to_owned()
-        } else {
-            words
-                .iter()
-                .take(4)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("-")
-                .to_lowercase()
-        };
-        assert_eq!(branch_slug(&prompt), expected, "{prompt:?}");
-        if !words.is_empty() {
-            let continuations: u32 =
-                tc.draw(gs::integers::<u32>().min_value(1).max_value(20));
-            // A goal is its first line: its words, on one line.
-            let goal = format!(
-                "/goal --continuations {continuations} {}",
-                words.join(" ")
-            );
-            assert_eq!(branch_slug(&goal), expected, "{goal:?}");
-        }
-    }
-
-    /// A branch's slug is its own slug, and holds only letters, digits
-    /// and dashes, whatever the case of the letters it came from: `İ`
-    /// lowercases to an `i` and a combining dot.
-    #[hegel::test(test_cases = 300)]
-    fn a_branch_slug_is_its_own_slug(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        crate::test_plugins::install();
-        let prompt: String = tc
-            .draw(
-                gs::vecs(gs::sampled_from(vec![
-                    "a", "Z", "9", "İ", "é", "e\u{301}", "ß", "ǅ", "Σ", " ",
-                    "-", "/",
-                ]))
-                .max_size(12),
-            )
-            .concat();
-        let slug = branch_slug(&prompt);
-        assert_eq!(branch_slug(&slug), slug, "{prompt:?}");
-        assert!(
-            slug.chars().all(|c| c == '-' || c.is_alphanumeric()),
-            "{prompt:?} {slug:?}"
-        );
-    }
-
-    /// `İ` slugs to `i`: it lowercases to an `i` and a combining dot,
-    /// and the dot, no letter, was kept, so the slug's slug was `i`.
-    #[test]
-    fn a_dotted_capital_i_slugs_to_i() {
-        crate::test_plugins::install();
-        assert_eq!(branch_slug("İ"), "i");
-        assert_eq!(branch_slug("İstanbul trip"), "i-stanbul-trip");
     }
 
     #[tokio::test]

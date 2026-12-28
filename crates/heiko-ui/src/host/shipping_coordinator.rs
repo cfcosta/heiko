@@ -395,41 +395,6 @@ pub fn restore_from_record(record: &ShippedRecord) -> RestoredShipping {
     RestoredShipping::None
 }
 
-pub fn sanitize_branch_tail(raw: &str) -> String {
-    let mut out = String::new();
-    let mut dash = false;
-    for ch in raw.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '.' || ch == '_' {
-            out.push(ch.to_ascii_lowercase());
-            dash = false;
-        } else if !dash && !out.is_empty() {
-            out.push('-');
-            dash = true;
-        }
-    }
-    while out.ends_with('-') {
-        out.pop();
-    }
-    if out.is_empty() { "work".into() } else { out }
-}
-
-/// Allocates a unique `ship/<tail>` bookmark name that does not collide with
-/// any existing local bookmark in `existing` (issue #5).
-pub fn allocate_local_bookmark(tail: &str, existing: &[String]) -> String {
-    let base = format!("ship/{tail}");
-    if !existing.iter().any(|name| name == &base) {
-        return base;
-    }
-    let mut suffix = 2u32;
-    loop {
-        let candidate = format!("ship/{tail}-{suffix}");
-        if !existing.iter().any(|name| name == &candidate) {
-            return candidate;
-        }
-        suffix += 1;
-    }
-}
-
 /// Whether Git's answer is the forge refusing the push: an HTTP 403.
 pub fn is_push_refused(error: &anyhow::Error) -> bool {
     format!("{error:#}").contains("The requested URL returned error: 403")

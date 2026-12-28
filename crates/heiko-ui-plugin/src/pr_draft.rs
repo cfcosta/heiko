@@ -1,5 +1,5 @@
 //! The `heiko.pr-draft` slot (ADR 0070): composes a pull request draft's
-//! branch name, title, body, summary, test line, and default flags from a
+//! title, body, summary, test line, and default flags from a
 //! run's metadata and replayed commits.
 
 use serde::{Deserialize, Serialize};
@@ -50,30 +50,24 @@ pub struct PrDraftInput {
     pub run_id: String,
     #[n(3)]
     pub run_title: String,
-    /// Unicode-safe default slug derived from the run's prompt.
     #[n(4)]
-    pub slug: String,
-    #[n(5)]
     pub prompt: String,
-    #[n(6)]
+    #[n(5)]
     pub answer: String,
-    #[n(7)]
+    #[n(6)]
     pub turns: u32,
-    #[n(8)]
+    #[n(7)]
     pub changed: usize,
-    #[n(9)]
+    #[n(8)]
     pub commits: Vec<PrCommit>,
     /// Id of the local issue associated with this change.
-    #[n(10)]
-    #[serde(default)]
+    #[n(9)]
     pub issue_id: Option<String>,
     /// Title of the associated local issue.
-    #[n(11)]
-    #[serde(default)]
+    #[n(10)]
     pub issue_title: Option<String>,
     /// Linked external forge issues (`owner/repo#N`) to close in this PR.
-    #[n(12)]
-    #[serde(default)]
+    #[n(11)]
     pub closes: Vec<String>,
 }
 
@@ -88,28 +82,20 @@ pub struct PrDraftInput {
     minicbor::Encode,
     minicbor::Decode,
 )]
+#[serde(deny_unknown_fields)]
 pub struct PrDraftOutput {
     #[n(0)]
-    pub head: String,
-    #[n(1)]
     pub title: String,
-    #[n(2)]
+    #[n(1)]
     pub body: String,
-    #[n(3)]
+    #[n(2)]
     pub summary: String,
-    #[n(4)]
-    #[serde(default)]
+    #[n(3)]
     pub tests: Option<String>,
-    #[n(5)]
-    #[serde(default = "default_true")]
+    #[n(4)]
     pub draft: bool,
-    #[n(6)]
-    #[serde(default = "default_true")]
+    #[n(5)]
     pub keep_pushing: bool,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 /// Composes pull request drafts.

@@ -1,4 +1,4 @@
 name = "heiko-pr-draft"
 version = "0.1.0"
-description = "Generates pull request branch names, titles, descriptions, and change summaries from a completed run."
+description = "Generates pull request titles, descriptions, and change summaries from a completed run."
 entry = "src/plugin.luau"

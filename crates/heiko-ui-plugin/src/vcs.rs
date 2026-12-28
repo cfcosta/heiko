@@ -453,15 +453,6 @@ pub trait ShipVcs: Send + Sync {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    /// Local bookmarks whose names start with `prefix`, sorted.
-    fn local_bookmarks<'a>(
-        &'a self,
-        prefix: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        let _ = prefix;
-        Box::pin(async { Ok(Vec::new()) })
-    }
-
     /// Whether `run` has at least one commit ahead of trunk in this
     /// repository (ADR 0077). Used to skip untouched repositories when
     /// shipping a multi-repo run.

@@ -1,4 +1,4 @@
--- Pull request draft composition policy (ADR 0023, ADR 0070): branch name,
+-- Pull request draft composition policy (ADR 0023, ADR 0070) includes
 -- title normalization, test-count extraction, summary, and body template.
 local heiko = require("heiko")
 
@@ -87,20 +87,10 @@ function M.compose(input: { [string]: any }): { [string]: any }
 	local prompt = tostring(heiko.values.opt(input.prompt) or "")
 	local answer = tostring(heiko.values.opt(input.answer) or "")
 	local run_id = tostring(heiko.values.opt(input.run_id) or "")
-	local slug = tostring(heiko.values.opt(input.slug) or "untitled")
-	if slug == "" then
-		slug = "untitled"
-	end
 	local turns = math.floor(tonumber(input.turns) or 0)
 	local changed = math.floor(tonumber(input.changed) or 0)
 	local issue_id = heiko.values.opt(input.issue_id)
 	local issue_title = heiko.values.opt(input.issue_title)
-	local head
-	if type(issue_id) == "string" and issue_id ~= "" then
-		head = "heiko/" .. issue_id .. "-" .. slug
-	else
-		head = "heiko/" .. slug .. "-" .. heiko.text.tail(run_id, 6)
-	end
 	local title_source = prompt
 	if type(issue_title) == "string" and heiko.text.trim(issue_title) ~= "" then
 		title_source = issue_title
@@ -120,7 +110,6 @@ function M.compose(input: { [string]: any }): { [string]: any }
 	end
 	body = body .. "\n\n---\n" .. footer
 	return {
-		head = head,
 		title = M.pr_title(title_source),
 		body = body,
 		-- What the run did, as the pull request's end card says it under

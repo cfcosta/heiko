@@ -29,9 +29,7 @@ use super::{
         ShipResumeState,
         ShippingCoordinator,
         ShippingPort,
-        allocate_local_bookmark,
         restore_from_record,
-        sanitize_branch_tail,
     },
     *,
 };
@@ -342,7 +340,6 @@ impl Host {
             .unwrap_or_default();
         let turns = view.as_ref().map_or(0, |view| view.turn);
         let run_title = self.title_of(run).await?;
-        let slug = branch_slug(&prompt);
         let repository = self.repository(&slot).await?;
         let head = repository.run_head(run).await?;
         let revisions = Revisions {
@@ -408,7 +405,6 @@ impl Host {
                     base: base.clone(),
                     run_id: run.0.to_string(),
                     run_title,
-                    slug,
                     prompt,
                     answer,
                     turns,
@@ -422,7 +418,7 @@ impl Host {
             PullRequest {
                 repo,
                 repo_name: slot.name,
-                head: composed.head,
+                head: format!("heiko/{}", run.storage_key()),
                 base,
                 mergeable: true,
                 summary: composed.summary,
@@ -440,10 +436,7 @@ impl Host {
             if !repository.has_run_commits(run).await? {
                 anyhow::bail!("{} has no shippable commits", slot.name);
             }
-            let tail =
-                sanitize_branch_tail(issue_id.as_deref().unwrap_or(&slug));
-            let existing = repository.local_bookmarks("ship/").await?;
-            let bookmark = allocate_local_bookmark(&tail, &existing);
+            let bookmark = format!("ship/{}", run.storage_key());
             PullRequest {
                 repo_name: slot.name.clone(),
                 head: bookmark.clone(),
@@ -494,7 +487,7 @@ impl Host {
     ///    (when starting fresh).
     /// 2. Fetches upstream, checks the remote base exists, and replays every
     ///    pending forge repository before pushing any branch.
-    /// 3. Records unique `ship/<slug>` bookmarks in touched local-only
+    /// 3. Records unique `ship/<session>` bookmarks in touched local-only
     ///    repositories with CAS protection.
     /// 4. Pushes branches and opens pull requests on GitHub, persisting
     ///    [`ShippedRecord`] after EACH push and EACH PR open so retries and
@@ -1021,10 +1014,7 @@ pub(super) async fn watch_checks(
 
 #[cfg(test)]
 mod push_tests {
-    use super::super::shipping_coordinator::{
-        allocate_local_bookmark,
-        is_push_refused,
-    };
+    use super::super::shipping_coordinator::is_push_refused;
 
     /// A push the forge refused is Git's HTTP 403, as jj-lib's push
     /// relays it; another failure is not.
@@ -1041,21 +1031,5 @@ mod push_tests {
              Could not resolve host: github.com"
         );
         assert!(!is_push_refused(&gone));
-    }
-
-    #[test]
-    fn local_bookmark_allocation_avoids_collisions() {
-        assert_eq!(allocate_local_bookmark("feat", &[]), "ship/feat");
-        assert_eq!(
-            allocate_local_bookmark("feat", &["ship/feat".into()]),
-            "ship/feat-2"
-        );
-        assert_eq!(
-            allocate_local_bookmark(
-                "feat",
-                &["ship/feat".into(), "ship/feat-2".into()]
-            ),
-            "ship/feat-3"
-        );
     }
 }

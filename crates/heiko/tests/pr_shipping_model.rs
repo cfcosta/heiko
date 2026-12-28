@@ -433,6 +433,7 @@ fn issue_01_resume_after_push_and_failed_creation_across_restart() {
     assert!(restored.iter().any(|(id, _)| id == &run));
     let shipped = m.try_ship(&run, &draft, false, true).unwrap();
     assert_eq!(shipped.head, draft.head);
+    assert_eq!(shipped.head, format!("heiko/{}", run.storage_key()));
     assert_eq!(bare_branch(&m.upstream, &shipped.head), pushed);
     m.check_open();
 }
@@ -654,7 +655,7 @@ fn publication_releases_the_session_and_preserves_local_files_and_head() {
     );
 }
 
-/// Issue #5: Local shipping allocates unique `ship/<tail>` names (`-2`, ...)
+/// Issue #5: Local shipping allocates one bookmark per session
 /// and CAS-guards against overwriting another run's or user's bookmark.
 #[test]
 fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
@@ -670,7 +671,7 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
     let _ = m.try_ship(&run1, &draft1, false, false).unwrap();
     let sha1 = bare_branch(&m.upstream, &bm1);
 
-    // Run 2 starts with the SAME prompt (same slug!) and commits in `notes`.
+    // A second session can have exactly the same prompt.
     let _ = m.llm.clone().turn(|t| t.text("ready"));
     let run2 = m
         .host()
@@ -701,11 +702,10 @@ fn issue_05_local_shipping_allocates_unique_bookmarks_and_cas_guards_overwrite()
         "set_bookmark must refuse overwriting another run's bookmark"
     );
 
-    // `prepare_pull_request` for run2 allocates a unique `-2` bookmark and preserves `bm1`!
     let draft2 = m.prepare(&run2.id);
     let bm2 = draft2.local_bookmarks[0].bookmark.clone();
     assert_ne!(bm1, bm2);
-    assert!(bm2.ends_with("-2"), "expected -2 suffix, got {bm2}");
+    assert_eq!(bm2, format!("ship/{}", run2.id.storage_key()));
     let _ = m.try_ship(&run2.id, &draft2, false, false).unwrap();
     assert_eq!(
         bare_branch(&m.upstream, &bm1),

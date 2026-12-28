@@ -285,18 +285,6 @@ impl vcs::ShipVcs for JjRepository {
         })
     }
 
-    fn local_bookmarks<'a>(
-        &'a self,
-        prefix: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Vec<String>>> {
-        let prefix = prefix.to_owned();
-        Box::pin(async move {
-            self.checkout
-                .read(move |checkout| anyhow::Ok(checkout.bookmarks(&prefix)?))
-                .await
-        })
-    }
-
     fn has_run_commits<'a>(
         &'a self,
         run: &'a RunId,
