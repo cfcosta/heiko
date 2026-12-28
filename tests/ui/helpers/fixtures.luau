@@ -183,4 +183,8 @@ function fixtures.answer_new_run(app, ask)
 	})
 end
 
+function fixtures.active_package(name, origin)
+	return { kind = "active", declaration = { name = name }, origin = origin or { source = "user" } }
+end
+
 return fixtures

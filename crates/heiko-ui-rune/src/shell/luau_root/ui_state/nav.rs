@@ -719,8 +719,7 @@ impl DirectoryPackage<'_> {
         let build = self.entry.map(|entry| {
             (
                 &entry.version,
-                entry.is_built_in(),
-                entry.overrides_built_in(),
+                entry.source(),
                 catalog.luau().and_then(|o| o.commit.as_deref()),
             )
         });

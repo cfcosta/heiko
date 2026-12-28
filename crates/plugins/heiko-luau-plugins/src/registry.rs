@@ -22,7 +22,9 @@ use crate::{
     Entry,
     EntryState,
     Overview,
+    PackageSource,
     PluginOrigin,
+    RejectedBuild,
     agent::Active,
     runtime::{Files, Loaded, load},
 };
@@ -1367,7 +1369,7 @@ impl Registry {
             built_in: loaded_built_in,
             ..State::default()
         };
-        let built_in: Vec<&str> = self
+        let built_in: std::collections::BTreeSet<&str> = self
             .0
             .setup
             .built_in
@@ -1390,8 +1392,11 @@ impl Registry {
                     description,
                     version,
                     state: EntryState::Disabled {
-                        built_in: is_built_in,
-                        overrides_built_in: is_built_in,
+                        source: if is_built_in {
+                            PackageSource::Override
+                        } else {
+                            PackageSource::User
+                        },
                     },
                     tests: Vec::new(),
                 });
@@ -1405,6 +1410,13 @@ impl Registry {
             } else {
                 before.get(&name).cloned()
             };
+            let rejected = if is_built_in {
+                RejectedBuild::BuiltInOverride
+            } else if earlier.is_some() {
+                RejectedBuild::PreviousActive
+            } else {
+                RejectedBuild::NoActiveVersion
+            };
             let loaded = match Files::from_paths(&paths, crate::runtime::PLUGIN)
             {
                 Ok(files) => load(&name, files).await,
@@ -1417,12 +1429,7 @@ impl Registry {
                         name: name.clone(),
                         description: String::new(),
                         version: String::new(),
-                        state: EntryState::Broken {
-                            error,
-                            keeps_earlier: earlier.is_some(),
-                            built_in: is_built_in,
-                            overrides_built_in: is_built_in,
-                        },
+                        state: EntryState::Broken { error, rejected },
                         tests: Vec::new(),
                     });
                     state.active.extend(earlier);
@@ -1442,15 +1449,13 @@ impl Registry {
                             overridden: true,
                         }
                     } else {
-                        PluginOrigin::User
+                        PluginOrigin::User {}
                     },
                 }
             } else {
                 EntryState::Failing {
                     declaration: Box::new(declaration.clone()),
-                    keeps_earlier: earlier.is_some(),
-                    built_in: is_built_in,
-                    overrides_built_in: is_built_in,
+                    rejected,
                 }
             };
             state.overview.plugins.push(Entry {
@@ -1941,10 +1946,12 @@ fn merge_built_in(state: &mut State) {
     let mut trunk_overrides: BTreeMap<String, Entry> = BTreeMap::new();
     let mut user_entries: Vec<Entry> = Vec::new();
     for entry in std::mem::take(&mut state.overview.plugins) {
-        if entry.overrides_built_in() {
-            trunk_overrides.insert(entry.name.clone(), entry);
-        } else if !entry.is_built_in() {
-            user_entries.push(entry);
+        match entry.source() {
+            PackageSource::Override => {
+                trunk_overrides.insert(entry.name.clone(), entry);
+            }
+            PackageSource::User => user_entries.push(entry),
+            PackageSource::BuiltIn => {}
         }
     }
     let mut existing_active: BTreeMap<String, Active> =

@@ -211,8 +211,8 @@ mod tests {
                     {
                         "name": "heiko-issues",
                         "description": "Issues",
-                        "tests": [], "keeps_earlier": false,
-                    "standing": { "state": "disabled" }
+                        "tests": [], "version": "1",
+                    "state":{"kind":"disabled","source":"user"}
                     }
                 ]
             })),

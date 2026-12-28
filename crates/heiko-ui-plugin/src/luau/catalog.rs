@@ -686,25 +686,16 @@ impl Declaration {
     }
 }
 
+pub use heiko_ui_client::bridge::state::plugin_details::{
+    PackageSource,
+    Standing,
+};
+
 pub use crate::luau::{TestKind, TestResult};
 
-/// Where a plugin of the plugins repository stands (ADR 0027).
+/// Only a built-in or its override may provide setup steps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum Standing {
-    /// Its version at trunk is the one runs get.
-    Active,
-    /// Its tests fail at trunk: the version before stays active.
-    Failing,
-    /// It does not load at trunk: the version before stays active.
-    Broken { error: String },
-    /// Explicitly disabled by the person: neither shipped nor overridden
-    /// versions run until re-enabled.
-    Disabled,
-}
-
-/// Where an active plugin came from (shipped built-in vs user-installed).
-#[derive(Debug, Clone, PartialEq)]
+#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PluginOrigin {
     /// One of the Luau plugins heiko ships (running as shipped or overridden
     /// by a fork in the plugins repository, ADR 0066). Only built-in plugins
@@ -714,46 +705,45 @@ pub enum PluginOrigin {
         overridden: bool,
     },
     /// A user-authored plugin in the plugins repository.
-    User,
+    // An empty record enforces deny_unknown_fields. Serde discards
+    // extra fields on an internally tagged unit variant.
+    User {},
 }
 
-/// Lifecycle state of a plugin entry in [`Overview`].
-#[derive(Debug, Clone, PartialEq)]
+/// A failing user update may retain its working version. An override
+/// masks the shipped version even when it fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RejectedBuild {
+    NoActiveVersion,
+    PreviousActive,
+    BuiltInOverride,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum EntryState {
-    /// Its version at trunk is active and supplies declarations, app views,
-    /// and (for built-ins) setup steps.
     Active {
         declaration: Box<Declaration>,
         app: Option<Box<AppView>>,
         origin: PluginOrigin,
     },
-    /// Explicitly disabled by the person: neither shipped nor overridden
-    /// versions run until re-enabled.
     Disabled {
-        built_in: bool,
-        overrides_built_in: bool,
+        source: PackageSource,
     },
-    /// Its tests fail at trunk: the version before stays active if
-    /// `keeps_earlier` is true.
     Failing {
         declaration: Box<Declaration>,
-        keeps_earlier: bool,
-        built_in: bool,
-        overrides_built_in: bool,
+        rejected: RejectedBuild,
     },
-    /// It does not load at trunk: the version before stays active if
-    /// `keeps_earlier` is true.
     Broken {
         error: String,
-        keeps_earlier: bool,
-        built_in: bool,
-        overrides_built_in: bool,
+        rejected: RejectedBuild,
     },
 }
 
 /// A plugin of the plugins repository, as the Plugins screen shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(from = "WireEntry", into = "WireEntry")]
+#[serde(deny_unknown_fields)]
 pub struct Entry {
     /// Its folder.
     pub name: String,
@@ -770,15 +760,12 @@ impl Entry {
         !matches!(self.state, EntryState::Disabled { .. })
     }
 
-    /// Summary standing for wire encoding and test assertions.
     pub fn standing(&self) -> Standing {
         match &self.state {
             EntryState::Active { .. } => Standing::Active,
             EntryState::Disabled { .. } => Standing::Disabled,
             EntryState::Failing { .. } => Standing::Failing,
-            EntryState::Broken { error, .. } => Standing::Broken {
-                error: error.clone(),
-            },
+            EntryState::Broken { .. } => Standing::Broken,
         }
     }
 
@@ -799,230 +786,44 @@ impl Entry {
         }
     }
 
-    /// Whether this entry is one of the shipped built-in plugins.
-    pub fn is_built_in(&self) -> bool {
+    pub fn source(&self) -> PackageSource {
         match &self.state {
-            EntryState::Active { origin, .. } => {
-                matches!(origin, PluginOrigin::BuiltIn { .. })
-            }
-            EntryState::Disabled { built_in, .. }
-            | EntryState::Failing { built_in, .. }
-            | EntryState::Broken { built_in, .. } => *built_in,
-        }
-    }
-
-    /// Whether a package in the plugins repository overrides this shipped
-    /// built-in (ADR 0066).
-    pub fn overrides_built_in(&self) -> bool {
-        match &self.state {
-            EntryState::Active { origin, .. } => matches!(
-                origin,
+            EntryState::Active { origin, .. } => match origin {
+                PluginOrigin::User {} => PackageSource::User,
                 PluginOrigin::BuiltIn {
-                    overridden: true,
-                    ..
-                }
-            ),
-            EntryState::Disabled {
-                overrides_built_in, ..
-            }
-            | EntryState::Failing {
-                overrides_built_in, ..
-            }
-            | EntryState::Broken {
-                overrides_built_in, ..
-            } => *overrides_built_in,
-        }
-    }
-
-    /// Whether an earlier version stays active while this trunk version is not.
-    pub fn keeps_earlier(&self) -> bool {
-        match &self.state {
-            EntryState::Failing { keeps_earlier, .. }
-            | EntryState::Broken { keeps_earlier, .. } => *keeps_earlier,
-            EntryState::Active { .. } | EntryState::Disabled { .. } => false,
-        }
-    }
-
-    /// Transitions this entry to [`EntryState::Disabled`], preserving its
-    /// built-in / override provenance and clearing any active runtime state.
-    pub fn disable(&mut self) {
-        let built_in = self.is_built_in();
-        let overrides_built_in = self.overrides_built_in();
-        self.state = EntryState::Disabled {
-            built_in,
-            overrides_built_in,
-        };
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct WireAppView {
-    value: Value,
-    #[serde(default)]
-    commands: Vec<CommandSpec>,
-    #[serde(default)]
-    page: Option<Value>,
-    #[serde(default)]
-    setup: Option<Value>,
-    #[serde(default)]
-    models: Option<Value>,
-    #[serde(default)]
-    roots: Vec<String>,
-    #[serde(default)]
-    error: Option<String>,
-}
-
-impl WireAppView {
-    fn from_parts(view: AppView, setup: Option<Value>) -> Self {
-        Self {
-            value: view.value,
-            commands: view.commands,
-            page: view.page,
-            setup,
-            models: view.models,
-            roots: view.roots,
-            error: view.error,
-        }
-    }
-
-    fn into_parts(self) -> (AppView, Option<Value>) {
-        (
-            AppView {
-                value: self.value,
-                commands: self.commands,
-                page: self.page,
-                models: self.models,
-                roots: self.roots,
-                error: self.error,
+                    overridden: true, ..
+                } => PackageSource::Override,
+                PluginOrigin::BuiltIn {
+                    overridden: false, ..
+                } => PackageSource::BuiltIn,
             },
-            self.setup,
+            EntryState::Disabled { source } => *source,
+            EntryState::Broken { rejected, .. }
+            | EntryState::Failing { rejected, .. } => match rejected {
+                RejectedBuild::BuiltInOverride => PackageSource::Override,
+                RejectedBuild::PreviousActive
+                | RejectedBuild::NoActiveVersion => PackageSource::User,
+            },
+        }
+    }
+
+    pub fn keeps_earlier(&self) -> bool {
+        matches!(
+            self.state,
+            EntryState::Broken {
+                rejected: RejectedBuild::PreviousActive,
+                ..
+            } | EntryState::Failing {
+                rejected: RejectedBuild::PreviousActive,
+                ..
+            }
         )
     }
-}
 
-#[derive(Serialize, Deserialize)]
-struct WireEntry {
-    name: String,
-    description: String,
-    #[serde(default)]
-    version: String,
-    standing: Standing,
-    declaration: Option<Declaration>,
-    tests: Vec<TestResult>,
-    keeps_earlier: bool,
-    #[serde(default)]
-    built_in: bool,
-    #[serde(default)]
-    overrides_built_in: bool,
-    #[serde(default)]
-    app: Option<WireAppView>,
-}
-
-impl From<Entry> for WireEntry {
-    fn from(entry: Entry) -> Self {
-        let standing = entry.standing();
-        let keeps_earlier = entry.keeps_earlier();
-        let built_in = entry.is_built_in();
-        let overrides_built_in = entry.overrides_built_in();
-        let (declaration, app) = match entry.state {
-            EntryState::Active {
-                declaration,
-                app,
-                origin,
-            } => {
-                let setup = match origin {
-                    PluginOrigin::BuiltIn { setup, .. } => setup,
-                    PluginOrigin::User => None,
-                };
-                let wire_app = match (app, setup) {
-                    (Some(view), setup) => {
-                        Some(WireAppView::from_parts(*view, setup))
-                    }
-                    (None, Some(setup)) => Some(WireAppView::from_parts(
-                        AppView::default(),
-                        Some(setup),
-                    )),
-                    (None, None) => None,
-                };
-                (Some(*declaration), wire_app)
-            }
-            EntryState::Failing { declaration, .. } => {
-                (Some(*declaration), None)
-            }
-            EntryState::Disabled { .. } | EntryState::Broken { .. } => {
-                (None, None)
-            }
+    pub fn disable(&mut self) {
+        self.state = EntryState::Disabled {
+            source: self.source(),
         };
-        Self {
-            name: entry.name,
-            description: entry.description,
-            version: entry.version,
-            standing,
-            declaration,
-            tests: entry.tests,
-            keeps_earlier,
-            built_in,
-            overrides_built_in,
-            app,
-        }
-    }
-}
-
-impl From<WireEntry> for Entry {
-    fn from(wire: WireEntry) -> Self {
-        let state = match wire.standing {
-            Standing::Active => {
-                let declaration = wire
-                    .declaration
-                    .unwrap_or_else(|| Declaration::named(&wire.name));
-                let (app, setup) = match wire.app {
-                    Some(app) => {
-                        let (view, setup) = app.into_parts();
-                        (Some(Box::new(view)), setup)
-                    }
-                    None => (None, None),
-                };
-                let origin = if wire.built_in {
-                    PluginOrigin::BuiltIn {
-                        setup,
-                        overridden: wire.overrides_built_in,
-                    }
-                } else {
-                    PluginOrigin::User
-                };
-                EntryState::Active {
-                    declaration: Box::new(declaration),
-                    app,
-                    origin,
-                }
-            }
-            Standing::Disabled => EntryState::Disabled {
-                built_in: wire.built_in,
-                overrides_built_in: wire.overrides_built_in,
-            },
-            Standing::Failing => EntryState::Failing {
-                declaration: Box::new(
-                    wire.declaration
-                        .unwrap_or_else(|| Declaration::named(&wire.name)),
-                ),
-                keeps_earlier: wire.keeps_earlier,
-                built_in: wire.built_in,
-                overrides_built_in: wire.overrides_built_in,
-            },
-            Standing::Broken { error } => EntryState::Broken {
-                error,
-                keeps_earlier: wire.keeps_earlier,
-                built_in: wire.built_in,
-                overrides_built_in: wire.overrides_built_in,
-            },
-        };
-        Self {
-            name: wire.name,
-            description: wire.description,
-            version: wire.version,
-            state,
-            tests: wire.tests,
-        }
     }
 }
 
@@ -1082,6 +883,48 @@ impl Overview {
                 self.error = Some(error);
                 false
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn only_an_active_built_in_can_carry_setup() {
+        let state = json!({"kind":"active", "origin":{"source":"built_in","overridden":false,"setup":{"step":"signin"}}, "declaration":{"name":"provider"}});
+        let entry: EntryState = serde_json::from_value(state.clone()).unwrap();
+        assert!(matches!(
+            &entry,
+            EntryState::Active {
+                origin: PluginOrigin::BuiltIn { setup: Some(_), .. },
+                app: None,
+                ..
+            }
+        ));
+        assert_eq!(
+            entry,
+            serde_json::from_value(serde_json::to_value(&entry).unwrap())
+                .unwrap()
+        );
+
+        let mut missing = state.clone();
+        missing.as_object_mut().unwrap().remove("declaration");
+        let mut user = state;
+        user["origin"] = json!({"source":"user","setup":{"step":"signin"}});
+        for invalid in [
+            missing,
+            user,
+            json!({"kind":"disabled","source":"user","app":{}}),
+            json!({"kind":"broken","error":"syntax","rejected":"built_in_override","keeps_earlier":true}),
+        ] {
+            assert!(
+                serde_json::from_value::<EntryState>(invalid.clone()).is_err(),
+                "{invalid}"
+            );
         }
     }
 }

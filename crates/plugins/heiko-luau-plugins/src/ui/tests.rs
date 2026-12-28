@@ -431,14 +431,12 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
             EntryState::Active {
                 declaration: Box::new(Declaration::named(name)),
                 app: None,
-                origin: PluginOrigin::User,
+                origin: PluginOrigin::User {},
             }
         } else {
             EntryState::Failing {
                 declaration: Box::new(Declaration::named(name)),
-                keeps_earlier: false,
-                built_in: false,
-                overrides_built_in: false,
+                rejected: crate::RejectedBuild::NoActiveVersion,
             }
         },
         tests: Vec::new(),
@@ -553,7 +551,7 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
                     ..crate::AppView::default()
                 })
             }),
-            origin: PluginOrigin::User,
+            origin: PluginOrigin::User {},
         },
         tests: Vec::new(),
     };
@@ -658,14 +656,12 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
             EntryState::Active {
                 declaration: Box::new(Declaration::named(name)),
                 app: None,
-                origin: PluginOrigin::User,
+                origin: PluginOrigin::User {},
             }
         } else {
             EntryState::Failing {
                 declaration: Box::new(Declaration::named(name)),
-                keeps_earlier: false,
-                built_in: false,
-                overrides_built_in: false,
+                rejected: crate::RejectedBuild::NoActiveVersion,
             }
         },
         tests: Vec::new(),
@@ -833,14 +829,12 @@ fn the_composer_hint_is_the_first_active_plugins_composer() {
             EntryState::Active {
                 declaration: Box::new(Declaration::named(name)),
                 app: None,
-                origin: PluginOrigin::User,
+                origin: PluginOrigin::User {},
             }
         } else {
             EntryState::Failing {
                 declaration: Box::new(Declaration::named(name)),
-                keeps_earlier: false,
-                built_in: false,
-                overrides_built_in: false,
+                rejected: crate::RejectedBuild::NoActiveVersion,
             }
         },
         tests: Vec::new(),

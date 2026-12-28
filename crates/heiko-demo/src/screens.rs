@@ -768,7 +768,7 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
                 ..Default::default()
             }),
             app: None,
-            origin: PluginOrigin::User,
+            origin: PluginOrigin::User {},
         },
         tests: tests
             .iter()
@@ -787,7 +787,9 @@ fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
         .get::<Overview>()
         .clone();
     overview.commit = Some("4f2a9c1".into());
-    overview.plugins.retain(Entry::is_built_in);
+    overview
+        .plugins
+        .retain(|e| e.source() != heiko_luau_plugins::PackageSource::User);
     overview.plugins.extend([
         make_entry(
             "commit-style",

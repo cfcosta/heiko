@@ -121,7 +121,7 @@ impl UiPlugin for LuauPluginsUi {
                 .map(|entry| {
                     (
                         entry.declaration().cloned().unwrap_or_default(),
-                        entry.is_built_in(),
+                        entry.source() != crate::PackageSource::User,
                     )
                 })
                 .unwrap_or_default()

@@ -284,12 +284,6 @@ fn steps_in(decl: &Declaration) -> Vec<String> {
 }
 
 fn summary(catalog: &Catalog, entry: &Entry) -> PluginPackageSummary {
-    let (standing, standing_label) = match entry.state {
-        EntryState::Active { .. } => ("active", "active"),
-        EntryState::Failing { .. } => ("failing", "tests failing"),
-        EntryState::Broken { .. } => ("broken", "does not load"),
-        EntryState::Disabled { .. } => ("disabled", "disabled"),
-    };
     let passed_tests = entry.tests.iter().filter(|t| t.passed).count();
     PluginPackageSummary {
         id: entry_id(catalog, entry),
@@ -297,11 +291,9 @@ fn summary(catalog: &Catalog, entry: &Entry) -> PluginPackageSummary {
         description: sanitize_plugin_diagnostic(&entry.description, 180),
         version: (!entry.version.trim().is_empty())
             .then(|| display(&entry.version, 64)),
-        standing,
-        standing_label,
+        standing: entry.standing(),
         keeps_earlier: entry.keeps_earlier(),
-        built_in: entry.is_built_in(),
-        overrides_built_in: entry.overrides_built_in(),
+        source: entry.source(),
         passed_tests,
         failed_tests: entry.tests.len() - passed_tests,
         total_tests: entry.tests.len(),

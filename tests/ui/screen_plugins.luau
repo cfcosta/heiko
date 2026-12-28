@@ -35,8 +35,10 @@ local function publish_roles(app, names, title_policy)
 		plugin_data = if title_policy then {
 			["heiko-luau-plugins"] = {
 				plugins = {
-					{ name = "alpha", description = "Title policy", standing = { state = "active" }, tests = empty, keeps_earlier = false },
-					{ name = "beta", description = "Title policy", standing = { state = "active" }, tests = empty, keeps_earlier = false },
+					{ name = "alpha", description = "Title policy", version = "1", state = fixtures.active_package("alpha"), tests = empty },
+
+					{ name = "beta", description = "Title policy", version = "1", state = fixtures.active_package("beta"), tests = empty },
+
 				},
 				title_policy = title_policy,
 			},
@@ -410,8 +412,8 @@ local function open_plugins_yours_writable(app)
 						name = "commit-style",
 						description = "Checks commit messages match conventional commits.",
 						version = "0.1.0",
-						standing = { state = "active" },
-						keeps_earlier = false,
+						state = fixtures.active_package("commit-style"),
+
 						tests = empty,
 					},
 				},

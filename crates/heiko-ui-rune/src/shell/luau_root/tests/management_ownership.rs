@@ -52,14 +52,14 @@ fn management_catalog(digest: &str) -> Catalog {
                 {
                     "name": "failing-plugin",
                     "version": digest, "description": "",
-                    "tests": [], "keeps_earlier": false,
-                    "standing": { "state": "failing" }
+                    "tests": [],
+                    "state":{"kind":"failing", "declaration":{"name":"failing-plugin"}, "rejected":"no_active_version"}
                 },
                 {
                     "name": "alpha",
                     "version": digest, "description": "",
-                    "tests": [], "keeps_earlier": false,
-                    "standing": { "state": "active" }
+                    "tests": [],
+                    "state":{"kind":"active", "declaration":{"name":"alpha"},"origin":{"source":"user"}}
                 }
             ]
         })),

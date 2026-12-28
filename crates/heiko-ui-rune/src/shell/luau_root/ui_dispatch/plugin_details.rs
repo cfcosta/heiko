@@ -7,7 +7,7 @@ use heiko_ui_plugin::{
     ENTRY,
     SCOPE,
     Scope,
-    luau::catalog::{Entry, MANAGER},
+    luau::catalog::{Entry, MANAGER, PackageSource},
 };
 use heiko_ui_state::route::Route;
 use serde_json::json;
@@ -94,7 +94,7 @@ pub(super) fn apply(cx: &mut DispatchCx<'_>, command: C) {
         }
         C::PluginDetailsForkBuiltIn { id } => {
             if let Some(name) = selected(cx.state, &id, |e| {
-                e.is_built_in() && !e.overrides_built_in()
+                e.source() == PackageSource::BuiltIn
             }) {
                 cx.emit_plugin_act(
                     MANAGER,
@@ -103,9 +103,9 @@ pub(super) fn apply(cx: &mut DispatchCx<'_>, command: C) {
             }
         }
         C::PluginDetailsRevertBuiltIn { id } => {
-            if let Some(name) =
-                selected(cx.state, &id, Entry::overrides_built_in)
-            {
+            if let Some(name) = selected(cx.state, &id, |entry| {
+                entry.source() == PackageSource::Override
+            }) {
                 cx.emit_plugin_act(
                     MANAGER,
                     json!({"act":"revert_built_in","plugin":name}),

@@ -563,7 +563,7 @@ mod plugin_manager {
                     tests: vec![],
                     state: EntryState::Active {
                         declaration: Box::new(declaration),
-                        origin: PluginOrigin::User,
+                        origin: PluginOrigin::User {},
                         app: None,
                     },
                 }

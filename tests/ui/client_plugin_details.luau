@@ -23,10 +23,8 @@ t.screen(
 					name = "push-helper",
 					description = "Shared package label",
 					version = "1.0.0",
-					standing = { state = "active" },
-					keeps_earlier = false,
-					built_in = false,
-					overrides_built_in = false,
+					state = fixtures.active_package("push-helper"),
+
 					tests = {
 						{ file = "tests/push.luau", name = "push · allows safe branch", passed = true },
 					},
@@ -35,10 +33,8 @@ t.screen(
 					name = "push-helper",
 					description = "Shared package label",
 					version = "2.0.0",
-					standing = { state = "failing" },
-					keeps_earlier = true,
-					built_in = false,
-					overrides_built_in = false,
+					state = { kind = "failing", declaration = {name = "push-helper"}, rejected = "previous_active" },
+
 					tests = {
 						{ file = "tests/push.luau", name = "push · allows safe branch", passed = true },
 						{
@@ -89,19 +85,20 @@ t.screen(
 					name = "empty-suite",
 					description = "Zero tests",
 					version = "0.1.0",
-					standing = { state = "active" },
-					keeps_earlier = false,
+					state = fixtures.active_package("empty-suite"),
+
 					tests = empty,
 				},
 				{
 					name = "broken-leaky",
 					description = "Diagnostic privacy check",
 					version = "0.2.0",
-					standing = {
-						state = "broken",
+					state = {
+						kind = "broken",
+						rejected = "no_active_version",
+
 						error = "[string \"local leaked_token = 'xyz'\"]:4: cannot open /home/bob/.ssh/id_ed25519",
 					},
-					keeps_earlier = false,
 					tests = {
 						{
 							file = "/Users/alice/projects/secret/tests/bad.luau",
