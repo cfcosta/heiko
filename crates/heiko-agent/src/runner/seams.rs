@@ -60,27 +60,26 @@ fn archive_rows(
     Ok(archived)
 }
 
-/// A proposal and the history it produces. No edit reaches persistence
-/// or plugin callbacks until it has been compiled against this session.
-pub(super) struct PreparedRewrite {
-    proposal: Rewrite,
-    next: heiko_store::Transcript,
+/// Keep an archive leased through the atomic write that refers to it.
+type Archive = (
+    crate::symbolic_io::ExternalizedHandle,
+    heiko_artifacts::PublicationLease,
+);
+
+enum Author {
+    Plugin(Arc<str>),
+    Mirror,
 }
 
-impl PreparedRewrite {
-    fn plugin(history: &History, proposal: Rewrite) -> Result<Self, String> {
-        let next = proposal.apply_to(history)?;
-        Ok(Self { proposal, next })
-    }
-
-    /// Overflow recovery can evict the tail batch itself.
-    pub(super) fn internal(
-        history: &History,
-        proposal: Rewrite,
-    ) -> Result<Self, StoreError> {
-        let next = history.projected(&proposal.slots)?;
-        Ok(Self { proposal, next })
-    }
+/// The proposal, its source history, and the exact view to install if
+/// the write succeeds. A caller cannot redirect an edit to another run.
+struct PreparedRewrite<'a> {
+    transcript: &'a mut History,
+    plugin: Arc<str>,
+    trigger: Trigger,
+    proposal: Rewrite,
+    next: heiko_store::Transcript,
+    archive: Option<Archive>,
 }
 
 impl Runner {
@@ -141,7 +140,7 @@ impl Runner {
         let mut last_plugin: Option<Arc<str>> = None;
 
         for idx in 0..self.sink.plugins.len() {
-            let result = {
+            let (name, outcome) = {
                 let conversation = RunConversation {
                     session: tokio::sync::Mutex::new(&mut *self.session),
                 };
@@ -157,35 +156,32 @@ impl Runner {
                 let name: Arc<str> = plugin.ctx.plugin().into();
                 (name, plugin.run.rewrite_context(&view, &plugin.ctx).await)
             };
-            let (name, outcome) = result;
-            match outcome {
-                Ok(None) => {}
-                Ok(Some(rewrite)) => {
-                    match PreparedRewrite::plugin(transcript, rewrite) {
-                        Ok(rewrite) => {
-                            tokens = self
-                                .apply_rewrite(
-                                    transcript,
-                                    name.clone(),
-                                    rewrite,
-                                    tokens,
-                                    trigger,
-                                )
-                                .await?;
-                            last_plugin = Some(name);
-                            let resolved = trigger != Trigger::Overflow
-                                || window.is_none_or(|w| tokens < w);
-                            if resolved {
-                                break;
-                            }
-                        }
-                        Err(problem) => failures.push((
-                            name,
-                            format!("rejected rewrite: {problem}"),
-                        )),
-                    }
+            let proposal = match outcome {
+                Ok(Some(proposal)) => proposal,
+                Ok(None) => continue,
+                Err(error) => {
+                    failures.push((name, describe(&error)));
+                    continue;
                 }
-                Err(error) => failures.push((name, describe(&error))),
+            };
+            let author = Author::Plugin(name.clone());
+            let prepared = match self
+                .prepare_rewrite(transcript, author, proposal, trigger)
+                .await
+            {
+                Ok(prepared) => prepared,
+                Err(StoreError::CorruptHistory(problem)) => {
+                    failures
+                        .push((name, format!("rejected rewrite: {problem}")));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            tokens = self.apply_rewrite(prepared, tokens).await?;
+            last_plugin = Some(name);
+            if trigger != Trigger::Overflow || window.is_none_or(|w| tokens < w)
+            {
+                break;
             }
         }
         self.sink.report_failures(&failures).await;
@@ -243,30 +239,30 @@ impl Runner {
             drops_conversation: false,
             details: serde_json::json!({"op":"overflow_rollback","exchange":transcript.positions().ids()[range.start]}),
         };
-        let tokens = estimate_context_tokens(transcript);
-        let rewrite = PreparedRewrite::internal(transcript, rewrite)?;
-        self.apply_rewrite(
-            transcript,
-            Arc::from(crate::context_mirror::PLUGIN_NAME),
-            rewrite,
-            tokens,
-            Trigger::Overflow,
-        )
-        .await?;
+        self.apply_mirror_rewrite(transcript, rewrite, Trigger::Overflow)
+            .await?;
         Ok(true)
+    }
+
+    pub(super) async fn apply_mirror_rewrite(
+        &mut self,
+        transcript: &mut History,
+        rewrite: Rewrite,
+        trigger: Trigger,
+    ) -> Result<(), StoreError> {
+        let tokens = estimate_context_tokens(transcript);
+        let edit = self
+            .prepare_rewrite(transcript, Author::Mirror, rewrite, trigger)
+            .await?;
+        self.apply_rewrite(edit, tokens).await?;
+        Ok(())
     }
 
     async fn archive(
         &mut self,
         transcript: &History,
         slots: &[Slot],
-    ) -> Result<
-        Option<(
-            crate::symbolic_io::ExternalizedHandle,
-            heiko_artifacts::PublicationLease,
-        )>,
-        StoreError,
-    > {
+    ) -> Result<Option<Archive>, StoreError> {
         let Some(config) = &self.symbolic_io else {
             return Ok(None);
         };
@@ -280,25 +276,24 @@ impl Runner {
             .map_err(|error| StoreError::Archive(Box::new(error)))
     }
 
-    pub(super) async fn apply_rewrite(
+    /// First parse the proposal while all rows are borrowed. A published
+    /// archive may add a user notice, in which case parse that final layout.
+    /// In either case, copy the retained message bodies only once.
+    async fn prepare_rewrite<'a>(
         &mut self,
-        transcript: &mut History,
-        plugin: Arc<str>,
-        prepared: PreparedRewrite,
-        tokens: u64,
+        transcript: &'a mut History,
+        author: Author,
+        mut rewrite: Rewrite,
         trigger: Trigger,
-    ) -> Result<u64, StoreError> {
-        let PreparedRewrite {
-            proposal: mut rewrite,
-            mut next,
-        } = prepared;
-        // The messages it kept are stored once already: the rewrite
-        // points at them, and stores only the ones it made or changed.
-        let mut entries = Vec::new();
+    ) -> Result<PreparedRewrite<'a>, StoreError> {
+        let projection = match author {
+            Author::Plugin(_) => rewrite.projection(transcript)?,
+            // Overflow recovery may remove the last exchange.
+            Author::Mirror => transcript.projection(&rewrite.slots)?,
+        };
         let archive = self.archive(transcript, &rewrite.slots).await?;
-        if let Some((handle, _)) = &archive {
-            entries.push(super::symbolic_handle_entry(handle));
-            if plugin.as_ref() == crate::context_mirror::PLUGIN_NAME
+        let projection = if let Some((handle, _)) = &archive {
+            if matches!(author, Author::Mirror)
                 && let Some(details) = rewrite.details.as_object_mut()
             {
                 details.insert(
@@ -337,8 +332,45 @@ impl Runner {
                 text.push_str("\n\n");
                 text.push_str(&notice);
             }
-            // Archive publication can add a notice to the accepted proposal.
-            next = transcript.projected(&rewrite.slots)?;
+            transcript.projection(&rewrite.slots)?
+        } else {
+            projection
+        };
+        let plugin = match author {
+            Author::Plugin(name) => name,
+            Author::Mirror => Arc::from(crate::context_mirror::PLUGIN_NAME),
+        };
+        let next = projection.materialize(Some(heiko_store::LastEdit {
+            plugin: plugin.to_string(),
+            details: rewrite.details.clone(),
+            trigger,
+        }));
+        Ok(PreparedRewrite {
+            transcript,
+            plugin,
+            trigger,
+            proposal: rewrite,
+            next,
+            archive,
+        })
+    }
+
+    async fn apply_rewrite(
+        &mut self,
+        prepared: PreparedRewrite<'_>,
+        tokens: u64,
+    ) -> Result<u64, StoreError> {
+        let PreparedRewrite {
+            transcript,
+            plugin,
+            trigger,
+            proposal: rewrite,
+            next,
+            archive,
+        } = prepared;
+        let mut entries = Vec::new();
+        if let Some((handle, _)) = &archive {
+            entries.push(super::symbolic_handle_entry(handle));
         }
         let tokens_after = tokens_after(tokens, transcript, &next);
         entries.push(Entry::Context {

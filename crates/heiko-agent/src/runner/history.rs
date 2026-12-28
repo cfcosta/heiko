@@ -31,19 +31,12 @@ impl Deref for History {
 }
 
 impl History {
-    pub(crate) fn load(
-        mut view: Transcript,
-        model: &str,
-    ) -> (Self, Option<heiko_store::LastEdit>) {
+    pub(crate) fn load(mut view: Transcript, model: &str) -> Self {
         view.keep_reasoning_of(model);
-        let latest = view.latest().cloned();
-        (
-            Self {
-                current: view,
-                ..Self::default()
-            },
-            latest,
-        )
+        Self {
+            current: view,
+            ..Self::default()
+        }
     }
 
     /// A user prompt is protected from context edits.

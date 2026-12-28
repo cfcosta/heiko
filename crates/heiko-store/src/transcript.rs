@@ -59,14 +59,14 @@ impl Positions {
         &self.ids
     }
 
-    pub fn append(&mut self, count: usize) {
+    fn append(&mut self, count: usize) {
         self.revision.0 += count;
         self.ids
             .extend((1..=count).map(|n| MessageId(self.issued + n)));
         self.issued += count;
     }
 
-    pub fn revised(&self, slots: &[Slot]) -> Result<Self> {
+    fn revised(&self, slots: &[Slot]) -> Result<Self> {
         let mut issued = self.issued;
         let ids = project(slots, self.ids.iter().copied(), |_| {
             issued += 1;
@@ -135,13 +135,13 @@ fn corrupt(error: ExchangeError) -> StoreError {
 /// Matching by provider ID after dropping rows can silently splice the
 /// result of a later call onto an earlier call with the same ID.
 fn layout(
-    before: &[Message],
-    original: &[Group],
+    before: &Transcript,
+    rows: &[&Message],
     slots: &[Slot],
 ) -> Result<Vec<Group>> {
-    let rows = project(slots, before.iter(), std::convert::identity)?;
-    let source =
-        |row| &original[original.partition_point(|g| g.rows.end <= row)];
+    let source = |row| {
+        &before.groups[before.groups.partition_point(|g| g.rows.end <= row)]
+    };
     let mut groups = Vec::new();
     let mut at = 0;
     while at < slots.len() {
@@ -161,7 +161,7 @@ fn layout(
                 continue;
             }
         }
-        let group = Group::parse(&rows, at).map_err(corrupt)?;
+        let group = Group::parse(rows, at).map_err(corrupt)?;
         let mut kept =
             slots[group.rows.clone()]
                 .iter()
@@ -191,7 +191,7 @@ fn layout(
                         .calls(before)
                         .map(|(call, row)| (row, call))
                         .collect::<std::collections::BTreeMap<_, _>>();
-                    for (call, row) in group.calls(&rows) {
+                    for (call, row) in group.calls(rows) {
                         if let Slot::Keep(i) = slots[row]
                             && calls.get(&i) != Some(&call)
                         {
@@ -211,16 +211,26 @@ fn layout(
     Ok(groups)
 }
 
-/// A compatibility boundary for proposals made over a bare message slice.
-/// The live driver uses [`Transcript::projected`] with its existing index.
-pub fn project_messages(
-    before: &[Message],
-    slots: &[Slot],
-) -> Result<Vec<Message>> {
-    let mut original = Vec::new();
-    Group::parse_from(before, 0, &mut original).map_err(corrupt)?;
-    layout(before, &original, slots)?;
-    project(slots, before.iter().cloned(), Message::clone)
+/// An edit bound to the exact transcript and slots that were parsed.
+/// Retained bodies stay borrowed until the caller needs the next view.
+pub struct Projection<'a> {
+    rows: Vec<&'a Message>,
+    groups: Vec<Group>,
+    positions: Positions,
+}
+
+impl Projection<'_> {
+    /// Every slot and association is already resolved. The original rows
+    /// remain available to the plugins observing the committed rewrite.
+    /// Supply the metadata being stored with the edit, or None for a preview.
+    pub fn materialize(self, latest: Option<LastEdit>) -> Transcript {
+        Transcript {
+            messages: self.rows.into_iter().cloned().collect::<Vec<_>>().into(),
+            groups: self.groups,
+            positions: self.positions,
+            latest,
+        }
+    }
 }
 
 impl Transcript {
@@ -240,9 +250,11 @@ impl Transcript {
                         ));
                     }
                     view.parse_tail()?;
-                    view.groups =
-                        layout(&view.messages, &view.groups, &edit.slots)?;
-                    view.positions = view.positions.revised(&edit.slots)?;
+                    let Projection {
+                        groups, positions, ..
+                    } = view.projection(&edit.slots)?;
+                    view.groups = groups;
+                    view.positions = positions;
                     view.messages = project(
                         &edit.slots,
                         view.messages.into_messages().into_iter(),
@@ -267,19 +279,32 @@ impl Transcript {
             .map_err(corrupt)
     }
 
-    /// Preserve the current view for plugin callbacks and cache accounting.
-    /// Reject a malformed proposal before copying retained message bodies.
-    pub fn projected(&self, slots: &[Slot]) -> Result<Self> {
-        let groups = layout(&self.messages, &self.groups, slots)?;
+    /// Reject a malformed proposal before copying retained message bodies
+    /// or publishing any archive it would require.
+    pub fn projection<'a>(
+        &'a self,
+        slots: &'a [Slot],
+    ) -> Result<Projection<'a>> {
+        // The ID selection proves every kept row is in range and strictly
+        // increasing. The message buffer has exactly one row per ID.
         let positions = self.positions.revised(slots)?;
-        let messages =
-            project(slots, self.messages.iter().cloned(), Message::clone)?;
-        Ok(Self {
-            messages: messages.into(),
-            groups,
+        let rows = slots
+            .iter()
+            .map(|slot| match slot {
+                Slot::Keep(index) => &self.messages[*index],
+                Slot::Insert(row) => row.as_ref(),
+            })
+            .collect::<Vec<_>>();
+        let groups = layout(self, &rows, slots)?;
+        Ok(Projection {
+            rows,
             positions,
-            latest: None,
+            groups,
         })
+    }
+
+    pub fn projected(&self, slots: &[Slot]) -> Result<Self> {
+        Ok(self.projection(slots)?.materialize(None))
     }
 
     pub fn exchanges(
@@ -352,9 +377,6 @@ impl Transcript {
     }
     pub fn latest(&self) -> Option<&LastEdit> {
         self.latest.as_ref()
-    }
-    pub fn into_parts(self) -> (Vec<Message>, Positions, Option<LastEdit>) {
-        (self.messages.into_messages(), self.positions, self.latest)
     }
     pub fn into_messages(self) -> Vec<Message> {
         self.messages.into_messages()

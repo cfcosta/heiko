@@ -413,16 +413,8 @@ impl<'run> RunningSession<'run> {
             .and_then(|mirror| mirror.end_batch(transcript.len()))
             && !runner.sink.cancel.is_cancelled()
         {
-            let tokens = estimate_context_tokens(transcript);
-            let edit = seams::PreparedRewrite::internal(transcript, edit)?;
             runner
-                .apply_rewrite(
-                    transcript,
-                    Arc::from(crate::context_mirror::PLUGIN_NAME),
-                    edit,
-                    tokens,
-                    Trigger::Model,
-                )
+                .apply_mirror_rewrite(transcript, edit, Trigger::Model)
                 .await?;
         }
 
@@ -1088,19 +1080,22 @@ mod tests {
 
     #[test]
     fn identical_text_does_not_authorize_dropping_the_final_message() {
-        let source = [user("same"), user("same")];
+        let source = heiko_store::Transcript::replay(
+            [user("same"), user("same")].into_iter().map(Entry::Message),
+        )
+        .unwrap();
         let plan = |slots| Rewrite {
             slots,
             details: Value::Null,
             drops_conversation: false,
         };
         for slot in [Slot::Keep(0), Slot::insert(user("same"))] {
-            assert!(plan(vec![slot]).project(&source).is_err());
+            assert!(plan(vec![slot]).apply_to(&source).is_err());
         }
         let first = plan(vec![Slot::insert(user("same")), Slot::Keep(1)]);
         let composed = plan(vec![Slot::Keep(1)]).after(first).unwrap();
         assert_eq!(composed.slots, [Slot::Keep(1)]);
-        assert_eq!(composed.project(&source).unwrap(), [user("same")]);
+        assert_eq!(&composed.apply_to(&source).unwrap()[..], &[user("same")]);
     }
 
     /// A rewrite that drops any one result is rejected, naming the call
@@ -1125,7 +1120,12 @@ mod tests {
             drops_conversation: false,
         };
         assert_eq!(
-            rewrite.project(&transcript),
+            rewrite.apply_to(
+                &heiko_store::Transcript::replay(
+                    transcript.iter().cloned().map(Entry::Message)
+                )
+                .unwrap()
+            ),
             Err(format!("tool call {} has no result", dropped.tool_call_id))
         );
     }

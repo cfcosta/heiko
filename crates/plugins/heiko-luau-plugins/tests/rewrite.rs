@@ -204,7 +204,7 @@ fn the_last_message_and_its_call_always_stay() {
     let rewrite = rebuild(&transcript, &json!({ "keep": [] }), "p", 0)
         .unwrap()
         .unwrap();
-    assert_eq!(rewrite.project(&transcript).unwrap(), transcript[3..]);
+    assert_eq!(rewrite.apply_to(&transcript).unwrap()[..], transcript[3..]);
 }
 
 /// A place outside the transcript is refused, with why.

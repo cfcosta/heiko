@@ -364,34 +364,28 @@ fn problem(error: heiko_store::StoreError) -> String {
 }
 
 impl Rewrite {
-    /// Project the plugin proposal over the actual view it was offered.
-    /// The last row is retained by identity, even when it has a twin.
-    pub fn project(&self, before: &[Message]) -> Result<Vec<Message>, String> {
-        self.check_tail(before)?;
-        heiko_store::project_messages(before, &self.slots).map_err(problem)
-    }
-
-    /// Bind the proposal to an actual session. The result is safe for
-    /// another plugin to edit or for the driver to install after commit.
+    /// Preview a plugin edit, for example to offer it to the next plugin.
     pub fn apply_to(
         &self,
         before: &heiko_store::Transcript,
     ) -> Result<heiko_store::Transcript, String> {
-        self.check_tail(before)?;
-        before.projected(&self.slots).map_err(problem)
+        Ok(self.projection(before).map_err(problem)?.materialize(None))
     }
 
-    fn check_tail(&self, before: &[Message]) -> Result<(), String> {
+    pub(crate) fn projection<'a>(
+        &'a self,
+        before: &'a heiko_store::Transcript,
+    ) -> Result<heiko_store::Projection<'a>, StoreError> {
         let Some(last) = self.slots.last() else {
-            return Err("it is empty".into());
+            return Err(StoreError::CorruptHistory("it is empty".into()));
         };
         if !matches!(last, Slot::Keep(i) if before.len().checked_sub(1)==Some(*i))
         {
-            return Err(
-                "it does not end with the transcript's last message".into()
-            );
+            return Err(StoreError::CorruptHistory(
+                "it does not end with the transcript's last message".into(),
+            ));
         }
-        Ok(())
+        before.projection(&self.slots)
     }
 
     /// Compose a cascade of plugin edits while retaining original row IDs.

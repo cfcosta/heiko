@@ -579,7 +579,7 @@ impl Resumed {
         if record.completion.is_none() {
             return Err(StoreError::StillRunning(id.0.to_string()).into());
         }
-        let (history, last_rewrite) = crate::runner::History::load(
+        let history = crate::runner::History::load(
             store.transcript(&id.0).await?,
             &request.model,
         );
@@ -597,8 +597,8 @@ impl Resumed {
             let ctx = shared.ctx(plugin.name());
             plan.set_records(plugin_records(store, id, plugin.name()).await?);
             plan.set_last_rewrite(
-                last_rewrite
-                    .as_ref()
+                history
+                    .latest()
                     .filter(|edit| edit.plugin == plugin.name())
                     .map(|edit| edit.details.clone()),
             );
@@ -806,7 +806,7 @@ async fn run_task(
         }
     };
     let shared = agent.run_shared(id.clone(), &store, cancel.clone());
-    let (history, last_rewrite) = if resumed {
+    let history = if resumed {
         match store.transcript(&id.0).await {
             Ok(loaded) => crate::runner::History::load(loaded, &agent.0.model),
             Err(error) => return Err(record.fail(error.into()).await),
@@ -847,8 +847,8 @@ async fn run_task(
         };
         plan.set_records(records);
         plan.set_last_rewrite(
-            last_rewrite
-                .as_ref()
+            history
+                .latest()
                 .filter(|edit| edit.plugin == plugin.name())
                 .map(|edit| edit.details.clone()),
         );

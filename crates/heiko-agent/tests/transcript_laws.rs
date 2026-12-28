@@ -586,7 +586,43 @@ fn context_rewrites_preserve_isolation_and_records() {
 /// of its original assistant, even if the same tool was called again.
 #[test]
 fn rewrites_keep_reused_ids_with_their_original_calls() {
+    use heiko_agent::{
+        agent::Compacted,
+        runner::{
+            RunResult,
+            driver::{IdleRun, Loop, LoopRun, Step},
+        },
+        symbolic_io::{RECORD_PLUGIN, SymbolicIoConfig},
+    };
+    use heiko_store::{Store, StoreError};
+
     use crate::common::{drain_run, echo_text_tool, tool_result_text};
+
+    struct Compare(Store, String);
+
+    #[async_trait]
+    impl Loop for Compare {
+        async fn run<'run>(
+            &self,
+            run: LoopRun<'run>,
+        ) -> Result<RunResult<'run>, StoreError> {
+            let session = run.begin().await?;
+            let replay = self.0.transcript(&self.1).await?;
+            assert_eq!(session.transcript().latest(), replay.latest());
+            assert_eq!(session.transcript(), &replay);
+            let Step::Finished(result) = session.advance().await? else {
+                panic!("expected the recap to finish the session");
+            };
+            Ok(result)
+        }
+
+        async fn compact_idle(
+            &self,
+            run: IdleRun,
+        ) -> Result<Option<Compacted>, StoreError> {
+            run.compact_idle().await
+        }
+    }
 
     #[derive(Clone)]
     struct Select(usize);
@@ -627,8 +663,17 @@ fn rewrites_keep_reused_ids_with_their_original_calls() {
             // The fresh provider starts numbering its calls from zero.
             echo("B").resume(&id).run("do B", &store).await.unwrap();
             let model = ScriptedModel::new().turn(|t| t.text("recap"));
+            let dir = tempfile::tempdir().unwrap();
+            let artifacts =
+                heiko_artifacts::Bytes::new(dir.path(), Default::default())
+                    .unwrap();
             let (events, _) = drain_run(
                 Agent::new(model.clone())
+                    .with_loop(Arc::new(Compare(
+                        store.clone(),
+                        id.0.to_string(),
+                    )))
+                    .symbolic_io(SymbolicIoConfig::new(artifacts))
                     .plugin(RunPlugin::new("select", Select(result)))
                     .resume(&id)
                     .start("recap", &store),
@@ -650,6 +695,8 @@ fn rewrites_keep_reused_ids_with_their_original_calls() {
                     if message.contains("different tool exchanges"))
             });
             assert_eq!(rejected, result == 6);
+            let grants = store.records(&id.0, RECORD_PLUGIN).await.unwrap();
+            assert_eq!(grants.len(), usize::from(result == 2));
             assert_eq!(sent.len(), if result == 2 { 4 } else { 9 });
         }
     });

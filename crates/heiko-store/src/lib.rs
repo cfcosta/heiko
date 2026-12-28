@@ -27,10 +27,10 @@ pub use transcript::{
     LastEdit,
     MessageId,
     Positions,
+    Projection,
     Revision,
     Transcript,
     project,
-    project_messages,
 };
 
 #[derive(Debug, thiserror::Error)]
