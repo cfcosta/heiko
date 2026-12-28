@@ -374,9 +374,9 @@ fn resolve_sidebar_target(
     if let Some(project_id) = state.with_workspace(|ws| {
         ws.synced
             .catalog
-            .listed_projects()
-            .find(|e| address_id("nav-owner", e.id.to_string()) == row_id)
-            .map(|e| e.id.to_string())
+            .owners()
+            .find(|(id, _)| address_id("nav-owner", id.to_string()) == row_id)
+            .map(|(id, _)| id.to_string())
     }) {
         return Some(SidebarTarget::Project(project_id));
     }

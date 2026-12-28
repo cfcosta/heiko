@@ -31,9 +31,7 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
         RuneShellState::sample().with_workspace(|ws| ws.synced.clone());
     for width in [1440.0, 900.0, 390.0] {
         let mut state = RuneShellState::new(width);
-        assert!(
-            state.with_workspace(|ws| ws.synced.catalog.projects.is_empty())
-        );
+        assert!(state.with_workspace(|ws| ws.synced.catalog.owners.is_none()));
         assert!(state.with_workspace(|ws| ws.synced.runs.is_empty()));
         assert_eq!(
             state.selected_project(),

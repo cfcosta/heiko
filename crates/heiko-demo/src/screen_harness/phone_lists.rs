@@ -1,5 +1,5 @@
 use heiko_ui_rune::RuneScreenRunner;
-use heiko_ui_state::{catalog::Project, route::Tab, update::HostUpdate};
+use heiko_ui_state::{catalog::OwnerCatalog, route::Tab, update::HostUpdate};
 
 use super::{demo_run_view, replace_catalog_projects, set_remote_shell};
 
@@ -38,15 +38,15 @@ impl Scenario {
         set_remote_shell(state, false);
         replace_catalog_projects(
             state,
-            vec![
-                Project::new(heiko_ui_plugin::OwnerId::Personal, "Lists work"),
-                Project::new(
+            OwnerCatalog::new([
+                (heiko_ui_plugin::OwnerId::Personal, "Lists work"),
+                (
                     "agent-0199b283-f06a-722b-8c75-476700ee0004"
                         .parse()
                         .unwrap(),
                     "Lists other",
                 ),
-            ],
+            ]),
         );
         if matches!(self, Self::Runs) {
             let history = (0..201)

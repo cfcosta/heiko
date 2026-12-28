@@ -2322,8 +2322,8 @@ fn apply_navigation_effect(state: &mut RuneShellState, effect: &Effect) {
             if state.with_workspace(|ws| {
                 ws.synced
                     .catalog
-                    .listed_projects()
-                    .any(|p| p.id.to_string() == *project)
+                    .owners()
+                    .any(|(id, _)| id.to_string() == *project)
             }) {
                 state.apply(crate::ShellAction::SelectProject(project.clone()));
             }
@@ -2353,7 +2353,7 @@ mod tests {
         PackageId,
     };
     use heiko_ui_state::{
-        catalog::{Catalog, Project},
+        catalog::{Catalog, OwnerCatalog},
         route::Route,
         update::HostUpdate,
         view::RunView,
@@ -2419,18 +2419,15 @@ end }}
         let mut state = RuneShellState::new_workspace(width);
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(Catalog {
-                projects: vec![
-                    Project::new(
-                        heiko_ui_plugin::OwnerId::Personal,
-                        "Work layout",
-                    ),
-                    Project::new(
+                owners: Some(OwnerCatalog::new([
+                    (heiko_ui_plugin::OwnerId::Personal, "Work layout"),
+                    (
                         "agent-0199b283-f06a-722b-8c75-476700ee1002"
                             .parse()
                             .unwrap(),
                         "Home layout",
                     ),
-                ],
+                ])),
                 ..Default::default()
             })),
             0,

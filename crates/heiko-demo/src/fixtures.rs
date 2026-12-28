@@ -1,7 +1,7 @@
 //! The scripted host and screen tests share one catalog format.
 use heiko_ai::responses::request::{ReasoningEffort as RE, Speed};
 use heiko_ui_state::{
-    catalog::{Catalog, Project, Repo},
+    catalog::{Catalog, OwnerCatalog, Repo},
     models::{
         Effort,
         ModelChoice,
@@ -103,11 +103,11 @@ pub fn catalog(spec: &Value) -> Result<Catalog, String> {
             ModelChoice::new(id, Effort::default()),
         );
     }
-    for owner in seed.projects {
-        catalog.projects.push(Project::new(
-            owner.id,
-            owner.name.unwrap_or_else(|| owner.id.to_string()),
-        ));
+    if !seed.projects.is_empty() {
+        catalog.owners =
+            Some(OwnerCatalog::new(seed.projects.into_iter().map(|owner| {
+                (owner.id, owner.name.unwrap_or_else(|| owner.id.to_string()))
+            })));
     }
     for checkout in seed.repos {
         let mut repo = Repo::new(checkout.name, "");

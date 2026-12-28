@@ -10,7 +10,7 @@ use heiko_ui_plugin::{OwnerId, RepoId};
 
 use super::{Launch, LaunchState};
 use crate::{
-    catalog::{Catalog, Project, Repo},
+    catalog::{Catalog, OwnerCatalog, Repo},
     models::ModelChoice,
     route::Route,
     update::HostUpdate,
@@ -33,10 +33,7 @@ fn catalog() -> Catalog {
             .iter()
             .map(|p| Repo::new(format!("org/{p}"), format!("/tmp/{p}")))
             .collect(),
-        projects: owners()
-            .iter()
-            .map(|p| Project::new(*p, p.to_string()))
-            .collect(),
+        owners: Some(OwnerCatalog::new(owners().map(|p| (p, p.to_string())))),
         ..Catalog::default()
     }
 }

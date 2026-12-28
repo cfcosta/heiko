@@ -394,12 +394,12 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     // 6. Projects & repositories (shown when filtering so default list stays focused).
     if !query.is_empty() {
         s.with_workspace(|ws| {
-            for proj in ws.synced.catalog.listed_projects() {
-                if matches(&proj.name) || matches(&proj.id.to_string()) {
+            for (id, proj) in ws.synced.catalog.owners() {
+                if matches(&proj.name) || matches(&id.to_string()) {
                     push_result(
                         proj.name.clone(),
                         "project",
-                        SearchTarget::Project(proj.id.to_string()),
+                        SearchTarget::Project(id.to_string()),
                     );
                 }
             }

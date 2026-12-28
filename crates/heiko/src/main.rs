@@ -1440,9 +1440,9 @@ mod tests {
     #[test]
     fn shell_observation_lifetime_desktop_live_state_retains_no_action_history()
     {
-        use heiko_ui_state::{catalog::Project, view::RunView};
+        use heiko_ui_state::{catalog::OwnerCatalog, view::RunView};
         let catalog = Catalog {
-            projects: vec![Project::new(OwnerId::Personal, "Workspace")],
+            owners: Some(OwnerCatalog::new([(OwnerId::Personal, "Workspace")])),
             ..Catalog::default()
         };
         let mut state = build_live_state(&Args::default(), Some(catalog), true);
@@ -1489,12 +1489,12 @@ mod tests {
     fn single_workspace_delivery_slash_submission_target_desktop_keeps_the_clicked_run()
      {
         use heiko_ui_state::{
-            catalog::Project,
+            catalog::OwnerCatalog,
             models::Effort,
             view::{Item, RunView},
         };
         let mut catalog = Catalog {
-            projects: vec![Project::new(OwnerId::Personal, "Personal")],
+            owners: Some(OwnerCatalog::new([(OwnerId::Personal, "Personal")])),
             ..Catalog::default()
         };
         catalog.models.settings.set_default(
@@ -2027,10 +2027,10 @@ mod tests {
             Notifier::new(Default::default(), |_| panic!("unexpected notice"));
         let mut state = RuneShellState::new_workspace(DESKTOP_SIZE.0);
         let mut catalog = Catalog::default();
-        catalog.projects.push(heiko_ui_state::catalog::Project::new(
+        catalog.owners = Some(heiko_ui_state::catalog::OwnerCatalog::new([(
             OwnerId::Personal,
             "Heiko",
-        ));
+        )]));
         assert!(apply_host_out(
             &mut state,
             &MirrorPublisher::default(),
@@ -2038,11 +2038,17 @@ mod tests {
             HostOut::Update(HostUpdate::Catalog(Box::new(catalog))),
         ));
         assert_eq!(
-            state.with_workspace(|ws| ws.synced.catalog.projects.len()),
+            state.with_workspace(|ws| ws.synced.catalog.owners().count()),
             1
         );
         assert_eq!(
-            state.with_workspace(|ws| ws.synced.catalog.projects[0].id),
+            state.with_workspace(|ws| ws
+                .synced
+                .catalog
+                .owners()
+                .next()
+                .unwrap()
+                .0),
             OwnerId::Personal
         );
         assert_eq!(state.selected_project(), OwnerId::Personal);

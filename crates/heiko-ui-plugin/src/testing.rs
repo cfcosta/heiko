@@ -140,7 +140,7 @@ pub fn with_view<P: UiPlugin, R>(
         state: None,
         data: &PluginValue::typed(data),
         settings: &PluginValue::typed(P::Settings::default()),
-        owners: &[],
+        owners: None,
         run: None,
         params: &BTreeMap::new(),
         compact: false,

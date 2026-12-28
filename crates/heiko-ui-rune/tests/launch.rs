@@ -6,7 +6,7 @@ use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::{OwnerId, RepoId};
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
-    catalog::{Catalog, Project, Repo},
+    catalog::{Catalog, OwnerCatalog, Repo},
     route::Route,
     update::HostUpdate,
     view::RunView,
@@ -30,13 +30,15 @@ pub(crate) fn catalog() -> Catalog {
             .iter()
             .map(|p| Repo::new(format!("org/{p}"), format!("/tmp/{p}")))
             .collect(),
-        projects: [
-            ("personal", "heiko"),
-            ("agent-0199b283-f06a-722b-8c75-476700ee1001", "docbert"),
-        ]
-        .iter()
-        .map(|(id, label)| Project::new(id.parse().unwrap(), *label))
-        .collect(),
+        owners: Some(OwnerCatalog::new([
+            (heiko_ui_plugin::OwnerId::Personal, "heiko"),
+            (
+                "agent-0199b283-f06a-722b-8c75-476700ee1001"
+                    .parse()
+                    .unwrap(),
+                "docbert",
+            ),
+        ])),
         ..Catalog::default()
     }
 }

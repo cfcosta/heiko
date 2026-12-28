@@ -262,10 +262,10 @@ impl DemoHost {
         }
         catalog.settings = settings;
         let proposed = self.proposed.load(Ordering::Relaxed);
-        for repo in &mut catalog.projects {
-            repo.plugins = self.runtime.block_on(hosted::project_data(
+        for (id, owner) in catalog.owners_mut() {
+            owner.plugins = self.runtime.block_on(hosted::project_data(
                 &self.hosted,
-                repo.id,
+                id,
                 &self.cx,
             ));
             let mut values: BTreeMap<String, Value> = [
@@ -277,7 +277,7 @@ impl DemoHost {
             .filter_map(|plugin| {
                 let mut kept =
                     crate::luau_fixture(plugin, "demo")["project_data"]
-                        [repo.id.to_string()]
+                        [id.to_string()]
                     .clone();
                 if !proposed
                     && let Some(moves) = kept.pointer_mut("/issues/moves")
@@ -287,7 +287,7 @@ impl DemoHost {
                 (!kept.is_null()).then(|| (plugin.to_owned(), kept))
             })
             .collect();
-            if repo.id == heiko_ui_plugin::OwnerId::Personal {
+            if id == heiko_ui_plugin::OwnerId::Personal {
                 values.insert(
                     heiko_luau_plugins::names::OUTPUTS.to_owned(),
                     crate::luau_fixture(
@@ -298,7 +298,7 @@ impl DemoHost {
                 );
             }
             if !values.is_empty() {
-                repo.plugins.insert(
+                owner.plugins.insert(
                     heiko_luau_plugins::NAME.to_owned(),
                     PluginValue::typed(heiko_luau_plugins::ProjectValues(
                         values.into_iter().collect(),

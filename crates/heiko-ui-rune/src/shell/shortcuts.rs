@@ -220,21 +220,21 @@ mod tests {
 
     fn window_state() -> RuneShellState {
         use heiko_ui_state::{
-            catalog::{Catalog, Project},
+            catalog::{Catalog, OwnerCatalog},
             update::HostUpdate,
         };
         let mut state = RuneShellState::new_workspace(1440.0);
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(Catalog {
-                projects: vec![
-                    Project::new(heiko_ui_plugin::OwnerId::Personal, "Work"),
-                    Project::new(
+                owners: Some(OwnerCatalog::new([
+                    (heiko_ui_plugin::OwnerId::Personal, "Work"),
+                    (
                         "agent-0199b283-f06a-722b-8c75-476700ee1002"
                             .parse()
                             .unwrap(),
                         "Home",
                     ),
-                ],
+                ])),
                 ..Default::default()
             })),
             0,

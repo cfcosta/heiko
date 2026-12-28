@@ -402,7 +402,7 @@ mod body_tests {
     };
     use heiko_ui_plugin::{Manifest, Page, UiPlugin, ViewCx, tree::Node};
     use heiko_ui_state::{
-        catalog::{Catalog, Project},
+        catalog::{Catalog, OwnerCatalog},
         route::Route,
         setup::SetupStep,
         update::HostUpdate,
@@ -617,10 +617,10 @@ return ui.root {{
             HeadlessWorkspace::new(ReplicaId::from_bytes([5; 16]));
         workspace.apply(
             &HostUpdate::Catalog(Box::new(Catalog {
-                projects: vec![Project::new(
+                owners: Some(OwnerCatalog::new([(
                     heiko_ui_plugin::OwnerId::Personal,
                     "Work",
-                )],
+                )])),
                 ..Default::default()
             })),
             0,

@@ -663,7 +663,7 @@ pub fn start(ws: &mut HeadlessWorkspace) -> Arc<DemoHost> {
 }
 
 pub fn catalog() -> Catalog {
-    use heiko_ui_state::catalog::Project;
+    use heiko_ui_state::catalog::OwnerCatalog;
     let repo = |name: &str, prs: u32, trunk: Option<&str>| {
         let mut r = Repo::new(name, format!("~/Code/cfcosta/{name}"));
         r.open_prs = prs;
@@ -672,21 +672,21 @@ pub fn catalog() -> Catalog {
         r
     };
     Catalog {
-        projects: vec![
-            Project::new(heiko_ui_plugin::OwnerId::Personal, "Personal"),
-            Project::new(
+        owners: Some(OwnerCatalog::new([
+            (heiko_ui_plugin::OwnerId::Personal, "Personal"),
+            (
                 "agent-0199b283-f06a-722b-8c75-476700ee1001"
                     .parse()
                     .unwrap(),
                 "docbert",
             ),
-            Project::new(
+            (
                 "agent-0199b283-f06a-722b-8c75-476700ee1002"
                     .parse()
                     .unwrap(),
                 "homelab",
             ),
-        ],
+        ])),
         agent: "coder".into(),
         agent_source: Some("ChatGPT plan".into()),
         person: "cfcosta".into(),

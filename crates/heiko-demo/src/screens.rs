@@ -892,10 +892,11 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
         ..Overview::default()
     };
     let owner = overview.agents[0].id.scope();
-    ws.synced
-        .catalog
-        .projects
-        .push(heiko_ui_state::catalog::Project::new(owner, "pr-triage"));
+    let owners = ws.synced.catalog.owners.as_mut().expect("demo catalog");
+    owners.agents.insert(
+        overview.agents[0].id,
+        heiko_ui_state::catalog::OwnerInfo::new("pr-triage"),
+    );
     pin_plugin_data(ws, host, heiko_agents::NAME, PluginValue::typed(overview));
 
     let batch = Batch::from(Event {

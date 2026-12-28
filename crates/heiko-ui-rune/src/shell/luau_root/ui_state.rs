@@ -75,7 +75,7 @@ pub(super) fn capture(
                     enabled_plugins.push(name.clone());
                 }
             }
-            for project in &ws.synced.catalog.projects {
+            for (_, project) in ws.synced.catalog.owners() {
                 for name in project.plugins.keys() {
                     if !disabled.contains(name.as_str())
                         && seen.insert(name.clone())
@@ -97,9 +97,9 @@ pub(super) fn capture(
         let projects = ws
             .synced
             .catalog
-            .listed_projects()
-            .map(|p| ProjectSummary {
-                id: p.id.to_string(),
+            .owners()
+            .map(|(id, p)| ProjectSummary {
+                id: id.to_string(),
                 name: p.name.clone(),
             })
             .collect();

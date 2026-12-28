@@ -1,8 +1,4 @@
-//! What the workspace shows beyond single runs: the agent's plugins, the
-//! projects with each plugin's data for them, their repositories, and
-//! the store. The
-//! host fills it from its agents and plugin crates; `heiko_demo` has
-//! an example.
+//! The host catalog names workspaces, checkouts, models and installed plugins.
 
 use heiko_ui_plugin::{OwnerId, PluginValue, RepoId};
 use serde::{Deserialize, Serialize};
@@ -27,10 +23,9 @@ pub struct Catalog {
     /// In registration order.
     #[n(2)]
     pub plugins: Vec<PluginInfo>,
-    /// The personal workspace and the registered agents.
+    /// A cold client cannot launch until the host supplies its owner catalog.
     #[n(3)]
-    #[serde(default)]
-    pub projects: Vec<Project>,
+    pub owners: Option<OwnerCatalog>,
     /// Available checkouts and those retained for history.
     #[n(4)]
     pub repos: Vec<Repo>,
@@ -133,27 +128,18 @@ impl Catalog {
         self.listed().any(|repo| repo.name == name)
     }
 
-    pub fn project(&self, id: &OwnerId) -> Option<&Project> {
-        self.projects.iter().find(|project| &project.id == id)
+    pub fn owner(&self, id: OwnerId) -> Option<&OwnerInfo> {
+        self.owners.as_ref()?.get(id)
     }
 
-    pub fn project_mut(&mut self, id: &OwnerId) -> Option<&mut Project> {
-        self.projects.iter_mut().find(|project| &project.id == id)
+    pub fn owners(&self) -> impl Iterator<Item = (OwnerId, &OwnerInfo)> {
+        self.owners.iter().flat_map(OwnerCatalog::iter)
     }
 
-    /// What `id` is called: the project's name, or nothing when the
-    /// catalog has none such.
-    pub fn project_name(&self, id: &OwnerId) -> &str {
-        self.project(id).map_or("", |project| &project.name)
-    }
-
-    pub fn listed_projects(&self) -> impl Iterator<Item = &Project> {
-        self.projects.iter()
-    }
-
-    /// Whether `id` is one of the person's projects.
-    pub fn is_listed_project(&self, id: &OwnerId) -> bool {
-        self.listed_projects().any(|project| &project.id == id)
+    pub fn owners_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (OwnerId, &mut OwnerInfo)> {
+        self.owners.iter_mut().flat_map(OwnerCatalog::iter_mut)
     }
 
     /// The plugins heiko has built in: every one but the person's own.
@@ -185,7 +171,7 @@ impl Catalog {
     }
 }
 
-pub use heiko_ui_plugin::{Project, letters_of};
+pub use heiko_ui_plugin::{OwnerCatalog, OwnerInfo, letters_of};
 
 /// A slot, and the plugins that can fill it, in its order.
 #[derive(

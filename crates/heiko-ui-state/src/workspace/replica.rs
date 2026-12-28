@@ -168,7 +168,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        catalog::{Catalog, Project},
+        catalog::{Catalog, OwnerCatalog},
         class_b::ClassBMerkle,
         pairing::PairStep,
         update::HostUpdate,
@@ -176,13 +176,12 @@ mod tests {
     };
 
     fn host_with_projects(names: &[&str]) -> Synced {
-        let mut catalog = Catalog::default();
-        for name in names {
-            catalog.projects.push(Project::new(
-                heiko_ui_plugin::agents::AgentId::allocate().scope(),
-                *name,
-            ));
-        }
+        let catalog = Catalog {
+            owners: Some(OwnerCatalog::new(names.iter().map(|name| {
+                (heiko_ui_plugin::agents::AgentId::allocate().scope(), *name)
+            }))),
+            ..Catalog::default()
+        };
         Synced {
             catalog,
             ..Synced::default()
@@ -220,7 +219,7 @@ mod tests {
             2,
         );
         assert_eq!(applied.outcome, ReplicaOutcome::Applied);
-        assert_eq!(ws.synced.catalog.projects.len(), 1);
+        assert_eq!(ws.synced.catalog.owners.as_ref().unwrap().agents.len(), 1);
         let persist = ws.apply_remote(RemoteOut::PersistReplica, 3);
         assert_eq!(persist.outcome, ReplicaOutcome::Unchanged);
         assert!(persist.persist_replica);
@@ -352,7 +351,7 @@ mod tests {
             ups.extend(applied.ups);
         }
         assert!(published, "the reconcile publishes the advertised state");
-        assert_eq!(ws.synced.catalog.projects.len(), 2);
+        assert_eq!(ws.synced.catalog.owners.as_ref().unwrap().agents.len(), 2);
         assert_eq!(ws.reconciling_generation(), None);
 
         // A forged answer for a fresh reconcile is rejected whole.

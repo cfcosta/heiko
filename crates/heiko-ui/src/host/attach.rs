@@ -554,7 +554,7 @@ mod tests {
         use std::sync::{Arc, Mutex, mpsc};
 
         use heiko_ui_plugin::app::App as _;
-        use heiko_ui_state::catalog::{Catalog, Project};
+        use heiko_ui_state::catalog::{Catalog, OwnerCatalog};
 
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -589,9 +589,10 @@ mod tests {
 
         while feeds_rx.try_recv().is_ok() {}
         let mut catalog = Catalog::default();
-        catalog
-            .projects
-            .push(Project::new(heiko_ui_plugin::OwnerId::Personal, "heiko"));
+        catalog.owners = Some(OwnerCatalog::new([(
+            heiko_ui_plugin::OwnerId::Personal,
+            "heiko",
+        )]));
         let update = HostUpdate::catalog(catalog);
         let events = publisher.apply(&mut ws.lock().unwrap(), &update, 1);
         assert!(events.is_empty());

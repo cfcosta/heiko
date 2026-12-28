@@ -3,7 +3,7 @@ use heiko_agent::{event::StopReason, tool::RunId};
 use heiko_ui_plugin::OwnerId;
 use heiko_ui_rune::{RuneShellState, ShellAction};
 use heiko_ui_state::{
-    catalog::{Catalog, Project},
+    catalog::{Catalog, OwnerCatalog},
     models::{Effort, ModelChoice},
     route::Route,
     update::HostUpdate,
@@ -148,7 +148,7 @@ enum Step {
 fn a_read_preview_does_not_redirect_a_submission_to_the_next_unread_session() {
     let mut shell = RuneShellState::new_workspace(1440.0);
     let catalog = Catalog {
-        projects: vec![Project::new(OwnerId::Personal, "first")],
+        owners: Some(OwnerCatalog::new([(OwnerId::Personal, "first")])),
         ..Catalog::default()
     };
     shell.apply_host_update(&HostUpdate::catalog(catalog), 0);
@@ -191,9 +191,9 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     );
     let mut shell = RuneShellState::new_workspace(1440.0);
     let mut catalog = Catalog {
-        projects: PROJECTS
-            .map(|id| Project::new(id.parse().unwrap(), id))
-            .into(),
+        owners: Some(OwnerCatalog::new(
+            PROJECTS.map(|id| (id.parse().unwrap(), id)),
+        )),
         ..Catalog::default()
     };
     catalog

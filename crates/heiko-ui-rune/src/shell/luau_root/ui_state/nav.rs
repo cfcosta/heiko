@@ -180,9 +180,9 @@ struct ActiveRunRow<'a> {
 fn active_work_runs(workspace: &HeadlessWorkspace) -> Vec<ActiveRunRow<'_>> {
     let synced = &workspace.synced;
     let mut rows = Vec::new();
-    for owner in synced.catalog.listed_projects() {
+    for (id, owner) in synced.catalog.owners() {
         for run in &synced.runs {
-            if run.project != owner.id
+            if run.project != id
                 || run.ending.is_some()
                 || synced.is_closed(&run.id)
             {
@@ -447,14 +447,13 @@ fn capture_sidebar(
 ) -> SidebarPageState {
     let mut sb = SidebarBuilder::default();
     let (route, work, repo_count) = state.with_workspace(|ws| {
-        let owners = ws.synced.catalog.listed_projects();
-        for entry in owners {
+        for (id, entry) in ws.synced.catalog.owners() {
             sb.link(
                 false,
-                &address_id("nav-owner", entry.id.to_string()),
+                &address_id("nav-owner", id.to_string()),
                 &entry.name,
                 None,
-                project == entry.id,
+                project == id,
             );
         }
         let work = active_work_runs(ws);
@@ -645,7 +644,7 @@ fn capture_phone_navigation(state: &RuneShellState) -> PhoneNavigationState {
             let name = ws
                 .synced
                 .catalog
-                .project(&active)
+                .owner(active)
                 .map(|project| project.name.clone());
             (
                 ws.route().clone(),
@@ -1027,16 +1026,16 @@ pub(in crate::shell::luau_root) fn resolve_plugin_chats(
     let mut scopes = Vec::new();
     if raw_entry.is_some() {
         scopes.push((String::new(), "Everywhere".to_owned()));
-        for p in catalog
-            .listed_projects()
+        for (id, p) in catalog
+            .owners()
             .take(PLUGIN_CHATS_MAX_SCOPES.saturating_sub(1))
         {
             let label = if p.name.trim().is_empty() {
-                display(&p.id.to_string(), 120)
+                display(&id.to_string(), 120)
             } else {
                 display(&p.name, 120)
             };
-            scopes.push((p.id.to_string(), label));
+            scopes.push((id.to_string(), label));
         }
     }
     let chats = if raw_entry.is_none()
@@ -1464,7 +1463,7 @@ mod tests {
     use heiko_agent::tool::RunId;
     use heiko_ui_plugin::OwnerId;
     use heiko_ui_state::{
-        catalog::{Catalog, Project},
+        catalog::{Catalog, OwnerCatalog},
         view::RunStatus,
     };
 
@@ -1475,9 +1474,8 @@ mod tests {
         state.window_size = (390.0, 844.0);
         state.phone_preview = true;
         let mut catalog = Catalog::default();
-        catalog
-            .projects
-            .push(Project::new(OwnerId::Personal, "heiko-agent"));
+        catalog.owners =
+            Some(OwnerCatalog::new([(OwnerId::Personal, "heiko-agent")]));
         state.apply_host_update(
             &heiko_ui_state::update::HostUpdate::Catalog(Box::new(catalog)),
             0,

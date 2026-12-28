@@ -128,7 +128,7 @@ fn with_plugin_handle<R>(
             state: run_state.or(run.map(|_| &no_state)),
             data,
             settings,
-            owners: &ws.synced.catalog.projects,
+            owners: ws.synced.catalog.owners.as_ref(),
             run: info.as_ref(),
             params,
             compact,
@@ -1141,7 +1141,7 @@ mod tests {
     #[test]
     fn plugin_authoring_uses_only_the_installed_source_and_current_tracker() {
         use heiko_ui_state::{
-            catalog::{Catalog, Project, Repo},
+            catalog::{Catalog, OwnerCatalog, Repo},
             update::HostUpdate,
         };
         let mut state = RuneShellState::new_workspace(1200.0);
@@ -1150,10 +1150,10 @@ mod tests {
         let fake = Repo::new("heiko-plugins", "/other");
         state.apply_host_update(
             &HostUpdate::catalog(Catalog {
-                projects: vec![Project::new(
+                owners: Some(OwnerCatalog::new([(
                     heiko_ui_plugin::OwnerId::Personal,
                     "Home",
-                )],
+                )])),
                 repos: vec![fake.clone(), source.clone()],
                 ..Catalog::default()
             }),
@@ -1185,7 +1185,7 @@ mod tests {
         use hegel::generators as gs;
         use heiko_agent::tool::RunId;
         use heiko_ui_state::{
-            catalog::{Catalog, Project},
+            catalog::{Catalog, OwnerCatalog},
             update::HostUpdate,
         };
         use rune::{Key, KeyEvent, Mods};
@@ -1209,15 +1209,15 @@ mod tests {
         let mut state = RuneShellState::new_workspace(viewport.0);
         state.apply_host_update(
             &HostUpdate::catalog(Catalog {
-                projects: vec![
-                    Project::new(heiko_ui_plugin::OwnerId::Personal, "Alpha"),
-                    Project::new(
+                owners: Some(OwnerCatalog::new([
+                    (heiko_ui_plugin::OwnerId::Personal, "Alpha"),
+                    (
                         "agent-0199b283-f06a-722b-8c75-476700ee0004"
                             .parse()
                             .unwrap(),
                         "Beta",
                     ),
-                ],
+                ])),
                 ..Catalog::default()
             }),
             1,

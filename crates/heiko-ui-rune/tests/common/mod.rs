@@ -22,7 +22,7 @@ use heiko_ui_rune::{
     shell::root::Catalog as Roots,
 };
 use heiko_ui_state::{
-    catalog::{Catalog, Project, Repo},
+    catalog::{Catalog, OwnerCatalog, Repo},
     route::Route,
     update::HostUpdate,
     view::{Item, RunStatus, RunView},
@@ -204,13 +204,14 @@ pub fn settle_rt(rt: &mut Runtime<RuneShellState>) {
 }
 
 pub fn make_catalog(projects: &[(&str, &str)]) -> Catalog {
-    let mut catalog = Catalog::default();
-    for (id, name) in projects {
-        catalog
-            .projects
-            .push(Project::new(id.parse().unwrap(), (*name).to_owned()));
+    Catalog {
+        owners: Some(OwnerCatalog::new(
+            projects
+                .iter()
+                .map(|(id, name)| (id.parse().unwrap(), *name)),
+        )),
+        ..Catalog::default()
     }
-    catalog
 }
 
 pub fn make_project_catalog(
@@ -224,7 +225,7 @@ pub fn make_project_catalog(
         let repo = Repo::new(*repo_name, "");
         catalog.repos.push(repo);
     }
-    catalog.projects.push(Project::new(project, project_name));
+    catalog.owners = Some(OwnerCatalog::new([(project, project_name)]));
     catalog
 }
 

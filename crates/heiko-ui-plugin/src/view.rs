@@ -601,7 +601,7 @@ pub struct ViewCx<'a, P: UiPlugin> {
     pub state: Option<&'a P::State>,
     pub data: &'a P::Data,
     pub settings: &'a P::Settings,
-    owners: &'a [crate::Project],
+    owners: Option<&'a crate::OwnerCatalog>,
     /// The run drawn, when there is one.
     pub run: Option<&'a RunInfo>,
     /// A page's parameters; empty elsewhere.
@@ -691,9 +691,8 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
 
     /// This plugin's data for the owner addressed by the contribution.
     pub fn owner_data(&self, id: crate::OwnerId) -> Option<&'a P::ProjectData> {
-        self.owners
-            .iter()
-            .find(|entry| entry.id == id)?
+        self.owners?
+            .get(id)?
             .plugins
             .get(self.plugin.name())
             .map(crate::PluginValue::get)

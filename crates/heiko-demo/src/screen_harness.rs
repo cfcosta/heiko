@@ -99,10 +99,10 @@ pub(super) fn set_remote_shell(state: &mut RuneShellState, connected: bool) {
 
 pub(super) fn replace_catalog_projects(
     state: &mut RuneShellState,
-    projects: Vec<heiko_ui_state::catalog::Project>,
+    owners: heiko_ui_state::catalog::OwnerCatalog,
 ) {
     let mut catalog = state.with_workspace(|ws| ws.synced.catalog.clone());
-    catalog.projects = projects;
+    catalog.owners = Some(owners);
     state.apply_host_update(
         &heiko_ui_state::update::HostUpdate::Catalog(Box::new(catalog)),
         0,

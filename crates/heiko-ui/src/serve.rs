@@ -961,7 +961,7 @@ mod tests {
         use heiko_agent::event::StopReason;
         use heiko_ai::message::Usage;
         use heiko_ui_state::{
-            catalog::{Project, Repo},
+            catalog::{OwnerCatalog, Repo},
             class_a::ClassAState,
             models::{Effort, ModelChoice},
             pull_request::PrState,
@@ -974,10 +974,10 @@ mod tests {
         let r1 = Repo::new("web", "/repos/web");
         let catalog = Catalog {
             repos: vec![r0.clone(), r1.clone()],
-            projects: vec![Project::new(
+            owners: Some(OwnerCatalog::new([(
                 heiko_ui_plugin::OwnerId::Personal,
                 "proj",
-            )],
+            )])),
             ..Catalog::default()
         };
         h.apply_update("seed catalog", HostUpdate::catalog(catalog));

@@ -14,7 +14,7 @@ use heiko_crdt::dot::ReplicaId;
 use heiko_ui_kit_rune::assets::with_heiko_fonts;
 use heiko_ui_rune::{RuneShellState, ShellAction, handle_key, view};
 use heiko_ui_state::{
-    catalog::{Catalog, Project, Repo},
+    catalog::{Catalog, OwnerCatalog, Repo},
     models::{ModelOption, Models},
     route::Route,
     update::HostUpdate,
@@ -36,21 +36,21 @@ fn init_sample() -> RuneShellState {
     ];
     let catalog = Catalog {
         agent: "heiko".into(),
-        projects: vec![
-            Project::new(heiko_ui_plugin::OwnerId::Personal, "Personal"),
-            Project::new(
+        owners: Some(OwnerCatalog::new([
+            (heiko_ui_plugin::OwnerId::Personal, "Personal"),
+            (
                 "agent-0199b283-f06a-722b-8c75-476700ee1001"
                     .parse()
                     .unwrap(),
                 "docs",
             ),
-            Project::new(
+            (
                 "agent-0199b283-f06a-722b-8c75-476700ee1002"
                     .parse()
                     .unwrap(),
                 "home",
             ),
-        ],
+        ])),
         repos,
         models: Models {
             options: vec![ModelOption {

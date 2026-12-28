@@ -1114,17 +1114,17 @@ mod tests {
     fn projects_host_catalog_and_alerts_onto_phone_workspace() {
         let mut phone = PhoneRuneState::new("Pixel 9");
         let mut catalog = Catalog::default();
-        catalog.projects.push(heiko_ui_state::catalog::Project::new(
+        catalog.owners = Some(heiko_ui_state::catalog::OwnerCatalog::new([(
             heiko_ui_plugin::OwnerId::Personal,
             "heiko",
-        ));
+        )]));
         assert!(phone.apply_remote_out(RemoteOut::Host(HostUpdate::Catalog(
             Box::new(catalog)
         ))));
         assert_eq!(
             phone
                 .shell
-                .with_workspace(|ws| ws.synced.catalog.projects.len()),
+                .with_workspace(|ws| ws.synced.catalog.owners().count()),
             1
         );
         assert_eq!(
@@ -1192,7 +1192,7 @@ mod tests {
         };
 
         let mut catalog = Catalog::default();
-        for (owner, name) in [
+        catalog.owners = Some(heiko_ui_state::catalog::OwnerCatalog::new([
             (heiko_ui_plugin::OwnerId::Personal, "alpha"),
             (
                 "agent-0199b283-f06a-722b-8c75-476700ee0004"
@@ -1200,11 +1200,7 @@ mod tests {
                     .unwrap(),
                 "beta",
             ),
-        ] {
-            catalog
-                .projects
-                .push(heiko_ui_state::catalog::Project::new(owner, name));
-        }
+        ]));
         let host = heiko_ui_state::workspace::Synced {
             catalog,
             ..Default::default()
@@ -1951,12 +1947,11 @@ mod tests {
         let host_id = test_replica_id(1);
         let mut host_hlc = HlcClock::new(host_id);
         let mut host_synced = Synced::default();
-        host_synced.catalog.projects.push(
-            heiko_ui_state::catalog::Project::new(
+        host_synced.catalog.owners =
+            Some(heiko_ui_state::catalog::OwnerCatalog::new([(
                 heiko_ui_plugin::OwnerId::Personal,
                 "Personal",
-            ),
-        );
+            )]));
         host_synced
             .runs
             .push(test_run("r-keep", "Original Title", "v1"));
@@ -2004,14 +1999,10 @@ mod tests {
             ((), Vec::new())
         });
 
-        // 2. Class B Catalog: host adds a new project.
-        host_synced.catalog.projects.push(
-            heiko_ui_state::catalog::Project::new(
-                "agent-0199b283-f06a-722b-8c75-476700ee0004"
-                    .parse()
-                    .unwrap(),
-                "Project 2",
-            ),
+        // The host registers a new agent between snapshots.
+        host_synced.catalog.owners.as_mut().unwrap().agents.insert(
+            "0199b283-f06a-722b-8c75-476700ee0004".parse().unwrap(),
+            heiko_ui_state::catalog::OwnerInfo::new("Agent 2"),
         );
 
         // 3. Class B Runs: host deletes `r-stale`, edits `r-keep`, adds `r-missed`.
@@ -2048,7 +2039,7 @@ mod tests {
         );
         assert_eq!(phone.shell.composer_text(), "Host drifted draft");
         phone.shell.with_workspace(|ws| {
-            assert_eq!(ws.synced.catalog.projects.len(), 2);
+            assert_eq!(ws.synced.catalog.owners().count(), 2);
             assert_eq!(ws.synced.runs.len(), 2);
             assert!(
                 ws.synced.runs.iter().any(|r| r.id.0.as_ref() == "r-missed")

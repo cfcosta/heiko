@@ -796,8 +796,10 @@ fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
     let catalog = ui.host.catalog_now();
     let mut missing_issues = catalog.clone();
     missing_issues
-        .project_mut(&project)
+        .owners
+        .as_mut()
         .unwrap()
+        .personal
         .plugins
         .remove(heiko_luau_plugins::NAME);
     ui.screen

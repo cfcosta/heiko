@@ -11,7 +11,7 @@ use heiko_agent::{
 use heiko_crdt::{dot::ReplicaId, store::JoinSemilattice as _};
 use heiko_ui_plugin::{OwnerId, RepoId, points::SetupAt};
 use heiko_ui_state::{
-    catalog::{Catalog, Project, Repo},
+    catalog::{Catalog, OwnerCatalog, Repo},
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
     route::{Route, Tab},
     setup::{SetupStep, SetupUpdate},
@@ -55,15 +55,15 @@ fn sample_catalog() -> Catalog {
             Repo::new("org/alpha", "/tmp/alpha"),
             Repo::new("org/beta", "/tmp/beta"),
         ],
-        projects: vec![
-            Project::new(OwnerId::Personal, "Alpha"),
-            Project::new(
+        owners: Some(OwnerCatalog::new([
+            (OwnerId::Personal, "Alpha"),
+            (
                 "agent-0199b283-f06a-722b-8c75-476700ee0004"
                     .parse()
                     .unwrap(),
                 "Beta",
             ),
-        ],
+        ])),
         ..Catalog::default()
     };
     catalog.store.sample_query = "select id from runs".into();

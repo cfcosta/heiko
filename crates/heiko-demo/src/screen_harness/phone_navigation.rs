@@ -1,5 +1,5 @@
 use heiko_ui_rune::{RuneShellState, ShellAction};
-use heiko_ui_state::{catalog::Project, route::Route, update::HostUpdate};
+use heiko_ui_state::{catalog::OwnerCatalog, route::Route, update::HostUpdate};
 
 use super::{demo_run_view, replace_catalog_projects, set_remote_shell};
 
@@ -25,18 +25,15 @@ impl Scenario {
         set_remote_shell(state, false);
         replace_catalog_projects(
             state,
-            vec![
-                Project::new(
-                    heiko_ui_plugin::OwnerId::Personal,
-                    "Phone project A",
-                ),
-                Project::new(
+            OwnerCatalog::new([
+                (heiko_ui_plugin::OwnerId::Personal, "Phone project A"),
+                (
                     "agent-0199b283-f06a-722b-8c75-476700ee0004"
                         .parse()
                         .unwrap(),
                     "Phone project B",
                 ),
-            ],
+            ]),
         );
         state.apply_host_update(
             &HostUpdate::Run(Box::new(demo_run_view(

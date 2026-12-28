@@ -142,7 +142,10 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
             return Some(RunChromeState::Unavailable);
         };
         let catalog = &workspace.synced.catalog;
-        let owner = catalog.project_name(&run.project).to_owned();
+        let owner = catalog
+            .owner(run.project)
+            .map(|o| o.name.clone())
+            .unwrap_or_default();
         let branch = run
             .checkout
             .as_ref()
@@ -205,21 +208,17 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
 
 #[test]
 fn recent_sessions_are_limited_after_filtering_by_owner() {
-    use heiko_ui_plugin::OwnerId;
     use heiko_ui_state::{
-        catalog::{Catalog, Project},
+        catalog::{Catalog, OwnerCatalog},
         update::HostUpdate,
         view::RunView,
     };
     let mut state = RuneShellState::new_workspace(1440.);
     let peer = heiko_ui_plugin::agents::AgentId::allocate().scope();
-    let owners = vec![
-        Project::new(peer, "Reviewer"),
-        Project::new(OwnerId::Personal, "Personal"),
-    ];
+    let owners = OwnerCatalog::new([(peer, "Reviewer")]);
     state.apply_host_update(
         &HostUpdate::catalog(Catalog {
-            projects: owners,
+            owners: Some(owners),
             ..Catalog::default()
         }),
         1,

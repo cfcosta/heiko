@@ -8,7 +8,7 @@ use heiko_crdt::dot::ReplicaId;
 use heiko_ui_data::theme::Accent;
 use heiko_ui_plugin::{OwnerId, PluginInfo};
 use heiko_ui_state::{
-    catalog::{Catalog, Project, Repo},
+    catalog::{Catalog, OwnerCatalog, Repo},
     models::{ModelOption, Models},
     update::HostUpdate,
     view::{ContextWindow, Item, RunStatus, RunView, ToolCard, ToolState},
@@ -52,15 +52,15 @@ fn catalog() -> Catalog {
     Catalog {
         agent: "heiko".into(),
         person: "you".into(),
-        projects: vec![
-            Project::new(OwnerId::Personal, "Personal"),
-            Project::new(
+        owners: Some(OwnerCatalog::new([
+            (OwnerId::Personal, "Personal"),
+            (
                 "agent-0199b283-f06a-722b-8c75-476700ee1001"
                     .parse()
                     .unwrap(),
                 "docs",
             ),
-        ],
+        ])),
         repos: vec![heiko, plugins, docs],
         models: Models {
             options: [

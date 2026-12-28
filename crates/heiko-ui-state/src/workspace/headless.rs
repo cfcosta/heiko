@@ -587,7 +587,7 @@ impl HeadlessWorkspace {
 
     /// A fresh client has a personal draft before it has a host.
     pub fn can_launch(&self) -> bool {
-        self.synced.catalog.project(&self.project).is_some()
+        self.synced.catalog.owner(self.project).is_some()
     }
 
     pub fn run_in_active_project(&self, run: &RunView) -> bool {
@@ -1041,7 +1041,7 @@ impl HeadlessWorkspace {
         let mut events = Vec::new();
         if let Some(project) = self
             .screen_project()
-            .filter(|id| self.synced.catalog.is_listed_project(id))
+            .filter(|id| self.synced.catalog.owner(*id).is_some())
         {
             self.project = project;
         }
@@ -1097,10 +1097,10 @@ impl HeadlessWorkspace {
     fn restore_projects(&mut self) {
         if let Some(id) = self
             .screen_project()
-            .filter(|id| self.synced.catalog.is_listed_project(id))
+            .filter(|id| self.synced.catalog.owner(*id).is_some())
         {
             self.project = id;
-        } else if !self.synced.catalog.is_listed_project(&self.project) {
+        } else if !self.can_launch() {
             self.project = OwnerId::Personal;
         }
     }
@@ -1672,7 +1672,7 @@ mod inbox_scope_tests {
 
     use super::*;
     use crate::{
-        catalog::{Catalog, Project, Repo},
+        catalog::{Catalog, OwnerCatalog, Repo},
         test_support::{replica, run_id},
         view::{Item, RunStatus},
     };
@@ -1714,10 +1714,10 @@ mod inbox_scope_tests {
 
     fn catalog_two_projects() -> Catalog {
         let mut catalog = Catalog::default();
-        catalog
-            .projects
-            .push(Project::new(OwnerId::Personal, "Heiko"));
-        catalog.projects.push(Project::new(docbert(), "Docbert"));
+        catalog.owners = Some(OwnerCatalog::new([
+            (OwnerId::Personal, "Heiko"),
+            (docbert(), "Docbert"),
+        ]));
         catalog.repos.push(Repo {
             id: RepoId("repo-heiko".into()),
             name: "heiko".into(),
@@ -1770,10 +1770,7 @@ mod inbox_scope_tests {
         );
         assert_eq!(ws.inbox_preview_run(), None);
         assert_eq!(ws.composer_target_run(), None);
-        let mut catalog = catalog_two_projects();
-        catalog
-            .projects
-            .push(Project::new(OwnerId::Personal, "Personal"));
+        let catalog = catalog_two_projects();
         ws.apply(&HostUpdate::Catalog(Box::new(catalog)), 2);
         assert_eq!(ws.project, OwnerId::Personal);
         ws.select_project(&docbert());

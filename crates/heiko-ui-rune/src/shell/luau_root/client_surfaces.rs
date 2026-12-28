@@ -165,7 +165,7 @@ impl ClientSurfaceHost for RuneShellState {
             let data = ws
                 .synced
                 .catalog
-                .project(&ws.project)
+                .owner(ws.project)
                 .and_then(|entry| entry.plugins.get(plugin))
                 .cloned();
             (ws.project, data)

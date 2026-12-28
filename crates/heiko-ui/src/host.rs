@@ -845,11 +845,10 @@ impl Host {
             repos.push(repo);
         }
         let cx = self.host_cx();
-        let mut projects = Vec::new();
-        for (id, name) in cx.owners() {
-            let plugins =
+        let mut owners = crate::catalog::OwnerCatalog::new(cx.owners());
+        for (id, owner) in owners.iter_mut() {
+            owner.plugins =
                 crate::hosted::project_data(&self.hosted, id, &cx).await;
-            projects.push(crate::catalog::Project { id, name, plugins });
         }
         let stored =
             self.settings.lock().expect("not poisoned").plugins.clone();
@@ -874,7 +873,7 @@ impl Host {
             agent: "coder".into(),
             agent_source: Some(source.to_owned()),
             plugins,
-            projects,
+            owners: Some(owners),
             repos,
             store: StoreInfo {
                 path: self.config.store.display().to_string(),

@@ -322,7 +322,7 @@ mod tests {
 
         state.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
-            assert_eq!(catalog.projects.len(), 2);
+            assert_eq!(catalog.owners().count(), 2);
             assert_eq!(catalog.repos.len(), 3);
             let run = ws
                 .synced

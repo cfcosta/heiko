@@ -756,8 +756,12 @@ fn repositories_are_listed_and_remembered() {
     assert!(host.block_on(host.clone_from_forge("c/missing")).is_err());
     let personal_only = |host: &Host| {
         let catalog = host.block_on(host.catalog());
-        assert_eq!(catalog.projects.len(), 1);
-        assert_eq!(catalog.projects[0].id, heiko_ui_plugin::OwnerId::Personal);
+        assert!(
+            catalog
+                .owners()
+                .map(|(id, _)| id)
+                .eq([heiko_ui_plugin::OwnerId::Personal])
+        );
     };
     personal_only(&host);
     assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
@@ -1184,7 +1188,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     let kept = |host: &Host| {
         let catalog = host.block_on(host.catalog());
         let project = catalog
-            .project(&heiko_ui_plugin::OwnerId::Personal)
+            .owner(heiko_ui_plugin::OwnerId::Personal)
             .expect("the personal tracker is available")
             .clone();
         project
@@ -1758,8 +1762,8 @@ fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
     };
     let (host, mut events) = reopen(data.path(), llm.clone());
     let catalog = host.block_on(host.catalog());
-    assert_eq!(catalog.project_name(&id.scope()), "build");
-    assert_eq!(catalog.projects.len(), 2);
+    assert_eq!(catalog.owner(id.scope()).unwrap().name, "build");
+    assert_eq!(catalog.owners().count(), 2);
     assert_eq!(catalog.repo(REPO).unwrap().id, repo);
     let issue_id = || Some(issue.id.clone().try_into().unwrap());
     let error = host
@@ -1895,7 +1899,7 @@ fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
     assert!(host.block_on(host.history()).unwrap().is_empty());
     let first = host.block_on(host.catalog());
     assert!(first.repo("triage").is_none());
-    assert_eq!(first.project_name(&id.scope()), "triage");
+    assert_eq!(first.owner(id.scope()).unwrap().name, "triage");
     assert!(model.requests().is_empty());
     let choice = ModelChoice::default();
     let view = host
@@ -2890,11 +2894,8 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
     llm.assert_exhausted();
     let (host, _events) = reopen(data.path(), llm);
     let outputs = |owner| {
-        host.block_on(host.catalog())
-            .project(&owner)
-            .unwrap()
-            .plugins[NAME]
-            .json()[OUTPUTS]["outputs"]
+        host.block_on(host.catalog()).owner(owner).unwrap().plugins[NAME].json()
+            [OUTPUTS]["outputs"]
             .clone()
     };
     let personal = OwnerId::Personal;

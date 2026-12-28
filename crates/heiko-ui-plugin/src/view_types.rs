@@ -13,6 +13,7 @@ use crate::{
     OutputCut,
     OwnerId,
     PluginValue,
+    agents::AgentId,
     summarize_args,
 };
 
@@ -142,8 +143,7 @@ impl ToolCard {
     }
 }
 
-/// A project (ADR 0075): what the switcher selects, the scope of every
-/// plugin's data and pages, and what a run belongs to.
+/// Display name and plugin data always travel under the same owner key.
 #[derive(
     Debug,
     Clone,
@@ -153,33 +153,74 @@ impl ToolCard {
     minicbor::Encode,
     minicbor::Decode,
 )]
-pub struct Project {
-    /// Its own id, which a new name keeps: what a page, a store and the
-    /// phone key on.
+pub struct OwnerInfo {
     #[n(0)]
-    pub id: OwnerId,
-    /// What the switcher calls it.
-    #[n(1)]
     pub name: String,
-    /// Each plugin's data for the project, by plugin
-    /// (`UiPlugin::project_data`).
-    #[n(3)]
-    #[serde(default)]
+    #[n(1)]
     pub plugins: BTreeMap<String, PluginValue>,
 }
 
-impl Project {
-    pub fn new(id: OwnerId, name: impl Into<String>) -> Self {
+impl OwnerInfo {
+    pub fn new(name: impl Into<String>) -> Self {
         Self {
-            id,
             name: name.into(),
             plugins: BTreeMap::new(),
         }
     }
+}
 
-    /// The letters on the project's square.
-    pub fn letters(&self) -> String {
-        letters_of(&self.name)
+/// Every connected host has exactly one personal workspace. Agent names may
+/// change, but only their stable IDs address their data.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub struct OwnerCatalog {
+    #[n(0)]
+    pub personal: OwnerInfo,
+    #[n(1)]
+    pub agents: BTreeMap<AgentId, OwnerInfo>,
+}
+
+impl OwnerCatalog {
+    pub fn new<S: Into<String>>(
+        names: impl IntoIterator<Item = (OwnerId, S)>,
+    ) -> Self {
+        let mut personal = OwnerInfo::new(OwnerId::PERSONAL_LABEL);
+        let mut agents = BTreeMap::new();
+        for (id, name) in names {
+            match id {
+                OwnerId::Personal => personal.name = name.into(),
+                OwnerId::Agent(agent) => {
+                    agents.insert(agent, OwnerInfo::new(name));
+                }
+            }
+        }
+        Self { personal, agents }
+    }
+
+    pub fn get(&self, id: OwnerId) -> Option<&OwnerInfo> {
+        match id {
+            OwnerId::Personal => Some(&self.personal),
+            OwnerId::Agent(agent) => self.agents.get(&agent),
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (OwnerId, &OwnerInfo)> {
+        std::iter::once((OwnerId::Personal, &self.personal))
+            .chain(self.agents.iter().map(|(id, info)| (id.scope(), info)))
+    }
+
+    pub fn iter_mut(
+        &mut self,
+    ) -> impl Iterator<Item = (OwnerId, &mut OwnerInfo)> {
+        std::iter::once((OwnerId::Personal, &mut self.personal))
+            .chain(self.agents.iter_mut().map(|(id, info)| (id.scope(), info)))
     }
 }
 
@@ -194,4 +235,51 @@ pub fn letters_of(name: &str) -> String {
         first.make_ascii_uppercase();
     }
     letters
+}
+
+#[cfg(test)]
+mod owner_tests {
+    use super::*;
+
+    #[test]
+    fn one_personal_workspace_and_one_record_per_agent_survive_both_transports()
+    {
+        let agent = AgentId::allocate();
+        let mut owners = OwnerCatalog::new([
+            (agent.scope(), "triage"),
+            (agent.scope(), "review"),
+        ]);
+        owners
+            .personal
+            .plugins
+            .insert("tracker".into(), PluginValue::typed("private"));
+        let json = serde_json::to_value(&owners).unwrap();
+        let wire = minicbor::to_vec(&owners).unwrap();
+        for decoded in [
+            serde_json::from_value::<OwnerCatalog>(json.clone()).unwrap(),
+            minicbor::decode(&wire).unwrap(),
+        ] {
+            assert!(
+                decoded
+                    .iter()
+                    .map(|(id, _)| id)
+                    .eq([OwnerId::Personal, agent.scope()])
+            );
+            let peer = decoded.get(agent.scope()).unwrap();
+            assert_eq!(peer.name, "review");
+            assert!(peer.plugins.is_empty());
+            assert_eq!(
+                decoded.get(OwnerId::Personal).unwrap().plugins["tracker"]
+                    .json(),
+                "private"
+            );
+        }
+
+        let mut missing = json.clone();
+        missing.as_object_mut().unwrap().remove("personal");
+        assert!(serde_json::from_value::<OwnerCatalog>(missing).is_err());
+        let mut invalid = json;
+        invalid["agents"]["personal"] = invalid["personal"].clone();
+        assert!(serde_json::from_value::<OwnerCatalog>(invalid).is_err());
+    }
 }

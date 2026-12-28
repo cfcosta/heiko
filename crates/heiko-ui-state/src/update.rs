@@ -522,8 +522,8 @@ impl Catalog {
         let kept = |plugin: &String, _: &mut _| !computer_only(plugin);
         self.plugin_data.retain(kept);
         self.settings.retain(|plugin| !computer_only(plugin));
-        for project in &mut self.projects {
-            project.plugins.retain(kept);
+        for (_, owner) in self.owners_mut() {
+            owner.plugins.retain(kept);
         }
         self.jobs.retain(|job| !computer_only(&job.plugin));
     }
@@ -638,12 +638,14 @@ mod tests {
             },
             8 => {
                 let mut catalog = Catalog::default();
-                let mut project = crate::catalog::Project::new(
-                    heiko_ui_plugin::OwnerId::Personal,
-                    "Personal",
-                );
-                project.plugins.insert(plugin, value());
-                catalog.projects.push(project);
+                let mut owners = crate::catalog::OwnerCatalog::new([(
+                    heiko_ui_plugin::agents::AgentId::allocate().scope(),
+                    "agent",
+                )]);
+                for (_, owner) in owners.iter_mut() {
+                    owner.plugins.insert(plugin.clone(), value());
+                }
+                catalog.owners = Some(owners);
                 HostUpdate::catalog(catalog)
             }
             9 => HostUpdate::PluginFetched {

@@ -33,7 +33,7 @@ pub struct Env<'a> {
     pub data: &'a PluginValue,
     pub settings: &'a PluginValue,
     /// Borrowed from the catalog so only views needing owner data look it up.
-    pub owners: &'a [crate::Project],
+    pub owners: Option<&'a crate::OwnerCatalog>,
     pub run: Option<&'a RunInfo>,
     pub params: &'a BTreeMap<String, String>,
     pub compact: bool,
