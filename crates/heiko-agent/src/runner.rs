@@ -631,18 +631,6 @@ fn fmt_meter_tokens(tokens: u64) -> String {
     }
 }
 
-/// What the model last said in `transcript`; nothing if it said nothing.
-pub(crate) fn last_text(transcript: &[Message]) -> String {
-    transcript
-        .iter()
-        .rev()
-        .find_map(|message| match message {
-            Message::Assistant(assistant) => Some(assistant.text()),
-            _ => None,
-        })
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use heiko_ai::message::{

@@ -73,9 +73,12 @@ default and stepwise drivers in `heiko_agent::testing::loop_model`.
        the next request goes in full.
    13. Loop while the model called tools, steering added messages, or a
        plugin continued the run.
-3. Store the run's completion before emitting `RunEnd`. Call each
-   plugin's `finish` and return the outcome. If the driver subsequently
-   fails, the supervisor preserves the stored completion.
+3. Store the run's completion before emitting `RunEnd`. Its text comes
+   from the last assistant message committed during this start. A resume
+   that produces no assistant message returns empty text even if history
+   contains an earlier answer. Call each plugin's `finish` and return the
+   outcome. If the driver subsequently fails, the supervisor preserves
+   the stored completion.
 
 ## External agents
 

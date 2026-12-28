@@ -781,6 +781,55 @@ mod tests {
         assert_eq!(after.exchanges().count(), 5);
     }
 
+    #[tokio::test]
+    async fn a_silent_resume_does_not_answer_with_the_previous_run() {
+        struct Silent;
+
+        #[async_trait]
+        impl ExternalAgent for Silent {
+            async fn run<'run>(
+                &self,
+                mut session: ExternalRunSession<'run>,
+            ) -> Result<RunResult<'run>, StoreError> {
+                session.start_turn().await;
+                session.finish(StopReason::Cancelled).await
+            }
+        }
+
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let llm = heiko_testing::scripted::ScriptedModel::new()
+            .turn(|t| t.text("earlier answer"));
+        let first = Agent::new(llm).run("first", &store).await.unwrap();
+        assert_eq!(first.text, "earlier answer");
+
+        let out = Agent::new(PanickingLlm)
+            .model("fake-cli/default")
+            .with_external_resolver(Arc::new(StaticResolver {
+                prefix: "fake-cli/",
+                backend: Arc::new(Silent),
+            }))
+            .resume(&first.run)
+            .run("second", &store)
+            .await
+            .unwrap();
+        assert_eq!(out.stop, StopReason::Cancelled);
+        assert_eq!(out.text, "");
+        let saved = store.run(&first.run.0).await.unwrap().unwrap();
+        assert_eq!(
+            saved.completion,
+            Some(heiko_store::Completion::Cancelled {
+                text: String::new()
+            })
+        );
+        // No assistant row was manufactured to hide the prior answer.
+        let history = store.transcript(&first.run.0).await.unwrap();
+        assert_eq!(history.len(), 3);
+        assert!(
+            matches!(&history[1], Message::Assistant(a) if a.text() == first.text)
+        );
+        assert!(matches!(&history[2], Message::User(_)));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn the_session_deadline_closes_a_stalled_external_call() {
         use std::time::Duration;

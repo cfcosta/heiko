@@ -162,7 +162,7 @@ impl From<&String> for Prompt {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Outcome {
     pub run: RunId,
-    /// The text of the last assistant message.
+    /// The last assistant text committed by this start, empty if it produced none.
     pub text: String,
     pub stop: StopReason,
     /// The model's usage over the run, cost included.

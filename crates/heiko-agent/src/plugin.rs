@@ -416,7 +416,7 @@ pub struct FinishedRun<'a> {
     pub stop: &'a StopReason,
     /// The run's usage, including its plugins.
     pub usage: &'a Usage,
-    /// The text of the last assistant message.
+    /// The last assistant text committed by this start, empty if it produced none.
     pub text: &'a str,
 }
 

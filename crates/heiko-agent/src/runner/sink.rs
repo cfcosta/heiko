@@ -32,7 +32,6 @@ use crate::{
         Clock,
         History,
         RunResult,
-        last_text,
         symbolic_handle_entry,
         turn_usage,
     },
@@ -71,6 +70,9 @@ pub(crate) struct Session<'run> {
     record: &'run mut RunRecord,
     pub history: History,
     pub own: Usage,
+    /// Only answers committed by this start can supply its completion.
+    /// The working transcript may include earlier runs and plugin edits.
+    text: String,
     turns_before: u32,
     taken: u32,
     started: Instant,
@@ -123,6 +125,7 @@ impl RunSink {
             record,
             history,
             own,
+            text: String::new(),
             turns_before,
             taken: 0,
             started,
@@ -235,6 +238,7 @@ impl RunSink {
         session.taken += 1;
         session.own += usage;
         if let Some(turn) = turn {
+            session.text = turn.answer().text();
             session.history.append_turn(turn);
         }
         Ok(())
@@ -473,10 +477,10 @@ impl RunSink {
             record,
             history,
             own,
+            text,
             ..
         } = session;
         let total = self.total_usage(&own);
-        let text = last_text(&history);
         self.save_charged().await?;
         let completion = match &stop {
             StopReason::Stop => Completion::Done { text: text.clone() },
