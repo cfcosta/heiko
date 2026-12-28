@@ -724,7 +724,7 @@ impl Host {
         Ok(map_checks(checks))
     }
 
-    /// Polls live status (`pull_status`, falling back to `checks`) across
+    /// Polls live status across
     /// all non-merged pull requests of `run` (including closed PRs so
     /// external reopens are observed — issue #17). Persists head-only and
     /// draft-only changes (issue #2), discards stale polls if `shipping_epoch`

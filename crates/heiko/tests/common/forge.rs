@@ -163,7 +163,7 @@ impl FakeForge {
             .insert(full_name.to_owned(), msg.to_owned());
     }
 
-    /// Injects a one-shot failure on the next `pull_status` (and `checks`) for
+    /// Injects a one-shot failure on the next `pull_status` for
     /// `full_name`.
     #[allow(dead_code)]
     pub fn fail_next_pull_status(&self, full_name: &str, msg: &str) {
@@ -449,11 +449,6 @@ impl Forge for FakeForge {
         Box::pin(async move {
             self.token()?;
             self.ask(format!("checks {full_name} {head}"));
-            if let Some(msg) =
-                self.fail_status.lock().unwrap().remove(full_name)
-            {
-                anyhow::bail!("{msg}");
-            }
             Ok(Checks::Passed)
         })
     }
@@ -467,7 +462,7 @@ impl Forge for FakeForge {
             self.token()?;
             self.ask(format!("pull_status {full_name} #{number}"));
             if let Some(msg) =
-                self.fail_status.lock().unwrap().get(full_name).cloned()
+                self.fail_status.lock().unwrap().remove(full_name)
             {
                 anyhow::bail!("{msg}");
             }

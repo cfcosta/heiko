@@ -572,6 +572,43 @@ fn issue_04_unshipped_local_work_blocks_merge_and_preserves_workspace_on_externa
 }
 
 #[test]
+fn a_status_outage_cannot_reopen_a_closed_pull_or_authorize_a_merge() {
+    let mut m = PrShippingMachine::new();
+    commit_file(&mut m, "change.txt", "review\n");
+    let run = m.run.clone();
+    let shipped = m.prepare_and_ship(&run, false, false);
+    let number = shipped.state.number_and_url().unwrap().0;
+    m.forge
+        .set_pull_state("cfcosta/api", number, PullState::Closed);
+    let (closed, _) = m.refresh(&run);
+    assert!(matches!(closed.unwrap().state, PrState::Closed { .. }));
+    m.forge
+        .fail_next_pull_status("cfcosta/api", "transient 503");
+    let before = m.forge.asked().len();
+    let error = m
+        .host()
+        .block_on(m.host().refresh_pull_requests(&run))
+        .unwrap_err();
+    assert!(error.to_string().contains("transient 503"));
+    assert_eq!(
+        m.forge.asked().len(),
+        before + 1,
+        "a checks reply cannot establish PR status"
+    );
+    let restored = m.restart_and_restore();
+    assert!(matches!(restored[0].1.state, PrState::Closed { .. }));
+    let before = m.forge.asked().len();
+    assert!(m.try_merge(&run).is_err());
+    assert_eq!(m.forge.asked().len(), before);
+    m.forge
+        .set_pull_state("cfcosta/api", number, PullState::Open);
+    assert!(matches!(
+        m.refresh(&run).0.unwrap().state,
+        PrState::Opened { .. }
+    ));
+}
+
+#[test]
 fn merge_reserves_the_session_until_the_forge_replies() {
     let mut m = PrShippingMachine::new();
     commit_file(&mut m, "change.txt", "merge me\n");

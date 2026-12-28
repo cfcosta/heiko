@@ -1358,53 +1358,38 @@ impl<'a> ShippingCoordinator<'a> {
                 continue;
             }
             let before = pr.clone();
-            let next_state =
-                match forge.pull_status(&pr.forge_repo, pr.number).await {
-                    Ok(status) => match status.state {
-                        PullState::Merged => {
-                            pr.draft = false;
-                            pr.push_error = None;
-                            PrState::Merged {
-                                number: pr.number,
-                                url: pr.url.clone(),
-                            }
-                        }
-                        PullState::Closed => {
-                            pr.draft = false;
-                            PrState::Closed {
-                                number: pr.number,
-                                url: pr.url.clone(),
-                            }
-                        }
-                        PullState::Open | PullState::Draft => {
-                            pr.draft = status.state == PullState::Draft;
-                            if !status.head_sha.is_empty() {
-                                pr.head = status.head_sha;
-                            }
-                            pr.checks_on = Some(pr.head.clone());
-                            PrState::Opened {
-                                number: pr.number,
-                                url: pr.url.clone(),
-                                checks: map_checks(status.checks),
-                                review: map_review(status.review),
-                                mergeable: status.mergeable.unwrap_or(true),
-                            }
-                        }
-                    },
-                    Err(_) => {
-                        let checks =
-                            forge.checks(&pr.forge_repo, &pr.head).await?;
-                        pr.checks_on = Some(pr.head.clone());
-                        PrState::Opened {
-                            number: pr.number,
-                            url: pr.url.clone(),
-                            checks: map_checks(checks),
-                            review: Review::None,
-                            mergeable: true,
-                        }
+            let status = forge.pull_status(&pr.forge_repo, pr.number).await?;
+            pr.state = match status.state {
+                PullState::Merged => {
+                    pr.draft = false;
+                    pr.push_error = None;
+                    PrState::Merged {
+                        number: pr.number,
+                        url: pr.url.clone(),
                     }
-                };
-            pr.state = next_state;
+                }
+                PullState::Closed => {
+                    pr.draft = false;
+                    PrState::Closed {
+                        number: pr.number,
+                        url: pr.url.clone(),
+                    }
+                }
+                PullState::Open | PullState::Draft => {
+                    pr.draft = status.state == PullState::Draft;
+                    if !status.head_sha.is_empty() {
+                        pr.head = status.head_sha;
+                    }
+                    pr.checks_on = Some(pr.head.clone());
+                    PrState::Opened {
+                        number: pr.number,
+                        url: pr.url.clone(),
+                        checks: map_checks(status.checks),
+                        review: map_review(status.review),
+                        mergeable: status.mergeable == Some(true),
+                    }
+                }
+            };
             // Issue #2: compare full OpenPr (draft, head, state, etc.).
             if *pr != before {
                 changed = true;
@@ -1438,6 +1423,26 @@ impl<'a> ShippingCoordinator<'a> {
 
         // Issue #29: reject if any non-merged PR (primary or sibling) is draft.
         for pr in &list {
+            if matches!(
+                pr.state,
+                PrState::Opened {
+                    mergeable: false,
+                    ..
+                }
+            ) {
+                anyhow::bail!(
+                    "Pull request {}#{} is not ready to merge",
+                    pr.forge_repo,
+                    pr.number
+                );
+            }
+            if matches!(pr.state, PrState::Closed { .. }) {
+                anyhow::bail!(
+                    "Pull request {}#{} is closed",
+                    pr.forge_repo,
+                    pr.number
+                );
+            }
             if !matches!(pr.state, PrState::Merged { .. }) && pr.draft {
                 anyhow::bail!(
                     "Cannot merge: {}#{} is still a draft pull request",
