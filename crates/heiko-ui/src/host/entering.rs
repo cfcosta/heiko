@@ -125,36 +125,25 @@ impl Target {
             tokio::fs::create_dir_all(&dir).await?;
             return Ok(Resources {
                 dir,
-                services: services.offer(names::RUN_COMMANDS, RunCommands::Off),
+                services,
                 plugins: Vec::new(),
             });
         };
         let repository = host.repository(repo).await?;
         let workspace = repository.run_workspace(name)?;
         host.attach_keep_push_commit_hook(run.clone(), &workspace.turns);
-        let commands = match self.owner {
-            // A checkout grants file changes. Never inherit a person's
-            // shell, repo launcher or environment from the checkout.
-            Owner::Agent(_) => RunCommands::Off,
-            Owner::Personal(_) => match host.launcher_of(repo).await {
-                Some(launcher) => {
-                    let repo_launcher = host
-                        .repo_launcher(
-                            repo,
-                            repository.as_ref(),
-                            launcher.clone(),
-                        )
-                        .await;
-                    services =
-                        services.offer(names::REPO_LAUNCHER, repo_launcher);
-                    RunCommands::Through(launcher)
-                }
+        if let Owner::Personal(_) = self.owner {
+            let commands = match host.launcher_of(repo).await {
+                Some(launcher) => RunCommands::Through(
+                    host.repo_launcher(repo, repository.as_ref(), launcher)
+                        .await,
+                ),
                 None => RunCommands::Direct,
-            },
-        };
+            };
+            services = services.offer(names::RUN_COMMANDS, commands);
+        }
         services = services
             .offer(names::TURN_HOOKS, workspace.turns)
-            .offer(names::RUN_COMMANDS, commands)
             .offer(names::REPO_TREE, workspace.tree);
 
         Ok(Resources {

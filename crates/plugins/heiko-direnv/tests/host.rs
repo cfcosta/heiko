@@ -135,6 +135,48 @@ impl Fixture {
 
 const PROBE: &str = "export HEIKO_PROBE=1\n";
 
+#[test]
+fn a_checkout_alone_cannot_start_an_environment() {
+    use heiko_ui_plugin::{HostHalf, WorkspaceDir};
+    let fixture = Fixture::new();
+    let host = fixture.host(Some(fixture.direnv(&[])));
+    let dir = fixture.workspace("unprivileged", Some(PROBE));
+    let mut run = heiko_ui_plugin::testing::run_ctx();
+    run.checkout = Some(fixture.repo.clone());
+    run.services = Services::default().with(WorkspaceDir(dir));
+    let plugins = fixture
+        .runtime
+        .block_on(heiko_direnv::DirenvHost.agent_plugins(
+            &host,
+            &run,
+            &Default::default(),
+        ))
+        .unwrap();
+    assert!(
+        plugins.is_empty(),
+        "A file grant started a shell environment"
+    );
+    let launcher = fixture
+        .runtime
+        .block_on(host.launcher(&fixture.repo))
+        .unwrap();
+    run.services = run.services.with(heiko_ui_plugin::RunCommands::Through(
+        heiko_ui_plugin::RepoLauncher {
+            launcher,
+            dir: fixture.repo.checkout.clone(),
+        },
+    ));
+    let plugins = fixture
+        .runtime
+        .block_on(heiko_direnv::DirenvHost.agent_plugins(
+            &host,
+            &run,
+            &Default::default(),
+        ))
+        .unwrap();
+    assert_eq!(plugins.len(), 1);
+}
+
 fn wait_for(host: &Host, dir: &Path, status: &Status) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while &host.status(dir) != status {

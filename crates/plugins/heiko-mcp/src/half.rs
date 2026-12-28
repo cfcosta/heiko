@@ -1424,7 +1424,12 @@ impl HostHalf for McpHost {
             host.fresh(
                 &loaded,
                 true,
-                run.services.get::<heiko_ui_plugin::RepoLauncher>(),
+                match run.services.get::<heiko_ui_plugin::RunCommands>() {
+                    Some(heiko_ui_plugin::RunCommands::Through(launcher)) => {
+                        Some(launcher)
+                    }
+                    _ => None,
+                },
             )
         };
         Ok(vec![Box::new(RunServers {

@@ -28,6 +28,10 @@ impl HostHalf for DirenvHost {
         run: &RunCtx,
         _settings: &Settings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
+        let Some(heiko_ui_plugin::RunCommands::Through(_)) = run.services.get()
+        else {
+            return Ok(Vec::new());
+        };
         if !host.installed() {
             return Ok(Vec::new());
         }

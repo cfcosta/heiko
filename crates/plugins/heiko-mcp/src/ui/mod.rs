@@ -463,7 +463,7 @@ impl UiPlugin for McpUi {
                 heiko_ui_plugin::services::names::OUTSIDE_TOOLS,
                 heiko_ui_plugin::services::names::OUTSIDE_RESOURCES,
                 heiko_ui_plugin::services::names::AGENT_SERVERS,
-                heiko_ui_plugin::services::names::REPO_LAUNCHER,
+                heiko_ui_plugin::services::names::RUN_COMMANDS,
             ])
     }
 

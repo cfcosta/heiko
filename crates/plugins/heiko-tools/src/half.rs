@@ -152,11 +152,9 @@ impl HostHalf for ToolsHost {
         };
         let tools = match run.services.get::<RunCommands>() {
             Some(RunCommands::Through(launcher)) => {
-                tools.with_launcher(launcher.clone())
+                tools.with_launcher(launcher.launcher.clone())
             }
-            Some(RunCommands::Off) | None => {
-                tools.without(Tool::ExecCommand).without(Tool::WriteStdin)
-            }
+            None => tools.without(Tool::ExecCommand).without(Tool::WriteStdin),
             Some(RunCommands::Direct) => tools,
         };
         // An agent's runs reach the network with `http`, its keys named

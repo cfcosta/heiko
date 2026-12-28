@@ -21,7 +21,7 @@ pub mod names {
     pub const SKILLS_DIR: &str = "heiko.skills-dir";
     /// What a run's turns leave in its workspace ([`crate::TurnHooks`]).
     pub const TURN_HOOKS: &str = "heiko.turn-hooks";
-    /// The commands a run leaves running ([`crate::RunCommands`]).
+    /// Permission to run local commands ([`crate::RunCommands`]).
     pub const RUN_COMMANDS: &str = "heiko.run-commands";
     /// Wakes a run that waits ([`crate::RunWake`]).
     pub const RUN_WAKE: &str = "heiko.run-wake";
@@ -31,9 +31,6 @@ pub mod names {
     /// That the run executes through an external CLI agent runtime
     /// ([`crate::ExternalRun`]).
     pub const EXTERNAL_AGENT: &str = "heiko.external-agent";
-    /// What a repository's agent commands start through
-    /// ([`crate::RepoLauncher`]).
-    pub const REPO_LAUNCHER: &str = "heiko.repo-launcher";
     /// The host's conversations ([`crate::Conversations`]).
     pub const CONVERSATIONS: &str = "heiko.conversations";
     /// Tools outside any run ([`crate::OutsideTools`]).
@@ -72,7 +69,7 @@ pub mod names {
     pub const INFER_PLUGINS: &str = "heiko.infer-plugins";
 
     /// Every service the host offers by name.
-    pub const ALL: [&str; 24] = [
+    pub const ALL: &[&str] = &[
         WORKSPACE_DIR,
         SKILLS_DIR,
         TURN_HOOKS,
@@ -80,7 +77,6 @@ pub mod names {
         RUN_WAKE,
         ACTOR,
         EXTERNAL_AGENT,
-        REPO_LAUNCHER,
         CONVERSATIONS,
         OUTSIDE_TOOLS,
         OUTSIDE_RESOURCES,

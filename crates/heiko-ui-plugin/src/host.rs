@@ -181,26 +181,13 @@ pub struct SkillsDir(pub PathBuf);
 /// name in their place.
 pub const SHIPPED_SKILLS: &str = "skills";
 
-/// How a run's commands start. The host puts it in
-/// [`RunCtx::services`] for each run with a workspace.
-#[derive(Clone)]
+/// Permission to run local commands. Only a personal checkout receives
+/// this service. A wrapped launcher also supplies the working directory
+/// for settings-defined servers that start per checkout.
+#[derive(Clone, Debug)]
 pub enum RunCommands {
-    /// As they are, with no environment from plugins.
     Direct,
-    /// Through the launcher plugins give the repository, joined.
-    Through(Arc<dyn heiko_agent::launch::Launcher>),
-    /// Not at all: an agent's repository without a sandbox (ADR 0037).
-    Off,
-}
-
-impl std::fmt::Debug for RunCommands {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Direct => "Direct",
-            Self::Through(_) => "Through",
-            Self::Off => "Off",
-        })
-    }
+    Through(RepoLauncher),
 }
 
 /// What wakes a run with heiko's message, such as a background command's
@@ -302,11 +289,7 @@ impl TryFrom<String> for AgentName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExternalRun;
 
-/// What the repository's own commands start through, besides a run's:
-/// the launcher plugins give it, joined, and the directory its servers
-/// start in, the main workspace. The host puts it in
-/// [`RunCtx::services`] when a plugin gives one; heiko-mcp starts the
-/// repository's stdio servers through it.
+/// A checkout's command launcher and the main workspace directory.
 #[derive(Clone)]
 pub struct RepoLauncher {
     pub launcher: std::sync::Arc<dyn heiko_agent::launch::Launcher>,
