@@ -12,19 +12,11 @@ use heiko_crdt::{
 use heiko_ui_plugin::UiEvent;
 use heiko_ui_state::{
     WorkspaceEvent,
-    class_a::{ClassAState, is_draft_key, wall_nanos_at},
+    class_a::{ClassAState, is_draft_key},
 };
 use serde_json::Value;
 
 use super::*;
-
-pub(crate) fn crdt_wall_nanos_at(time: std::time::SystemTime) -> WallNanos {
-    wall_nanos_at(time)
-}
-
-fn now_wall() -> WallNanos {
-    crdt_wall_nanos_at(std::time::SystemTime::now())
-}
 
 /// Unknown disk formats fail in the decoder, before a replica can be used.
 #[derive(Clone, minicbor::Encode, minicbor::Decode)]
@@ -53,21 +45,21 @@ fn merge_incoming(
 ) -> ClassAState {
     match incoming {
         Some((stamp, Some(delta))) => {
-            let now = now_wall();
-            persisted.hlc.receive_wall(stamp, now);
+            let now = WallNanos::now();
+            persisted.hlc.receive(stamp, now);
             if let Some(max) = delta.max_hlc() {
-                persisted.hlc.receive_wall(max, now);
+                persisted.hlc.receive(max, now);
             }
             persisted.state.join(delta.clone());
             delta
         }
         Some((stamp, None)) => {
-            persisted.hlc.receive_wall(stamp, now_wall());
+            persisted.hlc.receive(stamp, WallNanos::now());
             let replica = persisted.hlc.replica();
             fallback(&mut persisted.state, replica, stamp)
         }
         None => {
-            let stamp = persisted.hlc.tick_wall(now_wall());
+            let stamp = persisted.hlc.tick(WallNanos::now());
             let replica = persisted.hlc.replica();
             fallback(&mut persisted.state, replica, stamp)
         }
@@ -294,7 +286,7 @@ impl Host {
         let mut guard = self.crdt.lock().expect("not poisoned");
         let before = guard.state.root_hash();
         if let Some(max) = remote.max_hlc() {
-            guard.hlc.receive_wall(max, now_wall());
+            guard.hlc.receive(max, WallNanos::now());
         }
         guard.state.join(remote);
         let changed = guard.state.root_hash() != before;
@@ -356,10 +348,7 @@ mod tests {
         drop(host);
         let reopened = open();
         let after = reopened.crdt.lock().unwrap().hlc.last();
-        assert_eq!(
-            (after.millis, after.logical),
-            (before.millis, before.logical)
-        );
+        assert_eq!((after.wall, after.logical), (before.wall, before.logical));
         assert_ne!(after.replica, before.replica);
         assert_eq!(
             reopened.ui_state().get(PLUGIN, "draft.new.personal"),

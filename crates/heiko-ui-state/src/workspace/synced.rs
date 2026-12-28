@@ -124,7 +124,7 @@ impl Synced {
             crdt,
         } = synced;
         if let Some(max) = crdt.max_hlc() {
-            hlc.receive(max, now);
+            hlc.receive(max, heiko_crdt::WallNanos::from_nanos(now));
         }
         self.crdt.join(crdt);
         crate::plugins::know(&catalog.plugins);
@@ -286,7 +286,7 @@ impl Synced {
             }
             HostUpdate::ClassADelta(delta) => {
                 if let Some(max) = delta.max_hlc() {
-                    hlc.receive(max, now);
+                    hlc.receive(max, heiko_crdt::WallNanos::from_nanos(now));
                 }
                 out.runs_shape_changed = !delta.closed.is_empty();
                 self.crdt.join((**delta).clone());

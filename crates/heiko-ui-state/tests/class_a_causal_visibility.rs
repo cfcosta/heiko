@@ -139,13 +139,13 @@ fn class_a_x_then_y_causal_visibility_and_partial_delivery_recovery() {
     let mut host_ws = HeadlessWorkspace::new(host_id);
 
     // Host performs `x` then dependent `y` (across keys & Class A fields).
-    let t1 = host_clock.tick_wall(WallNanos::from_nanos(1_000_000));
+    let t1 = host_clock.tick(WallNanos::from_nanos(1_000_000));
     let delta_x =
         host_ws
             .synced
             .crdt
             .set_ui("p", "x", Some(Value::from(1)), host_id, t1);
-    let t2 = host_clock.tick_wall(WallNanos::from_nanos(2_000_000));
+    let t2 = host_clock.tick(WallNanos::from_nanos(2_000_000));
     let mut delta_y =
         host_ws
             .synced
@@ -226,7 +226,7 @@ fn class_a_causal_visibility_and_sec_recovery_against_history_oracle(
 
     for step in 0..steps {
         wall_ns += tc.draw(gs::integers::<u64>().min_value(1).max_value(1_000));
-        let hlc = host_clock.tick_wall(WallNanos::from_nanos(wall_ns));
+        let hlc = host_clock.tick(WallNanos::from_nanos(wall_ns));
         // Causal base: every previous op on this writer happened-before `step`.
         let deps: Vec<usize> = (0..step).collect();
         let (op, delta) = match tc.draw(gs::integers::<u8>().max_value(1)) {

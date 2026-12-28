@@ -1502,11 +1502,23 @@ fn issue_72_disjoint_edit_to_preserves_middle_id_against_concurrent_delete() {
     assert_eq!(a.text(), "[AC]");
 
     // Same regression at the `DraftSlot` adapter boundary.
-    let t0 = Hlc::new(10, 0, r_a);
+    let t0 = Hlc::new(crate::WallNanos::from_nanos(10), 0, r_a);
     let mut slot_a = DraftSlot::new_active("[abc]", r_a, t0);
     let mut slot_b = slot_a.clone();
-    let ds_a = slot_a.edit_to("[AbC]", r_a, Hlc::new(11, 0, r_a)).unwrap();
-    let ds_b = slot_b.edit_to("[ac]", r_b, Hlc::new(12, 0, r_b)).unwrap();
+    let ds_a = slot_a
+        .edit_to(
+            "[AbC]",
+            r_a,
+            Hlc::new(crate::WallNanos::from_nanos(11), 0, r_a),
+        )
+        .unwrap();
+    let ds_b = slot_b
+        .edit_to(
+            "[ac]",
+            r_b,
+            Hlc::new(crate::WallNanos::from_nanos(12), 0, r_b),
+        )
+        .unwrap();
     slot_a.join(ds_b);
     slot_b.join(ds_a);
     assert_eq!(slot_a, slot_b);

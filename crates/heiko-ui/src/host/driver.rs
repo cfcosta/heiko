@@ -1140,7 +1140,11 @@ mod tests {
 
     fn phone_ui_edit(ts: u64, value: &str) -> WorkspaceEvent {
         let phone_replica = heiko_crdt::dot::ReplicaId::random();
-        let stamp = heiko_crdt::dot::Hlc::new(ts, 0, phone_replica);
+        let stamp = heiko_crdt::dot::Hlc::new(
+            heiko_crdt::WallNanos::from_nanos(ts),
+            0,
+            phone_replica,
+        );
         let mut delta = heiko_ui_state::class_a::ClassAState::new();
         delta.set_ui(
             "todo",

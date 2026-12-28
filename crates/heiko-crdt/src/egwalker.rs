@@ -36,7 +36,7 @@ use std::{
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
-    dot::{Dot, DotContext, Hlc, HlcClock, ReplicaId},
+    dot::{Dot, DotContext, Hlc, ReplicaId},
     store::JoinSemilattice,
 };
 
@@ -1595,9 +1595,7 @@ fn next_strictly_after(prev: Hlc, candidate: Hlc, replica: ReplicaId) -> Hlc {
     if candidate > prev {
         candidate
     } else {
-        let mut clock =
-            HlcClock::from_last(Hlc::new(prev.millis, prev.logical, replica));
-        clock.receive(prev, candidate.millis)
+        prev.after(candidate.wall, replica)
     }
 }
 

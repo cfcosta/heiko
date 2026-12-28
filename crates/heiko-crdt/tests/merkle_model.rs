@@ -18,6 +18,7 @@ use heiko_crdt::{
     RootDigest,
     ValueHashMismatch,
     VerifiedReconciler,
+    WallNanos,
     ZERO_HASH,
     canonical,
     pack_merkle_puts,
@@ -290,7 +291,7 @@ struct PhoneNode {
     /// Pairing auth token (rotates on revoke/re-pair; `replica_id` stays!).
     token_epoch: u32,
     clock: HlcClock,
-    wall_ms: u64,
+    wall_ns: u64,
     online: bool,
     crdt: SharedCrdt,
     intents: PendingIntents,
@@ -305,7 +306,7 @@ impl PhoneNode {
             replica_id,
             token_epoch: 1,
             clock: HlcClock::new(replica_id),
-            wall_ms: 1_000,
+            wall_ns: 1_000,
             online: true,
             crdt: SharedCrdt::default(),
             intents: PendingIntents::new(replica_id),
@@ -351,7 +352,7 @@ impl PhoneNode {
 struct OfflineCrdtSyncMachine {
     host_id: ReplicaId,
     host_clock: HlcClock,
-    host_wall_ms: u64,
+    host_wall_ns: u64,
     host_crdt: SharedCrdt,
     host_executed: ExecutedIntents,
     host_catalog: MerkleMap,
@@ -374,7 +375,7 @@ impl OfflineCrdtSyncMachine {
         Self {
             host_id,
             host_clock: HlcClock::new(host_id),
-            host_wall_ms: 1_000,
+            host_wall_ns: 1_000,
             host_crdt: SharedCrdt::default(),
             host_executed: ExecutedIntents::new(),
             host_catalog: MerkleMap::new(),
@@ -427,7 +428,7 @@ impl OfflineCrdtSyncMachine {
         self.phones[idx].crdt.join(host_rx);
 
         // Advance HLC clocks on both sides from observed stamps.
-        let phone_wall = self.phones[idx].wall_ms;
+        let phone_wall = self.phones[idx].wall_ns;
         for (_, (stamp, _)) in self
             .host_crdt
             .ui
@@ -437,8 +438,11 @@ impl OfflineCrdtSyncMachine {
             .values()
             .flat_map(|f| f.iter())
         {
-            self.phones[idx].clock.receive(*stamp, phone_wall);
-            self.host_clock.receive(*stamp, self.host_wall_ms);
+            self.phones[idx]
+                .clock
+                .receive(*stamp, WallNanos::from_nanos(phone_wall));
+            self.host_clock
+                .receive(*stamp, WallNanos::from_nanos(self.host_wall_ns));
         }
 
         // 2. Class C: Drain pending intents with exactly-once host execution
@@ -473,11 +477,13 @@ impl OfflineCrdtSyncMachine {
         let bool_val = tc.draw(gs::booleans());
 
         let (crdt, replica, stamp) = if who == 0 {
-            let stamp = self.host_clock.tick(self.host_wall_ms);
+            let stamp = self
+                .host_clock
+                .tick(WallNanos::from_nanos(self.host_wall_ns));
             (&mut self.host_crdt, self.host_id, stamp)
         } else {
             let p = &mut self.phones[who - 1];
-            let stamp = p.clock.tick(p.wall_ms);
+            let stamp = p.clock.tick(WallNanos::from_nanos(p.wall_ns));
             (&mut p.crdt, p.replica_id, stamp)
         };
         match kind {
@@ -530,16 +536,16 @@ impl OfflineCrdtSyncMachine {
             tc.draw(gs::integers::<i64>().min_value(-5000).max_value(5000));
         match tc.draw(gs::integers::<u8>().max_value(2)) {
             0 => {
-                self.host_wall_ms =
-                    self.host_wall_ms.saturating_add_signed(delta);
+                self.host_wall_ns =
+                    self.host_wall_ns.saturating_add_signed(delta);
             }
             1 => {
-                self.phones[0].wall_ms =
-                    self.phones[0].wall_ms.saturating_add_signed(delta);
+                self.phones[0].wall_ns =
+                    self.phones[0].wall_ns.saturating_add_signed(delta);
             }
             _ => {
-                self.phones[1].wall_ms =
-                    self.phones[1].wall_ms.saturating_add_signed(delta);
+                self.phones[1].wall_ns =
+                    self.phones[1].wall_ns.saturating_add_signed(delta);
             }
         }
     }

@@ -481,10 +481,10 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
     );
 }
 
-// ── Issue #57: Scope New Run drafts by project ──
+// ── Issue #57: Scope New Run drafts by owner ──
 
 #[test]
-fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
+fn new_run_drafts_follow_their_owner_across_replicas() {
     let catalog = make_catalog(&[
         ("personal", "Project A"),
         ("agent-0199b283-f06a-722b-8c75-476700ee0004", "Project B"),
@@ -504,33 +504,13 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
         Route::NewRun,
     );
 
-    // Seed a legacy unscoped `draft.new` in CRDT: project-scoped New Run must
-    // NOT copy or display it.
-    let mut legacy_delta = ClassAState::new();
-    let legacy_stamp =
-        heiko_crdt::dot::Hlc::new(50, 0, ReplicaId::from_bytes([99; 16]));
-    let delta = legacy_delta.set_ui(
-        COMPOSER_DRAFT_PLUGIN,
-        "draft.new",
-        Some(serde_json::Value::String("legacy text".into())),
-        ReplicaId::from_bytes([99; 16]),
-        legacy_stamp,
-    );
-    desktop
-        .state_mut()
-        .apply_host_update(&HostUpdate::ClassADelta(Box::new(delta)), 60);
     assert_eq!(
         desktop.state().with_workspace(|ws| ws.composer_draft_key()),
         Some("draft.new.personal".to_owned())
     );
-    assert_eq!(
-        desktop.state().composer_text(),
-        "",
-        "legacy draft.new must not leak into proj-a"
-    );
 
-    // Desktop and phone editing New Run in proj-a share `draft.new.personal`.
-    desktop.click("composer-input").expect("focus proj-a");
+    // Desktop and phone editing New Run in personal share `draft.new.personal`.
+    desktop.click("composer-input").expect("focus personal");
     type_str(&mut desktop, "Alpha draft");
     let d_a =
         extract_class_a_deltas(&desktop.state_mut().take_workspace_events());
@@ -541,7 +521,7 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     }
     assert_eq!(phone.state().composer_text(), "Alpha draft");
 
-    // Switch desktop to proj-b and open New Run -> separate slot `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
+    // Switch desktop to the agent and open New Run -> separate slot `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
     desktop.state_mut().select_owner(
         "agent-0199b283-f06a-722b-8c75-476700ee0004"
             .parse()
@@ -558,19 +538,19 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     );
     assert_eq!(desktop.state().composer_text(), "");
 
-    desktop.click("composer-input").expect("focus proj-b");
+    desktop.click("composer-input").expect("focus the agent");
     type_str(&mut desktop, "Beta draft");
     let _ = desktop.state_mut().take_workspace_events();
 
-    // Switching back to proj-a restores Alpha draft.
+    // Switching back to personal restores Alpha draft.
     desktop.state_mut().select_owner(OwnerId::Personal);
     desktop.state_mut().navigate_workspace(Route::NewRun);
     desktop.invalidate();
     desktop.settle();
     assert_eq!(desktop.state().composer_text(), "Alpha draft");
 
-    // Submitting in proj-a clears `draft.new.personal` without affecting `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
-    desktop.click("composer-submit").expect("submit proj-a");
+    // Submitting in personal clears `draft.new.personal` without affecting `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
+    desktop.click("composer-submit").expect("submit personal");
     let _ = desktop.state_mut().take_workspace_events();
     assert_eq!(desktop.state().composer_text(), "");
 
@@ -585,7 +565,7 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     assert_eq!(
         desktop.state().composer_text(),
         "Beta draft",
-        "clearing proj-a draft must not affect proj-b draft"
+        "clearing personal draft must not affect the agent draft"
     );
 }
 
@@ -1063,7 +1043,11 @@ fn issue_58_non_secret_plugin_input_syncs_and_secret_stays_local() {
         "api_key.draft",
         Some(serde_json::Value::String("forged-remote".into())),
         ReplicaId::from_bytes([99; 16]),
-        heiko_crdt::dot::Hlc::new(999, 0, ReplicaId::from_bytes([99; 16])),
+        heiko_crdt::dot::Hlc::new(
+            heiko_crdt::WallNanos::from_nanos(999),
+            0,
+            ReplicaId::from_bytes([99; 16]),
+        ),
     );
     rt_a.state.apply_host_update(
         &HostUpdate::ClassADelta(Box::new(forged_delta)),
@@ -1201,7 +1185,7 @@ impl LiveDraftSyncModel {
     }
 
     #[rule(weight = 2)]
-    fn switch_project(&mut self, tc: hegel::TestCase) {
+    fn switch_owner(&mut self, tc: hegel::TestCase) {
         let peer = tc.draw(hegel::generators::integers::<u8>().max_value(1));
         let proj = tc.draw(hegel::generators::sampled_from(vec![
             "personal",
@@ -1352,18 +1336,10 @@ impl LiveDraftSyncModel {
             });
             assert!(!secret_in_crdt);
 
-            // 3. NewRun draft key is always project-scoped (never legacy draft.new).
             if peer.route() == Route::NewRun {
-                let key = peer.with_workspace(|ws| ws.composer_draft_key());
-                assert!(
-                    matches!(
-                        key.as_deref(),
-                        Some(
-                            "draft.new.personal"
-                                | "draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004"
-                        )
-                    ),
-                    "project-scoped NewRun must never use legacy draft.new, got {key:?}"
+                assert_eq!(
+                    peer.with_workspace(|ws| ws.composer_draft_key()),
+                    Some(format!("draft.new.{}", peer.active_owner()))
                 );
             }
         }
@@ -1685,7 +1661,7 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
                 .unwrap(),
         );
         desktop.state_mut().navigate_workspace(Route::NewRun);
-        desktop.set_composer("other project");
+        desktop.set_composer("other owner");
         send_deltas(&mut desktop, &mut phone, 100);
 
         desktop.state_mut().select_owner(OwnerId::Personal);
@@ -1729,7 +1705,7 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
                     .unwrap(),
             );
             runner.state_mut().navigate_workspace(Route::NewRun);
-            assert_eq!(runner.state().composer_text(), "other project");
+            assert_eq!(runner.state().composer_text(), "other owner");
         }
     }
 }

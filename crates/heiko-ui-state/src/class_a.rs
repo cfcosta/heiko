@@ -15,12 +15,12 @@
 //!   `(run_id, plugin, subkey) -> Value` so stale offline edits never
 //!   overwrite newer ones.
 
-use std::{collections::BTreeMap, time::SystemTime};
+use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_crdt::{
     canonical::{self, Hash},
-    dot::{Hlc, ReplicaId},
+    dot::{Hlc, ReplicaId, WallNanos},
     egwalker::DraftSlot,
     store::JoinSemilattice,
     types::CausalLwwMap,
@@ -45,20 +45,7 @@ pub fn is_draft_key(plugin: &str, key: &str) -> bool {
         && (key.ends_with(".draft") || key.starts_with("draft."))
 }
 
-pub use heiko_crdt::dot::WallNanos;
-
-/// Converts an injected [`SystemTime`] to the typed [`WallNanos`] unit used
-/// at every Class A / HLC boundary (desktop, host, headless, and phone).
-pub fn wall_nanos_at(time: SystemTime) -> WallNanos {
-    WallNanos::from_system_time(time)
-}
-
-/// Current wall-clock time in nanoseconds since UNIX epoch, used as the
-/// physical component of [`heiko_crdt::dot::HlcClock::tick`] and [`heiko_crdt::dot::HlcClock::receive`].
-///
-/// Nanosecond precision distinguishes sequential edits microseconds apart
-/// across disconnected devices without waiting, while fitting in `u64` until
-/// the year 2554.
+/// Current wall time in nanoseconds for the UI event loop.
 pub fn now_nanos() -> u64 {
     WallNanos::now().as_nanos()
 }
@@ -374,7 +361,13 @@ mod tests {
             ("null", Some(Value::Null)),
             ("view", Some(view.clone())),
         ] {
-            state.set_ui("p", key, value, clock.replica(), clock.tick(1));
+            state.set_ui(
+                "p",
+                key,
+                value,
+                clock.replica(),
+                clock.tick(WallNanos::from_nanos(1)),
+            );
         }
         let bytes = minicbor::to_vec(&state).unwrap();
         let read: ClassAState = minicbor::decode(&bytes).unwrap();
@@ -395,7 +388,7 @@ mod tests {
             tc.draw(gs::integers().min_value(0).max_value(max_ops));
         for _ in 0..ops {
             let wall: u64 = tc.draw(gs::integers().min_value(1).max_value(50));
-            let stamp = clock.tick(wall);
+            let stamp = clock.tick(WallNanos::from_nanos(wall));
             let rep = clock.replica();
             match tc.draw(gs::integers::<u8>().max_value(3)) {
                 0 => {
@@ -551,9 +544,9 @@ mod tests {
         let mut phone_clock = HlcClock::new(r_phone);
         let mut comp_clock = HlcClock::new(r_comp);
 
-        let t1 = phone_clock.tick(100);
-        let t2 = comp_clock.tick(200);
-        let t3 = comp_clock.tick(300);
+        let t1 = phone_clock.tick(WallNanos::from_nanos(100));
+        let t2 = comp_clock.tick(WallNanos::from_nanos(200));
+        let t3 = comp_clock.tick(WallNanos::from_nanos(300));
 
         let mut phone = ClassAState::new();
         let mut comp = ClassAState::new();
@@ -598,24 +591,24 @@ mod tests {
             "title.draft",
             Some(json!("hello")),
             r_comp,
-            cc.tick(100),
+            cc.tick(WallNanos::from_nanos(100)),
         );
         phone.join(d0);
-        pc.receive(comp.max_hlc().unwrap(), 100);
+        pc.receive(comp.max_hlc().unwrap(), WallNanos::from_nanos(100));
 
         let d_phone = phone.set_ui(
             "p",
             "title.draft",
             Some(json!("hello world")),
             r_phone,
-            pc.tick(200),
+            pc.tick(WallNanos::from_nanos(200)),
         );
         let d_comp = comp.set_ui(
             "p",
             "title.draft",
             Some(json!("well, hello")),
             r_comp,
-            cc.tick(250),
+            cc.tick(WallNanos::from_nanos(250)),
         );
         comp.join(d_phone);
         phone.join(d_comp);
@@ -633,14 +626,14 @@ mod tests {
             "draft.name",
             Some(json!("away")),
             r_phone,
-            pc.tick(300),
+            pc.tick(WallNanos::from_nanos(300)),
         );
         let db = b.set_ui(
             "p",
             "draft.name",
             Some(json!("later")),
             r_comp,
-            cc.tick(400),
+            cc.tick(WallNanos::from_nanos(400)),
         );
         a.join(db);
         b.join(da);

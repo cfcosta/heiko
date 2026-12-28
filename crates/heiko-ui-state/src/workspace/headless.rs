@@ -1129,7 +1129,7 @@ impl HeadlessWorkspace {
     /// Hide a conversation on all devices. The session continues and
     /// remains available in History.
     pub fn close_run(&mut self, run: &RunId, now: u64) -> WorkspaceEvent {
-        let stamp = self.hlc.tick(now);
+        let stamp = self.hlc.tick(heiko_crdt::WallNanos::from_nanos(now));
         let delta =
             self.synced
                 .crdt
@@ -1543,7 +1543,10 @@ impl HeadlessWorkspace {
                 key,
                 value: None,
             },
-            class_a: Some(ClassAStamp::new(self.hlc.tick(now), Some(delta))),
+            class_a: Some(ClassAStamp::new(
+                self.hlc.tick(heiko_crdt::WallNanos::from_nanos(now)),
+                Some(delta),
+            )),
         })
     }
 
@@ -1586,7 +1589,7 @@ impl HeadlessWorkspace {
             key: key.into(),
             value,
         };
-        let stamp = self.hlc.tick(now);
+        let stamp = self.hlc.tick(heiko_crdt::WallNanos::from_nanos(now));
         let delta = self.synced.crdt.set_ui(
             event.plugin.clone(),
             event.key.clone(),
@@ -1653,7 +1656,7 @@ impl HeadlessWorkspace {
             key: key.clone(),
             value: value.clone(),
         };
-        let stamp = self.hlc.tick(now);
+        let stamp = self.hlc.tick(heiko_crdt::WallNanos::from_nanos(now));
         let delta = self.synced.crdt.set_ui(
             plugin,
             key,
@@ -2059,11 +2062,11 @@ mod plugin_ui_tests {
     const PLUGIN: &str = "heiko-mcp";
 
     /// The computer's echo of an earlier write: `key` set to `value` at
-    /// `millis` by another replica.
-    fn echo(key: &str, value: Option<Value>, millis: u64) -> HostUpdate {
+    /// `nanos` by another replica.
+    fn echo(key: &str, value: Option<Value>, nanos: u64) -> HostUpdate {
         let mut host = ClassAState::new();
         let delta =
-            host.set_ui(PLUGIN, key, value, replica(9), hlc_stamp(9, millis));
+            host.set_ui(PLUGIN, key, value, replica(9), hlc_stamp(9, nanos));
         HostUpdate::ClassADelta(Box::new(delta))
     }
 

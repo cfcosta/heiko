@@ -915,9 +915,12 @@ mod tests {
         // snapshot cannot override the phone's own winning toggle.
         let mut clock = HlcClock::new(ReplicaId::from_bytes([1; 16]));
         let run = run_id("r1");
-        synced
-            .crdt
-            .set_closed(&run, true, clock.replica(), clock.tick(123));
+        synced.crdt.set_closed(
+            &run,
+            true,
+            clock.replica(),
+            clock.tick(heiko_crdt::WallNanos::from_nanos(123)),
+        );
         let after = ClassBMerkle::from_synced(&synced);
         assert_eq!(after.catalog.root(), m1.catalog.root());
         let restored = m1.to_synced(synced.crdt).unwrap();
@@ -931,7 +934,7 @@ mod tests {
         let mut synced = Synced::default();
         synced.runs.push(sample_run("r1", "cached offline"));
         let mut hlc = HlcClock::new(replica);
-        let stamp = hlc.tick(1000);
+        let stamp = hlc.tick(heiko_crdt::WallNanos::from_nanos(1000));
         synced.crdt.set_ui(
             "plugin-a",
             "draft",
@@ -947,7 +950,7 @@ mod tests {
         persisted.store(dir.path()).unwrap();
         let loaded = PersistedReplica::load(dir.path()).unwrap();
         // Everything but the replica id, which is new at each load.
-        assert_eq!(loaded.hlc.last().millis, persisted.hlc.last().millis);
+        assert_eq!(loaded.hlc.last().wall, persisted.hlc.last().wall);
         assert_eq!(loaded.hlc.last().logical, persisted.hlc.last().logical);
         assert_ne!(loaded.hlc.replica(), replica);
         assert_eq!(

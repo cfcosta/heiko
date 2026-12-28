@@ -8,7 +8,11 @@ use heiko_crdt::dot::{HlcClock, ReplicaId};
 use heiko_ui_plugin::app::{Feed, Sink};
 #[cfg(test)]
 use heiko_ui_state::class_a::ClassAState;
-use heiko_ui_state::{update::HostUpdate, workspace::Synced};
+use heiko_ui_state::{
+    class_a::now_nanos,
+    update::HostUpdate,
+    workspace::Synced,
+};
 use serde::Deserialize;
 
 const DEFAULT_PHONES_PLUGIN: &str = "phones";
@@ -183,16 +187,6 @@ impl HeadlessState {
             self.send_feed(feed);
         }
     }
-}
-
-pub(crate) fn serve_wall_nanos_at(
-    time: std::time::SystemTime,
-) -> heiko_crdt::dot::WallNanos {
-    heiko_ui_state::class_a::wall_nanos_at(time)
-}
-
-fn now_nanos() -> u64 {
-    serve_wall_nanos_at(std::time::SystemTime::now()).as_nanos()
 }
 
 struct ServeEffects;
@@ -1276,7 +1270,9 @@ mod tests {
                 // 12: ClassADelta setting closed / model defaults.
                 12 => {
                     let mut delta = ClassAState::new();
-                    let stamp = remote_hlc.tick(50_000 + step as u64);
+                    let stamp = remote_hlc.tick(
+                        heiko_crdt::WallNanos::from_nanos(50_000 + step as u64),
+                    );
                     if tc.draw(gs::booleans()) {
                         delta.set_closed(
                             &main_id,
@@ -1481,7 +1477,8 @@ mod tests {
         // CRDT-closed run stays closed on Steered and a background turn.
         let mut delta = ClassAState::new();
         let mut remote_clock = HlcClock::new(ReplicaId::from_bytes([5; 16]));
-        let stamp = remote_clock.tick(99_000);
+        let stamp =
+            remote_clock.tick(heiko_crdt::WallNanos::from_nanos(99_000));
         delta.set_closed(&r1, true, ReplicaId::from_bytes([5; 16]), stamp);
         h.apply_update(
             "crdt close r1",

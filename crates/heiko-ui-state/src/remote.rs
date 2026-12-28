@@ -1143,7 +1143,9 @@ mod tests {
                     let key = format!("k{}", step % 4);
                     let val = serde_json::json!(format!("p{p}-s{step}"));
                     let replica = phones[p].outbox.replica();
-                    let ts = phones[p].clock.tick(1_000 + step as u64);
+                    let ts = phones[p].clock.tick(
+                        heiko_crdt::WallNanos::from_nanos(1_000 + step as u64),
+                    );
                     phones[p].crdt.set_ui(
                         "heiko-goal",
                         &key,

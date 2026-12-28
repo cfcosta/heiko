@@ -783,7 +783,7 @@ impl SyncSeamHarness {
         let replica = self.phone_machine.outbox().replica();
         let now = self.tick_hlc();
         let stamp = Hlc {
-            millis: now,
+            wall: heiko_crdt::WallNanos::from_nanos(now),
             logical: 0,
             replica,
         };
@@ -1640,7 +1640,7 @@ fn sync_class_a_converges_both_directions_even_when_host_is_ahead() {
         true,
         host_replica,
         Hlc {
-            millis: now,
+            wall: heiko_crdt::WallNanos::from_nanos(now),
             logical: 0,
             replica: host_replica,
         },

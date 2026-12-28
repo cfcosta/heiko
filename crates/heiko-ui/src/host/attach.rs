@@ -5,10 +5,7 @@
 //! mirroring ([`Mirrored`]), and frontend effects directly on
 //! [`HeadlessWorkspace`] and Tokio channels.
 
-use std::{
-    sync::{Arc, Mutex},
-    time::SystemTime,
-};
+use std::sync::{Arc, Mutex};
 
 use heiko_agent::event::RunEvent;
 use heiko_crdt::dot::{ReplicaId, WallNanos};
@@ -34,14 +31,6 @@ use crate::{
     update::HostUpdate,
     workspace::WorkspaceEvent,
 };
-
-pub(crate) fn wall_nanos_at(time: SystemTime) -> WallNanos {
-    heiko_ui_state::class_a::wall_nanos_at(time)
-}
-
-fn now_wall() -> WallNanos {
-    wall_nanos_at(SystemTime::now())
-}
 
 /// Handle returned by [`Host::attach_headless`], owning the live [`Host`],
 /// its replicated [`HeadlessWorkspace`], and the channel for sending
@@ -158,7 +147,7 @@ pub fn drive_host_channels(
         Arc::new(Mutex::new(HeadlessWorkspace::new(ReplicaId::random())));
     {
         let mut ws = workspace.lock().expect("headless workspace lock");
-        hydrate_workspace(&mut ws, &host, now_wall().as_nanos());
+        hydrate_workspace(&mut ws, &host, WallNanos::now().as_nanos());
     }
 
     let publisher = mirrored
@@ -229,7 +218,7 @@ pub fn drive_host_channels(
                     effects.on_state_changed(&host_bg, &ws_bg);
                 }
                 HostOut::Update(update) => {
-                    let now = now_wall().as_nanos();
+                    let now = WallNanos::now().as_nanos();
                     let events = publisher.apply(
                         &mut ws_bg.lock().expect("headless workspace lock"),
                         &update,
@@ -456,7 +445,7 @@ impl Mirrored {
                         reactor.lock().expect("mirror reactor");
                     let mut target = WorkspaceMirrorTarget {
                         ws: &mut ws,
-                        now: now_wall(),
+                        now: WallNanos::now(),
                     };
                     reactor_guard.handle_ask(ask, &mut target)
                 };
@@ -607,19 +596,12 @@ mod tests {
     }
 
     #[test]
-    fn desktop_host_and_headless_paths_share_nanosecond_hlc_unit() {
+    fn closing_a_session_keeps_the_full_nanosecond_stamp() {
         let instant = UNIX_EPOCH + Duration::new(1_760_000_000, 123_456_789);
         let expected_ns = 1_760_000_000_123_456_789u64;
 
-        let desktop = super::wall_nanos_at(instant);
-        let host = super::super::crdt::crdt_wall_nanos_at(instant);
-        let headless = crate::serve::serve_wall_nanos_at(instant);
-        let shared = heiko_ui_state::class_a::wall_nanos_at(instant);
-
+        let desktop = heiko_crdt::WallNanos::from_system_time(instant);
         assert_eq!(desktop.as_nanos(), expected_ns);
-        assert_eq!(desktop, host);
-        assert_eq!(desktop, headless);
-        assert_eq!(desktop, shared);
 
         let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
         let id = RunId("chat".into());
@@ -634,8 +616,8 @@ mod tests {
         };
 
         let mut host_clock = HlcClock::new(ReplicaId::from_bytes([2; 16]));
-        let host_stamp = host_clock.tick_wall(host);
-        assert_eq!(close_stamp.wall_nanos(), host_stamp.wall_nanos());
-        assert_eq!(close_stamp.wall_nanos().as_nanos(), expected_ns);
+        let host_stamp = host_clock.tick(desktop);
+        assert_eq!(close_stamp.wall, host_stamp.wall);
+        assert_eq!(close_stamp.wall.as_nanos(), expected_ns);
     }
 }
