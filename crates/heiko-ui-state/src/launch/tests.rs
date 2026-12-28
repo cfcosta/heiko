@@ -159,10 +159,14 @@ impl LaunchModel {
         let request = launch(ws, "do the work", now);
         assert!(self.issued.insert(request.clone()), "request reused");
         let launch = ws.launches.get(&request).expect("kept until answered");
-        assert_eq!(launch.project, project);
-        assert_eq!(launch.prompt, "do the work");
+        assert_eq!(launch.ask.project, project);
+        assert_eq!(launch.ask.prompt, "do the work");
         let issue = self.asked[n].issues.remove(project.as_str());
-        assert_eq!(launch.issue, issue, "only this project's pick goes");
+        assert_eq!(
+            launch.ask.issue(),
+            issue.as_deref(),
+            "only this project's pick goes"
+        );
         assert_eq!(ws.new_run_issue(), None, "the launch took the pick");
         self.asked[n].opens = Some(request.clone());
         self.asked[n].launched_on.insert(request.clone(), issue);
@@ -260,7 +264,10 @@ impl LaunchModel {
                     failed.state,
                     LaunchState::Failed("Could not start the run".into())
                 );
-                assert_eq!(failed.prompt, "do the work", "the prompt is kept");
+                assert_eq!(
+                    failed.ask.prompt, "do the work",
+                    "the prompt is kept"
+                );
                 self.asked[n].failed.insert(request.clone());
             }
         }

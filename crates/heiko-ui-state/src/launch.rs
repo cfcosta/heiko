@@ -17,84 +17,74 @@
 use heiko_ai::message::ImageContent;
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_plugin::ProjectId;
-use serde::{Deserialize, Serialize};
 
 use crate::{models::ModelChoice, workspace::WorkspaceEvent};
 
-/// What a launch is waiting on.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(rename_all = "snake_case")]
+/// A pending request can fail. Only a failed request can be edited or retried.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaunchState {
-    /// Sent; the host has not answered.
-    #[n(0)]
     Pending,
-    /// The host could not start it, for this reason.
-    #[n(1)]
-    Failed(#[n(0)] String),
+    Failed(String),
 }
 
-/// One new run the person asked for, and everything they asked with.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+/// One interface's local request. Only its event is sent over the wire.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Launch {
-    /// The id the host echoes on the run it starts for this launch.
-    #[n(0)]
     pub request: String,
-    /// The project the run starts in.
-    #[n(1)]
-    pub project: ProjectId,
-    #[n(2)]
-    pub prompt: String,
-    #[n(3)]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub images: Vec<ImageContent>,
-    #[n(4)]
-    pub model: ModelChoice,
-    #[n(5)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub issue: Option<String>,
-    /// Whether the request was made directly from the issue detail.
-    #[n(6)]
-    #[serde(default)]
-    pub from_issue_detail: bool,
-    #[n(7)]
+    pub ask: LaunchAsk,
     pub state: LaunchState,
 }
 
+/// An issue page always has one issue and never owns composer images.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Source {
+    Composer {
+        images: Vec<ImageContent>,
+        issue: Option<String>,
+    },
+    Issue(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaunchAsk {
+    pub project: ProjectId,
+    pub prompt: String,
+    pub model: ModelChoice,
+    pub source: Source,
+}
+
+impl LaunchAsk {
+    pub fn issue(&self) -> Option<&str> {
+        match &self.source {
+            Source::Issue(id) => Some(id),
+            Source::Composer { issue, .. } => issue.as_deref(),
+        }
+    }
+
+    pub fn images(&self) -> &[ImageContent] {
+        match &self.source {
+            Source::Issue(_) => &[],
+            Source::Composer { images, .. } => images,
+        }
+    }
+}
+
 impl Launch {
-    /// The event that asks the host to start this launch's run.
     pub fn event(&self) -> WorkspaceEvent {
         WorkspaceEvent::NewRun {
-            prompt: self.prompt.clone(),
-            model: self.model.clone(),
-            project: self.project.clone(),
-            images: self.images.clone(),
-            issue: self.issue.clone(),
+            prompt: self.ask.prompt.clone(),
+            model: self.ask.model.clone(),
+            project: self.ask.project.clone(),
+            images: self.ask.images().to_vec(),
+            issue: self.ask.issue().map(str::to_owned),
             request: Some(self.request.clone()),
         }
     }
 
-    /// The prompt's first line, for a row that names the launch.
     pub fn headline(&self) -> String {
-        let line = self.prompt.lines().next().unwrap_or_default().trim();
+        let line = self.ask.prompt.lines().next().unwrap_or_default().trim();
         if line.is_empty() {
-            let n = self.images.len();
+            let n = self.ask.images().len();
             format!("{n} image{}", if n == 1 { "" } else { "s" })
         } else {
             line.to_owned()
@@ -102,33 +92,11 @@ impl Launch {
     }
 }
 
-/// What a new launch asks for.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LaunchAsk {
-    pub project: ProjectId,
-    pub prompt: String,
-    pub images: Vec<ImageContent>,
-    pub model: ModelChoice,
-    pub issue: Option<String>,
-    pub from_issue_detail: bool,
-}
-
 /// The launches of one interface, oldest first.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Launches {
-    #[n(0)]
     list: Vec<Launch>,
     /// How many launches this interface issued, for unique ids.
-    #[n(1)]
     issued: u64,
 }
 
@@ -145,12 +113,7 @@ impl Launches {
         self.issued += 1;
         let launch = Launch {
             request: format!("new-{replica}-{now:x}-{}", self.issued),
-            project: ask.project,
-            prompt: ask.prompt,
-            images: ask.images,
-            model: ask.model,
-            issue: ask.issue,
-            from_issue_detail: ask.from_issue_detail,
+            ask,
             state: LaunchState::Pending,
         };
         let event = launch.event();
@@ -213,7 +176,7 @@ impl Launches {
         &'a self,
         project: &'a ProjectId,
     ) -> impl Iterator<Item = &'a Launch> + 'a {
-        self.list.iter().filter(move |l| &l.project == project)
+        self.list.iter().filter(move |l| &l.ask.project == project)
     }
 
     pub fn is_empty(&self) -> bool {

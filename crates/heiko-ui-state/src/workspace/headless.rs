@@ -38,7 +38,7 @@ use super::{
 use crate::{
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState, PersistedClassA},
     class_b::{ClassBMerkle, PersistedReplica},
-    launch::{Launch, LaunchAsk, Launches},
+    launch::{Launch, LaunchAsk, Launches, Source},
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
     phones::PhoneUp,
     route::{Route, Tab},
@@ -949,7 +949,16 @@ impl HeadlessWorkspace {
     ) -> Vec<WorkspaceEvent> {
         let project = self.active_project_id().unwrap_or_default();
         let issue = self.new_run_issues.remove(&project);
-        self.launch_into(project, prompt, images, model, issue, now)
+        let mut events: Vec<WorkspaceEvent> =
+            self.clear_composer_draft(now).into_iter().collect();
+        let ask = LaunchAsk {
+            project,
+            prompt,
+            model,
+            source: Source::Composer { issue, images },
+        };
+        events.push(self.submit_composer_launch(now, ask));
+        events
     }
 
     /// The launch from the active project's issue detail, if awaiting an answer
@@ -957,9 +966,8 @@ impl HeadlessWorkspace {
     pub fn issue_launch(&self, issue: &str) -> Option<&Launch> {
         let project = self.active_project_id().unwrap_or_default();
         self.launches.all().iter().find(|launch| {
-            launch.project == project
-                && launch.from_issue_detail
-                && launch.issue.as_deref() == Some(issue)
+            launch.ask.project == project
+                && matches!(&launch.ask.source,Source::Issue(id) if id==issue)
         })
     }
 
@@ -979,10 +987,8 @@ impl HeadlessWorkspace {
         let ask = LaunchAsk {
             project: self.active_project_id().unwrap_or_default(),
             prompt,
-            images: Vec::new(),
             model,
-            issue: Some(issue),
-            from_issue_detail: true,
+            source: Source::Issue(issue),
         };
         vec![self.launches.submit(self.hlc.replica(), now, ask)]
     }
@@ -1008,30 +1014,6 @@ impl HeadlessWorkspace {
                 self.new_run_issues.remove(&project);
             }
         }
-    }
-
-    /// [`Self::launch_new_run`] into `project`, whichever is active.
-    fn launch_into(
-        &mut self,
-        project: ProjectId,
-        prompt: String,
-        images: Vec<heiko_ai::message::ImageContent>,
-        model: crate::models::ModelChoice,
-        issue: Option<String>,
-        now: u64,
-    ) -> Vec<WorkspaceEvent> {
-        let mut events: Vec<WorkspaceEvent> =
-            self.clear_composer_draft(now).into_iter().collect();
-        let ask = LaunchAsk {
-            project,
-            prompt,
-            images,
-            model,
-            issue,
-            from_issue_detail: false,
-        };
-        events.push(self.submit_composer_launch(now, ask));
-        events
     }
 
     /// Edits the first task. A changed field needs a new explicit Start.
@@ -1182,10 +1164,11 @@ impl HeadlessWorkspace {
         let ask = LaunchAsk {
             project,
             prompt: first.prompt.trim().to_owned(),
-            images: Vec::new(),
             model: first.model,
-            issue: None,
-            from_issue_detail: false,
+            source: Source::Composer {
+                issue: None,
+                images: Vec::new(),
+            },
         };
         events.push(self.submit_composer_launch(now, ask));
         events
@@ -1217,9 +1200,9 @@ impl HeadlessWorkspace {
             && self.fields.composer.text().is_empty()
             && self.new_run_issue().is_none()
             && self.launches.get(request).is_some_and(|launch| {
-                !launch.from_issue_detail
+                matches!(launch.ask.source, Source::Composer { .. })
                     && self.active_project_id().as_ref()
-                        == Some(&launch.project)
+                        == Some(&launch.ask.project)
             })
         {
             self.composer_launch_to_open = Some(request.to_owned());
@@ -1238,7 +1221,7 @@ impl HeadlessWorkspace {
         now: u64,
     ) -> Option<(Launch, Option<WorkspaceEvent>)> {
         // Only into the composer of the launch's own New run screen.
-        let project = &self.launches.get(request)?.project;
+        let project = &self.launches.get(request)?.ask.project;
         if !matches!(self.route, Route::NewRun)
             || &self.active_project_id().unwrap_or_default() != project
         {
@@ -1247,18 +1230,18 @@ impl HeadlessWorkspace {
         let launch = self.launches.take_failed(request)?;
         let current = self.fields.composer.text().trim_end().to_owned();
         let text = if current.is_empty() {
-            launch.prompt.clone()
-        } else if launch.prompt.is_empty() {
+            launch.ask.prompt.clone()
+        } else if launch.ask.prompt.is_empty() {
             current
         } else {
-            format!("{current}\n\n{}", launch.prompt)
+            format!("{current}\n\n{}", launch.ask.prompt)
         };
         self.fields.composer.set_text(text);
         let event = self.composer_changed(now);
-        if let Some(issue) = &launch.issue {
+        if let Some(issue) = launch.ask.issue() {
             self.new_run_issues
-                .entry(launch.project.clone())
-                .or_insert_with(|| issue.clone());
+                .entry(launch.ask.project.clone())
+                .or_insert_with(|| issue.to_owned());
         }
         Some((launch, event))
     }
@@ -1270,20 +1253,17 @@ impl HeadlessWorkspace {
 
     /// Opens a correlated run only from the launch's original screen and project.
     fn opens_launched(&self, launch: &Launch) -> bool {
-        let same_screen = match &self.route {
-            Route::NewRun => {
-                !launch.from_issue_detail
-                    && self.composer_launch_to_open.as_deref()
-                        == Some(&launch.request)
+        let same_screen = match (&self.route, &launch.ask.source) {
+            (Route::NewRun, Source::Composer { .. }) => {
+                self.composer_launch_to_open.as_deref() == Some(&launch.request)
                     && self.fields.composer.text().is_empty()
             }
-            Route::Issue { issue } => {
-                launch.from_issue_detail && launch.issue.as_ref() == Some(issue)
-            }
+            (Route::Issue { issue }, Source::Issue(id)) => issue == id,
             _ => false,
         };
         same_screen
-            && self.active_project_id().unwrap_or_default() == launch.project
+            && self.active_project_id().unwrap_or_default()
+                == launch.ask.project
     }
 
     /// Applies a run's event streamed on the computer that runs it.

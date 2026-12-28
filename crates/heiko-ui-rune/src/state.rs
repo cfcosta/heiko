@@ -2208,11 +2208,15 @@ impl RuneShellState {
         else {
             return;
         };
-        for (n, image) in launch.images.into_iter().enumerate() {
-            self.composer_images.push(ComposerImage::from_image_content(
-                format!("Image {}", self.composer_images.len() + n + 1),
-                image,
-            ));
+        if let heiko_ui_state::launch::Source::Composer { images, .. } =
+            launch.ask.source
+        {
+            for image in images {
+                self.composer_images.push(ComposerImage::from_image_content(
+                    format!("Image {}", self.composer_images.len() + 1),
+                    image,
+                ));
+            }
         }
     }
 

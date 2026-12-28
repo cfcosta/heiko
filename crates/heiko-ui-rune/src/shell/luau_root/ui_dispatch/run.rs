@@ -324,7 +324,7 @@ fn apply_new_run_launch(
             return false;
         };
         ws.launches.get(request).is_some_and(|launch| {
-            launch.project == project
+            launch.ask.project == project
                 && (!matches!(op, LaunchOp::Edit)
                     || matches!(launch.state, LaunchState::Failed(_)))
         })

@@ -68,9 +68,9 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
                         };
                         NewRunLaunchRow {
                             request: launch.request.clone(),
-                            project: launch.project.0.clone(),
+                            project: launch.ask.project.0.clone(),
                             headline: capped(&launch.headline(), 200),
-                            model: capped(&launch.model.model, 120),
+                            model: capped(&launch.ask.model.model, 120),
                             status,
                         }
                     })
