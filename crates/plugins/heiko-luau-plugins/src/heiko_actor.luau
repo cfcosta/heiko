@@ -120,7 +120,7 @@ cmd.store = make_store_cmds("store")
 cmd.app_store = make_store_cmds("app_store")
 
 -- The plugin's store in the project with the id `project`, in a job of
--- a plugin with uses.chats.
+-- a plugin with uses.chats and uses.store.
 function cmd.stores(project)
 	return make_store_cmds("project_store", { project = tostring(project) })
 end

@@ -5,7 +5,7 @@
 
 /// Which KV store a store command targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StoreScope {
+pub(crate) enum DataScope {
     Own,
     App,
     Project,
@@ -40,14 +40,6 @@ impl StoreOp {
     pub(crate) const fn is_read(self) -> bool {
         matches!(self, Self::Get | Self::GetMany | Self::List | Self::Search)
     }
-}
-
-/// Which search index a search command targets.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SearchScope {
-    Own,
-    App,
-    Project,
 }
 
 /// Operation performed against a Tantivy search index.
@@ -101,9 +93,9 @@ pub(crate) enum CommandOp {
     All,
     Decide,
     ToolCall,
-    Store(StoreScope, StoreOp),
+    Store(DataScope, StoreOp),
     ProjectStores,
-    Search(SearchScope, SearchOp),
+    Search(DataScope, SearchOp),
     Time(TimeOp),
     Http,
     SecretHas,
@@ -122,32 +114,32 @@ pub(crate) enum CommandOp {
 impl CommandOp {
     pub(crate) fn parse(name: &str) -> Option<Self> {
         if let Some(op) = name.strip_prefix("store_").and_then(StoreOp::parse) {
-            return Some(Self::Store(StoreScope::Own, op));
+            return Some(Self::Store(DataScope::Own, op));
         }
         if let Some(op) =
             name.strip_prefix("app_store_").and_then(StoreOp::parse)
         {
-            return Some(Self::Store(StoreScope::App, op));
+            return Some(Self::Store(DataScope::App, op));
         }
         if let Some(op) =
             name.strip_prefix("project_store_").and_then(StoreOp::parse)
         {
-            return Some(Self::Store(StoreScope::Project, op));
+            return Some(Self::Store(DataScope::Project, op));
         }
         if let Some(op) = name.strip_prefix("search_").and_then(SearchOp::parse)
         {
-            return Some(Self::Search(SearchScope::Own, op));
+            return Some(Self::Search(DataScope::Own, op));
         }
         if let Some(op) =
             name.strip_prefix("app_search_").and_then(SearchOp::parse)
         {
-            return Some(Self::Search(SearchScope::App, op));
+            return Some(Self::Search(DataScope::App, op));
         }
         if let Some(op) = name
             .strip_prefix("project_search_")
             .and_then(SearchOp::parse)
         {
-            return Some(Self::Search(SearchScope::Project, op));
+            return Some(Self::Search(DataScope::Project, op));
         }
         if crate::agents_bridge::handles(name) {
             return Some(Self::Agents);
@@ -208,28 +200,17 @@ impl CommandOp {
         }
     }
 
-    /// Which KV store session, if any, must be pre-acquired for this command.
-    pub(crate) const fn store_scope(self) -> Option<StoreScope> {
-        match self {
-            Self::Store(scope, _) => Some(scope),
-            _ => None,
-        }
-    }
-
     /// The `uses.*` declaration field that grants this command.
     pub(crate) const fn uses_field(self) -> &'static str {
         match self {
             Self::Infer => "uses.infer",
             Self::Decide => "uses.decide",
             Self::Transcript => "uses.transcript",
-            Self::Chat
-            | Self::ChatWake
-            | Self::ProjectStores
-            | Self::Store(StoreScope::Project, _) => "uses.chats",
+            Self::Chat | Self::ChatWake => "uses.chats",
             Self::Agents => "uses.agents",
             Self::FilesWrite => "uses.writes",
             Self::FilesRead | Self::BlobsWrite => "uses.files",
-            Self::Store(StoreScope::Own | StoreScope::App, _) => "uses.store",
+            Self::ProjectStores | Self::Store(_, _) => "uses.store",
             Self::Search(_, _) => "uses.search",
             Self::Http => "uses.network",
             Self::SecretHas | Self::SecretForget => "uses.secrets",
@@ -300,23 +281,14 @@ mod tests {
 
     #[test]
     fn store_scopes_match_prefixes() {
-        assert_eq!(
-            CommandOp::parse("store_get").and_then(CommandOp::store_scope),
-            Some(StoreScope::Own)
-        );
-        assert_eq!(
-            CommandOp::parse("app_store_commit")
-                .and_then(CommandOp::store_scope),
-            Some(StoreScope::App)
-        );
-        assert_eq!(
-            CommandOp::parse("project_store_put")
-                .and_then(CommandOp::store_scope),
-            Some(StoreScope::Project)
-        );
-        assert_eq!(
-            CommandOp::parse("project_stores").and_then(CommandOp::store_scope),
-            None
-        );
+        use DataScope::*;
+        for (name, op) in [
+            ("store_get", CommandOp::Store(Own, StoreOp::Get)),
+            ("app_store_commit", CommandOp::Store(App, StoreOp::Commit)),
+            ("project_store_put", CommandOp::Store(Project, StoreOp::Put)),
+            ("project_stores", CommandOp::ProjectStores),
+        ] {
+            assert_eq!(CommandOp::parse(name), Some(op));
+        }
     }
 }
