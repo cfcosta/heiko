@@ -95,6 +95,12 @@ for mode in once http1 http2; do
     cargo bench --locked -p heiko-ai --bench http
 done
 
+# Include each real SSE adapter with test credentials and a local TLS peer
+for provider in google openrouter; do
+  PROVIDER="$provider" MODE=http2 RUNS=8 TURNS=60 DELTAS=32 \
+    cargo bench --locked -p heiko-ai --bench http
+done
+
 # Compare a live run and a plugin call with one immediately eligible retry
 for mode in agent side; do
   MODE="$mode" TURNS=200 BLOCKS=8 FAILURES=1 SLO_US=2000 \
@@ -113,6 +119,12 @@ server checks the input and turn sequence. `http` includes TLS,
 serialization, a response streamed as SSE and validation of the decoded
 result. Count successful handshakes separately from POSTs. An extra idle
 dial can complete without carrying an HTTP/1.1 request.
+
+The default `PROVIDER=raw` measures the shared HTTP driver. The other two
+modes open a real provider session per run, with a local credential store
+and a fixed transcript. The TLS peer checks every request body against
+the provider's uncached conversion. The client checks all deltas, the
+final answer, token totals, protocol and attempt count.
 
 `calls` runs the same scripted replies with zero, one or two transient
 failures per call. It checks each reply, request count, output tokens and

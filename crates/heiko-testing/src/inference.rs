@@ -19,6 +19,7 @@ use heiko_ai::{
         Store,
         Tokens,
     },
+    http::Dialer,
     openrouter::{self, OpenRouter, OpenRouterAuth},
 };
 use url::Url;
@@ -80,6 +81,15 @@ pub fn google_account_record(
 
 /// Seed one local Google account, bypassing interactive login.
 pub async fn google(dir: &Path, port: u16) -> Google<PlainTcp> {
+    google_with_dialer(dir, google_mock_endpoints(port), PlainTcp).await
+}
+
+/// A signed-in test account using the caller's local HTTP configuration.
+pub async fn google_with_dialer<D: Dialer>(
+    dir: &Path,
+    endpoints: Endpoints,
+    dialer: D,
+) -> Google<D> {
     let store = Store::open_async(dir).await.unwrap();
     let key = DpopKey::generate().unwrap();
     let record = google_account_record(
@@ -93,7 +103,13 @@ pub async fn google(dir: &Path, port: u16) -> Google<PlainTcp> {
     );
     let id = record.id();
     store.save(&record).await.unwrap();
-    Google::new(google_auth(store, port), id)
+    let auth = GoogleAuth::with_endpoints(
+        store,
+        OAuthClientConfig::new("cid", "csec"),
+        endpoints,
+        dialer,
+    );
+    Google::new(auth, id)
 }
 
 /// OpenRouter OAuth and inference endpoints bound to the test port.
@@ -109,6 +125,15 @@ pub fn openrouter_endpoints(port: u16) -> openrouter::Endpoints {
 
 /// Seed a test OpenRouter API key in a local store.
 pub async fn openrouter(dir: &Path, port: u16) -> OpenRouter<PlainTcp> {
+    openrouter_with_dialer(dir, openrouter_endpoints(port), PlainTcp).await
+}
+
+/// A local key with a configurable transport, including test TLS.
+pub async fn openrouter_with_dialer<D: Dialer>(
+    dir: &Path,
+    endpoints: openrouter::Endpoints,
+    dialer: D,
+) -> OpenRouter<D> {
     let store = openrouter::Store::open_async(dir.join("openrouter"))
         .await
         .unwrap();
@@ -122,10 +147,6 @@ pub async fn openrouter(dir: &Path, port: u16) -> OpenRouter<PlainTcp> {
         })
         .await
         .unwrap();
-    let auth = OpenRouterAuth::with_dialer(
-        store,
-        openrouter_endpoints(port),
-        PlainTcp,
-    );
+    let auth = OpenRouterAuth::with_dialer(store, endpoints, dialer);
     OpenRouter::new(auth, id)
 }

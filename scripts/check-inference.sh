@@ -25,18 +25,22 @@ cargo bench --locked -p heiko-ai --bench input --bench transport
 
 # Exercise all supported TLS modes. HTTP/1.1 checkout can race a second
 # dial. Assert reuse and leave the exact number of racing dials open.
-for mode in once http1 http2; do
-  MODE="$mode" cargo bench --locked -p heiko-ai --bench http |
-    jq -es --arg mode "$mode" --argjson runs "$RUNS" --argjson turns "$TURNS" '
-      length == 1 and (.[0] |
-        .mode == $mode and .requests == $runs * $turns and
-        .count == .requests and .first_turn.count == $runs and
-        .later_turns.count == ($turns - 1) * $runs and
-        (if $mode == "once" then .h2 == 0 and .handshakes == .requests
-         elif $mode == "http1" then .h2 == 0 and
-           .connections_used > 0 and .connections_used < .requests
-         else .h2 == 1 and .handshakes == 1 end))
-    '
+for provider in raw google openrouter; do
+  for mode in once http1 http2; do
+    PROVIDER="$provider" MODE="$mode" cargo bench --locked -p heiko-ai --bench http |
+      jq -es --arg mode "$mode" --arg provider "$provider" \
+        --argjson runs "$RUNS" --argjson turns "$TURNS" '
+        length == 1 and (.[0] |
+          .mode == $mode and .provider == $provider and
+          .requests == $runs * $turns and
+          .count == .requests and .first_turn.count == $runs and
+          .later_turns.count == ($turns - 1) * $runs and
+          (if $mode == "once" then .h2 == 0 and .handshakes == .requests
+           elif $mode == "http1" then .h2 == 0 and
+             .connections_used > 0 and .connections_used < .requests
+           else .h2 == 1 and .handshakes == 1 end))
+      '
+  done
 done
 
 # Check all three reuse modes. A zero deadline exercises the goodput

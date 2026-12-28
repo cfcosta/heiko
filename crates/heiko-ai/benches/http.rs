@@ -1,6 +1,7 @@
 //! Local TLS inference, from request serialization to validated SSE
 //! completion. Run the same workload with MODE=once, http1 or http2.
 //! Include the cold first turn. Set RUNS, TURNS, PAYLOAD and DELTAS.
+//! PROVIDER=google or openrouter includes local auth and session work.
 
 #![allow(
     clippy::disallowed_methods,
@@ -9,6 +10,8 @@
 
 #[path = "../tests/common/https.rs"]
 mod https;
+#[path = "http/providers.rs"]
+mod providers;
 use heiko_testing::inference::samples;
 #[path = "../tests/common/sse.rs"]
 mod sse;
@@ -18,8 +21,10 @@ use std::{sync::Arc, time::Instant};
 use futures_util::StreamExt;
 use heiko_ai::{
     event::{Accumulator, AssistantEvent},
+    history::Transcript,
     http::{Client, Limits, Request},
-    message::StopReason,
+    llm::Settings,
+    message::{Message, StopReason, UserContent, UserMessage},
     openrouter::{SseResponsesParser, classify_http_error},
     retry::{AttemptBudget, Delivery},
     sse::{SseTurn, drive_sse_with_client},
@@ -40,12 +45,19 @@ async fn measure() {
     let deltas = parameter("DELTAS", 32);
     assert!(runs > 0 && turns > 0 && deltas > 0);
     assert!(matches!(mode.as_str(), "once" | "http1" | "http2"));
-    let body = Arc::new(
-        json!({"model":"test","input":"x".repeat(payload),"stream":true,"store":false}),
-    );
+    let provider = std::env::var("PROVIDER").unwrap_or_else(|_| "raw".into());
+    let settings = Settings {
+        model: "test".into(),
+        ..Default::default()
+    };
+    let input = Arc::new(Transcript::from(vec![Message::User(UserMessage {
+        content: UserContent::Text("x".repeat(payload)),
+        timestamp: 0,
+    })]));
+    let (body, response) =
+        providers::fixture(&provider, &settings, &input, payload, deltas);
+    let body = Arc::new(body);
     let expected = Arc::new("delta".repeat(deltas));
-    let response =
-        sse::openrouter_sse_payload("id", &vec!["delta"; deltas], false, 11, 7);
     let peer = https::Peer::start(
         true,
         128,
@@ -53,14 +65,15 @@ async fn measure() {
         response.into(),
     )
     .await;
-    let client = Client::new(
-        peer.tls.clone(),
-        Limits {
-            max_idle_per_host: if mode == "once" { 0 } else { 8 },
-            prefer_http2: mode == "http2",
-            ..Limits::default()
-        },
-    );
+    let limits = Limits {
+        max_idle_per_host: if mode == "once" { 0 } else { 8 },
+        prefer_http2: mode == "http2",
+        ..Limits::default()
+    };
+    let client = Client::new(peer.tls.clone(), limits);
+    let directory = tempfile::tempdir().unwrap();
+    let model =
+        providers::client(&provider, &peer, limits, directory.path()).await;
     let version = if mode == "http2" {
         Version::HTTP_2
     } else {
@@ -75,30 +88,40 @@ async fn measure() {
             body.clone(),
             expected.clone(),
         );
+        let (input, model, settings) =
+            (input.clone(), model.clone(), settings.clone());
         tasks.spawn(async move {
+            let mut session = match model {
+                Some(model) => Some(model.open(settings).await.unwrap()),
+                None => None,
+            };
             let mut samples = Vec::with_capacity(turns);
             for _ in 0..turns {
                 let start = Instant::now();
                 let budget = AttemptBudget::default();
-                let turn = SseTurn::new(
-                    "test",
-                    1,
-                    SseResponsesParser::new("test", 1),
-                    classify_http_error,
-                )
-                .with_budget(&budget);
-                let (url, body) = (url.clone(), body.clone());
-                let limit = client.max_request_bytes();
-                let mut events = drive_sse_with_client(
-                    client.clone(),
-                    Default::default(),
-                    turn,
-                    "local",
-                    move || async move {
-                        Ok(Request::post_json_limited(url, &*body, limit)
-                            .unwrap())
-                    },
-                );
+                let mut events = if let Some(session) = &mut session {
+                    session.respond_history(&input, 1, &budget)
+                } else {
+                    let turn = SseTurn::new(
+                        "test",
+                        1,
+                        SseResponsesParser::new("test", 1),
+                        classify_http_error,
+                    )
+                    .with_budget(&budget);
+                    let (url, body) = (url.clone(), body.clone());
+                    let limit = client.max_request_bytes();
+                    drive_sse_with_client(
+                        client.clone(),
+                        Default::default(),
+                        turn,
+                        "local",
+                        move || async move {
+                            Ok(Request::post_json_limited(url, &*body, limit)
+                                .unwrap())
+                        },
+                    )
+                };
                 let mut acc = Accumulator::new();
                 let mut first = None;
                 let mut count = 0;
@@ -152,7 +175,7 @@ async fn measure() {
     println!(
         "{}",
         samples::report(
-            json!({"mode":mode, "runs":runs,"turns":turns,"payload":payload,"deltas":deltas,
+            json!({"mode":mode, "provider":provider, "runs":runs,"turns":turns,"payload":payload,"deltas":deltas,
         "handshakes":handshakes,"h2":h2,"requests":requests,
         "connections_used":peer.used(), "connections_live_at_finish":peer.active(),
         "turns_per_second": (requests as f64 / wall).round() as u64,
