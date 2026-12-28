@@ -3,7 +3,7 @@
 -- for shared user memories).
 --
 -- Key layout inside each SQLite store:
---   `"meta"`                    -> `{ count = T, levels = { ["2"] = n2, ... }, updated = ms }`
+--   `"meta"`                    -> `{ count = T, revision = R, levels = { ["2"] = n2, ... }, updated = ms }`
 --   `"log:<10-digit id>"`       -> `{ id, date, at, text, detail?, files?, stale?, supersedes?, superseded_by?, source, search }`
 --   `"tree:<10-digit size>:<k>"`-> `{ lo, hi, text, at, model? }`
 --   `"about:<repo path>"`       -> `{ id1, id2, ... }`
@@ -14,6 +14,7 @@ local tree = require("./tree")
 
 export type Meta = {
 	count: number,
+	revision: number,
 	levels: { [string]: number },
 	updated: number?,
 }
@@ -98,8 +99,6 @@ M.SUPERSEDED_WEIGHT = 0.5
 M.RRF_K = 60
 M.SEARCH_NAMESPACE = "log"
 
-local SEARCH_SENTINEL_ID = "_index"
-local SEARCH_SENTINEL_VALUE = "ready"
 local SEARCH_FIELDS: { string } = { "headline", "detail", "files", "date", "stale" }
 local MAX_LENGTH_RETRIES = 2
 
@@ -113,24 +112,16 @@ export type Scopes = {
 	user: Scope,
 }
 
-local function clean_meta(raw: any): Meta
-	if type(raw) ~= "table" or raw == json.null then
-		return { count = 0, levels = {}, updated = nil }
-	end
-	local levels: { [string]: number } = {}
-	if type(raw.levels) == "table" and raw.levels ~= json.null then
-		for k, v in raw.levels do
-			local n = tonumber(v)
-			if n ~= nil and n > 0 then
-				levels[tostring(k)] = math.floor(n)
-			end
-		end
-	end
-	return {
-		count = math.max(0, math.floor(tonumber(raw.count) or 0)),
-		levels = levels,
-		updated = tonumber(raw.updated),
-	}
+local function read_meta(store: any): Meta
+	return store.get("meta") or { count = 0, revision = 0, levels = {} }
+end
+
+-- Only mutations to searchable entries change this generation. Updating
+-- summaries changes neither the index nor the identity of a raw note.
+local function changed(tx: any, meta: Meta, now_ms: number)
+	meta.revision += 1
+	meta.updated = now_ms
+	tx.put("meta", meta)
 end
 
 local function build_search(id: number, date: string?, headline: string?, detail: string?, files: { string }?): string
@@ -205,93 +196,8 @@ local function wrap(store: any, search: any, prefix: string): Scope
 	}, Scope)
 end
 
-local function search_doc_fields(entry: MemoryEntry): { [string]: any }
-	local fields: { [string]: any } = {
-		headline = entry.text or "",
-		detail = entry.detail or "",
-		files = entry.files or array({}),
-		date = entry.date or "",
-	}
-	if entry.stale ~= nil and entry.stale ~= "" then
-		fields.stale = entry.stale
-	end
-	if entry.superseded_by ~= nil then
-		fields.superseded = true
-	end
-	return fields
-end
-
-function Scope.index_entry(self: Scope, entry: MemoryEntry, new_count: number?): ()
-	self.search.upsert(tostring(entry.id), search_doc_fields(entry))
-	if type(new_count) == "number" then
-		self.search.upsert(SEARCH_SENTINEL_ID, {
-			_index = SEARCH_SENTINEL_VALUE,
-			count = new_count,
-		})
-	end
-end
-
--- Lists every raw entry in ascending id order using paginated `log:` scans.
-function Scope.all_entries(self: Scope): { MemoryEntry }
-	local out: { MemoryEntry } = {}
-	local next_id = 0
-	while true do
-		local rows: { { value: any } } = self.store.list("log:", {
-			from = tree.log_key(next_id),
-			limit = 500,
-			reverse = false,
-		}) or {}
-		if #rows == 0 then
-			break
-		end
-		local last_id: number? = nil
-		for _, row in rows do
-			if type(row.value) == "table" and type(row.value.id) == "number" then
-				table.insert(out, row.value)
-				last_id = row.value.id
-			end
-		end
-		if last_id == nil or #rows < 500 then
-			break
-		end
-		next_id = last_id + 1
-	end
-	return out
-end
-
--- Lazily backfills or heals the Tantivy `log` index from SQLite whenever the
--- indexed entry count differs from `meta.count`, including after a crash.
-function Scope.ensure_search_index(self: Scope): boolean
-	local meta = self:meta()
-	if meta.count == 0 then
-		return false
-	end
-	local probe = self.search.query(SEARCH_SENTINEL_VALUE, {
-		fields = { "_index" },
-		filter = { count = meta.count },
-		limit = 1,
-	})
-	if type(probe) == "table" and #probe > 0 then
-		return true
-	end
-	local docs: { { id: string, fields: { [string]: any } } } = {
-		{
-			id = SEARCH_SENTINEL_ID,
-			fields = { _index = SEARCH_SENTINEL_VALUE, count = meta.count },
-		},
-	}
-	for _, entry in self:all_entries() do
-		table.insert(docs, {
-			id = tostring(entry.id),
-			fields = search_doc_fields(entry),
-		})
-	end
-	self.search.reindex(docs)
-	return true
-end
-
 function Scope.meta(self: Scope): Meta
-	return clean_meta(self.store.get("meta"))
+	return read_meta(self.store)
 end
 
 function Scope.count(self: Scope): number
@@ -389,7 +295,7 @@ function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: str
 	local source: EntrySource = draft.source or { by = "agent" }
 
 	local ok, result_or_err = pcall(self.store.transact, function(tx: any)
-		local meta = clean_meta(tx.get("meta"))
+		local meta = read_meta(tx)
 		if supersedes ~= nil and supersedes >= meta.count then
 			error({
 				refused = string.format(
@@ -402,19 +308,13 @@ function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: str
 		end
 		local id = meta.count
 		meta.count = id + 1
-		meta.updated = now_ms
 
-		local superseded_entry: MemoryEntry? = nil
 		if supersedes ~= nil then
 			local old_key = tree.log_key(supersedes)
 			local old = tx.get(old_key)
-			if type(old) == "table" then
-				old.superseded_by = id
-				tx.put(old_key, old)
-				superseded_entry = old
-			end
+			old.superseded_by = id
+			tx.put(old_key, old)
 		end
-
 		local entry: MemoryEntry = {
 			id = id,
 			date = date,
@@ -445,8 +345,8 @@ function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: str
 			end
 		end
 
-		tx.put("meta", meta)
-		return { entry = entry, superseded_entry = superseded_entry }
+		changed(tx, meta, now_ms)
+		return id
 	end)
 
 	if not ok then
@@ -456,16 +356,11 @@ function Scope.note(self: Scope, draft: NoteDraft, now_ms: number, date_str: str
 		return nil, tostring(result_or_err), "store"
 	end
 
-	local written_entry: MemoryEntry = result_or_err.entry
-	self:index_entry(written_entry, written_entry.id + 1)
-	if result_or_err.superseded_entry ~= nil then
-		self:index_entry(result_or_err.superseded_entry)
-	end
-
+	local id: number = result_or_err
 	return {
-		id = written_entry.id,
+		id = id,
 		prefix = self.prefix,
-		qualified_id = `{self.prefix}{written_entry.id}`,
+		qualified_id = `{self.prefix}{id}`,
 		date = date,
 		text = clean_head,
 		detail = clean_detail,
@@ -659,9 +554,41 @@ local function best_detail_snippet(detail: unknown, query: string, regex_mode: b
 	return if best ~= nil then heiko.text.cut(best, 200) else nil
 end
 
--- Searches all raw memories in this scope via Tantivy BM25 (`heiko.search`)
--- or streaming case-insensitive regex (`opts.regex = true`).
--- Returns `hits, nil, total, has_more` or `nil, err`.
+-- The log has contiguous keys. Index those same keys so a hit goes
+-- directly to get_many, without interpreting a document identifier.
+local function documents(scope: Scope, count: number)
+	local docs = table.create(count)
+	for first = 0, count - 1, 500 do
+		for _, entry in scope:entries({ lo = first, hi = count, limit = 500, reverse = false }) do
+			table.insert(docs, { id = tree.log_key(entry.id), fields = {
+				headline = entry.text,
+				detail = entry.detail,
+				files = entry.files,
+				date = entry.date,
+				stale = entry.stale,
+			} })
+		end
+	end
+	return docs
+end
+
+local function ranked(scope: Scope, query: string, limit: number)
+	-- The read transaction checks the revision again after fetching the
+	-- notes. A racing edit retries both the ranking and the lookup.
+	return scope.store.transact(function(tx: any)
+		local meta = read_meta(tx)
+		if meta.count == 0 then return {} end
+		local rows = scope.search.query_at(meta.revision, function()
+			return documents(scope, meta.count)
+		end, query, { limit = limit, fields = SEARCH_FIELDS })
+		local keys = {}
+		for _, row in rows do table.insert(keys, row.id) end
+		local entries = scope.store.get_many(keys)
+		for _, row in rows do row.value = entries[row.id] end
+		return rows
+	end)
+end
+
 function Scope.recall(self: Scope, query: string, opts: RecallOpts?): ({ RecallHit }?, string?, number?, boolean?)
 	local o: RecallOpts = opts or {}
 	local regex_mode = o.regex == true
@@ -669,48 +596,29 @@ function Scope.recall(self: Scope, query: string, opts: RecallOpts?): ({ RecallH
 	local fetch = math.min(math.max(limit * 2 + 1, 50), 200)
 
 	if not regex_mode then
-		if not self:ensure_search_index() then
-			return {}, nil, 0, false
-		end
-		local ok, rows = pcall(self.search.query, query, {
-			limit = fetch,
-			fields = SEARCH_FIELDS,
-		})
+		local ok, rows = pcall(ranked, self, query, fetch)
 		if not ok then
 			return nil, tostring(rows), nil, nil
 		end
-		local raw_rows: { any } = rows or {}
-		local truncated_by_fetch = #raw_rows >= fetch
-		local keys: { string } = {}
-		local valid_rows: { { id: number, score: number, snippet: unknown } } = {}
-		for _, row in raw_rows do
-			local id_num = tonumber(row.id)
-			if id_num ~= nil and id_num >= 0 and id_num == math.floor(id_num) then
-				table.insert(keys, tree.log_key(id_num) :: any)
-				table.insert(valid_rows, { id = id_num, score = tonumber(row.score) or 1.0, snippet = row.snippet })
-			end
-		end
-		local fetched = if #keys > 0 then self.store.get_many(keys) else {}
+		local truncated_by_fetch = #rows >= fetch
 		local hits: { RecallHit } = {}
-		for _, r in valid_rows do
-			local entry = fetched[tree.log_key(r.id)]
-			if type(entry) == "table" and type(entry.id) == "number" then
-				local score = r.score
-				if entry.superseded_by ~= nil then
-					score *= M.SUPERSEDED_WEIGHT
-				end
-				local snippet = best_detail_snippet(entry.detail, query, false)
-				if snippet == nil and type(r.snippet) == "string" and r.snippet ~= "" and r.snippet ~= entry.text then
-					snippet = heiko.text.cut(heiko.text.one_line(r.snippet), 200)
-				end
-				table.insert(hits, {
-					id = `{self.prefix}{entry.id}`,
-					prefix = self.prefix,
-					entry = entry,
-					score = score,
-					snippet = snippet,
-				})
+		for _, row in rows do
+			local entry = row.value
+			local score = row.score
+			if entry.superseded_by ~= nil then
+				score *= M.SUPERSEDED_WEIGHT
 			end
+			local snippet = best_detail_snippet(entry.detail, query, false)
+			if snippet == nil and row.snippet and row.snippet ~= entry.text then
+				snippet = heiko.text.cut(heiko.text.one_line(row.snippet), 200)
+			end
+			table.insert(hits, {
+				id = `{self.prefix}{entry.id}`,
+				prefix = self.prefix,
+				entry = entry,
+				score = score,
+				snippet = snippet,
+			})
 		end
 		table.sort(hits, function(a: RecallHit, b: RecallHit): boolean
 			if a.score ~= b.score then
@@ -766,7 +674,7 @@ function Scope.forget(self: Scope, target_str: unknown): ({ { number } }?, strin
 	end
 	local hi: number = hi_or_err
 	local dropped: { { number } } = self.store.transact(function(tx: any)
-		local meta = clean_meta(tx.get("meta"))
+		local meta = read_meta(tx)
 		local T = meta.count
 		local gone: { { number } } = {}
 		local size = hi - lo
@@ -832,9 +740,8 @@ function Scope.mark_stale(self: Scope, paths: { string }?, why: string, written_
 	end
 	table.sort(candidate_ids)
 
-	local res = self.store.transact(function(tx: any)
+	return self.store.transact(function(tx: any)
 		local marked: { string } = {}
-		local updated_entries: { MemoryEntry } = {}
 		for _, id in candidate_ids do
 			local key = tree.log_key(id)
 			local entry = tx.get(key)
@@ -847,20 +754,13 @@ function Scope.mark_stale(self: Scope, paths: { string }?, why: string, written_
 				entry.stale = why
 				tx.put(key, entry)
 				table.insert(marked, `{self.prefix}{id}`)
-				table.insert(updated_entries, entry)
 			end
 		end
 		if #marked > 0 then
-			local meta = clean_meta(tx.get("meta"))
-			meta.updated = now_ms
-			tx.put("meta", meta)
+			changed(tx, read_meta(tx), now_ms)
 		end
-		return { marked = marked, updated = updated_entries }
+		return marked
 	end)
-	for _, entry in res.updated or {} do
-		self:index_entry(entry)
-	end
-	return res.marked
 end
 
 type PreparedItem = {
@@ -1234,7 +1134,7 @@ function Scope.nap_batch(
 
 	local expected_have = contiguous[1].lo // size
 	return self.store.transact(function(tx: any): number
-		local fresh_meta = clean_meta(tx.get("meta"))
+		local fresh_meta = read_meta(tx)
 		local key_level = tostring(size)
 		local current_have = tonumber(fresh_meta.levels[key_level]) or 0
 		local saved = 0

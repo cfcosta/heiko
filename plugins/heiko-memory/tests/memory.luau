@@ -494,7 +494,7 @@ t.case("recall_all regex merges workspace and user by timestamp without starving
 	end)
 end)
 
-t.case("Tantivy recall indexes mark_stale, lazily backfills existing stores, and merges scopes via RRF", function()
+t.case("a restored store ranks stale notes and combines owner and user hits", function()
 	local shared_store = {}
 	local shared_app = {}
 	with_scope(function(owner, user)
@@ -502,7 +502,12 @@ t.case("Tantivy recall indexes mark_stale, lazily backfills existing stores, and
 			text = "Pool drains sockets before rotation",
 			files = { "crates/heiko-ai/src/pool.rs" },
 		}, 1000, "2026-12-10")
-		owner:mark_stale({ "crates/heiko-ai/src/pool.rs" }, "commit deadbeef1234 changed it", 2000, 2500)
+		local before = owner:recall("deadbeef1234", { limit = 5 })
+		t.equal(#before, 0)
+		-- Same count and timestamp, different searchable text.
+		owner:mark_stale({ "crates/heiko-ai/src/pool.rs" }, "commit deadbeef1234 changed it", 2000, 1000)
+		local after = owner:recall("deadbeef1234", { limit = 5 })
+		t.equal(after[1].id, "0")
 		-- Superseded user entry vs active workspace entry on the same keyword.
 		user:note({ text = "Always use deadbeef1234 style" }, 1000, "2026-12-09")
 		user:note({ text = "Replaced preference", supersedes = 0 }, 1500, "2026-12-10")
