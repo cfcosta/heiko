@@ -42,12 +42,9 @@ local function render_row(
 			return tool_artifacts.render_edit_card(edit, nav, children)
 		end
 	end
-	local vcs_view: any = state.vcs_cards
-	if vcs_view ~= nil then
-		local card = vcs_cards.find_card(vcs_view, row.call_id)
-		if card ~= nil then
-			return vcs_cards.render_card(card, window.viewport.width < 720, nav, children)
-		end
+	local vcs = kit.find_card(state.vcs_cards, row.call_id)
+	if vcs ~= nil then
+		return vcs_cards.render_card(vcs, window.viewport.width < 720, children)
 	end
 	local codemode_view: any = state.codemode_card
 	if codemode_view ~= nil and row.tool == "codemode" then
@@ -100,14 +97,11 @@ local function render_row(
 				}
 			)
 		)
-		if has_subject then
-			table.insert(left_parts, ui.style(ui.text(row.subject), { text = "body" }))
-		end
 	else
 		table.insert(left_parts, kit.mono(row.tool, "info"))
-		if has_subject then
-			table.insert(left_parts, kit.body(row.subject))
-		end
+	end
+	if has_subject then
+		table.insert(left_parts, ui.style(ui.text(row.subject), { text = "body", grow = true }))
 	end
 
 	local right_parts: { heiko.Piece } = {}
@@ -127,18 +121,7 @@ local function render_row(
 		table.insert(right_parts, action_mount)
 	end
 
-	-- The left side takes the width that is left and shrinks, so the receipt
-	-- and the controls stay at the right edge inside a narrow window.
-	local header_row = if #right_parts > 0
-		then ui.style(
-			ui.row({
-				ui.style(ui.row(left_parts), { spacing = "small", align = "center", grow = true }),
-				ui.style(ui.row(right_parts), { spacing = "small", align = "center" }),
-			}),
-			{ align = "center", spacing = "small" }
-		)
-		else ui.style(ui.row(left_parts), { spacing = "small", align = "center" })
-
+	local header_row = kit.with_trailing(left_parts, right_parts)
 	local sections: { heiko.Piece } = { header_row }
 
 	if #row.badge_slots > 0 then

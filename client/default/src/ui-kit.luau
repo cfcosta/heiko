@@ -282,6 +282,17 @@ local function row(items: { heiko.Piece }, spacing: Spacing?, align: Align?): he
 	return ui.style(ui.row(items), style)
 end
 
+-- Let the subject wrap inside the space left by trailing badges and actions.
+local function with_trailing(items: { heiko.Piece }, trailing: { heiko.Piece }): heiko.Piece
+	if #trailing == 0 then
+		return row(items, "small", "center")
+	end
+	return row({
+		ui.style(ui.row(items), { spacing = "small", align = "center", grow = true }),
+		row(trailing, "small", "center"),
+	}, "small", "center")
+end
+
 local function stack(items: { heiko.Piece }, spacing: Spacing?): heiko.Piece
 	if spacing ~= nil then
 		return ui.style(ui.stack(items), { spacing = spacing })
@@ -806,6 +817,7 @@ return table.freeze({
 	run_tone = run_tone,
 	status_tone = status_tone,
 	row = row,
+	with_trailing = with_trailing,
 	stack = stack,
 	actions = actions,
 	between = between,

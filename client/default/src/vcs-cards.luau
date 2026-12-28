@@ -4,15 +4,6 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-local function change_kind_letter(kind: heiko.VcsChangeKind): string
-	if kind == "added" then
-		return "A"
-	elseif kind == "removed" then
-		return "D"
-	end
-	return "M"
-end
-
 local function change_kind_tone(kind: heiko.VcsChangeKind): "good" | "info" | "bad"
 	if kind == "added" then
 		return "good"
@@ -37,12 +28,11 @@ local function render_file_row(
 	file: heiko.VcsFileRow,
 	interactive: boolean,
 	compact: boolean,
-	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local stat = file_stat_text(file)
 	local header_parts: { heiko.Piece } = {
-		ui.style(ui.text(change_kind_letter(file.kind)), {
+		ui.style(ui.text(kit.change_kind_letter(file.kind)), {
 			text = "caption",
 			tone = change_kind_tone(file.kind),
 		}),
@@ -66,13 +56,14 @@ local function render_file_row(
 				),
 				{
 					selected = file.expanded,
+					grow = true,
 					accessible_name = file.path,
 					variant = "ghost",
 				}
 			)
 		)
 	else
-		table.insert(header_parts, kit.body(file.path))
+		table.insert(header_parts, ui.style(ui.text(file.path), { text = "body", grow = true }))
 	end
 
 	if file.conflicted then
@@ -109,54 +100,22 @@ local function render_file_row(
 end
 
 local function render_change_detail(change: heiko.VcsChangeRow): heiko.Piece
+	local function field(name: string, value: string, tone: kit.Tone?): heiko.Piece
+		return kit.row({
+			kit.caption(name),
+			ui.style(ui.text(value), { text = "mono", grow = true, tone = tone }),
+		}, "small", "center")
+	end
 	local items: { heiko.Piece } = {
 		kit.body(change.description),
-		ui.style(
-			ui.row({
-				kit.caption("change"),
-				kit.mono(change.change_id),
-			}),
-			{ justify = "between", align = "center", spacing = "small" }
-		),
-		ui.style(
-			ui.row({
-				kit.caption("commit"),
-				kit.mono(change.commit_id),
-			}),
-			{ justify = "between", align = "center", spacing = "small" }
-		),
+		field("change", change.change_id),
+		field("commit", change.commit_id),
 	}
 	if #change.state > 0 then
-		local state_parts: { string } = {}
-		for _, item in change.state do
-			table.insert(state_parts, item)
-		end
-		table.insert(
-			items,
-			ui.style(
-				ui.row({
-					kit.caption("state"),
-					kit.mono(table.concat(state_parts, " · ")),
-				}),
-				{ justify = "between", align = "center", spacing = "small" }
-			)
-		)
+		table.insert(items, field("state", table.concat(change.state, " · ")))
 	end
 	if #change.bookmarks > 0 then
-		local bm_parts: { string } = {}
-		for _, item in change.bookmarks do
-			table.insert(bm_parts, item)
-		end
-		table.insert(
-			items,
-			ui.style(
-				ui.row({
-					kit.caption("bookmarks"),
-					kit.mono(table.concat(bm_parts, ", "), "good"),
-				}),
-				{ justify = "between", align = "center", spacing = "small" }
-			)
-		)
+		table.insert(items, field("bookmarks", table.concat(change.bookmarks, ", "), "good"))
 	end
 	return ui.style(ui.stack(items), { surface = "card", spacing = "small" })
 end
@@ -164,8 +123,7 @@ end
 local function render_log_change(
 	card: heiko.VcsCard,
 	change: heiko.VcsChangeRow,
-	compact: boolean,
-	nav: heiko.Navigation
+	compact: boolean
 ): heiko.Piece
 	local left_parts: { heiko.Piece } = {
 		kit.mono(change.short_id),
@@ -206,19 +164,7 @@ local function render_log_change(
 		end
 	end
 
-	local row_piece: heiko.Piece = if #right_parts > 0
-		then ui.style(
-			ui.row({
-				ui.style(ui.row(left_parts), { spacing = "small", align = "center", grow = true }),
-				ui.style(ui.row(right_parts), { spacing = "small", align = "center" }),
-			}),
-			-- No `justify = "between"`: its spacer would take half of the
-			-- width from the growing left side.
-			{ align = "center", spacing = "small" }
-		)
-		else ui.style(ui.row(left_parts), { spacing = "small", align = "center" })
-
-	local items: { heiko.Piece } = { row_piece }
+	local items: { heiko.Piece } = { kit.with_trailing(left_parts, right_parts) }
 	if change.selected then
 		table.insert(items, render_change_detail(change))
 	end
@@ -228,44 +174,25 @@ end
 local function render_card(
 	card: heiko.VcsCard,
 	compact: boolean,
-	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local left_head: { heiko.Piece } = {
 		kit.mono(card.tool, "info"),
 	}
 	if card.subject ~= "" then
-		table.insert(left_head, kit.body(card.subject))
+		table.insert(left_head, ui.style(ui.text(card.subject), { text = "body", grow = not compact }))
 	end
 	if card.warning ~= nil and card.warning ~= "" then
 		local tone: "bad" | "warn" = if card.warning == "conflicts" then "bad" else "warn"
 		table.insert(left_head, ui.style(ui.badge(card.warning), { tone = tone }))
 	end
 	local right_head: { heiko.Piece } = {}
-	if #card.receipt > 0 then
-		local receipt_parts: { string } = {}
-		for _, item in card.receipt do
-			table.insert(receipt_parts, item)
-		end
-		table.insert(
-			right_head,
-			kit.caption(table.concat(receipt_parts, " · "))
-		)
+	if not compact and #card.receipt > 0 then
+		table.insert(right_head, kit.caption(table.concat(card.receipt, " · ")))
 	end
-
-	local head_row: heiko.Piece = if not compact and #right_head > 0
-		then ui.style(
-			ui.row({
-				ui.style(ui.row(left_head), { spacing = "small", align = "center" }),
-				ui.style(ui.row(right_head), { spacing = "small", align = "center" }),
-			}),
-			{ justify = "between", align = "center", spacing = "small" }
-		)
-		else ui.style(
-			if compact then ui.stack(left_head) else ui.row(left_head),
-			{ spacing = "small" }
-		)
-
+	local head_row = if compact
+		then kit.stack(left_head, "small")
+		else kit.with_trailing(left_head, right_head)
 	local sections: { heiko.Piece } = { head_row }
 
 	if card.kind == "fallback" then
@@ -298,7 +225,7 @@ local function render_card(
 			table.insert(sections, kit.caption("No changes yet."))
 		else
 			for _, change in card.changes do
-				table.insert(sections, render_log_change(card, change, compact, nav))
+				table.insert(sections, render_log_change(card, change, compact))
 			end
 		end
 		if card.more_changes then
@@ -314,7 +241,7 @@ local function render_card(
 	for _, file in card.files do
 		table.insert(
 			sections,
-			render_file_row(card, file, interactive_files, compact, nav, children)
+			render_file_row(card, file, interactive_files, compact, children)
 		)
 	end
 	if card.kind == "diff" and #card.files == 0 then
@@ -340,36 +267,4 @@ local function render_card(
 	return kit.stack(sections, "small")
 end
 
-local function find_card(cards: heiko.VcsCards?, call_id: string): heiko.VcsCard?
-	if cards == nil then
-		return nil
-	end
-	for _, card in cards.cards do
-		if card.call_id == call_id then
-			return card
-		end
-	end
-	return nil
-end
-
-local function render(
-	cards: heiko.VcsCards,
-	window: heiko.Window,
-	nav: heiko.Navigation,
-	children: heiko.RootChildren
-): heiko.Piece
-	local state_cards = (window :: any).state and (window :: any).state.vcs_cards
-	local active_cards: heiko.VcsCards = if state_cards ~= nil then state_cards else cards
-	local compact = window.viewport.width < 720
-	local items: { heiko.Piece } = {}
-	for _, card in active_cards.cards do
-		table.insert(items, render_card(card, compact, nav, children))
-	end
-	return kit.stack(items, "small")
-end
-
-return table.freeze({
-	render = render,
-	render_card = render_card,
-	find_card = find_card,
-})
+return table.freeze({ render_card = render_card })

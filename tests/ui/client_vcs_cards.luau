@@ -206,9 +206,12 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	)
 end
 
-t.screen("client_vcs_cards opens directly on bundled client root", function(app)
-	app:desktop()
-	app:open("inbox")
+t.screen("client_vcs_cards keeps change totals visible beside a long subject at the desktop breakpoint", function(app)
+	app:resize(720, 600)
+	app:open("show")
 	require_client_root(app)
 	app:assert_layout_clean()
+	app:assert_text("vcs_show")
+	app:assert_text("+20 −12")
+	t.equal(ui.has_text_substr(app, "honor retry-after"), true)
 end)
