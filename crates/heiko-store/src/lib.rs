@@ -21,6 +21,7 @@ pub use exchange::{
     ToolOutcome,
     Turn,
 };
+pub use heiko_identity::{OwnerId, RepoId, SessionOrigin};
 pub use heiko_messages::{Message, UserMessage};
 use serde::{Deserialize, Serialize};
 pub use transcript::{
@@ -45,6 +46,8 @@ pub enum StoreError {
     UnknownRun(String),
     #[error("run {0} is still running")]
     StillRunning(String),
+    #[error("run {0} is no longer an unclaimed reservation")]
+    NotReserved(String),
     #[error("run {0} already finished")]
     AlreadyFinished(String),
     #[error("run {0} changed while preparing a context edit")]
@@ -68,6 +71,13 @@ pub type Result<T> = std::result::Result<T, StoreError>;
 /// cannot race a resumed turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Append<'a> {
+    /// Claim a reservation together with the first accepted input, or
+    /// explicitly open an empty conversation. A failed batch leaves the
+    /// reservation invisible to the host.
+    Open {
+        run: &'a str,
+        origin: &'a SessionOrigin,
+    },
     Turn(&'a str),
     Idle(&'a str),
 }
@@ -75,7 +85,7 @@ pub enum Append<'a> {
 impl<'a> Append<'a> {
     pub fn run(self) -> &'a str {
         match self {
-            Self::Turn(run) | Self::Idle(run) => run,
+            Self::Open { run, .. } | Self::Turn(run) | Self::Idle(run) => run,
         }
     }
 }
@@ -254,6 +264,8 @@ pub struct TurnUsage {
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunRecord {
     pub id: String,
+    /// Standalone runs and reservations have no host session.
+    pub origin: Option<SessionOrigin>,
     pub agent: String,
     pub model: String,
     /// Absent while a runner holds the session.

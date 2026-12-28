@@ -1,5 +1,7 @@
 CREATE TABLE runs (
   id            TEXT PRIMARY KEY,           -- uuidv7
+  owner         TEXT,                       -- assigned once when the host accepts the session
+  checkout      TEXT CHECK (checkout IS NULL OR owner IS NOT NULL),
   agent         TEXT NOT NULL,              -- Agent::name
   model         TEXT NOT NULL,
   completion    TEXT CHECK (completion IS NULL OR json_valid(completion)), -- NULL while running
@@ -8,10 +10,11 @@ CREATE TABLE runs (
   cost_usd      REAL    NOT NULL DEFAULT 0,
   turns         INTEGER NOT NULL DEFAULT 0 CHECK (turns BETWEEN 0 AND 4294967295),  -- model turns so far; a resumed run keeps counting
   title         TEXT,                       -- a model's short name for the run, once written
-    publication   TEXT CHECK(publication IS NULL OR json_valid(publication)),
+  publication   TEXT CHECK(publication IS NULL OR json_valid(publication)),
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 ) STRICT;
+CREATE INDEX runs_by_owner ON runs (owner, id) WHERE owner IS NOT NULL;
 CREATE INDEX runs_by_activity ON runs (updated_at DESC, id DESC);
 
 -- kind: message, or

@@ -245,7 +245,9 @@ impl Backend for FaultyStore {
     ) -> Result<i64> {
         self.check(match target {
             heiko_store::Append::Idle(_) => StoreOp::AppendIdle,
-            heiko_store::Append::Turn(_) => StoreOp::AppendCharged,
+            heiko_store::Append::Open { .. } | heiko_store::Append::Turn(_) => {
+                StoreOp::AppendCharged
+            }
         })?;
         self.inner.append(target, entries, usage, plugins).await
     }

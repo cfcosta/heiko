@@ -27,9 +27,11 @@ use heiko_store::{
     Entry,
     NewRun,
     PluginCost,
+    RepoId,
     Result,
     ResumePoint,
     RunRecord,
+    SessionOrigin,
     Store,
     StoreError,
     Table,
@@ -415,6 +417,26 @@ impl Backend for SqliteStore {
             return Err(StoreError::UnknownRun(run.to_owned()));
         }
 
+        if let heiko_store::Append::Open { origin, .. } = target {
+            let owner = origin.owner.to_string();
+            let checkout = origin.checkout.as_ref().map(|id| &id.0);
+            // A plugin can write setup records before the first prompt.
+            let claim = sqlx::query!(
+                "UPDATE runs SET owner = ?2, checkout = ?3
+                 WHERE id = ?1 AND owner IS NULL AND completion IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM messages
+                                   WHERE run_id = ?1 AND kind != 'plugin')",
+                run,
+                owner,
+                checkout,
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(database)?;
+            if claim.rows_affected() == 0 {
+                return Err(StoreError::NotReserved(run.to_owned()));
+            }
+        }
         let next = sqlx::query_scalar!(
             r#"SELECT COALESCE(MAX(seq), -1) + 1 AS "next!: i64"
                FROM messages WHERE run_id = ?1"#,
@@ -743,7 +765,7 @@ impl Backend for SqliteStore {
     async fn run(&self, run: &str) -> Result<Option<RunRecord>> {
         let row = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", agent, model, completion,
+            r#"SELECT id AS "id!: String", owner, checkout, agent, model, completion,
                       input_tokens, output_tokens, cost_usd, turns,
                       title, publication, created_at
                FROM runs WHERE id = ?1"#,
@@ -759,7 +781,7 @@ impl Backend for SqliteStore {
     async fn recent_runs(&self, limit: u32) -> Result<Vec<RunRecord>> {
         let rows = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", agent, model, completion,
+            r#"SELECT id AS "id!: String", owner, checkout, agent, model, completion,
                       input_tokens, output_tokens, cost_usd, turns,
                       title, publication, created_at
                FROM runs
@@ -778,7 +800,7 @@ impl Backend for SqliteStore {
     async fn retained_runs(&self) -> Result<Vec<RunRecord>> {
         let rows = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", agent, model, completion,
+            r#"SELECT id AS "id!: String", owner, checkout, agent, model, completion,
                       input_tokens, output_tokens, cost_usd, turns,
                       title, publication, created_at
                FROM runs ORDER BY id"#
@@ -858,6 +880,8 @@ impl Backend for SqliteStore {
 /// Decode database values at the storage boundary.
 struct RunRow {
     id: String,
+    owner: Option<String>,
+    checkout: Option<String>,
     agent: String,
     model: String,
     completion: Option<String>,
@@ -884,8 +908,22 @@ impl RunRow {
         ) else {
             return Err(corrupt(self.id));
         };
+        let origin = match (self.owner, self.checkout) {
+            (Some(owner), checkout) => {
+                let Ok(owner) = owner.parse() else {
+                    return Err(corrupt(self.id));
+                };
+                Some(SessionOrigin {
+                    owner,
+                    checkout: checkout.map(RepoId),
+                })
+            }
+            (None, None) => None,
+            (None, Some(_)) => return Err(corrupt(self.id)),
+        };
         Ok(RunRecord {
             id: self.id,
+            origin,
             agent: self.agent,
             model: self.model,
             completion,

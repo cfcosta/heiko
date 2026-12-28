@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+heiko-identity.workspace = true
 heiko-messages.workspace = true
 async-trait.workspace = true
 minicbor.workspace = true

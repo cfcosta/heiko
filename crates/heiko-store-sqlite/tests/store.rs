@@ -25,6 +25,7 @@ use hegel::{
     generators::{Generator as _, PrintableGenerator},
 };
 use heiko_store::{
+    Append,
     Backend as _,
     Completion,
     ContextEdit,
@@ -33,8 +34,11 @@ use heiko_store::{
     Message,
     MessageId,
     NewRun,
+    OwnerId,
     PluginCost,
+    RepoId,
     Revision,
+    SessionOrigin,
     Slot,
     Store,
     StoreError,
@@ -1153,6 +1157,81 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
     });
 }
 
+#[test]
+fn session_ownership_commits_once_with_the_first_input() {
+    block_on_io(async {
+        let dir = TempDbDir::new();
+        let store = heiko_store_sqlite::open(dir.db_path()).await.unwrap();
+        let run = "reserved";
+        store.create_run(&new_run(run)).await.unwrap();
+        let origin = SessionOrigin {
+            owner: OwnerId::Personal,
+            checkout: Some(RepoId("docs".into())),
+        };
+        let setup = |body: &str| Entry::Plugin {
+            plugin: "setup".into(),
+            body: body.into(),
+        };
+        store
+            .append_turn(run, &[setup("{}")], TurnUsage::default())
+            .await
+            .unwrap();
+        let before = store.run(run).await.unwrap().unwrap();
+        assert!(before.origin.is_none());
+        let prompt =
+            Entry::Message(Message::User(heiko_store::UserMessage::new(
+                heiko_messages::UserContent::Text("start".into()),
+                42,
+            )));
+        let open = Append::Open {
+            run,
+            origin: &origin,
+        };
+        let charge = TurnUsage {
+            input_tokens: 11,
+            ..Default::default()
+        };
+        // The receipt fails after staging both the claim and the input.
+        assert!(matches!(
+            store
+                .append(open, &[prompt.clone(), setup("{")], charge, &[])
+                .await,
+            Err(StoreError::Database(_))
+        ));
+        assert_eq!(store.run(run).await.unwrap().unwrap(), before);
+        assert!(store.transcript(run).await.unwrap().is_empty());
+        store
+            .append(open, &[prompt.clone()], charge, &[])
+            .await
+            .unwrap();
+        drop(store);
+        let store = heiko_store_sqlite::open(dir.db_path()).await.unwrap();
+        let after = store.run(run).await.unwrap().unwrap();
+        assert_eq!(after.origin, Some(origin));
+        assert_eq!(after.input_tokens, 11);
+        let chat = SessionOrigin {
+            owner: OwnerId::Personal,
+            checkout: None,
+        };
+        let retry = Append::Open { run, origin: &chat };
+        assert!(matches!(
+            store.append(retry, &[], charge, &[]).await,
+            Err(StoreError::NotReserved(_))
+        ));
+        assert_eq!(store.run(run).await.unwrap().unwrap(), after);
+        let run = "standalone";
+        store.create_run(&new_run(run)).await.unwrap();
+        store.append_turn(run, &[prompt], charge).await.unwrap();
+        assert!(matches!(
+            store
+                .append(Append::Open { run, origin: &chat }, &[], charge, &[])
+                .await,
+            Err(StoreError::NotReserved(_))
+        ));
+        assert_eq!(store.run(run).await.unwrap().unwrap().origin, None);
+    });
+}
+
 /// Even a file with its constraints bypassed must not yield a plausible
 /// state for a damaged session.
 #[test]
@@ -1200,23 +1279,37 @@ fn a_run_row_the_store_never_writes_is_refused() {
             store.first_prompt("odd").await,
             Err(StoreError::Json(_))
         ));
+        assert!(
+            sqlx::query("UPDATE runs SET checkout = 'x' WHERE id = 'odd'")
+                .execute(&mut raw)
+                .await
+                .is_err()
+        );
         sqlx::query("PRAGMA ignore_check_constraints = ON")
             .execute(&mut raw)
             .await
             .unwrap();
-        sqlx::query("UPDATE runs SET completion = '{}' WHERE id = 'odd' ")
-            .execute(&mut raw)
-            .await
-            .unwrap();
-        let read = store.run("odd").await;
-        assert!(
-            matches!(&read, Err(StoreError::CorruptRun(id)) if id == "odd"),
-            "{read:?}"
-        );
-        assert!(matches!(
-            store.recent_runs(10).await,
-            Err(StoreError::CorruptRun(_))
-        ));
+        for (owner, checkout, completion) in [
+            (None, Some("missing owner"), None),
+            (Some("invalid"), None, None),
+            (None, None, Some("{}")),
+        ] {
+            sqlx::query("UPDATE runs SET owner = ?1, checkout = ?2, completion = ?3 WHERE id = 'odd'")
+                .bind(owner).bind(checkout).bind(completion)
+
+                .execute(&mut raw)
+                .await
+                .unwrap();
+            let read = store.run("odd").await;
+            assert!(
+                matches!(&read, Err(StoreError::CorruptRun(id)) if id == "odd"),
+                "{read:?}"
+            );
+            assert!(matches!(
+                store.recent_runs(10).await,
+                Err(StoreError::CorruptRun(_))
+            ));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     });
 }
