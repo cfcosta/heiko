@@ -400,11 +400,12 @@ fn draw_composer_field(
             {
                 return;
             }
-            if let Some(first) = state.slash_suggestions().first() {
+            let suggestions = state.slash_suggestions();
+            if let Some(command) =
+                suggestions.get(state.selected_slash(suggestions.len()))
+            {
                 if may_enter.as_ref().is_none_or(|allows| allows(state)) {
-                    state.apply(ShellAction::ApplySlashCommand(
-                        first.name.to_owned(),
-                    ));
+                    state.select_slash(command);
                 }
                 return;
             }
@@ -450,29 +451,42 @@ fn draw_composer(
 
     if !suggestions.is_empty() {
         container = container
-            .on_key_preview(|state: &mut RuneShellState, event, _| {
-                matches!(event.key, rune::Key::Escape)
-                    && state.dismiss_slash_suggestions()
+            .on_key_preview(|state: &mut RuneShellState, event, tx| {
+                if state.composer.is_composing()
+                    || event.mods != rune::Mods::default()
+                {
+                    return false;
+                }
+                match event.key {
+                    rune::Key::Escape => state.dismiss_slash_suggestions(),
+                    rune::Key::Down | rune::Key::Up => {
+                        let Some(key) = state
+                            .move_slash_selection(event.key == rune::Key::Down)
+                        else {
+                            return false;
+                        };
+                        tx.scroll_into_view_in("slash-popover", key);
+                        true
+                    }
+                    _ => false,
+                }
             })
             .on_any_press(|state: &mut RuneShellState, _, p, _| {
                 if p.x < 0.0 || p.y < 0.0 || p.x >= p.w || p.y >= p.h {
                     state.dismiss_slash_suggestions();
                 }
             });
-        let mut popover = popover_box("slash-popover", None, t);
+        let mut popover = popover_box("slash-popover", Some(240.0), t);
+        let selected = s.selected_slash(suggestions.len());
         for (idx, cmd) in suggestions.into_iter().enumerate() {
-            let cmd_name = cmd.name.to_owned();
+            let choice = cmd.clone();
             popover = popover.child(
                 popover_option(
-                    format!("slash-{}", cmd.name.trim_start_matches('/')),
+                    cmd.key(),
                     cmd.name,
-                    idx == 0,
+                    idx == selected,
                     t,
-                    move |state| {
-                        state.apply(ShellAction::ApplySlashCommand(
-                            cmd_name.clone(),
-                        ));
-                    },
+                    move |state| state.select_slash(&choice),
                 )
                 .child(
                     text(cmd.hint)

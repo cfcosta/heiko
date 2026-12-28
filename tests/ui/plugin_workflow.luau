@@ -26,8 +26,7 @@ end
 
 local fixtures = require("fixtures")
 
-local function registration(app)
-	app:open("agents")
+local function offer_agents(app)
 	app:host_update(fixtures.catalog({
 		projects = { { id = "personal", name = "Personal" } },
 		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
@@ -44,6 +43,11 @@ local function registration(app)
 			} },
 		},
 	}))
+end
+
+local function registration(app)
+	app:open("agents")
+	offer_agents(app)
 	ui.click_button(app, "New agent")
 	ui.assert_default_root(app)
 	app:take_events()
@@ -104,6 +108,43 @@ for _, width in { 390, 1440 } do
 		t.equal(ui.find_button(app, "✓ reviews"), nil)
 	end)
 end
+
+t.screen("the agent command only prefills the local form", function(app)
+	app:desktop()
+	app:open("new-run")
+	offer_agents(app)
+	app:click("composer-input")
+	app:type("/ag")
+	app:assert_hittable("slash-agent")
+	app:type("ent triage my reviews")
+	app:take_events()
+	app:key("enter")
+	ui.assert_default_root(app)
+	app:assert_text("What it should do")
+	actions(app, "heiko-agents", 0)
+	ui.click_button(app, "Create agent")
+	local act, request = actions(app, "heiko-agents", 1)
+	t.equal(act.name, "triage-reviews")
+	t.equal(act.purpose, "triage my reviews")
+	t.equal(#act.servers, 0)
+	ui.click_button(app, "Inbox")
+	local away = app:route()
+	t.equal(away:find("Inbox", 1, true), 1)
+	finish(app, request, nil)
+	t.equal(app:route(), away)
+	actions(app, "heiko-agents", 0)
+end)
+
+t.screen("clicking the agent suggestion opens the same form without a run", function(app)
+	app:open("new-run")
+	offer_agents(app)
+	app:click("composer-input")
+	app:type("/ag")
+	app:take_events()
+	click(app, "slash-agent")
+	app:assert_hittable("new-agent-purpose")
+	actions(app, "heiko-agents", 0)
+end)
 
 local function open_schedule_inspector(app)
 	if not ui.find_button(app, "Follow-ups") then

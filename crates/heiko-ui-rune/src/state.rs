@@ -1,6 +1,8 @@
 //! Pure Rust shell state, responsive layout breakpoints, navigation reducer,
 //! and workspace dispatch for Heiko's Rune interface (ADR 0045, ADR 0075).
 
+mod commands;
+
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -106,7 +108,7 @@ pub struct RuneShellState {
     pub repos_expanded: bool,
     /// Mutually exclusive inline popover above the prompt composer.
     pub composer_popover: ComposerPopover,
-    slash_suggestions_dismissed: bool,
+    slash_index: Option<usize>,
     /// Selected reasoning effort for new or steered runs.
     pub selected_effort: heiko_ui_state::models::Effort,
     pub selected_speed: Speed,
@@ -247,7 +249,7 @@ impl RuneShellState {
             local_repo_add: Default::default(),
             repos_expanded: false,
             composer_popover: ComposerPopover::Closed,
-            slash_suggestions_dismissed: false,
+            slash_index: Some(0),
             selected_effort: heiko_ui_state::models::Effort::default(),
             selected_speed: Speed::Standard,
             inspector_events_open: false,
@@ -1480,15 +1482,8 @@ impl RuneShellState {
                 if prompt.is_empty() && !self.has_active_composer_images() {
                     return;
                 }
-                if let Some(rest) = prompt.strip_prefix('/') {
-                    let command = rest
-                        .split(char::is_whitespace)
-                        .next()
-                        .unwrap_or_default();
-                    let name = format!("/{command}");
-                    if self.consume_builtin_slash_command(&name) {
-                        return;
-                    }
+                if self.submit_command(&prompt) {
+                    return;
                 }
                 let (target_run, target_available) =
                     self.with_workspace(|ws| {
@@ -1594,12 +1589,6 @@ impl RuneShellState {
             ShellAction::SaveForLater => self.save_composer_for_later(),
             ShellAction::AttachComposerImage(image) => {
                 self.attach(image);
-            }
-            ShellAction::ApplySlashCommand(cmd) => {
-                self.dismiss_slash_suggestions();
-                if !self.consume_builtin_slash_command(&cmd) {
-                    self.set_composer_text(format!("{cmd} "));
-                }
             }
             ShellAction::StopActiveRun => {
                 if !self.can_cancel_active_run()
@@ -1984,7 +1973,7 @@ impl RuneShellState {
         if self.composer_popover == ComposerPopover::Slash {
             self.composer_popover.close();
         }
-        self.slash_suggestions_dismissed = false;
+        self.slash_index = Some(0);
         self.sync_composer_edit_to_workspace();
     }
 
@@ -2299,7 +2288,7 @@ impl RuneShellState {
         let key_changed = self.composer_draft_key != key;
         if key_changed {
             self.composer_popover.close();
-            self.slash_suggestions_dismissed = false;
+            self.slash_index = Some(0);
         }
         self.composer_draft_key = key;
         if key_changed {
@@ -2511,26 +2500,6 @@ impl RuneShellState {
         pasted
     }
 
-    /// Matches typed command prefixes and lets the toolbar browse all commands.
-    pub fn slash_suggestions(&self) -> Vec<&'static BuiltInSlashCommand> {
-        if self.composer_popover == ComposerPopover::Slash {
-            return SLASH_COMMANDS.iter().collect();
-        }
-        let trimmed = self.composer.text.trim_start();
-        if self.composer_popover.is_open()
-            || self.slash_suggestions_dismissed
-            || !trimmed.starts_with('/')
-            || trimmed.contains(char::is_whitespace)
-        {
-            return Vec::new();
-        }
-        let query = trimmed.to_ascii_lowercase();
-        SLASH_COMMANDS
-            .iter()
-            .filter(|cmd| cmd.name.starts_with(&query))
-            .collect()
-    }
-
     /// Closes the visible command menu without making a draft edit.
     pub(crate) fn dismiss_slash_suggestions(&mut self) -> bool {
         if self.slash_suggestions().is_empty() {
@@ -2539,7 +2508,7 @@ impl RuneShellState {
         if self.composer_popover == ComposerPopover::Slash {
             self.composer_popover.close();
         }
-        self.slash_suggestions_dismissed = true;
+        self.slash_index = None;
         true
     }
 

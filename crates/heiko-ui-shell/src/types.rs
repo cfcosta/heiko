@@ -311,7 +311,6 @@ pub enum ShellAction {
     SubmitPrompt,
     SaveForLater,
     AttachComposerImage(ComposerImage),
-    ApplySlashCommand(String),
     StopActiveRun,
     ActivateModel(String),
     SetEffort(heiko_ui_state::models::Effort),

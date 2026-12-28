@@ -274,7 +274,7 @@ pub(super) fn emit_plugin_act(
 
 /// Returns `true` when `plugin` is disabled locally or the remote page
 /// connection's client scope no longer matches the workspace peer.
-pub(super) fn plugin_scope_denied(
+pub(crate) fn plugin_scope_denied(
     state: &RuneShellState,
     workspace: &HeadlessWorkspace,
     plugin: &str,

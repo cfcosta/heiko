@@ -35,6 +35,7 @@ mod native_slots;
 mod oauth_adapter;
 mod overlays;
 mod plugin_helpers;
+pub(crate) use plugin_helpers::plugin_scope_denied;
 mod scoped_plugin;
 mod secret_slot;
 mod slot_mounts;
@@ -155,59 +156,12 @@ pub(super) fn dismiss_phone_back(state: &mut RuneShellState) -> bool {
     true
 }
 
-fn handle_slash_key_preview(
-    live: &Arc<Mutex<Live>>,
-    state: &mut RuneShellState,
-    event: &rune::KeyEvent,
-) -> bool {
-    if !matches!(event.key, Key::Escape | Key::Down | Key::Up | Key::Enter)
-        || state.composer.is_composing()
-        || state.overlay != crate::ShellOverlay::None
-    {
-        return false;
-    }
-    // Avoid triggering `resolve_provider_popover` inside `with_workspace`
-    // (which calls `plugins::with_plugin` and would re-lock `workspace`).
-    if state.composer_popover != crate::machines::ComposerPopover::Slash
-        && state
-            .composer
-            .text
-            .trim_start()
-            .contains(char::is_whitespace)
-    {
-        return false;
-    }
-    let Some(mut cursor) = ({
-        let guard = live.lock().expect("client root");
-        let has_composer = guard.failure.is_none()
-            && guard.overlays.top().is_none()
-            && (guard
-                .has_native_slot(native_slots::widgets::NEW_RUN_COMPOSER_SLOT)
-                || guard.has_native_slot(
-                    native_slots::widgets::TRANSCRIPT_FOOTER_SLOT,
-                ));
-        has_composer.then(|| guard.slash_cursor.clone())
-    }) else {
-        return false;
-    };
-    let compact = phone_layout(state);
-    let slash = state.with_workspace(|ws| {
-        native_slots::composer_slash::ComposerSlash::capture(
-            state, ws, compact, &cursor,
-        )
-    });
-    let handled = slash.handle_key_preview(state, event, &mut cursor, compact);
-    live.lock().expect("client root").slash_cursor = cursor;
-    handled
-}
-
 const SCOPED_FETCH_PREFIXES: &[&str] = &[
     native_slots::settings::FETCH_PREFIX,
     native_slots::setup::FETCH_PREFIX,
     ui_state::models::models_page::FETCH_PREFIX,
     native_slots::inbox::FETCH_PREFIX,
     native_slots::inspector::FETCH_PREFIX,
-    native_slots::composer_slash::FETCH_PREFIX,
     native_slots::widgets::COMPOSER_CONTEXT_FETCH_PREFIX,
     native_slots::transcript_text::FETCH_PREFIX,
     native_slots::transcript_tools::FETCH_PREFIX,
@@ -868,7 +822,6 @@ pub(crate) struct Live {
     viewports: BTreeMap<NodeKey, VirtualViewport>,
     viewport_changed: bool,
     search_selected: Option<String>,
-    slash_cursor: native_slots::composer_slash::SlashCursor,
     scoped_mounts: BTreeMap<ScopedMountKey, scoped_plugin::Mounted>,
     model_accounts: BTreeMap<&'static str, scoped_plugin::Mounted>,
 }
@@ -921,7 +874,6 @@ impl Live {
             viewports: BTreeMap::new(),
             viewport_changed: false,
             search_selected: None,
-            slash_cursor: Default::default(),
             scoped_mounts: BTreeMap::new(),
             model_accounts: BTreeMap::new(),
         }
@@ -1015,8 +967,6 @@ impl Live {
             }
             if changed_project {
                 self.history_selected = None;
-                self.slash_cursor =
-                    native_slots::composer_slash::SlashCursor::default();
                 for scroll in self.navigation_scroll.values_mut() {
                     *scroll = Arc::new(Mutex::new(0.0));
                 }
@@ -1781,21 +1731,7 @@ impl Live {
                 );
                 rendered_overlays.push(panel);
             }
-            let slash_live = Arc::downgrade(&controller);
-            let mut view = base
-                .view
-                .key("luau-window-root")
-                .w_full()
-                .h_full()
-                .on_key_preview(
-                    move |state: &mut RuneShellState,
-                          event: &rune::KeyEvent,
-                          _tx: &mut Tx| {
-                        slash_live.upgrade().is_some_and(|live| {
-                            handle_slash_key_preview(&live, state, event)
-                        })
-                    },
-                );
+            let mut view = base.view.key("luau-window-root").w_full().h_full();
             if self.input.as_ref().is_some_and(|input| {
                 input.ui_state.contains_key("setup")
                     || input.ui_state.contains_key("pair_flow")
