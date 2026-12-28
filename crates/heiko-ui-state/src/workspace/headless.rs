@@ -1146,10 +1146,15 @@ impl HeadlessWorkspace {
         if !matches!(self.route, Route::Setup(_)) {
             self.setup_goal = SetupGoal::Onboarding;
             self.setup.reset();
-        } else if self.route == Route::Setup(SetupStep::Repos)
-            && self.setup_goal == SetupGoal::AddRepositories
-        {
-            events.push(self.retry_repos());
+        } else if self.route == Route::Setup(SetupStep::Repos) {
+            // Returning from progress ends this view of the prior requests.
+            // Late results still update the catalog but cannot finish the next batch.
+            if !self.setup.clones().is_empty() {
+                self.setup.reset();
+            }
+            if self.setup_goal == SetupGoal::AddRepositories {
+                events.push(self.retry_repos());
+            }
         }
         let pairing = matches!(
             self.route,

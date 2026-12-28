@@ -531,6 +531,45 @@ mod tests {
     }
 
     #[test]
+    fn going_back_from_clone_progress_starts_new_attempts() {
+        use crate::{
+            route::Route,
+            workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
+        };
+        let mut ws = HeadlessWorkspace::new(
+            heiko_crdt::dot::ReplicaId::from_bytes([7; 16]),
+        );
+        ws.start_setup(SetupStep::Repos);
+        ws.setup
+            .update(SetupUpdate::Repos(vec![repo("team/lib", "Library")]));
+        let start = |ws: &mut HeadlessWorkspace| {
+            ws.setup.toggle("team/lib");
+            let events = ws.clone_selected(&[]);
+            let [WorkspaceEvent::CloneRepo { request, .. }] = events.as_slice()
+            else {
+                panic!("{events:?}")
+            };
+            assert_eq!(ws.route(), &Route::Setup(SetupStep::Ready));
+            *request
+        };
+        let old = start(&mut ws);
+        ws.go_back();
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
+        let new = start(&mut ws);
+        assert_ne!(new, old);
+        ws.setup.update(SetupUpdate::CloneFinished {
+            request: old,
+            result: ImportOutcome::Added,
+        });
+        assert_eq!(ws.setup.clones()[0].state, CloneState::Fetching);
+        ws.setup.update(SetupUpdate::CloneFinished {
+            request: new,
+            result: ImportOutcome::Added,
+        });
+        assert!(ws.setup.finished());
+    }
+
+    #[test]
     fn importing_from_the_catalog_returns_there_after_sign_in_and_clone() {
         use crate::{
             route::Route,
