@@ -1,8 +1,10 @@
 # OpenAI Responses over WebSocket
 
-Source: OpenAI's WebSocket mode guide,
-<https://developers.openai.com/api/docs/guides/websocket-mode>, as read
-on 2026-09-26. Re-check it before M1 starts; the mode is recent.
+The [WebSocket mode guide](https://developers.openai.com/api/docs/guides/websocket-mode)
+describes the general Responses protocol. The
+[ChatGPT plan constraints](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+also apply to Heiko. See [ADR 0090](../decisions/0090-chatgpt-http-fallback.md)
+for the optional HTTP path.
 
 ## Connection
 
@@ -60,9 +62,19 @@ Streaming events use the same `response.*` types as the SSE transport:
 - one terminal event: `response.completed`, `response.failed` or
   `response.incomplete`
 
-Events on a named lane carry its `stream_id`, and events on the default
-lane omit it. heiko uses only the default lane, so a frame belongs to the
-run of the connection it came on. Errors look like this:
+Events on a named lane carry its `stream_id`. Events on the default lane
+omit it. Heiko's pool uses only the default lane. If a frame declares a
+non-null stream ID, the driver delivers any valid prefix and retires
+the socket. It discards that frame and its successors. A named error
+cannot trigger a resend or finish a pending interrupt on this lane.
+The raw connection API leaves routing to its caller.
+
+A response ID, once known, binds the generation through completion.
+A conflicting ID, an error on a success envelope or a final output
+array that disagrees with a streamed function call fails the turn.
+An application must wait for the terminal before running tools.
+
+A typical error identifies the failed parameter.
 
 ```json
 {
@@ -368,10 +380,11 @@ remain open.
 
 ## Usage on abort
 
-The agent charges reported usage, including on failed generations. When
-cancellation cuts a response before the server sends its usage, recorded
-tokens and cost can undercount work. Local cancellation cannot confirm
-that the provider stopped charging.
+The agent charges reported usage, including on failed generations.
+Each nonempty usage snapshot replaces its predecessor on that attempt.
+A failed read or missing terminal preserves the last report. Cancellation
+can still leave unreported work, so recorded tokens and cost can undercount
+what the provider charges.
 
 ## Pool statistics
 

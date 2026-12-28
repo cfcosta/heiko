@@ -75,10 +75,14 @@ text, thinking or tool argument fragment back without cloning the event.
 A tool fragment borrows its call ID from the open block. Use the final
 message for authoritative content and parsed arguments.
 
-A response has one start, ordered content and one terminal. Check the
-terminal and any tool argument error before dispatch. A valid stream can
-report a provider error. An unfinished SSE record, a dropped connection or
-an incomplete tool call cannot complete a successful response.
+A response has one start, ordered content and one terminal. For tools,
+wait for `StopReason::ToolUse` and check `arguments_error` on each call.
+A provider can still report failure after `ToolCallEnd`. An unfinished
+SSE record, dropped connection or conflicting generation ID ends the turn
+with an error. When a Responses provider supplies a final `output` array,
+its calls must agree with the streamed items on positions, names, IDs,
+completion and argument values. Equivalent JSON spelling is allowed.
+A provider can omit the array and rely on the completed items.
 
 `respond` accepts a message slice. `respond_with` also takes a budget.
 `respond_history` uses the revision of an owned `history::Transcript` to
@@ -116,9 +120,12 @@ setting or a late tool result can force a full request.
   for attribution across concurrent sessions. Treat provider IDs and
   diagnostics as sensitive. Request and response debug output omits
   credentials and bodies.
-- `heiko_messages::Usage` also travels on failures. Plan costs use
+- `heiko_messages::Usage` also travels on failures. Built-in adapters
+  keep the last nonempty usage snapshot per attempt. A later report
+  replaces it. Repeated progress reports count once. Plan costs use
   model-table estimates when available. A reported OpenRouter dollar
   charge can contribute to the total without a component breakdown.
+  Abandoning a response can leave usage unknown.
 
 ## Tune limits
 
