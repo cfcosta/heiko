@@ -1520,6 +1520,9 @@ mod tests {
             run.items.push(Item::Text("Waiting for an answer.".into()));
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
         }
+        // An inbox preview is scoped to the explicitly selected workspace.
+        state.apply(ShellAction::SelectProject("project".into()));
+        assert_eq!(state.selected_project(), "project");
         for (route, prompt, via_key) in [
             (
                 Route::Inbox {
@@ -1616,6 +1619,7 @@ mod tests {
         runner.click("composer-submit").unwrap();
         let state = runner.state_mut();
         state.apply(ShellAction::SelectProject("docs".into()));
+        assert_eq!(state.selected_project(), "docs");
         state.apply(ShellAction::Navigate(Route::run_id("run-1")));
         state.apply(ShellAction::StopActiveRun);
         state.apply(ShellAction::StopActiveRun);
@@ -1631,9 +1635,9 @@ mod tests {
             matches!(
                 effects.as_slice(),
                 [
-                    WorkspaceEvent::NewRun { project, model, request: Some(_), prompt, .. },
+                    WorkspaceEvent::NewRun { project, checkout: None, model, request: Some(_), prompt, .. },
                     WorkspaceEvent::Cancel { run },
-                ] if project.as_str() == "heiko"
+                ] if project == &ProjectId::personal()
                     && model.model == "claude-sonnet-4"
                     && prompt == "start from heiko"
                     && run.0.as_ref() == "run-1"
@@ -2041,7 +2045,11 @@ mod tests {
             state.with_workspace(|ws| ws.synced.catalog.projects.len()),
             1
         );
-        assert_eq!(state.selected_project(), "heiko");
+        assert_eq!(
+            state.with_workspace(|ws| ws.synced.catalog.projects[0].id.clone()),
+            "heiko"
+        );
+        assert_eq!(state.selected_project(), ProjectId::personal());
 
         let view = heiko_ui_state::view::RunView::new(
             AgentRunId("run-live".into()),
