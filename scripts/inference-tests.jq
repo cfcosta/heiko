@@ -30,6 +30,7 @@
   ["heiko-ai::tests", "^http_stream::[^:]+$"],
   ["heiko-ai::tests", "^http_stream::faults::"],
   ["heiko-ai::tests", "^http_stream::churn::"],
+  ["heiko-ai::tests", "^http_stream::deadline::"],
   ["heiko-ai::tests", "^sse_and_oauth::[^:]+$"],
   ["heiko-ai::tests", "^sse_and_oauth::framing::"],
   ["heiko-ai::tests", "^google_interactions::"],

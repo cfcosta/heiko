@@ -271,8 +271,9 @@ impl AttemptBudget {
     /// Lite interrupt and the bounded HTTP/1.1 drain. It does not wait
     /// for idle sockets to close or confirm that remote billing stopped.
     ///
-    /// Drop the stream first. An unread HTTP stream can still own the
-    /// operation. An unused budget returns immediately. A later retry
+    /// A polled HTTP turn with an absolute deadline also releases its
+    /// work at expiry, even between polls. Drop any stream you no longer
+    /// need. An unused budget returns immediately. A later retry
     /// or a custom adapter can start new work after this returns.
     pub async fn wait_for_idle(&self) {
         loop {

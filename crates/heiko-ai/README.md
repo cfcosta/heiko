@@ -105,8 +105,11 @@ setting or a late tool result can force a full request.
 - Drop the stream to cancel. Call `wait_for_idle().await` **after** dropping
   it for local cleanup, including a bounded HTTP tail or Lite interrupt.
   Pooled connections may remain open and a remote service may still charge
-  for work. An absolute deadline includes caller pauses. The SSE progress
-  timer runs only while waiting for more input.
+  for work. An absolute deadline includes caller pauses. Once polled, a
+  timed SSE stream releases its HTTP slot on expiry even if the caller
+  keeps the stream. The reader can still collect already decoded fragments
+  and the terminal. The SSE progress timer runs only while waiting for
+  more input.
 - `budget.history()` records delivery, route, HTTP status and version,
   request ID, wait time, first output, wire bytes and recovery when
   available. A reserved attempt can be unsent. Use per-attempt evidence

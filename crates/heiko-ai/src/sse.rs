@@ -2,6 +2,7 @@
 //! transport adapter for streaming HTTP providers (Google Interactions,
 //! OpenRouter Responses, etc.).
 
+mod deadline;
 mod driver;
 mod rejection;
 mod session;

@@ -36,7 +36,6 @@ pub(crate) enum Reservation {
 struct Reader<S, P, F> {
     streaming: Option<http::Streaming<S>>,
     turn: SseTurn<P, F>,
-    pending: std::vec::IntoIter<AssistantEvent>,
     remaining: Duration,
     first: bool,
     activity: Activity,
@@ -90,11 +89,10 @@ where
         false
     }
 
-    async fn next(mut self) -> Option<(AssistantEvent, Self)> {
+    // Return a whole decoded read. While the caller drains this batch,
+    // a deadline can release the transport without touching those events.
+    async fn next(mut self) -> Option<(Vec<AssistantEvent>, Self)> {
         loop {
-            if let Some(event) = self.pending.next() {
-                return Some((event, self));
-            }
             if self.turn.is_finished() {
                 return None;
             }
@@ -148,7 +146,9 @@ where
                     drop(work);
                 }
             }
-            self.pending = events.into_iter();
+            if !events.is_empty() {
+                return Some((events, self));
+            }
         }
     }
 
@@ -214,6 +214,13 @@ where
         > + Send
         + 'static,
 {
+    let deadline =
+        turn.reservation
+            .as_ref()
+            .and_then(|reservation| match reservation {
+                Reservation::Fallback(activity) => activity.budget.deadline(),
+                Reservation::Pending(budget) => budget.deadline(),
+            });
     let fut = async move {
         let claimed = match turn.reservation.take() {
             Some(Reservation::Fallback(activity)) => Ok(activity),
@@ -236,7 +243,7 @@ where
                     Class::Fatal,
                     None,
                 );
-                return stream::iter(events).boxed();
+                return stream::iter([events]).boxed();
             }
         };
         let budget = activity.budget.clone();
@@ -266,7 +273,7 @@ where
                 if let Some(r) = refusal {
                     *last_refusal.lock().expect("not poisoned") = Some(r);
                 }
-                return stream::iter(events).boxed();
+                return stream::iter([events]).boxed();
             }
         };
 
@@ -293,7 +300,7 @@ where
                     class,
                     None,
                 );
-                return stream::iter(events).boxed();
+                return stream::iter([events]).boxed();
             }
         };
 
@@ -368,7 +375,7 @@ where
             if let Some(r) = refusal {
                 *last_refusal.lock().expect("not poisoned") = Some(r);
             }
-            return stream::iter(events).boxed();
+            return stream::iter([events]).boxed();
         }
 
         if !streaming.header("content-type").is_some_and(|value| {
@@ -385,21 +392,26 @@ where
                 Class::Fatal,
                 None,
             );
-            return stream::iter(events).boxed();
+            return stream::iter([events]).boxed();
         }
 
         let reader = Reader {
             streaming: Some(streaming),
             remaining: turn.limits.first_event_timeout,
             turn,
-            pending: Vec::new().into_iter(),
             first: true,
             activity,
             refusal: last_refusal,
         };
         let s = stream::unfold(reader, Reader::next);
-        Box::pin(s) as BoxStream<'static, AssistantEvent>
+        Box::pin(s) as BoxStream<'static, Vec<AssistantEvent>>
     };
 
-    fut.flatten_stream().boxed()
+    let batches = fut.flatten_stream();
+    match deadline {
+        Some(at) => super::deadline::watch(batches.boxed(), at)
+            .flat_map(stream::iter)
+            .boxed(),
+        None => batches.flat_map(stream::iter).boxed(),
+    }
 }
