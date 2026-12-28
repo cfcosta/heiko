@@ -14,7 +14,7 @@ pub use driver::{drive_sse_turn, drive_sse_with_client};
 pub use rejection::classify_common_http_error;
 use serde_json::Value;
 pub use session::SseLlmSession;
-pub(crate) use session::{BuildError, Payload, Source};
+pub(crate) use session::{BuildError, Endpoint, Payload, Source};
 
 use crate::{
     event::{AssistantEvent, response::Phase},

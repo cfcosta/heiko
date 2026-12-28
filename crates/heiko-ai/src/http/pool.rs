@@ -128,6 +128,11 @@ impl<D: Dialer> Client<D> {
         Self::with_quota(dialer, limits, Quota::new(limits.retry_rate))
     }
 
+    /// Same dialer, independent admission, retry quota and sockets.
+    pub(crate) fn reconfigured(&self, limits: Limits) -> Self {
+        Self::shared(self.0.dialer.clone(), limits)
+    }
+
     pub(crate) fn with_quota(
         dialer: Arc<D>,
         limits: Limits,

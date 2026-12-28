@@ -2,7 +2,7 @@
 //! streaming client implementing [`crate::llm::Llm`] and
 //! [`crate::llm::LlmSession`] for Google AI Ultra plans.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
 use serde_json::{Map, Value, json};
@@ -20,13 +20,12 @@ use crate::{
     },
     retry::Class,
     sse::{
+        Endpoint,
         Payload,
         Source,
         SseLimits,
-        SseLlmSession,
         SseTurn,
         classify_common_http_error,
-        drive_sse_with_client,
     },
 };
 
@@ -382,46 +381,34 @@ pub use parser::InteractionsParser;
 /// `POST /v1beta/interactions:createPerUserQuota`.
 #[derive(Debug, Clone)]
 pub struct Google<D: Dialer = Tls> {
-    auth: Arc<GoogleAuth<D>>,
-    account: AccountId,
-    last_refusal: Arc<Mutex<Option<Refusal>>>,
-    http: http::Client<D>,
-    sse_limits: SseLimits,
+    endpoint: Endpoint<D, GoogleAuth<D>>,
 }
 
 impl<D: Dialer> Google<D> {
     pub fn new(auth: GoogleAuth<D>, account: AccountId) -> Self {
         Self {
-            http: http::Client::shared(
-                auth.dialer.clone(),
-                http::Limits::default(),
-            ),
-            sse_limits: SseLimits::default(),
-            auth: Arc::new(auth),
-            account,
-            last_refusal: Arc::new(Mutex::new(None)),
+            endpoint: Endpoint::new(auth.dialer.clone(), auth, account),
         }
     }
 
     /// Start a new pool with these limits. Subsequent clones share it.
     pub fn with_limits(
-        mut self,
+        self,
         limits: http::Limits,
         sse_limits: SseLimits,
     ) -> Self {
-        self.http = http::Client::shared(self.auth.dialer.clone(), limits);
-        self.sse_limits = sse_limits;
-        self
+        Self {
+            endpoint: self.endpoint.with_limits(limits, sse_limits),
+        }
     }
 
-    /// Last refusal received from Google (rate limit, entitlement, or
-    /// revoked sign-in), if any.
+    /// Last refusal received from Google, if any.
     pub fn last_refusal(&self) -> Option<Refusal> {
-        self.last_refusal.lock().expect("not poisoned").clone()
+        self.endpoint.last_refusal()
     }
 }
 
-impl<D: Dialer + Clone> Llm for Google<D> {
+impl<D: Dialer> Llm for Google<D> {
     fn supports_output_token_limit(&self) -> bool {
         true
     }
@@ -430,71 +417,50 @@ impl<D: Dialer + Clone> Llm for Google<D> {
         &self,
         settings: Settings,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
-        let client = self.clone();
-        let mut steps = Steps::default();
-        SseLlmSession::open_tracked(
+        let mut cache = Steps::default();
+        self.endpoint.open(
             settings,
-            move |settings, transcript, timestamp, budget| {
-                let client = client.clone();
-                let body = steps.payload(settings, transcript);
-                let model = settings.model.clone();
-                let model_for_classify = model.clone();
-                let turn = SseTurn::new(
-                    model.clone(),
-                    timestamp,
-                    InteractionsParser::new(model, timestamp),
-                    move |status, text| {
-                        let (class, refusal) = classify_http_error(
-                            status,
-                            text,
-                            &model_for_classify,
-                        );
-                        let message = format!(
-                            "Google Interactions API error HTTP {status}: {text}"
-                        );
-                        (class, message, refusal)
-                    },
-                ).with_limits(client.sse_limits).with_budget(budget);
-                drive_sse_with_client(
-                    client.http.clone(),
-                    client.last_refusal.clone(),
-                    turn,
-                    "Google Interactions",
-                    move || async move {
-                        let token = client
-                            .auth
-                            .access_token(&client.account)
-                            .await
-                            .map_err(|error| {
-                                (
-                                    error.to_string(),
-                                    Class::Fatal,
-                                    error.to_refusal(),
-                                )
-                            })?;
-                        let base = client
-                            .auth
-                            .endpoints()
-                            .api_base_url
-                            .as_str()
-                            .trim_end_matches('/');
-                        let url = url::Url::parse(&format!(
-                            "{base}/interactions:createPerUserQuota"
-                        ))
-                        .map_err(|_| {
-                            (
-                                "invalid Google Interactions API URL"
-                                    .to_owned(),
-                                Class::Fatal,
-                                None,
-                            )
-                        })?;
-                        Ok(body
-                            .request(url, client.http.max_request_bytes())?
-                            .bearer(&token)
-                            .header("Api-Revision", API_REVISION))
-                    },
-                )
+            "Google Interactions",
+            move |settings, source| cache.payload(settings, source),
+            |model, now| {
+                let parser = InteractionsParser::new(model.clone(), now);
+                SseTurn::new(model.clone(), now, parser, move |status, text| {
+                    let (class, refusal) =
+                        classify_http_error(status, text, &model);
+                    let message = format!(
+                        "Google Interactions API error HTTP {status}: {text}"
+                    );
+                    (class, message, refusal)
+                })
+            },
+            |account, body, max| async move {
+                let token = account
+                    .auth
+                    .access_token(&account.id)
+                    .await
+                    .map_err(|error| {
+                        (error.to_string(), Class::Fatal, error.to_refusal())
+                    })?;
+                let base = account
+                    .auth
+                    .endpoints()
+                    .api_base_url
+                    .as_str()
+                    .trim_end_matches('/');
+                let url = url::Url::parse(&format!(
+                    "{base}/interactions:createPerUserQuota"
+                ))
+                .map_err(|_| {
+                    (
+                        "invalid Google Interactions API URL".to_owned(),
+                        Class::Fatal,
+                        None,
+                    )
+                })?;
+                Ok(body
+                    .request(url, max)?
+                    .bearer(&token)
+                    .header("Api-Revision", API_REVISION))
             },
         )
     }

@@ -1,12 +1,16 @@
 //! Shared streaming session API and stateless HTTP request shape.
 
+use std::sync::{Arc, Mutex};
+
 use futures_util::{FutureExt, future::BoxFuture};
 use serde_json::{Map, Value};
 use url::Url;
 
+use super::{SseLimits, SseParser, SseTurn, drive_sse_with_client};
 use crate::{
+    files::AccountId,
     history::Transcript,
-    http::Request,
+    http::{self, Dialer, Request},
     llm::{EventStream, LlmError, LlmSession},
     message::{Message, Timestamp},
     refusal::Refusal,
@@ -64,6 +68,90 @@ impl From<BuildError> for (String, Class, Option<Refusal>) {
     }
 }
 
+/// One account and connection pool. Each open session owns its input
+/// cache. Each attempt gets a fresh parser and looks up credentials only
+/// after transport admission.
+#[derive(Debug, Clone)]
+pub(crate) struct Endpoint<D, A> {
+    account: Arc<Account<A>>,
+    http: http::Client<D>,
+    refusal: Arc<Mutex<Option<Refusal>>>,
+    limits: SseLimits,
+}
+
+#[derive(Debug)]
+pub(crate) struct Account<A> {
+    pub auth: A,
+    pub id: AccountId,
+}
+
+impl<D: Dialer, A: Send + Sync + 'static> Endpoint<D, A> {
+    pub fn new(dialer: Arc<D>, auth: A, id: AccountId) -> Self {
+        Self {
+            account: Arc::new(Account { auth, id }),
+            http: http::Client::shared(dialer, http::Limits::default()),
+            refusal: Arc::default(),
+            limits: SseLimits::default(),
+        }
+    }
+
+    pub fn with_limits(mut self, http: http::Limits, sse: SseLimits) -> Self {
+        self.http = self.http.reconfigured(http);
+        self.limits = sse;
+        self
+    }
+
+    pub fn last_refusal(&self) -> Option<Refusal> {
+        self.refusal.lock().expect("not poisoned").clone()
+    }
+
+    pub fn open<P, F, Fut>(
+        &self,
+        settings: Settings,
+        name: &'static str,
+        mut encode: impl FnMut(&Settings, Source<'_>) -> Payload + Send + 'static,
+        turn: impl Fn(String, Timestamp) -> SseTurn<P, F> + Send + 'static,
+        prepare: fn(Arc<Account<A>>, Payload, usize) -> Fut,
+    ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>>
+    where
+        P: SseParser,
+        F: Fn(u16, &str) -> (Class, String, Option<Refusal>) + Send + 'static,
+        Fut: Future<Output = Result<Request, (String, Class, Option<Refusal>)>>
+            + Send
+            + 'static,
+    {
+        let account = self.account.clone();
+        let (http, refusal, limits) =
+            (self.http.clone(), self.refusal.clone(), self.limits);
+        let max = http.max_request_bytes();
+        let respond = move |settings: &Settings,
+                            source: Source<'_>,
+                            timestamp,
+                            budget: &AttemptBudget| {
+            let account = account.clone();
+            let body = encode(settings, source);
+            let turn = turn(settings.model.clone(), timestamp)
+                .with_limits(limits)
+                .with_budget(budget);
+            drive_sse_with_client(
+                http.clone(),
+                refusal.clone(),
+                turn,
+                name,
+                move || prepare(account, body, max),
+            )
+        };
+        SseLlmSession {
+            settings,
+            respond,
+            invoke: |f, settings, source, now, budget| {
+                f(settings, source, now, budget)
+            },
+        }
+        .open()
+    }
+}
+
 /// Shared [`LlmSession`] adapter for stateless HTTP SSE providers.
 ///
 /// Holds [`Settings`] (handling [`LlmSession::settings`] and
@@ -99,34 +187,13 @@ where
         settings: Settings,
         respond: F,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
-        let session = Self::new(settings, respond);
-        async move { Ok(Box::new(session) as Box<dyn LlmSession>) }.boxed()
+        Self::new(settings, respond).open()
     }
 }
 
-impl<F> SseLlmSession<F> {
-    pub(crate) fn open_tracked(
-        settings: Settings,
-        respond: F,
-    ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>>
-    where
-        F: FnMut(
-                &Settings,
-                Source<'_>,
-                Timestamp,
-                &AttemptBudget,
-            ) -> EventStream
-            + Send
-            + 'static,
-    {
-        let session = Self {
-            settings,
-            respond,
-            invoke: |f, settings, input, now, budget| {
-                f(settings, input, now, budget)
-            },
-        };
-        async move { Ok(Box::new(session) as Box<dyn LlmSession>) }.boxed()
+impl<F: Send + 'static> SseLlmSession<F> {
+    fn open(self) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
+        async move { Ok(Box::new(self) as Box<dyn LlmSession>) }.boxed()
     }
 }
 

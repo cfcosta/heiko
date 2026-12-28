@@ -8,8 +8,6 @@
 
 pub(crate) mod failure;
 
-use std::sync::{Arc, Mutex};
-
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
@@ -25,13 +23,12 @@ use crate::{
     },
     retry::{Class, Recovery},
     sse::{
+        Endpoint,
         Payload,
         Source,
         SseLimits,
-        SseLlmSession,
         SseTurn,
         classify_common_http_error,
-        drive_sse_with_client,
     },
 };
 
@@ -210,44 +207,34 @@ fn extract_error_message(parsed: &Value) -> Option<String> {
 /// OpenRouter client implementing [`Llm`] over `POST /api/v1/responses`.
 #[derive(Debug, Clone)]
 pub struct OpenRouter<D: Dialer = Tls> {
-    auth: Arc<OpenRouterAuth<D>>,
-    account: AccountId,
-    last_refusal: Arc<Mutex<Option<Refusal>>>,
-    http: http::Client<D>,
-    sse_limits: SseLimits,
+    endpoint: Endpoint<D, OpenRouterAuth<D>>,
 }
 
 impl<D: Dialer> OpenRouter<D> {
     pub fn new(auth: OpenRouterAuth<D>, account: AccountId) -> Self {
         Self {
-            http: http::Client::shared(
-                auth.dialer.clone(),
-                http::Limits::default(),
-            ),
-            sse_limits: SseLimits::default(),
-            auth: Arc::new(auth),
-            account,
-            last_refusal: Arc::new(Mutex::new(None)),
+            endpoint: Endpoint::new(auth.dialer.clone(), auth, account),
         }
     }
 
     /// Start a new pool with these limits. Subsequent clones share it.
     pub fn with_limits(
-        mut self,
+        self,
         limits: http::Limits,
         sse_limits: SseLimits,
     ) -> Self {
-        self.http = http::Client::shared(self.auth.dialer.clone(), limits);
-        self.sse_limits = sse_limits;
-        self
+        Self {
+            endpoint: self.endpoint.with_limits(limits, sse_limits),
+        }
     }
 
+    /// Last refusal received from OpenRouter, if any.
     pub fn last_refusal(&self) -> Option<Refusal> {
-        self.last_refusal.lock().expect("not poisoned").clone()
+        self.endpoint.last_refusal()
     }
 }
 
-impl<D: Dialer + Clone> Llm for OpenRouter<D> {
+impl<D: Dialer> Llm for OpenRouter<D> {
     fn supports_output_token_limit(&self) -> bool {
         true
     }
@@ -256,57 +243,33 @@ impl<D: Dialer + Clone> Llm for OpenRouter<D> {
         &self,
         settings: Settings,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
-        let client = self.clone();
-        let mut input_cache = InputCache::new();
-        SseLlmSession::open_tracked(
+        let mut cache = InputCache::new();
+        self.endpoint.open(
             settings,
-            move |settings, transcript, timestamp, budget| {
-                let client = client.clone();
-                let body = payload(settings, transcript, &mut input_cache);
-                let model = settings.model.clone();
-                let turn = SseTurn::new(
-                    model.clone(),
-                    timestamp,
-                    SseResponsesParser::new(model, timestamp),
-                    classify_http_error,
-                )
-                .with_limits(client.sse_limits)
-                .with_budget(budget);
-                drive_sse_with_client(
-                    client.http.clone(),
-                    client.last_refusal.clone(),
-                    turn,
-                    "OpenRouter",
-                    move || async move {
-                        let api_key = client
-                            .auth
-                            .api_key(&client.account)
-                            .await
-                            .map_err(|error| {
-                                (
-                                    error.to_string(),
-                                    Class::Fatal,
-                                    error.to_refusal(),
-                                )
-                            })?;
-                        let url = client
-                            .auth
-                            .endpoints()
-                            .api_url("responses")
-                            .map_err(|_| {
-                                (
-                                    "invalid OpenRouter Responses API URL"
-                                        .to_owned(),
-                                    Class::Fatal,
-                                    None,
-                                )
-                            })?;
-                        Ok(with_attribution(
-                            body.request(url, client.http.max_request_bytes())?
-                                .bearer(&api_key),
-                        ))
+            "OpenRouter",
+            move |settings, source| payload(settings, source, &mut cache),
+            |model, now| {
+                let parser = SseResponsesParser::new(model.clone(), now);
+                SseTurn::new(model, now, parser, classify_http_error)
+            },
+            |account, body, max| async move {
+                let token = account.auth.api_key(&account.id).await.map_err(
+                    |error| {
+                        (error.to_string(), Class::Fatal, error.to_refusal())
                     },
-                )
+                )?;
+                let url = account
+                    .auth
+                    .endpoints()
+                    .api_url("responses")
+                    .map_err(|_| {
+                        (
+                            "invalid OpenRouter Responses API URL".to_owned(),
+                            Class::Fatal,
+                            None,
+                        )
+                    })?;
+                Ok(with_attribution(body.request(url, max)?.bearer(&token)))
             },
         )
     }
