@@ -81,6 +81,7 @@ use heiko_agent::{
 use heiko_ai::message::StopReason;
 use heiko_decide::{Answer, DecideError, fake::FakeDecider};
 use heiko_scripted::{ScriptedModel, TurnBuilder};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
@@ -93,6 +94,288 @@ use spec::{Commit, Script, Step};
 
 /// The most a loop runs: real time, model turns and every hook.
 pub const LOOP_LIMIT: Duration = Duration::from_secs(60);
+
+fn to_value<T: Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).expect("infallible serialization")
+}
+
+#[derive(Serialize)]
+struct LoopResult {
+    #[serde(flatten)]
+    run: AccountResult,
+    steps: Vec<StepResult>,
+    requests: Vec<RequestRecord>,
+    most_at_once: usize,
+    decide: Vec<DecideAsked>,
+    project: heiko_ui_plugin::OwnerId,
+    workspace: BTreeMap<String, String>,
+    blobs: BTreeMap<String, String>,
+    data: BTreeMap<String, String>,
+    repository: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store: Option<BTreeMap<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app_store: Option<BTreeMap<String, Value>>,
+}
+
+struct AllOutput {
+    run: AccountResult,
+    steps: Vec<StepResult>,
+    requests: Vec<RequestRecord>,
+    most_at_once: usize,
+    decide: Vec<DecideAsked>,
+    project: heiko_ui_plugin::OwnerId,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum StepResult {
+    Run(Box<AccountResult>),
+    Compact(Box<CompactResult>),
+}
+
+#[derive(Serialize)]
+struct AccountResult {
+    results: Vec<ToolCallResult>,
+    charged: f64,
+    events: Vec<RunEvent>,
+    state: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rewrites: Option<Vec<RewriteEntry>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logs: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    record: Option<Option<RunRecordSummary>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transcript: Option<Vec<TranscriptEntry>>,
+    error: Option<String>,
+    outcome: RunOutcome,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum RunOutcome {
+    Ok(Box<OutcomeSummary>),
+    Err { error: String },
+}
+
+#[derive(Serialize)]
+struct OutcomeSummary {
+    run: String,
+    text: String,
+    stop: heiko_agent::event::StopReason,
+    usage: heiko_ai::message::Usage,
+    request: RequestSettings,
+}
+
+#[derive(Serialize)]
+struct ToolCallResult {
+    text: String,
+    error: bool,
+}
+
+#[derive(Serialize)]
+struct CompactedSummary {
+    plugin: String,
+    tokens_before: u64,
+    tokens_after: u64,
+}
+
+#[derive(Serialize)]
+struct CompactResult {
+    compacted: Option<CompactedSummary>,
+    error: Option<String>,
+    before: Option<RunRecordSummary>,
+    record: Option<RunRecordSummary>,
+    transcript: Vec<TranscriptEntry>,
+    rewrites: Vec<RewriteEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<Value>,
+    logs: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct RunRecordSummary {
+    status: &'static str,
+    turns: u32,
+    input_tokens: i64,
+    output_tokens: i64,
+    cost_usd: f64,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum TranscriptEntry {
+    Context {
+        plugin: String,
+        body: Value,
+        trigger: heiko_store::Trigger,
+    },
+    Message {
+        role: &'static str,
+        message: heiko_ai::message::Message,
+    },
+}
+
+#[derive(Clone, Serialize)]
+struct RequestSettings {
+    model: String,
+    instructions: Option<String>,
+    reasoning: Option<heiko_ai::responses::request::ReasoningEffort>,
+    text_format: Option<Value>,
+    max_output_tokens: Option<u32>,
+    tools: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct RequestRecord {
+    #[serde(flatten)]
+    flat: RequestSettings,
+    settings: RequestSettings,
+    messages: Vec<heiko_ai::message::Message>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct RewriteEntry {
+    #[serde(default)]
+    plugin: Value,
+    #[serde(default)]
+    details: Value,
+}
+
+struct StoredRun {
+    rewrites: Vec<RewriteEntry>,
+    state: Option<Value>,
+    logs: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct BlobRef {
+    id: String,
+    #[serde(rename = "digest")]
+    _digest: String,
+    #[serde(rename = "size_bytes")]
+    _size_bytes: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WorkspaceFile {
+    Text(String),
+    Base64 { base64: String },
+    Png { png: PngSpec },
+}
+
+fn default_one() -> u32 {
+    1
+}
+
+#[derive(Deserialize)]
+struct PngSpec {
+    #[serde(default = "default_one")]
+    width: u32,
+    #[serde(default = "default_one")]
+    height: u32,
+}
+
+#[derive(Deserialize)]
+struct ModelPart {
+    #[serde(default)]
+    thinking: Option<String>,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    tool: Option<String>,
+    #[serde(default)]
+    args: Option<serde_json::Map<String, Value>>,
+    #[serde(default)]
+    usage: Option<ModelUsage>,
+    #[serde(default)]
+    cost: Option<f64>,
+    #[serde(default)]
+    delay: Option<u64>,
+    #[serde(default)]
+    failure: Option<ModelFailure>,
+    #[serde(default)]
+    error: Option<ModelError>,
+    #[serde(default)]
+    stop: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ModelUsage {
+    #[serde(default)]
+    input: u64,
+    #[serde(default)]
+    output: u64,
+}
+
+#[derive(Deserialize)]
+struct ModelFailure {
+    #[serde(default)]
+    message: Option<String>,
+    #[serde(default)]
+    class: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ModelError {
+    #[serde(default)]
+    code: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum DecideSpec {
+    Rules(Vec<DecideRule>),
+    Config {
+        #[serde(default)]
+        error: Option<u64>,
+        #[serde(default)]
+        rules: Vec<DecideRule>,
+    },
+}
+
+#[derive(Clone, Deserialize)]
+struct DecideRule {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    has: Option<String>,
+    #[serde(default)]
+    choice: Option<String>,
+    #[serde(default)]
+    score: Option<f64>,
+    #[serde(default)]
+    predicate: Option<f64>,
+    #[serde(default)]
+    probabilities: BTreeMap<String, f64>,
+    #[serde(default)]
+    confidence: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct DecideAsked {
+    questions: Vec<String>,
+    state: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FakeAnswer {
+    Text(String),
+    Error { error: String },
+    Other(Value),
+}
+
+#[derive(Deserialize)]
+struct PluginReportBody {
+    plugin: String,
+    #[serde(default)]
+    state: Option<Value>,
+}
 
 /// Runs `spec` with the package `files`, loaded anew: what the run came to,
 /// for the test's check.
@@ -173,7 +456,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         }
     }
     let mut abort_guard = AbortOnDrop(Some(ran.abort_handle()));
-    let mut came = match tokio::time::timeout(LOOP_LIMIT, ran).await {
+    let all = match tokio::time::timeout(LOOP_LIMIT, ran).await {
         Ok(joined) => {
             abort_guard.0 = None;
             joined.map_err(|error| error.to_string())??
@@ -186,29 +469,37 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
             ));
         }
     };
-    came["workspace"] = written;
-    let blobs =
+    let blobs_dir =
         crate::files::blobs_dir(&dir.path().join("blobs"), &name, project)?;
-    came["blobs"] = read_back(&blobs, &came["state"]).await;
+    let blobs = read_back(&blobs_dir, &all.run.state).await;
     let data_dir = dir.path().join("data");
     let repo_dir = dir.path().join("repository");
-    let (data_tree, repo_tree) =
+    let (data, repository) =
         tokio::task::spawn_blocking(move || (tree(&data_dir), tree(&repo_dir)))
             .await
             .map_err(|error| error.to_string())?;
-    came["data"] = data_tree;
-    came["repository"] = repo_tree;
-    if let Ok(project_kv) = stores.of(&name, project).await
-        && let Ok(entries) = project_kv.everything().await
-    {
-        came["store"] = Value::Object(entries.into_iter().collect());
-    }
-    if let Ok(app_kv) = stores.of(&name, crate::Scope::App).await
-        && let Ok(entries) = app_kv.everything().await
-    {
-        came["app_store"] = Value::Object(entries.into_iter().collect());
-    }
-    Ok(came)
+    let store = match stores.of(&name, project).await {
+        Ok(project_kv) => project_kv.everything().await.ok(),
+        Err(_) => None,
+    };
+    let app_store = match stores.of(&name, crate::Scope::App).await {
+        Ok(app_kv) => app_kv.everything().await.ok(),
+        Err(_) => None,
+    };
+    Ok(to_value(&LoopResult {
+        run: all.run,
+        steps: all.steps,
+        requests: all.requests,
+        most_at_once: all.most_at_once,
+        decide: all.decide,
+        project: all.project,
+        workspace: written,
+        blobs,
+        data,
+        repository,
+        store,
+        app_store,
+    }))
 }
 
 /// One loop's run and the steps that follow it, on one scripted model,
@@ -230,12 +521,15 @@ struct Looped {
 }
 
 impl Looped {
-    async fn all(self, store: &heiko_store::Store) -> Result<Value, String> {
+    async fn all(
+        self,
+        store: &heiko_store::Store,
+    ) -> Result<AllOutput, String> {
         let agent = self.agent(&self.spec.commits);
         let run =
             agent.start(self.spec.prompt.as_deref().unwrap_or("Go."), store);
         self.spec.steer.apply(&run);
-        let (mut came, mut last) = self.account(run, store).await;
+        let (first, mut last) = self.account(run, store).await;
         let mut steps = Vec::new();
         for step in &self.spec.steps {
             let (run, input) = match step {
@@ -256,28 +550,32 @@ impl Looped {
                 Step::Compact {} => {
                     let prior =
                         last.as_ref().ok_or("cannot compact a failed run")?;
-                    steps.push(self.compact(prior, store).await);
+                    steps.push(StepResult::Compact(Box::new(
+                        self.compact(prior, store).await,
+                    )));
                     continue;
                 }
             };
             input.steer.apply(&run);
             let (result, next) = self.account(run, store).await;
-            steps.push(result);
+            steps.push(StepResult::Run(Box::new(result)));
             last = next;
         }
-        came["steps"] = Value::Array(steps);
-        came["requests"] = requests(&self.llm);
-        came["most_at_once"] = json!(self.counted.most());
-        came["decide"] = self.decide.as_ref().map_or(json!([]), Rules::asked);
-        came["project"] = json!(self.run.owner.id());
-        Ok(came)
+        Ok(AllOutput {
+            run: first,
+            steps,
+            requests: requests(&self.llm),
+            most_at_once: self.counted.most(),
+            decide: self.decide.as_ref().map_or_else(Vec::new, Rules::asked),
+            project: self.run.owner.id(),
+        })
     }
 
     async fn compact(
         &self,
         last: &Outcome,
         store: &heiko_store::Store,
-    ) -> Value {
+    ) -> CompactResult {
         let id = &last.run;
         let before = record(store, &id.0).await;
         let compacted = self
@@ -290,22 +588,29 @@ impl Looped {
                 tokio_util::sync::CancellationToken::new(),
             )
             .await;
-        let mut idle = json!({
-            "compacted": match &compacted {
-                Ok(Some(done)) => json!({
-                    "plugin": &*done.plugin,
-                    "tokens_before": done.tokens_before,
-                    "tokens_after": done.tokens_after,
+        let (compacted_summary, error) = match compacted {
+            Ok(Some(done)) => (
+                Some(CompactedSummary {
+                    plugin: done.plugin.to_string(),
+                    tokens_before: done.tokens_before,
+                    tokens_after: done.tokens_after,
                 }),
-                _ => Value::Null,
-            },
-            "error": compacted.err().map(|error| error.to_string()),
-            "before": before,
-            "record": record(store, &id.0).await,
-            "transcript": transcript(store, &id.0).await,
-        });
-        stored(&mut idle, &self.name, store, &id.0).await;
-        idle
+                None,
+            ),
+            Ok(None) => (None, None),
+            Err(error) => (None, Some(error.to_string())),
+        };
+        let stored = stored(&self.name, store, &id.0).await;
+        CompactResult {
+            compacted: compacted_summary,
+            error,
+            before,
+            record: record(store, &id.0).await,
+            transcript: transcript(store, &id.0).await,
+            rewrites: stored.rewrites,
+            state: stored.state,
+            logs: stored.logs,
+        }
     }
 
     /// The agent: the plugin with `settings` over its defaults, and the
@@ -387,39 +692,64 @@ impl Looped {
         &self,
         mut run: heiko_agent::agent::Run,
         store: &heiko_store::Store,
-    ) -> (Value, Option<Outcome>) {
+    ) -> (AccountResult, Option<Outcome>) {
         let events: Vec<RunEvent> = run.events().collect().await;
-        let mut came = came_to(&self.name, &events);
+        let (results, charged, mut state) = came_to(&self.name, &events);
         match run.outcome().await {
             Ok(outcome) => {
                 let id = &outcome.run.0;
-                stored(&mut came, &self.name, store, id).await;
-                came["record"] = record(store, id).await;
-                came["transcript"] = transcript(store, id).await;
-                came["error"] = Value::Null;
-                came["outcome"] = json!({
-                    "run": id.to_string(),
-                    "text": outcome.text,
-                    "stop": outcome.stop,
-                    "usage": outcome.usage,
-                    "request": settings(&outcome.request),
-                });
-                (came, Some(outcome))
+                let stored = stored(&self.name, store, id).await;
+                if let Some(kept) = stored.state {
+                    state = kept;
+                }
+                let result = AccountResult {
+                    results,
+                    charged,
+                    events,
+                    state,
+                    rewrites: Some(stored.rewrites),
+                    logs: Some(stored.logs),
+                    record: Some(record(store, id).await),
+                    transcript: Some(transcript(store, id).await),
+                    error: None,
+                    outcome: RunOutcome::Ok(Box::new(OutcomeSummary {
+                        run: id.to_string(),
+                        text: outcome.text.clone(),
+                        stop: outcome.stop.clone(),
+                        usage: outcome.usage.clone(),
+                        request: settings(&outcome.request),
+                    })),
+                };
+                (result, Some(outcome))
             }
             Err(error) => {
-                came["error"] = json!(error.to_string());
-                came["outcome"] = json!({ "error": came["error"] });
-                (came, None)
+                let error_text = error.to_string();
+                let result = AccountResult {
+                    results,
+                    charged,
+                    events,
+                    state,
+                    rewrites: None,
+                    logs: None,
+                    record: None,
+                    transcript: None,
+                    error: Some(error_text.clone()),
+                    outcome: RunOutcome::Err { error: error_text },
+                };
+                (result, None)
             }
         }
     }
 }
 
 /// The store's record of the run `id`: its status, turns, tokens and cost.
-async fn record(store: &heiko_store::Store, id: &str) -> Value {
+async fn record(
+    store: &heiko_store::Store,
+    id: &str,
+) -> Option<RunRecordSummary> {
     match store.run(id).await {
-        Ok(Some(record)) => json!({
-            "status": match record.completion {
+        Ok(Some(record)) => Some(RunRecordSummary {
+            status: match record.completion {
                 Some(heiko_store::Completion::Done { .. }) => "done",
                 Some(heiko_store::Completion::Failed { .. }) => "failed",
                 Some(heiko_store::Completion::Cancelled { .. }) => "cancelled",
@@ -427,58 +757,71 @@ async fn record(store: &heiko_store::Store, id: &str) -> Value {
                 Some(heiko_store::Completion::Interrupted {}) => "interrupted",
                 None => "running",
             },
-            "turns": record.turns,
-            "input_tokens": record.input_tokens,
-            "output_tokens": record.output_tokens,
-            "cost_usd": record.cost_usd,
+            turns: record.turns,
+            input_tokens: record.input_tokens,
+            output_tokens: record.output_tokens,
+            cost_usd: record.cost_usd,
         }),
-        _ => Value::Null,
+        _ => None,
     }
 }
 
 /// Every entry the store keeps of the run `id`'s transcript, in order: a
 /// message, or a rewrite with the plugin that stored it and its stats.
-async fn transcript(store: &heiko_store::Store, id: &str) -> Value {
+async fn transcript(
+    store: &heiko_store::Store,
+    id: &str,
+) -> Vec<TranscriptEntry> {
     let view = store.transcript(id).await.unwrap_or_default();
-    let latest=view.latest().map(|edit|json!({
-        "kind":"context","plugin":edit.plugin,"body":edit.details,"trigger":edit.trigger
-    }));
+    let latest = view.latest().map(|edit| TranscriptEntry::Context {
+        plugin: edit.plugin.clone(),
+        body: edit.details.clone(),
+        trigger: edit.trigger,
+    });
     latest
         .into_iter()
-        .chain(view.iter().map(|message| {
-            json!({
-                "kind":"message","role":message.role(),"message":message
-            })
+        .chain(view.iter().map(|message| TranscriptEntry::Message {
+            role: message.role(),
+            message: message.clone(),
         }))
         .collect()
 }
 
 /// A request's settings, as JSON: what a test compares.
-fn settings(settings: &heiko_ai::responses::request::Settings) -> Value {
-    json!({
-        "model": settings.model,
-        "instructions": settings.instructions,
-        "reasoning": settings.reasoning,
-        "text_format": settings.text_format,
-        "max_output_tokens": settings.max_output_tokens,
-        "tools": settings
+fn settings(
+    settings: &heiko_ai::responses::request::Settings,
+) -> RequestSettings {
+    RequestSettings {
+        model: settings.model.clone(),
+        instructions: settings.instructions.clone(),
+        reasoning: settings.reasoning,
+        text_format: settings.text_format.clone(),
+        max_output_tokens: settings.max_output_tokens,
+        tools: settings
             .tools
             .iter()
             .map(|tool| tool.name.clone())
-            .collect::<Vec<_>>(),
-    })
+            .collect(),
+    }
 }
 
 /// What the store keeps of the run `id`: the context's rewrites, by
 /// plugin, and the plugin's last state and its log lines.
 async fn stored(
-    came: &mut Value,
     plugin: &str,
     store: &heiko_store::Store,
     id: &str,
-) {
-    let rewrites: Vec<Value> = store.transcript(id).await.unwrap_or_default().latest().into_iter()
-        .map(|edit| json!({"plugin":edit.details["plugin"],"details":edit.details["details"]})).collect();
+) -> StoredRun {
+    let rewrites: Vec<RewriteEntry> = store
+        .transcript(id)
+        .await
+        .unwrap_or_default()
+        .latest()
+        .into_iter()
+        .map(|edit| {
+            serde_json::from_value(edit.details.clone()).unwrap_or_default()
+        })
+        .collect();
     let records: Vec<crate::Record> = store
         .records(id, crate::NAME)
         .await
@@ -502,53 +845,51 @@ async fn stored(
         })
         .flatten()
         .collect();
-    came["rewrites"] = json!(rewrites);
-    if let Some(state) = state {
-        came["state"] = state;
+    StoredRun {
+        rewrites,
+        state,
+        logs,
     }
-    came["logs"] = json!(logs);
 }
 
 /// What the model was sent, each request in order: its settings, and
 /// its messages.
-fn requests(llm: &ScriptedModel) -> Value {
+fn requests(llm: &ScriptedModel) -> Vec<RequestRecord> {
     llm.requests()
         .into_iter()
         .map(|request| {
-            let mut sent = settings(&request.settings);
-            sent["settings"] = settings(&request.settings);
-            sent["messages"] = json!(request.transcript);
-            sent
+            let sent = settings(&request.settings);
+            RequestRecord {
+                flat: sent.clone(),
+                settings: sent,
+                messages: request.transcript,
+            }
         })
         .collect()
 }
 
 /// Each blob `state` refers to, `{ id, digest, size_bytes }`, read back
 /// whole from `dir`: its id to its bytes in base64.
-async fn read_back(dir: &Path, state: &Value) -> Value {
+async fn read_back(dir: &Path, state: &Value) -> BTreeMap<String, String> {
     let mut refs = Vec::new();
     blob_refs(state, &mut refs);
-    let mut out = serde_json::Map::new();
-    for blob in refs {
-        let id = blob["id"].as_str().unwrap_or_default().to_owned();
+    let mut out = BTreeMap::new();
+    for (id, blob) in refs {
         if let Ok(data) = crate::files::blob(dir.to_owned(), &blob).await {
-            out.insert(id, Value::String(data));
+            out.insert(id, data);
         }
     }
-    Value::Object(out)
+    out
 }
 
-fn blob_refs(value: &Value, found: &mut Vec<Value>) {
+fn blob_refs(value: &Value, found: &mut Vec<(String, Value)>) {
     match value {
-        Value::Object(map)
-            if map.get("id").is_some_and(Value::is_string)
-                && map.get("digest").is_some_and(Value::is_string)
-                && map.get("size_bytes").is_some_and(Value::is_u64) =>
-        {
-            found.push(value.clone());
-        }
         Value::Object(map) => {
-            map.values().for_each(|value| blob_refs(value, found));
+            if let Ok(blob) = serde_json::from_value::<BlobRef>(value.clone()) {
+                found.push((blob.id, value.clone()));
+            } else {
+                map.values().for_each(|value| blob_refs(value, found));
+            }
         }
         Value::Array(items) => {
             items.iter().for_each(|value| blob_refs(value, found));
@@ -558,17 +899,20 @@ fn blob_refs(value: &Value, found: &mut Vec<Value>) {
 }
 
 /// What a run's events say: each call's result, what the plugins were
-/// charged, the events, and the plugin's state at the end.
-fn came_to(plugin: &str, events: &[RunEvent]) -> Value {
-    let results: Vec<Value> = events
+/// charged, and the plugin's state at the end.
+fn came_to(
+    plugin: &str,
+    events: &[RunEvent],
+) -> (Vec<ToolCallResult>, f64, Value) {
+    let results: Vec<ToolCallResult> = events
         .iter()
         .filter_map(|event| match event {
             RunEvent::ToolEnd {
                 output, is_error, ..
-            } => Some(json!({
-                "text": output.text_content(),
-                "error": is_error,
-            })),
+            } => Some(ToolCallResult {
+                text: output.text_content(),
+                error: *is_error,
+            }),
             _ => None,
         })
         .collect();
@@ -576,10 +920,10 @@ fn came_to(plugin: &str, events: &[RunEvent]) -> Value {
         .iter()
         .rev()
         .find_map(|event| match event {
-            RunEvent::PluginReport { body, .. }
-                if body["plugin"] == plugin && body.get("state").is_some() =>
-            {
-                Some(body["state"].clone())
+            RunEvent::PluginReport { body, .. } => {
+                let parsed: PluginReportBody =
+                    serde_json::from_value(body.clone()).ok()?;
+                (parsed.plugin == plugin).then_some(parsed.state).flatten()
             }
             _ => None,
         })
@@ -591,19 +935,12 @@ fn came_to(plugin: &str, events: &[RunEvent]) -> Value {
             _ => None,
         })
         .sum();
-    json!({
-        "results": results,
-        "charged": charged,
-        "events": events,
-        "state": state,
-    })
+    (results, charged, state)
 }
 
-/// Writes the workspace `files` names under `dir`: each file's bytes as
-/// written, in base64.
 /// Each file under `dir`, its path there to its text.
-fn tree(dir: &Path) -> Value {
-    fn walk(dir: &Path, at: &Path, found: &mut serde_json::Map<String, Value>) {
+fn tree(dir: &Path) -> BTreeMap<String, String> {
+    fn walk(dir: &Path, at: &Path, found: &mut BTreeMap<String, String>) {
         let Ok(entries) = std::fs::read_dir(at) else {
             return;
         };
@@ -614,13 +951,13 @@ fn tree(dir: &Path) -> Value {
             } else if let (Ok(text), Ok(name)) =
                 (std::fs::read_to_string(&path), path.strip_prefix(dir))
             {
-                found.insert(name.display().to_string(), Value::String(text));
+                found.insert(name.display().to_string(), text);
             }
         }
     }
-    let mut found = serde_json::Map::new();
+    let mut found = BTreeMap::new();
     walk(dir, dir, &mut found);
-    Value::Object(found)
+    found
 }
 
 /// What tells the loop's plugins the commit each turn leaves, from the
@@ -672,26 +1009,27 @@ impl heiko_agent::plugin::PluginRun for Commits {
     }
 }
 
-fn workspace(dir: &Path, files: &Value) -> Result<Value, String> {
-    let mut written = serde_json::Map::new();
+fn workspace(
+    dir: &Path,
+    files: &Value,
+) -> Result<BTreeMap<String, String>, String> {
+    let mut written = BTreeMap::new();
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     for (path, content) in files.as_object().into_iter().flatten() {
-        let bytes = match content {
-            Value::String(text) => text.clone().into_bytes(),
-            _ if content["base64"].is_string() => {
+        let parsed: WorkspaceFile = serde_json::from_value(content.clone())
+            .map_err(|_| {
+                format!(
+                    "files[{path}] is a text, {{ base64 }} or {{ png }}, not {content}"
+                )
+            })?;
+        let bytes = match parsed {
+            WorkspaceFile::Text(text) => text.into_bytes(),
+            WorkspaceFile::Base64 { base64 } => {
                 base64::engine::general_purpose::STANDARD
-                    .decode(content["base64"].as_str().unwrap_or_default())
+                    .decode(base64)
                     .map_err(|error| format!("files[{path}]: {error}"))?
             }
-            _ if content["png"].is_object() => png(
-                content["png"]["width"].as_u64().unwrap_or(1) as u32,
-                content["png"]["height"].as_u64().unwrap_or(1) as u32,
-            )?,
-            other => {
-                return Err(format!(
-                    "files[{path}] is a text, {{ base64 }} or {{ png }}, not {other}"
-                ));
-            }
+            WorkspaceFile::Png { png: spec } => png(spec.width, spec.height)?,
         };
         let at = dir.join(path);
         if !at.starts_with(dir) || path.contains("..") {
@@ -703,13 +1041,11 @@ fn workspace(dir: &Path, files: &Value) -> Result<Value, String> {
         }
         written.insert(
             path.clone(),
-            Value::String(
-                base64::engine::general_purpose::STANDARD.encode(&bytes),
-            ),
+            base64::engine::general_purpose::STANDARD.encode(&bytes),
         );
         std::fs::write(&at, bytes).map_err(|error| error.to_string())?;
     }
-    Ok(Value::Object(written))
+    Ok(written)
 }
 
 fn png(width: u32, height: u32) -> Result<Vec<u8>, String> {
@@ -724,11 +1060,12 @@ fn png(width: u32, height: u32) -> Result<Vec<u8>, String> {
 fn model(turns: &[Value]) -> Result<ScriptedModel, String> {
     let mut llm = ScriptedModel::new();
     for (at, turn) in turns.iter().enumerate() {
-        let parts: Vec<Value> = match turn {
+        let raw_parts: Vec<Value> = match turn {
             Value::Array(parts) => parts.clone(),
             part => vec![part.clone()],
         };
-        for part in &parts {
+        let mut parts = Vec::with_capacity(raw_parts.len());
+        for part in &raw_parts {
             if !part.is_object() {
                 return Err(format!("model[{}]: a part is a table", at + 1));
             }
@@ -740,37 +1077,33 @@ fn model(turns: &[Value]) -> Result<ScriptedModel, String> {
                     at + 1
                 ));
             }
+            let parsed: ModelPart = serde_json::from_value(part.clone())
+                .map_err(|error| format!("model[{}]: {error}", at + 1))?;
+            parts.push(parsed);
         }
         llm = llm.turn(move |mut turn: TurnBuilder| {
             for part in parts {
-                if let Some(text) = part["thinking"].as_str() {
-                    turn = turn.thinking(text);
+                if let Some(text) = part.thinking {
+                    turn = turn.thinking(&text);
                 }
-                if let Some(text) = part["text"].as_str() {
-                    turn = turn.text(text);
+                if let Some(text) = part.text {
+                    turn = turn.text(&text);
                 }
-                if let Some(tool) = part["tool"].as_str() {
-                    let args = if part["args"].is_object() {
-                        part["args"].clone()
-                    } else {
-                        json!({})
-                    };
-                    turn = turn.tool_call(tool, args);
+                if let Some(tool) = part.tool {
+                    let args = Value::Object(part.args.unwrap_or_default());
+                    turn = turn.tool_call(&tool, args);
                 }
-                if part["usage"].is_object() {
-                    turn = turn.usage(
-                        part["usage"]["input"].as_u64().unwrap_or(0),
-                        part["usage"]["output"].as_u64().unwrap_or(0),
-                    );
+                if let Some(usage) = part.usage {
+                    turn = turn.usage(usage.input, usage.output);
                 }
-                if let Some(usd) = part["cost"].as_f64() {
+                if let Some(usd) = part.cost {
                     turn = turn.cost(usd);
                 }
-                if let Some(ms) = part["delay"].as_u64() {
+                if let Some(ms) = part.delay {
                     turn = turn.delay(Duration::from_millis(ms));
                 }
-                if part["failure"].is_object() {
-                    let class = match part["failure"]["class"].as_str() {
+                if let Some(failure) = part.failure {
+                    let class = match failure.class.as_deref() {
                         Some("retryable") => heiko_ai::retry::Class::Retryable,
                         Some("context_overflow") => {
                             heiko_ai::retry::Class::ContextOverflow
@@ -778,17 +1111,17 @@ fn model(turns: &[Value]) -> Result<ScriptedModel, String> {
                         _ => heiko_ai::retry::Class::Fatal,
                     };
                     turn = turn.failure(
-                        part["failure"]["message"].as_str().unwrap_or(""),
+                        failure.message.as_deref().unwrap_or(""),
                         class,
                     );
                 }
-                if part["error"].is_object() {
+                if let Some(error) = part.error {
                     turn = turn.error(
-                        part["error"]["code"].as_str().unwrap_or("error"),
-                        part["error"]["message"].as_str().unwrap_or(""),
+                        error.code.as_deref().unwrap_or("error"),
+                        error.message.as_deref().unwrap_or(""),
                     );
                 }
-                match part["stop"].as_str() {
+                match part.stop.as_deref() {
                     Some("length") => turn = turn.stop(StopReason::Length),
                     Some("error") => turn = turn.stop(StopReason::Error),
                     Some("aborted") => turn = turn.stop(StopReason::Aborted),
@@ -808,14 +1141,17 @@ struct Rules {
 
 impl Rules {
     fn new(spec: &Value) -> Result<Self, String> {
-        let status = spec["error"]
-            .as_u64()
-            .map(u16::try_from)
-            .transpose()
+        let parsed: DecideSpec = serde_json::from_value(spec.clone())
             .map_err(|error| error.to_string())?;
-        let rules = match spec {
-            Value::Array(rules) => rules.clone(),
-            _ => spec["rules"].as_array().cloned().unwrap_or_default(),
+        let (status, rules) = match parsed {
+            DecideSpec::Rules(rules) => (None, rules),
+            DecideSpec::Config { error, rules } => (
+                error
+                    .map(u16::try_from)
+                    .transpose()
+                    .map_err(|error| error.to_string())?,
+                rules,
+            ),
         };
         let fake = FakeDecider::new(move |request| {
             if let Some(status) = status {
@@ -825,11 +1161,12 @@ impl Rules {
             for id in request.questions.keys() {
                 let held = held(&request.state, id);
                 let rule = rules.iter().find(|rule| {
-                    rule["id"]
-                        .as_str()
+                    rule.id
+                        .as_deref()
                         .is_none_or(|prefix| id.starts_with(prefix))
-                        && rule["has"]
-                            .as_str()
+                        && rule
+                            .has
+                            .as_deref()
                             .is_none_or(|text| held.contains(text))
                 });
                 let Some(rule) = rule else {
@@ -843,15 +1180,13 @@ impl Rules {
     }
 
     /// Each request asked: its question ids and its state.
-    fn asked(&self) -> Value {
+    fn asked(&self) -> Vec<DecideAsked> {
         self.fake
             .requests()
             .iter()
-            .map(|request| {
-                json!({
-                    "questions": request.questions.keys().collect::<Vec<_>>(),
-                    "state": request.state,
-                })
+            .map(|request| DecideAsked {
+                questions: request.questions.keys().cloned().collect(),
+                state: request.state.clone(),
             })
             .collect()
     }
@@ -880,46 +1215,42 @@ fn held(state: &Value, id: &str) -> String {
     }
 }
 
-fn answer(rule: &Value) -> Answer {
-    let probabilities = || -> BTreeMap<String, f64> {
-        rule["probabilities"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(name, p)| (name.clone(), p.as_f64().unwrap_or(0.0)))
-            .collect()
-    };
-    if let Some(choice) = rule["choice"].as_str() {
+fn answer(rule: &DecideRule) -> Answer {
+    if let Some(choice) = &rule.choice {
         return Answer::Choice {
-            choice: choice.to_owned(),
-            probabilities: probabilities(),
-            confidence: rule["confidence"].as_f64().unwrap_or(1.0),
+            choice: choice.clone(),
+            probabilities: rule.probabilities.clone(),
+            confidence: rule.confidence.unwrap_or(1.0),
         };
     }
-    if let Some(score) = rule["score"].as_f64() {
+    if let Some(score) = rule.score {
         return Answer::Score {
             score,
-            probabilities: probabilities(),
-            confidence: rule["confidence"].as_f64().unwrap_or(1.0),
+            probabilities: rule.probabilities.clone(),
+            confidence: rule.confidence.unwrap_or(1.0),
         };
     }
     Answer::Predicate {
-        predicate: rule["predicate"].as_f64().unwrap_or(0.5),
+        predicate: rule.predicate.unwrap_or(0.5),
     }
 }
 
 /// A fake tool: its answers in order, the last kept.
 struct Fake {
     name: String,
-    answers: Vec<Value>,
+    answers: Vec<FakeAnswer>,
     next: std::sync::atomic::AtomicUsize,
 }
 
 impl Fake {
     fn new(name: &str, answers: &Value) -> Self {
+        let parse = |value: &Value| {
+            serde_json::from_value::<FakeAnswer>(value.clone())
+                .unwrap_or_else(|_| FakeAnswer::Other(value.clone()))
+        };
         let answers = match answers {
-            Value::Array(answers) => answers.clone(),
-            answer => vec![answer.clone()],
+            Value::Array(answers) => answers.iter().map(parse).collect(),
+            answer => vec![parse(answer)],
         };
         Self {
             name: name.to_owned(),
@@ -954,14 +1285,17 @@ impl AgentTool for Fake {
         let index =
             self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let at = index.min(self.answers.len().saturating_sub(1));
-        let answer = self.answers.get(at).cloned().unwrap_or(Value::Null);
-        match answer {
-            Value::String(text) => Ok(ToolOutput::text(filled(&text, &args))),
-            _ if answer["error"].is_string() => {
-                Err(filled(answer["error"].as_str().unwrap_or_default(), &args)
-                    .into())
+        match self.answers.get(at) {
+            Some(FakeAnswer::Text(text)) => {
+                Ok(ToolOutput::text(filled(text, &args)))
             }
-            other => Ok(ToolOutput::text(other.to_string())),
+            Some(FakeAnswer::Error { error }) => {
+                Err(filled(error, &args).into())
+            }
+            Some(FakeAnswer::Other(other)) => {
+                Ok(ToolOutput::text(other.to_string()))
+            }
+            None => Ok(ToolOutput::text(Value::Null.to_string())),
         }
     }
 }

@@ -33,7 +33,8 @@ use heiko_ai::{
     },
     responses::request::ReasoningEffort,
 };
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{
     LuauPlugins,
@@ -43,6 +44,311 @@ use super::{
     tools::LiveTools,
 };
 use crate::{NAME, Record, runtime::Hook};
+
+fn to_value<T: Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).expect("infallible serialization")
+}
+
+#[derive(Serialize)]
+struct CostPayload {
+    input: f64,
+    output: f64,
+    cache_read: f64,
+    cache_write: f64,
+    total: f64,
+}
+
+#[derive(Serialize)]
+struct UsagePayload {
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+    total_tokens: u64,
+    cost: CostPayload,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning: Option<u64>,
+}
+
+impl From<&Usage> for UsagePayload {
+    fn from(usage: &Usage) -> Self {
+        Self {
+            input: usage.input,
+            output: usage.output,
+            cache_read: usage.cache_read,
+            cache_write: usage.cache_write,
+            total_tokens: usage.total_tokens,
+            cost: CostPayload {
+                input: usage.cost.input,
+                output: usage.cost.output,
+                cache_read: usage.cost.cache_read,
+                cache_write: usage.cost.cache_write,
+                total: usage.cost.total,
+            },
+            reasoning: usage.reasoning,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum LuauEvent<'a> {
+    RunStart {
+        turn: u32,
+        run: &'a str,
+        agent: &'a str,
+    },
+    RunEnd {
+        turn: u32,
+        run: &'a str,
+        stop: String,
+        cost: f64,
+    },
+    TurnStart {
+        turn: u32,
+        run: &'a str,
+    },
+    TurnEnd {
+        turn: u32,
+        run: &'a str,
+        usage: UsagePayload,
+    },
+    ToolStart {
+        turn: u32,
+        id: &'a str,
+        name: &'a str,
+        args: &'a Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parent: Option<&'a str>,
+    },
+    ToolEnd {
+        turn: u32,
+        id: &'a str,
+        name: Option<&'a str>,
+        ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        parent: Option<&'a str>,
+    },
+    Retry {
+        turn: u32,
+        attempt: u32,
+        delay_ms: u64,
+        error: &'a str,
+    },
+    Steered {
+        turn: u32,
+        text: &'a str,
+    },
+    Continued {
+        turn: u32,
+        plugin: &'a str,
+        message: &'a str,
+    },
+    ContextRewritten {
+        turn: u32,
+        plugin: &'a str,
+        tokens_before: u64,
+        tokens_after: u64,
+        trigger: heiko_agent::plugin::Trigger,
+    },
+    PluginCharged {
+        turn: u32,
+        plugin: &'a str,
+        usage: UsagePayload,
+    },
+    PluginError {
+        turn: u32,
+        plugin: &'a str,
+        message: &'a str,
+    },
+}
+
+#[derive(Serialize)]
+struct StartInput<'a> {
+    input: &'a str,
+    context: &'a [String],
+    instructions: Option<&'a str>,
+    model: &'a str,
+    efforts: Vec<&'static str>,
+    prefix_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effort: Option<&'static str>,
+}
+
+#[derive(Default, Deserialize)]
+struct StartAnswer {
+    #[serde(default)]
+    fail: Option<String>,
+    #[serde(default)]
+    assignment: Option<Value>,
+    #[serde(default)]
+    input: Option<String>,
+    #[serde(default)]
+    context: Option<Vec<Value>>,
+    #[serde(default)]
+    instructions: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+}
+
+#[derive(Serialize)]
+struct BeforeToolInput<'a> {
+    id: &'a str,
+    name: &'a str,
+    args: &'a Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nested: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+struct BeforeToolAnswer {
+    #[serde(default)]
+    decision: Option<String>,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    args: Value,
+}
+
+#[derive(Serialize)]
+struct RewriteContextInput {
+    trigger: heiko_agent::plugin::Trigger,
+    turn: u32,
+    tokens: u64,
+    messages: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    window: Option<u64>,
+}
+
+#[derive(Default, Deserialize)]
+struct RewriteContextAnswer {
+    #[serde(default)]
+    rewrite: Option<Value>,
+}
+
+#[derive(Default, Deserialize)]
+struct RewriteDetails {
+    #[serde(default)]
+    plugin: Option<String>,
+    #[serde(default)]
+    says: Option<String>,
+    #[serde(default)]
+    body: Option<Value>,
+}
+
+#[derive(Serialize)]
+struct RewrittenInput<'a> {
+    plugin: Option<&'a str>,
+    before: usize,
+    after: usize,
+    drops_conversation: bool,
+}
+
+#[derive(Serialize)]
+struct ToolImagePayload<'a> {
+    mime_type: &'a str,
+    bytes: usize,
+}
+
+#[derive(Serialize)]
+struct AfterToolResultInput<'a> {
+    id: &'a str,
+    name: &'a str,
+    args: &'a Value,
+    ok: bool,
+    text: String,
+    truncated: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    structured: Option<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    images: Vec<ToolImagePayload<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nested: Option<bool>,
+}
+
+#[derive(Default, Deserialize)]
+struct AfterToolResultAnswer {
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    flag: Option<bool>,
+    #[serde(default)]
+    details: Option<Value>,
+}
+
+#[derive(Serialize)]
+struct BeforeStopInput<'a> {
+    text: &'a str,
+    turn: u32,
+    reason: &'static str,
+}
+
+#[derive(Default, Deserialize)]
+struct BeforeStopAnswer {
+    #[serde(default)]
+    decision: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[derive(Serialize)]
+struct BeforeRequestInput<'a> {
+    model: &'a str,
+    turn: u32,
+    messages: usize,
+    replies: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effort: Option<ReasoningEffort>,
+}
+
+#[derive(Default, Deserialize)]
+struct BeforeRequestAnswer {
+    #[serde(default)]
+    reset_effort: Option<bool>,
+    #[serde(default)]
+    effort: Option<Value>,
+}
+
+#[derive(Serialize)]
+struct TurnCall {
+    name: String,
+    ok: bool,
+}
+
+#[derive(Serialize)]
+struct TurnCommitPayload {
+    change: String,
+    paths: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct TurnEndInput<'a> {
+    turn: u32,
+    text: &'a str,
+    calls: &'a [TurnCall],
+    cost: f64,
+    tokens: u64,
+    usage: UsagePayload,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    commit: Option<TurnCommitPayload>,
+}
+
+#[derive(Serialize)]
+struct RunEndInput<'a> {
+    stop: String,
+    turns: u32,
+    cost: f64,
+    usage: UsagePayload,
+    text: &'a str,
+}
 
 /// Estimated tokens remaining after rewriting `before` into `after`,
 /// starting from `tokens`.
@@ -67,30 +373,33 @@ fn tool_kind(actives: &[super::Active], name: &str) -> Option<&'static str> {
         .map(heiko_ui_data::theme::ToolKind::name)
 }
 
-fn apply_start(plan: &mut RunPlan, answer: &Value, replaced: &mut bool) {
-    if !*replaced && let Some(input) = answer["input"].as_str() {
-        plan.input = input.to_owned();
+fn apply_start(plan: &mut RunPlan, answer: StartAnswer, replaced: &mut bool) {
+    if !*replaced && let Some(input) = answer.input {
+        plan.input = input;
         *replaced = true;
     }
-    plan.context.extend(
-        answer["context"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned),
-    );
-    if let Some(added) = answer["instructions"].as_str() {
+    plan.context
+        .extend(
+            answer
+                .context
+                .into_iter()
+                .flatten()
+                .filter_map(|v| match v {
+                    Value::String(s) => Some(s),
+                    _ => None,
+                }),
+        );
+    if let Some(added) = answer.instructions {
         plan.instructions = Some(match plan.instructions.take() {
             Some(own) if !own.is_empty() => format!("{own}\n\n{added}"),
-            _ => added.to_owned(),
+            _ => added,
         });
     }
     // The effort, before the session opens: on auto only, and the first
     // plugin that sets one sets it.
     if plan.reasoning.is_none()
         && let Some(effort) =
-            answer["effort"].as_str().and_then(ReasoningEffort::parse)
+            answer.effort.as_deref().and_then(ReasoningEffort::parse)
     {
         plan.reasoning = Some(effort);
     }
@@ -162,28 +471,6 @@ fn bounded_json(value: &Value) -> Option<Value> {
         .map(|_| value.clone())
 }
 
-/// Full token and cost breakdown of [`Usage`] for Luau hooks (ADR 0068).
-fn usage_json(usage: &Usage) -> Value {
-    let mut out = json!({
-        "input": usage.input,
-        "output": usage.output,
-        "cache_read": usage.cache_read,
-        "cache_write": usage.cache_write,
-        "total_tokens": usage.total_tokens,
-        "cost": {
-            "input": usage.cost.input,
-            "output": usage.cost.output,
-            "cache_read": usage.cost.cache_read,
-            "cache_write": usage.cost.cache_write,
-            "total": usage.cost.total,
-        },
-    });
-    if let Some(reasoning) = usage.reasoning {
-        out["reasoning"] = json!(reasoning);
-    }
-    out
-}
-
 /// `event` as `on_event` hears it, by the kind `events` names: both the
 /// run's own events and sub-agent / nested-call events (with `parent`),
 /// plus turn and plugin usage; streaming deltas stay out (ADR 0068).
@@ -192,27 +479,38 @@ fn luau_event(
     turn: u32,
     names: &HashMap<String, String>,
 ) -> Option<(&'static str, Value)> {
-    Some(match event {
+    let (kind, payload) = match event {
         RunEvent::RunStart { run, agent } => (
             "run_start",
-            json!({ "kind": "run_start", "turn": turn, "run": run.0, "agent": agent.as_ref() }),
+            LuauEvent::RunStart {
+                turn,
+                run: &run.0,
+                agent: agent.as_ref(),
+            },
         ),
         RunEvent::RunEnd { run, stop, cost } => (
             "run_end",
-            json!({ "kind": "run_end", "turn": turn, "run": run.0, "stop": format!("{stop:?}"), "cost": cost }),
+            LuauEvent::RunEnd {
+                turn,
+                run: &run.0,
+                stop: format!("{stop:?}"),
+                cost: *cost,
+            },
         ),
         RunEvent::TurnStart { run, turn } => (
             "turn_start",
-            json!({ "kind": "turn_start", "turn": turn, "run": run.0 }),
+            LuauEvent::TurnStart {
+                turn: *turn,
+                run: &run.0,
+            },
         ),
         RunEvent::TurnEnd { run, turn, usage } => (
             "turn_end",
-            json!({
-                "kind": "turn_end",
-                "turn": turn,
-                "run": run.0,
-                "usage": usage_json(usage),
-            }),
+            LuauEvent::TurnEnd {
+                turn: *turn,
+                run: &run.0,
+                usage: usage.into(),
+            },
         ),
         RunEvent::ToolStart {
             call_id,
@@ -220,37 +518,31 @@ fn luau_event(
             args,
             parent,
             ..
-        } => {
-            let mut body = json!({
-                "kind": "tool_start",
-                "turn": turn,
-                "id": call_id,
-                "name": tool.as_ref(),
-                "args": args,
-            });
-            if let Some(parent) = parent {
-                body["parent"] = json!(parent);
-            }
-            ("tool_start", body)
-        }
+        } => (
+            "tool_start",
+            LuauEvent::ToolStart {
+                turn,
+                id: call_id,
+                name: tool.as_ref(),
+                args,
+                parent: parent.as_deref(),
+            },
+        ),
         RunEvent::ToolEnd {
             call_id,
             is_error,
             parent,
             ..
-        } => {
-            let mut body = json!({
-                "kind": "tool_end",
-                "turn": turn,
-                "id": call_id,
-                "name": names.get(call_id),
-                "ok": !is_error,
-            });
-            if let Some(parent) = parent {
-                body["parent"] = json!(parent);
-            }
-            ("tool_end", body)
-        }
+        } => (
+            "tool_end",
+            LuauEvent::ToolEnd {
+                turn,
+                id: call_id,
+                name: names.get(call_id).map(String::as_str),
+                ok: !is_error,
+                parent: parent.as_deref(),
+            },
+        ),
         RunEvent::Retry {
             attempt,
             delay,
@@ -258,24 +550,25 @@ fn luau_event(
             ..
         } => (
             "retry",
-            json!({
-                "kind": "retry",
-                "turn": turn,
-                "attempt": attempt,
-                "delay_ms": delay.as_millis() as u64,
-                "error": error,
-            }),
+            LuauEvent::Retry {
+                turn,
+                attempt: *attempt,
+                delay_ms: delay.as_millis() as u64,
+                error,
+            },
         ),
-        RunEvent::Steered { text, .. } => (
-            "steered",
-            json!({ "kind": "steered", "turn": turn, "text": text }),
-        ),
+        RunEvent::Steered { text, .. } => {
+            ("steered", LuauEvent::Steered { turn, text })
+        }
         RunEvent::Continued {
             plugin, message, ..
         } => (
             "continued",
-            json!({ "kind": "continued", "turn": turn,
-                    "plugin": plugin.as_ref(), "message": message }),
+            LuauEvent::Continued {
+                turn,
+                plugin: plugin.as_ref(),
+                message,
+            },
         ),
         RunEvent::ContextRewritten {
             plugin,
@@ -285,33 +578,35 @@ fn luau_event(
             ..
         } => (
             "context_rewritten",
-            json!({
-                "kind": "context_rewritten",
-                "turn": turn,
-                "plugin": plugin.as_ref(),
-                "tokens_before": tokens_before,
-                "tokens_after": tokens_after,
-                "trigger": trigger,
-            }),
+            LuauEvent::ContextRewritten {
+                turn,
+                plugin: plugin.as_ref(),
+                tokens_before: *tokens_before,
+                tokens_after: *tokens_after,
+                trigger: *trigger,
+            },
         ),
         RunEvent::PluginCharged { plugin, usage, .. } => (
             "plugin_charged",
-            json!({
-                "kind": "plugin_charged",
-                "turn": turn,
-                "plugin": plugin.as_ref(),
-                "usage": usage_json(usage),
-            }),
+            LuauEvent::PluginCharged {
+                turn,
+                plugin: plugin.as_ref(),
+                usage: usage.into(),
+            },
         ),
         RunEvent::PluginError {
             plugin, message, ..
         } => (
             "plugin_error",
-            json!({ "kind": "plugin_error", "turn": turn,
-                    "plugin": plugin.as_ref(), "message": message }),
+            LuauEvent::PluginError {
+                turn,
+                plugin: plugin.as_ref(),
+                message,
+            },
         ),
         _ => return None,
-    })
+    };
+    Some((kind, to_value(&payload)))
 }
 
 pub(super) fn hook_name(hook: &Hook) -> String {
@@ -404,22 +699,20 @@ impl Plugin for LuauPlugins {
                 || heiko_ai::model::efforts(plan.model()),
                 |dispatch| dispatch.registry.efforts_for(plan.model()),
             );
-            let mut input = json!({
-                "input": plan.input,
-                "context": plan.context,
-                "instructions": plan.instructions,
-                "model": plan.model(),
+            // `effort` is left out on auto, so it is `nil` in Luau, not `json.null`.
+            let input = to_value(&StartInput {
+                input: &plan.input,
+                context: &plan.context,
+                instructions: plan.instructions.as_deref(),
+                model: plan.model(),
                 // The efforts the run's model takes, lowest first.
-                "efforts": efforts
+                efforts: efforts
                     .into_iter()
                     .map(ReasoningEffort::as_str)
-                    .collect::<Vec<_>>(),
-                "prefix_tokens": prefix,
+                    .collect(),
+                prefix_tokens: prefix,
+                effort: plan.reasoning.map(ReasoningEffort::as_str),
             });
-            // Left out on auto, so it is `nil` in Luau, not `json.null`.
-            if let Some(effort) = plan.reasoning {
-                input["effort"] = json!(effort.as_str());
-            }
             let Some(answer) = self
                 .0
                 .call_unlocked(
@@ -434,24 +727,23 @@ impl Plugin for LuauPlugins {
             else {
                 continue;
             };
+            let answer: StartAnswer =
+                serde_json::from_value(answer).unwrap_or_default();
             // A plugin that cannot check the run ends it.
-            if let Some(why) = answer["fail"].as_str() {
+            if let Some(why) = answer.fail {
                 let name = &active.loaded.declaration.name;
                 return Err(PluginError::Message(format!("{name}: {why}")));
             }
             if active.loaded.declaration.name == crate::names::ISSUES
                 && let Some(link) = &self.0.issue_link
-                && !answer["assignment"].is_null()
+                && let Some(assignment) = answer.assignment.as_ref()
             {
-                let issue =
-                    serde_json::from_value(answer["assignment"].clone())
-                        .map_err(|error| {
-                            PluginError::Message(error.to_string())
-                        })?;
+                let issue = serde_json::from_value(assignment.clone())
+                    .map_err(|error| PluginError::Message(error.to_string()))?;
                 link.attach(issue)
                     .map_err(|error| PluginError::Message(error.to_owned()))?;
             }
-            apply_start(plan, &answer, &mut replaced);
+            apply_start(plan, answer, &mut replaced);
         }
         Ok(Box::new(LuauRun {
             plugins: self.clone(),
@@ -531,7 +823,7 @@ struct LuauRun {
     /// The current turn's text and its calls, by id.
     text: String,
     names: HashMap<String, String>,
-    calls: Vec<Value>,
+    calls: Vec<TurnCall>,
 }
 
 #[async_trait]
@@ -548,18 +840,14 @@ impl PluginRun for LuauRun {
             if !active.loaded.declaration.hooks.before_tool {
                 continue;
             }
-            let mut input = json!({
-                "id": call.id,
-                "name": call.name,
-                "args": call.args,
+            let input = to_value(&BeforeToolInput {
+                id: &call.id,
+                name: &call.name,
+                args: &call.args,
+                kind,
+                parent: call.parent.as_deref(),
+                nested: call.parent.is_some().then_some(true),
             });
-            if let Some(kind) = kind {
-                input["kind"] = json!(kind);
-            }
-            if let Some(parent) = &call.parent {
-                input["parent"] = json!(parent);
-                input["nested"] = json!(true);
-            }
             let Some(answer) = inner
                 .call_unlocked(
                     active,
@@ -573,17 +861,17 @@ impl PluginRun for LuauRun {
             else {
                 continue;
             };
-            match answer["decision"].as_str() {
+            let answer: BeforeToolAnswer =
+                serde_json::from_value(answer).unwrap_or_default();
+            match answer.decision.as_deref() {
                 Some("block") => {
-                    let reason = answer["reason"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .to_owned();
-                    return Ok(Decision::Block(reason));
+                    return Ok(Decision::Block(
+                        answer.reason.unwrap_or_default(),
+                    ));
                 }
                 Some("rewrite") => {
-                    if answer["args"].is_object() {
-                        call.args = answer["args"].clone();
+                    if answer.args.is_object() {
+                        call.args = answer.args;
                     } else {
                         let name = &active.loaded.declaration.name;
                         let error = "`rewrite_args` must return a JSON object"
@@ -639,16 +927,14 @@ impl PluginRun for LuauRun {
             let current = combined
                 .as_ref()
                 .map_or(view.transcript, |(_, messages)| messages);
-            let mut input = json!({
-                "trigger": view.trigger,
-                "turn": view.turn,
-                "tokens": tokens,
-                "messages": crate::rewrite::summary(current),
+            // `window` is left out when the model's is not known, so it is `nil` in Luau.
+            let input = to_value(&RewriteContextInput {
+                trigger: view.trigger,
+                turn: view.turn,
+                tokens,
+                messages: crate::rewrite::summary(current),
+                window: view.window,
             });
-            // Left out when the model's is not known, so it is `nil` in Luau.
-            if let Some(window) = view.window {
-                input["window"] = json!(window);
-            }
             let hook = Hook::RewriteContext;
             let reach = inner.reach_asking(
                 active,
@@ -679,12 +965,14 @@ impl PluginRun for LuauRun {
             let Some(answer) = answer else {
                 continue;
             };
-            if answer["rewrite"].is_null() {
+            let answer: RewriteContextAnswer =
+                serde_json::from_value(answer).unwrap_or_default();
+            let Some(rewrite_value) = answer.rewrite else {
                 continue;
-            }
+            };
             match crate::rewrite::rebuild(
                 current,
-                &answer["rewrite"],
+                &rewrite_value,
                 name,
                 ctx.now(),
             ) {
@@ -698,7 +986,7 @@ impl PluginRun for LuauRun {
                     if cascaded.len() > 1
                         && let Some(obj) = rewrite.details.as_object_mut()
                     {
-                        obj.insert("cascaded".into(), json!(cascaded));
+                        obj.insert("cascaded".into(), to_value(&cascaded));
                     }
                     tokens = next_tokens;
                     combined = Some((rewrite, messages));
@@ -737,11 +1025,12 @@ impl PluginRun for LuauRun {
         ctx: &PluginCtx,
     ) -> Result<(), PluginError> {
         let inner = &self.plugins.0;
+        let details: RewriteDetails =
+            serde_json::from_value(rewrite.details.clone()).unwrap_or_default();
         // A rewrite of one of its packages is drawn under that package's
         // name, saying what it says it did: the record comes before the
         // run shows the rewrite.
-        let by = rewrite.details["plugin"].as_str();
-        if let Some(by) = by.filter(|by| {
+        if let Some(by) = details.plugin.as_deref().filter(|by| {
             inner.active().iter().any(|active| {
                 let declaration = &active.loaded.declaration;
                 declaration.name == *by && declaration.hooks.rewrite_context
@@ -749,20 +1038,16 @@ impl PluginRun for LuauRun {
         }) {
             ctx.publish(&Record::Rewrote {
                 plugin: by.to_owned(),
-                says: rewrite.details["says"].as_str().map(str::to_owned),
-                body: rewrite
-                    .details
-                    .get("body")
-                    .filter(|body| !body.is_null())
-                    .cloned(),
+                says: details.says,
+                body: details.body,
             })
             .await;
         }
-        let input = json!({
-            "plugin": rewrite.details["plugin"],
-            "before": replaced.len(),
-            "after": rewrite.slots.len(),
-            "drops_conversation": rewrite.drops_conversation,
+        let input = to_value(&RewrittenInput {
+            plugin: details.plugin.as_deref(),
+            before: replaced.len(),
+            after: rewrite.slots.len(),
+            drops_conversation: rewrite.drops_conversation,
         });
         for active in inner.active().iter() {
             inner
@@ -802,44 +1087,32 @@ impl PluginRun for LuauRun {
                 continue;
             }
             let (text, truncated) = result_text(output);
-            let mut input = json!({
-                "id": view.call.id,
-                "name": view.call.name,
-                "args": view.call.args,
-                "ok": !view.is_error,
-                "text": text,
-                "truncated": truncated,
-            });
-            if let Some(details) =
-                output.details.as_ref().and_then(bounded_json)
-            {
-                input["details"] = details;
-            }
-            if let Some(structured) =
-                output.structured.as_ref().and_then(bounded_json)
-            {
-                input["structured"] = structured;
-            }
-            let images: Vec<Value> = output
+            let images: Vec<ToolImagePayload<'_>> = output
                 .content
                 .iter()
                 .filter_map(|block| match block {
-                    InputBlock::Image(image) => Some(json!({
-                        "mime_type": image.mime_type,
-                        "bytes": base64_decoded_len(&image.data),
-                    })),
+                    InputBlock::Image(image) => Some(ToolImagePayload {
+                        mime_type: &image.mime_type,
+                        bytes: base64_decoded_len(&image.data),
+                    }),
                     _ => None,
                 })
                 .collect();
-            if !images.is_empty() {
-                input["images"] = Value::Array(images);
-            }
             // A call a tool made goes back to that tool, never to the
             // model.
-            if let Some(parent) = &view.call.parent {
-                input["parent"] = json!(parent);
-                input["nested"] = json!(true);
-            }
+            let input = to_value(&AfterToolResultInput {
+                id: &view.call.id,
+                name: &view.call.name,
+                args: &view.call.args,
+                ok: !view.is_error,
+                text,
+                truncated,
+                details: output.details.as_ref().and_then(bounded_json),
+                structured: output.structured.as_ref().and_then(bounded_json),
+                images,
+                parent: view.call.parent.as_deref(),
+                nested: view.call.parent.is_some().then_some(true),
+            });
             let Some(answer) = inner
                 .call_unlocked(
                     active,
@@ -853,10 +1126,12 @@ impl PluginRun for LuauRun {
             else {
                 continue;
             };
+            let answer: AfterToolResultAnswer =
+                serde_json::from_value(answer).unwrap_or_default();
             // The plugins after it read the result as it left it.
-            if let Some(text) = answer["text"].as_str() {
-                replace_text(output, text);
-                if answer["flag"] != Value::Bool(false) {
+            if let Some(text) = answer.text {
+                replace_text(output, &text);
+                if answer.flag != Some(false) {
                     ctx.publish(&Record::Flag {
                         plugin: active.loaded.declaration.name.clone(),
                         call_id: view.call.id.clone(),
@@ -865,10 +1140,8 @@ impl PluginRun for LuauRun {
                     .await;
                 }
             }
-            if let Some(details) =
-                answer.get("details").filter(|value| !value.is_null())
-            {
-                output.details = Some(details.clone());
+            if let Some(details) = answer.details {
+                output.details = Some(details);
             }
         }
         Ok(())
@@ -888,8 +1161,11 @@ impl PluginRun for LuauRun {
                 _ => None,
             })
             .collect();
-        let turn = self.turn;
-        let input = json!({ "text": text, "turn": turn, "reason": "stop" });
+        let input = to_value(&BeforeStopInput {
+            text: &text,
+            turn: self.turn,
+            reason: "stop",
+        });
         for active in inner.active().iter() {
             if !active.loaded.declaration.hooks.before_stop {
                 continue;
@@ -916,11 +1192,13 @@ impl PluginRun for LuauRun {
             else {
                 continue;
             };
-            if answer["decision"] == "continue" {
+            let answer: BeforeStopAnswer =
+                serde_json::from_value(answer).unwrap_or_default();
+            if answer.decision.as_deref() == Some("continue") {
                 *self.continued.entry(name.clone()).or_default() += 1;
-                let message =
-                    answer["message"].as_str().unwrap_or_default().to_owned();
-                return Ok(StopDecision::Continue(message));
+                return Ok(StopDecision::Continue(
+                    answer.message.unwrap_or_default(),
+                ));
             }
         }
         Ok(StopDecision::Stop)
@@ -946,20 +1224,18 @@ impl PluginRun for LuauRun {
             }
         }
         // The first plugin that picks an effort sets it.
-        let mut input = json!({
-            "model": view.model,
-            "turn": view.turn,
-            "messages": view.transcript.len(),
-            "replies": view
+        // `effort` is left out at the model's default, so it is `nil` in Luau.
+        let input = to_value(&BeforeRequestInput {
+            model: view.model,
+            turn: view.turn,
+            messages: view.transcript.len(),
+            replies: view
                 .transcript
                 .iter()
                 .filter(|message| matches!(message, Message::Assistant(_)))
                 .count(),
+            effort: view.effort,
         });
-        // Left out at the model's default, so it is `nil` in Luau.
-        if let Some(effort) = view.effort {
-            input["effort"] = json!(effort);
-        }
         for active in inner.active().iter() {
             if !active.loaded.declaration.hooks.before_request {
                 continue;
@@ -977,18 +1253,16 @@ impl PluginRun for LuauRun {
             else {
                 continue;
             };
-            if answer
-                .get("reset_effort")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
+            let answer: BeforeRequestAnswer =
+                serde_json::from_value(answer).unwrap_or_default();
+            if answer.reset_effort.unwrap_or(false) {
                 return Ok(Some(
                     heiko_agent::plugin::RequestPatch::default_reasoning(),
                 ));
             }
-            if let Ok(effort) = serde_json::from_value::<ReasoningEffort>(
-                answer["effort"].clone(),
-            ) {
+            if let Some(effort) = answer.effort.and_then(|effort| {
+                serde_json::from_value::<ReasoningEffort>(effort).ok()
+            }) {
                 return Ok(Some(heiko_agent::plugin::RequestPatch::reasoning(
                     effort,
                 )));
@@ -1041,34 +1315,37 @@ impl PluginRun for LuauRun {
             } => {
                 let name = self.names.remove(call_id).unwrap_or_default();
                 if parent.is_none() {
-                    self.calls.push(json!({ "name": name, "ok": !is_error }));
+                    self.calls.push(TurnCall {
+                        name,
+                        ok: !is_error,
+                    });
                 }
                 None
             }
             RunEvent::TurnEnd { turn, usage, .. } => {
-                let mut input = json!({
-                    "turn": turn, "text": self.text, "calls": self.calls,
-                    "cost": usage.cost.total,
-                    "tokens": usage.input
-                        + usage.output
-                        + usage.cache_read
-                        + usage.cache_write,
-                    "usage": usage_json(usage),
-                });
                 // The turn's commit, which the run's workspace made as it
                 // heard the turn end, before the plugins hear it.
                 let commit = inner
                     .commit
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .take();
-                if let Some(commit) = commit {
-                    input["commit"] = json!({
-                        "change": commit.change_id,
-                        "paths": commit.paths,
+                    .take()
+                    .map(|commit| TurnCommitPayload {
+                        change: commit.change_id,
+                        paths: commit.paths,
                     });
-                }
-                Some(input)
+                Some(to_value(&TurnEndInput {
+                    turn: *turn,
+                    text: &self.text,
+                    calls: &self.calls,
+                    cost: usage.cost.total,
+                    tokens: usage.input
+                        + usage.output
+                        + usage.cache_read
+                        + usage.cache_write,
+                    usage: usage.into(),
+                    commit,
+                }))
             }
             _ => None,
         };
@@ -1093,13 +1370,12 @@ impl PluginRun for LuauRun {
 
     async fn finish(&mut self, run: &FinishedRun<'_>, ctx: &PluginCtx) {
         let inner = &self.plugins.0;
-        let turn = self.turn;
-        let input = json!({
-            "stop": format!("{:?}", run.stop),
-            "turns": turn,
-            "cost": run.usage.cost.total,
-            "usage": usage_json(run.usage),
-            "text": run.text,
+        let input = to_value(&RunEndInput {
+            stop: format!("{:?}", run.stop),
+            turns: self.turn,
+            cost: run.usage.cost.total,
+            usage: run.usage.into(),
+            text: run.text,
         });
         for active in inner.active().iter() {
             inner

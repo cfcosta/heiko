@@ -1,5 +1,7 @@
 //! App and project chrome contributions drawn from active Luau plugins.
 
+use std::collections::BTreeMap;
+
 use heiko_agent::tool::RunId;
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
@@ -17,8 +19,9 @@ use heiko_ui_plugin::{
         SetupAt,
         SetupView,
     },
-    tree::Node,
+    tree::{Node, State as TreeState},
 };
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
@@ -26,6 +29,126 @@ use super::{
     pages::{PageParams, entry_link, page_link},
 };
 use crate::{EntryState, Overview, PluginOrigin};
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RawSetupAt {
+    Model,
+    BeforeRepositories,
+    #[default]
+    #[serde(other)]
+    AfterRepositories,
+}
+
+impl From<RawSetupAt> for SetupAt {
+    fn from(at: RawSetupAt) -> Self {
+        match at {
+            RawSetupAt::Model => Self::Model,
+            RawSetupAt::BeforeRepositories => Self::BeforeRepositories,
+            RawSetupAt::AfterRepositories => Self::AfterRepositories,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct RawSetupStep {
+    #[serde(default)]
+    step: Option<String>,
+    #[serde(default)]
+    at: Option<RawSetupAt>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    tab: Option<String>,
+    #[serde(default)]
+    heading: Option<String>,
+    #[serde(default)]
+    detail: Option<String>,
+    #[serde(default)]
+    body: Value,
+}
+
+#[derive(Deserialize)]
+struct RawNav {
+    #[serde(default)]
+    detail: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawComposerHint {
+    placeholder: String,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+struct RawLinkTarget {
+    page: String,
+    #[serde(default)]
+    params: Option<BTreeMap<String, Value>>,
+}
+
+#[derive(Deserialize)]
+struct RawLabeledLink {
+    label: String,
+    #[serde(flatten)]
+    target: RawLinkTarget,
+}
+
+#[derive(Deserialize)]
+struct RawInboxAction {
+    label: String,
+    action: String,
+    #[serde(default)]
+    args: Value,
+    #[serde(default)]
+    primary: Option<bool>,
+    #[serde(default)]
+    said: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawInboxItem {
+    id: String,
+    title: String,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    line: Option<String>,
+    #[serde(default)]
+    at: Option<i64>,
+    #[serde(default)]
+    run: Option<String>,
+    #[serde(default)]
+    issue: Option<String>,
+    #[serde(default)]
+    detail: Value,
+    #[serde(default)]
+    prompt: Option<String>,
+    #[serde(default)]
+    actions: Option<Vec<Value>>,
+    #[serde(default)]
+    open: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct RawRunStatus {
+    state: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    tone: Option<String>,
+}
+
+fn nav_detail(value: Option<&Value>) -> Option<String> {
+    let nav = value?.get("nav")?;
+    serde_json::from_value::<RawNav>(nav.clone()).ok()?.detail
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value.filter(|text| !text.is_empty())
+}
 
 /// The step of first-run setup one of heiko's own plugins draws (ADR 0050,
 /// gap E): `{ step, at, title, heading, detail, body }`, `at` one of
@@ -46,25 +169,20 @@ pub(super) fn setup_steps(overview: &Overview) -> Vec<SetupView> {
             else {
                 return None;
             };
-            if setup.is_null() {
-                return None;
-            }
+            let raw: RawSetupStep =
+                serde_json::from_value(setup.clone()).ok()?;
             let plugin = entry.name.as_str();
-            let text =
-                |key: &str| setup[key].as_str().unwrap_or_default().to_owned();
-            let at = match setup["at"].as_str() {
-                Some("model") => SetupAt::Model,
-                Some("before_repositories") => SetupAt::BeforeRepositories,
-                _ => SetupAt::AfterRepositories,
-            };
-            let body = embed_page(&setup["body"], plugin, Scope::App);
+            let body = embed_page(&raw.body, plugin, Scope::App);
             Some(SetupView {
-                step: crate::interned(&format!("{plugin}/{}", text("step"))),
-                at,
-                title: text("title"),
-                tab: setup["tab"].as_str().map(str::to_owned),
-                heading: text("heading"),
-                detail: text("detail"),
+                step: crate::interned(&format!(
+                    "{plugin}/{}",
+                    raw.step.unwrap_or_default()
+                )),
+                at: raw.at.unwrap_or_default().into(),
+                title: raw.title.unwrap_or_default(),
+                tab: raw.tab,
+                heading: raw.heading.unwrap_or_default(),
+                detail: raw.detail.unwrap_or_default(),
                 body,
                 required: false,
                 link: None,
@@ -112,17 +230,13 @@ pub(super) fn project_nav_entries<'a>(
         };
         let nav = declaration.project_nav.as_ref()?;
         let icon = Icon::named(&nav.icon).unwrap_or(Icon::Plug);
-        let said = kept
-            .and_then(|values| values.0.get(&entry.name))
-            .map(|value| &value["nav"]);
         let mut item = NavEntry::new(
             nav.label.clone(),
             icon,
             page_link(&entry.name, &nav.page, Scope::Owner(owner)),
         );
-        item.detail = said
-            .and_then(|nav| nav["detail"].as_str())
-            .map(str::to_owned);
+        item.detail =
+            nav_detail(kept.and_then(|values| values.0.get(&entry.name)));
         Some(item)
     })
 }
@@ -143,17 +257,14 @@ pub(super) fn composer_hint(
         let EntryState::Active { .. } = &entry.state else {
             return None;
         };
-        let composer = &kept?.0.get(&entry.name)?["composer"];
-        let text = |key: &str| {
-            composer[key]
-                .as_str()
-                .map(str::trim)
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned)
-        };
-        Some(ComposerHint {
-            placeholder: text("placeholder")?,
-            prompt: text("prompt")?,
+        let composer = kept?.0.get(&entry.name)?.get("composer")?;
+        let raw: RawComposerHint =
+            serde_json::from_value(composer.clone()).ok()?;
+        let placeholder = raw.placeholder.trim();
+        let prompt = raw.prompt.trim();
+        (!placeholder.is_empty() && !prompt.is_empty()).then(|| ComposerHint {
+            placeholder: placeholder.to_owned(),
+            prompt: prompt.to_owned(),
         })
     })
 }
@@ -190,56 +301,54 @@ pub(super) fn inbox_items(
 fn contributed_link(
     plugin: &str,
     scope: Scope,
-    target: &Value,
-) -> Option<heiko_ui_plugin::Link> {
-    let page = target["page"].as_str()?;
-    let params: std::collections::BTreeMap<_, _> = target["params"]
-        .as_object()
+    target: RawLinkTarget,
+) -> heiko_ui_plugin::Link {
+    let params: BTreeMap<String, String> = target
+        .params
+        .unwrap_or_default()
         .into_iter()
-        .flatten()
-        .filter_map(|(key, value)| {
-            Some((key.clone(), value.as_str()?.to_owned()))
+        .filter_map(|(key, value)| match value {
+            Value::String(text) => Some((key, text)),
+            _ => None,
         })
         .collect();
-    Some(PageParams::from(params).link(plugin, page, scope))
+    PageParams::from(params).link(plugin, &target.page, scope)
 }
 
 fn inbox_item(plugin: &str, item: &Value, scope: Scope) -> Option<InboxItem> {
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
-    let some = |value: &Value| {
-        value
-            .as_str()
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
-    };
+    let raw: RawInboxItem = serde_json::from_value(item.clone()).ok()?;
     let mark = prefix(scope);
-    let id = some(&item["id"])?;
-    let title = some(&item["title"])?;
-    let drawn_with = match (item["status"].as_str(), item["icon"].as_str()) {
+    let id = non_empty(Some(raw.id))?;
+    let title = non_empty(Some(raw.title))?;
+    let drawn_with = match (raw.status, raw.icon) {
         (Some(status), _) => InboxMark::Status(
-            serde_json::from_value(Value::String(status.to_owned())).ok()?,
+            serde_json::from_value::<TreeState>(Value::String(status)).ok()?,
         ),
-        (None, Some(icon)) => InboxMark::Icon(Icon::named(icon)?),
+        (None, Some(icon)) => InboxMark::Icon(Icon::named(&icon)?),
         (None, None) => InboxMark::default(),
     };
-    let actions = item["actions"]
-        .as_array()
+    let actions = raw
+        .actions
         .into_iter()
         .flatten()
         .filter_map(|action| {
+            let action: RawInboxAction = serde_json::from_value(action).ok()?;
+            let label = non_empty(Some(action.label))?;
+            let name = non_empty(Some(action.action))?;
             Some(InboxAction {
-                label: some(&action["label"])?,
-                action: format!("{mark}{plugin}/{}", some(&action["action"])?),
-                args: action["args"].clone(),
-                primary: action["primary"].as_bool().unwrap_or(false),
-                said: text(&action["said"]),
+                label,
+                action: format!("{mark}{plugin}/{name}"),
+                args: action.args,
+                primary: action.primary.unwrap_or(false),
+                said: action.said.unwrap_or_default(),
             })
         })
         .collect();
-    let open = item["open"].as_object().and_then(|open| {
+    let open = raw.open.and_then(|open| {
+        let open: RawLabeledLink = serde_json::from_value(open).ok()?;
         Some(InboxOpen {
-            label: open.get("label")?.as_str()?.to_owned(),
-            link: contributed_link(plugin, scope, &item["open"])?,
+            label: open.label,
+            link: contributed_link(plugin, scope, open.target),
         })
     });
     Some(InboxItem {
@@ -251,15 +360,15 @@ fn inbox_item(plugin: &str, item: &Value, scope: Scope) -> Option<InboxItem> {
         },
         mark: drawn_with,
         title,
-        line: text(&item["line"]),
-        at: item["at"].as_i64(),
-        run: some(&item["run"]).map(|run| RunId(run.into())),
-        issue: some(&item["issue"]),
-        detail: match &item["detail"] {
+        line: raw.line.unwrap_or_default(),
+        at: raw.at,
+        run: non_empty(raw.run).map(|run| RunId(run.into())),
+        issue: non_empty(raw.issue),
+        detail: match &raw.detail {
             Value::Null => Node::empty(),
             detail => embed_page(detail, plugin, scope),
         },
-        prompt: text(&item["prompt"]),
+        prompt: raw.prompt.unwrap_or_default(),
         actions,
         open,
     })
@@ -313,13 +422,15 @@ pub(super) fn issue_book(
             .into_iter()
             .flatten()
             .filter_map(|view| {
+                let view: RawLabeledLink =
+                    serde_json::from_value(view.clone()).ok()?;
                 Some(IssueView {
-                    label: view["label"].as_str()?.to_owned(),
+                    label: view.label,
                     link: contributed_link(
                         &entry.name,
                         Scope::Owner(owner),
-                        view,
-                    )?,
+                        view.target,
+                    ),
                 })
             })
             .collect();
@@ -369,17 +480,17 @@ pub(super) fn app_run_status<'a>(
             .get("run_status")?
             .get(&key)
             .filter(|v| !v.is_null())?;
-        let state = status.get("state")?.as_str()?.to_owned();
-        let name = status
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or(&entry.name)
-            .to_owned();
-        let tone = status.get("tone").and_then(Value::as_str).map_or(
+        let raw: RawRunStatus = serde_json::from_value(status.clone()).ok()?;
+        let name = raw.name.unwrap_or_else(|| entry.name.clone());
+        let tone = raw.tone.as_deref().map_or(
             heiko_ui_data::theme::Tone::Quiet,
             heiko_ui_data::theme::Tone::from_luau_name,
         );
-        Some(heiko_ui_plugin::PluginStatus { name, state, tone })
+        Some(heiko_ui_plugin::PluginStatus {
+            name,
+            state: raw.state,
+            tone,
+        })
     })
 }
 
@@ -403,10 +514,7 @@ pub(super) fn nav_entries(
         };
         let mut item = NavEntry::new(nav.label.clone(), icon, to);
         // What its `app` keeps says the entry's detail.
-        let said = app.as_ref().map(|app| &app.value["nav"]);
-        item.detail = said
-            .and_then(|nav| nav["detail"].as_str())
-            .map(str::to_owned);
+        item.detail = nav_detail(app.as_ref().map(|app| &app.value));
         Some(item)
     })
 }

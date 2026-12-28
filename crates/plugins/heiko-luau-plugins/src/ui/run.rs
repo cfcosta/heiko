@@ -4,6 +4,7 @@ use heiko_ui_plugin::{
     step::{Body, Step},
     tree::Node,
 };
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
@@ -11,6 +12,112 @@ use super::{
     embed::{LUAU, embed},
 };
 use crate::{Overview, ToolSpec};
+
+#[derive(Deserialize)]
+struct RawComposerAnswer {
+    placeholder: String,
+    action: String,
+    #[serde(default)]
+    args: Value,
+}
+
+#[derive(Deserialize)]
+struct RawPaneView {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    fresh: Option<u64>,
+    #[serde(default)]
+    body: Value,
+}
+
+#[derive(Deserialize)]
+struct RawTreeBody {
+    #[serde(default)]
+    node: Value,
+    #[serde(default)]
+    folds: Option<bool>,
+    #[serde(default)]
+    inset: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct RawCallOverlay {
+    #[serde(default)]
+    subject: Option<String>,
+    #[serde(default)]
+    receipt: Option<Value>,
+    #[serde(default)]
+    action: Option<Value>,
+    #[serde(default)]
+    waits: Option<bool>,
+    #[serde(default)]
+    line: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct RawNote {
+    text: String,
+    #[serde(default)]
+    icon: Option<Value>,
+    #[serde(default)]
+    state: Option<Value>,
+    #[serde(default)]
+    body: Option<Value>,
+    #[serde(default)]
+    actions: Option<Vec<Value>>,
+    #[serde(default)]
+    receipt: Option<Value>,
+    #[serde(default)]
+    tone: Option<Value>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "piece", rename_all = "snake_case")]
+enum NotePiece<'a> {
+    Step {
+        tool: &'a str,
+        subject: &'a str,
+        receipt: Value,
+        state: Value,
+        icon: Option<Value>,
+    },
+    Toned {
+        text: &'a str,
+        tone: Value,
+        mono: bool,
+    },
+    Rich {
+        text: &'a str,
+    },
+    Row {
+        children: Vec<Value>,
+    },
+    Section {
+        id: String,
+        title: &'static str,
+        small: bool,
+        open: bool,
+        lead: Vec<Value>,
+        children: Vec<Value>,
+    },
+    Spacer {},
+    Num {
+        text: &'a str,
+    },
+}
+
+#[derive(Deserialize)]
+struct RawCardStat {
+    name: String,
+    state: String,
+    #[serde(default)]
+    tone: Option<String>,
+}
+
+fn to_value<T: Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).expect("infallible serialization")
+}
 
 /// What every plugin on in the run drew as `key` of its view, each in
 /// its own actions; one under the other when several did.
@@ -44,21 +151,16 @@ pub(super) fn composer_answer(
         .filter(|(_, plugin)| plugin.off.is_none())
         .find_map(|(name, plugin)| {
             let answer = plugin.view.get("composer_answer")?;
-            let word = |key: &str| {
-                answer
-                    .get(key)?
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|word| !word.is_empty())
-            };
-            Some(heiko_ui_plugin::points::ComposerAnswer {
-                placeholder: word("placeholder")?.to_owned(),
-                action: format!("{LUAU}{name}/{}", word("action")?),
-                args: answer
-                    .get("args")
-                    .filter(|args| !args.is_null())
-                    .cloned()
-                    .unwrap_or(Value::Null),
+            let raw: RawComposerAnswer =
+                serde_json::from_value(answer.clone()).ok()?;
+            let placeholder = raw.placeholder.trim();
+            let action = raw.action.trim();
+            (!placeholder.is_empty() && !action.is_empty()).then(|| {
+                heiko_ui_plugin::points::ComposerAnswer {
+                    placeholder: placeholder.to_owned(),
+                    action: format!("{LUAU}{name}/{action}"),
+                    args: raw.args,
+                }
             })
         })
 }
@@ -91,10 +193,11 @@ pub(super) fn pane(state: &State) -> Option<heiko_ui_plugin::points::PaneView> {
         .find_map(|(name, plugin)| {
             let pane =
                 plugin.view.get("pane").filter(|pane| !pane.is_null())?;
+            let raw: RawPaneView = serde_json::from_value(pane.clone()).ok()?;
             Some(heiko_ui_plugin::points::PaneView {
-                title: pane["title"].as_str().unwrap_or(name).to_owned(),
-                fresh: pane["fresh"].as_u64().unwrap_or_default(),
-                body: embed(&pane["body"], name),
+                title: raw.title.unwrap_or_else(|| name.clone()),
+                fresh: raw.fresh.unwrap_or_default(),
+                body: embed(&raw.body, name),
             })
         })
 }
@@ -126,14 +229,13 @@ pub(super) fn own_step(value: &Value, plugin: &str) -> Step {
     });
     let raw_action = raw.as_object_mut().and_then(|obj| obj.remove("action"));
     let mut step: Step = serde_json::from_value(raw).unwrap_or_default();
-    if let Some(body) = raw_tree {
-        let node = body.get("node").unwrap_or(&Value::Null);
-        let folds = body.get("folds").and_then(Value::as_bool).unwrap_or(false);
-        let inset = body.get("inset").and_then(Value::as_bool).unwrap_or(false);
+    if let Some(body) = raw_tree
+        && let Ok(tree) = serde_json::from_value::<RawTreeBody>(body)
+    {
         step.body = Some(Body::Tree {
-            node: Box::new(embed(node, plugin)),
-            folds,
-            inset,
+            node: Box::new(embed(&tree.node, plugin)),
+            folds: tree.folds.unwrap_or(false),
+            inset: tree.inset.unwrap_or(false),
         });
     }
     if let Some(action) = raw_action.filter(|a| !a.is_null()) {
@@ -158,30 +260,35 @@ pub(super) fn over_step(
         .filter(|(_, plugin)| plugin.off.is_none())
         .find_map(|(name, plugin)| {
             let call = plugin.view.get("calls")?.get(call_id)?;
-            let field =
-                |key: &str| call.get(key).filter(|value| !value.is_null());
-            let keys = ["subject", "receipt", "action", "waits", "line"];
-            if !keys.iter().any(|key| field(key).is_some()) {
+            let raw: RawCallOverlay =
+                serde_json::from_value(call.clone()).ok()?;
+            if raw.subject.is_none()
+                && raw.receipt.is_none()
+                && raw.action.is_none()
+                && raw.waits.is_none()
+                && raw.line.is_none()
+            {
                 return None;
             }
-            if let Some(subject) = field("subject").and_then(Value::as_str) {
-                step.subject = Some(subject.to_owned());
+            if let Some(subject) = raw.subject {
+                step.subject = Some(subject);
             }
-            if let Some(receipt) = field("receipt").and_then(|receipt| {
-                serde_json::from_value(receipt.clone()).ok()
-            }) {
+            if let Some(receipt) = raw
+                .receipt
+                .and_then(|receipt| serde_json::from_value(receipt).ok())
+            {
                 step.receipt = receipt;
             }
             // `action = false` takes the step's own away.
-            match field("action") {
+            match raw.action {
                 Some(Value::Bool(false)) => step.action = None,
-                Some(action) => step.action = Some(embed(action, name)),
+                Some(action) => step.action = Some(embed(&action, name)),
                 None => {}
             }
-            if let Some(waits) = field("waits").and_then(Value::as_bool) {
+            if let Some(waits) = raw.waits {
                 step.waits = waits;
             }
-            if field("line").and_then(Value::as_bool) == Some(false) {
+            if raw.line == Some(false) {
                 step.lineless = true;
             }
             Some(())
@@ -204,63 +311,52 @@ pub(super) fn note_line(
     if note.get("piece").is_some() {
         return None;
     }
-    let text = note.get("text")?.as_str()?;
-    let given = |name: &str| note.get(name).filter(|value| !value.is_null());
-    let marked = given("icon").is_some() || given("state").is_some();
-    if marked && given("body").is_none() && given("actions").is_none() {
-        return Some(serde_json::json!({
-            "piece": "step",
-            "tool": plugin,
-            "subject": text,
-            "receipt": given("receipt").cloned().unwrap_or(Value::from("")),
-            "state": given("state").cloned().unwrap_or(Value::from("done")),
-            "icon": given("icon").cloned(),
+    let raw: RawNote = serde_json::from_value(note.clone()).ok()?;
+    let marked = raw.icon.is_some() || raw.state.is_some();
+    if marked && raw.body.is_none() && raw.actions.is_none() {
+        return Some(to_value(&NotePiece::Step {
+            tool: plugin,
+            subject: &raw.text,
+            receipt: raw.receipt.unwrap_or_else(|| Value::from("")),
+            state: raw.state.unwrap_or_else(|| Value::from("done")),
+            icon: raw.icon,
         }));
     }
     // Words in a tone say so; the rest read as a call's subject does
     // (ADR 0074).
-    let words = match given("tone").filter(|tone| *tone != "neutral") {
-        Some(tone) => serde_json::json!({
-            "piece": "toned",
-            "text": text,
-            "tone": tone,
-            "mono": false,
+    let words = match raw.tone.filter(|tone| *tone != "neutral") {
+        Some(tone) => to_value(&NotePiece::Toned {
+            text: &raw.text,
+            tone,
+            mono: false,
         }),
-        None => serde_json::json!({ "piece": "rich", "text": text }),
+        None => to_value(&NotePiece::Rich { text: &raw.text }),
     };
-    let actions = given("actions")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    Some(match given("body") {
+    let actions = raw.actions.unwrap_or_default();
+    Some(match raw.body {
         Some(body) => {
-            let mut under = vec![body.clone()];
+            let mut under = vec![body];
             if !actions.is_empty() {
-                under.push(
-                    serde_json::json!({ "piece": "row", "children": actions }),
-                );
+                under.push(to_value(&NotePiece::Row { children: actions }));
             }
-            serde_json::json!({
-                "piece": "section",
-                "id": format!("note-{key}"),
-                "title": "",
-                "small": true,
-                "open": false,
-                "lead": [words],
-                "children": under,
+            to_value(&NotePiece::Section {
+                id: format!("note-{key}"),
+                title: "",
+                small: true,
+                open: false,
+                lead: vec![words],
+                children: under,
             })
         }
         None => {
             let mut line = vec![words];
             line.extend(actions);
             // A receipt at the line's end, as a call's count is.
-            if let Some(receipt) = given("receipt").and_then(Value::as_str) {
-                line.push(serde_json::json!({ "piece": "spacer" }));
-                line.push(
-                    serde_json::json!({ "piece": "num", "text": receipt }),
-                );
+            if let Some(Value::String(receipt)) = raw.receipt {
+                line.push(to_value(&NotePiece::Spacer {}));
+                line.push(to_value(&NotePiece::Num { text: &receipt }));
             }
-            serde_json::json!({ "piece": "row", "children": line })
+            to_value(&NotePiece::Row { children: line })
         }
     })
 }
@@ -304,13 +400,16 @@ pub(super) fn card_stat(
                 .get(call_id)?
                 .get("stat")
                 .filter(|v| !v.is_null())?;
-            let name = stat.get("name")?.as_str()?.to_owned();
-            let state = stat.get("state")?.as_str()?.to_owned();
-            let tone = stat.get("tone").and_then(Value::as_str).map_or(
+            let raw: RawCardStat = serde_json::from_value(stat.clone()).ok()?;
+            let tone = raw.tone.as_deref().map_or(
                 heiko_ui_data::theme::Tone::Quiet,
                 heiko_ui_data::theme::Tone::from_luau_name,
             );
-            Some(heiko_ui_plugin::PluginStatus { name, state, tone })
+            Some(heiko_ui_plugin::PluginStatus {
+                name: raw.name,
+                state: raw.state,
+                tone,
+            })
         })
 }
 

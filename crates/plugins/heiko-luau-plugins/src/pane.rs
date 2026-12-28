@@ -12,7 +12,8 @@ use heiko_ui_plugin::{
     ViewCx,
     tree::{Node, Tone},
 };
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{
     Act,
@@ -35,6 +36,109 @@ const TEXT: &str = "setting/text:";
 /// A number field's Enter, after which comes its key; `{ text }`.
 const NUMBER: &str = "setting/number:";
 
+#[derive(Deserialize)]
+struct SetArgs {
+    key: String,
+    #[serde(default)]
+    value: Value,
+}
+
+#[derive(Default, Deserialize)]
+struct TextArgs {
+    #[serde(default)]
+    text: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "piece", rename_all = "snake_case")]
+enum BoundPiece {
+    Toggle {
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        detail: Option<String>,
+    },
+    Choice {
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        multi: Option<bool>,
+        #[serde(default)]
+        options: Option<Vec<Value>>,
+    },
+    Field {
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        kind: Option<String>,
+    },
+}
+
+#[derive(Serialize)]
+struct SetActionArgs<'a> {
+    key: &'a str,
+    value: Value,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "piece", rename_all = "snake_case")]
+enum PanePiece<'a> {
+    Switch {
+        label: String,
+        detail: Option<String>,
+        on: bool,
+        action: &'static str,
+        args: SetActionArgs<'a>,
+    },
+    Button {
+        label: &'a str,
+        action: &'static str,
+        args: SetActionArgs<'a>,
+        kind: &'static str,
+    },
+    Row {
+        children: Vec<Value>,
+    },
+    Stack {
+        children: Vec<Value>,
+    },
+    Input {
+        id: String,
+        placeholder: String,
+        multiline: bool,
+        submit: String,
+        keep: bool,
+        secret: bool,
+        local: bool,
+    },
+    Toggle {
+        key: String,
+        label: String,
+        detail: Option<String>,
+    },
+    Choice {
+        key: String,
+        options: Vec<String>,
+        multi: bool,
+    },
+    Field {
+        key: String,
+        kind: &'static str,
+    },
+    Text {
+        text: String,
+    },
+    Rich {
+        text: String,
+    },
+}
+
+fn to_value<T: Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).expect("infallible serialization")
+}
+
 /// How the pane's actions save: the key set, checked, then the plugins'
 /// settings in the scope shown.
 #[derive(Clone)]
@@ -51,14 +155,17 @@ impl Saver {
     /// Carries out `action` when it is one of the pane's: whether it was.
     pub fn act(&self, action: &str, args: &Value) -> bool {
         if action == SET {
-            if let Some(key) = args["key"].as_str() {
-                self.save(key, args["value"].clone());
+            if let Ok(set) = serde_json::from_value::<SetArgs>(args.clone()) {
+                self.save(&set.key, set.value);
             }
             return true;
         }
-        let text = args["text"].as_str().unwrap_or_default();
+        let text = serde_json::from_value::<TextArgs>(args.clone())
+            .ok()
+            .and_then(|args| args.text)
+            .unwrap_or_default();
         if let Some(key) = action.strip_prefix(TEXT) {
-            self.save(key, Value::String(text.to_owned()));
+            self.save(key, Value::String(text));
             return true;
         }
         if let Some(key) = action.strip_prefix(NUMBER) {
@@ -122,23 +229,33 @@ fn bind_settings_json(piece: &Value, current: &Value, fields: &str) -> Value {
 }
 
 fn bound_json(piece: &Value, current: &Value, fields: &str) -> Value {
-    let key = piece["key"].as_str().unwrap_or_default().to_owned();
-    let value = settings::get_key(current, &key).clone();
-    let words = |name: &str| piece[name].as_str().map(str::to_owned);
-    match piece["piece"].as_str().unwrap_or_default() {
-        "toggle" => {
-            let on = value.as_bool().unwrap_or(false);
-            json!({
-                "piece": "switch",
-                "label": words("label").unwrap_or_default(),
-                "detail": words("detail"),
-                "on": on,
-                "action": SET,
-                "args": { "key": key, "value": !on },
+    let Ok(bound) = serde_json::from_value::<BoundPiece>(piece.clone()) else {
+        return piece.clone();
+    };
+    match bound {
+        BoundPiece::Toggle { key, label, detail } => {
+            let key = key.unwrap_or_default();
+            let on =
+                settings::get_key(current, &key).as_bool().unwrap_or(false);
+            to_value(&PanePiece::Switch {
+                label: label.unwrap_or_default(),
+                detail,
+                on,
+                action: SET,
+                args: SetActionArgs {
+                    key: &key,
+                    value: Value::Bool(!on),
+                },
             })
         }
-        "choice" => {
-            let multi = piece["multi"].as_bool().unwrap_or(false);
+        BoundPiece::Choice {
+            key,
+            multi,
+            options,
+        } => {
+            let key = key.unwrap_or_default();
+            let value = settings::get_key(current, &key);
+            let multi = multi.unwrap_or(false);
             let picked: Vec<String> = if multi {
                 value
                     .as_array()
@@ -149,11 +266,13 @@ fn bound_json(piece: &Value, current: &Value, fields: &str) -> Value {
             } else {
                 value.as_str().map(str::to_owned).into_iter().collect()
             };
-            let options: Vec<String> = piece["options"]
-                .as_array()
+            let options: Vec<String> = options
                 .into_iter()
                 .flatten()
-                .filter_map(|v| v.as_str().map(str::to_owned))
+                .filter_map(|v| match v {
+                    Value::String(s) => Some(s),
+                    _ => None,
+                })
                 .collect();
             let buttons: Vec<Value> = options
                 .iter()
@@ -169,43 +288,44 @@ fn bound_json(piece: &Value, current: &Value, fields: &str) -> Value {
                     } else {
                         Value::String(option.clone())
                     };
-                    json!({
-                        "piece": "button",
-                        "label": option,
-                        "action": SET,
-                        "args": { "key": key, "value": next },
-                        "kind": if on { "primary" } else { "plain" },
+                    to_value(&PanePiece::Button {
+                        label: option,
+                        action: SET,
+                        args: SetActionArgs {
+                            key: &key,
+                            value: next,
+                        },
+                        kind: if on { "primary" } else { "plain" },
                     })
                 })
                 .collect();
-            json!({ "piece": "row", "children": buttons })
+            to_value(&PanePiece::Row { children: buttons })
         }
-        "field" => {
-            let text = match &value {
+        BoundPiece::Field { key, kind } => {
+            let key = key.unwrap_or_default();
+            let value = settings::get_key(current, &key);
+            let text = match value {
                 Value::String(text) => text.clone(),
                 Value::Null => String::new(),
                 other => other.to_string(),
             };
-            let submit = if piece["kind"] == "number" {
+            let submit = if kind.as_deref() == Some("number") {
                 NUMBER
             } else {
                 TEXT
             };
-            json!({
-                "piece": "stack",
-                "children": [{
-                    "piece": "input",
-                    "id": format!("{fields}{key}"),
-                    "placeholder": text,
-                    "multiline": false,
-                    "submit": format!("{submit}{key}"),
-                    "keep": true,
-                    "secret": false,
-                    "local": false,
-                }],
+            to_value(&PanePiece::Stack {
+                children: vec![to_value(&PanePiece::Input {
+                    id: format!("{fields}{key}"),
+                    placeholder: text,
+                    multiline: false,
+                    submit: format!("{submit}{key}"),
+                    keep: true,
+                    secret: false,
+                    local: false,
+                })],
             })
         }
-        _ => piece.clone(),
     }
 }
 
@@ -223,29 +343,45 @@ pub fn form(declaration: &Declaration) -> Value {
             let control = match field.kind {
                 // A switch's row has its label and small print.
                 FieldKind::Switch => {
-                    return json!({
-                        "piece": "toggle", "key": field.key,
-                        "label": field.label, "detail": field.description,
+                    return to_value(&PanePiece::Toggle {
+                        key: field.key,
+                        label: field.label,
+                        detail: field.description,
                     });
                 }
-                FieldKind::Choice { options, multi } => json!({
-                    "piece": "choice", "key": field.key, "options": options, "multi": multi,
+                FieldKind::Choice { options, multi } => {
+                    to_value(&PanePiece::Choice {
+                        key: field.key,
+                        options,
+                        multi,
+                    })
+                }
+                FieldKind::Text => to_value(&PanePiece::Field {
+                    key: field.key,
+                    kind: "text",
                 }),
-                FieldKind::Text => json!({ "piece": "field", "key": field.key, "kind": "text" }),
-                FieldKind::Number { .. } => json!({ "piece": "field", "key": field.key, "kind": "number" }),
-                FieldKind::Other => json!({ "piece": "text", "text": "Set in the plugin's file." }),
+                FieldKind::Number { .. } => to_value(&PanePiece::Field {
+                    key: field.key,
+                    kind: "number",
+                }),
+                FieldKind::Other => to_value(&PanePiece::Text {
+                    text: "Set in the plugin's file.".to_owned(),
+                }),
             };
-            let mut head = vec![json!({ "piece": "text", "text": field.label })];
+            let mut head =
+                vec![to_value(&PanePiece::Text { text: field.label })];
             if let Some(description) = field.description {
-                head.push(json!({ "piece": "rich", "text": description }));
+                head.push(to_value(&PanePiece::Rich { text: description }));
             }
-            json!({ "piece": "stack", "children": [
-                { "piece": "stack", "children": head },
-                control,
-            ] })
+            to_value(&PanePiece::Stack {
+                children: vec![
+                    to_value(&PanePiece::Stack { children: head }),
+                    control,
+                ],
+            })
         })
         .collect();
-    json!({ "piece": "stack", "children": rows })
+    to_value(&PanePiece::Stack { children: rows })
 }
 
 /// The pane of the Luau plugin the view is of, as a tree, and how its
@@ -285,10 +421,10 @@ pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
         .unwrap_or_default();
     let fields = format!("luau-settings/{entry}/{suffix}/");
     let body = if declaration.hooks.settings_view {
-        let fetch = json!(crate::Fetch::Settings {
+        let fetch = to_value(&crate::Fetch::Settings {
             plugin: entry.clone(),
             settings: current.clone(),
-            fields: fields.clone()
+            fields: fields.clone(),
         });
         Node::Fetched {
             key: heiko_ui_plugin::client_surface::canonical_digest(&fetch),
@@ -389,11 +525,15 @@ pub fn act(
     if let (Some(name), Some(plugin)) =
         (action.strip_prefix(SET_SECRET), view.entry())
     {
-        if let Some(value) = args["text"].as_str().filter(|v| !v.is_empty()) {
+        if let Some(value) = serde_json::from_value::<TextArgs>(args.clone())
+            .ok()
+            .and_then(|args| args.text)
+            .filter(|v| !v.is_empty())
+        {
             view.handle.act(Act::SetSecret {
                 plugin: plugin.to_owned(),
                 name: name.to_owned(),
-                value: value.to_owned(),
+                value,
             });
         }
         return true;
