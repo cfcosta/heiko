@@ -1601,6 +1601,20 @@ fn a_change_keeps_the_named_owner_and_private_files_after_restart() {
     llm.assert_exhausted();
 }
 
+#[test]
+fn direct_checkout_starts_refuse_unowned_issues_before_the_first_model_call() {
+    let llm = ScriptedModel::new().turn(|t| t.text("must not reach the model"));
+    let (host, _events) = host(llm.clone());
+    let result = host.block_on(host.start_on(
+        "start",
+        &ModelChoice::default(),
+        REPO,
+        Some("is-missing".to_owned()),
+    ));
+    assert!(result.is_err(), "an unverified issue acquired a checkout");
+    assert!(host.block_on(host.history()).unwrap().is_empty());
+    assert!(llm.requests().is_empty());
+}
 
 #[test]
 fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {

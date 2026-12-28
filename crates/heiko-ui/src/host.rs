@@ -1192,9 +1192,6 @@ impl Host {
         issue: Option<String>,
     ) -> anyhow::Result<RunView> {
         let profile = self.identity(id)?;
-        if let Some(issue) = &issue {
-            self.ensure_issue_in(&id.scope(), issue).await?;
-        }
         let checkout = checkout.map(|repo| self.acquire(repo)).transpose()?;
         self.start_session(
             prompt.into(),
@@ -1237,9 +1234,6 @@ impl Host {
                 _ => anyhow::bail!("Choose a repository for this change"),
             }
         };
-        if let Some(id) = &issue {
-            self.ensure_issue_in(project, id).await?;
-        }
         if let Some(repo) = checkout {
             return self.start_on(prompt, choice, &repo, issue).await;
         }
@@ -1312,6 +1306,10 @@ impl Host {
             .map(IssueId::try_from)
             .transpose()
             .map_err(anyhow::Error::msg)?;
+        if let Some(issue) = &issue {
+            self.ensure_issue_in(&target.origin().owner.scope(), issue)
+                .await?;
+        }
         self.keep_uploads(&prompt.images).await;
         let choice = &self.models().fit(choice.clone());
         let session = NewSession::reserve();

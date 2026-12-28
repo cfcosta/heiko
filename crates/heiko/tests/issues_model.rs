@@ -34,6 +34,12 @@ use heiko_ui_plugin::{
     RunStarted,
     ScopedHostCx,
     UiPlugin,
+    agents::{
+        AgentId,
+        work::{Brief, IssueId, Request, Tracker as IssueTracker},
+    },
+    points::IssueHead,
+    registry::HostFuture,
 };
 use heiko_ui_state::models::ModelChoice;
 use heiko_vcs::Checkout;
@@ -60,12 +66,14 @@ struct Heard {
 
 #[derive(Debug, Default)]
 struct Book {
+    available: std::collections::BTreeSet<String>,
     made: u32,
     started: Vec<Heard>,
     issues: BTreeMap<RunId, String>,
 }
 
 static BOOK: Mutex<Book> = Mutex::new(Book {
+    available: std::collections::BTreeSet::new(),
     made: 0,
     started: Vec::new(),
     issues: BTreeMap::new(),
@@ -150,6 +158,7 @@ impl UiPlugin for Tracker {
         heiko_ui_plugin::Declaration::new()
             .seams(&[heiko_ui_plugin::Seam::Tools])
             .services(&[heiko_ui_plugin::services::names::ISSUE_LINK])
+            .provides(&[heiko_ui_plugin::services::names::ISSUE_TRACKER])
     }
 
     fn manifest(&self) -> Manifest<Self> {
@@ -159,7 +168,38 @@ impl UiPlugin for Tracker {
 
 struct TrackerHost;
 
+impl IssueTracker for TrackerHost {
+    fn lookup<'a>(
+        &'a self,
+        _: &'a ProjectId,
+        id: &'a IssueId,
+    ) -> HostFuture<'a, anyhow::Result<Option<IssueHead>>> {
+        Box::pin(async move {
+            Ok(book().available.contains(id.as_str()).then(|| IssueHead {
+                id: id.as_str().to_owned(),
+                ..Default::default()
+            }))
+        })
+    }
+
+    fn file<'a>(
+        &'a self,
+        _: AgentId,
+        _: &'a Request,
+        _: &'a Brief,
+    ) -> HostFuture<'a, anyhow::Result<IssueId>> {
+        unreachable!("no handoffs in this model")
+    }
+}
+
 impl HostHalf for TrackerHost {
+    fn provide(&self, _: &(), services: &mut heiko_ui_plugin::Provide<'_>) {
+        services.offer(
+            heiko_ui_plugin::services::names::ISSUE_TRACKER,
+            Arc::new(TrackerHost) as Arc<dyn IssueTracker>,
+        );
+    }
+
     type Plugin = Tracker;
     type Host = ();
 
@@ -412,6 +452,9 @@ impl Hosts {
         };
         let _ = llm.turn(|t| t.text("done"));
         let host = self.host();
+        if let Some(id) = &given {
+            book().available.insert(id.clone());
+        }
         let view = host
             .block_on(host.start_on(
                 text.as_str(),

@@ -119,6 +119,13 @@ impl From<IssueId> for String {
 /// File or return an existing issue. Reusing a key for a different brief
 /// must fail. Only the host can acquire this service.
 pub trait Tracker: Send + Sync {
+    /// Read the authoritative local issue, independent of any checkout.
+    fn lookup<'a>(
+        &'a self,
+        owner: &'a crate::ProjectId,
+        issue: &'a IssueId,
+    ) -> HostFuture<'a, anyhow::Result<Option<crate::points::IssueHead>>>;
+
     fn file<'a>(
         &'a self,
         recipient: AgentId,

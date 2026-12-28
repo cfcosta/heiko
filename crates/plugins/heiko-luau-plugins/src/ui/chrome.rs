@@ -356,26 +356,7 @@ pub(super) fn issue_book(
             return None;
         };
         let issues = &kept?.0.get(&entry.name)?["issues"];
-        let mut table = issues.as_object()?.clone();
-        let views = table.remove("views").unwrap_or_default();
-        // An empty Luau table reads as no list.
-        as_lists(&mut table, &["columns", "issues", "moves", "filters"]);
-        for issue in table.get_mut("issues")?.as_array_mut()? {
-            as_lists(
-                issue.as_object_mut()?,
-                &[
-                    "runs",
-                    "waits_on",
-                    "blocks",
-                    "tags",
-                    "prs",
-                    "github_issues",
-                    "triage",
-                ],
-            );
-        }
-        let mut book: IssueBook =
-            serde_json::from_value(Value::Object(table)).ok()?;
+        let (mut book, views) = crate::registry::tracker::parse_book(issues)?;
         let own = |action: &mut String| {
             if !action.is_empty() {
                 *action = format!("{LUAU_PROJECT}{}/{action}", entry.name);
@@ -420,20 +401,6 @@ pub(super) fn issue_book(
             .collect();
         Some(book)
     })
-}
-
-/// Makes each of `table`'s `keys` a list: one left out, or an empty
-/// table, is an empty one.
-fn as_lists(table: &mut serde_json::Map<String, Value>, keys: &[&str]) {
-    for key in keys {
-        let value = table.entry(*key).or_insert(Value::Null);
-        if value
-            .as_object()
-            .map_or(value.is_null(), |map| map.is_empty())
-        {
-            *value = Value::Array(Vec::new());
-        }
-    }
 }
 
 /// Waiting notification groups from active plugins' `app.waiting` (`WAITING`).
