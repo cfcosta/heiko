@@ -54,8 +54,9 @@ t.case("todo_search indexes todos on write/update/complete and filters by status
 end)
 
 t.case("todo_search finds todos across multiple runs in the same owner", function()
-	local r1 = t.run({ id = "run-alpha", search_scope = "proj-shared" })
-	local r2 = t.run({ id = "run-beta", search_scope = "proj-shared" })
+	local store = {}
+	local r1 = t.run({ id = "run-alpha", store = store })
+	local r2 = t.run({ id = "run-beta", store = store })
 	r1:tool("todo_write", { steps = { { text = "Deploy canary release", status = "done" } } })
 	r2:tool("todo_write", { steps = { { text = "Verify canary metrics", status = "in_progress" } } })
 

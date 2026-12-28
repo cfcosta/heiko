@@ -70,16 +70,16 @@ t.case("issue_search reflects incremental updates, moves, comments, and deletes"
 	t.equal(#run:tool("issue_search", { query = "beta" }).issues, 0)
 end)
 
-t.case("issue_search lazily backfills when search index is empty for pre-existing store issues", function()
+t.case("a cold index finds issues from a restored owner store", function()
 	local shared = {}
 	local writer = t.run({ id = "writer", store = shared, now = "2026-11-05T09:00:00Z" })
 	local id = writer:tool("issue_create", {
-		title = "Pre-existing migration issue",
-		description = "Stored before the search index existed.",
+		title = "Check fixture restoration",
+		description = "Reopen with an empty search index.",
 	}).issue.id
 
-	-- Fresh run with the same store starts with an empty RAM Tantivy index.
-	local reader = t.run({ id = "reader", store = shared, now = "2026-11-05T09:05:00Z" })
-	local hits = reader:tool("issue_search", { query = "migration" })
+	-- Copying the committed data gives the reader a cold index.
+	local reader = t.run({ id = "reader", store = heiko.values.copy(shared), now = "2026-11-05T09:05:00Z" })
+	local hits = reader:tool("issue_search", { query = "restoration" })
 	t.equal(H.ids(hits.issues), { id })
 end)

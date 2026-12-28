@@ -1050,6 +1050,15 @@ impl Host for TestHost {
 
     async fn call_tool(&self, call: ToolCall) -> Result<ToolReply, String> {
         if call.name == "search" {
+            if call.args["op"] == "reset" {
+                let indexes = std::mem::take(
+                    &mut *self.search.lock().expect("not poisoned"),
+                );
+                tokio::task::spawn_blocking(move || drop(indexes))
+                    .await
+                    .map_err(|error| error.to_string())?;
+                return Ok(ToolReply::success(Value::Null));
+            }
             let scope = call.args["scope"]
                 .as_str()
                 .ok_or("`search` test tool needs `scope`")?;

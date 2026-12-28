@@ -110,3 +110,33 @@ t.case("heiko.search supports multi-field upsert, update, delete, BM25 ranking, 
 	t.equal(#hits.empty_hits, 0)
 	t.equal(#hits.punct_hits, 0)
 end)
+
+t.case("a shared store reopens only its own owner and app indexes", function()
+	local backing = {}
+	local function session(owner, store)
+		return t.run({ owner = owner, store = store, app_store = backing })
+	end
+	session("alice", backing):call(function()
+		heiko.search.upsert("mine", { text = "thread" })
+		heiko.search.app.upsert("shared", { text = "thread" })
+	end)
+	local function matches(owner, store)
+		return session(owner, store):call(function()
+			return { #heiko.search.query("thread"), #heiko.search.app.query("thread") }
+		end)
+	end
+	t.equal(matches("alice", backing), { 1, 1 })
+	t.equal(matches("bob", backing), { 0, 1 })
+	t.equal(matches("alice", {}), { 0, 1 })
+end)
+
+local same_store = {}
+t.property("generated cases release their search indexes", function(draw)
+	local run = t.run({ store = same_store })
+	local name = tostring(draw(t.gen.integers({ min = 1, max = 50 })))
+	run:call(function()
+		t.equal(#heiko.search.query("earlier"), 0)
+		heiko.search.upsert(name, { text = "earlier" })
+		t.equal(#heiko.search.query("earlier"), 1)
+	end)
+end, { cases = 4 })

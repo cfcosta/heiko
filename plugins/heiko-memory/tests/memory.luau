@@ -508,7 +508,7 @@ t.case("Tantivy recall indexes mark_stale, lazily backfills existing stores, and
 		user:note({ text = "Replaced preference", supersedes = 0 }, 1500, "2026-12-10")
 	end, { store = shared_store, app_store = shared_app })
 
-	-- Fresh `t.run` has an empty RAM Tantivy index on top of the populated SQLite stores -> lazy backfill!
+	-- A restored store has the saved memories and an empty index.
 	with_scope(function(owner, _user, scopes)
 		local stale_hits, err = owner:recall("deadbeef1234", { limit = 5 })
 		t.equal(err, nil)
@@ -521,5 +521,5 @@ t.case("Tantivy recall indexes mark_stale, lazily backfills existing stores, and
 		t.equal(#merged, 2)
 		t.equal(merged[1].id, "0")
 		t.equal(merged[2].id, "user:0")
-	end, { store = shared_store, app_store = shared_app })
+	end, { store = heiko.values.copy(shared_store), app_store = heiko.values.copy(shared_app) })
 end)

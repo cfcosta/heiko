@@ -807,6 +807,7 @@ function heiko._run_cases(name)
 		table.clear(notes)
 		last_origin = nil
 		local outcome = run_case(name)
+		deps.reset_search()
 		held = held and outcome.status ~= "interesting"
 		hegel({
 			op = "end",

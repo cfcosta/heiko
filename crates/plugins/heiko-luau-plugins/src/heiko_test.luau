@@ -793,6 +793,24 @@ local function unwrap_reply(value)
 	return value
 end
 
+-- A second run over the same store sees the same index. Separate owners
+-- and app data stay distinct even if a fixture reuses a backing table.
+local search_ids, next_search = {}, 0
+local function search_id(store, owner)
+	if not search_ids[store] then
+		next_search += 1
+		search_ids[store] = tostring(next_search)
+	end
+	return search_ids[store] .. (if owner then ":owner:" .. owner else ":app")
+end
+
+local function reset_search()
+	if next_search > 0 then
+		tools.search({ op = "reset" })
+		search_ids, next_search = {}, 0
+	end
+end
+
 function test.run(spec)
 	spec = spec or {}
 	local plugin = test.load()
@@ -807,8 +825,13 @@ function test.run(spec)
 		local name = spec.checkout.name
 		checkout = { id = spec.checkout.id or name, name = name }
 	end
-	local kept, app_kept, stores = spec.store or {}, spec.app_store or {}, spec.stores or {}
+	local stores = spec.stores or {}
+	local kept, app_kept = spec.store or stores[owner] or {}, spec.app_store or {}
 	stores[owner] = kept
+	local function store_of(args)
+		stores[args.owner] = stores[args.owner] or {}
+		return stores[args.owner]
+	end
 	local files, folders_made = spec.files or {}, {}
 	local secrets, notices, infers, woken = spec.secrets or {}, array({}), {}, {}
 	local chats_asked, agents_asked = array({}), array({})
@@ -879,16 +902,11 @@ function test.run(spec)
 		install_store_fakes(fakes, "store", function(_, site) return if has_owner(site) then kept else app_kept end)
 		install_store_fakes(fakes, "app_store", function() return app_kept end)
 	end
-	local search_prefix = spec.search_scope
-	if type(search_prefix) ~= "string" or search_prefix == "" then
-		test._next_search_run = (test._next_search_run or 0) + 1
-		search_prefix = "run-" .. tostring(test._next_search_run)
-	end
 	if uses.search then
 		install_search_fakes(fakes, "search", function(_, site)
-			return search_prefix .. (if has_owner(site) then ":owner:" .. owner else ":app")
+			return if has_owner(site) then search_id(kept, owner) else search_id(app_kept)
 		end)
-		install_search_fakes(fakes, "app_search", function() return search_prefix .. ":app" end)
+		install_search_fakes(fakes, "app_search", function() return search_id(app_kept) end)
 	end
 	if uses.network and #uses.network > 0 then
 		install_http_fakes(fakes, secrets, allowed_secrets, spec, plugin)
@@ -953,10 +971,6 @@ function test.run(spec)
 	end
 	if uses.chats then
 		if uses.store then
-			local function store_of(args)
-				stores[args.owner] = stores[args.owner] or {}
-				return stores[args.owner]
-			end
 			fakes.owner_stores = job_only(function()
 				local names = {}
 				for name in pairs(stores) do
@@ -969,7 +983,7 @@ function test.run(spec)
 		end
 		if uses.search then
 			install_search_fakes(fakes, "owner_search", function(args)
-				return search_prefix .. ":owner:" .. args.owner
+				return search_id(store_of(args), args.owner)
 			end, job_only)
 		end
 		fakes.chat_wake = job_only(function(args)
@@ -1316,13 +1330,14 @@ function test.agent(spec)
 	return fake
 end
 
-require("heiko_test_hegel")(heiko, test, { same = same, shown = shown, deep_copy = deep_copy })
+require("heiko_test_hegel")(heiko, test, { same = same, shown = shown, deep_copy = deep_copy, reset_search = reset_search })
 
 function heiko._run_tests()
 	local results = array({})
 	for _, case in ipairs(cases) do
 		local began = os.clock()
 		local ok, why = pcall(case.check)
+		reset_search()
 		table.insert(results, {
 			name = case.name, passed = ok,
 			error = if ok then json.null else tostring(why),

@@ -1147,8 +1147,11 @@ end
 Each file under `tests/` is a list of cases; `plugin_test` and every
 reload run them all. `t.run(spec)` is a fake run of the plugin, and its
 hooks are methods on it. Its fakes answer the commands a hook awaits,
-and carry out the ones it gives, so a case calls a hook and reads what
-it left:
+and carry out the ones it gives. Within a case, runs over the same
+`store` table and owner share a search index. A shared `app_store`
+table does the same for app searches. To exercise a cold index, give
+the new run `heiko.values.copy(store)`. Each case starts with fresh
+indexes.
 
 ```luau
 local heiko = require("heiko")
