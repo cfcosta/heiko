@@ -704,7 +704,7 @@ impl Registry {
                         .uses
                         .secrets
                         .iter()
-                        .any(|s| s == name)
+                        .any(|s| s.as_str() == name)
             })
         };
         anyhow::ensure!(declared, "{plugin} does not use the secret `{name}`");

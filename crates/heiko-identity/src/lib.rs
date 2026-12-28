@@ -277,16 +277,24 @@ impl SecretName {
     }
 }
 
-impl TryFrom<String> for SecretName {
-    type Error = &'static str;
+wire_key!(SecretName);
 
-    fn try_from(name: String) -> Result<Self, Self::Error> {
+impl std::fmt::Display for SecretName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for SecretName {
+    type Err = &'static str;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
         if (1..=Self::MAX_BYTES).contains(&name.len())
             && name.bytes().all(|c| {
                 c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')
             })
         {
-            Ok(Self(name))
+            Ok(Self(name.to_owned()))
         } else {
             Err(
                 "Use 1 to 64 letters, digits, dots, dashes or underscores for a key name.",
@@ -414,8 +422,15 @@ mod identity_tests {
             let parsed: SecretName =
                 serde_json::from_value(serde_json::json!(key)).unwrap();
             assert_eq!(parsed.as_str(), key);
+            let wire = minicbor::to_vec(&parsed).unwrap();
+            assert_eq!(minicbor::decode::<&str>(&wire).unwrap(), key);
+            assert_eq!(minicbor::decode::<SecretName>(&wire).unwrap(), parsed);
         }
         for key in ["", "a b", "a/x", "not:ok", "ñ", "aa\r", &"a".repeat(65)] {
+            assert!(
+                minicbor::decode::<SecretName>(&minicbor::to_vec(key).unwrap())
+                    .is_err()
+            );
             assert!(
                 serde_json::from_value::<SecretName>(serde_json::json!(key))
                     .is_err()

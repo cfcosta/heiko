@@ -27,7 +27,7 @@ pub struct Uses {
     pub network: Vec<String>,
     /// The secrets those requests may name, kept for the plugin alone.
     #[serde(default)]
-    pub secrets: Vec<String>,
+    pub secrets: Vec<heiko_identity::SecretName>,
     /// The model `infer` asks in hooks outside any run; `title` asks the
     /// run's own when it names none.
     #[serde(default)]
@@ -531,7 +531,7 @@ pub struct ForgeFill {
     pub name: String,
     pub id: crate::forge::ForgeId,
     pub host: String,
-    pub token: String,
+    pub token: heiko_identity::SecretName,
     #[serde(default)]
     pub hooks: Vec<String>,
 }

@@ -1504,7 +1504,7 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
         ..Declaration::default()
     };
     decl.uses.network = vec!["api.example.com".into()];
-    decl.uses.secrets = vec!["token".into()];
+    decl.uses.secrets = vec!["token".parse().unwrap()];
     decl.uses.chats = true;
     decl.uses.store = true;
     decl.uses.files = vec!["workspace".into()];
