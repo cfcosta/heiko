@@ -7,7 +7,7 @@ use heiko_ui_client::{
     ContributionId,
     PackageId,
     RecordId,
-    binding::{LocalControl, MountId, Owner, Registry},
+    binding::{LocalControl, Owner, Registry},
     plan::{
         BindingRef,
         Limits,
@@ -52,111 +52,70 @@ impl SandboxAction {
 }
 
 pub(super) struct TreeSandboxState {
-    pub(super) plan: Plan,
-    pub(super) owner: Owner,
-    pub(super) registry: Registry<SandboxAction>,
-    pub(super) mount: MountId,
-    pub(super) bindings: BTreeMap<BindingRef, LocalControl>,
-    pub(super) last_piece: Option<Value>,
-    pub(super) width: f32,
-    pub(super) height: f32,
+    piece: Value,
+    view: El,
     pub(super) acted: Vec<SandboxAction>,
 }
 
 impl TreeSandboxState {
-    pub(super) fn new(width: f32, height: f32) -> Self {
-        let owner = sandbox_owner();
-        let mut registry = Registry::default();
-        let mount = registry.mount(owner.clone()).expect("sandbox mount");
-        let plan = Plan::new(
-            PlanNode::Text {
-                key: None,
-                text: String::new(),
-            },
-            sandbox_limits(),
-        )
-        .expect("empty sandbox plan");
-        Self {
-            plan,
-            owner,
-            registry,
-            mount,
-            bindings: BTreeMap::new(),
-            last_piece: None,
-            width,
-            height,
+    pub(super) fn new(piece: Value, width: f32) -> Result<Self, String> {
+        Ok(Self {
+            view: render(&piece, width)?,
+            piece,
             acted: Vec::new(),
-        }
+        })
     }
 
-    pub(super) fn set_piece(&mut self, piece: &Value) {
-        self.last_piece = Some(piece.clone());
-        self.rebuild();
-    }
-
-    pub(super) fn resize(&mut self, width: f32, height: f32) {
-        let was_compact = self.width < 720.0;
-        self.width = width;
-        self.height = height;
-        if was_compact != (width < 720.0) && self.last_piece.is_some() {
-            self.rebuild();
-        }
-    }
-
-    fn rebuild(&mut self) {
-        let Some(piece) = self.last_piece.as_ref() else {
-            return;
-        };
-        let opts = LowerOptions {
-            plugin: Some("plugin"),
-            action_prefix: Some("luau/"),
-            compact: self.width < 720.0,
-            map_link: None,
-            submit_action: None,
-        };
-        let lowered = PluginNode::lower(piece, &opts);
-        let (root, act_bindings) = match lowered {
-            PluginNode::Plan { root, bindings, .. } => (root, bindings),
-            PluginNode::Fetched { key, .. } => (
-                PlanNode::Text {
-                    key: None,
-                    text: format!("Loading {key}…"),
-                },
-                BTreeMap::new(),
-            ),
-        };
-        let mut controls = Vec::new();
-        let mut binding_map = BTreeMap::new();
-        collect_sandbox_controls(
-            &root,
-            &act_bindings,
-            &mut controls,
-            &mut binding_map,
-        );
-        let plan = Plan::new(root, sandbox_limits()).unwrap_or_else(|_| {
-            Plan::new(
-                PlanNode::Text {
-                    key: None,
-                    text: String::new(),
-                },
-                sandbox_limits(),
-            )
-            .expect("fallback plan")
-        });
-        let _ = self.registry.paint(self.mount, controls);
-        self.plan = plan;
-        self.bindings = binding_map;
+    pub(super) fn resize(&mut self, width: f32) -> Result<(), String> {
+        self.view = render(&self.piece, width)?;
+        Ok(())
     }
 }
 
-pub(super) fn tree_sandbox_view(
-    s: &TreeSandboxState,
-    _cx: &mut Cx<TreeSandboxState>,
-) -> El {
+/// Compute the frame while the caller can still report a failing test.
+fn render(piece: &Value, width: f32) -> Result<El, String> {
+    let opts = LowerOptions {
+        plugin: Some("plugin"),
+        action_prefix: Some("luau/"),
+        compact: width < 720.0,
+        map_link: None,
+        submit_action: None,
+    };
+    let lowered = PluginNode::lower(piece, &opts);
+    let (root, act_bindings) = match lowered {
+        PluginNode::Plan { root, bindings, .. } => (root, bindings),
+        PluginNode::Fetched { key, .. } => (
+            PlanNode::Text {
+                key: None,
+                text: format!("Loading {key}…"),
+            },
+            BTreeMap::new(),
+        ),
+    };
+    let mut controls = Vec::new();
+    let mut binding_map = BTreeMap::new();
+    collect_sandbox_controls(
+        &root,
+        &act_bindings,
+        &mut controls,
+        &mut binding_map,
+    );
+    let plan = Plan::new(root, sandbox_limits())
+        .map_err(|e| format!("invalid plugin plan: {e}"))?;
+    let owner = sandbox_owner();
+    let mut registry = Registry::default();
+    let mount = registry
+        .mount(owner.clone())
+        .map_err(|e| format!("mounting plugin: {e:?}"))?;
+    registry
+        .paint(mount, controls)
+        .map_err(|e| format!("binding plugin controls: {e:?}"))?;
+    let registry = Rc::new(registry);
+    let dispatch = registry.clone();
     let palette = &Palette::HEIKO;
     let on_press =
-        Rc::new(|state: &mut TreeSandboxState, handle, _tx: &mut _| {
-            if let Some(action) = state.registry.resolve(&state.owner, handle) {
+        Rc::new(move |state: &mut TreeSandboxState, handle, _tx: &mut _| {
+            if let Some(action) = dispatch.resolve(&owner, handle) {
                 state.acted.push(action.clone());
             }
         });
@@ -165,21 +124,26 @@ pub(super) fn tree_sandbox_view(
     };
     let drawn = Draw {
         palette,
-        registry: &s.registry,
-        mount: s.mount,
-        bindings: &s.bindings,
+        registry: &registry,
+        mount,
+        bindings: &binding_map,
         on_press,
         preserve_focus: None,
         child: &|_| None,
         on_virtual_range: None,
         virtual_scroll: None,
-        compact: s.width < 720.0,
-        width: s.width,
+        compact: width < 720.0,
+        width,
     }
-    .render_with_shortcuts(&s.plan, &input_view, &|_| None)
-    .map(|frame| frame.view)
-    .unwrap_or_else(|_| col());
+    .render_with_shortcuts(&plan, &input_view, &|_| None)?
+    .view;
+    Ok(el().w(width).child(drawn.w_full()))
+}
 
+pub(super) fn tree_sandbox_view(
+    s: &TreeSandboxState,
+    _cx: &mut Cx<TreeSandboxState>,
+) -> El {
     col()
         .key("tree-sandbox")
         .w_full()
@@ -187,7 +151,20 @@ pub(super) fn tree_sandbox_view(
         .scroll(ScrollSpec {
             stick_bottom: false,
         })
-        .child(el().w(s.width).child(drawn.w_full()))
+        .child(s.view.clone())
+}
+
+#[test]
+fn an_invalid_graph_is_a_failed_render() {
+    let result = TreeSandboxState::new(
+        json!({
+            "piece":"graph",
+            "nodes":[{"id":"a"}],
+            "edges":[["a","missing"]]
+        }),
+        390.,
+    );
+    assert!(matches!(result,Err(e) if e.contains("missing endpoint")));
 }
 
 fn sandbox_owner() -> Owner {

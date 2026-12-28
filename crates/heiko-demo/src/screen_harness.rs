@@ -315,7 +315,6 @@ struct RuneSession {
     pairing_events_seen: usize,
     typed_pairing: Option<Address>,
     tree: Option<Runtime<TreeSandboxState>>,
-    in_tree: bool,
     width: f32,
     height: f32,
     /// `(left_edge, screen_width)` inside the window for layout-law checks.
@@ -360,7 +359,6 @@ impl RuneSession {
             pairing_events_seen: 0,
             typed_pairing: None,
             tree: None,
-            in_tree: false,
             width,
             height,
             screen: (0.0, width),
@@ -374,7 +372,7 @@ impl RuneSession {
     }
 
     fn inspect_root(&self) -> Result<Value, String> {
-        if self.in_tree {
+        if self.tree.is_some() {
             return Err(
                 "the tree renderer does not mount an application root".into()
             );
@@ -403,29 +401,12 @@ impl RuneSession {
         }))
     }
 
-    fn ensure_tree(&mut self) -> &mut Runtime<TreeSandboxState> {
-        if self.tree.is_none() {
-            let state = TreeSandboxState::new(self.width, self.height);
-            let mut rt = Runtime::new(
-                state,
-                tree_sandbox_view,
-                (self.width, self.height),
-                Env::new(true, 1.0),
-            );
-            register_fonts(&mut rt);
-            self.tree = Some(rt);
-        }
-        self.tree.as_mut().expect("tree runtime initialized")
-    }
-
     fn settle(&mut self) {
-        if self.in_tree {
-            if let Some(tree) = self.tree.as_mut() {
-                tree.invalidate();
-                tree.frame(0.0);
-                tree.settle_all();
-                tree.frame(1.0 / 60.0);
-            }
+        if let Some(tree) = self.tree.as_mut() {
+            tree.invalidate();
+            tree.frame(0.0);
+            tree.settle_all();
+            tree.frame(1.0 / 60.0);
         } else {
             self.runner.invalidate();
             self.runner.settle();
@@ -433,14 +414,9 @@ impl RuneSession {
     }
 
     fn raw_elements(&self) -> Vec<ElementInfo> {
-        if self.in_tree {
-            self.tree
-                .as_ref()
-                .map(Runtime::elements)
-                .unwrap_or_default()
-        } else {
-            self.runner.elements()
-        }
+        self.tree
+            .as_ref()
+            .map_or_else(|| self.runner.elements(), Runtime::elements)
     }
 
     fn probed_boxes(&self) -> Vec<ProbedBox> {
@@ -477,7 +453,7 @@ impl RuneSession {
 
     fn on_screen(&self) -> (Vec<ProbedBox>, f32) {
         let (left, width) = self.screen;
-        let preview = !self.in_tree && self.runner.state().phone_preview;
+        let preview = self.tree.is_none() && self.runner.state().phone_preview;
         let boxes = self
             .probed_boxes()
             .into_iter()
@@ -491,7 +467,7 @@ impl RuneSession {
     }
 
     fn mode_label(&self) -> String {
-        if self.in_tree {
+        if self.tree.is_some() {
             "tree sandbox".to_owned()
         } else {
             format!("route: {}", self.runner.state().route_debug())
@@ -531,14 +507,12 @@ impl RuneSession {
     }
 
     fn click_xy(&mut self, x: f32, y: f32) {
-        if self.in_tree {
-            if let Some(tree) = self.tree.as_mut() {
-                tree.pointer_move(x, y);
-                tree.pointer_down(x, y);
-                tree.pointer_up(x, y);
-                tree.frame(1.0 / 60.0);
-                tree.settle_all();
-            }
+        if let Some(tree) = self.tree.as_mut() {
+            tree.pointer_move(x, y);
+            tree.pointer_down(x, y);
+            tree.pointer_up(x, y);
+            tree.frame(1.0 / 60.0);
+            tree.settle_all();
         } else {
             self.runner.click_xy(x, y);
         }
@@ -571,7 +545,7 @@ impl RuneSession {
     fn viewport_edges(&self) -> [f32; 4] {
         let (left, width) = self.screen;
         let (top, height) =
-            if !self.in_tree && self.runner.state().phone_preview {
+            if self.tree.is_none() && self.runner.state().phone_preview {
                 (self.runner.state().screen_origin().1, 844.0)
             } else {
                 (0.0, self.height)
@@ -643,7 +617,7 @@ impl RuneSession {
             route::Route as WsRoute,
             setup::SetupStep,
         };
-        self.in_tree = false;
+        self.tree = None;
         let phone = self.is_phone();
         let opened = if let Some(s) = phone_lists::Scenario::parse(screen) {
             self.ensure_packaged_fixture_root()?;
@@ -858,14 +832,21 @@ impl RuneSession {
             }
             "root" => self.inspect_root(),
             "render_tree" => {
-                let piece = &args["node"];
                 let (w, h) = (self.width, self.height);
-                let tree = self.ensure_tree();
-                tree.state.width = w;
-                tree.state.height = h;
-                tree.state.set_piece(piece);
-                tree.set_viewport((w, h), 1.0);
-                self.in_tree = true;
+                let mut state = TreeSandboxState::new(args["node"].clone(), w)?;
+                if let Some(tree) = self.tree.as_mut() {
+                    state.acted = std::mem::take(&mut tree.state.acted);
+                    tree.state = state;
+                } else {
+                    let mut tree = Runtime::new(
+                        state,
+                        tree_sandbox_view,
+                        (w, h),
+                        Env::new(true, 1.0),
+                    );
+                    register_fonts(&mut tree);
+                    self.tree = Some(tree);
+                }
                 self.settle();
                 Ok(Value::Null)
             }
@@ -884,9 +865,8 @@ impl RuneSession {
                 self.width = width;
                 self.height = height;
                 self.screen = (0.0, width);
-                if self.in_tree {
-                    let tree = self.ensure_tree();
-                    tree.state.resize(width, height);
+                if let Some(tree) = self.tree.as_mut() {
+                    tree.state.resize(width)?;
                     tree.set_viewport((width, height), 1.0);
                 } else {
                     self.runner.state_mut().phone_preview = false;
@@ -896,7 +876,7 @@ impl RuneSession {
                 Ok(Value::Null)
             }
             "preview" => {
-                self.in_tree = false;
+                self.tree = None;
                 self.width = DEFAULT_WIDTH;
                 self.height = DEFAULT_HEIGHT;
                 self.runner.state_mut().phone_preview = true;
@@ -939,12 +919,9 @@ impl RuneSession {
             "fresh" => {
                 self.pairing_events_seen = 0;
                 self.typed_pairing = None;
-                self.in_tree = false;
+                self.tree = None;
                 (self.width, self.height) = self.profile.viewport();
                 self.screen = (0.0, self.width);
-                if let Some(tree) = self.tree.as_mut() {
-                    tree.state.acted.clear();
-                }
                 let mut ws =
                     HeadlessWorkspace::new(ReplicaId::from_bytes([1; 16]));
                 let _ =
@@ -955,7 +932,7 @@ impl RuneSession {
             }
             "type" => {
                 let text = req_str("text")?;
-                if !self.in_tree {
+                if self.tree.is_none() {
                     for ch in text.chars() {
                         self.runner.send_key(KeyEvent {
                             key: Key::Text(ch.to_string()),
@@ -968,7 +945,7 @@ impl RuneSession {
             }
             "key" => {
                 let keystrokes = req_str("keystrokes")?;
-                if !self.in_tree {
+                if self.tree.is_none() {
                     self.runner.send_key(parse_key_event(keystrokes));
                 }
                 self.settle();
@@ -1128,15 +1105,13 @@ impl RuneSession {
                                 "{selector:?} has its click center outside the viewport at ({x}, {y})"
                             ));
                         }
-                        let hit = if self.in_tree {
-                            self.tree.as_ref().and_then(|tree| {
-                                tree.element_at_with(
-                                    x,
-                                    y,
-                                    rune::Pick::new().interactive(true),
-                                )
-                                .map(|hit| hit.path().to_owned())
-                            })
+                        let hit = if let Some(tree) = &self.tree {
+                            tree.element_at_with(
+                                x,
+                                y,
+                                rune::Pick::new().interactive(true),
+                            )
+                            .map(|hit| hit.path().to_owned())
                         } else {
                             self.runner.hit_path(x, y)
                         };

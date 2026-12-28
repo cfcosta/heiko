@@ -1271,11 +1271,20 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         input: &InputView<'_>,
         shortcuts: &ShortcutHint<'_>,
     ) -> Result<El, String> {
+        // Block content consumes all available width when drawn alone.
+        // In a row, reserve space for its siblings first.
+        let flexible = |child: &Node| {
+            matches!(
+                child,
+                Node::Prose { .. } | Node::Code { .. } | Node::Input { .. }
+            )
+        };
         let mut base = row().items_center();
         let split_between =
             style.justify == Some(Justify::Between) && children.len() >= 2;
         if style.surface != Some(Surface::Segmented)
             && (matches!(chrome, Chrome::Rail | Chrome::Footer)
+                || children.iter().any(flexible)
                 || split_between
                 || style.justify == Some(Justify::End))
         {
@@ -1326,7 +1335,7 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         for (index, node) in children.iter().enumerate() {
             let mut item =
                 self.node(node, chrome, controls, input, shortcuts)?;
-            if rail_nav_index == Some(index) {
+            if rail_nav_index == Some(index) || flexible(node) {
                 item = item.grow(1.0).w(0.0).min_w(0.0);
             }
             rendered.push(item);
@@ -2050,7 +2059,7 @@ mod tests {
     fn graph(nodes: &[&str], edges: &[(&str, &str)]) -> Node {
         Node::Graph {
             key: NodeKey("issue-map".into()),
-            height: 16,
+            height: 16.0.try_into().unwrap(),
             nodes: nodes
                 .iter()
                 .map(|&id| heiko_ui_client::plan::GraphNode {

@@ -11,6 +11,7 @@ use heiko_ui_client::plan::{
     BindingRef,
     ButtonVariant,
     Coordinate,
+    GraphHeight,
     GraphNode as PlanGraphNode,
     GraphTone,
     MountToken,
@@ -1536,8 +1537,8 @@ impl<'a> PieceLowerer<'a> {
                 let height = obj
                     .get("height")
                     .and_then(Value::as_f64)
-                    .map(|h| (h * 16.0).clamp(120.0, 600.0) as u16)
-                    .unwrap_or(200);
+                    .and_then(|h| GraphHeight::try_from(h).ok())
+                    .unwrap_or_default();
                 let nodes = obj
                     .get("nodes")
                     .and_then(Value::as_array)
@@ -2149,6 +2150,26 @@ fn rebase_plan_node(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graph_heights_reach_the_plan_in_rems() {
+        for rems in [4.0, 12.5, 16.0, 40.0] {
+            let value = serde_json::json!({"piece":"graph","height":rems,"nodes":[],"edges":[]});
+            let Node::Plan { root, .. } =
+                Node::lower(&value, &LowerOptions::default())
+            else {
+                panic!()
+            };
+            let PlanNode::Graph { height, .. } = &root else {
+                panic!()
+            };
+            assert_eq!(f64::from(*height), rems);
+            let mut raw = serde_json::to_value(&root).unwrap();
+            assert_eq!(PlanNode::decode(raw.clone()).unwrap(), root);
+            raw["height"] = serde_json::json!(256);
+            assert!(PlanNode::decode(raw).is_err());
+        }
+    }
 
     #[test]
     fn lower_qualifies_actions_and_links() {

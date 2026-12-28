@@ -30,17 +30,41 @@ local function screen_set(app)
 	return has
 end
 
-t.screen("the graph lays out cleanly on the desktop and a phone", function(app)
-	local run = world()
-	local empty = t.run({})
+t.screen("the graph follows the requested epic and the active tracker on desktop and phone", function(app)
+	local one = t.run({ id = "r1" })
+	local two = t.run({ id = "r2" })
+	local function create(title, params)
+		params.title = title
+		return one:tool("issue_create", params).issue.id
+	end
+	local epic = create("Payments", { type = "epic" })
+	local other = create("Inventory", { type = "epic" })
+	local first = create("Schema", { parent = epic })
+	local last = create("Populate", { parent = epic, blocked_by = { first } })
+	local function edges()
+		local found = {}
+		for _, el in app:elements() do
+			if el.kind == "img" and el.id == "graph-edges" then
+				table.insert(found, el.text)
+			end
+		end
+		return found
+	end
 	for _, size in ipairs(SIZES) do
 		app[size](app)
-		for _, view in ipairs({ "graph" }) do
-			app:render_tree(run:page("board", { view = view }))
-			app:assert_layout_clean()
-			app:render_tree(empty:page("board", { view = view }))
-			app:assert_layout_clean()
-		end
+		app:render_tree(one:page("board", { view = "graph", epic = epic }))
+		app:assert_text("Payments")
+		app:assert_text("0/2")
+		t.equal(edges(), { first .. " → " .. last })
+		app:assert_layout_clean()
+		app:render_tree(one:page("board", { view = "graph", epic = other }))
+		app:assert_text("Inventory")
+		app:assert_text("0/0")
+		app:assert_layout_clean()
+		app:render_tree(two:page("board", { view = "graph", epic = epic }))
+		app:assert_text("No epics")
+		t.equal(edges(), {})
+		app:assert_layout_clean()
 	end
 end)
 

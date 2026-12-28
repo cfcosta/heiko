@@ -117,7 +117,7 @@ pub enum Node {
     },
     Graph {
         key: NodeKey,
-        height: u16,
+        height: GraphHeight,
         nodes: Vec<GraphNode>,
         edges: Vec<[NodeKey; 2]>,
     },
@@ -247,6 +247,42 @@ pub struct VirtualList {
 pub struct VirtualRow {
     pub id: NodeKey,
     pub content: Node,
+}
+
+/// Height in rems. Only the layout engine converts rems to pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "f64", into = "f64")]
+pub struct GraphHeight(f64);
+
+impl Eq for GraphHeight {}
+
+impl Default for GraphHeight {
+    fn default() -> Self {
+        Self(12.5)
+    }
+}
+
+impl TryFrom<f64> for GraphHeight {
+    type Error = &'static str;
+
+    fn try_from(rems: f64) -> Result<Self, Self::Error> {
+        (4.0..=40.0)
+            .contains(&rems)
+            .then_some(Self(rems))
+            .ok_or("graph height must be between 4 and 40 rems")
+    }
+}
+
+impl From<GraphHeight> for f64 {
+    fn from(value: GraphHeight) -> Self {
+        value.0
+    }
+}
+
+impl From<GraphHeight> for f32 {
+    fn from(value: GraphHeight) -> Self {
+        value.0 as f32
+    }
 }
 
 /// A finite position in the graph's normalized coordinate space.
@@ -555,13 +591,8 @@ impl Budget {
                     self.check(child, depth + 1, &child_path, None)?;
                 }
             }
-            Node::Graph {
-                height,
-                nodes,
-                edges,
-                ..
-            } => {
-                self.graph(*height, nodes, edges, path)?;
+            Node::Graph { nodes, edges, .. } => {
+                self.graph(nodes, edges, path)?
             }
             Node::Footer { footer, content } => {
                 self.check(
@@ -744,17 +775,10 @@ impl Budget {
 
     fn graph(
         &mut self,
-        height: u16,
         nodes: &[GraphNode],
         edges: &[[NodeKey; 2]],
         path: &str,
     ) -> Result<(), ContractError> {
-        if !(4..=40).contains(&height) {
-            return Err(error(
-                &format!("{path}.height"),
-                "graph height must be between 4 and 40",
-            ));
-        }
         if nodes.len() > self.limits.children
             || edges.len() > self.limits.children
         {

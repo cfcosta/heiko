@@ -132,7 +132,6 @@ pub(super) fn capture(
         enabled_plugins: enabled_plugins_opt,
         settings_store,
         search: None,
-        issues_graph: None,
         domains,
     }
 }
