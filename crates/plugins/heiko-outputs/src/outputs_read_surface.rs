@@ -12,17 +12,12 @@ use heiko_ui_plugin::client_surface::{
     ClientSurfaceExt,
     ClientSurfaceHost,
     ClientSurfaceOutput,
-    MAX_LABEL_BYTES,
     SurfaceRoute,
     array_field,
     bool_field,
     display_capped,
-    i64_field,
-    non_empty_str,
     paginate,
-    str_field,
     trim_non_empty,
-    u64_field,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -167,38 +162,75 @@ pub(crate) fn outputs_route_context(
     })
 }
 
+/// The Luau handover owns the file identity. Only labels and notes can
+/// be shortened for display. A save must use the exact path and version.
+#[derive(Deserialize)]
+struct Handover<'a> {
+    run: &'a str,
+    path: &'a str,
+    title: Option<&'a str>,
+    note: Option<&'a str>,
+    size: u64,
+    at: i64,
+    version: std::num::NonZeroU32,
+    #[serde(flatten, borrow)]
+    state: StoredState<'a>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum StoredState<'a> {
+    Handed,
+    Saved { saved: &'a str },
+}
+
 fn parse_output_row(
     raw: &Value,
-    fallback_run: Option<&str>,
+    source_run: Option<&str>,
 ) -> Option<OutputRow> {
-    let run = non_empty_str(raw, "run").or(fallback_run)?;
-    let path = display_capped(non_empty_str(raw, "path")?, MAX_LABEL_BYTES);
-    if path.is_empty() {
+    let handover = Handover::deserialize(raw).ok()?;
+    let Handover {
+        run,
+        path,
+        title,
+        note,
+        size,
+        at,
+        version,
+        state,
+    } = handover;
+    if run.is_empty()
+        || source_run.is_some_and(|id| id != run)
+        || run.contains(['/', '\\', ':'])
+        || run.chars().any(char::is_control)
+        || path.is_empty()
+        || path.starts_with(['/', '~'])
+        || path.ends_with('/')
+        || path.split('/').any(|part| part == "..")
+        || path.chars().any(char::is_control)
+    {
         return None;
     }
-    let display_source = non_empty_str(raw, "title")
-        .or_else(|| non_empty_str(raw, "name"))
-        .unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path.as_str()));
-    let saved = str_field(raw, "saved")
-        .and_then(safe_saved_label)
-        .map_or(SavedStatus::Unsaved, |label| SavedStatus::Saved { label });
-
+    let saved = match state {
+        StoredState::Handed => SavedStatus::Unsaved,
+        StoredState::Saved { saved } => SavedStatus::Saved {
+            label: safe_saved_label(saved)?,
+        },
+    };
+    let display_source = title
+        .and_then(trim_non_empty)
+        .unwrap_or_else(|| path.rsplit('/').next().unwrap_or(path));
     Some(OutputRow {
         key: format!("{run}:{path}"),
-        run: run.to_owned(),
+        run: run.into(),
+        path: path.into(),
         display_name: display_capped(display_source, 160),
-        safe_note: non_empty_str(raw, "note").map(|s| display_capped(s, 280)),
-        size_bytes: u64_field(raw, "size")
-            .or_else(|| u64_field(raw, "size_bytes"))
-            .unwrap_or(0),
-        version: u64_field(raw, "version")
-            .and_then(|v| u32::try_from(v).ok())
-            .unwrap_or(1)
-            .max(1),
-        handed_at: i64_field(raw, "at")
-            .or_else(|| i64_field(raw, "handed_at"))
-            .unwrap_or(0),
-        path,
+        safe_note: note
+            .and_then(trim_non_empty)
+            .map(|s| display_capped(s, 280)),
+        size_bytes: size,
+        version: version.get(),
+        handed_at: at,
         saved,
     })
 }
@@ -224,9 +256,9 @@ pub(crate) fn collect_active_outputs(
     plugin_meta: Option<&Value>,
 ) -> Vec<OutputRow> {
     let mut deduped: BTreeMap<String, OutputRow> = BTreeMap::new();
-    let mut ingest = |list: &[Value], fallback_run: Option<&str>| {
+    let mut ingest = |list: &[Value], source_run: Option<&str>| {
         for entry in list {
-            if let Some(row) = parse_output_row(entry, fallback_run)
+            if let Some(row) = parse_output_row(entry, source_run)
                 && !matches!(
                     deduped.get(&row.key),
                     Some(existing)
@@ -496,4 +528,22 @@ impl ClientSurface for OutputsReadSurface {
 
         true
     }
+}
+
+#[cfg(test)]
+#[test]
+fn save_keys_keep_the_exact_path_and_version_of_the_handover() {
+    let mut row = serde_json::json!({
+        "state":"handed","run":"run-a","path":"reports/a  b.md","size":1,"at":0,"version":2,
+    });
+    let valid = parse_output_row(&row, Some("run-a")).unwrap();
+    assert_eq!(valid.path, "reports/a  b.md");
+    assert!(parse_output_row(&row, Some("run-b")).is_none());
+    row["path"] = "reports/a b.md".into();
+    assert_ne!(valid.key, parse_output_row(&row, None).unwrap().key);
+    row["version"] = 0.into();
+    assert!(parse_output_row(&row, None).is_none());
+    row["version"] = 2.into();
+    row["state"] = "saved".into();
+    assert!(parse_output_row(&row, None).is_none());
 }

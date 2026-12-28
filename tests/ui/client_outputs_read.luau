@@ -162,3 +162,27 @@ t.screen("client_outputs_read: stale click after project switch or revoked acces
 	app:assert_layout_clean()
 	ui.quiet(app)
 end)
+
+t.screen("client_outputs_read: a run cannot publish another owner's output", function(app)
+	app:desktop()
+	app:open("client-inbox")
+	app:open("outputs-page")
+	local peer = fixtures.scope("beta")
+	app:host_update(make_catalog({
+		{ id = "personal", name = "Personal" },
+		{ id = peer, name = "Reviewer" },
+	}))
+	app:host_update({ Run = make_run("foreign", peer, empty) })
+	app:host_update({
+		Run = make_run("mine", "personal", {
+			make_output("foreign", "private.md", "Mismatched session", nil, 100, 1, nil),
+			make_output("mine", "public.md", "Valid handover", nil, 200, 1, nil),
+		}),
+	})
+	require_client_root(app)
+	t.equal(has_text(app, "Valid handover", 244), true)
+	t.equal(has_text(app, "Mismatched session", 244), false)
+	t.equal(#find_open_buttons(app, 244), 1)
+	app:assert_layout_clean()
+	ui.quiet(app)
+end)
