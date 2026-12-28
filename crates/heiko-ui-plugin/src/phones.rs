@@ -1,5 +1,7 @@
 //! The computer's pairing and remote listener contract.
 
+use std::net::{IpAddr, SocketAddr};
+
 use serde::{Deserialize, Serialize};
 
 pub const NAME: &str = "heiko-phones";
@@ -9,22 +11,46 @@ pub const PAGE: &str = "phones";
 /// What the Phones page shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PhonesData {
-    /// "Allow phones": off until the person turns it on.
-    pub allowed: bool,
-    /// Where a phone could reach this computer.
     pub addresses: Vec<LocalAddress>,
-    /// Where heiko listens, once it does: `100.84.12.7:7443`.
-    pub listening: Option<String>,
-    pub code: Option<ShownCode>,
+    #[serde(flatten)]
+    pub listener: Listener,
+}
+
+/// A code and a device list only exist for a bound listener.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Listener<T = Serving> {
+    #[default]
+    Off,
+    Starting,
+    Failed {
+        error: String,
+    },
+    Listening(Box<T>),
+}
+
+impl<T> Listener<T> {
+    pub fn allowed(&self) -> bool {
+        !matches!(self, Self::Off)
+    }
+    pub fn bound(&self) -> Option<&T> {
+        match self {
+            Self::Listening(bound) => Some(bound.as_ref()),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Serving {
+    pub code: ShownCode,
     pub paired: Vec<Paired>,
-    /// Why heiko could not listen, or what last went wrong.
-    pub error: Option<String>,
 }
 
 /// An address of this computer a phone could reach it at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalAddress {
-    pub ip: String,
+    pub ip: IpAddr,
     /// Where it is, in words: `Tailscale`, `wlan0`.
     pub label: String,
 }
@@ -35,7 +61,7 @@ pub struct ShownCode {
     /// The code as the QR code holds it.
     pub text: String,
     /// Where it reaches the computer.
-    pub address: String,
+    pub address: SocketAddr,
     pub secret: String,
     /// The certificate's fingerprint, short.
     pub certificate: String,
@@ -74,15 +100,12 @@ pub enum Act {
     },
     /// Listen on this IP.
     ListenOn {
-        ip: String,
+        ip: IpAddr,
     },
-    /// Listen on this IP and port (used by headless `heiko serve`).
-    Listen {
-        ip: String,
-        port: u16,
+    /// Start a headless listener for this invocation. Reply with [Serving].
+    Serve {
+        listen: Option<SocketAddr>,
     },
-    /// Return the current [`PhonesData`] snapshot.
-    Status,
     ShowCode,
     /// Refuse this phone's token and close its connection.
     Revoke {

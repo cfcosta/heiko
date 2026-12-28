@@ -13,8 +13,6 @@ use std::{
 use heiko_remote::{
     Address,
     Device,
-    Fingerprint,
-    PairingCode,
     Payload,
     Server,
     ServerConfig,
@@ -25,26 +23,26 @@ use heiko_remote::{
 };
 use heiko_ui_plugin::app::{App, Feed, Up};
 use serde::{Deserialize, Serialize};
-use tokio::{runtime::Handle, sync::mpsc, task::JoinHandle};
+use tokio::{sync::mpsc, task::JoinHandle, time::Instant};
 
-use crate::{Act, LocalAddress, Paired, PhonesData, ShownCode};
+use crate::{
+    Act,
+    Listener,
+    LocalAddress,
+    Paired,
+    PhonesData,
+    Serving,
+    ShownCode,
+};
 
 /// What the person picked, kept across launches.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Default, Copy, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(deny_unknown_fields)]
 struct Settings {
     allow: bool,
-    listen: Option<String>,
-    port: u16,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            allow: false,
-            listen: None,
-            port: Address::DEFAULT_PORT,
-        }
-    }
+    listen: Option<SocketAddr>,
 }
 
 impl Settings {
@@ -71,123 +69,52 @@ impl Settings {
     }
 }
 
-/// Writes the settings one save at a time, so an older one never lands
-/// after a newer one.
-#[derive(Default)]
-struct Keeper {
-    /// The settings not yet written: each save puts its own here, over
-    /// any older ones, and whichever save runs next writes them.
-    latest: Mutex<Option<Settings>>,
-    turn: tokio::sync::Mutex<()>,
-}
-
-impl Keeper {
-    async fn save(
-        &self,
-        dir: &Path,
-        settings: Settings,
-    ) -> std::io::Result<()> {
-        *self.latest.lock().expect("not poisoned") = Some(settings);
-        let _turn = self.turn.lock().await;
-        let latest = self.latest.lock().expect("not poisoned").take();
-        match latest {
-            Some(settings) => settings.save(dir).await,
-            // A later save wrote them already.
-            None => Ok(()),
-        }
-    }
-}
-
-/// Phones on this computer: the server, while phones are allowed, and
-/// what the Phones page shows of it.
-#[derive(Clone)]
+/// Mutating commands are ordered, including their settings writes. Rendering
+/// and the connection task only borrow the synchronous state.
 pub(crate) struct Phones {
-    inner: Arc<Inner>,
-}
-
-struct Inner {
-    runtime: Handle,
-    /// Where the certificate, the paired phones and the settings are.
     dir: PathBuf,
-    /// This computer's name, as phones show it.
     host: String,
     addresses: Vec<LocalAddress>,
     window: Arc<dyn App>,
-    /// Tells the page that what it shows changed.
     changed: Arc<dyn Fn() + Send + Sync>,
-    keeper: Keeper,
-    state: Mutex<State>,
+    preferred: tokio::sync::Mutex<Option<SocketAddr>>,
+    listener: Mutex<Listener<Live>>,
 }
 
-#[derive(Default)]
-struct State {
-    settings: Settings,
-    server: Option<ServerHandle>,
-    listening: Option<Address>,
-    fingerprint: Option<Fingerprint>,
-    code: Option<(PairingCode, SystemTime)>,
+struct Live {
+    server: ServerHandle,
+    events: JoinHandle<()>,
     paired: Vec<Device>,
-    error: Option<String>,
-    /// Bumped by every start and stop: a server that finishes starting
-    /// after a later one asked for is stopped, not kept.
-    generation: u64,
-    /// Reads the server's events while it runs.
-    events: Option<JoinHandle<()>>,
-    /// Hides the code once it expires.
-    expiry: Option<JoinHandle<()>>,
+    code: ShownCode,
+    renew_at: Instant,
 }
 
-impl Phones {
-    /// Phones kept in `dir` (usually `~/.config/heiko/phones`), mirroring
-    /// `window`, on the current runtime; `changed` hears each change the
-    /// page shows. It listens once [`Self::resume`]d, if phones were
-    /// allowed.
-    pub async fn open(
-        dir: PathBuf,
-        window: Arc<dyn App>,
-        changed: Arc<dyn Fn() + Send + Sync>,
-    ) -> std::io::Result<Self> {
-        let settings = Settings::load(&dir).await?;
-        Ok(Self {
-            inner: Arc::new(Inner {
-                runtime: Handle::current(),
-                dir,
-                host: host_name(),
-                addresses: local_addresses(),
-                window,
-                changed,
-                keeper: Keeper::default(),
-                state: Mutex::new(State {
-                    settings,
-                    ..State::default()
-                }),
-            }),
-        })
-    }
-
-    /// Listens for phones, if they were allowed.
-    pub fn resume(&self) {
-        if self.state().settings.allow {
-            self.start();
+impl Live {
+    fn issue(server: &ServerHandle) -> ShownCode {
+        let address = server.local_addr();
+        let code = server.pairing_code(Address {
+            host: address.ip().to_string(),
+            port: address.port(),
+        });
+        ShownCode {
+            address,
+            text: code.to_string(),
+            secret: code.secret.to_string(),
+            certificate: code.fingerprint.short(),
+            lines: code.fingerprint.lines(),
+            expires: millis(SystemTime::now() + SECRET_LIFETIME),
         }
     }
 
-    /// What the Phones page shows.
-    pub fn data(&self) -> PhonesData {
-        let state = self.state();
-        PhonesData {
-            allowed: state.settings.allow,
-            addresses: self.inner.addresses.clone(),
-            listening: state.listening.as_ref().map(ToString::to_string),
-            code: state.code.as_ref().map(|(code, expires)| ShownCode {
-                text: code.to_string(),
-                address: code.address.to_string(),
-                secret: code.secret.to_string(),
-                certificate: code.fingerprint.short(),
-                lines: code.fingerprint.lines(),
-                expires: millis(*expires),
-            }),
-            paired: state
+    fn renew(&mut self) {
+        self.code = Self::issue(&self.server);
+        self.renew_at = Instant::now() + SECRET_LIFETIME;
+    }
+
+    fn snapshot(&self) -> Serving {
+        Serving {
+            code: self.code.clone(),
+            paired: self
                 .paired
                 .iter()
                 .map(|device| Paired {
@@ -197,195 +124,221 @@ impl Phones {
                     last_seen: device.last_seen.clone(),
                 })
                 .collect(),
-            error: state.error.clone(),
+        }
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.events.abort();
+        self.server.stop();
+    }
+}
+
+impl Drop for Phones {
+    fn drop(&mut self) {
+        self.detach();
+    }
+}
+
+impl Phones {
+    pub async fn open(
+        dir: PathBuf,
+        window: Arc<dyn App>,
+        changed: Arc<dyn Fn() + Send + Sync>,
+    ) -> std::io::Result<Arc<Self>> {
+        let settings = Settings::load(&dir).await?;
+        Ok(Arc::new(Self {
+            dir,
+            window,
+            changed,
+            host: host_name(),
+            addresses: local_addresses(),
+            preferred: tokio::sync::Mutex::new(settings.listen),
+            listener: Mutex::new(if settings.allow {
+                Listener::Starting
+            } else {
+                Listener::Off
+            }),
+        }))
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, Listener<Live>> {
+        self.listener.lock().expect("not poisoned")
+    }
+
+    pub fn allowed(&self) -> bool {
+        self.state().allowed()
+    }
+
+    pub fn data(&self) -> PhonesData {
+        let listener = match &*self.state() {
+            Listener::Off => Listener::Off,
+            Listener::Starting => Listener::Starting,
+            Listener::Failed { error } => Listener::Failed {
+                error: error.clone(),
+            },
+            Listener::Listening(live) => {
+                Listener::Listening(Box::new(live.snapshot()))
+            }
+        };
+        PhonesData {
+            listener,
+            addresses: self.addresses.clone(),
         }
     }
 
-    /// Where it listens, and its certificate, once it does.
-    #[cfg(test)]
-    fn listening(&self) -> Option<(Address, Fingerprint)> {
-        let state = self.state();
-        state.listening.clone().zip(state.fingerprint)
+    pub async fn resume(self: &Arc<Self>) {
+        let preferred = self.preferred.lock().await;
+        if !matches!(*self.state(), Listener::Starting) {
+            return;
+        }
+        // A bind error is shown on the page, where another IP can be chosen.
+        let _ = self.start(*preferred).await;
+        (self.changed)();
     }
 
-    /// The pairing code on screen.
-    #[cfg(test)]
-    fn code(&self) -> Option<PairingCode> {
-        self.state().code.as_ref().map(|(code, _)| code.clone())
+    pub async fn act(
+        self: &Arc<Self>,
+        act: Act,
+    ) -> anyhow::Result<Option<Serving>> {
+        let mut preferred = self.preferred.lock().await;
+        let result = self.apply(act, &mut preferred).await;
+        (self.changed)();
+        result
     }
 
-    /// What last went wrong.
-    #[cfg(test)]
-    fn error(&self) -> Option<String> {
-        self.state().error.clone()
-    }
-
-    /// Carries out what the person asked of the page.
-    pub async fn act(&self, act: Act) {
-        match act {
-            Act::Allow { allow } => {
-                self.state().settings.allow = allow;
-                if allow {
-                    // Tear down any existing server/events task before
-                    // starting a fresh one so repeated `allow = true` cannot
-                    // orphan the previous listener.
-                    self.stop();
-                    self.start();
-                } else {
-                    self.stop();
-                }
-                self.save().await;
+    async fn apply(
+        self: &Arc<Self>,
+        act: Act,
+        preferred: &mut Option<SocketAddr>,
+    ) -> anyhow::Result<Option<Serving>> {
+        let settings = match act {
+            Act::Serve { listen } => {
+                return self.start(listen.or(*preferred)).await.map(Some);
             }
+            Act::Allow { allow } => Settings {
+                allow,
+                listen: *preferred,
+            },
             Act::ListenOn { ip } => {
-                // Allowed, it listens there now: whether a server runs,
-                // is starting, or could not start.
-                let allowed = {
-                    let mut state = self.state();
-                    state.settings.listen = Some(ip);
-                    state.settings.allow
-                };
-                if allowed {
-                    self.stop();
-                    self.start();
+                anyhow::ensure!(
+                    self.allowed()
+                        && self.addresses.iter().any(|addr| addr.ip == ip),
+                    "Address unavailable"
+                );
+                let port =
+                    preferred.map_or(Address::DEFAULT_PORT, |addr| addr.port());
+                Settings {
+                    allow: true,
+                    listen: Some(SocketAddr::new(ip, port)),
                 }
-                self.save().await;
             }
-            Act::Listen { ip, port } => {
-                let allowed = {
-                    let mut state = self.state();
-                    state.settings.listen = Some(ip);
-                    state.settings.port = port;
-                    state.settings.allow
-                };
-                if allowed {
-                    self.stop();
-                    self.start();
+            Act::ShowCode => {
+                if let Listener::Listening(live) = &mut *self.state() {
+                    live.renew();
                 }
-                self.save().await;
+                return Ok(None);
             }
-            Act::Status => {}
-            Act::ShowCode => self.show_code(),
             Act::Revoke { id } => {
-                let server = self.state().server.clone();
-                if let Some(server) = server
-                    && let Err(error) = server.revoke(&id).await
-                {
-                    self.failed("Could not revoke the phone", error);
-                }
+                let server = self
+                    .state()
+                    .bound()
+                    .map(|live| live.server.clone())
+                    .ok_or_else(|| anyhow::anyhow!("Phone listener stopped"))?;
+                server.revoke(&id).await?;
+                return Ok(None);
             }
-        }
-        self.changed();
-    }
-
-    fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.inner.state.lock().expect("not poisoned")
-    }
-
-    fn changed(&self) {
-        (self.inner.changed)();
-    }
-
-    fn failed(&self, what: &str, error: impl std::fmt::Display) {
-        self.state().error = Some(format!("{what}: {error}"));
-        self.changed();
-    }
-
-    /// Saves the settings as they are now.
-    async fn save(&self) {
-        let settings = self.state().settings.clone();
-        if let Err(error) =
-            self.inner.keeper.save(&self.inner.dir, settings).await
-        {
-            self.failed("Could not save", error);
-        }
-    }
-
-    fn start(&self) {
-        let mut state = self.state();
-        let Some(ip) = listen_ip(&state, &self.inner.addresses) else {
-            state.error = Some(
-                "This computer has no address a phone could reach.".into(),
-            );
-            return;
         };
-        let Ok(parsed) = ip.parse::<IpAddr>() else {
-            state.error = Some(format!("`{ip}` is not an address."));
-            return;
-        };
-        let config = ServerConfig {
-            listen: SocketAddr::new(parsed, state.settings.port),
-            dir: self.inner.dir.clone(),
-            host: self.inner.host.clone(),
+        if settings.allow {
+            self.start(settings.listen).await?;
+        } else {
+            self.replace(Listener::Off).await;
+        }
+        *preferred = settings.listen;
+        settings.save(&self.dir).await?;
+        Ok(None)
+    }
+
+    fn detach(&self) {
+        self.window.set_executed_lookup(None);
+        self.window.mirror(None);
+    }
+
+    async fn replace(&self, next: Listener<Live>) {
+        let previous = std::mem::replace(&mut *self.state(), next);
+        if let Listener::Listening(mut old) = previous {
+            self.detach();
+            old.events.abort();
+            let _ = (&mut old.events).await;
+            old.server.stop_and_wait().await;
+        }
+    }
+
+    async fn start(
+        self: &Arc<Self>,
+        listen: Option<SocketAddr>,
+    ) -> anyhow::Result<Serving> {
+        self.replace(Listener::Starting).await;
+        self.bind(listen).await.inspect_err(|err| {
+            *self.state() = Listener::Failed {
+                error: err.to_string(),
+            };
+        })
+    }
+
+    async fn bind(
+        self: &Arc<Self>,
+        listen: Option<SocketAddr>,
+    ) -> anyhow::Result<Serving> {
+        let listen = listen
+            .or_else(|| {
+                self.addresses
+                    .first()
+                    .map(|addr| SocketAddr::new(addr.ip, Address::DEFAULT_PORT))
+            })
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "This computer has no address a phone could reach."
+                )
+            })?;
+        let (server, events) = Server::start(ServerConfig {
+            listen,
+            dir: self.dir.clone(),
+            host: self.host.clone(),
             clock: Arc::new(SystemClock),
-        };
-        state.generation += 1;
-        let generation = state.generation;
-        drop(state);
-        let phones = self.clone();
-        self.inner.runtime.spawn(async move {
-            let started = Server::start(config)
-                .await
-                .map_err(|error| error.to_string());
-            phones.take_up(generation, ip, started);
-            phones.changed();
-        });
-    }
-
-    /// The server [`Self::start`] asked for on `ip` is up, or could not
-    /// start: it serves phones, unless a later start or stop asked for
-    /// something else.
-    fn take_up(
-        &self,
-        generation: u64,
-        ip: String,
-        started: Result<
-            (ServerHandle, mpsc::UnboundedReceiver<ServerEvent>),
-            String,
-        >,
-    ) {
-        let mut state = self.state();
-        if state.generation != generation {
-            drop(state);
-            if let Ok((server, _)) = started {
-                server.stop();
-            }
-            return;
-        }
-        let (server, mut events) = match started {
-            Ok(started) => started,
-            Err(error) => {
-                state.error = Some(format!("heiko could not listen: {error}"));
-                return;
-            }
-        };
-        state.error = None;
-        state.settings.listen = Some(ip.clone());
-        state.listening = Some(Address {
-            host: ip,
-            port: server.local_addr().port(),
-        });
-        state.fingerprint = Some(server.fingerprint());
-        state.paired = server.paired();
-        state.server = Some(server.clone());
+        })
+        .await?;
         let sink = server.clone();
         let executed_sink = server.clone();
-        let weak = Arc::downgrade(&self.inner);
-        state.events = Some(self.inner.runtime.spawn(async move {
-            while let Some(event) = events.recv().await {
-                let Some(inner) = weak.upgrade() else {
-                    break;
-                };
-                Phones { inner }.on_event(&server, event);
-            }
-        }));
-        self.mint_code_locked(&mut state);
-        drop(state);
-        self.inner.window.set_executed_lookup(Some(Arc::new(
-            move |device: &str| executed_sink.executed_cbor_for_device(device),
-        )));
+        let owner = Arc::downgrade(self);
+        let snapshot;
+        {
+            let mut state = self.state();
+            let code = Live::issue(&server);
+            let renew_at = Instant::now() + SECRET_LIFETIME;
+            let live = Live {
+                code,
+                renew_at,
+                paired: server.paired(),
+                events: tokio::spawn(Self::listen(
+                    owner,
+                    server.clone(),
+                    events,
+                    renew_at,
+                )),
+                server,
+            };
+            snapshot = live.snapshot();
+            *state = Listener::Listening(Box::new(live));
+        }
+        self.window
+            .set_executed_lookup(Some(Arc::new(move |device: &str| {
+                executed_sink.executed_cbor_for_device(device)
+            })));
         // What the window applies goes to every phone; an answer to a
         // request goes to the phones there now, unnumbered and not kept.
-        self.inner.window.mirror(Some(Arc::new(move |feed: Feed| {
+        self.window.mirror(Some(Arc::new(move |feed: Feed| {
             let body = Payload::new(feed.body);
             if feed.transient {
                 match feed.target {
@@ -396,30 +349,48 @@ impl Phones {
                 sink.broadcast(body);
             }
         })));
+        Ok(snapshot)
     }
 
-    pub(crate) fn stop(&self) {
-        let mut state = self.state();
-        state.generation += 1;
-        if let Some(server) = state.server.take() {
-            server.stop();
+    /// One task owns the connection stream and the code deadline. A manual
+    /// renewal can extend the deadline while the task is waiting.
+    async fn listen(
+        owner: std::sync::Weak<Self>,
+        server: ServerHandle,
+        mut events: mpsc::UnboundedReceiver<ServerEvent>,
+        mut deadline: Instant,
+    ) {
+        loop {
+            let received =
+                tokio::time::timeout_at(deadline, events.recv()).await;
+            let Some(phones) = owner.upgrade() else {
+                return;
+            };
+            match received {
+                Ok(Some(event)) => phones.on_event(&server, event),
+                Ok(None) => return,
+                Err(_) => {}
+            }
+            let renewed;
+            {
+                let mut state = phones.state();
+                let Listener::Listening(live) = &mut *state else {
+                    return;
+                };
+                renewed = Instant::now() >= live.renew_at;
+                if renewed {
+                    live.renew();
+                }
+                deadline = live.renew_at;
+            }
+            if renewed {
+                (phones.changed)();
+            }
         }
-        for task in [state.events.take(), state.expiry.take()]
-            .into_iter()
-            .flatten()
-        {
-            task.abort();
-        }
-        state.listening = None;
-        state.fingerprint = None;
-        state.code = None;
-        drop(state);
-        self.inner.window.set_executed_lookup(None);
-        self.inner.window.mirror(None);
     }
 
     fn on_event(&self, server: &ServerHandle, event: ServerEvent) {
-        let window = &self.inner.window;
+        let window = &self.window;
         match event {
             ServerEvent::NeedSnapshot { conn, .. } => {
                 let server = server.clone();
@@ -450,7 +421,7 @@ impl Phones {
                     window.up(&device.id, body.into_vec(), commit)
                 {
                     let server = server.clone();
-                    self.inner.runtime.spawn(async move {
+                    tokio::spawn(async move {
                         match server.rename(&device.id, &name).await {
                             Ok(_) => commit.confirm(),
                             Err(error) => {
@@ -468,62 +439,20 @@ impl Phones {
             ServerEvent::Left { device } => window.left(&device),
             ServerEvent::DevicesChanged(paired) => {
                 let mut state = self.state();
-                // A phone that just paired used the code: mint a fresh one so
-                // the QR code stays ready while phones are allowed.
-                let newly_paired = paired.len() > state.paired.len();
-                state.paired = paired;
-                if newly_paired && state.settings.allow {
-                    self.mint_code_locked(&mut state);
+                let Listener::Listening(live) = &mut *state else {
+                    return;
+                };
+                if paired
+                    .iter()
+                    .any(|new| !live.paired.iter().any(|old| new.id == old.id))
+                {
+                    live.renew();
                 }
+                live.paired = paired;
                 drop(state);
-                self.changed();
+                (self.changed)();
             }
         }
-    }
-
-    fn show_code(&self) {
-        let mut state = self.state();
-        self.mint_code_locked(&mut state);
-    }
-
-    fn mint_code_locked(&self, state: &mut State) {
-        let (Some(server), Some(address)) =
-            (state.server.clone(), state.listening.clone())
-        else {
-            return;
-        };
-        let generation = state.generation;
-        state.code = Some((
-            server.pairing_code(address),
-            SystemTime::now() + SECRET_LIFETIME,
-        ));
-        // Rotate automatically when this code expires so a valid code stays
-        // available for as long as phones are allowed and listening.
-        let weak = Arc::downgrade(&self.inner);
-        let expiry = self.inner.runtime.spawn(async move {
-            tokio::time::sleep(SECRET_LIFETIME).await;
-            if let Some(inner) = weak.upgrade() {
-                let phones = Phones { inner };
-                if phones.rotate_if_current(generation) {
-                    phones.changed();
-                }
-            }
-        });
-        if let Some(earlier) = state.expiry.replace(expiry) {
-            earlier.abort();
-        }
-    }
-
-    fn rotate_if_current(&self, generation: u64) -> bool {
-        let mut state = self.state();
-        if state.generation != generation || !state.settings.allow {
-            return false;
-        }
-        // This task is already finishing; drop its handle without aborting
-        // ourselves before `changed()` runs.
-        let _ = state.expiry.take();
-        self.mint_code_locked(&mut state);
-        state.code.is_some()
     }
 }
 
@@ -533,42 +462,13 @@ fn millis(at: SystemTime) -> i64 {
     })
 }
 
-/// The IP to listen on: the one picked if the computer still has it,
-/// else Tailscale's, else the first on the network.
-fn listen_ip(state: &State, addresses: &[LocalAddress]) -> Option<String> {
-    // Loopback is never offered, but kept if picked by hand: for a
-    // tunnel, or a test.
-    let loopback =
-        |ip: &String| ip.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback());
-    state
-        .settings
-        .listen
-        .clone()
-        .filter(|ip| {
-            loopback(ip) || addresses.iter().any(|address| &address.ip == ip)
-        })
-        .or_else(|| {
-            addresses
-                .iter()
-                .find(|address| address.label == "Tailscale")
-                .or_else(|| addresses.first())
-                .map(|address| address.ip.clone())
-        })
-}
-
-/// Whether `ip` is in Tailscale's ranges.
-fn tailscale(ip: &str) -> bool {
-    match ip.parse::<IpAddr>() {
-        // Tailscale's CGNAT range, 100.64.0.0/10.
-        Ok(IpAddr::V4(v4)) => matches!(v4.octets(), [100, 64..=127, ..]),
-        // Tailscale's IPv6 range, fd7a:115c:a1e0::/48.
-        Ok(IpAddr::V6(v6)) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
-        Err(_) => false,
+fn tailscale(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => matches!(v4.octets(), [100, 64..=127, ..]),
+        IpAddr::V6(v6) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
     }
 }
 
-/// The computer's addresses a phone could reach, Tailscale's first:
-/// IPv4, not loopback.
 fn local_addresses() -> Vec<LocalAddress> {
     reachable(
         if_addrs::get_if_addrs()
@@ -588,8 +488,7 @@ fn reachable(
         .filter(|(ip, _)| !ip.is_loopback())
         .filter(|(ip, _)| ip.is_ipv4())
         .map(|(ip, name)| {
-            let ip = ip.to_string();
-            let tailscale = name.starts_with("tailscale") || tailscale(&ip);
+            let tailscale = name.starts_with("tailscale") || tailscale(ip);
             LocalAddress {
                 label: if tailscale { "Tailscale".into() } else { name },
                 ip,
@@ -600,7 +499,7 @@ fn reachable(
     // Each IP once, as it first comes: two interfaces with the same one
     // need not sit next to each other.
     let mut seen = std::collections::HashSet::new();
-    addresses.retain(|address| seen.insert(address.ip.clone()));
+    addresses.retain(|address| seen.insert(address.ip));
     addresses
 }
 
@@ -623,11 +522,10 @@ mod tests {
     /// Tailscale's ranges, and none other.
     #[test]
     fn tailscale_is_its_ranges() {
-        assert!(tailscale("100.84.12.7"));
-        assert!(tailscale("fd7a:115c:a1e0::1"));
-        assert!(!tailscale("100.128.0.1"));
-        assert!(!tailscale("192.168.1.4"));
-        assert!(!tailscale("not an address"));
+        assert!(tailscale("100.84.12.7".parse().unwrap()));
+        assert!(tailscale("fd7a:115c:a1e0::1".parse().unwrap()));
+        assert!(!tailscale("100.128.0.1".parse().unwrap()));
+        assert!(!tailscale("192.168.1.4".parse().unwrap()));
     }
 
     #[test]
@@ -653,13 +551,11 @@ mod tests {
         heiko_testing::block_on_io(async {
             let a = Settings {
                 allow: true,
-                listen: Some("100.84.12.7".into()),
-                port: 8443,
+                listen: Some("100.84.12.7:8443".parse().unwrap()),
             };
             let b = Settings {
                 allow: false,
                 listen: None,
-                port: 9443,
             };
             // Concurrent saves in the same process must never clobber a shared
             // `.settings-<pid>.tmp` filename.
@@ -693,60 +589,6 @@ mod tests {
         }
     }
 
-    #[hegel::test(test_cases = 60)]
-    fn settings_keeper_persists_last_setting_privately_with_no_temps(
-        tc: hegel::TestCase,
-    ) {
-        #[cfg(unix)]
-        use std::os::unix::fs::PermissionsExt as _;
-
-        use hegel::generators as gs;
-
-        let writes = tc.draw(
-            gs::vecs(gs::tuples!(
-                gs::booleans(),
-                gs::optional(gs::sampled_from(vec![
-                    "100.84.12.7".to_owned(),
-                    "192.168.1.4".to_owned(),
-                ])),
-                gs::integers::<u16>().min_value(1024).max_value(65535),
-            ))
-            .min_size(1)
-            .max_size(10),
-        );
-
-        let dir = tempfile::tempdir().unwrap();
-        let nested = dir.path().join("phones");
-        let keeper = Keeper::default();
-        let mut expected = Settings::default();
-        heiko_testing::block_on_io(async {
-            for (allow, listen, port) in writes {
-                expected = Settings {
-                    allow,
-                    listen,
-                    port,
-                };
-                keeper.save(&nested, expected.clone()).await.unwrap();
-            }
-            assert_eq!(Settings::load(&nested).await.unwrap(), expected);
-        });
-
-        let entries: Vec<String> = std::fs::read_dir(&nested)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        assert_eq!(entries, ["settings.json"]);
-        #[cfg(unix)]
-        assert_eq!(
-            std::fs::metadata(Settings::path(&nested))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
-    }
-
     struct FakeApp;
 
     impl App for FakeApp {
@@ -769,178 +611,142 @@ mod tests {
         fn left(&self, _device: &str) {}
     }
 
-    async fn wait_for_listening(
-        phones: &Phones,
-        notify: &tokio::sync::Notify,
-    ) -> Address {
-        let deadline =
-            tokio::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            if let Some((addr, _)) = phones.listening() {
-                return addr;
-            }
-            if let Some(error) = phones.error() {
-                panic!("phones listener failed to start: {error}");
-            }
-            let remaining =
-                deadline.saturating_duration_since(tokio::time::Instant::now());
-            assert!(
-                !remaining.is_zero(),
-                "timed out waiting for phones listener"
-            );
-            let _ = tokio::time::timeout(remaining, notify.notified()).await;
-        }
+    fn loopback() -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], 0))
     }
 
-    #[test]
-    fn enabling_phones_automatically_mints_code_and_disabling_clears_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let notify = Arc::new(tokio::sync::Notify::new());
-        let notify_cb = notify.clone();
-        heiko_testing::block_on_io(async move {
-            let phones = Phones::open(
-                dir.path().to_path_buf(),
-                Arc::new(FakeApp),
-                Arc::new(move || notify_cb.notify_waiters()),
-            )
+    async fn open(dir: &Path) -> Arc<Phones> {
+        Phones::open(dir.to_owned(), Arc::new(FakeApp), Arc::new(|| {}))
             .await
-            .unwrap();
-
-            assert!(phones.code().is_none());
-
-            // Bind ephemeral port on loopback and turn Allow phones On.
-            phones
-                .act(Act::Listen {
-                    ip: "127.0.0.1".into(),
-                    port: 0,
-                })
-                .await;
-            phones.act(Act::Allow { allow: true }).await;
-
-            let addr = wait_for_listening(&phones, &notify).await;
-
-            // A pairing code is automatically minted without Act::ShowCode.
-            let first = phones
-                .code()
-                .expect("code should be minted as soon as listener starts");
-            assert_eq!(first.address, addr);
-            let data = phones.data();
-            assert!(data.allowed);
-            assert_eq!(
-                data.listening.as_deref(),
-                Some(addr.to_string().as_str())
-            );
-            let shown = data.code.as_ref().expect("ShownCode in PhonesData");
-            assert_eq!(shown.text, first.to_string());
-
-            // Switching listen address automatically mints a fresh code.
-            phones
-                .act(Act::Listen {
-                    ip: "127.0.0.1".into(),
-                    port: 0,
-                })
-                .await;
-            let second_addr = wait_for_listening(&phones, &notify).await;
-            let second = phones
-                .code()
-                .expect("code should be minted after switching listen address");
-            assert_eq!(second.address, second_addr);
-            assert_ne!(second.secret, first.secret);
-
-            // Turning Allow phones Off stops listening and clears the code.
-            phones.act(Act::Allow { allow: false }).await;
-            assert!(phones.listening().is_none());
-            assert!(phones.code().is_none());
-            let off_data = phones.data();
-            assert!(!off_data.allowed);
-            assert!(off_data.code.is_none());
-        });
+            .unwrap()
     }
 
-    #[test]
-    fn resuming_with_phones_allowed_automatically_mints_code() {
+    #[tokio::test]
+    async fn headless_binds_exactly_once_per_command_and_leaves_desktop_off() {
         let dir = tempfile::tempdir().unwrap();
-        let notify = Arc::new(tokio::sync::Notify::new());
-        let notify_cb = notify.clone();
-        heiko_testing::block_on_io(async move {
-            let saved = Settings {
-                allow: true,
-                listen: Some("127.0.0.1".into()),
-                port: 0,
-            };
-            saved.save(dir.path()).await.unwrap();
-
-            let phones = Phones::open(
-                dir.path().to_path_buf(),
-                Arc::new(FakeApp),
-                Arc::new(move || notify_cb.notify_waiters()),
-            )
+        let phones = open(dir.path()).await;
+        let first = phones
+            .act(Act::Serve {
+                listen: Some(loopback()),
+            })
             .await
+            .unwrap()
             .unwrap();
-            phones.resume();
-
-            let addr = wait_for_listening(&phones, &notify).await;
-            let code = phones
-                .code()
-                .expect("resumed listener should mint a pairing code");
-            assert_eq!(code.address, addr);
-            phones.stop();
-        });
+        let addr = first.code.address;
+        assert!(addr.ip().is_loopback());
+        assert_ne!(addr.port(), 0);
+        let debug = format!("{:?}", phones.data());
+        assert!(!debug.contains(&first.code.secret));
+        assert!(!debug.contains(&first.code.text));
+        let second = phones
+            .act(Act::Serve { listen: Some(addr) })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(second.code.address, addr);
+        assert_ne!(first.code.secret, second.code.secret);
+        // A late resume cannot overwrite the explicit command.
+        phones.resume().await;
+        assert_eq!(*phones.data().listener.bound().unwrap(), second);
+        drop(phones);
+        let reopened = open(dir.path()).await;
+        reopened.resume().await;
+        assert_eq!(reopened.data().listener, Listener::Off);
+        assert!(!Settings::path(dir.path()).exists());
     }
 
-    #[test]
-    fn pairing_and_expiry_automatically_rotate_code() {
+    #[tokio::test]
+    async fn failed_bind_never_moves_to_another_address_or_retains_a_code() {
         let dir = tempfile::tempdir().unwrap();
-        let notify = Arc::new(tokio::sync::Notify::new());
-        let notify_cb = notify.clone();
-        heiko_testing::block_on_io(async move {
-            let phones = Phones::open(
-                dir.path().to_path_buf(),
-                Arc::new(FakeApp),
-                Arc::new(move || notify_cb.notify_waiters()),
-            )
+        let phones = open(dir.path()).await;
+        phones
+            .act(Act::Serve {
+                listen: Some(loopback()),
+            })
             .await
             .unwrap();
-            phones
-                .act(Act::Listen {
-                    ip: "127.0.0.1".into(),
-                    port: 0,
-                })
-                .await;
-            phones.act(Act::Allow { allow: true }).await;
-            let _ = wait_for_listening(&phones, &notify).await;
+        let taken = tokio::net::TcpListener::bind(loopback()).await.unwrap();
+        let addr = taken.local_addr().unwrap();
+        assert!(phones.act(Act::Serve { listen: Some(addr) }).await.is_err());
+        assert!(matches!(phones.data().listener, Listener::Failed { .. }));
+        drop(taken);
+        let bound = phones
+            .act(Act::Serve { listen: Some(addr) })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(bound.code.address, addr);
+    }
 
-            let initial = phones.code().expect("initial code");
-            let (server, generation) = {
-                let state = phones.state();
-                (state.server.clone().unwrap(), state.generation)
-            };
+    #[tokio::test]
+    async fn saved_listener_resumes_and_turning_it_off_releases_the_socket_and_code()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = Settings {
+            allow: true,
+            listen: Some(loopback()),
+        };
+        saved.save(dir.path()).await.unwrap();
+        let phones = open(dir.path()).await;
+        phones.resume().await;
+        let before = phones.data();
+        let code = &before.listener.bound().unwrap().code;
+        let offered = code.text.parse::<heiko_remote::PairingCode>().unwrap();
+        assert_eq!(offered.address.to_string(), code.address.to_string());
+        phones.act(Act::Allow { allow: false }).await.unwrap();
+        let _rebound =
+            tokio::net::TcpListener::bind(code.address).await.unwrap();
+        assert_eq!(phones.data().listener, Listener::Off);
+        assert!(!Settings::load(dir.path()).await.unwrap().allow);
+    }
 
-            // Simulate a phone pairing (DevicesChanged with a new device).
+    #[tokio::test]
+    async fn a_replaced_device_and_expiry_rotate_only_the_current_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let phones = open(dir.path()).await;
+        let initial = phones
+            .act(Act::Serve {
+                listen: Some(loopback()),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        let server = phones.state().bound().unwrap().server.clone();
+        let paired = |id: &str| {
             phones.on_event(
                 &server,
                 ServerEvent::DevicesChanged(vec![Device {
-                    id: "phone-1".into(),
-                    name: "My Phone".into(),
+                    id: id.into(),
+                    name: "Phone".into(),
                     paired_at: "2026-12-08T12:00:00Z".into(),
                     last_seen: None,
                 }]),
-            );
-            let after_pair = phones
-                .code()
-                .expect("fresh code should be minted after a phone pairs");
-            assert_ne!(after_pair.secret, initial.secret);
-
-            // Stale generation expiry is ignored; current generation rotates.
-            assert!(!phones.rotate_if_current(generation + 99));
-            assert_eq!(phones.code().unwrap().secret, after_pair.secret);
-            assert!(phones.rotate_if_current(generation));
-            let after_expiry = phones
-                .code()
-                .expect("fresh code should be minted when old one expires");
-            assert_ne!(after_expiry.secret, after_pair.secret);
-
-            phones.stop();
-        });
+            )
+        };
+        let secret =
+            || phones.data().listener.bound().unwrap().code.secret.clone();
+        paired("one");
+        let first = secret();
+        assert_ne!(first, initial.code.secret);
+        paired("one");
+        assert_eq!(secret(), first);
+        tokio::time::pause();
+        tokio::time::advance(SECRET_LIFETIME / 2).await;
+        paired("two");
+        let second = secret();
+        assert_ne!(first, second);
+        tokio::time::advance(
+            SECRET_LIFETIME / 2 + std::time::Duration::from_millis(10),
+        )
+        .await;
+        tokio::task::yield_now().await;
+        assert_eq!(
+            secret(),
+            second,
+            "old deadline must not invalidate a fresh code"
+        );
+        tokio::time::advance(SECRET_LIFETIME / 2).await;
+        tokio::task::yield_now().await;
+        assert_ne!(secret(), second);
     }
 }

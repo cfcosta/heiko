@@ -1,6 +1,8 @@
 //! heiko-phones' host half: the server phones connect to, on the window
 //! the host gives as [`heiko_ui_plugin::app::App`].
 
+use std::sync::Arc;
+
 use heiko_ui_plugin::{Group, HostHalf, PluginHost, PluginInfo, ScopedHostCx};
 
 use crate::{Act, PhonesData, PhonesUi, bridge::Phones};
@@ -12,15 +14,7 @@ pub struct PhonesHost;
 /// What the host half keeps: phones, when the host has a window to
 /// mirror and a directory to keep them in.
 pub struct Host {
-    phones: Option<Phones>,
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        if let Some(phones) = &self.phones {
-            phones.stop();
-        }
-    }
+    phones: Option<Arc<Phones>>,
 }
 
 impl PluginHost for Host {
@@ -51,7 +45,7 @@ impl HostHalf for PhonesHost {
         _: &ScopedHostCx,
         _: &(),
     ) -> PluginInfo {
-        let allowed = host.phones.as_ref().is_some_and(|p| p.data().allowed);
+        let allowed = host.phones.as_ref().is_some_and(|p| p.allowed());
         PluginInfo {
             description: if allowed {
                 "Pairs mobile devices with heiko on this computer — listening \
@@ -66,13 +60,13 @@ impl HostHalf for PhonesHost {
     }
 
     async fn data(&self, host: &Host, _: &ScopedHostCx) -> PhonesData {
-        host.phones.as_ref().map(Phones::data).unwrap_or_default()
+        host.phones.as_deref().map(Phones::data).unwrap_or_default()
     }
 
     /// Listens for phones as the host starts, if they were allowed.
     async fn resume(&self, host: &Host, _: &ScopedHostCx) {
         if let Some(phones) = &host.phones {
-            phones.resume();
+            phones.resume().await;
         }
     }
 
@@ -82,15 +76,11 @@ impl HostHalf for PhonesHost {
         action: serde_json::Value,
         _: &ScopedHostCx,
     ) -> anyhow::Result<Option<serde_json::Value>> {
-        let act: Act = serde_json::from_value(action)?;
-        if matches!(act, Act::Status) {
-            let data =
-                host.phones.as_ref().map(Phones::data).unwrap_or_default();
-            return Ok(Some(serde_json::to_value(data)?));
-        }
-        if let Some(phones) = &host.phones {
-            phones.act(act).await;
-        }
-        Ok(None)
+        let phones = host
+            .phones
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Phone listener unavailable"))?;
+        let reply = phones.act(serde_json::from_value::<Act>(action)?).await?;
+        Ok(reply.map(serde_json::to_value).transpose()?)
     }
 }

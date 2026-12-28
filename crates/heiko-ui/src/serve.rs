@@ -1,13 +1,13 @@
 //! Headless server mode (`heiko serve`): drives [`Host::drive`] and
 //! [`Mirrored`] on pure Tokio without any UI or display server.
 
-use std::{sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc};
 
 use heiko_agent::event::RunEvent;
 use heiko_crdt::dot::{HlcClock, ReplicaId};
 use heiko_ui_plugin::{
     app::{Feed, Sink},
-    phones::{Act, NAME, PhonesData, ShownCode},
+    phones::{Act, NAME, Serving, ShownCode},
 };
 #[cfg(test)]
 use heiko_ui_state::class_a::ClassAState;
@@ -28,7 +28,7 @@ use crate::{
 #[derive(Debug, Clone, Default)]
 pub struct ServeConfig {
     /// Optional explicit `(ip, port)` listener address override.
-    pub listen: Option<(String, u16)>,
+    pub listen: Option<SocketAddr>,
     /// Open and display a pairing QR code on startup even if phones are
     /// already paired.
     pub pair: bool,
@@ -224,45 +224,14 @@ fn print_pairing_code(code: &ShownCode) {
     println!();
 }
 
-async fn phones_status(host: &Host) -> anyhow::Result<PhonesData> {
-    let reply = host
-        .plugin_act(NAME, serde_json::to_value(Act::Status)?)
-        .await?
-        .ok_or_else(|| {
-            anyhow::anyhow!("The phone listener did not return its status")
-        })?;
-    Ok(serde_json::from_value(reply)?)
-}
-
-/// Default TCP port for `heiko serve` (`heiko_remote::Address::DEFAULT_PORT`).
-pub const DEFAULT_PORT: u16 = heiko_remote::Address::DEFAULT_PORT;
-
 /// Parses a `--listen` value (`<ip>` or `<ip>:<port>` or `[<ipv6>]:<port>`).
-pub fn parse_listen(raw: &str) -> Result<(String, u16), String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Err("listen address cannot be empty".into());
-    }
-    if let Ok(sock) = trimmed.parse::<std::net::SocketAddr>() {
-        if sock.port() == 0 {
-            return Err(format!(
-                "invalid --listen '{raw}': port must be 1..=65535"
-            ));
-        }
-        return Ok((sock.ip().to_string(), sock.port()));
-    }
-    if let Ok(ip) = trimmed.parse::<std::net::IpAddr>() {
-        return Ok((ip.to_string(), DEFAULT_PORT));
-    }
-    if let Some(inner) =
-        trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
-        && let Ok(ip) = inner.parse::<std::net::Ipv6Addr>()
-    {
-        return Ok((ip.to_string(), DEFAULT_PORT));
-    }
-    Err(format!(
-        "invalid --listen '{raw}': expected <ip> or <ip>:<port>"
-    ))
+pub fn parse_listen(raw: &str) -> Result<SocketAddr, String> {
+    let address =
+        heiko_remote::Address::typed(raw).map_err(|error| error.to_string())?;
+    let ip = address.host.parse().map_err(|_| {
+        format!("invalid --listen '{raw}': expected <ip> or <ip>:<port>")
+    })?;
+    Ok(SocketAddr::new(ip, address.port))
 }
 
 /// Reads the paired devices currently persisted under `config_dir/phones`.
@@ -311,52 +280,40 @@ async fn serve_driven(
 ) -> anyhow::Result<()> {
     let closed = channels.closed.clone();
     let mirror_task = run_headless_mirror(host.clone(), channels);
-
-    if let Some((ip, port)) = config.listen {
-        host.plugin_act(NAME, serde_json::to_value(Act::Listen { ip, port })?)
-            .await?;
-    }
-    host.plugin_act(NAME, serde_json::to_value(Act::Allow { allow: true })?)
-        .await?;
-
-    // Wait briefly for the TLS WebSocket listener to bind.
-    let mut status = phones_status(&host).await?;
-    for _ in 0..40 {
-        if status.listening.is_some() || status.error.is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        status = phones_status(&host).await?;
-    }
-
-    if let Some(error) = &status.error {
-        anyhow::bail!("could not start listener: {error}");
-    }
-    if let Some(addr) = &status.listening {
-        println!("heiko serve listening on {addr}");
-    } else {
-        println!("heiko serve started (listener initializing)");
-    }
-    println!("Paired devices: {}", status.paired.len());
-
-    if config.pair || status.paired.is_empty() {
-        host.plugin_act(NAME, serde_json::to_value(Act::ShowCode)?)
-            .await?;
-        let with_code = phones_status(&host).await?;
-        if let Some(code) = &with_code.code {
-            print_pairing_code(code);
-        }
-    }
-
-    println!("Press Ctrl-C to stop.");
-    shutdown_signal().await;
-    println!("\nShutting down heiko serve...");
+    let result = serve_until_shutdown(&host, config).await;
     closed.cancel();
     let _ = mirror_task.await;
     if let Err(error) = host.save_crdt().await {
         eprintln!("heiko serve: could not flush CRDT state: {error:#}");
     }
     host.detach();
+    result
+}
+
+async fn serve_until_shutdown(
+    host: &Host,
+    config: ServeConfig,
+) -> anyhow::Result<()> {
+    let reply = host
+        .plugin_act(
+            NAME,
+            serde_json::to_value(Act::Serve {
+                listen: config.listen,
+            })?,
+        )
+        .await?
+        .ok_or_else(|| {
+            anyhow::anyhow!("Phone listener did not report a bound address")
+        })?;
+    let bound: Serving = serde_json::from_value(reply)?;
+    println!("heiko serve listening on {}", bound.code.address);
+    println!("Paired devices: {}", bound.paired.len());
+    if config.pair || bound.paired.is_empty() {
+        print_pairing_code(&bound.code);
+    }
+    println!("Press Ctrl-C to stop.");
+    shutdown_signal().await;
+    println!("\nShutting down heiko serve...");
     Ok(())
 }
 
@@ -434,24 +391,31 @@ mod tests {
     fn parse_listen_handles_ip_only_and_ip_with_port() {
         assert_eq!(
             parse_listen("0.0.0.0").unwrap(),
-            ("0.0.0.0".to_owned(), DEFAULT_PORT)
+            SocketAddr::new(
+                "0.0.0.0".parse().unwrap(),
+                heiko_remote::Address::DEFAULT_PORT
+            )
         );
         assert_eq!(
             parse_listen("127.0.0.1:9443").unwrap(),
-            ("127.0.0.1".to_owned(), 9443)
+            SocketAddr::new("127.0.0.1".parse().unwrap(), 9443)
         );
         assert_eq!(
             parse_listen("[::1]:8443").unwrap(),
-            ("::1".to_owned(), 8443)
+            SocketAddr::new("::1".parse().unwrap(), 8443)
         );
         assert_eq!(
             parse_listen("[::1]").unwrap(),
-            ("::1".to_owned(), DEFAULT_PORT)
+            SocketAddr::new(
+                "::1".parse().unwrap(),
+                heiko_remote::Address::DEFAULT_PORT
+            )
         );
         assert!(parse_listen("").is_err());
         assert!(parse_listen("127.0.0.1:0").is_err());
         assert!(parse_listen("not an ip:8080").is_err());
         assert!(parse_listen(":::8080").is_err());
+        assert!(parse_listen("example.net:8443").is_err());
     }
 
     #[hegel::test(test_cases = 100)]
@@ -466,11 +430,11 @@ mod tests {
         let port = tc.draw(gs::integers::<u16>().min_value(1));
         assert_eq!(
             parse_listen(&format!("{ip}:{port}")).unwrap(),
-            (ip.to_string(), port)
+            SocketAddr::new(ip.into(), port)
         );
         assert_eq!(
             parse_listen(&ip.to_string()).unwrap(),
-            (ip.to_string(), DEFAULT_PORT)
+            SocketAddr::new(ip.into(), heiko_remote::Address::DEFAULT_PORT)
         );
         assert!(parse_listen(&format!("{ip}:0")).is_err());
         let bad = tc.draw(

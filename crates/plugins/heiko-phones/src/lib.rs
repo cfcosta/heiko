@@ -17,11 +17,13 @@ pub use half::PhonesHost;
 use heiko_ui_data::assets::Icon;
 pub use heiko_ui_plugin::phones::{
     Act,
+    Listener,
     LocalAddress,
     NAME,
     PAGE,
     Paired,
     PhonesData,
+    Serving,
     ShownCode,
 };
 use heiko_ui_plugin::{
@@ -56,7 +58,11 @@ impl UiPlugin for PhonesUi {
         Manifest::<Self>::new().contribute(
             points::EVERYWHERE,
             |_: &AtApp, view| {
-                let paired = view.data.paired.len();
+                let paired = view
+                    .data
+                    .listener
+                    .bound()
+                    .map_or(0, |live| live.paired.len());
                 let entry =
                     NavEntry::new("Phones", Icon::Phone, Link::page(PAGE));
                 // How many are paired, as a count.

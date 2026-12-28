@@ -3915,7 +3915,6 @@ name = "heiko-phones"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "hegeltest",
  "heiko-ai",
  "heiko-remote",
  "heiko-testing",

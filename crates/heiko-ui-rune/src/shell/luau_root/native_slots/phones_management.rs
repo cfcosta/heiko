@@ -27,7 +27,14 @@ use heiko_ui_kit_rune::{
         text_style_weighted,
     },
 };
-use heiko_ui_plugin::phones::{Act, NAME, PAGE, PhonesData, ShownCode};
+use heiko_ui_plugin::phones::{
+    Act,
+    Listener,
+    NAME,
+    PAGE,
+    PhonesData,
+    ShownCode,
+};
 use heiko_ui_state::route::Route;
 use rune::{El, Shape, canvas_with, col, el, row, text};
 
@@ -52,11 +59,7 @@ const QR_SIZE: f32 = 180.0;
 const CERTIFICATE_GROUPS: usize = 3;
 /// Only the pairing slot holds the code. No pairing material enters Luau.
 #[derive(PartialEq)]
-pub(crate) enum PairingSlot {
-    Starting,
-    Failed,
-    Listening(Option<ShownCode>),
-}
+pub(crate) struct PairingSlot(ShownCode);
 
 struct Page {
     view: PhonesManagementState,
@@ -86,26 +89,31 @@ fn current(state: &RuneShellState) -> Option<PhonesData> {
 
 impl Page {
     fn new(data: PhonesData) -> Self {
-        let active = data
-            .listening
-            .as_deref()
-            .and_then(|addr| addr.parse::<heiko_remote::Address>().ok());
+        let allowed = data.listener.allowed();
+        let (slot, devices, error) = match data.listener {
+            Listener::Listening(bound) => {
+                (Some(PairingSlot(bound.code)), bound.paired, None)
+            }
+            Listener::Failed { error } => {
+                (None, Vec::new(), Some(capped(&error, 240)))
+            }
+            Listener::Starting | Listener::Off => (None, Vec::new(), None),
+        };
+        let address = slot.as_ref().map(|slot| slot.0.address);
         let mut choices = BTreeMap::new();
         let mut seen = BTreeSet::new();
         let mut addresses = Vec::new();
-        if data.allowed {
+        if allowed {
             for addr in data.addresses.into_iter().take(64) {
                 let id = digest(("phones-address", &addr.ip));
                 if !seen.insert(id.clone()) {
                     continue;
                 }
-                let active = active
-                    .as_ref()
-                    .is_some_and(|addr_now| addr_now.host == addr.ip);
+                let active = address.is_some_and(|a| a.ip() == addr.ip);
                 addresses.push(PhoneAddressRow {
                     id: id.clone(),
                     label: capped(&addr.label, 80),
-                    ip: capped(&addr.ip, 80),
+                    ip: addr.ip.to_string(),
                     active,
                 });
                 if !active {
@@ -114,7 +122,7 @@ impl Page {
             }
         }
         let mut paired = Vec::new();
-        for device in data.paired.into_iter().take(256) {
+        for device in devices.into_iter().take(256) {
             // Display time is rounded to a minute. Bind the control to the full pairing.
             let id = digest(("phones-device", &device.id, &device.paired_at));
             if !seen.insert(id.clone()) {
@@ -128,22 +136,11 @@ impl Page {
             });
             choices.insert(id, Act::Revoke { id: device.id });
         }
-        let slot = data.allowed.then(|| {
-            if active.is_some() {
-                PairingSlot::Listening(
-                    data.code.filter(|code| code.expires > current_time_ms()),
-                )
-            } else if data.error.is_some() {
-                PairingSlot::Failed
-            } else {
-                PairingSlot::Starting
-            }
-        });
         Self {
             view: PhonesManagementState {
-                allowed: data.allowed,
-                listening: data.listening.as_deref().map(|s| capped(s, 120)),
-                error: data.error.as_deref().map(|s| capped(s, 240)),
+                allowed,
+                listening: address.map(|a| a.to_string()),
+                error,
                 addresses,
                 paired,
             },
@@ -174,7 +171,7 @@ fn send(state: &mut RuneShellState, action: Act) {
 }
 
 pub(crate) fn allow(state: &mut RuneShellState, allow: bool) {
-    if current(state).is_some_and(|data| data.allowed != allow) {
+    if current(state).is_some_and(|data| data.listener.allowed() != allow) {
         send(state, Act::Allow { allow });
     }
 }
@@ -205,37 +202,13 @@ impl PairingSlot {
         let now_ms = current_time_ms();
         let theme = frame.theme;
         let width = frame.viewport.0.max(220.0);
-        let code = match self {
-            Self::Listening(Some(code)) if code.expires > now_ms => Some(code),
-            _ => None,
-        };
-        let Some(code) = code else {
-            let action = matches!(self, Self::Listening(_))
-                .then(|| draw_new_code_button(theme));
-            let mut stack = col()
-                .w_full()
-                .min_w(0.0)
-                .gap(sp(2.0))
-                .child(draw_header(Vec::new(), action, theme));
-            let status_note = match self {
-                Self::Listening(_) => Some((
-                    "Pairing code expired. Generate a new code to pair a phone.",
-                    theme.muted,
-                )),
-                Self::Starting => Some(("Starting listener…", theme.dim)),
-                Self::Failed => None,
-            };
-            if let Some((msg, color)) = status_note {
-                stack = stack.child(
-                    text(msg)
-                        .font(text_style(Type::SMALL))
-                        .color(color)
-                        .wrap()
-                        .shrink(),
-                );
-            }
-            return Some(stack);
-        };
+        let code = &self.0;
+        if code.expires <= now_ms {
+            return Some(col().w_full().min_w(0.0).gap(sp(2.0))
+                .child(draw_header(Vec::new(), Some(draw_new_code_button(theme)),theme))
+                .child(text("Pairing code expired. Generate a new code to pair a phone.")
+                    .font(text_style(Type::SMALL)).color(theme.muted).wrap().shrink()));
+        }
 
         let header = draw_header(
             vec![
@@ -287,7 +260,12 @@ impl PairingSlot {
                 col()
                     .w_full()
                     .min_w(0.0)
-                    .child(draw_kv_row("Address", &code.address, width, theme))
+                    .child(draw_kv_row(
+                        "Address",
+                        &code.address.to_string(),
+                        width,
+                        theme,
+                    ))
                     .child(draw_kv_row(
                         "Certificate",
                         &code.certificate,
@@ -328,9 +306,7 @@ fn draw_new_code_button(theme: &Theme) -> El {
     pieces::btn("New code", BtnKind::Ghost, BtnSize::Medium, theme)
         .key("phones-pairing-new-code")
         .on_press(|s: &mut RuneShellState| {
-            if current(s)
-                .is_some_and(|data| data.allowed && data.listening.is_some())
-            {
+            if current(s).is_some_and(|data| data.listener.bound().is_some()) {
                 send(s, Act::ShowCode);
             }
         })

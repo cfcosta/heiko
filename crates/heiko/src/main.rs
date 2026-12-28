@@ -77,7 +77,7 @@ enum Command {
 struct ServeArgs {
     /// Bind address (default port: 7443)
     #[arg(long, value_name = "IP[:PORT]", value_parser = heiko_ui::serve::parse_listen)]
-    listen: Option<(String, u16)>,
+    listen: Option<std::net::SocketAddr>,
 
     /// Default model id
     #[arg(long, value_name = "ID")]
@@ -1757,7 +1757,7 @@ mod tests {
             .unwrap(),
             Args {
                 command: Some(Command::Serve(ServeArgs {
-                    listen: Some(("127.0.0.1".to_owned(), 8443)),
+                    listen: Some("127.0.0.1:8443".parse().unwrap()),
                     model: Some("gpt-5".to_owned()),
                     pair: true,
                     devices: true,

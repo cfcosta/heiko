@@ -244,7 +244,8 @@ fn phone_revoke_is_bound_to_the_exact_pairing_shown_on_screen() {
     let catalog = |stamp: &str| {
         let mut catalog = management_catalog("phones");
         catalog.plugin_data.insert(NAME.into(), PluginValue::from_json(json!({
-            "allowed": true, "addresses": [{"ip":"::1","label":"Loopback"}], "listening":"[::1]:7443", "paired": [
+            "state":"listening", "addresses": [{"ip":"::1","label":"Loopback"}],
+            "code":{"text":"test","address":"[::1]:7443","secret":"test","certificate":"test","lines":[],"expires":0}, "paired": [
                 {"id":"phone", "name":"Office", "paired_at": stamp}
             ]
         })));
