@@ -1266,13 +1266,16 @@ impl HeadlessWorkspace {
         };
         self.fields.composer.set_text(text);
         let event = self.composer_changed(now);
-        let target =
-            self.new_work.entry(launch.ask.project.clone()).or_default();
+        // An explicit return to "No checkout" is a choice too.
+        let target = self
+            .new_work
+            .entry(launch.ask.project.clone())
+            .or_insert_with(|| NewWork {
+                issue: None,
+                checkout: launch.ask.checkout.clone(),
+            });
         if target.issue.is_none() {
             target.issue = launch.ask.issue().map(str::to_owned);
-        }
-        if target.checkout.is_none() {
-            target.checkout.clone_from(&launch.ask.checkout);
         }
         Some((launch, event))
     }

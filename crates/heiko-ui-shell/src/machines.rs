@@ -22,6 +22,7 @@ pub enum ComposerPopover {
     Effort,
     Speed,
     Issue,
+    Checkout,
     Mention,
     Slash,
 }
@@ -29,19 +30,6 @@ pub enum ComposerPopover {
 impl ComposerPopover {
     pub const fn is_open(self) -> bool {
         !matches!(self, Self::Closed)
-    }
-
-    pub const fn is(self, kind: Self) -> bool {
-        matches!(
-            (self, kind),
-            (Self::Closed, Self::Closed)
-                | (Self::Model, Self::Model)
-                | (Self::Effort, Self::Effort)
-                | (Self::Speed, Self::Speed)
-                | (Self::Issue, Self::Issue)
-                | (Self::Mention, Self::Mention)
-                | (Self::Slash, Self::Slash)
-        )
     }
 
     /// Toggles `target`: closes if already showing `target`, otherwise switches
@@ -347,6 +335,7 @@ mod tests {
                 ComposerPopover::Effort,
                 ComposerPopover::Speed,
                 ComposerPopover::Issue,
+                ComposerPopover::Checkout,
                 ComposerPopover::Mention,
                 ComposerPopover::Slash,
             ]));

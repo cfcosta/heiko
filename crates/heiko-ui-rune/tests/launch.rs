@@ -368,3 +368,43 @@ fn onboarding_first_run_waits_for_and_starts_in_the_new_project() {
     );
     assert_eq!(route(&runner), Route::NewRun);
 }
+
+#[test]
+fn a_checkout_is_explicit_on_desktop_and_phone_and_used_only_once() {
+    for size in [DESKTOP, (390.0, 844.0)] {
+        let mut runner =
+            make_workspace_runner(1, size, &catalog(), Route::NewRun);
+        runner.click("composer-checkout-picker").unwrap();
+        runner.click("pick-checkout-org/docbert").unwrap();
+        runner.set_composer("one change");
+        runner.click("composer-submit").unwrap();
+        let sent = runner.state_mut().take_workspace_events();
+        assert!(sent.iter().any(|ev| matches!(ev, WorkspaceEvent::NewRun{checkout:Some(id),..} if id.0=="org/docbert")), "{sent:?}");
+        let request = sent
+            .iter()
+            .find_map(|ev| match ev {
+                WorkspaceEvent::NewRun { request, .. } => request.as_deref(),
+                _ => None,
+            })
+            .unwrap();
+        runner.state_mut().apply_host_update(&failed(request), 10);
+        runner.invalidate();
+        runner.settle();
+        runner.click("composer-checkout-picker").unwrap();
+        runner.click("pick-checkout-org/heiko").unwrap();
+        runner.click("composer-checkout-picker").unwrap();
+        runner.click("pick-checkout-none").unwrap();
+        click_label(&mut runner, "Edit");
+        assert_eq!(runner.state().composer_text(), "one change");
+        runner.set_composer("plain chat");
+        runner.click("composer-submit").unwrap();
+        let sent = runner.state_mut().take_workspace_events();
+        assert!(
+            sent.iter().any(|ev| matches!(
+                ev,
+                WorkspaceEvent::NewRun { checkout: None, .. }
+            )),
+            "{sent:?}"
+        );
+    }
+}

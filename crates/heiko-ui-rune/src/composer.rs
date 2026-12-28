@@ -232,6 +232,94 @@ fn popover_option(
     item
 }
 
+fn work_option(
+    key: impl Into<String>,
+    label: &str,
+    active: bool,
+    action: ShellAction,
+    t: &Theme,
+) -> El {
+    popover_option(key, label.to_owned(), active, t, move |state| {
+        state.apply(action.clone());
+    })
+    .child(
+        text(label)
+            .font(text_style(Type::CONTROL))
+            .color(if active { t.accent_text } else { t.text })
+            .truncate()
+            .grow(1.0)
+            .min_w(0.0),
+    )
+}
+
+fn new_work_picker(s: &RuneShellState, t: &Theme) -> Option<El> {
+    match s.composer_popover {
+        ComposerPopover::Checkout => Some(s.with_workspace(|ws| {
+            let picked = ws.new_run_checkout();
+            let mut picker =
+                popover_box("checkout-picker-popover", Some(240.0), t).child(
+                    work_option(
+                        "pick-checkout-none",
+                        "No checkout",
+                        picked.is_none(),
+                        ShellAction::SelectCheckout(None),
+                        t,
+                    ),
+                );
+            for repo in ws.synced.catalog.listed() {
+                picker = picker.child(work_option(
+                    format!("pick-checkout-{}", repo.id.0),
+                    &repo.name,
+                    picked == Some(&repo.id),
+                    ShellAction::SelectCheckout(Some(repo.id.clone())),
+                    t,
+                ));
+            }
+            picker
+        })),
+        ComposerPopover::Issue => {
+            let (picked, project) = s.with_workspace(|ws| {
+                (
+                    ws.new_run_issue().map(str::to_owned),
+                    ws.active_project_id(),
+                )
+            });
+            let mut picker =
+                popover_box("issue-picker-popover", Some(240.0), t).child(
+                    work_option(
+                        "pick-issue-none",
+                        "No issue",
+                        picked.is_none(),
+                        ShellAction::SelectIssue(None),
+                        t,
+                    ),
+                );
+            if let Some(project) = project {
+                for (_, book) in
+                    contributions_by(s, points::ISSUES, &AtProject { project })
+                {
+                    for issue in &book.issues {
+                        picker = picker.child(
+                            work_option(
+                                format!("pick-issue-{}", issue.id),
+                                &issue.title,
+                                picked.as_ref() == Some(&issue.id),
+                                ShellAction::SelectIssue(Some(
+                                    issue.id.clone(),
+                                )),
+                                t,
+                            )
+                            .child(pieces::mono_pill(&issue.id, t)),
+                        );
+                    }
+                }
+            }
+            Some(picker)
+        }
+        _ => None,
+    }
+}
+
 fn picker_word_btn(
     key: &'static str,
     text_label: &str,
@@ -412,7 +500,7 @@ fn draw_composer(
         container = container.child(popover);
     }
 
-    if s.composer_popover.is(ComposerPopover::Model) {
+    if s.composer_popover == ComposerPopover::Model {
         let models: Vec<(String, String, bool)> = s.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
             let active_model = catalog
@@ -470,7 +558,7 @@ fn draw_composer(
         }
     }
 
-    if s.composer_popover.is(ComposerPopover::Effort) {
+    if s.composer_popover == ComposerPopover::Effort {
         let mut picker = popover_box("effort-picker-popover", None, t);
         let efforts = s.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
@@ -502,7 +590,7 @@ fn draw_composer(
         container = container.child(picker);
     }
 
-    if has_speed_picker && s.composer_popover.is(ComposerPopover::Speed) {
+    if has_speed_picker && s.composer_popover == ComposerPopover::Speed {
         let mut picker = popover_box("speed-picker-popover", None, t);
         for speed in s.composer_speeds() {
             let active = s.selected_speed == speed;
@@ -536,71 +624,11 @@ fn draw_composer(
         container = container.child(picker);
     }
 
-    if s.composer_popover.is(ComposerPopover::Issue) && is_new {
-        let mut picker = popover_box("issue-picker-popover", Some(240.0), t);
-        let (picked, project) = s.with_workspace(|ws| {
-            (
-                ws.new_run_issue().map(str::to_owned),
-                ws.active_project_id(),
-            )
-        });
-        let none_active = picked.is_none();
-        picker = picker.child(
-            popover_option(
-                "pick-issue-none",
-                "No issue",
-                none_active,
-                t,
-                |state| {
-                    state.apply(ShellAction::SelectIssue(None));
-                },
-            )
-            .child(
-                text("No issue")
-                    .font(text_style(Type::CONTROL))
-                    .color(if none_active { t.accent_text } else { t.text }),
-            ),
-        );
-        // Only the active project's issues: a pick is that project's.
-        if let Some(project) = project {
-            let at = AtProject { project };
-            for (_, book) in contributions_by(s, points::ISSUES, &at) {
-                for issue in book.issues.iter().take(16) {
-                    let id = issue.id.clone();
-                    let active = picked.as_deref() == Some(id.as_str());
-                    picker = picker.child(
-                        popover_option(
-                            format!("pick-issue-{}", issue.id),
-                            issue.title.clone(),
-                            active,
-                            t,
-                            move |state| {
-                                state.apply(ShellAction::SelectIssue(Some(
-                                    id.clone(),
-                                )));
-                            },
-                        )
-                        .child(
-                            text(&issue.title)
-                                .font(text_style(Type::CONTROL))
-                                .color(if active {
-                                    t.accent_text
-                                } else {
-                                    t.text
-                                })
-                                .truncate()
-                                .grow(1.0)
-                                .min_w(0.0),
-                        )
-                        .child(pieces::mono_pill(&issue.id, t)),
-                    );
-                }
-            }
-        }
+    if is_new && let Some(picker) = new_work_picker(s, t) {
         container = container.child(picker);
     }
 
-    if s.composer_popover.is(ComposerPopover::Mention) {
+    if s.composer_popover == ComposerPopover::Mention {
         let repo_names: Vec<String> = s.with_workspace(|ws| {
             ws.synced
                 .catalog
@@ -735,32 +763,46 @@ fn draw_composer(
         ComposerPopover::Effort,
         t,
     );
-    let issue_label = s
-        .with_workspace(|ws| ws.new_run_issue().map(str::to_owned))
-        .unwrap_or_else(|| "no issue".to_owned());
-    let issue_btn = picker_word_btn(
-        "composer-issue-picker",
-        &issue_label,
-        issue_label.clone(),
-        ComposerPopover::Issue,
-        t,
-    );
-
-    let mut sentence = if is_new {
-        vec![
-            Phrase::Said("for".to_owned()),
-            Phrase::Word(issue_btn),
-            Phrase::Said("with".to_owned()),
-            Phrase::Word(model_btn),
-            Phrase::Word(effort_btn),
-        ]
-    } else {
-        vec![
-            Phrase::Said("with".to_owned()),
-            Phrase::Word(model_btn),
-            Phrase::Word(effort_btn),
-        ]
-    };
+    let mut sentence = Vec::new();
+    if is_new {
+        let (issue, checkout) = s.with_workspace(|ws| {
+            let catalog = &ws.synced.catalog;
+            let checkout = match ws.new_run_checkout() {
+                Some(id) => Some(catalog.checkout_name(id).to_owned()),
+                None if catalog.listed().next().is_some() => {
+                    Some("no checkout".to_owned())
+                }
+                None => None,
+            };
+            (
+                ws.new_run_issue().unwrap_or("no issue").to_owned(),
+                checkout,
+            )
+        });
+        if let Some(label) = checkout {
+            sentence.push(Phrase::Said("in".to_owned()));
+            sentence.push(Phrase::Word(picker_word_btn(
+                "composer-checkout-picker",
+                &crate::shell::luau_root::display_capped(&label, 28),
+                label,
+                ComposerPopover::Checkout,
+                t,
+            )));
+        }
+        sentence.push(Phrase::Said("for".to_owned()));
+        sentence.push(Phrase::Word(picker_word_btn(
+            "composer-issue-picker",
+            &issue,
+            issue.clone(),
+            ComposerPopover::Issue,
+            t,
+        )));
+    }
+    sentence.extend([
+        Phrase::Said("with".to_owned()),
+        Phrase::Word(model_btn),
+        Phrase::Word(effort_btn),
+    ]);
     if has_speed_picker {
         let speed_label = s.selected_speed.label();
         sentence.push(Phrase::Word(picker_word_btn(

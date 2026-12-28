@@ -317,6 +317,7 @@ pub enum ShellAction {
     SetEffort(heiko_ui_state::models::Effort),
     SetSpeed(Speed),
     SelectIssue(Option<String>),
+    SelectCheckout(Option<heiko_ui_plugin::RepoId>),
     TogglePlugin(String),
     ToggleInspectorEvents,
     SelectInboxItem(String),

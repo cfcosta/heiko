@@ -1745,6 +1745,13 @@ impl RuneShellState {
                     models.default_for(agent).with_speed(speed)
                 });
             }
+            ShellAction::SelectCheckout(id) => {
+                self.update_workspace(|ws| {
+                    ws.select_new_run_checkout(id);
+                    ((), Vec::new())
+                });
+                self.composer_popover.close();
+            }
             ShellAction::SelectIssue(issue) => {
                 self.update_workspace(|ws| {
                     ws.select_new_run_issue(issue);
