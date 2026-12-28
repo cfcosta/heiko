@@ -207,7 +207,7 @@ enum OpenBlock {
 #[derive(Debug, Default)]
 pub(crate) struct Grammar {
     position: usize,
-    phase: response::Phase,
+    pub(crate) phase: response::Phase,
     next: usize,
     open: Option<OpenBlock>,
 }

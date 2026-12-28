@@ -1166,3 +1166,160 @@ fn one_shot_and_pooled_requests_reject_ambiguous_headers_before_dial() {
         assert_eq!(probe.0.load(std::sync::atomic::Ordering::SeqCst), 3);
     });
 }
+
+struct BatchParser(Vec<AssistantEvent>);
+impl heiko_ai::sse::SseParser for BatchParser {
+    fn push(&mut self, _: &[u8]) -> Vec<AssistantEvent> {
+        std::mem::take(&mut self.0)
+    }
+    fn finish(&mut self) -> Vec<AssistantEvent> {
+        self.push(&[])
+    }
+    fn finish_with_error(&mut self, _: &str) -> Vec<AssistantEvent> {
+        self.finish()
+    }
+}
+
+/// An extension parser can return a whole read at once. No trailing
+/// event may rewrite the bill, delivery evidence, or right to retry.
+#[test]
+fn the_first_terminal_owns_the_entire_http_attempt() {
+    use heiko_ai::{
+        event::{Accumulator, DoneReason, ErrorReason},
+        message::Usage,
+    };
+
+    let start = AssistantEvent::Start {
+        model: "adapter".into(),
+        timestamp: 0,
+        response_id: None,
+    };
+    let done = AssistantEvent::Done {
+        reason: DoneReason::Stop,
+        response_id: None,
+        usage: Usage {
+            input: 19,
+            ..Usage::default()
+        },
+    };
+    let error = AssistantEvent::Error {
+        class: Class::Retryable,
+        message: "busy".into(),
+        reason: ErrorReason::Error,
+        usage: Usage::default(),
+    };
+    for complete in [true, false] {
+        let (first, late, expected) = if complete {
+            (&done, &error, Delivery::Completed)
+        } else {
+            (&error, &done, Delivery::Rejected)
+        };
+        let parser =
+            || BatchParser(vec![start.clone(), first.clone(), late.clone()]);
+        let turn = || SseTurn::new("adapter", 0, parser(), classify_http_error);
+        block_on(async {
+            let (client, mut server) = tokio::io::duplex(4096);
+            let budget = AttemptBudget::default();
+            let stream = drive_sse_turn(
+                Pipe(Mutex::new(Some(client))),
+                Default::default(),
+                turn().with_budget(&budget),
+                "test",
+                || async { Ok(request()) },
+            );
+            let (events, ()) =
+                tokio::join!(stream.collect::<Vec<_>>(), async {
+                    head(&mut server, HEAD).await;
+                    server.write_all(b"data: event\n\n").await.unwrap();
+                    server.shutdown().await.unwrap();
+                });
+            budget.wait_for_idle().await;
+            assert_eq!(budget.history()[0].delivery, expected);
+            assert_eq!(budget.retry(Class::Retryable, 0.).is_some(), !complete);
+            for events in
+                [events, turn().eof(), turn().transport_error("late reset")]
+            {
+                assert_eq!(events, [start.clone(), first.clone()]);
+                let mut answer = Accumulator::new();
+                for event in events {
+                    answer.push(event).unwrap();
+                }
+                assert_eq!(
+                    answer.finish().unwrap().usage.input,
+                    if complete { 19 } else { 0 }
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn a_broken_extension_parser_publishes_only_the_valid_prefix_and_a_fatal_error()
+{
+    use heiko_ai::{
+        event::{Accumulator, AssistantEvent::*, DoneReason},
+        message::{StopReason, Usage},
+    };
+    let start = Start {
+        model: "m".into(),
+        timestamp: 1,
+        response_id: None,
+    };
+    let text = TextStart { index: 0 };
+    let delta = TextDelta {
+        index: 0,
+        delta: "partial".into(),
+    };
+    let done = Done {
+        reason: DoneReason::Stop,
+        usage: Usage {
+            input: 9,
+            ..Usage::default()
+        },
+        response_id: None,
+    };
+    for (events, kept, charged) in [
+        (vec![], "", 0),
+        (vec![done.clone()], "", 9),
+        (vec![start.clone(), start.clone(), done.clone()], "", 0),
+        (vec![start.clone(), delta.clone()], "", 0),
+        (
+            vec![start.clone(), text.clone(), delta.clone()],
+            "partial",
+            0,
+        ),
+        (vec![start, text, delta, done], "partial", 9),
+    ] {
+        for close in [false, true] {
+            let mut turn = SseTurn::new(
+                "m",
+                1,
+                BatchParser(events.clone()),
+                classify_http_error,
+            );
+            let mut out = if close {
+                turn.transport_error("reset")
+            } else {
+                turn.chunk(b"x")
+            };
+            out.extend(turn.eof());
+            assert!(turn.is_finished());
+            assert!(turn.chunk(b"late").is_empty());
+            assert!(matches!(
+                out.last(),
+                Some(Error {
+                    class: Class::Fatal,
+                    ..
+                })
+            ));
+            let mut answer = Accumulator::new();
+            for event in out {
+                answer.push(event).unwrap();
+            }
+            let message = answer.finish().unwrap();
+            assert_eq!(message.text(), kept);
+            assert_eq!(message.stop_reason, StopReason::Error);
+            assert_eq!(message.usage.input, charged);
+        }
+    }
+}

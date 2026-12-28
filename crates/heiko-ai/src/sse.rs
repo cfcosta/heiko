@@ -17,7 +17,7 @@ pub use session::SseLlmSession;
 pub(crate) use session::{BuildError, Endpoint, Payload, Source};
 
 use crate::{
-    event::{AssistantEvent, response::Phase},
+    event::{AssistantEvent, Grammar, response::Phase},
     message::{Timestamp, Usage},
     refusal::Refusal,
     retry::{AttemptBudget, Class},
@@ -365,10 +365,10 @@ pub struct SseTurn<P, F> {
     timestamp: Timestamp,
     parser: P,
     classify: F,
-    phase: Phase,
+    grammar: Grammar,
     reservation: Option<Reservation>,
     limits: SseLimits,
-    received: usize,
+    received: Option<usize>,
 }
 
 impl<P, F> SseTurn<P, F>
@@ -387,10 +387,10 @@ where
             timestamp,
             parser,
             classify,
-            phase: Phase::Opening,
+            grammar: Grammar::default(),
             reservation: None,
             limits: SseLimits::default(),
-            received: 0,
+            received: None,
         }
     }
 
@@ -410,7 +410,11 @@ where
     }
 
     pub fn is_finished(&self) -> bool {
-        self.phase == Phase::Finished
+        self.grammar.phase == Phase::Finished
+    }
+
+    fn reject(&mut self) -> bool {
+        self.received.is_none() && self.grammar.phase.reject()
     }
 
     /// Fails the turn before HTTP open (e.g. missing credentials or bad URL).
@@ -420,7 +424,7 @@ where
         class: Class,
         refusal: Option<Refusal>,
     ) -> (Vec<AssistantEvent>, Option<Refusal>) {
-        if !self.phase.reject() {
+        if !self.reject() {
             return (Vec::new(), None);
         }
         (
@@ -434,17 +438,16 @@ where
         if self.is_finished() {
             return Vec::new();
         }
-        self.phase = Phase::Streaming;
         // Respect the terminal even if unrelated trailing bytes in the
         // same network read would otherwise exceed the budget.
+        let received = self.received.get_or_insert(0);
         let n = bytes
             .len()
-            .min(self.limits.max_turn_bytes.saturating_sub(self.received));
-        self.received += n;
+            .min(self.limits.max_turn_bytes.saturating_sub(*received));
+        *received += n;
         let mut events = self.parser.push(&bytes[..n]);
-        if events.iter().any(is_terminal) {
-            self.phase = Phase::Finished;
-        } else if n < bytes.len() {
+        self.check_batch(&mut events, false);
+        if n < bytes.len() && !self.is_finished() {
             events.extend(
                 self.transport_error("SSE turn exceeded the byte limit"),
             );
@@ -454,18 +457,72 @@ where
 
     /// Signals clean EOF on the HTTP body.
     pub fn eof(&mut self) -> Vec<AssistantEvent> {
-        if !self.phase.finish() {
-            return Vec::new();
-        }
-        self.parser.finish()
+        self.finish(SseParser::finish)
     }
 
     /// Signals a mid-stream transport read error.
     pub fn transport_error(&mut self, error: &str) -> Vec<AssistantEvent> {
-        if !self.phase.finish() {
+        self.finish(|parser| parser.finish_with_error(error))
+    }
+
+    fn finish(
+        &mut self,
+        close: impl FnOnce(&mut P) -> Vec<AssistantEvent>,
+    ) -> Vec<AssistantEvent> {
+        if self.is_finished() {
             return Vec::new();
         }
-        self.parser.finish_with_error(error)
+        let mut events = close(&mut self.parser);
+        self.check_batch(&mut events, true);
+        events
+    }
+
+    // The parser is an extension point. Only a valid prefix can be
+    // published or affect transport recovery, even within a single read.
+    fn check_batch(&mut self, events: &mut Vec<AssistantEvent>, last: bool) {
+        for (i, event) in events.iter().enumerate() {
+            if let Err(error) = self.grammar.check(event) {
+                let usage = match event {
+                    AssistantEvent::Done { usage, .. }
+                    | AssistantEvent::Error { usage, .. } => usage.clone(),
+                    _ => Usage::default(),
+                };
+                events.truncate(i);
+                self.invalid(events, error.to_string(), usage);
+                return;
+            }
+            if self.is_finished() {
+                events.truncate(i + 1);
+                return;
+            }
+        }
+        if last {
+            self.invalid(
+                events,
+                "SSE parser stopped without a terminal event".into(),
+                Usage::default(),
+            );
+        }
+    }
+
+    fn invalid(
+        &mut self,
+        events: &mut Vec<AssistantEvent>,
+        reason: String,
+        usage: Usage,
+    ) {
+        let [start, error] = AssistantEvent::failure(
+            self.model.clone(),
+            self.timestamp,
+            Class::Fatal,
+            reason,
+            usage,
+        );
+        if self.grammar.phase == Phase::Opening {
+            events.push(start);
+        }
+        events.push(error);
+        self.grammar.phase.finish();
     }
 
     fn single_error_events(

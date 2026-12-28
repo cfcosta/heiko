@@ -47,7 +47,7 @@ where
         body: &str,
         json: bool,
     ) -> (Vec<AssistantEvent>, Option<Refusal>, Delivery) {
-        if !self.phase.reject() {
+        if !self.reject() {
             return (Vec::new(), None, Delivery::Ambiguous);
         }
         let Ok(parsed) = object(body, json) else {
