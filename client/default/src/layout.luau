@@ -4,69 +4,15 @@ local heiko = require("@heiko")
 local builtin_plugins = require("./builtin-plugins")
 local registry = require("./ui-registry")
 
-builtin_plugins.register()
-
-type RouteMatcher = {
-	id: string,
-	active: (window: heiko.Window, state: any) -> boolean,
-}
-
-local BEFORE_WORK_ROUTES: { RouteMatcher } = {
-	{ id = "inbox-list", active = function(_, s) return s ~= nil and s.inbox_list ~= nil end },
-	{ id = "repository-rows", active = function(_, s) return s ~= nil and s.repository_rows ~= nil end },
-	{ id = "models-page", active = function(_, s) return s ~= nil and s.models_page ~= nil end },
-	{ id = "model-accounts", active = function(_, s) return s ~= nil and s.model_accounts ~= nil end },
-	{ id = "plugin-directory", active = function(_, s) return s ~= nil and s.plugin_directory ~= nil end },
-	{ id = "phone-lists", active = function(_, s) return s ~= nil and s.phone_list ~= nil end },
-	{ id = "issues-board", active = function(_, s) return s ~= nil and s.issues_board ~= nil end },
-	{ id = "review-status", active = function(_, s) return s ~= nil and s.review_status ~= nil end },
-}
-
-local AFTER_WORK_ROUTES: { RouteMatcher } = {
-	{ id = "issue-detail", active = function(_, s) return s ~= nil and s.issue_detail ~= nil end },
-	{ id = "phones-management", active = function(_, s) return s ~= nil and s.phones_management ~= nil end },
-	{
-		id = "decide-settings",
-		active = function(_, s)
-			return s ~= nil and s.decide_settings ~= nil and s.decide_settings.placement == "key_page"
-		end,
-	},
-	{ id = "outputs-read", active = function(_, s) return s ~= nil and s.outputs_read ~= nil end },
-	{ id = "outputs-destination", active = function(_, s) return s ~= nil and s.outputs_destination ~= nil end },
-	{ id = "mcp-editor", active = function(_, s) return s ~= nil and s.mcp_editor ~= nil end },
-	{ id = "direnv-settings", active = function(_, s) return s ~= nil and s.direnv_settings ~= nil end },
-	{
-		id = "agent-wakes",
-		active = function(_, s)
-			return s ~= nil and s.agent_wakes ~= nil and s.agent_wakes.placement == "full_page"
-		end,
-	},
-	{
-		id = "agent-keys",
-		active = function(_, s)
-			return s ~= nil and s.agent_keys ~= nil and s.agent_keys.placement == "full_page"
-		end,
-	},
-	{ id = "agents-overview", active = function(_, s) return s ~= nil and s.agents_overview ~= nil end },
-	{ id = "agent-settings", active = function(_, s) return s ~= nil and s.agent_settings ~= nil end },
-	{ id = "plugin-details", active = function(_, s) return s ~= nil and s.plugin_details ~= nil end },
-}
-
 local function render_matching_route(
-	matchers: { RouteMatcher },
+	routes: { (heiko.Window, any) -> heiko.Piece? },
 	window: heiko.Window,
-	state: any,
 	ctx: { navigation: heiko.Navigation, children: heiko.RootChildren }
 ): heiko.Piece?
-	for _, matcher in matchers do
-		if matcher.active(window, state) then
-			local entry = registry.route(matcher.id, window)
-			if entry ~= nil then
-				local piece = entry.render(window, ctx)
-				if piece ~= nil then
-					return piece
-				end
-			end
+	for _, route in routes do
+		local piece = route(window, ctx)
+		if piece ~= nil then
+			return piece
 		end
 	end
 	return nil
@@ -135,7 +81,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	local state: any = (window :: any).state
 	local ctx = { navigation = navigation, children = children }
 
-	local before_work = render_matching_route(BEFORE_WORK_ROUTES, window, state, ctx)
+	local before_work = render_matching_route(builtin_plugins.before_work, window, ctx)
 	if before_work ~= nil then
 		return before_work
 	end
@@ -145,7 +91,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	if state and state.history then
 		return require("./history").render(state.history, window, navigation)
 	end
-	local after_work = render_matching_route(AFTER_WORK_ROUTES, window, state, ctx)
+	local after_work = render_matching_route(builtin_plugins.after_work, window, ctx)
 	if after_work ~= nil then
 		return after_work
 	end
@@ -179,7 +125,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	if plugin_route ~= nil then
 		return plugin_route
 	end
-	return { piece = "stack", key = "heiko-window", children = {} }
+	return heiko.ui.text("This page is unavailable.")
 end
 
 function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body: heiko.Piece, children: heiko.RootChildren): heiko.Piece | heiko.WindowLayout

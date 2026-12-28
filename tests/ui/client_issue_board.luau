@@ -180,3 +180,18 @@ t.screen("browsing personal plugins keeps the local tracker installed", function
 		app:assert_text("Jitter on top of the hint")
 	end
 end)
+
+local fixtures = require("fixtures")
+for _, page in { "issues-board", "issue" } do
+	t.screen("an open " .. page .. " handles a missing plugin", function(app)
+		app:open(page)
+		require_client_root(app)
+		app:host_update(fixtures.catalog({
+			plugins = { { name = "heiko-chatgpt", description = "Other", ui = true } },
+		}))
+		require_client_root(app)
+		app:assert_text("This page is unavailable.")
+		t.equal(find_button(app, "New issue"), nil)
+		app:assert_layout_clean()
+	end)
+end

@@ -24,25 +24,41 @@ local function page(load: () -> any): Draw
 	end
 end
 
---- Registers the route `id`, which draws the window's `state[key]` with
---- `draw`: nothing when the state does not hold it, or holds it for
---- another placement than the one named.
-local function state_route(id: string, title: string, plugin: string?, key: string, placement: string?, draw: Draw)
+-- Keep selection order and availability beside the renderer. A route
+-- may still be open when its plugin disappears from the catalog.
+type Match = (window: heiko.Window, ctx: any) -> heiko.Piece?
+local before_work: { Match } = {}
+local after_work: { Match } = {}
+
+local function state_route(routes: { Match }, id: string, title: string, plugin: string?, key: string, placement: string?, draw: Draw)
+	local function selected(window: heiko.Window): boolean
+		local state: any = (window :: any).state
+		local view = state and state[key]
+		return view ~= nil and (placement == nil or view.placement == placement)
+	end
+
 	registry.register_route({
 		id = id,
 		title = title,
 		plugin = plugin,
 		render = function(window: heiko.Window, ctx: any): heiko.Piece?
-			local state: any = (window :: any).state
-			if state == nil or state[key] == nil then
-				return nil
+			if selected(window) then
+				local state: any = (window :: any).state
+				return draw(state[key], window, ctx, state)
 			end
-			if placement ~= nil and state[key].placement ~= placement then
-				return nil
-			end
-			return draw(state[key], window, ctx, state)
+			return nil
 		end,
 	})
+	table.insert(routes, function(window: heiko.Window, ctx: any): heiko.Piece?
+		if not selected(window) then
+			return nil
+		end
+		local entry = registry.route(id, window)
+		if entry == nil then
+			return heiko.ui.text("This page is unavailable.")
+		end
+		return entry.render(window, ctx)
+	end)
 end
 
 --- Registers `id` in `slot`, which draws the view `key` of the window's
@@ -72,23 +88,23 @@ local function placed_slot(
 end
 
 local function register_routes()
-	state_route("inbox-list", "Inbox", nil, "inbox_list", nil, page(function()
+	state_route(before_work, "inbox-list", "Inbox", nil, "inbox_list", nil, page(function()
 		return require("./inbox-list")
 	end))
 
-	state_route("repository-rows", "Repositories", nil, "repository_rows", nil, page(function()
+	state_route(before_work, "repository-rows", "Repositories", nil, "repository_rows", nil, page(function()
 		return require("./repository-rows")
 	end))
 
-	state_route("models-page", "Models and accounts", nil, "models_page", nil, page(function()
+	state_route(before_work, "models-page", "Models and accounts", nil, "models_page", nil, page(function()
 		return require("./models-page")
 	end))
 
-	state_route("model-accounts", "Accounts", nil, "model_accounts", nil, function(view, window, ctx)
+	state_route(before_work, "model-accounts", "Accounts", nil, "model_accounts", nil, function(view, window, ctx)
 		return require("./models-page").render_accounts(view, window, ctx.navigation, ctx.children)
 	end)
 
-	state_route("plugin-directory", "Plugins", nil, "plugin_directory", nil, function(view, window, ctx)
+	state_route(before_work, "plugin-directory", "Plugins", nil, "plugin_directory", nil, function(view, window, ctx)
 		return require("./plugin-directory").render(
 			view,
 			window.virtual_lists["plugin-directory"],
@@ -99,31 +115,31 @@ local function register_routes()
 		)
 	end)
 
-	state_route("phone-lists", "Lists", nil, "phone_list", nil, function(_view, window, ctx)
+	state_route(before_work, "phone-lists", "Lists", nil, "phone_list", nil, function(_view, window, ctx)
 		return require("./phone-lists").render(window, ctx.navigation)
 	end)
 
-	state_route("issues-board", "Issues", "heiko-issues", "issues_board", nil, page(function()
+	state_route(before_work, "issues-board", "Issues", "heiko-issues", "issues_board", nil, page(function()
 		return require("./issues-board")
 	end))
 
-	state_route("review-status", "Review", nil, "review_status", nil, page(function()
+	state_route(before_work, "review-status", "Review", nil, "review_status", nil, page(function()
 		return require("./review-status")
 	end))
 
-	state_route("issue-detail", "Issue", "heiko-issues", "issue_detail", nil, page(function()
+	state_route(after_work, "issue-detail", "Issue", "heiko-issues", "issue_detail", nil, page(function()
 		return require("./issue-detail")
 	end))
 
-	state_route("phones-management", "Phones", "heiko-phones", "phones_management", nil, page(function()
+	state_route(after_work, "phones-management", "Phones", "heiko-phones", "phones_management", nil, page(function()
 		return require("./phones-management")
 	end))
 
-	state_route("decide-settings", "TypeSafe", "heiko-decide", "decide_settings", "key_page", function(view, _window, ctx)
+	state_route(after_work, "decide-settings", "TypeSafe", "heiko-decide", "decide_settings", "key_page", function(view, _window, ctx)
 		return require("./decide-settings").render(view, ctx.navigation, ctx.children)
 	end)
 
-	state_route("outputs-read", "Outputs", "heiko-outputs", "outputs_read", nil, function(view, window, ctx, state)
+	state_route(after_work, "outputs-read", "Outputs", "heiko-outputs", "outputs_read", nil, function(view, window, ctx, state)
 		local read_view = require("./outputs-read").render(view, window, ctx.navigation)
 		if state.outputs_destination ~= nil then
 			local dest_view =
@@ -133,38 +149,38 @@ local function register_routes()
 		return read_view
 	end)
 
-	state_route("outputs-destination", "Output destinations", "heiko-outputs", "outputs_destination", nil, page(function()
+	state_route(after_work, "outputs-destination", "Output destinations", "heiko-outputs", "outputs_destination", nil, page(function()
 		return require("./outputs-destination")
 	end))
 
-	state_route("mcp-editor", "MCP servers", "heiko-mcp", "mcp_editor", nil, page(function()
+	state_route(after_work, "mcp-editor", "MCP servers", "heiko-mcp", "mcp_editor", nil, page(function()
 		return require("./mcp-editor")
 	end))
 
-	state_route("direnv-settings", "direnv", "heiko-direnv", "direnv_settings", nil, page(function()
+	state_route(after_work, "direnv-settings", "direnv", "heiko-direnv", "direnv_settings", nil, page(function()
 		return require("./direnv-settings")
 	end))
 
-	state_route("agent-wakes", "Agent wakes", "heiko-agents", "agent_wakes", "full_page", function(view, window, ctx)
+	state_route(after_work, "agent-wakes", "Agent wakes", "heiko-agents", "agent_wakes", "full_page", function(view, window, ctx)
 		return require("./agent-wakes").render(view, window, ctx.navigation)
 	end)
 
-	state_route("agent-keys", "Agent keys", "heiko-agents", "agent_keys", "full_page", page(function()
+	state_route(after_work, "agent-keys", "Agent keys", "heiko-agents", "agent_keys", "full_page", page(function()
 		return require("./agent-keys")
 	end))
 
-	state_route("agents-overview", "Agents", "heiko-agents", "agents_overview", nil, function(view, window, ctx, state)
+	state_route(after_work, "agents-overview", "Agents", "heiko-agents", "agents_overview", nil, function(view, window, ctx, state)
 		local notices_piece = if state.agents_notices ~= nil and #state.agents_notices.notices > 0
 			then require("./agents-notices").render(state.agents_notices, window, ctx.navigation, ctx.children)
 			else nil
 		return require("./agents-overview").render(view, window, ctx.navigation, ctx.children, notices_piece)
 	end)
 
-	state_route("agent-settings", "Agent settings", "heiko-agents", "agent_settings", nil, page(function()
+	state_route(after_work, "agent-settings", "Agent settings", "heiko-agents", "agent_settings", nil, page(function()
 		return require("./agent-settings")
 	end))
 
-	state_route("plugin-details", "Plugin details", nil, "plugin_details", nil, page(function()
+	state_route(after_work, "plugin-details", "Plugin details", nil, "plugin_details", nil, page(function()
 		return require("./plugin-details")
 	end))
 end
@@ -263,14 +279,13 @@ local function register_sidebar_slots()
 	})
 end
 
-local function register()
-	register_routes()
-	register_model_account_slots()
-	register_setup_provider_slots()
-	register_inspector_slots()
-	register_sidebar_slots()
-end
+register_routes()
+register_model_account_slots()
+register_setup_provider_slots()
+register_inspector_slots()
+register_sidebar_slots()
 
 return table.freeze({
-	register = register,
+	before_work = before_work,
+	after_work = after_work,
 })
