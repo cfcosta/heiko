@@ -327,23 +327,24 @@ impl<'run> ExternalRunSession<'run> {
     }
 
     /// Answer an in-flight call once. A duplicate or late notification
-    /// cannot create a result without a call.
+    /// cannot create a result without a call. Returns true only when
+    /// this notification supplies the last outstanding result.
     pub async fn tool_end(
         &mut self,
         call_id: &str,
         output: ToolOutput,
         is_error: bool,
-    ) {
+    ) -> bool {
         let Some(active) = self.active.as_mut() else {
-            return;
+            return false;
         };
         let Some(slot) = active.calls.get_mut(call_id) else {
-            return;
+            return false;
         };
         let CallState::Running(tool_name) =
             std::mem::replace(slot, CallState::Finished)
         else {
-            return;
+            return false;
         };
         active.results.push(ToolResultMessage {
             tool_call_id: call_id.to_owned(),
@@ -357,6 +358,7 @@ impl<'run> ExternalRunSession<'run> {
         self.sink
             .emit_tool_end(call_id, output, is_error, None)
             .await;
+        active.results.len() == active.calls.len()
     }
 
     /// CLI tool events can complete in any order. The last one closes
@@ -367,10 +369,7 @@ impl<'run> ExternalRunSession<'run> {
         output: ToolOutput,
         is_error: bool,
     ) -> Result<(), StoreError> {
-        self.tool_end(call_id, output, is_error).await;
-        if self.active.as_ref().is_some_and(|turn| {
-            !turn.calls.is_empty() && turn.results.len() == turn.calls.len()
-        }) {
+        if self.tool_end(call_id, output, is_error).await {
             self.close_turn(Usage::default(), MessageStop::ToolUse, None)
                 .await?;
         }
@@ -421,15 +420,26 @@ impl<'run> ExternalRunSession<'run> {
             }
             return Ok(());
         };
-        let dangling: Vec<_> = turn
-            .calls
-            .iter()
-            .filter_map(|(id, state)| {
-                matches!(state, CallState::Running(_)).then_some(id.clone())
-            })
-            .collect();
-        for id in dangling {
-            self.tool_end(&id, ToolOutput::text(CANCELLED), true).await;
+        // Synthetic cancellations have no arrival order. Close those
+        // calls in the same order they started, never in hash table order.
+        if turn.calls.len() != turn.results.len() {
+            let dangling: Vec<_> = turn
+                .blocks
+                .iter()
+                .filter_map(|block| {
+                    let AssistantBlock::ToolCall(call) = block else {
+                        return None;
+                    };
+                    matches!(
+                        turn.calls.get(&call.id),
+                        Some(CallState::Running(_))
+                    )
+                    .then(|| call.id.clone())
+                })
+                .collect();
+            for id in dangling {
+                self.tool_end(&id, ToolOutput::text(CANCELLED), true).await;
+            }
         }
         let active = self.active.take().expect("turn still active");
         let closed = if !active.blocks.is_empty() || error_message.is_some() {
@@ -607,6 +617,12 @@ mod tests {
             session
                 .tool_end("call-1", ToolOutput::text("hello world"), false)
                 .await;
+            // This runtime keeps the answer open for text. A repeated
+            // CLI notification is not a fresh completion.
+            session
+                .tool_result("call-1", ToolOutput::text("late"), false)
+                .await?;
+            assert!(session.has_active_turn());
             let reply = if was_resumed {
                 "resumed: hello world"
             } else {
@@ -835,7 +851,7 @@ mod tests {
                 &self,
                 mut session: ExternalRunSession<'run>,
             ) -> Result<RunResult<'run>, StoreError> {
-                for id in ["a", "b", "a"] {
+                for id in ["a", "b", "a", "c"] {
                     session.tool_start(id, "Read", json!({"path":id})).await;
                 }
                 for id in ["unknown", "b", "b"] {
@@ -849,6 +865,10 @@ mod tests {
                 }
                 session
                     .tool_result("a", ToolOutput::text("a"), false)
+                    .await?;
+                assert!(session.has_active_turn());
+                session
+                    .tool_result("c", ToolOutput::text("c"), false)
                     .await?;
                 assert!(!session.has_active_turn());
                 session
@@ -906,7 +926,7 @@ mod tests {
                     assert_eq!(pair.call().id, pair.result().tool_call_id);
                     assert_eq!(
                         pair.result().content,
-                        ToolOutput::text(if cancel && pair.call().id == "a" {
+                        ToolOutput::text(if cancel && pair.call().id != "b" {
                             CANCELLED
                         } else {
                             &pair.call().id
@@ -915,12 +935,12 @@ mod tests {
                     );
                     assert_eq!(
                         pair.result().is_error,
-                        cancel && pair.call().id == "a"
+                        cancel && pair.call().id != "b"
                     );
                     pair.call().id.as_str()
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(completed, ["a", "b"]);
+            assert_eq!(completed, ["a", "b", "c"]);
             let ends = events
                 .iter()
                 .filter_map(|event| match event {
@@ -928,13 +948,13 @@ mod tests {
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            assert_eq!(ends, ["b", "a"]);
+            assert_eq!(ends, ["b", "a", "c"]);
             assert_eq!(
                 events
                     .iter()
                     .filter(|e| matches!(e, RunEvent::ToolStart { .. }))
                     .count(),
-                2
+                3
             );
         }
     }
