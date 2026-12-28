@@ -23,10 +23,12 @@ pub fn servers() -> Servers {
     };
     Servers {
         started: true,
+        user_names: ["linear".to_owned()].into(),
         servers: vec![
             ServerRow {
                 name: "linear".into(),
                 defined: crate::config::Origin::User,
+                shared: true,
                 transport: "https://mcp.linear.app/mcp".into(),
                 exposure: "direct".into(),
                 enabled: true,

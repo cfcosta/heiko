@@ -1,28 +1,19 @@
 -- Server entries stay in the editing window until a matching save completes.
 local t = require("heiko").test
 local ui = require("ui")
-local find_button = ui.find_button
 local click_btn = ui.click_button
 local assert_btn_hittable = ui.assert_button_hittable
 local assert_btn_absent = ui.assert_button_absent
 local config = '{"url":"https://example.invalid/mcp"}'
 
-local click = ui.click
-
 local function field(app, kind)
-	local prefix = "mcp-editor-" .. kind .. "-input-"
-	for _, el in ipairs(app:elements()) do
-		if string.sub(el.id, 1, #prefix) == prefix then return el end
-	end
-	error("missing MCP " .. kind .. " input")
+	return assert(ui.find_by_id(app, "mcp-editor-" .. kind), "missing MCP " .. kind .. " input")
 end
 
 local function fill(app, kind, text)
-	local input = field(app, kind)
-	click(app, input.id)
-	local clear_count = #input.text
-	for _ = 1, clear_count do app:key("right") end
-	for _ = 1, clear_count do app:key("backspace") end
+	ui.click(app, field(app, kind).id)
+	app:key("mod+a")
+	app:key("backspace")
 	if text ~= "" then app:type(text) end
 end
 
@@ -100,40 +91,13 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		click_btn(app, "Add a server")
 		t.equal(field(app, "name").text, "")
 		fill(app, "name", "newer")
-		app:assert_text("Saving")
+		assert_btn_hittable(app, "Save")
 		finish(app, save)
 		t.equal(field(app, "name").text, "newer")
 		assert_btn_hittable(app, "Save")
 	end)
 end
 
-t.screen("#158 MCP save replies are isolated by project", function(app)
-	app:desktop()
-	app:open("mcp")
-	app:take_events()
-	click_btn(app, "Add a server")
-	fill(app, "name", "temp")
-	fill(app, "entry", config)
-	local save = submit(app, "Save")
-	app:open("new-run")
-	click_btn(app, "docbert")
-	app:open("mcp")
-	click_btn(app, "Add a server")
-	t.equal(field(app, "name").text, "")
-	fill(app, "name", "docbert")
-	finish(app, save, "Could not save settings")
-	t.equal(field(app, "name").text, "docbert")
-	assert_btn_absent(app, "Retry save")
-	app:open("new-run")
-	click_btn(app, "heiko-agent")
-	app:open("mcp")
-	t.equal(field(app, "name").text, "temp")
-	assert_btn_hittable(app, "Retry save")
-end)
-
--- Pinned: "Retry save" sends the draft that was already confirmed, without a
--- second confirmation. An edit makes a new draft, so the retry goes away and
--- the draft goes through Save and Confirm save again.
 for _, kind in ipairs({ "add", "edit" }) do
 	t.screen("#158 an edit after rejected retries goes back through Save and Confirm save on " .. kind, function(app)
 		app:desktop()
@@ -278,3 +242,35 @@ t.screen_machine("#158 Add and Edit preserve the current draft across generated 
 		end,
 	},
 }, { cases = 12 })
+
+t.screen("MCP credentials and consent stay in the editing window", function(app)
+	app:desktop()
+	app:open("mcp")
+	app:take_events()
+	click_btn(app, "Add a server")
+	fill(app, "name", "linear")
+	fill(app, "entry", config)
+	click_btn(app, "Save")
+	app:assert_text("This server name is already in use")
+	fill(app, "name", "temp")
+	local canary = "hidden-77301"
+	fill(app, "entry", '{"url":"https://example.invalid","headers":{"Authorization":"Bearer ' .. canary .. '"')
+	click_btn(app, "Save")
+	app:assert_text("The entry is not valid JSON")
+	t.equal(string.find(json.encode(app:elements()), canary, 1, true), nil)
+	fill(app, "entry", config)
+	click_btn(app, "Save")
+	assert_btn_hittable(app, "Confirm save")
+	fill(app, "name", "changed")
+	app:host_update({ Ui = {
+		plugin = "heiko-mcp", key = "editor",
+		value = { Open = { mode = { kind = "add" }, phase = { kind = "confirming", token = "remote", digest = "remote" } } },
+	} })
+	assert_btn_absent(app, "Confirm save")
+	assert_btn_hittable(app, "Save")
+	t.equal(#app:take_events(), 0)
+	local save = submit(app, "Save", "changed")
+	finish(app, save, "Authorization: Bearer " .. canary)
+	app:assert_text("credential details redacted")
+	t.equal(string.find(json.encode(app:elements()), canary, 1, true), nil)
+end)

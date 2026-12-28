@@ -13,7 +13,7 @@ local families = {
 	Repositories = "repositories repository-open",
 	Active = "active",
 	History = "history",
-	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note mcp-add memory-import-banner "
+	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-import-banner "
 		.. "suggestions skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones",
 	Plugins = "plugins",
 	Models = "models models-not-ready models-cli-path",
@@ -98,10 +98,8 @@ local function exercise(app, name, family)
 		pair_step(app, name)
 		return
 	end
-	if name == "mcp-add" then
-		if ui.find_button(app, "Cancel") == nil then
-			ui.click_button(app, "Add a server")
-		end
+	if name == "mcp" then
+		ui.click_button(app, "Add a server")
 		click(app, "Cancel")
 		app:assert_route(route)
 		t.equal(#app:take_events(), 0)

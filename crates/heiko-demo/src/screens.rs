@@ -193,9 +193,15 @@ pub static SCREENS: &[(&str, Screen)] = &[
         luau_project_page(ws, luau_names::SUGGESTIONS, "suggested", "personal")
     }),
     ("mcp", |ws, _| {
-        plugin_page(ws, heiko_mcp::NAME, "servers", "project")
+        nav(
+            ws,
+            Route::Plugin {
+                plugin: heiko_mcp::NAME.into(),
+                page: "servers".into(),
+                params: BTreeMap::new(),
+            },
+        )
     }),
-    ("mcp-add", open_mcp_add),
     ("skills", |ws, _| luau_entry(ws, luau_names::SKILLS)),
     // User plugins & Agents
     ("plugins-yours", |ws, host| yours(ws, host, None)),
@@ -414,17 +420,6 @@ fn open_issues_board(ws: &mut HeadlessWorkspace, _: &DemoHost) {
 
 fn open_welcome(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     setup_at(ws, SetupStep::Welcome);
-}
-
-fn open_mcp_add(ws: &mut HeadlessWorkspace, _: &DemoHost) {
-    plugin_page(ws, heiko_mcp::NAME, "servers", "project");
-    let editor_key = "editor".to_owned();
-    set_ui_state(
-        ws,
-        heiko_mcp::NAME,
-        editor_key,
-        json!({ "editing": null, "problem": null }),
-    );
 }
 
 fn open_run_investigating(ws: &mut HeadlessWorkspace, _: &DemoHost) {
@@ -747,25 +742,6 @@ fn memory_at(ws: &mut HeadlessWorkspace, project: Option<&str>, page: &str) {
 
 fn luau_entry(ws: &mut HeadlessWorkspace, entry: &str) {
     navigate_luau_link(ws, heiko_luau_plugins::ui::entry_link(entry));
-}
-
-fn plugin_page(
-    ws: &mut HeadlessWorkspace,
-    plugin: &str,
-    page: &str,
-    scope: &str,
-) {
-    let mut params =
-        BTreeMap::from([(heiko_ui_plugin::SCOPE.to_owned(), scope.to_owned())]);
-    params.insert("project".to_owned(), ws.project.to_string());
-    nav(
-        ws,
-        Route::Plugin {
-            plugin: plugin.to_owned(),
-            page: page.to_owned(),
-            params,
-        },
-    );
 }
 
 fn yours(ws: &mut HeadlessWorkspace, host: &DemoHost, entry: Option<&str>) {
