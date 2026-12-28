@@ -56,6 +56,8 @@ pub mod names {
     pub const AGENT_DIRECTORY: &str = "heiko.agent-directory";
     /// Native key editor for the local host ([`crate::agents::KeyWriter`]).
     pub const AGENT_KEYS: &str = "heiko.agent-keys";
+    /// Native TypeSafe key editor ([`crate::decide::KeyWriter`]).
+    pub const DECIDE_KEY: &str = "heiko.decide-key";
     /// Autonomous agent runtime control bridge
     /// (`Arc<dyn crate::agents::AgentsControl>`, ADR 0071).
     pub const AGENTS: &str = "heiko.agents";
@@ -89,6 +91,7 @@ pub mod names {
         ISSUE_TRACKER,
         AGENT_DIRECTORY,
         AGENT_KEYS,
+        DECIDE_KEY,
         ARTIFACTS,
         REPO_TREE,
         INFER_PLUGINS,

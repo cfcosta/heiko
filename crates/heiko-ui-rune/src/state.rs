@@ -51,6 +51,7 @@ use crate::{
     shell::luau_root::{
         agent_keys,
         issue_editor,
+        secret_slot,
         ui_dispatch::{agents, issues},
         ui_state::models,
     },
@@ -107,7 +108,7 @@ pub struct RuneShellState {
     /// Outgoing `PluginFetch` requests queued during `view()` / `plugin_tree()`.
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
     pub(crate) triage: issues::TriageByIssue,
-    pub(crate) key_saves: agent_keys::Saves,
+    pub(crate) key_saves: secret_slot::Saves,
     pub(crate) notice_saves: agents::NoticeSaves,
     pub(crate) cancellations: agents::Cancellations,
     pub(crate) issue_edits: issue_editor::Saves,

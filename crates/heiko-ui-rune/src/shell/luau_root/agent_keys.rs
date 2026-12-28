@@ -1,29 +1,24 @@
 //! Key names and save progress are visible to the client. Only this
 //! desktop widget sees the input buffer, bound to a route and mount.
 
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 use heiko_ui_client::{
     binding::MountId,
     bridge::state::agents::{AgentPlacement, AgentSection, KeyIntent},
 };
 use heiko_ui_plugin::{
-    agents::{Agent, AgentId, KeyEdit, KeyValue, NAME, SecretName},
-    client_surface::OperationId,
+    agents::{Agent, AgentId, KeyEdit, SecretName},
+    credentials::{Edit, KeyValue, Target},
 };
-use heiko_ui_state::{
-    route::Route,
-    workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
-};
+use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use rune::El;
 use serde::Serialize;
 
 use super::{
     plugin_helpers::{is_desktop_local, plugin_input_text},
     secret_slot::{
+        self,
         SecretEntryState,
         SecretFieldSpec,
         SecretScope,
@@ -33,14 +28,9 @@ use super::{
     },
     ui_state::agents::agent_section,
 };
-use crate::{
-    RuneShellState,
-    shell::ContentFrame,
-    state::submission::{Save, Status},
-};
+use crate::{RuneShellState, shell::ContentFrame, state::submission::Save};
 
 pub(crate) const SLOT: &str = "native/agent-keys-entry";
-pub(crate) type Saves = HashMap<(AgentId, SecretName), Save<()>>;
 pub(crate) type KeyEntryState = SecretEntryState<EntryScope, 2>;
 
 #[derive(Serialize)]
@@ -58,15 +48,7 @@ pub(super) struct View {
 struct Row {
     name: SecretName,
     is_set: bool,
-    save: SaveState,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "snake_case")]
-enum SaveState {
-    Ready,
-    Pending,
-    Failed,
+    save: secret_slot::Progress,
 }
 
 pub(super) fn capture(
@@ -82,23 +64,20 @@ pub(super) fn capture(
         None
     };
     let mut names = agent.secrets.clone();
-    for (id, name) in state.key_saves.keys() {
-        if *id == agent.id {
+    for target in state.key_saves.keys() {
+        if let Target::Agent(id, name) = target
+            && *id == agent.id
+        {
             names.entry(name.clone()).or_default();
         }
     }
     let secrets = names
         .into_iter()
         .map(|(name, is_set)| {
-            let save = match state
-                .key_saves
-                .get(&(agent.id, name.clone()))
-                .map(|s| &s.status)
-            {
-                Some(Status::Pending { .. }) => SaveState::Pending,
-                Some(Status::Failed(_)) => SaveState::Failed,
-                None => SaveState::Ready,
-            };
+            let save = secret_slot::progress(
+                state,
+                &Target::Agent(agent.id, name.clone()),
+            );
             Row { name, is_set, save }
         })
         .collect();
@@ -143,7 +122,9 @@ impl EntryScope {
                 (name, true)
             }
         };
-        let save = state.key_saves.get(&(self.agent, name.clone()));
+        let save = state
+            .key_saves
+            .get(&Target::Agent(self.agent, name.clone()));
         let present = agent
             .secrets
             .get(name)
@@ -165,7 +146,7 @@ impl EntryScope {
                     SecretName::try_from(plugin_input_text(state, name_field))?;
                 if state
                     .key_saves
-                    .get(&(scope.agent, name.clone()))
+                    .get(&Target::Agent(scope.agent, name.clone()))
                     .is_some_and(Save::pending)
                 {
                     return Err("A change to this key is still pending.");
@@ -246,25 +227,7 @@ fn confirm(
     else {
         return;
     };
-    let request = OperationId::new();
-    state.key_saves.insert(
-        (agent, name.clone()),
-        Save {
-            draft: (),
-            status: Status::Pending {
-                plugin: NAME,
-                request,
-            },
-        },
-    );
-    state
-        .pending_workspace_events
-        .push(WorkspaceEvent::AgentKey {
-            agent,
-            name,
-            edit,
-            request,
-        });
+    secret_slot::submit(state, Edit::Agent { agent, name, edit });
 }
 
 pub(super) fn draw(

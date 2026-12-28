@@ -2,34 +2,7 @@
 //! A remote peer or a plugin action cannot construct an edit from JSON.
 
 use super::{AgentId, HostFuture, SecretName};
-
-#[derive(Clone, PartialEq, Eq)]
-pub struct KeyValue(String);
-
-impl KeyValue {
-    pub const MAX_BYTES: usize = 4096;
-
-    pub fn parse(raw: &str) -> Result<Self, &'static str> {
-        let value = raw.trim();
-        if value.is_empty()
-            || value.len() > Self::MAX_BYTES
-            || value.chars().any(char::is_control)
-        {
-            return Err("Enter 1 to 4096 bytes without control characters.");
-        }
-        Ok(Self(value.to_owned()))
-    }
-
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Debug for KeyValue {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("[redacted]")
-    }
-}
+use crate::credentials::KeyValue;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]

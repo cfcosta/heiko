@@ -13,6 +13,7 @@ use heiko_ui_plugin::{
     PluginInfo,
     Provide,
     ScopedHostCx,
+    decide::{KeyEdit, KeyWriter, Token},
 };
 
 use crate::{
@@ -20,7 +21,7 @@ use crate::{
     Decider,
     TypeSafe,
     metered::{Meter, Metered},
-    ui::{Act, Data, DecideUi, Stats},
+    ui::{Data, DecideUi, Stats},
 };
 
 /// The host half for heiko's registry.
@@ -32,12 +33,75 @@ pub struct DecideHost;
 #[derive(Clone)]
 pub struct Upstream(pub Arc<dyn Decider>);
 
-/// What the host half keeps: the key, read once and kept as it changes
-/// (the decider is asked often), and what every request did this session.
 pub struct Host {
-    path: Option<PathBuf>,
-    key: Mutex<Option<String>>,
+    keys: Option<Arc<Keys>>,
     meter: Arc<Mutex<Meter>>,
+}
+
+/// An inaccessible or malformed credential never becomes an editable
+/// empty slot. A supplied decider also has no writer.
+struct Keys {
+    path: PathBuf,
+    saved: Mutex<Option<Token>>,
+    writing: tokio::sync::Mutex<()>,
+    refresh: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Keys {
+    async fn open(cx: &ScopedHostCx) -> Option<Arc<Self>> {
+        let path = cx.config_dir()?.join("typesafe-key");
+        let saved = match tokio::fs::read_to_string(&path).await {
+            Ok(raw) => Some(Token::parse(&raw).ok()?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return None,
+        };
+        Some(Arc::new(Self {
+            path,
+            saved: Mutex::new(saved),
+            writing: Default::default(),
+            refresh: cx.refresher(),
+        }))
+    }
+
+    fn current(&self) -> Option<Token> {
+        self.saved.lock().expect("key store").clone()
+    }
+}
+
+impl KeyWriter for Keys {
+    fn edit(
+        &self,
+        edit: KeyEdit,
+    ) -> heiko_ui_plugin::registry::HostFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let _writing = self.writing.lock().await;
+            let next = match edit {
+                KeyEdit::Add { value } => {
+                    anyhow::ensure!(
+                        self.current().is_none(),
+                        "key already exists"
+                    );
+                    heiko_ai::files::write_private_async(
+                        &self.path,
+                        value.expose().as_bytes(),
+                    )
+                    .await?;
+                    Some(value)
+                }
+                KeyEdit::Remove => {
+                    anyhow::ensure!(
+                        self.current().is_some(),
+                        "key already absent"
+                    );
+                    tokio::fs::remove_file(&self.path).await?;
+                    None
+                }
+            };
+            *self.saved.lock().expect("key store") = next;
+            (self.refresh)();
+            Ok(())
+        })
+    }
 }
 
 impl Host {
@@ -46,31 +110,23 @@ impl Host {
     fn decide(&self, upstream: Option<&Upstream>) -> Option<Arc<dyn Decider>> {
         let inner =
             upstream.map(|upstream| upstream.0.clone()).or_else(|| {
-                let key = self.key.lock().expect("not poisoned").clone()?;
-                Some(Arc::new(TypeSafe::new(key)) as Arc<dyn Decider>)
+                let key = self.keys.as_ref()?.current()?;
+                Some(Arc::new(TypeSafe::new(key.expose())) as Arc<dyn Decider>)
             })?;
         Some(Arc::new(Metered::new(inner, self.meter.clone())))
     }
 
     fn keyed(&self) -> bool {
-        self.key.lock().expect("not poisoned").is_some()
+        self.keys
+            .as_ref()
+            .is_some_and(|k| k.saved.lock().expect("key store").is_some())
     }
 }
 
 impl PluginHost for Host {
     async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
-        let path = cx.config_dir().map(|dir| dir.join("typesafe-key"));
-        let key = match &path {
-            Some(path) => tokio::fs::read_to_string(path)
-                .await
-                .ok()
-                .map(|key| key.trim().to_owned())
-                .filter(|key| !key.is_empty()),
-            None => None,
-        };
         Ok(Self {
-            path,
-            key: Mutex::new(key),
+            keys: Keys::open(cx).await,
             meter: Arc::default(),
         })
     }
@@ -105,7 +161,11 @@ impl HostHalf for DecideHost {
     async fn data(&self, host: &Host, cx: &ScopedHostCx) -> Data {
         let supplied = cx.services.get::<Upstream>().is_some();
         if !supplied && !host.keyed() {
-            return Data::Unconfigured;
+            return if host.keys.is_some() {
+                Data::Unconfigured
+            } else {
+                Data::Unreadable
+            };
         }
         let stats = {
             let (model, requests, input_tokens, spent, failed, mut latencies) = {
@@ -144,36 +204,13 @@ impl HostHalf for DecideHost {
         if let Some(decide) = host.decide(services.get::<Upstream>()) {
             services.offer(crate::SERVICE, decide);
         }
-    }
-
-    async fn act(
-        &self,
-        host: &Host,
-        action: serde_json::Value,
-        cx: &ScopedHostCx,
-    ) -> anyhow::Result<Option<serde_json::Value>> {
-        let Act::Key { key } = serde_json::from_value(action)?;
-        let key = key
-            .map(|key| key.trim().to_owned())
-            .filter(|key| !key.is_empty());
-        if let Some(path) = &host.path {
-            match &key {
-                Some(key) => {
-                    heiko_ai::files::write_private_async(path, key.as_bytes())
-                        .await?
-                }
-                None => match tokio::fs::remove_file(path).await {
-                    Err(error)
-                        if error.kind() != std::io::ErrorKind::NotFound =>
-                    {
-                        return Err(error.into());
-                    }
-                    _ => {}
-                },
-            }
+        if services.get::<Upstream>().is_none()
+            && let Some(keys) = &host.keys
+        {
+            services.offer(
+                heiko_ui_plugin::services::names::DECIDE_KEY,
+                keys.clone() as Arc<dyn KeyWriter>,
+            );
         }
-        *host.key.lock().expect("not poisoned") = key;
-        cx.refresh();
-        Ok(None)
     }
 }

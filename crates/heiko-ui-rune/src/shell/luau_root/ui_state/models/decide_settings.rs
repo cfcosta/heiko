@@ -6,18 +6,24 @@ use std::sync::{Arc, Mutex};
 use heiko_ui_client::binding::MountId;
 use heiko_ui_plugin::{
     OwnerId,
-    decide::{Data, NAME as PLUGIN_NAME},
+    credentials::{Edit, Target},
+    decide::{Data, KeyEdit, NAME as PLUGIN_NAME, Token},
 };
 use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use serde::Serialize;
-use serde_json::{Value, json};
 
 use crate::{
     RuneShellState,
     shell::luau_root::{
         display_capped,
-        plugin_helpers::{emit_plugin_act, is_desktop_local},
-        secret_slot::{SecretEntryState, SecretScope, take_and_wipe_input},
+        plugin_helpers::is_desktop_local,
+        secret_slot::{
+            self,
+            Progress,
+            SecretEntryState,
+            SecretScope,
+            take_and_wipe_input,
+        },
     },
 };
 
@@ -37,13 +43,17 @@ pub(crate) struct View {
     #[serde(flatten)]
     data: Data,
     editable: bool,
+    save: Progress,
     has_key_slot: bool,
 }
 
-pub(crate) const MAX_KEY_BYTES: usize = 4096;
+pub(crate) const MAX_KEY_BYTES: usize =
+    heiko_ui_plugin::credentials::KeyValue::MAX_BYTES;
 const KEY_INPUT_PREFIX: &str = "__heiko-decide-key-entry-";
-const INVALID_KEY_ERROR: &str =
-    "Enter a valid TypeSafe key without spaces or control characters.";
+fn editable(state: &RuneShellState) -> bool {
+    is_desktop_local(state, true)
+        && secret_slot::progress(state, &Target::Decide) != Progress::Pending
+}
 
 #[derive(PartialEq)]
 pub(crate) struct EntryScope {
@@ -66,7 +76,7 @@ impl EntryScope {
         state: &RuneShellState,
         workspace: &HeadlessWorkspace,
     ) -> Option<Self> {
-        (is_desktop_local(state, true)
+        (editable(state)
             && placement_for(workspace.route()).is_some()
             && matches!(status(workspace), Data::Unconfigured))
         .then(|| Self {
@@ -98,16 +108,17 @@ pub(crate) fn open_entry(state: &mut RuneShellState) {
 }
 
 pub(crate) fn forget(state: &mut RuneShellState) {
-    if is_desktop_local(state, true)
+    if editable(state)
         && state.with_workspace(|ws| {
             placement_for(ws.route()).is_some()
                 && matches!(status(ws), Data::Configured { .. })
         })
     {
-        emit_plugin_act(
+        secret_slot::submit(
             state,
-            PLUGIN_NAME,
-            json!({ "do": "key", "key": Value::Null }),
+            Edit::Decide {
+                edit: KeyEdit::Remove,
+            },
         );
     }
 }
@@ -131,7 +142,8 @@ pub(crate) fn capture(
     Some(View {
         placement,
         data,
-        editable: is_desktop_local(state, true)
+        save: secret_slot::progress(state, &Target::Decide),
+        editable: editable(state)
             && matches!(
                 status(ws),
                 Data::Unconfigured | Data::Configured { .. }
@@ -162,22 +174,16 @@ pub(crate) fn confirm_key(
         .expect("decide key entry state")
         .submit(state, ticket, |state, _, [field]| {
             let raw = take_and_wipe_input(state, field);
-            let token = raw.trim();
-            if token.is_empty()
-                || token.len() > MAX_KEY_BYTES
-                || token.chars().any(|c| c.is_control() || c.is_whitespace())
-            {
-                return Err(INVALID_KEY_ERROR);
-            }
-            Ok(token.to_owned())
+            Token::parse(&raw)
         })
     else {
         return;
     };
-    emit_plugin_act(
+    secret_slot::submit(
         state,
-        PLUGIN_NAME,
-        json!({ "do": "key", "key": valid_key }),
+        Edit::Decide {
+            edit: KeyEdit::Add { value: valid_key },
+        },
     );
 }
 

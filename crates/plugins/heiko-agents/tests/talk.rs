@@ -639,8 +639,10 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
                 original.id,
                 "github".to_owned().try_into().unwrap(),
                 heiko_ui_plugin::agents::KeyEdit::Add {
-                    value: heiko_ui_plugin::agents::KeyValue::parse("secret-a")
-                        .unwrap(),
+                    value: heiko_ui_plugin::credentials::KeyValue::parse(
+                        "secret-a",
+                    )
+                    .unwrap(),
                 },
             )
             .await

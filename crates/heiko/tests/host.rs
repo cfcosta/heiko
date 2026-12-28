@@ -1728,14 +1728,49 @@ fn a_view_fetch_cannot_create_an_agent() {
     assert_eq!(host.block_on(host.catalog()).owners().count(), 2);
 }
 
+fn edit_local_key(
+    host: &Host,
+    channels: &mut heiko_ui::host::HostChannels,
+    change: heiko_ui_plugin::credentials::Edit,
+    canary: &str,
+) -> Option<String> {
+    use heiko_ui::host::HostOut;
+    use heiko_ui_plugin::client_surface::OperationId;
+    use heiko_ui_state::{PhoneEvent, WorkspaceEvent, update::HostUpdate};
+    let request = OperationId::new();
+    let plugin = change.target().plugin();
+    let event = WorkspaceEvent::EditKey { change, request };
+    let metadata = serde_json::to_value(&event).unwrap();
+    assert!(!metadata.to_string().contains(canary));
+    assert!(!format!("{event:?}").contains(canary));
+    assert!(serde_json::from_value::<WorkspaceEvent>(metadata).is_err());
+    assert!(PhoneEvent::try_from(event.clone()).is_err());
+    channels.events_tx.send(event);
+    host.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let HostOut::Update(HostUpdate::PluginActionFinished(
+                    receipt,
+                )) = channels.updates_rx.recv().await.unwrap().0
+                    && receipt.request == request
+                {
+                    assert_eq!(receipt.plugin, plugin);
+                    assert!(!format!("{receipt:?}").contains(canary));
+                    break receipt.error;
+                }
+            }
+        })
+        .await
+        .expect("key receipt")
+    })
+}
+
 #[test]
 fn only_the_local_key_editor_can_change_agent_credentials() {
-    use heiko_ui::host::HostOut;
     use heiko_ui_plugin::{
-        agents::{KeyEdit, KeyValue},
-        client_surface::OperationId,
+        agents::KeyEdit,
+        credentials::{Edit, KeyValue},
     };
-    use heiko_ui_state::{PhoneEvent, WorkspaceEvent, update::HostUpdate};
     use serde_json::json;
     let root = tempfile::tempdir().unwrap();
     let (host, events) = reopen(root.path(), ScriptedModel::new());
@@ -1744,36 +1779,16 @@ fn only_the_local_key_editor_can_change_agent_credentials() {
     let (host, mut channels) = host.drive(events);
     let canary = "private-editor-value";
     let mut send = |edit| {
-        let request = OperationId::new();
-        let event = WorkspaceEvent::AgentKey {
-            agent,
-            name: "github".to_owned().try_into().unwrap(),
-            edit,
-            request,
-        };
-        let metadata = serde_json::to_value(&event).unwrap();
-        assert!(!metadata.to_string().contains(canary));
-        assert!(!format!("{event:?}").contains(canary));
-        assert!(serde_json::from_value::<WorkspaceEvent>(metadata).is_err());
-        assert!(PhoneEvent::try_from(event.clone()).is_err());
-        channels.events_tx.send(event);
-        host.block_on(async {
-            tokio::time::timeout(Duration::from_secs(5), async {
-                loop {
-                    if let HostOut::Update(HostUpdate::PluginActionFinished(
-                        receipt,
-                    )) = channels.updates_rx.recv().await.unwrap().0
-                        && receipt.request == request
-                    {
-                        assert_eq!(receipt.plugin, heiko_agents::NAME);
-                        assert!(!format!("{receipt:?}").contains(canary));
-                        break receipt.error;
-                    }
-                }
-            })
-            .await
-            .expect("key receipt")
-        })
+        edit_local_key(
+            &host,
+            &mut channels,
+            Edit::Agent {
+                agent,
+                name: "github".to_owned().try_into().unwrap(),
+                edit,
+            },
+            canary,
+        )
     };
     let add = || KeyEdit::Add {
         value: KeyValue::parse(canary).unwrap(),
@@ -1802,6 +1817,64 @@ fn only_the_local_key_editor_can_change_agent_credentials() {
     assert!(host.block_on(store(peer).read()).unwrap().is_empty());
     assert_eq!(send(KeyEdit::Remove), None);
     assert!(host.block_on(store(agent).read()).unwrap().is_empty());
+}
+
+#[test]
+fn decision_keys_are_local_and_unreadable_credentials_are_preserved() {
+    use heiko_ui_plugin::{
+        credentials::Edit,
+        decide::{Data, KeyEdit, NAME, Token},
+    };
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("config/typesafe-key");
+    let canary = "private-typesafe-key";
+    let add = || Edit::Decide {
+        edit: KeyEdit::Add {
+            value: Token::parse(canary).unwrap(),
+        },
+    };
+    let remove = || Edit::Decide {
+        edit: KeyEdit::Remove,
+    };
+    let status = |host: &Host| {
+        host.block_on(host.catalog()).plugin_data[NAME]
+            .get::<Data>()
+            .clone()
+    };
+    {
+        let (host, events) = reopen(root.path(), ScriptedModel::new());
+        let (host, mut channels) = host.drive(events);
+        assert_eq!(status(&host), Data::Unconfigured);
+        let _ = host.block_on(
+            host.plugin_act(NAME, json!({"do":"key","key":"forged"})),
+        );
+        assert!(!path.exists());
+        assert_eq!(edit_local_key(&host, &mut channels, add(), canary), None);
+        assert!(matches!(status(&host), Data::Configured { .. }));
+        assert!(edit_local_key(&host, &mut channels, add(), canary).is_some());
+        let _ = host
+            .block_on(host.plugin_act(NAME, json!({"do":"key","key":null})));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), canary);
+    }
+    {
+        let (host, events) = reopen(root.path(), ScriptedModel::new());
+        assert!(matches!(status(&host), Data::Configured { .. }));
+        let (host, mut channels) = host.drive(events);
+        assert_eq!(
+            edit_local_key(&host, &mut channels, remove(), canary),
+            None
+        );
+        assert!(!path.exists());
+        assert_eq!(status(&host), Data::Unconfigured);
+    }
+    std::fs::write(&path, "invalid token").unwrap();
+    let (host, events) = reopen(root.path(), ScriptedModel::new());
+    let (host, mut channels) = host.drive(events);
+    assert_eq!(status(&host), Data::Unreadable);
+    assert!(edit_local_key(&host, &mut channels, add(), canary).is_some());
+    assert!(edit_local_key(&host, &mut channels, remove(), canary).is_some());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "invalid token");
 }
 
 fn register(host: &Host, name: &str) -> heiko_agents::AgentId {

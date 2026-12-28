@@ -417,19 +417,17 @@ pub(super) fn handle_workspace_event(
                 },
             );
         }
-        WorkspaceEvent::AgentKey {
-            agent,
-            name,
-            edit,
-            request,
-        } => {
+        WorkspaceEvent::EditKey { change, request } => {
+            let plugin = change.target().plugin();
             ctx.spawn_result(
-                async move |host| host.edit_agent_key(agent, name, edit).await,
-                move |result| HostUpdate::plugin_action_finished(
-                    heiko_ui_plugin::agents::NAME.to_owned(),
-                    request,
-                    result.err().map(|_| "Could not save this key. Check the agent and try again.".to_owned()),
-                ),
+                async move |host| host.edit_key(change).await,
+                move |result| {
+                    HostUpdate::plugin_action_finished(
+                        plugin.to_owned(),
+                        request,
+                        result.err().map(|_| "Could not save this key. Check its current status and try again.".to_owned()),
+                    )
+                },
             );
         }
         WorkspaceEvent::PluginAct {

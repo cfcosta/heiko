@@ -3,7 +3,7 @@
 
 mod keys;
 mod overview;
-pub use keys::{KeyEdit, KeyValue, KeyWriter};
+pub use keys::{KeyEdit, KeyWriter};
 pub mod work;
 
 use heiko_clock::ScheduleCadence;

@@ -39,7 +39,7 @@ mod plugin_helpers;
 pub(crate) use plugin_helpers::plugin_scope_denied;
 mod scoped_plugin;
 pub(crate) use scoped_plugin::Scope as ScreenScope;
-mod secret_slot;
+pub(crate) mod secret_slot;
 mod slot_mounts;
 pub(crate) mod ui_dispatch;
 pub(crate) mod ui_state;

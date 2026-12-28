@@ -64,20 +64,14 @@ end
 local function expect_edit(app, kind, name)
 	local events = app:take_events()
 	t.equal(#events, 1, "one native key edit")
-	local event = events[1].AgentKey
+	local event = events[1].EditKey
 	assert(event and event.request, "missing native key receipt id")
-	t.equal(
-		events[1],
-		{
-			AgentKey = {
-				agent = fixtures.actor("triage-bot"),
-				edit = { kind = kind },
-				name = name,
-				request = event.request,
-			},
+	t.equal(events[1], {
+		EditKey = {
+			change = { target = "agent", agent = fixtures.actor("triage-bot"), edit = { kind = kind }, name = name },
+			request = event.request,
 		},
-		"the secret must be absent from every serialized field"
-	)
+	}, "the secret must be absent from every serialized field")
 	return event.request
 end
 
@@ -249,7 +243,7 @@ t.screen("client_agent_keys cancels cleanly on navigation and never leaks secret
 	-- Navigating away before confirm cancels entry with zero emitted actions.
 	click_button(app, "Back")
 	for _, event in ipairs(app:take_events()) do
-		assert(not event.PluginAct and not event.AgentKey, "navigation cannot edit a key")
+		assert(not event.PluginAct and not event.EditKey, "navigation cannot edit a key")
 	end
 	assert_no_canary(app, CANARY_CANCEL)
 	assert_no_canary(app, CANARY_INJECTED)

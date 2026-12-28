@@ -37,6 +37,12 @@ local function render_card(
 		kit.caption(summary(decide.status)),
 	}
 
+	if decide.save == "pending" then
+		table.insert(items, kit.caption("Saving key…"))
+	elseif decide.save == "failed" then
+		table.insert(items, kit.caption("Could not save key. Please try again.", "warn"))
+	end
+
 	local stats = decide.stats
 	if stats then
 		local line = string.format(

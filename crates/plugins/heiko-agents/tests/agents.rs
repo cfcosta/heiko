@@ -797,7 +797,10 @@ fn an_agent_names_its_secrets_and_the_person_fills_them() {
         QUIET,
         Settings::default(),
     ));
-    use heiko_ui_plugin::agents::{KeyEdit, KeyValue, KeyWriter};
+    use heiko_ui_plugin::{
+        agents::{KeyEdit, KeyWriter},
+        credentials::KeyValue,
+    };
 
     let writer = f.agents.downgrade();
     let change = |agent, edit| {

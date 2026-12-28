@@ -9,6 +9,23 @@ local click_button = ui.click_button
 local SYNTHETIC_KEY = "ts-synthetic-canary-370-never-leak"
 local INVALID_KEY = "bad key with spaces 370"
 
+local function check_edit(app, kind)
+	local events = app:take_events()
+	t.equal(#events, 1)
+	local request = events[1].EditKey.request
+	assert(request)
+	t.equal(events[1], { EditKey = { request = request, change = { target = "decide", edit = { kind = kind } } } })
+	app:assert_text("Saving key…")
+	app:host_update({ PluginActionFinished = { plugin = "heiko-decide", request = request } })
+	ui.assert_not_text(app, "Saving key…", "success clears the pending indicator")
+end
+
+local function no_edit(app)
+	for _, event in ipairs(app:take_events()) do
+		assert(not event.EditKey and not event.PluginAct, "only an explicit local confirmation edits keys")
+	end
+end
+
 local function publish_decide(app, decide_data)
 	local empty = json.decode("[]")
 	local plugin_data = json.decode("{}")
@@ -57,10 +74,7 @@ t.screen("client_decide_settings_navigates_saves_observes_and_forgets_from_model
 		app:type(SYNTHETIC_KEY)
 		assert_no_canary(app, SYNTHETIC_KEY)
 		click_button(app, "Save key")
-		local models_save = ui.plugin_actions(app, "heiko-decide")
-		t.equal(#models_save, 1, layout .. ": Models save emits one PluginAct")
-		t.equal(models_save[1]["do"], "key")
-		t.equal(models_save[1].key, SYNTHETIC_KEY)
+		check_edit(app, "add")
 		assert_no_canary(app, SYNTHETIC_KEY)
 
 		-- Observe configured status and safe usage summary line on Models.
@@ -72,10 +86,7 @@ t.screen("client_decide_settings_navigates_saves_observes_and_forgets_from_model
 		-- Forget from Models placement.
 		app:take_events()
 		click_button(app, "Remove")
-		local models_forget = ui.plugin_actions(app, "heiko-decide")
-		t.equal(#models_forget, 1, layout .. ": Models forget emits one PluginAct")
-		t.equal(models_forget[1]["do"], "key")
-		t.equal(models_forget[1].key, json.null)
+		check_edit(app, "remove")
 
 		-- Navigate to the dedicated TypeSafe key page and repeat lifecycle.
 		click_button(app, "Open key page")
@@ -92,8 +103,7 @@ t.screen("client_decide_settings_navigates_saves_observes_and_forgets_from_model
 		app:type(SYNTHETIC_KEY)
 		assert_no_canary(app, SYNTHETIC_KEY)
 		click_button(app, "Save key")
-		local keypage_save = ui.plugin_actions(app, "heiko-decide")
-		t.equal(keypage_save, models_save, layout .. ": KeyPage and Models emit identical save op")
+		check_edit(app, "add")
 		assert_no_canary(app, SYNTHETIC_KEY)
 
 		publish_decide(app, configured_payload())
@@ -103,8 +113,7 @@ t.screen("client_decide_settings_navigates_saves_observes_and_forgets_from_model
 
 		app:take_events()
 		click_button(app, "Remove")
-		local keypage_forget = ui.plugin_actions(app, "heiko-decide")
-		t.equal(keypage_forget, models_forget, layout .. ": KeyPage and Models emit identical forget op")
+		check_edit(app, "remove")
 	end
 end)
 
@@ -115,24 +124,24 @@ t.screen("client_decide_settings_rejects_scope_change_stale_success_invalid_and_
 	ui.open_accounts(app)
 	publish_decide(app, { status = "unconfigured" })
 
-	-- Invalid key is rejected without leaking the input or emitting PluginAct.
+	-- Invalid key is rejected without emitting a key edit.
 	app:take_events()
 	click_button(app, "Add TypeSafe key")
 	app:click("decide-key-input")
 	app:type(INVALID_KEY)
 	assert_no_canary(app, INVALID_KEY)
 	click_button(app, "Save key")
-	t.equal(#ui.plugin_actions(app, "heiko-decide"), 0, "invalid key must not emit PluginAct")
+	no_edit(app)
 	app:assert_text("Enter a valid TypeSafe key without spaces or control characters.")
 	assert_no_canary(app, INVALID_KEY)
 
-	-- Scope change before confirm cancels key entry without emitting PluginAct.
+	-- Scope change before confirm cancels key entry without emitting a key edit.
 	app:click("decide-key-input")
 	app:type(SYNTHETIC_KEY)
 	assert_no_canary(app, SYNTHETIC_KEY)
 	click_button(app, "Open key page")
 	ui.assert_default_root(app, 'Plugin { plugin: "heiko-decide", page: "key", params: {} }')
-	t.equal(#ui.plugin_actions(app, "heiko-decide"), 0, "navigating away before confirm must not emit PluginAct")
+	no_edit(app)
 	assert_no_canary(app, SYNTHETIC_KEY)
 	ui.assert_not_hittable(app, "decide-key-input", "key input must close across scope change")
 
@@ -143,7 +152,7 @@ t.screen("client_decide_settings_rejects_scope_change_stale_success_invalid_and_
 		ui.assert_not_text(app, "Add TypeSafe key", "unreadable state must disable key entry")
 		ui.assert_not_text(app, "Remove", "unreadable state must disable forget")
 		ui.assert_not_hittable(app, "decide-key-input", "unreadable state must not mount key input")
-		t.equal(#ui.plugin_actions(app, "heiko-decide"), 0, "unreadable state must not auto-replace key")
+		no_edit(app)
 		app:assert_layout_clean()
 	end
 	unreadable(nil)

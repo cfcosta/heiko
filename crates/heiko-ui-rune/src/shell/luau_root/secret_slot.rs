@@ -12,9 +12,48 @@ use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
     theme::{Theme, Type, sp, text_style},
 };
+use heiko_ui_plugin::{
+    client_surface::OperationId,
+    credentials::{Edit, Target},
+};
+use heiko_ui_state::WorkspaceEvent;
 use rune::{El, TextEdit, col, edit_access, row, text, text_input};
 
-use crate::RuneShellState;
+use crate::{
+    RuneShellState,
+    state::submission::{Save, Status},
+};
+
+pub(crate) type Saves = std::collections::HashMap<Target, Save<()>>;
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Progress {
+    Ready,
+    Pending,
+    Failed,
+}
+
+pub(super) fn progress(state: &RuneShellState, target: &Target) -> Progress {
+    match state.key_saves.get(target).map(|save| &save.status) {
+        Some(Status::Pending { .. }) => Progress::Pending,
+        Some(Status::Failed(_)) => Progress::Failed,
+        None => Progress::Ready,
+    }
+}
+
+pub(super) fn submit(state: &mut RuneShellState, change: Edit) {
+    let target = change.target();
+    let request = OperationId::new();
+    let status = Status::Pending {
+        plugin: target.plugin(),
+        request,
+    };
+    state.key_saves.insert(target, Save { draft: (), status });
+    state
+        .pending_workspace_events
+        .push(WorkspaceEvent::EditKey { change, request });
+}
 
 /// Overwrites and removes a single secret input buffer from both
 /// `plugin_inputs` and `synced_plugin_inputs`.

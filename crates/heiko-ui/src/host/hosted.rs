@@ -234,18 +234,30 @@ impl Host {
         }
     }
 
-    pub(super) async fn edit_agent_key(
+    pub(super) async fn edit_key(
         &self,
-        agent: heiko_ui_plugin::agents::AgentId,
-        name: heiko_ui_plugin::agents::SecretName,
-        edit: heiko_ui_plugin::agents::KeyEdit,
+        change: heiko_ui_plugin::credentials::Edit,
     ) -> anyhow::Result<()> {
-        let writer = self
-            .provided(Services::default())
-            .get::<Arc<dyn heiko_ui_plugin::agents::KeyWriter>>()
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("Agent keys unavailable"))?;
-        writer.edit(agent, name, edit).await
+        use heiko_ui_plugin::{agents, credentials::Edit, decide};
+        let services = self.provided(Services::default());
+        match change {
+            Edit::Agent { agent, name, edit } => {
+                services
+                    .get::<Arc<dyn agents::KeyWriter>>()
+                    .ok_or_else(|| anyhow::anyhow!("Agent keys unavailable"))?
+                    .edit(agent, name, edit)
+                    .await
+            }
+            Edit::Decide { edit } => {
+                services
+                    .get::<Arc<dyn decide::KeyWriter>>()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("TypeSafe keys unavailable")
+                    })?
+                    .edit(edit)
+                    .await
+            }
+        }
     }
 
     fn agent_directory(
