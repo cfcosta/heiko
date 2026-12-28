@@ -1254,7 +1254,7 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     ));
     assert!(keyed.value().to_string().contains("keyed"), "{keyed:?}");
     // Its buttons act in the project the page shows.
-    assert!(tree.contains("luau-project/greet/drop"), "{tree}");
+    assert!(tree.contains("luau-owner/greet/drop"), "{tree}");
     // Page data cannot turn an application fetch into a personal one.
     let params = serde_json::from_value(
         serde_json::json!({"project":"personal","scope":"personal"}),
@@ -1534,7 +1534,7 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     assert!(tree.contains("named Personal"), "{tree}");
     assert!(tree.contains("checkout nil"), "{tree}");
     assert!(tree.contains("here nil"), "{tree}");
-    assert!(tree.contains("luau-project/greet/tick"), "{tree}");
+    assert!(tree.contains("luau-owner/greet/tick"), "{tree}");
     // Its links open its pages of that project.
     assert!(tree.contains(r#""project":"personal""#), "{tree}");
 }

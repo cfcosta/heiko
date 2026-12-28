@@ -208,10 +208,8 @@ pub(super) fn declared<'a>(
     tool: &str,
 ) -> Option<&'a ToolSpec> {
     overview
-        .plugins
-        .iter()
-        .filter_map(|entry| entry.declaration())
-        .flat_map(|declaration| &declaration.tools)
+        .active()
+        .flat_map(|package| &package.declaration.tools)
         .find(|spec| spec.name == tool)
 }
 

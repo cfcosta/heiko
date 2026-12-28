@@ -2445,7 +2445,7 @@ mod tests {
         for local in [
             "luau/peer/accept",
             "luau-app/peer/grant",
-            "luau-project/peer/close",
+            "luau-owner/peer/close",
         ] {
             let button = Node::lower(
                 &json!({"piece": "button", "action": local}),

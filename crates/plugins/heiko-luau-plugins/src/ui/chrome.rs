@@ -25,10 +25,10 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::{
-    embed::{LUAU_PROJECT, embed_page, prefix},
+    embed::{LUAU_OWNER, embed_page, prefix},
     pages::{PageParams, entry_link, page_link},
 };
-use crate::{EntryState, Overview, PluginOrigin};
+use crate::{Overview, PluginOrigin};
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -156,22 +156,17 @@ fn non_empty(value: Option<String>) -> Option<String> {
 /// plugin draws none: setup runs before theirs load.
 pub(super) fn setup_steps(overview: &Overview) -> Vec<SetupView> {
     overview
-        .plugins
-        .iter()
+        .active()
         .filter_map(|entry| {
-            let EntryState::Active {
-                origin:
-                    PluginOrigin::BuiltIn {
-                        setup: Some(setup), ..
-                    },
-                ..
-            } = &entry.state
+            let PluginOrigin::BuiltIn {
+                setup: Some(setup), ..
+            } = entry.origin
             else {
                 return None;
             };
             let raw: RawSetupStep =
                 serde_json::from_value(setup.clone()).ok()?;
-            let plugin = entry.name.as_str();
+            let plugin = entry.name;
             let body = embed_page(&raw.body, plugin, Scope::App);
             Some(SetupView {
                 step: crate::interned(&format!(
@@ -201,15 +196,11 @@ pub(super) fn setup_step(overview: &Overview, nth: usize) -> Option<SetupView> {
 /// `app` keeps.
 pub(super) fn models_section(overview: &Overview) -> Option<Node> {
     let sections: Vec<Node> = overview
-        .plugins
-        .iter()
+        .active()
         .filter_map(|entry| {
-            let EntryState::Active { app: Some(app), .. } = &entry.state else {
-                return None;
-            };
-            let models = app.models.as_ref()?;
+            let models = entry.app?.models.as_ref()?;
             (!models.is_null())
-                .then(|| embed_page(models, &entry.name, Scope::App))
+                .then(|| embed_page(models, entry.name, Scope::App))
         })
         .collect();
     (!sections.is_empty()).then(|| Node::stack(sections))
@@ -224,13 +215,10 @@ pub(super) fn owner_nav_entries<'a>(
     kept: Option<&'a crate::OwnerValues>,
     owner: OwnerId,
 ) -> impl Iterator<Item = NavEntry> + 'a {
-    overview.plugins.iter().filter_map(move |entry| {
-        let EntryState::Active { declaration, .. } = &entry.state else {
-            return None;
-        };
-        let nav = declaration.owner_nav.as_ref()?;
-        let to = page_link(&entry.name, &nav.page, Scope::Owner(owner));
-        Some(nav_entry(nav, to, kept.and_then(|v| v.0.get(&entry.name))))
+    overview.active().filter_map(move |entry| {
+        let nav = entry.declaration.owner_nav.as_ref()?;
+        let to = page_link(entry.name, &nav.page, Scope::Owner(owner));
+        Some(nav_entry(nav, to, kept.and_then(|v| v.0.get(entry.name))))
     })
 }
 
@@ -253,11 +241,8 @@ pub(super) fn composer_hint(
     overview: &Overview,
     kept: Option<&crate::OwnerValues>,
 ) -> Option<ComposerHint> {
-    overview.plugins.iter().find_map(|entry| {
-        let EntryState::Active { .. } = &entry.state else {
-            return None;
-        };
-        let composer = kept?.0.get(&entry.name)?.get("composer")?;
+    overview.active().find_map(|entry| {
+        let composer = kept?.0.get(entry.name)?.get("composer")?;
         let raw: RawComposerHint =
             serde_json::from_value(composer.clone()).ok()?;
         let placeholder = raw.placeholder.trim();
@@ -277,20 +262,17 @@ pub(super) fn inbox_items(
     owner: OwnerId,
 ) -> Vec<InboxItem> {
     let mut notices = Vec::new();
-    for entry in &overview.plugins {
-        let EntryState::Active { app, .. } = &entry.state else {
-            continue;
-        };
-        let local = kept.and_then(|kept| kept.0.get(&entry.name));
-        let global = app.as_ref().map(|app| &app.value);
+    for entry in overview.active() {
+        let local = kept.and_then(|kept| kept.0.get(entry.name));
+        let global = entry.app.map(|app| &app.value);
         for (scope, value) in
             [(Scope::Owner(owner), local), (Scope::App, global)]
         {
             if let Some(items) = value.and_then(|v| v["inbox"].as_array()) {
                 notices.extend(
-                    items.iter().filter_map(|item| {
-                        inbox_item(&entry.name, item, scope)
-                    }),
+                    items
+                        .iter()
+                        .filter_map(|item| inbox_item(entry.name, item, scope)),
                 );
             }
         }
@@ -388,15 +370,12 @@ pub(super) fn issue_book(
     kept: Option<&crate::OwnerValues>,
     owner: OwnerId,
 ) -> Option<IssueBook> {
-    overview.plugins.iter().find_map(|entry| {
-        let EntryState::Active { .. } = &entry.state else {
-            return None;
-        };
-        let issues = &kept?.0.get(&entry.name)?["issues"];
+    overview.active().find_map(|entry| {
+        let issues = &kept?.0.get(entry.name)?["issues"];
         let (mut book, views) = crate::issue_book::parse(issues)?;
         let own = |action: &mut String| {
             if !action.is_empty() {
-                *action = format!("{LUAU_PROJECT}{}/{action}", entry.name);
+                *action = format!("{LUAU_OWNER}{}/{action}", entry.name);
             }
         };
         if let Some(save) = &mut book.save {
@@ -427,7 +406,7 @@ pub(super) fn issue_book(
                 Some(IssueView {
                     label: view.label,
                     link: contributed_link(
-                        &entry.name,
+                        entry.name,
                         Scope::Owner(owner),
                         view.target,
                     ),
@@ -443,8 +422,8 @@ pub(super) fn app_waiting(
     overview: &Overview,
 ) -> Option<heiko_ui_plugin::Waiting> {
     let mut groups = Vec::new();
-    for entry in &overview.plugins {
-        let EntryState::Active { app: Some(app), .. } = &entry.state else {
+    for entry in overview.active() {
+        let Some(app) = entry.app else {
             continue;
         };
         let Some(waiting) = app.value.get("waiting").filter(|v| !v.is_null())
@@ -455,7 +434,7 @@ pub(super) fn app_waiting(
             serde_json::from_value::<heiko_ui_plugin::Waiting>(waiting.clone())
         {
             groups.extend(parsed.groups.into_iter().map(|mut group| {
-                group.to = group.to.from(&entry.name);
+                group.to = group.to.from(entry.name);
                 group
             }));
         }
@@ -471,17 +450,15 @@ pub(super) fn app_run_status<'a>(
     owner: OwnerId,
 ) -> impl Iterator<Item = heiko_ui_plugin::PluginStatus> + 'a {
     let key = owner.to_string();
-    overview.plugins.iter().filter_map(move |entry| {
-        let EntryState::Active { app: Some(app), .. } = &entry.state else {
-            return None;
-        };
+    overview.active().filter_map(move |entry| {
+        let app = entry.app?;
         let status = app
             .value
             .get("run_status")?
             .get(&key)
             .filter(|v| !v.is_null())?;
         let raw: RawRunStatus = serde_json::from_value(status.clone()).ok()?;
-        let name = raw.name.unwrap_or_else(|| entry.name.clone());
+        let name = raw.name.unwrap_or_else(|| entry.name.to_owned());
         let tone = raw.tone.as_deref().map_or(
             heiko_ui_data::theme::Tone::Quiet,
             heiko_ui_data::theme::Tone::from_luau_name,
@@ -498,18 +475,12 @@ pub(super) fn app_run_status<'a>(
 pub(super) fn nav_entries(
     overview: &Overview,
 ) -> impl Iterator<Item = NavEntry> + '_ {
-    overview.plugins.iter().filter_map(|entry| {
-        let EntryState::Active {
-            declaration, app, ..
-        } = &entry.state
-        else {
-            return None;
-        };
-        let nav = declaration.nav.as_ref()?;
+    overview.active().filter_map(|entry| {
+        let nav = entry.declaration.nav.as_ref()?;
         let to = match &nav.page {
-            Some(page) => page_link(&entry.name, page, Scope::App),
-            None => entry_link(&entry.name),
+            Some(page) => page_link(entry.name, page, Scope::App),
+            None => entry_link(entry.name),
         };
-        Some(nav_entry(nav, to, app.as_ref().map(|app| &app.value)))
+        Some(nav_entry(nav, to, entry.app.map(|app| &app.value)))
     })
 }

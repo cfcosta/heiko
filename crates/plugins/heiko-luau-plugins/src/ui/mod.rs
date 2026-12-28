@@ -18,9 +18,11 @@ use heiko_ui_plugin::{
     step::{Body, Step},
     tree::{Node, Tone},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use crate::{Act, ActionReply, Declaration, LuauSettings, NAME, Overview};
+#[cfg(test)]
+use crate::Declaration;
+use crate::{Act, ActionReply, LuauSettings, NAME, Overview};
 
 mod actions;
 mod chrome;
@@ -32,7 +34,8 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use actions::{kernel_action, luau_action, reveal};
+#[cfg(test)]
+use actions::kernel_action;
 #[cfg(test)]
 use chrome::setup_step;
 use chrome::{
@@ -46,7 +49,9 @@ use chrome::{
 };
 pub use commands::read_command;
 use commands::{command_popover, commands, run_command, start_plugin_chat};
-use embed::{ANSWER, LUAU, LUAU_APP, LUAU_PROJECT, allow_card};
+#[cfg(test)]
+use embed::LUAU;
+use embed::{ANSWER, allow_card};
 pub use embed::{PAGE_PARAM, PROJECT_PARAM, embed, embed_page};
 /// The page of the person's own plugins, and, with an entry, of one.
 pub use heiko_ui_plugin::luau::catalog::MANAGER_PAGE as PAGE;
@@ -102,96 +107,15 @@ impl UiPlugin for LuauPluginsUi {
         args: &Value,
         view: &mut ViewCx<'_, Self>,
     ) {
-        let plugin_caps = |plugin: &str| -> (Declaration, bool) {
-            view.data
-                .plugins
-                .iter()
-                .find(|entry| entry.name == plugin)
-                .map(|entry| {
-                    (
-                        entry.declaration().cloned().unwrap_or_default(),
-                        entry.source() != crate::PackageSource::User,
-                    )
-                })
-                .unwrap_or_default()
-        };
         if action == ANSWER {
             if let Ok(reply) = serde_json::from_value(args.clone()) {
                 view.handle.act(Act::Answer(reply));
             }
-            return;
+        } else if action.starts_with("setting/") {
+            crate::pane::act(action, args, view);
+        } else if let Some(click) = actions::Click::parse(action, view) {
+            click.send(args, view);
         }
-        if let Some((plugin, own)) = action
-            .strip_prefix(LUAU)
-            .and_then(|rest| rest.split_once('/'))
-        {
-            let run = view.run.map(|run| run.id.clone());
-            let (decl, built_in) = plugin_caps(plugin);
-            if kernel_action(
-                own,
-                args,
-                run.as_ref(),
-                (&decl, built_in),
-                &view.handle,
-            ) {
-                return;
-            }
-            let Some(run) = run else { return };
-            luau_action(plugin, own, args, Some(run), view);
-            return;
-        }
-        if let Some((plugin, own)) = action
-            .strip_prefix(LUAU_APP)
-            .and_then(|rest| rest.split_once('/'))
-        {
-            if own == "heiko.reveal" {
-                reveal(plugin, args, view);
-                return;
-            }
-            // `ui.secret`'s Enter: the text to the store, past the plugin.
-            let (decl, built_in) = plugin_caps(plugin);
-            if kernel_action(own, args, None, (&decl, built_in), &view.handle) {
-                return;
-            }
-            view.handle.act(Act::PageAction {
-                scope: crate::Scope::App,
-                plugin: plugin.to_owned(),
-                action: own.to_owned(),
-                args: args.clone(),
-            });
-            return;
-        }
-        if let Some((plugin, own)) = action
-            .strip_prefix(LUAU_PROJECT)
-            .and_then(|rest| rest.split_once('/'))
-        {
-            let (decl, built_in) = plugin_caps(plugin);
-            if kernel_action(own, args, None, (&decl, built_in), &view.handle) {
-                return;
-            }
-            if let Some(owner) = view
-                .params
-                .get(PROJECT_PARAM)
-                .and_then(|key| key.parse().ok())
-            {
-                // With the page's own params, as an input's text comes
-                // alone: which issue a page shows, say.
-                let mut args = args.clone();
-                if let Value::Object(fields) = &mut args {
-                    fields.entry("params").or_insert_with(|| {
-                        json!(PageParams::from(view.params.clone()))
-                    });
-                }
-                view.handle.act_for_action(Act::PageAction {
-                    plugin: plugin.to_owned(),
-                    scope: crate::Scope::Owner(owner),
-                    action: own.to_owned(),
-                    args,
-                });
-            }
-            return;
-        }
-        crate::pane::act(action, args, view);
     }
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
@@ -254,13 +178,8 @@ impl UiPlugin for LuauPluginsUi {
                         let Some(name) = view.entry() else {
                             return "Your plugins".to_owned();
                         };
-                        let declared = view
-                            .data
-                            .plugins
-                            .iter()
-                            .find(|entry| entry.name == name)
-                            .and_then(|entry| entry.declaration());
-                        // Its settings, with no page named, keep its name.
+                        let declared =
+                            view.data.package(name).map(|p| p.declaration);
                         let of_project =
                             view.params.contains_key(PROJECT_PARAM);
                         let label = declared

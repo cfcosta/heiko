@@ -9,36 +9,21 @@ use heiko_ui_plugin::{
 use serde_json::{Value, json};
 
 use super::{LuauPluginsUi, actions::luau_action, embed::embed};
-use crate::{EntryState, Overview};
+use crate::Overview;
 
 /// The active plugins' slash commands, for the composer's menu.
 pub(super) fn commands(overview: &Overview) -> Vec<ListedCommand> {
-    overview
-        .plugins
-        .iter()
-        .filter_map(|entry| {
-            let EntryState::Active {
-                declaration, app, ..
-            } = &entry.state
-            else {
-                return None;
-            };
-            Some((entry.name.as_str(), declaration, app.as_deref()))
-        })
-        .flat_map(|(name, declaration, app)| {
-            let declared = declaration.commands.iter();
-            let listed = app.into_iter().flat_map(|app| &app.commands);
-            declared.chain(listed).map(move |command| ListedCommand {
-                name: command.name.clone(),
-                hint: if command.description.is_empty() {
-                    name.to_owned()
-                } else {
-                    command.description.clone()
-                },
-                args: command.args.clone(),
-                icon: Icon::named(&command.icon).unwrap_or(Icon::Plug),
-                popover: command.popover.is_some(),
-            })
+    available(overview)
+        .map(|(name, command)| ListedCommand {
+            name: command.name.clone(),
+            hint: if command.description.is_empty() {
+                name.to_owned()
+            } else {
+                command.description.clone()
+            },
+            args: command.args.clone(),
+            icon: Icon::named(&command.icon).unwrap_or(Icon::Plug),
+            popover: command.popover.is_some(),
         })
         .collect()
 }
@@ -97,24 +82,22 @@ pub(super) fn command_of<'a>(
     overview: &'a Overview,
     command: &str,
 ) -> Option<(&'a str, &'a crate::CommandSpec)> {
-    overview.plugins.iter().find_map(|entry| {
-        let EntryState::Active {
-            declaration, app, ..
-        } = &entry.state
-        else {
-            return None;
-        };
-        let spec = declaration
+    available(overview).find(|(_, spec)| spec.name == command)
+}
+
+fn available(
+    overview: &Overview,
+) -> impl Iterator<Item = (&str, &crate::CommandSpec)> {
+    overview.active().flat_map(|plugin| {
+        plugin
+            .declaration
             .commands
             .iter()
-            .chain(app.iter().flat_map(|app| &app.commands))
-            .find(|c| c.name == command)?;
-        Some((entry.name.as_str(), spec))
+            .chain(plugin.app.into_iter().flat_map(|app| &app.commands))
+            .map(move |spec| (plugin.name, spec))
     })
 }
 
-/// The popover of `command` while it is written: its pieces, as there
-/// is a decider key or not.
 pub(super) fn command_popover(
     command: &str,
     _args: &str,

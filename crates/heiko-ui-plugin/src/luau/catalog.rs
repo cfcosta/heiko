@@ -739,7 +739,33 @@ pub struct Entry {
     pub tests: Vec<TestResult>,
 }
 
+/// The parts of one running package that can contribute to the UI.
+#[derive(Clone, Copy, Debug)]
+pub struct ActivePackage<'a> {
+    pub name: &'a str,
+    pub declaration: &'a Declaration,
+    pub app: Option<&'a AppView>,
+    pub origin: &'a PluginOrigin,
+}
+
 impl Entry {
+    fn active(&self) -> Option<ActivePackage<'_>> {
+        let EntryState::Active {
+            declaration,
+            app,
+            origin,
+        } = &self.state
+        else {
+            return None;
+        };
+        Some(ActivePackage {
+            name: &self.name,
+            declaration,
+            app: app.as_deref(),
+            origin,
+        })
+    }
+
     /// A package can be enabled while its current build is failing.
     pub fn enabled(&self) -> bool {
         !matches!(self.state, EntryState::Disabled { .. })
@@ -756,18 +782,12 @@ impl Entry {
 
     /// Declaration at trunk, when the plugin loaded.
     pub fn declaration(&self) -> Option<&Declaration> {
-        match &self.state {
-            EntryState::Active { declaration, .. } => Some(declaration),
-            _ => None,
-        }
+        Some(self.active()?.declaration)
     }
 
     /// App view, when active and holding one.
     pub fn app(&self) -> Option<&AppView> {
-        match &self.state {
-            EntryState::Active { app, .. } => app.as_deref(),
-            _ => None,
-        }
+        self.active()?.app
     }
 
     pub fn source(&self) -> PackageSource {
@@ -826,6 +846,16 @@ pub struct Overview {
     /// The host's active Luau title policies, independently of plugin enablement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title_policy: Option<crate::title::TitlePolicy>,
+}
+
+impl Overview {
+    pub fn active(&self) -> impl Iterator<Item = ActivePackage<'_>> {
+        self.plugins.iter().filter_map(Entry::active)
+    }
+
+    pub fn package(&self, name: &str) -> Option<ActivePackage<'_>> {
+        self.active().find(|p| p.name == name)
+    }
 }
 
 #[cfg(test)]

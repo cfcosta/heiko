@@ -61,12 +61,10 @@ pub(super) fn page(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
     let Some(entry) = view.entry() else {
         return Node::empty();
     };
-    let app = view
-        .data
-        .plugins
-        .iter()
-        .find(|p| p.name == entry)
-        .and_then(|p| p.app());
+    let Some(package) = view.data.package(entry) else {
+        return Node::empty();
+    };
+    let app = package.app;
     let Some(page) = view.params.get(PAGE_PARAM) else {
         return app
             .and_then(|app| app.page.as_ref())
@@ -106,16 +104,11 @@ pub(super) fn page_drafts(
     plugin: &str,
     view: &ViewCx<'_, LuauPluginsUi>,
 ) -> BTreeMap<String, String> {
-    let Some(declaration) = view
-        .data
-        .plugins
-        .iter()
-        .find(|entry| entry.name == plugin)
-        .and_then(|entry| entry.declaration())
-    else {
+    let Some(package) = view.data.package(plugin) else {
         return BTreeMap::new();
     };
-    declaration
+    package
+        .declaration
         .drafts
         .iter()
         .filter_map(|id| {

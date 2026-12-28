@@ -494,14 +494,14 @@ fn what_a_plugin_keeps_as_inbox_is_its_items_there() {
                 actions: vec![
                     InboxAction {
                         label: "Send it back".into(),
-                        action: "luau-project/todo/send_back".into(),
+                        action: "luau-owner/todo/send_back".into(),
                         args: json!({ "id": 1 }),
                         primary: true,
                         said: "You sent it back".into(),
                     },
                     InboxAction {
                         label: "Let it through".into(),
-                        action: "luau-project/todo/let_through".into(),
+                        action: "luau-owner/todo/let_through".into(),
                         args: Value::Null,
                         primary: false,
                         said: String::new(),
@@ -720,7 +720,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
     let book = issue_book(&overview, Some(&kept), OwnerId::Personal).unwrap();
     let answer = |label: &str, action: &str| MoveAnswer {
         label: label.into(),
-        action: format!("luau-project/tracker/{action}"),
+        action: format!("luau-owner/tracker/{action}"),
         args: json!({ "move": "m1" }),
     };
     assert_eq!(
@@ -758,7 +758,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
                     github_issues: Vec::new(),
                     triage: vec![MoveAnswer {
                         label: "Close".into(),
-                        action: "luau-project/tracker/triage".into(),
+                        action: "luau-owner/tracker/triage".into(),
                         args: json!({ "issue": "is-1", "to": "done" }),
                     }],
                 },
@@ -798,9 +798,9 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
                     ),
                 },
             ],
-            save: Some("luau-project/tracker/save_issue".into()),
+            save: Some("luau-owner/tracker/save_issue".into()),
             link_github: None,
-            edit: Some("luau-project/tracker/edit_issue".into()),
+            edit: Some("luau-owner/tracker/edit_issue".into()),
         }
     );
     assert_eq!(book.in_column("ready").count(), 1);
@@ -1824,5 +1824,72 @@ fn approval_requires_a_complete_decision_before_contacting_the_host() {
         [Request::Act(
             json!({"act":"answer","run":"r","call":"c","allowed":false})
         )]
+    );
+}
+
+#[test]
+fn only_the_active_package_can_dispatch_an_action_or_submit_a_form() {
+    use std::{cell::RefCell, rc::Rc};
+
+    use heiko_ui_plugin::Request;
+
+    let entry = |name: &str, state| Entry {
+        name: name.into(),
+        version: String::new(),
+        description: String::new(),
+        state,
+        tests: vec![],
+    };
+    let source = crate::PackageSource::User;
+    let overview = Overview {
+        plugins: vec![
+            entry("off", EntryState::Disabled { source }),
+            entry("bad", EntryState::Failing { source }),
+            entry(
+                "broken",
+                EntryState::Broken {
+                    source,
+                    error: "syntax".into(),
+                },
+            ),
+            entry(
+                "live",
+                EntryState::Active {
+                    declaration: std::sync::Arc::new(Declaration::named(
+                        "live",
+                    )),
+                    app: None,
+                    origin: PluginOrigin::User {},
+                },
+            ),
+        ],
+        ..Overview::default()
+    };
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    let sink = sent.clone();
+    heiko_ui_plugin::testing::with_view(
+        &LuauPluginsUi,
+        overview,
+        Handle::new(NAME, Rc::new(move |_, req| sink.borrow_mut().push(req))),
+        |view| {
+            let send = |action: &str, view: &mut ViewCx<'_, LuauPluginsUi>| {
+                LuauPluginsUi.on_action(action, &json!({"text":"x"}), view)
+            };
+            for name in ["off", "bad", "broken", "missing"] {
+                send(&format!("luau-app/{name}/tick"), view);
+                send(&format!("luau/{name}/heiko.submit/input"), view);
+            }
+            // This surface has neither a selected owner nor a run.
+            send("luau-owner/live/heiko.submit/input", view);
+            send("luau/live/tick", view);
+            send("luau-app/live/", view);
+            assert!(sent.borrow().is_empty());
+            send("luau-app/live/tick", view);
+        },
+    );
+    let sent = sent.borrow();
+    assert!(
+        matches!(sent.as_slice(),[Request::Act(value)] if value["plugin"]=="live" && value["action"]=="tick"),
+        "{sent:?}"
     );
 }

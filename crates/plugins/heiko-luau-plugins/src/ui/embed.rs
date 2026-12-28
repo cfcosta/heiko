@@ -22,7 +22,7 @@ pub(super) const LUAU: &str = "luau/";
 
 /// What the actions of a Luau plugin's page of a project start with
 /// ([`embed_project`]): carried out in the project the page shows.
-pub(super) const LUAU_PROJECT: &str = "luau-project/";
+pub(super) const LUAU_OWNER: &str = "luau-owner/";
 
 /// The mark of an action of a plugin's page of the app (ADR 0050, gap K).
 pub(super) const LUAU_APP: &str = "luau-app/";
@@ -40,7 +40,7 @@ pub const PROJECT_PARAM: &str = "project";
 pub(super) fn prefix(scope: Scope) -> &'static str {
     match scope {
         Scope::App => LUAU_APP,
-        Scope::Owner(_) => LUAU_PROJECT,
+        Scope::Owner(_) => LUAU_OWNER,
     }
 }
 

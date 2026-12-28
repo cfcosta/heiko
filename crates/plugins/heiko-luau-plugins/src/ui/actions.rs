@@ -1,13 +1,104 @@
 //! Action routing for Luau plugin trees, and kernel actions.
 
 use heiko_agent::tool::RunId;
-use heiko_ui_plugin::{Handle, ViewCx, tree::draft_key};
+use heiko_ui_plugin::{Handle, Scope, ViewCx, tree::draft_key};
 use serde_json::{Value, json};
 
-use super::LuauPluginsUi;
+use super::{
+    LuauPluginsUi,
+    PROJECT_PARAM,
+    PageParams,
+    embed::{LUAU, LUAU_APP, LUAU_OWNER},
+};
 use crate::{Act, Declaration};
 
 /// An input's `submit` that sends the composer, as Enter there would.
+enum Target<'a> {
+    Chat(Option<&'a RunId>),
+    Page(Scope),
+}
+
+pub(super) struct Click<'a> {
+    target: Target<'a>,
+    package: crate::ActivePackage<'a>,
+    action: &'a str,
+}
+
+impl<'a> Click<'a> {
+    pub(super) fn parse(
+        action: &'a str,
+        view: &ViewCx<'a, LuauPluginsUi>,
+    ) -> Option<Self> {
+        let (target, path) = if let Some(path) = action.strip_prefix(LUAU) {
+            (Target::Chat(view.run.map(|run| &run.id)), path)
+        } else if let Some(path) = action.strip_prefix(LUAU_APP) {
+            (Target::Page(Scope::App), path)
+        } else {
+            let path = action.strip_prefix(LUAU_OWNER)?;
+            let owner = view.param(PROJECT_PARAM)?.parse().ok()?;
+            (Target::Page(Scope::Owner(owner)), path)
+        };
+        let (name, action) = path.split_once('/')?;
+        let package = view.data.package(name)?;
+        (!action.is_empty()).then_some(Self {
+            target,
+            package,
+            action,
+        })
+    }
+
+    pub(super) fn send(self, args: &Value, view: &ViewCx<'_, LuauPluginsUi>) {
+        let Self {
+            target,
+            package,
+            action,
+        } = self;
+        let run = match target {
+            Target::Chat(run) => run,
+            Target::Page(Scope::App) if action == "heiko.reveal" => {
+                if let Some(app) = package.app {
+                    reveal(args, &app.roots, &view.handle);
+                }
+                return;
+            }
+            Target::Page(_) => None,
+        };
+        let caps = (
+            package.declaration,
+            matches!(package.origin, crate::PluginOrigin::BuiltIn { .. }),
+        );
+        if kernel_action(action, args, run, caps, &view.handle) {
+            return;
+        }
+        match target {
+            Target::Chat(Some(id)) => {
+                luau_action(package.name, action, args, Some(id.clone()), view)
+            }
+            Target::Chat(None) => {}
+            Target::Page(scope) => {
+                let mut args = args.clone();
+                if matches!(scope, Scope::Owner(_))
+                    && let Some(fields) = args.as_object_mut()
+                {
+                    fields.entry("params").or_insert_with(|| {
+                        json!(PageParams::from(view.params.clone()))
+                    });
+                }
+                let call = Act::PageAction {
+                    plugin: package.name.to_owned(),
+                    scope,
+                    action: action.to_owned(),
+                    args,
+                };
+                match scope {
+                    Scope::App => view.handle.act(call),
+                    Scope::Owner(_) => view.handle.act_for_action(call),
+                }
+            }
+        }
+    }
+}
+
 pub(super) const SUBMIT: &str = "heiko.submit";
 
 /// Synthetic submit controls already carry an input key from the rendered tree.
@@ -131,25 +222,10 @@ pub(super) fn reveal_path(
 /// `heiko.reveal` of `plugin`'s page of the app: shows `args.path` in the
 /// file manager, when its canonical target is inside a folder the plugin's
 /// `uses.files` names.
-pub(super) fn reveal(
-    plugin: &str,
-    args: &Value,
-    view: &mut ViewCx<'_, LuauPluginsUi>,
-) {
-    let Some(path) = args["path"].as_str() else {
-        return;
-    };
-    let Some(roots) = view
-        .data
-        .plugins
-        .iter()
-        .find(|entry| entry.name == plugin)
-        .and_then(|entry| entry.app())
-        .map(|app| app.roots.as_slice())
-    else {
-        return;
-    };
-    if let Some(canonical) = reveal_path(std::path::Path::new(path), roots) {
-        view.handle.reveal(&canonical);
+fn reveal(args: &Value, roots: &[String], handle: &Handle) {
+    if let Some(path) = args["path"].as_str()
+        && let Some(canonical) = reveal_path(std::path::Path::new(path), roots)
+    {
+        handle.reveal(&canonical);
     }
 }
