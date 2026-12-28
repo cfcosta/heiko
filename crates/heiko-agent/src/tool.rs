@@ -480,10 +480,6 @@ pub trait AgentTool: Send + Sync + 'static {
     fn output_schema(&self) -> Option<&Value> {
         None
     }
-    /// Repairs raw arguments before validation, for common model mistakes.
-    fn prepare_arguments(&self, raw: Value) -> Value {
-        raw
-    }
     /// The file a call with `args` changes, when it changes one. Calls
     /// that change the same file run one after another, in the order
     /// they were made, while other calls run beside them, as pi's
@@ -591,10 +587,6 @@ impl AgentTool for WithExposure {
 
     fn output_schema(&self) -> Option<&Value> {
         self.tool.output_schema()
-    }
-
-    fn prepare_arguments(&self, raw: Value) -> Value {
-        self.tool.prepare_arguments(raw)
     }
 
     fn mutates(&self, args: &Value) -> Option<std::path::PathBuf> {

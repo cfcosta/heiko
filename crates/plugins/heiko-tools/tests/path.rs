@@ -455,10 +455,9 @@ fn read_only_tools_never_read_through_a_swapped_folder(tc: hegel::TestCase) {
     ];
     for _ in 0..rounds {
         for (tool, args) in &tools {
-            let args = tool.prepare_arguments(args.clone());
-            if let Ok(output) =
-                heiko_testing::block_on(tool.call(args, ToolCtx::detached()))
-            {
+            if let Ok(output) = heiko_testing::block_on(
+                tool.call(args.clone(), ToolCtx::detached()),
+            ) {
                 let shown =
                     format!("{:?} {:?}", output.content, output.details);
                 assert!(

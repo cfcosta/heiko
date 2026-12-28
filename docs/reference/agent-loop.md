@@ -106,10 +106,9 @@ reports it.
   1. Look the tool up among the tools declared to the model (`Direct`
      and `ModelOnly`). An unknown tool, or a `Nested` one, yields an
      immediate error result.
-  2. Run `prepare_arguments`, if the tool defines it.
-  3. Run the coercion pass, then JSON-schema validation. A failure
+  2. Run the coercion pass, then JSON-schema validation. A failure
      yields an error result carrying the validation message.
-  4. Run the plugins' `before_tool` seams in registration order:
+  3. Run the plugins' `before_tool` seams in registration order:
      - the first plugin that blocks wins;
      - a plugin that returns an error also blocks the call;
      - mutated arguments are validated again. **Deliberate difference

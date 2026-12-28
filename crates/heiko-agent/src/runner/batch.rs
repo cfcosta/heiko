@@ -576,7 +576,7 @@ impl Runner {
         }
     }
 
-    /// Repairs and validates the arguments of a call to `tool` (or
+    /// Checks the arguments of a call to `tool` (or
     /// answers with why there is no tool), and runs the `before_tool`
     /// hooks.
     pub(super) async fn prepare(
@@ -596,8 +596,7 @@ impl Runner {
                 return Prepared::Immediate(ToolOutput::text(message));
             }
         };
-        let raw = tool.tool.prepare_arguments(args);
-        let args = match tool.schema.validate(&raw) {
+        let args = match tool.schema.validate(&args) {
             Ok(args) => args,
             Err(error) => {
                 return Prepared::Immediate(ToolOutput::text(

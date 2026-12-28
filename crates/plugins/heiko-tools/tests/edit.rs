@@ -4,24 +4,14 @@
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 use hegel::{TestCase, generators as gs};
-use heiko_agent::{
-    error::ToolError,
-    tool::{AgentTool, ToolCtx},
-};
+use heiko_agent::tool::{AgentTool, ToolCtx};
 use heiko_tools::{ABORTED, edit::Edit, path::Root};
 use serde_json::{Value, json};
 
-use crate::common::{self, cancelled_ctx};
+use crate::common::{call_tool as call, cancelled_ctx};
 
 fn new_edit(dir: &std::path::Path) -> Edit {
     Edit::new(Root::new(dir))
-}
-
-fn call(
-    edit: &Edit,
-    args: Value,
-) -> Result<heiko_agent::tool::ToolOutput, ToolError> {
-    common::call_tool(edit, edit.prepare_arguments(args))
 }
 
 /// A naive reference: splices each `(old, new)` pair into `original` at
@@ -766,10 +756,10 @@ fn concurrent_edits_all_land(tc: TestCase) {
             } else {
                 "target.txt"
             };
-            let args = edit.prepare_arguments(json!({
+            let args = json!({
                 "path": path,
                 "edits": [{"oldText": format!("PLACEHOLDER_{i}\n"), "newText": format!("REPLACED_{i}\n")}],
-            }));
+            });
             tasks.push(tokio::spawn(async move {
                 edit.call(args, ToolCtx::detached()).await
             }));
@@ -857,7 +847,7 @@ fn aborted_when_cancelled() {
     let file = dir.path().join("f.txt");
     std::fs::write(&file, "hello\n").unwrap();
     let edit = new_edit(dir.path());
-    let args = edit.prepare_arguments(json!({"path": "f.txt", "edits": [{"oldText": "hello", "newText": "world"}]}));
+    let args = json!({"path": "f.txt", "edits": [{"oldText": "hello", "newText": "world"}]});
     let result = heiko_testing::block_on(edit.call(args, cancelled_ctx()));
     assert_eq!(result.unwrap_err().to_string(), ABORTED);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "hello\n");
@@ -927,194 +917,26 @@ fn fuzzy_mode_merges_adjacent_touching_line_ranges() {
     );
 }
 
-/// Argument repair (#95): accepted representations are mutually exclusive:
-/// canonical `edits` (as a list, JSON-encoded list, lone object, or
-/// JSON-encoded lone object) without top-level `oldText`/`newText`, OR
-/// legacy-only top-level `oldText`/`newText` without `edits`. Every accepted
-/// form preserves all requested edits without loss.
-#[hegel::test(test_cases = 200)]
-fn prepared_arguments_are_the_edits_as_a_list(tc: TestCase) {
-    let pair =
-        || hegel::tuples!(gs::text().max_size(6), gs::text().max_size(6));
-    let object =
-        |(old, new): &(String, String)| json!({"oldText": old, "newText": new});
-
-    let use_legacy_only = tc.draw(gs::booleans());
+#[test]
+fn only_a_list_of_exact_replacements_can_write() {
     let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("f.txt");
+    std::fs::write(&file, "hello").unwrap();
     let edit = new_edit(dir.path());
-
-    if use_legacy_only {
-        let (old, new) = tc.draw(pair());
-        let args = json!({"path": "f.txt", "oldText": old, "newText": new});
-        let expected = json!({
-            "path": "f.txt",
-            "edits": [{"oldText": old, "newText": new}],
-        });
-        assert_eq!(edit.prepare_arguments(args), expected);
-    } else {
-        let edits: Vec<(String, String)> =
-            tc.draw(gs::vecs(pair()).max_size(3));
-        let list = Value::Array(edits.iter().map(object).collect());
-        let mut forms = vec!["list", "string"];
-        if edits.len() == 1 {
-            forms.extend(["lone", "lone string"]);
-        }
-        let form = tc.draw(gs::sampled_from(forms));
-        let mut args = json!({"path": "f.txt"});
-        match form {
-            "list" => args["edits"] = list.clone(),
-            "string" => args["edits"] = json!(list.to_string()),
-            "lone" => args["edits"] = list[0].clone(),
-            "lone string" => args["edits"] = json!(list[0].to_string()),
-            _ => unreachable!(),
-        }
-        let expected = json!({"path": "f.txt", "edits": list});
-        assert_eq!(edit.prepare_arguments(args), expected);
+    let pair = json!({"oldText":"hello","newText":"world"});
+    for malformed in [
+        json!({"path":"f.txt","oldText":"hello","newText":"world"}),
+        json!({"path":"f.txt","edits":pair}),
+        json!({"path":"f.txt","edits":json!([pair]).to_string()}),
+        json!({"path":"f.txt","edits":[pair],"newText":"other"}),
+        json!({"path":"f.txt","edits":[pair,{"oldText":"a"}]}),
+        json!({"path":"f.txt","edits":[{"oldText":"hello","newText":"world","unexpected":true}]}),
+    ] {
+        assert!(call(&edit, malformed.clone()).is_err(), "{malformed}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "hello");
     }
-}
-
-/// Property (#95): malformed explicit `edits` (invalid JSON strings, wrong
-/// JSON types, bad array elements) and mixed forms (`edits` alongside
-/// top-level `oldText`/`newText`, whether `edits` is valid or malformed) are
-/// never silently repaired into a valid call, fail both schema validation and
-/// `Edit::call`, and never write to disk.
-#[hegel::test(test_cases = 150)]
-fn malformed_and_mixed_edit_arguments_are_rejected_without_writing(
-    tc: TestCase,
-) {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("f.txt");
-    let original = "x\ny\nz\n";
-    std::fs::write(&file, original).unwrap();
-    let edit = new_edit(dir.path());
-    let schema =
-        heiko_agent::validation::ArgumentSchema::new(edit.parameters())
-            .expect("edit schema compiles");
-
-    let kind = tc.draw(gs::integers::<u8>().min_value(0).max_value(5));
-    let malformed_edits =
-        match tc.draw(gs::integers::<u8>().min_value(0).max_value(5)) {
-            0 => json!("malformed explicit batch"),
-            1 => json!("{\"oldText\":\"x\"}"),
-            2 => json!(42),
-            3 => json!(true),
-            4 => json!({"oldText": "x"}),
-            _ => json!([{"oldText": "x", "newText": "X"}, {"oldText": "y"}]),
-        };
-
-    let args = match kind {
-        // Malformed explicit edits + legacy oldText/newText (issue #95 repro class)
-        0 => json!({
-            "path": "f.txt",
-            "edits": malformed_edits,
-            "oldText": "x",
-            "newText": "X",
-        }),
-        // Valid explicit edits + legacy oldText/newText (mixed competing forms)
-        1 => json!({
-            "path": "f.txt",
-            "edits": [{"oldText": "y", "newText": "Y"}],
-            "oldText": "x",
-            "newText": "X",
-        }),
-        // Valid explicit edits + stray oldText or newText
-        2 => {
-            if tc.draw(gs::booleans()) {
-                json!({
-                    "path": "f.txt",
-                    "edits": [{"oldText": "y", "newText": "Y"}],
-                    "oldText": "x",
-                })
-            } else {
-                json!({
-                    "path": "f.txt",
-                    "edits": [{"oldText": "y", "newText": "Y"}],
-                    "newText": "X",
-                })
-            }
-        }
-        // Malformed edits alone
-        3 => json!({"path": "f.txt", "edits": malformed_edits}),
-        // Partial legacy fields (missing newText or oldText)
-        4 => {
-            if tc.draw(gs::booleans()) {
-                json!({"path": "f.txt", "oldText": "x"})
-            } else {
-                json!({"path": "f.txt", "newText": "X"})
-            }
-        }
-        // Non-string legacy fields
-        _ => json!({"path": "f.txt", "oldText": 1, "newText": "X"}),
-    };
-
-    let prepared = edit.prepare_arguments(args.clone());
-    assert!(
-        schema.validate(&prepared).is_err(),
-        "schema unexpectedly accepted {args} -> {prepared}"
-    );
-    assert!(
-        call(&edit, args.clone()).is_err(),
-        "Edit::call unexpectedly accepted {args}"
-    );
-    assert_eq!(
-        std::fs::read_to_string(&file).unwrap(),
-        original,
-        "invalid arguments must never write to disk"
-    );
-}
-
-/// Pin (#95): malformed explicit `edits` paired with legacy `oldText`/`newText`
-/// is rejected without writing, while valid canonical and valid legacy-only
-/// controls both succeed.
-#[test]
-fn rejects_malformed_explicit_batch_with_legacy_fields_and_preserves_valid_controls()
- {
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("f.txt");
-    std::fs::write(&file, "x\n").unwrap();
-    let edit = new_edit(dir.path());
-    let schema =
-        heiko_agent::validation::ArgumentSchema::new(edit.parameters())
-            .expect("edit schema compiles");
-
-    let mixed_malformed = json!({
-        "path": "f.txt",
-        "edits": "malformed explicit batch",
-        "oldText": "x",
-        "newText": "y",
-    });
-    let prepared = edit.prepare_arguments(mixed_malformed.clone());
-    assert_eq!(prepared, mixed_malformed);
-    assert!(schema.validate(&prepared).is_err());
-    assert!(call(&edit, mixed_malformed).is_err());
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "x\n");
-
-    // Valid legacy-only control still works.
-    call(
-        &edit,
-        json!({"path": "f.txt", "oldText": "x", "newText": "y"}),
-    )
-    .unwrap();
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "y\n");
-
-    // Valid canonical control still works.
-    call(
-        &edit,
-        json!({"path": "f.txt", "edits": [{"oldText": "y", "newText": "z"}]}),
-    )
-    .unwrap();
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "z\n");
-}
-
-/// pi's `edit-tool-legacy-input.test.ts`: invalid JSON in `edits` is
-/// left alone.
-#[test]
-fn prepare_arguments_leaves_invalid_json_edits_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    let edit = new_edit(dir.path());
-    let prepared = edit
-        .prepare_arguments(json!({"path": "file.txt", "edits": "not json"}));
-    assert_eq!(prepared, json!({"path": "file.txt", "edits": "not json"}));
+    call(&edit, json!({"path":"f.txt","edits":[pair]})).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "world");
 }
 
 /// Whitespace that is not in the file verbatim, of any kind fuzzy
