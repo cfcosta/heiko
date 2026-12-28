@@ -432,17 +432,24 @@ impl HostRecord {
         store: &Store,
         row: &heiko_store::RunRecord,
     ) -> anyhow::Result<Self> {
+        let rows = store.records(&row.id, HOST_RECORD).await?;
+        Self::read(row, rows.iter().map(String::as_str))
+    }
+
+    pub fn read<'a>(
+        row: &heiko_store::RunRecord,
+        bodies: impl IntoIterator<Item = &'a str>,
+    ) -> anyhow::Result<Self> {
         let run = &row.id;
         let origin = row
             .origin
             .clone()
             .ok_or_else(|| anyhow::anyhow!("No session for {run}"))?;
-        let rows = store.records(run, HOST_RECORD).await?;
-        Self::of(origin, rows.iter().map(String::as_str))
-            .ok_or_else(|| anyhow::anyhow!("No valid session record for {run}"))
+        Self::of(origin, bodies)
+            .ok_or_else(|| anyhow::anyhow!("Invalid session record for {run}"))
     }
 
-    pub fn of<'a>(
+    pub(crate) fn of<'a>(
         origin: SessionOrigin,
         bodies: impl IntoIterator<Item = &'a str>,
     ) -> Option<Self> {

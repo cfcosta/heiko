@@ -420,12 +420,11 @@ pub trait Backend: Debug + Send + Sync {
     /// The run `run`, if the store has it.
     async fn run(&self, run: &str) -> Result<Option<RunRecord>>;
 
-    /// The latest `limit` sessions, the most
-    /// recently active first: a resumed run comes back to the top.
-    async fn recent_runs(&self, limit: u32) -> Result<Vec<RunRecord>>;
+    /// The latest `limit` host sessions in descending activity order.
+    /// Standalone runs and unopened reservations never use a history slot.
+    async fn recent_sessions(&self, limit: u32) -> Result<Vec<RunRecord>>;
 
-    /// Every persisted session. Retention maintenance must
-    /// never use the paginated sidebar history as its root inventory.
+    /// All stored runs, including unclaimed reservations and standalone runs.
     async fn retained_runs(&self) -> Result<Vec<RunRecord>>;
 
     /// All original message bodies in one run, including those hidden by a

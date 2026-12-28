@@ -727,11 +727,11 @@ impl Backend for Flaky {
     async fn run(&self, run: &str) -> heiko_store::Result<Option<RunRecord>> {
         self.track(self.inner.run(run)).await
     }
-    async fn recent_runs(
+    async fn recent_sessions(
         &self,
         limit: u32,
     ) -> heiko_store::Result<Vec<RunRecord>> {
-        self.track(self.inner.recent_runs(limit)).await
+        self.track(self.inner.recent_sessions(limit)).await
     }
     async fn retained_runs(&self) -> heiko_store::Result<Vec<RunRecord>> {
         self.track(self.inner.retained_runs()).await

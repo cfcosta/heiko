@@ -230,7 +230,7 @@ fn a_host_half_asks_the_model_and_the_plugin_pays() {
     assert_eq!(booked.rows, [[NAME, "1", "1"]]);
     let spend = host.block_on(store.plugin_spend("1970")).unwrap();
     assert!(spend.iter().any(|(plugin, _)| plugin == NAME), "{spend:?}");
-    let runs = host.block_on(store.recent_runs(10)).unwrap();
+    let runs = host.block_on(store.retained_runs()).unwrap();
     assert!(runs.is_empty(), "no run: {runs:?}");
 
     // The resumer does not declare the model: the host has it, and does
@@ -306,7 +306,7 @@ fn the_store_is_opened_by_what_fills_its_slot() {
         .block_on(heiko_ui::hosted::open_store(&path, &ui))
         .unwrap();
     assert!(path.exists(), "the store is kept where the host asked");
-    assert!(runtime.block_on(store.recent_runs(1)).unwrap().is_empty());
+    assert!(runtime.block_on(store.retained_runs()).unwrap().is_empty());
 }
 
 #[test]

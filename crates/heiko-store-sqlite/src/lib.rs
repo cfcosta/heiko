@@ -779,13 +779,13 @@ impl Backend for SqliteStore {
             .transpose()
     }
 
-    async fn recent_runs(&self, limit: u32) -> Result<Vec<RunRecord>> {
+    async fn recent_sessions(&self, limit: u32) -> Result<Vec<RunRecord>> {
         let rows = sqlx::query_as!(
             RunRow,
             r#"SELECT id AS "id!: String", owner, checkout, agent, model, completion,
                       input_tokens, output_tokens, cost_usd, turns,
                       title, publication, created_at
-               FROM runs
+               FROM runs WHERE owner IS NOT NULL
                ORDER BY updated_at DESC, id DESC
                LIMIT ?1"#,
             limit

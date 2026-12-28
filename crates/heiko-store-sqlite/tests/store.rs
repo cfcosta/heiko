@@ -102,15 +102,19 @@ fn owner_index() -> impl PrintableGenerator<usize> {
 impl Model {
     /// Sessions last written to first,
     /// and by id, highest first, among those written to at once.
-    fn recent_runs(&self) -> Vec<String> {
-        let mut runs: Vec<(&String, &ModelRun)> = self.runs.iter().collect();
+    fn recent_sessions(&self) -> Vec<String> {
+        let mut runs: Vec<_> = self
+            .runs
+            .iter()
+            .filter(|(_, r)| r.origin.is_some())
+            .collect();
         runs.sort_by(|(a, ma), (b, mb)| {
             (mb.updated, b.as_str()).cmp(&(ma.updated, a.as_str()))
         });
         runs.into_iter().map(|(id, _)| id.clone()).collect()
     }
 
-    /// The tokens `runs` used at `since` or later.
+    /// The tokens `owner` used at `since` or later.
     fn tokens_since(&self, owner: OwnerId, since: u64) -> u64 {
         let tokens: i64 = self
             .spend
@@ -878,13 +882,13 @@ impl StoreMachine {
 
     /// History holds as many runs as asked, the newest first.
     #[rule]
-    fn recent_runs_up_to(&mut self, tc: TestCase) {
-        let all = self.model.recent_runs();
+    fn recent_sessions_up_to(&mut self, tc: TestCase) {
+        let all = self.model.recent_sessions();
         let limit =
             tc.draw(gs::integers::<u32>().max_value(all.len() as u32 + 1));
         let runs = self
             .runtime
-            .block_on(self.store.recent_runs(limit))
+            .block_on(self.store.recent_sessions(limit))
             .unwrap();
         let ids: Vec<String> = runs.into_iter().map(|run| run.id).collect();
         assert_eq!(ids, all[..all.len().min(limit as usize)], "limit {limit}");
@@ -1027,13 +1031,13 @@ impl StoreMachine {
             );
         }
         let recent: Vec<String> = store
-            .recent_runs(u32::MAX)
+            .recent_sessions(u32::MAX)
             .await
             .unwrap()
             .into_iter()
             .map(|run| run.id)
             .collect();
-        assert_eq!(recent, model.recent_runs(), "history");
+        assert_eq!(recent, model.recent_sessions(), "history");
         // From each time a write or a run was stamped with on, and a
         // millisecond after it, so each boundary is crossed exactly.
         let mut stamps: Vec<u64> = model
@@ -1369,8 +1373,8 @@ fn a_run_row_the_store_never_writes_is_refused() {
                 "{read:?}"
             );
             assert!(matches!(
-                store.recent_runs(10).await,
-                Err(StoreError::CorruptRun(_))
+                store.retained_runs().await,
+                Err(StoreError::CorruptHistory(_))
             ));
         }
         std::fs::remove_dir_all(&dir).unwrap();
@@ -1435,20 +1439,43 @@ fn runs_stamped_at_once_list_by_id() {
     block_on_io(async {
         let clock = Arc::new(AtomicU64::new(0));
         let store = clocked(&clock).await;
-        for id in ["c", "a", "b"] {
-            store.create_run(&new_run(id)).await.unwrap();
+        let origin = SessionOrigin {
+            owner: OwnerId::Personal,
+            checkout: None,
+        };
+        for run in ["c", "a", "b"] {
+            store.create_run(&new_run(run)).await.unwrap();
+            store
+                .append(
+                    Append::Open {
+                        run,
+                        origin: &origin,
+                    },
+                    &[],
+                    TurnUsage::default(),
+                    &[],
+                )
+                .await
+                .unwrap();
         }
+        store.create_run(&new_run("d")).await.unwrap();
         let ids = |runs: Vec<heiko_store::RunRecord>| -> Vec<String> {
             runs.into_iter().map(|run| run.id).collect()
         };
-        assert_eq!(ids(store.recent_runs(2).await.unwrap()), ["c", "b"]);
+        assert_eq!(ids(store.recent_sessions(2).await.unwrap()), ["c", "b"]);
         clock.store(1, Ordering::SeqCst);
         store
             .append_turn("a", &[], TurnUsage::default())
             .await
             .unwrap();
-        assert_eq!(ids(store.recent_runs(10).await.unwrap()), ["a", "c", "b"]);
-        assert_eq!(ids(store.retained_runs().await.unwrap()), ["a", "b", "c"]);
+        assert_eq!(
+            ids(store.recent_sessions(10).await.unwrap()),
+            ["a", "c", "b"]
+        );
+        assert_eq!(
+            ids(store.retained_runs().await.unwrap()),
+            ["a", "b", "c", "d"]
+        );
     });
 }
 

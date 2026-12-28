@@ -48,7 +48,7 @@ pub enum StoreOp {
     Publications,
     ReopenRun,
     Run,
-    RecentRuns,
+    RecentSessions,
     RetainedRuns,
     RetentionEntries,
     PluginEntries,
@@ -338,9 +338,9 @@ impl Backend for FaultyStore {
         self.inner.run(run).await
     }
 
-    async fn recent_runs(&self, limit: u32) -> Result<Vec<RunRecord>> {
-        self.check(StoreOp::RecentRuns)?;
-        self.inner.recent_runs(limit).await
+    async fn recent_sessions(&self, limit: u32) -> Result<Vec<RunRecord>> {
+        self.check(StoreOp::RecentSessions)?;
+        self.inner.recent_sessions(limit).await
     }
 
     async fn retained_runs(&self) -> Result<Vec<RunRecord>> {

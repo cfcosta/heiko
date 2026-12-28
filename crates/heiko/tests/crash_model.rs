@@ -290,11 +290,11 @@ impl Backend for FusedStore {
         self.inner.run(run).await
     }
 
-    async fn recent_runs(
+    async fn recent_sessions(
         &self,
         limit: u32,
     ) -> heiko_store::Result<Vec<RunRecord>> {
-        self.inner.recent_runs(limit).await
+        self.inner.recent_sessions(limit).await
     }
 
     async fn retained_runs(&self) -> heiko_store::Result<Vec<RunRecord>> {

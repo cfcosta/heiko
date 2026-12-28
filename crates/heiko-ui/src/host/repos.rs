@@ -255,11 +255,8 @@ impl Host {
             .run(&id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("No run {id}"))?;
-        let mut view = super::history::stored_view(&self.store, &record)
-            .await?
-            .ok_or_else(|| {
-                anyhow::anyhow!("Missing session record for {id}")
-            })?;
+        let mut view =
+            super::history::stored_view(&self.store, &record).await?;
         self.fill_context_window(&mut view, &self.models());
         Ok(view)
     }

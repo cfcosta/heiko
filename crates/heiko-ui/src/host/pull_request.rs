@@ -348,10 +348,7 @@ impl Host {
         };
 
         let repository = self.repository(&slot).await?;
-        let view =
-            stored_view(&self.store, &record).await?.ok_or_else(|| {
-                anyhow::anyhow!("Missing session origin for {run}")
-            })?;
+        let view = stored_view(&self.store, &record).await?;
         let prompt = view
             .items
             .iter()

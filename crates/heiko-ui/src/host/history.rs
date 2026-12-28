@@ -30,10 +30,7 @@ impl Host {
 pub(super) async fn stored_view(
     store: &Store,
     record: &heiko_store::RunRecord,
-) -> anyhow::Result<Option<RunView>> {
-    let Some(origin) = record.origin.clone() else {
-        return Ok(None);
-    };
+) -> anyhow::Result<RunView> {
     let entries = store.timeline(&record.id).await?;
     let events = entries.iter().filter_map(|entry| match entry {
         Entry::Plugin { plugin, body } if plugin == HOST_RECORD => {
@@ -41,9 +38,7 @@ pub(super) async fn stored_view(
         }
         _ => None,
     });
-    let start = HostRecord::of(origin, events).ok_or_else(|| {
-        anyhow::anyhow!("Invalid session record for {}", record.id)
-    })?;
+    let start = HostRecord::read(record, events)?;
     let timeline: Vec<Stored> = entries
         .into_iter()
         .filter_map(|entry| match entry {
@@ -117,7 +112,7 @@ pub(super) async fn stored_view(
         view.set_base_plan(&plan);
     }
     view.ending = stored_ending(record)?;
-    Ok(Some(view))
+    Ok(view)
 }
 
 /// The initial user message of a session.
@@ -134,12 +129,10 @@ pub(super) async fn first_prompt(
 
 /// Rebuild sessions with their recorded owners in most recent order.
 pub async fn history(store: &Store) -> anyhow::Result<Vec<RunView>> {
-    let records = store.recent_runs(HISTORY).await?;
+    let records = store.recent_sessions(HISTORY).await?;
     let mut views = Vec::with_capacity(records.len());
     for record in &records {
-        if let Some(view) = stored_view(store, record).await? {
-            views.push(view);
-        }
+        views.push(stored_view(store, record).await?);
     }
     Ok(views)
 }
@@ -234,6 +227,10 @@ async fn only_sessions_with_an_origin_appear_in_history() {
     )
     .await;
     personal(&store, "unopened").await;
+    // Even a full page of more recent failed starts must not evict a session.
+    for i in 0..HISTORY {
+        create(&store, &format!("z-{i}"), &[]).await;
+    }
     let views = history(&store).await.unwrap();
     assert_eq!(views.len(), 1);
     assert_eq!(&*views[0].id.0, "unopened");
@@ -277,7 +274,7 @@ async fn history_preserves_which_limit_stopped_a_session() {
             .await
             .unwrap();
         let record = store.run(id).await.unwrap().unwrap();
-        let view = stored_view(&store, &record).await.unwrap().unwrap();
+        let view = stored_view(&store, &record).await.unwrap();
         assert_eq!(
             view.status,
             crate::view::RunStatus::Finished(StopReason::Limit(kind))

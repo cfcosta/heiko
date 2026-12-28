@@ -15,7 +15,7 @@ CREATE TABLE runs (
   updated_at    TEXT NOT NULL
 ) STRICT;
 CREATE INDEX runs_by_owner ON runs (owner, id) WHERE owner IS NOT NULL;
-CREATE INDEX runs_by_activity ON runs (updated_at DESC, id DESC);
+CREATE INDEX sessions_by_activity ON runs (updated_at DESC, id DESC) WHERE owner IS NOT NULL;
 
 -- kind: message, or
 --   context: a context rewrite by `plugin`; the transcript restarts after it
