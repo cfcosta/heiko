@@ -283,10 +283,10 @@ mod hosted;
 pub mod idle;
 mod issues;
 mod onboarding;
+mod publication;
 mod pull_request;
 mod repos;
 mod run_table;
-pub mod shipping_coordinator;
 mod startup;
 mod ui_state;
 mod uploads;
@@ -309,6 +309,7 @@ pub use self::{
 use self::{
     config::*,
     history::*,
+    publication::stored_ending,
     pull_request::*,
     repos::*,
     run_table::{LocalSession, RunTable},
@@ -874,7 +875,7 @@ impl Host {
                 {
                     repo.trunk = repository.trunk_name().await.ok();
                 }
-                repo.open_prs = self.open_pr_count(&listed.name);
+                repo.open_prs = self.open_pr_count(listed);
             }
             repos.push(repo);
         }

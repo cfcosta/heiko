@@ -126,6 +126,7 @@ pub struct FakeForge {
     status_gate: Gate,
     merge_gate: Gate,
     drop_reply: std::sync::atomic::AtomicBool,
+    drop_merge_reply: std::sync::atomic::AtomicBool,
 }
 
 impl FakeForge {
@@ -144,6 +145,7 @@ impl FakeForge {
             status_gate: Gate::default(),
             merge_gate: Gate::default(),
             drop_reply: Default::default(),
+            drop_merge_reply: Default::default(),
         }
     }
 
@@ -257,6 +259,11 @@ impl FakeForge {
 
     pub fn lose_next_open_reply(&self) {
         self.drop_reply
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn lose_next_merge_and_status(&self) {
+        self.drop_merge_reply
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -558,6 +565,16 @@ impl Forge for FakeForge {
             self.with_pull_mut(full_name, number, |stored| {
                 stored.state = PullState::Merged;
             });
+            if self
+                .drop_merge_reply
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                self.fail_next_pull_status(
+                    full_name,
+                    "offline during confirmation",
+                );
+                anyhow::bail!("lost merge reply");
+            }
             Ok(target_sha)
         })
     }

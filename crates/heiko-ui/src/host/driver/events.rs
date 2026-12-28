@@ -373,7 +373,7 @@ pub(super) fn handle_workspace_event(
             draft,
             keep_pushing,
             reviewers,
-            sibling_edits,
+            ..
         } => {
             let Some(prepared) = ctx.host.draft(&run) else {
                 // Answered, so a waiting screen is released (issue #113).
@@ -401,7 +401,6 @@ pub(super) fn handle_workspace_event(
                         draft,
                         keep_pushing,
                         &reviewers,
-                        &sibling_edits,
                     )
                     .await
                 },

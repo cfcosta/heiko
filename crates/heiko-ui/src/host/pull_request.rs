@@ -1,244 +1,105 @@
-//! Multi-repository pull request shipping, live iteration on open PRs,
-//! CI/review status syncing, and head-SHA-guarded merging (ADR 0023,
-//! ADR 0077).
-//!
-//! Local `main` is never mutated by runs or landings: GitHub-backed
-//! repositories replay onto `origin/<default-branch>` and push `heiko/*`
-//! PR branches, while local-only repositories record `ship/*` bookmarks.
+//! Publication of one checkout. Mutations serialize per session. A slow
+//! forge read can run in parallel and applies only to its original snapshot.
 
 use heiko_ui_plugin::{
-    forge::{Forge, MergeMethod},
+    agents::work::Stage,
+    forge::{Forge, MergeMethod, PullState, PullStatus, RepositoryName},
     pr_draft::{PR_DRAFT, PrDraftInput},
-    registry::HostFuture,
-    vcs::ShipVcs,
+    vcs::{MissingReplayBase, Newest, PreparedPush, Replayed},
 };
 
-pub(super) use super::shipping_coordinator::{
-    OpenPr,
-    RepoShipProgress,
-    ShippedRecord,
-};
 use super::{
-    run_table::DraftSnapshot,
-    shipping_coordinator::{
-        FinalizeOutcome,
-        RestoredShipping,
-        ShipOutcome,
-        ShipRepoHandle,
-        ShipRequest,
-        ShipResumeState,
-        ShippingCoordinator,
-        ShippingPort,
-        restore_from_record,
+    publication::{
+        Local,
+        Proposal,
+        Publication,
+        Published,
+        Submission,
+        Tracked,
     },
     *,
 };
-use crate::pull_request::{
-    Checks,
-    LocalBookmark,
-    PrCommit,
-    PrDraftEdit,
-    PrState,
-    PullRequest,
-    Revisions,
-};
+use crate::pull_request::{Checks, PrCommit, PullRequest};
 
-fn decode_publication(run: &str, raw: &str) -> anyhow::Result<ShippedRecord> {
-    serde_json::from_str(raw).map_err(|error| {
-        anyhow::anyhow!("invalid publication for {run}: {error}")
+fn is_push_refused(error: &anyhow::Error) -> bool {
+    format!("{error:#}").contains("The requested URL returned error: 403")
+}
+
+async fn deliver(
+    vcs: &dyn Repository,
+    forge: &dyn Forge,
+    repo: &RepositoryName,
+    push: PreparedPush,
+) -> anyhow::Result<()> {
+    let remote = forge.remote(repo).await?;
+    match vcs.push_branch(remote, push).await {
+        Err(error) if is_push_refused(&error) => {
+            anyhow::bail!("{}", forge.push_refused(repo.as_str()).await)
+        }
+        outcome => outcome,
+    }
+}
+
+async fn replay(
+    vcs: &dyn Repository,
+    forge: &dyn Forge,
+    remote: &RepositoryName,
+    run: &RunId,
+) -> anyhow::Result<(String, Replayed)> {
+    vcs.update(forge.remote(remote).await?).await.map_err(|e| {
+        anyhow::anyhow!("Could not fetch upstream for {remote}: {e:#}")
+    })?;
+    let base = vcs.trunk_name().await?;
+    anyhow::ensure!(
+        vcs.has_upstream().await?,
+        "Cannot open a pull request for {remote}: remote base branch `{base}` does not exist yet."
+    );
+    Ok((base, vcs.replay_run(run, None).await?))
+}
+
+async fn signed_target(
+    vcs: &dyn Repository,
+    proposal: &Proposal,
+    mut replayed: Replayed,
+    previous: Option<&Tracked>,
+) -> anyhow::Result<Published> {
+    let last = replayed
+        .commits
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("No commits to publish"))?;
+    let expected = previous.map(|p| p.head().to_owned());
+    let push = vcs
+        .prepare_push(proposal.branch.clone(), expected, last.copy)
+        .await?;
+    let ancestors = previous
+        .into_iter()
+        .flat_map(|p| p.published.stack().cloned())
+        .chain(replayed.commits.into_iter().map(|c| c.change.commit_id))
+        .collect();
+    Ok(Published {
+        ancestors,
+        change: last.change.change_id,
+        tip: last.change.commit_id,
+        sha: push.commit,
     })
 }
 
-pub(super) fn stored_ending(
-    record: &heiko_store::RunRecord,
-) -> anyhow::Result<Option<Ending>> {
-    let Some(raw) = record.publication.as_deref() else {
-        return Ok(None);
-    };
-    let state = decode_publication(&record.id, raw)?;
-    Ok(state.merged.then_some(Ending::Merged {
-        prs: state.prs.len().max(state.local_bookmarks.len()),
-    }))
+async fn uncommitted(
+    vcs: &dyn Repository,
+    run: &RunId,
+) -> anyhow::Result<bool> {
+    let workspace = run.storage_key();
+    Ok(vcs.workspace_dir(&workspace).exists()
+        && matches!(vcs.newest(run, &workspace).await?, Newest::Uncommitted))
 }
 
-/// Thin [`ShippingPort`] adapter bridging [`Host`] into [`ShippingCoordinator`].
-struct HostShippingPort<'a>(&'a Host);
-
-impl HostShippingPort<'_> {
-    async fn handle_for(&self, slot: Listed) -> anyhow::Result<ShipRepoHandle> {
-        let vcs = self.0.repository(&slot).await?;
-        let forge_repo = self.0.forge_of(&slot.name);
-        Ok(ShipRepoHandle {
-            repo_name: slot.name,
-            forge_repo,
-            vcs,
-        })
-    }
-}
-
-impl ShippingPort for HostShippingPort<'_> {
-    fn is_running(&self, run: &RunId) -> bool {
-        self.0.is_running(run)
-    }
-
-    fn mounted_repos<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, anyhow::Result<Vec<ShipRepoHandle>>> {
-        Box::pin(async move {
-            let slot = self.0.checkout_for(run).await?;
-            Ok(vec![self.handle_for(slot).await?])
-        })
-    }
-
-    fn resolve_repo<'a>(
-        &'a self,
-        run: &'a RunId,
-        repo_name: &'a str,
-        forge_repo: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<ShipRepoHandle>> {
-        Box::pin(async move {
-            let slot =
-                self.0.resolve_pr_slot(run, repo_name, forge_repo).await?;
-            self.handle_for(slot).await
-        })
-    }
-
-    fn local_repo<'a>(
-        &'a self,
-        repo_name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Option<Arc<dyn ShipVcs>>>> {
-        Box::pin(async move {
-            let Some(slot) = self.0.listed(repo_name) else {
-                return Ok(None);
-            };
-            let repository = self.0.repository(&slot).await?;
-            Ok(Some(repository as Arc<dyn ShipVcs>))
-        })
-    }
-
-    fn workspace_of<'a>(
-        &'a self,
-        run: &'a RunId,
-    ) -> HostFuture<'a, Option<String>> {
-        Box::pin(std::future::ready(Some(run.storage_key())))
-    }
-
-    fn forge(&self) -> Option<Arc<dyn Forge>> {
-        self.0.forge()
-    }
-
-    fn forge_remote<'a>(
-        &'a self,
-        repo_name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Remote>> {
-        Box::pin(self.0.forge_remote(repo_name))
-    }
-
-    fn update_repo<'a>(
-        &'a self,
-        repo_name: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            let _ = self.0.update_repo(repo_name).await?;
-            Ok(())
-        })
-    }
-
-    fn persist_ship_progress<'a>(
-        &'a self,
-        run: &'a RunId,
-        record: &'a ShippedRecord,
-        draft_view: PullRequest,
-        snapshot: DraftSnapshot,
-        progress: Vec<RepoShipProgress>,
-        local_bookmarks: Vec<LocalBookmark>,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            {
-                let mut rt = self.0.run_table();
-                let entry = rt.entry(run);
-                entry.shipping.save_progress(
-                    draft_view,
-                    snapshot,
-                    progress,
-                    local_bookmarks,
-                );
-                entry.bump_shipping_epoch();
-            }
-            self.0.store_shipped(run, record).await?;
-            self.0.emit_pr_update(run, record);
-            Ok(())
-        })
-    }
-
-    fn persist_open_record<'a>(
-        &'a self,
-        run: &'a RunId,
-        record: &'a ShippedRecord,
-        wake_watcher: bool,
-        notify_stage: Option<heiko_ui_plugin::agents::work::Stage>,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            {
-                let mut rt = self.0.run_table();
-                let entry = rt.entry(run);
-                entry.shipping.update_open(record.prs.clone());
-                entry.bump_shipping_epoch();
-                if wake_watcher {
-                    entry.pr_watch_wake.notify_one();
-                }
-            }
-            self.0.store_shipped(run, record).await?;
-            self.0.emit_pr_update(run, record);
-            if let Some(stage) = notify_stage {
-                let repo_names: Vec<String> =
-                    record.prs.iter().map(|p| p.repo_name.clone()).collect();
-                self.0
-                    .notify_pr_stage(
-                        run,
-                        repo_names,
-                        record.to_issue_prs(),
-                        stage,
-                    )
-                    .await;
-            }
-            Ok(())
-        })
-    }
-
-    fn persist_finalized_record<'a>(
-        &'a self,
-        run: &'a RunId,
-        record: &'a ShippedRecord,
-        touched_repos: Vec<String>,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            self.0.store_shipped(run, record).await?;
-            let session = {
-                let mut rt = self.0.run_table();
-                let entry = rt.entry(run);
-                if !record.prs.is_empty() {
-                    entry.shipping.mark_merged(record.prs.len());
-                }
-                entry.bump_shipping_epoch();
-                entry.session.take()
-            };
-            self.0.emit_pr_update(run, record);
-            if let Some(local) = session {
-                self.0.workspace_closed(&local.workspace).await;
-            }
-            self.0
-                .notify_pr_stage(
-                    run,
-                    touched_repos,
-                    record.to_issue_prs(),
-                    heiko_ui_plugin::agents::work::Stage::Merged,
-                )
-                .await;
-            Ok(())
-        })
-    }
+async fn published_all(
+    vcs: &dyn Repository,
+    run: &RunId,
+    pull: &Tracked,
+) -> anyhow::Result<bool> {
+    Ok(!uncommitted(vcs, run).await?
+        && vcs.run_head(run).await?.as_ref() == Some(&pull.published.tip))
 }
 
 impl Host {
@@ -284,93 +145,198 @@ impl Host {
         self.run_table().entry(run).shipping_lock.clone()
     }
 
-    fn emit_pr_update(&self, run: &RunId, record: &ShippedRecord) {
-        if let Some(pr) = record.to_pull_request() {
-            let _ = self.pr_update_tx.send((run.clone(), pr));
-        }
-    }
-
-    /// Where `repo` pushes: its repository on the forge, with the
-    /// forge's sign-in.
-    pub(super) async fn forge_remote(
+    /// The head of this change, when it has one.
+    pub async fn run_heads(
         &self,
-        repo: &str,
-    ) -> anyhow::Result<Remote> {
-        if let Some(error) = self.local_has_no_remote(repo) {
-            return Err(error);
-        }
-        let forge = self.forge().ok_or_else(no_forge)?;
-        let listed = self
-            .listed(repo)
-            .ok_or_else(|| anyhow::anyhow!("Unknown repository {repo}"))?;
-        let full_name = listed.source.forge().ok_or_else(|| {
-            anyhow::anyhow!("{repo} was not cloned from {}", forge.name())
-        })?;
-        forge.remote(full_name).await
+        run: &RunId,
+    ) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+        let slot = self.checkout_for(run).await?;
+        let head = self.repository(&slot).await?.run_head(run).await?;
+        Ok(head
+            .into_iter()
+            .map(|head| (slot.name.clone(), head))
+            .collect())
     }
 
-    /// Bind a draft to the current session head. A forge clone targets one
-    /// pull request. Other checkouts publish one local bookmark.
+    fn publication(&self, run: &RunId) -> Option<Arc<Publication>> {
+        self.run_table().get(run)?.publication.clone()
+    }
+
+    async fn checkpoint(
+        &self,
+        run: &RunId,
+        state: Publication,
+    ) -> anyhow::Result<()> {
+        self.store
+            .set_publication(&run.0, &serde_json::to_string(&state)?)
+            .await?;
+        self.run_table().entry(run).publication = Some(Arc::new(state));
+        Ok(())
+    }
+
+    async fn report(
+        &self,
+        run: &RunId,
+        state: Publication,
+        stage: Option<Stage>,
+    ) -> anyhow::Result<PullRequest> {
+        let view = state.view();
+        let finished = state.ending().is_some();
+        let issue = match &state {
+            Publication::Merged(p) => Some(p.issue()),
+            _ => state.tracked().map(Tracked::issue),
+        };
+        self.checkpoint(run, state).await?;
+        let _ = self.pr_update_tx.send((run.clone(), view.clone()));
+        if finished {
+            let local = self.run_table().entry(run).session.take();
+            if let Some(local) = local {
+                self.workspace_closed(&local.workspace).await;
+            }
+        }
+        if let Some(stage) = stage {
+            self.notify_pr_stage(
+                run,
+                vec![view.repo_name.clone()],
+                issue.into_iter().collect(),
+                stage,
+            )
+            .await;
+        }
+        Ok(view)
+    }
+
+    /// A startup scan may overlap a new write. Never replace a newer snapshot.
+    pub async fn restore_shipped_pull_requests(
+        &self,
+    ) -> anyhow::Result<Vec<(RunId, PullRequest)>> {
+        let latest = self
+            .store
+            .publications()
+            .await?
+            .into_iter()
+            .map(|(id, raw)| {
+                let record = Publication::decode(&id, &raw)?;
+                Ok((RunId(id.into()), record))
+            })
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let mut table = self.run_table();
+        Ok(latest
+            .into_iter()
+            .map(|(run, state)| {
+                let publication = table
+                    .entry(&run)
+                    .publication
+                    .get_or_insert_with(|| Arc::new(state));
+                (run, publication.view())
+            })
+            .collect())
+    }
+
+    async fn source_for(
+        &self,
+        run: &RunId,
+        repo: &RepositoryName,
+    ) -> anyhow::Result<Arc<dyn Repository>> {
+        let slot = self.checkout_for(run).await?;
+        anyhow::ensure!(
+            slot.source.forge() == Some(repo),
+            "The checkout no longer points at {repo}"
+        );
+        self.repository(&slot).await
+    }
+
+    pub fn draft(&self, run: &RunId) -> Option<PullRequest> {
+        self.publication(run)?.draft()
+    }
+
+    pub fn keeps_pushing(&self, run: &RunId) -> bool {
+        self.publication(run)
+            .is_some_and(|state| match state.as_ref() {
+                Publication::Tracked(p)
+                | Publication::Updating { previous: p, .. } => {
+                    p.proposal.keep_pushing && p.live()
+                }
+                _ => false,
+            })
+    }
+
+    pub(super) fn open_pr_count(&self, slot: &Listed) -> u32 {
+        let Some(repo) = slot.source.forge() else {
+            return 0;
+        };
+        self.run_table()
+            .iter()
+            .filter_map(|(_, entry)| entry.publication.as_deref()?.tracked())
+            .filter(|pull| &pull.proposal.repo == repo && pull.live())
+            .count() as u32
+    }
+
     pub async fn prepare_pull_request(
         &self,
         run: &RunId,
     ) -> anyhow::Result<PullRequest> {
-        let shipping_lock = self.shipping_lock(run);
-        let _guard = shipping_lock.lock().await;
+        let lock = self.shipping_lock(run);
+        let _guard = lock.lock().await;
         let _claim = self.claim_open(run).await?;
         let slot = self.checkout_for(run).await?;
+        let record = self
+            .store
+            .run(&run.0)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Unknown session {run}"))?;
+        if let Some(raw) = &record.publication {
+            let previous = Publication::decode(&run.0, raw)?;
+            let mut table = self.run_table();
+            table
+                .entry(run)
+                .publication
+                .get_or_insert_with(|| Arc::new(previous));
+        }
+        let branch = match self.publication(run).as_deref() {
+            Some(p @ (Publication::Pushing(_) | Publication::Opening(_))) => {
+                return Ok(p.view());
+            }
+            Some(Publication::Tracked(p)) if p.state() == PullState::Merged => {
+                format!("heiko/{}-{}", run.storage_key(), p.number())
+            }
+            Some(Publication::Prepared(p)) => p.branch.clone(),
+            None | Some(Publication::Local(_)) => {
+                format!("heiko/{}", run.storage_key())
+            }
+            _ => anyhow::bail!("This change already has a pull request"),
+        };
 
+        let repository = self.repository(&slot).await?;
+        let revision = repository.run_head(run).await?.ok_or_else(|| {
+            anyhow::anyhow!("{} has no shippable commits", slot.name)
+        })?;
+        let view =
+            stored_view(&self.store, &record).await?.ok_or_else(|| {
+                anyhow::anyhow!("Missing session origin for {run}")
+            })?;
+        let prompt = view
+            .items
+            .iter()
+            .find_map(|item| match item {
+                crate::view::Item::User(text) => Some(text.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let answer = view.last_text().unwrap_or_default().to_owned();
+        let turns = view.turn;
+        let run_title = self.title_of(run).await?;
         let issue_head = self.issue_head_of(run).await?;
-        let issue_id = issue_head.as_ref().map(|h| h.id.clone());
         let issue_title = issue_head
             .as_ref()
             .map(|h| h.title.clone())
             .filter(|t| !t.trim().is_empty());
-
-        let view = self
-            .history()
-            .await?
-            .into_iter()
-            .find(|view| &view.id == run);
-        let prompt = view
-            .as_ref()
-            .and_then(|view| {
-                view.items.iter().find_map(|item| match item {
-                    crate::view::Item::User(text) => Some(text.clone()),
-                    _ => None,
-                })
-            })
-            .unwrap_or_default();
-        let answer = view
-            .as_ref()
-            .and_then(|view| view.last_text().map(str::to_owned))
-            .unwrap_or_default();
-        let turns = view.as_ref().map_or(0, |view| view.turn);
-        let run_title = self.title_of(run).await?;
-        let repository = self.repository(&slot).await?;
-        let head = repository.run_head(run).await?;
-        let revisions = Revisions {
-            revision: head.clone(),
-            tests_on: head.clone(),
-            ..Revisions::default()
-        };
-        let draft_snapshot = DraftSnapshot::from([(slot.name.clone(), head)]);
-        let draft = if let Some(remote) = slot.source.forge() {
+        let proposal = if let Some(remote) = slot.source.forge() {
             let forge = self.forge().ok_or_else(no_forge)?;
-            let upstream = forge.remote(remote).await?;
-            repository.update(upstream).await.map_err(|error| {
-                anyhow::anyhow!(
-                    "Could not fetch upstream for {} ({remote}): {error:#}",
-                    slot.name
-                )
-            })?;
-            let base = repository.trunk_name().await?;
-            if !repository.has_upstream().await? {
-                anyhow::bail!(
-                    "Cannot open a pull request for {remote}: remote base branch `{base}` does not exist yet."
-                );
-            }
-            let replayed = repository.replay_run(run, None).await?;
+            let (base, replayed) =
+                replay(repository.as_ref(), forge.as_ref(), remote, run)
+                    .await?;
+            let issue_id = issue_head.as_ref().map(|h| h.id.clone());
             let commits: Vec<_> = replayed
                 .commits
                 .iter()
@@ -422,83 +388,42 @@ impl Host {
                     closes,
                 })
                 .await?;
-            PullRequest {
-                repo,
-                repo_name: slot.name,
-                head: format!("heiko/{}", run.storage_key()),
+
+            Publication::Prepared(Proposal {
+                label: slot.name,
+                repo: remote.clone(),
+                branch,
                 base,
-                mergeable: true,
-                summary: composed.summary,
-                tests: composed.tests,
+                onto: replayed.onto,
+                revision,
                 title: composed.title,
                 body: composed.body,
-                commits,
+                summary: composed.summary,
+                tests: composed.tests,
                 draft: composed.draft,
                 keep_pushing: composed.keep_pushing,
-                state: PrState::Draft,
-                revisions,
-                ..PullRequest::default()
-            }
+                commits,
+            })
         } else {
-            if !repository.has_run_commits(run).await? {
-                anyhow::bail!("{} has no shippable commits", slot.name);
-            }
-            let bookmark = format!("ship/{}", run.storage_key());
-            PullRequest {
-                repo_name: slot.name.clone(),
-                head: bookmark.clone(),
-                base: "local".into(),
-                summary: "1 local repository".into(),
+            anyhow::ensure!(
+                repository.has_run_commits(run).await?,
+                "{} has no shippable commits",
+                slot.name
+            );
+            Publication::Local(Local {
+                label: slot.name,
+                revision,
+                bookmark: format!("ship/{}", run.storage_key()),
                 title: issue_title.unwrap_or(run_title),
                 body: answer,
-                state: PrState::Draft,
-                revisions,
-                local_bookmarks: vec![LocalBookmark {
-                    repo: slot.name,
-                    bookmark,
-                    target: None,
-                }],
-                ..PullRequest::default()
-            }
+            })
         };
-        self.run_table()
-            .entry(run)
-            .shipping
-            .save_draft(draft.clone(), draft_snapshot);
-        Ok(draft)
+        let view = proposal.view();
+        self.checkpoint(run, proposal).await?;
+        Ok(view)
     }
 
-    /// The head of this change, when it has one.
-    pub async fn run_heads(
-        &self,
-        run: &RunId,
-    ) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
-        let slot = self.checkout_for(run).await?;
-        let head = self.repository(&slot).await?.run_head(run).await?;
-        Ok(head
-            .into_iter()
-            .map(|head| (slot.name.clone(), head))
-            .collect())
-    }
-
-    /// The draft written for `run`, if any.
-    pub fn draft(&self, run: &RunId) -> Option<PullRequest> {
-        self.run_table()
-            .get(run)
-            .and_then(|entry| entry.shipping.draft().cloned())
-    }
-
-    /// Ships all repositories in `draft` resumably (ADR 0077, issues #1, #5,
-    /// #6, #18, #37, #48, #50):
-    /// 1. Validates the run is idle and unchanged since `prepare_pull_request`
-    ///    (when starting fresh).
-    /// 2. Fetches upstream, checks the remote base exists, and replays every
-    ///    pending forge repository before pushing any branch.
-    /// 3. Records unique `ship/<session>` bookmarks in touched local-only
-    ///    repositories with CAS protection.
-    /// 4. Pushes branches and opens pull requests on GitHub, persisting
-    ///    [`ShippedRecord`] after EACH push and EACH PR open so retries and
-    ///    restarts resume cleanly without duplicates.
+    /// Retry the saved submission exactly. Only a fresh proposal can take edits.
     #[allow(clippy::too_many_arguments)]
     pub async fn ship_pull_requests(
         &self,
@@ -509,416 +434,421 @@ impl Host {
         as_draft: bool,
         keep_pushing: bool,
         reviewers: &[String],
-        sibling_edits: &[PrDraftEdit],
     ) -> anyhow::Result<PullRequest> {
-        let shipping_lock = self.shipping_lock(run);
-        let _guard = shipping_lock.lock().await;
-
-        let _claim = self.claim_open(run).await?;
-        let resume = {
-            let rt = self.run_table();
-            let entry = rt.get(run);
-            if let Some((prog, locals)) =
-                entry.and_then(|e| e.shipping.shipping_progress())
-            {
-                ShipResumeState {
-                    resuming: true,
-                    progress: prog.to_vec(),
-                    local_bookmarks: locals.to_vec(),
-                    saved_snapshot: entry
-                        .and_then(|e| e.shipping.draft_snapshot())
-                        .cloned()
-                        .unwrap_or_default(),
-                }
-            } else {
-                ShipResumeState {
-                    resuming: false,
-                    progress: Vec::new(),
-                    local_bookmarks: draft.local_bookmarks.clone(),
-                    saved_snapshot: entry
-                        .and_then(|e| e.shipping.draft_snapshot())
-                        .cloned()
-                        .unwrap_or_default(),
-                }
+        let lock = self.shipping_lock(run);
+        let _guard = lock.lock().await;
+        let claim = self.claim_open(run).await?;
+        let current = self.publication(run).ok_or_else(|| {
+            anyhow::anyhow!("No review was prepared for {run}")
+        })?;
+        let plan = match current.as_ref() {
+            Publication::Pushing(job) => {
+                return self.push_submission(&claim, job.clone()).await;
             }
+            Publication::Opening(job) => {
+                return self.open_submission(&claim, job.clone(), true).await;
+            }
+            Publication::Local(local) => {
+                let slot = self.checkout_for(run).await?;
+                anyhow::ensure!(
+                    slot.source.forge().is_none(),
+                    "The checkout is no longer local"
+                );
+                let vcs = self.repository(&slot).await?;
+                anyhow::ensure!(
+                    draft.revisions.revision.as_ref() == Some(&local.revision)
+                        && vcs.run_head(run).await?.as_ref()
+                            == Some(&local.revision),
+                    "The session changed. Prepare the bookmark again."
+                );
+                anyhow::ensure!(
+                    !uncommitted(vcs.as_ref(), run).await?,
+                    "{run} has uncommitted local edits"
+                );
+                let target = vcs
+                    .keep_local_bookmark_cas(run, &local.bookmark, None)
+                    .await?;
+                anyhow::ensure!(
+                    target.as_ref() == Some(&local.revision),
+                    "Could not record the reviewed revision"
+                );
+                return self
+                    .report(
+                        run,
+                        Publication::Bookmarked(local.clone()),
+                        Some(Stage::Merged),
+                    )
+                    .await;
+            }
+            Publication::Prepared(plan) => plan,
+            _ => anyhow::bail!("The change has already been published"),
         };
-
-        let outcome = ShippingCoordinator::new(&HostShippingPort(self))
-            .ship_pull_requests(
-                run,
-                ShipRequest {
-                    draft,
-                    title,
-                    body,
-                    as_draft,
-                    keep_pushing,
-                    reviewers,
-                    sibling_edits,
-                },
-                resume,
-            )
+        let vcs = self.source_for(run, &plan.repo).await?;
+        anyhow::ensure!(
+            !uncommitted(vcs.as_ref(), run).await?,
+            "{run} has uncommitted local edits"
+        );
+        let forge = self.forge().ok_or_else(no_forge)?;
+        let (base, replayed) =
+            replay(vcs.as_ref(), forge.as_ref(), &plan.repo, run).await?;
+        anyhow::ensure!(
+            draft.revisions.revision.as_ref() == Some(&plan.revision)
+                && replayed
+                    .commits
+                    .last()
+                    .is_some_and(|c| c.change.commit_id == plan.revision)
+                && plan.base == base
+                && replayed.onto == plan.onto,
+            "The change or base changed since review. Prepare the pull request again."
+        );
+        let proposal = Proposal {
+            title: title.to_owned(),
+            body: body.to_owned(),
+            draft: as_draft,
+            keep_pushing,
+            ..plan.clone()
+        };
+        let target =
+            signed_target(vcs.as_ref(), &proposal, replayed, None).await?;
+        let job = Submission {
+            target,
+            proposal,
+            reviewers: reviewers.to_vec(),
+        };
+        self.checkpoint(run, Publication::Pushing(job.clone()))
             .await?;
-
-        match outcome {
-            ShipOutcome::LocalOnly { record, .. } => {
-                let shipped =
-                    record.to_pull_request().unwrap_or_else(|| draft.clone());
-                Ok(shipped)
-            }
-            ShipOutcome::Opened {
-                record,
-                touched_repos,
-            } => {
-                self.store_shipped(run, &record).await?;
-                {
-                    let mut rt = self.run_table();
-                    let entry = rt.entry(run);
-                    entry.shipping.open(record.prs.clone());
-                    entry.bump_shipping_epoch();
-                }
-                self.emit_pr_update(run, &record);
-                let issue_prs = record.to_issue_prs();
-                self.notify_pr_stage(
-                    run,
-                    touched_repos,
-                    issue_prs,
-                    heiko_ui_plugin::agents::work::Stage::Shipped,
-                )
-                .await;
-                let shipped =
-                    record.to_pull_request().expect("opened_prs is non-empty");
-                Ok(shipped)
-            }
-        }
+        self.push_submission(&claim, job).await
     }
 
-    /// Pushes the commits `run` made since its pull request set's last
-    /// push across every tracked repository where `keep_pushing` is on.
-    /// Persists each successful repository immediately and records per-repo
-    /// errors so sibling pushes are never lost (issues #3, #18, #33, #50).
-    /// Returns whether any branch advanced.
+    async fn push_submission(
+        &self,
+        claim: &Claim,
+        job: Submission,
+    ) -> anyhow::Result<PullRequest> {
+        let run = &claim.run;
+        let vcs = self.source_for(run, &job.proposal.repo).await?;
+        let forge = self.forge().ok_or_else(no_forge)?;
+        deliver(
+            vcs.as_ref(),
+            forge.as_ref(),
+            &job.proposal.repo,
+            job.target.push(&job.proposal, None),
+        )
+        .await?;
+        self.checkpoint(run, Publication::Opening(job.clone()))
+            .await?;
+        self.open_submission(claim, job, false).await
+    }
+
+    async fn open_submission(
+        &self,
+        claim: &Claim,
+        job: Submission,
+        recover: bool,
+    ) -> anyhow::Result<PullRequest> {
+        let run = &claim.run;
+        let forge = self.forge().ok_or_else(no_forge)?;
+        let request = job.request();
+        let existing = if recover {
+            forge.find_pull(&request).await?
+        } else {
+            None
+        };
+        let tracked = if let Some(opened) = existing {
+            let status = forge
+                .pull_status(&request.repo, opened.number.get())
+                .await?;
+            anyhow::ensure!(
+                status.head_sha == request.expected_head,
+                "Branch moved after the push. Review the pull request before continuing."
+            );
+            let mut tracked = job.opened(opened);
+            tracked.observe(status);
+            tracked
+        } else {
+            let opened = forge.open_pull(request).await?;
+            job.opened(opened)
+        };
+        if tracked.state() == PullState::Merged {
+            return self
+                .finish_review(claim, tracked)
+                .await
+                .map(|(view, _)| view);
+        }
+        self.report(run, Publication::Tracked(tracked), Some(Stage::Shipped))
+            .await
+    }
+
+    async fn prepare_update(
+        &self,
+        run: &RunId,
+        vcs: &dyn Repository,
+        pull: &Tracked,
+    ) -> anyhow::Result<Option<Published>> {
+        let replayed = match vcs.replay_run(run, Some(pull.after())).await {
+            Err(error) if error.is::<MissingReplayBase>() => {
+                let slot = self.checkout_for(run).await?;
+                self.update_listed(&slot).await?;
+                vcs.replay_run(run, Some(pull.after())).await?
+            }
+            result => result?,
+        };
+        if replayed.commits.is_empty() {
+            return Ok(None);
+        }
+        signed_target(vcs, &pull.proposal, replayed, Some(pull))
+            .await
+            .map(Some)
+    }
+
     pub async fn push_later_commits(
         &self,
         run: &RunId,
     ) -> anyhow::Result<bool> {
-        let shipping_lock = self.shipping_lock(run);
-        let _guard = shipping_lock.lock().await;
-
-        let Some(open_list) = self.open_prs_of(run) else {
-            return Ok(false);
+        let lock = self.shipping_lock(run);
+        let _guard = lock.lock().await;
+        let state = self.publication(run);
+        let (mut pull, pending) = match state.as_deref() {
+            Some(Publication::Tracked(p))
+                if p.live() && p.proposal.keep_pushing =>
+            {
+                (p.clone(), None)
+            }
+            Some(Publication::Updating { previous, next }) => {
+                (previous.clone(), Some(next.clone()))
+            }
+            _ => return Ok(false),
         };
-        let local_bookmarks = self.local_bookmarks_of(run).await?;
-
-        let outcome = ShippingCoordinator::new(&HostShippingPort(self))
-            .push_later_commits(run, open_list, local_bookmarks)
-            .await?;
-
-        if !outcome.errors.is_empty() {
-            let summary = outcome
-                .errors
-                .iter()
-                .map(|(repo, msg)| format!("{repo}: {msg}"))
-                .collect::<Vec<_>>()
-                .join("; ");
-            anyhow::bail!("Follow-up push failed for {summary}");
-        }
-        Ok(outcome.any_pushed)
-    }
-
-    fn open_prs_of(&self, run: &RunId) -> Option<Vec<OpenPr>> {
-        self.run_table()
-            .get(run)
-            .and_then(|entry| entry.shipping.open_prs().map(ToOwned::to_owned))
-    }
-
-    async fn local_bookmarks_of(
-        &self,
-        run: &RunId,
-    ) -> anyhow::Result<Vec<LocalBookmark>> {
-        Ok(self
-            .latest_shipped(run)
-            .await?
-            .map(|r| r.local_bookmarks)
-            .unwrap_or_default())
-    }
-
-    async fn latest_pull_request(
-        &self,
-        run: &RunId,
-    ) -> anyhow::Result<Option<PullRequest>> {
-        Ok(self
-            .latest_shipped(run)
-            .await?
-            .and_then(|r| r.to_pull_request()))
-    }
-
-    /// Whether `run` has an open pull request set that takes its later turns.
-    pub fn keeps_pushing(&self, run: &RunId) -> bool {
-        self.run_table()
-            .get(run)
-            .and_then(|entry| entry.shipping.open_prs())
-            .is_some_and(|list| {
-                list.iter()
-                    .any(|open| open.keep_pushing && open.state.is_live())
-            })
-    }
-
-    /// Number of currently open pull requests tracked on `repo_name`.
-    pub fn open_pr_count(&self, repo_name: &str) -> u32 {
-        let forge_name = self.forge_of(repo_name);
-        let rt = self.run_table();
-        let mut count = 0u32;
-        for (_, entry) in rt.iter() {
-            let Some(list) = entry.shipping.open_prs() else {
-                continue;
-            };
-            for pr in list {
-                if pr.state.is_live()
-                    && (pr.repo_name == repo_name
-                        || forge_name
-                            .as_deref()
-                            .is_some_and(|f| f == pr.forge_repo))
-                {
-                    count += 1;
+        let vcs = self.source_for(run, &pull.proposal.repo).await?;
+        let target = if let Some(target) = pending {
+            target
+        } else {
+            match self.prepare_update(run, vcs.as_ref(), &pull).await {
+                Ok(None) => {
+                    if pull.push_error.take().is_some() {
+                        self.report(run, Publication::Tracked(pull), None)
+                            .await?;
+                    }
+                    return Ok(false);
+                }
+                Ok(Some(target)) => {
+                    self.checkpoint(
+                        run,
+                        Publication::Updating {
+                            previous: pull.clone(),
+                            next: target.clone(),
+                        },
+                    )
+                    .await?;
+                    target
+                }
+                Err(error) => {
+                    pull.push_error = Some(format!("{error:#}"));
+                    self.report(run, Publication::Tracked(pull), None).await?;
+                    return Err(error);
                 }
             }
+        };
+        let forge = self.forge().ok_or_else(no_forge)?;
+        let push = target.push(&pull.proposal, Some(pull.head().to_owned()));
+        if let Err(error) =
+            deliver(vcs.as_ref(), forge.as_ref(), &pull.proposal.repo, push)
+                .await
+        {
+            pull.push_error = Some(format!("{error:#}"));
+            self.report(
+                run,
+                Publication::Updating {
+                    previous: pull,
+                    next: target,
+                },
+                None,
+            )
+            .await?;
+            return Err(error);
         }
-        count
+        pull.advance(target);
+        self.report(run, Publication::Tracked(pull), Some(Stage::Updated))
+            .await?;
+        self.run_table().entry(run).pr_watch_wake.notify_one();
+        Ok(true)
     }
 
-    /// Polls live status across
-    /// all non-merged pull requests of `run` (including closed PRs so
-    /// external reopens are observed — issue #17). Persists head-only and
-    /// draft-only changes (issue #2), discards stale polls if `shipping_epoch`
-    /// moved while awaiting the forge (issue #50), and keeps a session
-    /// open if it still has unpublished work (issue #4).
+    async fn status(&self, pull: &Tracked) -> anyhow::Result<PullStatus> {
+        self.forge()
+            .ok_or_else(no_forge)?
+            .pull_status(pull.proposal.repo.as_str(), pull.number())
+            .await
+    }
+
     pub async fn refresh_pull_requests(
         &self,
         run: &RunId,
     ) -> anyhow::Result<(Option<PullRequest>, Option<usize>)> {
-        let (epoch, list) = {
-            let rt = self.run_table();
-            let Some(entry) = rt.get(run) else {
-                return Ok((None, None));
-            };
-            if entry.shipping.is_merged() {
-                return Ok((None, None));
-            }
-            let Some(prs) = entry.shipping.open_prs() else {
-                return Ok((None, None));
-            };
-            (entry.shipping_epoch, prs.to_vec())
+        let Some(snapshot) = self.publication(run) else {
+            return Ok((None, None));
         };
-
-        let polled = ShippingCoordinator::new(&HostShippingPort(self))
-            .poll_pull_requests(list)
-            .await?;
-        let list = polled.open_list;
-        let changed = polled.changed;
-        let all_merged = polled.all_merged;
-
-        // Issue #50: acquire per-run shipping lock and verify epoch before
-        // committing any state changes from this poll.
-        let shipping_lock = self.shipping_lock(run);
-        let _guard = shipping_lock.lock().await;
-
-        let still_current = {
-            let rt = self.run_table();
-            rt.get(run).is_some_and(|entry| {
-                entry.shipping_epoch == epoch
-                    && !entry.shipping.is_merged()
-                    && entry.shipping.open_prs().is_some()
-            })
+        let Some(pull) = snapshot.tracked() else {
+            return Ok((None, None));
         };
-        if !still_current {
-            return Ok((self.latest_pull_request(run).await?, None));
+        let observed = self.status(pull).await;
+        let lock = self.shipping_lock(run);
+        let _guard = lock.lock().await;
+        let current = self.publication(run);
+        if !current
+            .as_ref()
+            .is_some_and(|state| Arc::ptr_eq(state, &snapshot))
+        {
+            return Ok((current.map(|state| state.view()), None));
         }
-
-        if all_merged {
-            // Keep watching until the active turn has published its last changes.
+        let status = observed?;
+        let mut pull = pull.clone();
+        let pending = if let Publication::Updating { next, .. } =
+            snapshot.as_ref()
+        {
+            if status.head_sha == next.sha {
+                pull.advance(next.clone());
+                None
+            } else if status.head_sha == pull.head()
+                && matches!(status.state, PullState::Open | PullState::Draft)
+            {
+                Some(next.clone())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        pull.observe(status);
+        if pull.state() == PullState::Merged {
             let Some(claim) = self.try_claim(run) else {
-                return Ok((self.latest_pull_request(run).await?, None));
+                return Ok((Some(snapshot.view()), None));
             };
-            let finalized =
-                self.finalize_merged_run_locked(&claim, list).await?;
-            return Ok((self.latest_pull_request(run).await?, finalized));
+            let (view, closed) = self.finish_review(&claim, pull).await?;
+            return Ok((Some(view), closed));
         }
-
-        let local_bookmarks = self.local_bookmarks_of(run).await?;
-
-        if changed {
-            let applied = self
-                .run_table()
-                .entry(run)
-                .try_apply_refresh(epoch, list.clone());
-            if !applied {
-                return Ok((self.latest_pull_request(run).await?, None));
-            }
-            let record = ShippedRecord::open(list.clone(), local_bookmarks);
-            // Issue #2: propagate store_shipped errors instead of ignoring.
-            self.store_shipped(run, &record).await?;
-            self.emit_pr_update(run, &record);
-            let repo_names: Vec<String> =
-                list.iter().map(|p| p.repo_name.clone()).collect();
-            self.notify_pr_stage(
-                run,
-                repo_names,
-                record.to_issue_prs(),
-                heiko_ui_plugin::agents::work::Stage::Updated,
-            )
-            .await;
-            return Ok((record.to_pull_request(), None));
+        let state = match pending {
+            Some(next) => Publication::Updating {
+                previous: pull,
+                next,
+            },
+            None => Publication::Tracked(pull),
+        };
+        let view = state.view();
+        if view == snapshot.view() {
+            self.checkpoint(run, state).await?;
+            return Ok((Some(view), None));
         }
-
-        let record = ShippedRecord::open(list, local_bookmarks);
-        Ok((record.to_pull_request(), None))
+        Ok((
+            Some(self.report(run, state, Some(Stage::Updated)).await?),
+            None,
+        ))
     }
 
-    /// Merges all non-merged pull requests in `run`'s set on the forge,
-    /// guarded by each PR's expected `head` SHA, persisting each merged PR
-    /// immediately (issue #28), refusing draft PRs (issue #29) and unshipped
-    /// local work (issue #4) before any forge call, then finalizing once all
-    /// PRs have merged (ADR 0077).
     pub async fn merge_pull_requests(
         &self,
         run: &RunId,
         method: MergeMethod,
     ) -> anyhow::Result<usize> {
-        let shipping_lock = self.shipping_lock(run);
-        let _guard = shipping_lock.lock().await;
-
+        let lock = self.shipping_lock(run);
+        let _guard = lock.lock().await;
         let claim = self.claim_open(run).await?;
-        let list = self.open_prs_of(run).ok_or_else(|| {
-            anyhow::anyhow!("No open pull requests for {}", run.0)
-        })?;
-        let local_bookmarks = self.local_bookmarks_of(run).await?;
-
-        let outcome = ShippingCoordinator::new(&HostShippingPort(self))
-            .merge_pull_requests(run, list, local_bookmarks, method)
-            .await?;
-
-        if !outcome.all_merged {
-            return Ok(0);
+        let state = self.publication(run);
+        let Some(Publication::Tracked(pull) | Publication::Merging(pull)) =
+            state.as_deref()
+        else {
+            anyhow::bail!("No pull request is ready to merge for {run}");
+        };
+        anyhow::ensure!(
+            pull.state() == PullState::Open,
+            "The pull request is closed or still a draft"
+        );
+        let vcs = self.source_for(run, &pull.proposal.repo).await?;
+        anyhow::ensure!(
+            published_all(vcs.as_ref(), run, pull).await?,
+            "Push the local changes before merging {run}"
+        );
+        let mut pull = pull.clone();
+        let status = self.status(&pull).await?;
+        if status.state == PullState::Merged {
+            pull.observe(status);
+            return self.confirm_merge(&claim, pull).await;
         }
-        let count = outcome.open_list.len();
-        let _ = self
-            .finalize_merged_run_locked(&claim, outcome.open_list)
+        anyhow::ensure!(
+            status.head_sha == pull.head(),
+            "The review head changed. Refresh before merging."
+        );
+        pull.observe(status);
+        let ready = Publication::Tracked(pull.clone());
+        if !ready.view().ready_to_merge() {
+            self.report(run, ready, Some(Stage::Updated)).await?;
+            anyhow::bail!("Pull request is not ready to merge");
+        }
+        let forge = self.forge().ok_or_else(no_forge)?;
+        self.checkpoint(run, Publication::Merging(pull.clone()))
             .await?;
-        Ok(count)
+        let reply = forge
+            .merge_pull(
+                pull.proposal.repo.as_str(),
+                pull.number(),
+                pull.head(),
+                method,
+            )
+            .await;
+        // A lost response can have succeeded. The intent stays durable if
+        // the confirming read fails as well.
+        let status = self.status(&pull).await?;
+        pull.observe(status);
+        if pull.state() != PullState::Merged {
+            self.report(run, Publication::Tracked(pull), Some(Stage::Updated))
+                .await?;
+            reply?;
+            anyhow::bail!(
+                "The forge has not confirmed the merge. Refresh before retrying."
+            );
+        }
+        self.confirm_merge(&claim, pull).await
     }
 
-    /// Finalizes a run whose PR set is fully merged. Returns `Ok(Some(count))`
-    /// when the session was released, or `Ok(None)` when unshipped
-    /// local work or an active turn kept the run non-finalized (issue #4).
-    async fn finalize_merged_run_locked(
+    async fn confirm_merge(
         &self,
         claim: &Claim,
-        list: Vec<OpenPr>,
-    ) -> anyhow::Result<Option<usize>> {
+        pull: Tracked,
+    ) -> anyhow::Result<usize> {
+        let (_, closed) = self.finish_review(claim, pull).await?;
+        closed.ok_or_else(|| {
+            anyhow::anyhow!(
+                "The pull request merged but local work still remains"
+            )
+        })
+    }
+
+    async fn finish_review(
+        &self,
+        claim: &Claim,
+        pull: Tracked,
+    ) -> anyhow::Result<(PullRequest, Option<usize>)> {
         let run = &claim.run;
-        let local_bookmarks = self.local_bookmarks_of(run).await?;
-
-        match ShippingCoordinator::new(&HostShippingPort(self))
-            .finalize_merged_run(run, list, local_bookmarks)
-            .await?
-        {
-            FinalizeOutcome::DeferredUnshipped(_) => Ok(None),
-            FinalizeOutcome::Finalized { prs_count, .. } => Ok(Some(prs_count)),
+        let slot = self.checkout_for(run).await?;
+        let vcs = self.repository(&slot).await?;
+        let complete = published_all(vcs.as_ref(), run, &pull).await?;
+        let (state, stage) = if complete {
+            (Publication::Merged(pull), Stage::Merged)
+        } else {
+            (Publication::Tracked(pull), Stage::Updated)
+        };
+        let view = self.report(run, state, Some(stage)).await?;
+        // The remote result and any unpushed files survive a fetch outage.
+        if let Err(error) = self.update_listed(&slot).await {
+            eprintln!(
+                "Could not refresh {} after merging: {error:#}",
+                slot.name
+            );
         }
-    }
-
-    async fn resolve_pr_slot(
-        &self,
-        run: &RunId,
-        repo_name: &str,
-        forge_repo: &str,
-    ) -> anyhow::Result<Listed> {
-        if !repo_name.is_empty()
-            && let Some(slot) = self.listed(repo_name)
-        {
-            return Ok(slot);
-        }
-        let slots = self.catalog_state().list.entries().to_vec();
-        for slot in slots {
-            if self.forge_of(&slot.name).as_deref() == Some(forge_repo) {
-                return Ok(slot);
-            }
-        }
-        self.checkout_for(run).await
-    }
-
-    pub(super) async fn store_shipped(
-        &self,
-        run: &RunId,
-        record: &ShippedRecord,
-    ) -> anyhow::Result<()> {
-        self.store
-            .set_publication(&run.0, &serde_json::to_string(record)?)
-            .await?;
-        Ok(())
-    }
-
-    pub(super) async fn latest_shipped(
-        &self,
-        run: &RunId,
-    ) -> anyhow::Result<Option<ShippedRecord>> {
-        self.store
-            .run(&run.0)
-            .await?
-            .and_then(|r| r.publication)
-            .map(|raw| decode_publication(&run.0, &raw))
-            .transpose()
-    }
-
-    /// Restores open and in-flight [`ShippedRecord`]s from SQLite into
-    /// `RunTable` and returns all restored [`PullRequest`]s for the frontend.
-    pub async fn restore_shipped_pull_requests(
-        &self,
-    ) -> anyhow::Result<Vec<(RunId, PullRequest)>> {
-        let latest = self
-            .store
-            .publications()
-            .await?
-            .into_iter()
-            .map(|(id, raw)| {
-                let record = decode_publication(&id, &raw)?;
-                Ok((RunId(id.into()), record))
-            })
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        let mut out = Vec::new();
-        {
-            let mut rt = self.run_table();
-            for (run_id, record) in latest {
-                let view = record.to_pull_request();
-                match restore_from_record(&record) {
-                    RestoredShipping::InProgress {
-                        draft,
-                        progress,
-                        local_bookmarks,
-                    } => {
-                        rt.entry(&run_id).shipping.restore_progress(
-                            *draft,
-                            progress,
-                            local_bookmarks,
-                        );
-                    }
-                    RestoredShipping::Open(prs) => {
-                        rt.entry(&run_id).shipping.restore_open(prs);
-                    }
-                    RestoredShipping::Merged | RestoredShipping::None => {}
-                }
-                if let Some(pr) = view {
-                    out.push((run_id, pr));
-                }
-            }
-        }
-        Ok(out)
+        Ok((view, complete.then_some(1)))
     }
 }
 
-/// Ensures a single deduplicated, lifecycle-scoped PR status watcher is
-/// running for `run` (issue #17). If one is already running, wakes it so
-/// fresh pushes or state transitions poll immediately.
 pub(super) fn ensure_pr_watcher(
     host: &Arc<Host>,
     run: RunId,
@@ -931,7 +861,12 @@ pub(super) fn ensure_pr_watcher(
             entry.pr_watch_wake.notify_one();
             return;
         }
-        if entry.shipping.is_merged() || entry.shipping.open_prs().is_none() {
+        if entry
+            .publication
+            .as_deref()
+            .and_then(Publication::tracked)
+            .is_none()
+        {
             return;
         }
         entry.pr_watching = true;
@@ -1041,7 +976,7 @@ pub(super) async fn watch_checks(
 
 #[cfg(test)]
 mod push_tests {
-    use super::super::shipping_coordinator::is_push_refused;
+    use super::is_push_refused;
 
     /// A push the forge refused is Git's HTTP 403, as jj-lib's push
     /// relays it; another failure is not.

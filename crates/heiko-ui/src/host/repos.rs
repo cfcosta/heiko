@@ -540,15 +540,6 @@ impl Host {
         })
     }
 
-    /// The full name (`owner/name`) a repository was cloned from, if it
-    /// came from the forge.
-    pub(super) fn forge_of(&self, name: &str) -> Option<String> {
-        self.catalog_state()
-            .list
-            .repo(name)
-            .and_then(|listed| listed.source.forge().map(ToString::to_string))
-    }
-
     async fn edit_catalog<T: Send + 'static>(
         &self,
         edit: impl FnOnce(&mut CatalogState) -> anyhow::Result<T> + Send + 'static,

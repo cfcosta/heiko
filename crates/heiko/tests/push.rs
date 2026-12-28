@@ -177,7 +177,6 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
             false,
             true,
             &["reviewer1".into()],
-            &[],
         ))
         .unwrap();
     assert!(shipped.is_open());
@@ -199,7 +198,6 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
             &web_draft.body,
             false,
             false,
-            &[],
             &[],
         ))
         .unwrap();

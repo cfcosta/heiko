@@ -187,7 +187,6 @@ impl PrShippingMachine {
             as_draft,
             keep_pushing,
             &[],
-            &[],
         ))
     }
 
@@ -1209,4 +1208,99 @@ fn issue_50_stale_status_refresh_does_not_overwrite_push_cursor_or_reopen_merged
         host.block_on(host.ending_of(&run)).unwrap(),
         Some(Ending::Merged { prs: 1 })
     );
+}
+
+#[test]
+fn restart_confirms_a_lost_merge_without_sending_it_again() {
+    let mut m = PrShippingMachine::new();
+    commit_file(&mut m, "one.txt", "v1\n");
+    let run = m.run.clone();
+    m.prepare_and_ship(&run, false, false);
+    m.forge.lose_next_merge_and_status();
+    assert!(
+        m.try_merge(&run)
+            .unwrap_err()
+            .to_string()
+            .contains("offline during confirmation")
+    );
+    m.restart_and_restore();
+    assert_eq!(m.try_merge(&run).unwrap(), 1);
+    assert_eq!(
+        m.forge
+            .asked()
+            .iter()
+            .filter(|q| q.starts_with("merge_pull "))
+            .count(),
+        1
+    );
+    m.restart_and_restore();
+    assert!(!m.host().block_on(m.host().wakeable(&run)).unwrap());
+}
+
+#[test]
+fn a_changed_base_invalidates_the_review_even_when_the_local_head_is_stable() {
+    let mut m = PrShippingMachine::new();
+    commit_file(&mut m, "one.txt", "v1\n");
+    let run = m.run.clone();
+    let draft = m.prepare(&run);
+    push_external_commit(&m.upstream, "main", "upstream.txt", "upstream\n");
+    let error = m.try_ship(&run, &draft, false, true).unwrap_err();
+    assert!(error.to_string().contains("base changed"), "{error:#}");
+    assert!(m.forge.pulls().is_empty());
+    assert!(
+        git(
+            &m.upstream,
+            &["for-each-ref", &format!("refs/heads/{}", draft.head)]
+        )
+        .is_empty()
+    );
+    let fresh = m.prepare(&run);
+    m.try_ship(&run, &fresh, false, true).unwrap();
+    assert!(bare_has(
+        &m.upstream,
+        &bare_branch(&m.upstream, &fresh.head),
+        "upstream.txt"
+    ));
+}
+
+#[test]
+fn a_follow_up_push_never_inherits_validation_of_the_old_head() {
+    let mut m = PrShippingMachine::new();
+    commit_file(&mut m, "one.txt", "v1\n");
+    let run = m.run.clone();
+    let original = m.prepare_and_ship(&run, false, true);
+    assert_eq!(original.revisions.checks_on, None);
+    let checked = m.refresh(&run).0.unwrap().revisions;
+    assert_eq!(checked.checks_on, checked.pushed);
+    commit_file(&mut m, "two.txt", "v2\n");
+    assert!(
+        m.host()
+            .block_on(m.host().push_later_commits(&run))
+            .unwrap()
+    );
+    let (_, pending) = m.restart_and_restore().pop().unwrap();
+    assert_ne!(pending.revisions.pushed, checked.pushed);
+    assert_eq!(pending.revisions.checks_on, checked.pushed);
+    assert_ne!(pending.revisions.revision, checked.revision);
+    assert_eq!(pending.revisions.tests_on, checked.tests_on);
+    assert!(!pending.ready_to_merge());
+    let checked = m.refresh(&run).0.unwrap().revisions;
+    assert_eq!(checked.checks_on, checked.pushed);
+}
+
+#[test]
+fn failing_checks_after_the_last_poll_block_merge() {
+    let mut m = PrShippingMachine::new();
+    commit_file(&mut m, "one.txt", "v1\n");
+    let run = m.run.clone();
+    let pr = m.prepare_and_ship(&run, false, false);
+    let number = pr.state.number_and_url().unwrap().0;
+    assert!(m.refresh(&run).0.unwrap().ready_to_merge());
+    m.forge
+        .set_pull_checks("cfcosta/api", number, ForgeChecks::Failed);
+    assert!(m.try_merge(&run).is_err());
+    assert!(!m.forge.asked().iter().any(|q| q.starts_with("merge_pull ")));
+    let (_, failed) = m.restart_and_restore().pop().unwrap();
+    assert!(!failed.ready_to_merge());
+    m.check_open();
 }
