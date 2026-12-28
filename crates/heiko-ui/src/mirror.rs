@@ -1037,17 +1037,12 @@ mod tests {
         use heiko_remote::wire::Down;
         use heiko_ui_state::remote::machine::decode_down;
 
-        use crate::setup::{CloneState, RepoChoice, RepoClone, SetupUpdate};
+        use crate::setup::{CloneState, RepoClone, SetupUpdate};
 
-        let choice = RepoChoice {
-            name: "example/lib".into(),
+        let choice = heiko_ui_plugin::forge::ForgeRepo {
+            name: "example/lib".parse().unwrap(),
             description: "Library".into(),
             branch: "main".into(),
-            selected: false,
-            available: true,
-            remote_fingerprint: None,
-            pushed_at: String::new(),
-            remote: Some("https://forge.example/example/lib".into()),
         };
         let list = HostUpdate::Setup(SetupUpdate::Repos(vec![choice.clone()]));
         assert!(transient(&list));
@@ -1063,14 +1058,7 @@ mod tests {
         let [repo] = repos.as_slice() else {
             panic!("expected one forge repository choice");
         };
-        assert_eq!(repo.name, choice.name);
-        assert_eq!(repo.description, choice.description);
-        assert_eq!(repo.remote, None);
-        assert!(
-            repo.remote_fingerprint
-                .as_ref()
-                .is_some_and(|fingerprint| fingerprint.len() == 64)
-        );
+        assert_eq!(repo, &choice);
 
         let clone = RepoClone {
             name: "example/lib".into(),

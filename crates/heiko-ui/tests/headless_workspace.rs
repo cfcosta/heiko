@@ -14,7 +14,7 @@ use heiko_ui_state::{
     catalog::{Catalog, Project, Repo},
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
     route::{Route, Tab},
-    setup::{RepoChoice, SetupStep, SetupUpdate},
+    setup::{SetupStep, SetupUpdate},
     update::HostUpdate,
     view::{Item, RunView},
     workspace::{
@@ -303,25 +303,15 @@ impl OnboardingModel {
         let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([9; 16]));
         if has_repos {
             ws.setup.update(SetupUpdate::Repos(vec![
-                RepoChoice {
-                    name: "team/one".into(),
+                heiko_ui_plugin::forge::ForgeRepo {
+                    name: "team/one".parse().unwrap(),
                     description: "first".into(),
                     branch: "main".into(),
-                    selected: false,
-                    available: true,
-                    remote_fingerprint: None,
-                    pushed_at: String::new(),
-                    remote: None,
                 },
-                RepoChoice {
-                    name: "team/two".into(),
+                heiko_ui_plugin::forge::ForgeRepo {
+                    name: "team/two".parse().unwrap(),
                     description: "second".into(),
                     branch: "main".into(),
-                    selected: false,
-                    available: true,
-                    remote_fingerprint: None,
-                    pushed_at: String::new(),
-                    remote: None,
                 },
             ]));
         }

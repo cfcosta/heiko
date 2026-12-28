@@ -44,7 +44,6 @@ function M.repo(name, pushed)
 		full_name = name,
 		default_branch = "main",
 		pushed_at = pushed,
-		clone_url = "https://github.com/" .. name .. ".git",
 	}
 end
 

@@ -509,11 +509,6 @@ impl HostUpdate {
             Self::Setup(
                 SetupUpdate::Clone(_) | SetupUpdate::LocalRepoAdded { .. },
             ) => return None,
-            Self::Setup(SetupUpdate::Repos(repos)) => {
-                for repo in repos {
-                    repo.conceal_remote();
-                }
-            }
             Self::Catalog(catalog) => catalog.strip_for_phones(),
             Self::Snapshot(synced) => synced.strip_for_phones(),
             Self::History(runs) => {

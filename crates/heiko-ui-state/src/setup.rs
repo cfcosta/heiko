@@ -6,9 +6,9 @@
 //! The host fills it in as sign-ins and clones progress, through
 //! [`Workspace::update_setup`](crate::Workspace::update_setup).
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-use heiko_ui_plugin::points::SetupAt;
+use heiko_ui_plugin::{forge::ForgeRepo, points::SetupAt};
 use serde::{Deserialize, Serialize};
 
 /// The screens of onboarding, in order.
@@ -185,78 +185,30 @@ pub enum ImportOutcome {
     Failed,
 }
 
-/// A repository on the forge the user can pick.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+/// A missing row is retained only while the user still has it selected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Selection {
+    Off,
+    Picked,
+    Missing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoChoice {
-    /// Its full name on the forge: `owner/name`.
-    #[n(0)]
-    pub name: String,
-    #[n(1)]
-    pub description: String,
-    #[n(2)]
-    pub branch: String,
-    #[n(3)]
-    pub selected: bool,
-    /// False when a selected repository no longer appears in the current list.
-    #[n(4)]
-    #[serde(
-        default = "repository_available",
-        skip_serializing_if = "is_available"
-    )]
-    pub available: bool,
-    /// When it was last pushed to, as the forge writes it
-    /// (`2026-10-04T21:13:07Z`): the list shows the newest first.
-    #[n(5)]
-    #[serde(default)]
-    pub pushed_at: String,
-    /// The URL heiko clones it from, as the forge gives it.
-    #[n(6)]
-    #[serde(default)]
-    pub remote: Option<String>,
-    /// Stable identity sent when the clone URL is withheld from a phone.
-    #[n(7)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remote_fingerprint: Option<String>,
+    pub repo: ForgeRepo,
+    selection: Selection,
 }
 
 impl RepoChoice {
-    pub fn identity(&self) -> (&str, Option<&str>) {
-        (
-            &self.name,
-            self.remote_fingerprint
-                .as_deref()
-                .or(self.remote.as_deref()),
-        )
+    pub fn selected(&self) -> bool {
+        self.selection != Selection::Off
     }
-
-    pub(crate) fn conceal_remote(&mut self) {
-        if let Some(remote) = self.remote.take() {
-            self.remote_fingerprint =
-                heiko_crdt::canonical::hash_value(&remote)
-                    .ok()
-                    .map(|digest| heiko_crdt::canonical::hex_encode(&digest));
-        }
+    pub fn available(&self) -> bool {
+        self.selection != Selection::Missing
     }
 }
 
-fn repository_available() -> bool {
-    true
-}
-
-fn is_available(value: &bool) -> bool {
-    *value
-}
-
-/// How many repositories the picker shows before "Show more".
+/// Maximum initial rows, excluding additional selected repositories.
 pub const SHOWN_REPOS: usize = 20;
 
 #[derive(
@@ -326,29 +278,13 @@ pub enum ReposState {
     Failed(#[n(0)] String),
 }
 
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Setup {
-    #[n(0)]
-    pub repos: Vec<RepoChoice>,
-    /// Whether the forge's repository list is loading, loaded, or failed.
-    #[n(1)]
-    #[serde(default)]
+    repos: Vec<RepoChoice>,
     pub repos_state: ReposState,
-    #[n(2)]
     pub clones: Vec<RepoClone>,
-    /// Where clones go, as the user reads it: `~/.local/share/heiko/v2/repos/`.
-    #[n(3)]
+    /// Display paths for setup. Both stay on the client.
     pub storage: String,
-    /// Where tokens are kept, as the user reads it.
-    #[n(4)]
     pub config: String,
 }
 
@@ -392,7 +328,7 @@ pub enum SetupUpdate {
     ReposLoading,
     /// The repositories on the forge the user can pick from.
     #[n(1)]
-    Repos(#[n(0)] Vec<RepoChoice>),
+    Repos(#[n(0)] Vec<ForgeRepo>),
     /// Fetching the forge's repositories failed.
     #[n(2)]
     ReposFailed(#[n(0)] String),
@@ -460,61 +396,70 @@ impl Setup {
         }
     }
 
-    fn replace_repositories(&mut self, repos: Vec<RepoChoice>) {
+    // The active forge resolves a clone by full name. A repository can
+    // appear twice when the order changes between pages of one response.
+    fn replace_repositories(&mut self, repos: Vec<ForgeRepo>) {
         let previous = std::mem::take(&mut self.repos);
-        let mut old = previous
+        let mut picked = previous
             .iter()
-            .enumerate()
-            .map(|(index, repo)| {
-                (
-                    (repo.name.clone(), repo.identity().1.map(str::to_owned)),
-                    index,
-                )
-            })
-            .collect::<BTreeMap<_, _>>();
-        for mut repo in repos {
-            if let Some(index) = old.remove(&(
-                repo.name.clone(),
-                repo.identity().1.map(str::to_owned),
-            )) {
-                repo.selected = previous[index].selected;
+            .filter(|r| r.selected())
+            .map(|r| &r.repo.name)
+            .collect::<BTreeSet<_>>();
+        let mut seen = BTreeSet::new();
+        for repo in repos {
+            if !seen.insert(repo.name.clone()) {
+                continue;
             }
-            repo.available = true;
-            self.repos.push(repo);
+            let selection = if picked.remove(&repo.name) {
+                Selection::Picked
+            } else {
+                Selection::Off
+            };
+            self.repos.push(RepoChoice { repo, selection });
         }
-        let mut retained = old
-            .into_values()
-            .filter(|index| previous[*index].selected)
-            .collect::<Vec<_>>();
-        retained.sort_unstable();
-        self.repos.extend(retained.into_iter().map(|index| {
-            let mut repo = previous[index].clone();
-            repo.available = false;
-            repo
-        }));
+        self.repos.extend(
+            previous
+                .iter()
+                .filter(|r| picked.contains(&r.repo.name))
+                .map(|r| RepoChoice {
+                    repo: r.repo.clone(),
+                    selection: Selection::Missing,
+                }),
+        );
+    }
+
+    pub fn available_count(&self) -> usize {
+        self.repos.iter().filter(|entry| entry.available()).count()
     }
 
     pub fn selected(&self) -> impl Iterator<Item = &RepoChoice> {
-        self.repos.iter().filter(|repo| repo.selected)
+        self.repos.iter().filter(|entry| entry.selected())
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.repos.retain_mut(|entry| {
+            if !entry.available() {
+                return false;
+            }
+            entry.selection = Selection::Off;
+            true
+        });
     }
 
     pub fn toggle(&mut self, name: &str) {
-        if let Some(repo) = self.repos.iter().find(|repo| repo.name == name) {
-            let remote = repo.identity().1.map(str::to_owned);
-            self.toggle_identity(name, remote.as_deref());
+        let Some(index) =
+            self.repos.iter().position(|r| r.repo.name.as_str() == name)
+        else {
+            return;
+        };
+        let row = &mut self.repos[index];
+        match row.selection {
+            Selection::Off => row.selection = Selection::Picked,
+            Selection::Picked => row.selection = Selection::Off,
+            Selection::Missing => {
+                self.repos.remove(index);
+            }
         }
-    }
-
-    /// Applies the choice displayed for one exact forge repository.
-    pub fn toggle_identity(&mut self, name: &str, remote: Option<&str>) {
-        if let Some(repo) = self
-            .repos
-            .iter_mut()
-            .find(|repo| repo.identity() == (name, remote))
-        {
-            repo.selected = !repo.selected;
-        }
-        self.repos.retain(|repo| repo.available || repo.selected);
     }
 
     /// Repositories whose name or description contains `filter`,
@@ -524,10 +469,10 @@ impl Setup {
         filter: &'a str,
     ) -> impl Iterator<Item = &'a RepoChoice> {
         let filter = filter.trim().to_lowercase();
-        self.repos.iter().filter(move |repo| {
+        self.repos.iter().filter(move |entry| {
             filter.is_empty()
-                || repo.name.to_lowercase().contains(&filter)
-                || repo.description.to_lowercase().contains(&filter)
+                || entry.repo.name.as_str().to_lowercase().contains(&filter)
+                || entry.repo.description.to_lowercase().contains(&filter)
         })
     }
 
@@ -546,7 +491,7 @@ impl Setup {
         let shown: Vec<&RepoChoice> = matching
             .iter()
             .enumerate()
-            .filter(|(n, repo)| *n < SHOWN_REPOS || repo.selected)
+            .filter(|(n, repo)| *n < SHOWN_REPOS || repo.selected())
             .map(|(_, repo)| *repo)
             .collect();
         let hidden = matching.len() - shown.len();
@@ -558,17 +503,34 @@ impl Setup {
 mod tests {
     use super::*;
 
-    fn repo(name: &str, description: &str) -> RepoChoice {
-        RepoChoice {
-            name: name.into(),
+    fn repo(name: &str, description: &str) -> ForgeRepo {
+        ForgeRepo {
+            name: name.parse().unwrap(),
             description: description.into(),
             branch: "main".into(),
-            selected: false,
-            available: true,
-            remote_fingerprint: None,
-            pushed_at: String::new(),
-            remote: None,
         }
+    }
+
+    #[test]
+    fn duplicate_pages_keep_one_pick_and_missing_selections_can_only_be_dismissed()
+     {
+        let mut s = Setup::default();
+        let first = repo("team/a", "latest");
+        s.update(SetupUpdate::Repos(vec![first.clone()]));
+        s.toggle("team/a");
+        s.update(SetupUpdate::Repos(vec![
+            first.clone(),
+            repo("team/a", "earlier"),
+        ]));
+        assert_eq!(s.available_count(), 1);
+        assert_eq!(s.selected().map(|r| &r.repo).collect::<Vec<_>>(), [&first]);
+        s.update(SetupUpdate::Repos(vec![]));
+        assert_eq!(s.available_count(), 0);
+        assert!(!s.selected().next().unwrap().available());
+        s.toggle("team/a");
+        assert!(s.repos.is_empty());
+        s.update(SetupUpdate::Repos(vec![first]));
+        assert_eq!(s.selected().count(), 0);
     }
 
     #[test]
@@ -633,13 +595,14 @@ mod tests {
     /// every match.
     #[test]
     fn the_picker_shows_twenty_and_what_is_picked() {
-        let mut setup = Setup {
-            repos: (0..30).map(|n| repo(&format!("a/r{n:02}"), "")).collect(),
-            ..Setup::default()
-        };
+        let mut setup = Setup::default();
+        setup.update(SetupUpdate::Repos(
+            (0..30).map(|n| repo(&format!("a/r{n:02}"), "")).collect(),
+        ));
         setup.toggle("a/r25");
         let (shown, hidden) = setup.shown("", false);
-        let names: Vec<&str> = shown.iter().map(|r| r.name.as_str()).collect();
+        let names: Vec<&str> =
+            shown.iter().map(|r| r.repo.name.as_str()).collect();
         assert_eq!(names.len(), SHOWN_REPOS + 1);
         assert_eq!(names[SHOWN_REPOS - 1], "a/r19");
         assert_eq!(names[SHOWN_REPOS], "a/r25");
@@ -651,12 +614,15 @@ mod tests {
 
     #[test]
     fn filters_and_toggles_repositories() {
-        let mut setup = Setup {
-            repos: vec![repo("a/heiko", "agents"), repo("a/docs", "Search")],
-            ..Setup::default()
-        };
-        let found: Vec<_> =
-            setup.matching("SEARCH").map(|r| r.name.as_str()).collect();
+        let mut setup = Setup::default();
+        setup.update(SetupUpdate::Repos(vec![
+            repo("a/heiko", "agents"),
+            repo("a/docs", "Search"),
+        ]));
+        let found: Vec<_> = setup
+            .matching("SEARCH")
+            .map(|r| r.repo.name.as_str())
+            .collect();
         assert_eq!(found, ["a/docs"]);
         assert_eq!(setup.matching(" ").count(), 2);
         setup.toggle("a/heiko");
@@ -788,7 +754,7 @@ mod tests {
             let selected = self
                 .setup
                 .selected()
-                .map(|repo| repo.name.clone())
+                .map(|r| r.repo.name.to_string())
                 .collect::<std::collections::HashSet<_>>();
             assert_eq!(selected, self.selected);
             for clone in &self.setup.clones {
@@ -821,7 +787,7 @@ mod tests {
                     .min_value(1)
                     .max_value(3),
             );
-            let repos: Vec<RepoChoice> =
+            let repos: Vec<ForgeRepo> =
                 (0..count).map(|i| repo(&format!("a/r{i}"), "")).collect();
             self.setup.update(SetupUpdate::Repos(repos));
             self.repos_state = ReposState::Ready;
@@ -833,7 +799,11 @@ mod tests {
             let i =
                 tc.draw(hegel::generators::integers::<usize>().max_value(2));
             let name = format!("a/r{i}");
-            let present = self.setup.repos.iter().any(|r| r.name == name);
+            let present = self
+                .setup
+                .repos
+                .iter()
+                .any(|r| r.repo.name.as_str() == name);
             self.setup.toggle(&name);
             if present && !self.selected.remove(&name) {
                 self.selected.insert(name);

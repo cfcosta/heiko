@@ -156,7 +156,7 @@ for _, phone in ipairs({false, true}) do
 		app:assert_text("Add a repository to Gamma team")
 		t.equal(app:take_events(), {"RefreshRepos"})
 		app:host_update({Setup = {Repos = {
-			{name = "team/client-lib", branch = "trunk", description = "Client library", selected = false, remote = "https://example.invalid/team/client-lib"},
+			{name = "team/client-lib", branch = "trunk", description = "Client library", selected = false},
 		}}})
 		click(app, "team/client-lib")
 		click(app, "Clone 1 repository")

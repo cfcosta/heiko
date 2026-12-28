@@ -209,7 +209,6 @@ local function forge_repo(repo)
 		description = str_field(repo, "description", ""),
 		branch = str_field(repo, "default_branch", "main"),
 		pushed_at = str_field(repo, "pushed_at", ""),
-		remote = str_field(repo, "clone_url", nil),
 	}
 end
 

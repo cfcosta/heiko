@@ -21,7 +21,7 @@ use heiko_ui_state::{
         Review,
         Revisions,
     },
-    setup::{CloneState, RepoChoice, RepoClone, Setup, SetupStep},
+    setup::{CloneState, RepoClone, Setup, SetupStep},
     update::HostUpdate,
     view::{
         ContextWindow,
@@ -313,24 +313,28 @@ cfcosta/rss|Feed reader|0
 cfcosta/sandbox||0
 cfcosta/scratch||0";
 
-fn repos() -> Vec<RepoChoice> {
-    REPO_LIST
+fn repo_picker() -> Setup {
+    let mut setup = Setup::default();
+    let mut picks = vec![];
+    let repos = REPO_LIST
         .lines()
-        .enumerate()
-        .map(|(n, line)| {
+        .map(|line| {
             let f: Vec<&str> = line.split('|').collect();
-            RepoChoice {
-                name: f[0].into(),
+            if f[2] == "1" {
+                picks.push(f[0]);
+            }
+            heiko_ui_plugin::forge::ForgeRepo {
+                name: f[0].parse().unwrap(),
                 description: f[1].into(),
                 branch: "main".into(),
-                selected: f[2] == "1",
-                available: true,
-                remote_fingerprint: None,
-                pushed_at: format!("2026-10-{:02}T12:00:00Z", 22 - n.min(21)),
-                remote: Some(format!("https://github.com/{}.git", f[0])),
             }
         })
-        .collect()
+        .collect();
+    setup.update(heiko_ui_state::setup::SetupUpdate::Repos(repos));
+    for name in picks {
+        setup.toggle(name);
+    }
+    setup
 }
 
 pub fn computer() -> Computer {
@@ -422,10 +426,7 @@ pub fn pairing(step: PairStep) -> Pairing {
 }
 
 pub fn setup(step: SetupStep) -> Setup {
-    let mut setup = Setup {
-        repos: repos(),
-        ..Setup::default()
-    };
+    let mut setup = repo_picker();
     let clones = !matches!(
         step,
         SetupStep::Welcome

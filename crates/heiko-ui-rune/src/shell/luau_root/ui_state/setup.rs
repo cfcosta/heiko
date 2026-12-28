@@ -173,14 +173,9 @@ fn capture_setup_repos(
     let name = state.setup_project_name.text().trim();
     let (choices, hidden) = workspace.setup.shown(filter, state.repos_expanded);
     let selected = workspace.setup.selected().collect::<Vec<_>>();
-    let total = workspace
-        .setup
-        .repos
-        .iter()
-        .filter(|repo| repo.available)
-        .count();
+    let total = workspace.setup.available_count();
     let unavailable_selected =
-        selected.iter().filter(|repo| !repo.available).count();
+        selected.iter().filter(|repo| !repo.available()).count();
     let show_project_name = matches!(workspace.adding_to, AddTo::New(_));
     let into = match &workspace.adding_to {
         AddTo::New(saved) => {
@@ -228,39 +223,19 @@ fn capture_setup_repos(
             message: capped(message, 180),
         },
     };
-    let mut seen_names = BTreeSet::new();
-    let mut duplicates = BTreeSet::new();
-    for repo in workspace.setup.repos.iter().filter(|repo| repo.available) {
-        if !seen_names.insert(repo.name.as_str()) {
-            duplicates.insert(repo.name.as_str());
-        }
-    }
-    let can_submit = destination_valid
-        && !selected
-            .iter()
-            .any(|repo| duplicates.contains(repo.name.as_str()));
-    let mut seen_ids = BTreeSet::new();
     let mut row_ids = Vec::new();
     let mut rows = Vec::new();
-    for entry in choices {
-        let name = capped(&entry.name, 128);
-        if name.trim().is_empty()
-            || entry.available && duplicates.contains(entry.name.as_str())
-        {
-            continue;
-        }
-        let id = digest(entry.identity());
-        if !seen_ids.insert(id.clone()) {
-            continue;
-        }
+    for choice in choices {
+        let repo = &choice.repo;
+        let id = digest(&repo.name);
         row_ids.push(id.clone());
         rows.push(SetupRepoRow {
             id,
-            name,
-            description: capped(&entry.description, 150),
-            branch: capped(&entry.branch, 64),
-            selected: entry.selected,
-            available: entry.available,
+            name: capped(repo.name.as_str(), 128),
+            description: capped(&repo.description, 150),
+            branch: capped(&repo.branch, 64),
+            selected: choice.selected(),
+            available: choice.available(),
         });
     }
     let more = if state.repos_expanded {
@@ -281,7 +256,7 @@ fn capture_setup_repos(
         state: fetch_state,
         more,
         submit,
-        can_submit,
+        can_submit: destination_valid,
         can_skip,
     })
 }

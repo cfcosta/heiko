@@ -1,17 +1,11 @@
 //! Direct Luau dispatch handlers for Setup, Pairing, Phones, and Repositories screens.
 
-use std::collections::BTreeSet;
-
 use heiko_ui_plugin::points::{SetupAt, SetupView};
 use heiko_ui_state::{
     pairing::{PairRequest, PairStep, PairingUpdate, Progress as PairProgress},
     route::Route,
     setup::{CloneState, ReposState, SetupStep},
-    workspace::{
-        AddTo,
-        WorkspaceEvent,
-        headless::{HeadlessWorkspace, PluginSetupStep},
-    },
+    workspace::{AddTo, WorkspaceEvent, headless::PluginSetupStep},
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -194,17 +188,6 @@ fn setup_meta_from(
         .collect()
 }
 
-fn duplicate_repo_names(ws: &HeadlessWorkspace) -> BTreeSet<&str> {
-    let mut seen = BTreeSet::new();
-    let mut duplicates = BTreeSet::new();
-    for repo in ws.setup.repos.iter().filter(|repo| repo.available) {
-        if !seen.insert(repo.name.as_str()) {
-            duplicates.insert(repo.name.as_str());
-        }
-    }
-    duplicates
-}
-
 fn apply_setup_select(
     state: &mut RuneShellState,
     target_package: &str,
@@ -265,22 +248,14 @@ fn apply_setup_repos_toggle(state: &mut RuneShellState, row: &str) {
         }
         let filter = state.repo_filter.text();
         let (choices, _) = ws.setup.shown(filter, state.repos_expanded);
-        let duplicates = duplicate_repo_names(ws);
-        choices.into_iter().find_map(|entry| {
-            let name = capped(&entry.name, 128);
-            if name.trim().is_empty()
-                || entry.available && duplicates.contains(entry.name.as_str())
-            {
-                return None;
-            }
-            (digest(entry.identity()) == row).then(|| {
-                (entry.name.clone(), entry.identity().1.map(str::to_owned))
-            })
-        })
+        choices
+            .into_iter()
+            .find(|row_data| digest(&row_data.repo.name) == row)
+            .map(|entry| entry.repo.name.clone())
     });
-    if let Some((name, remote)) = target {
+    if let Some(name) = target {
         state.update_workspace(|ws| {
-            ws.setup.toggle_identity(&name, remote.as_deref());
+            ws.setup.toggle(name.as_str());
             ((), Vec::new())
         });
     }
@@ -293,7 +268,7 @@ fn apply_setup_repos_retry(state: &mut RuneShellState) {
         {
             return false;
         }
-        let total = ws.setup.repos.iter().filter(|r| r.available).count();
+        let total = ws.setup.available_count();
         matches!(ws.setup.repos_state, ReposState::Failed(_))
             || (matches!(ws.setup.repos_state, ReposState::Ready) && total == 0)
     });
@@ -319,12 +294,9 @@ fn apply_setup_repos_submit(state: &mut RuneShellState) {
             }
             _ => ws.adding_into(),
         };
-        let duplicates = duplicate_repo_names(ws);
         into.is_some()
             && (!selected.is_empty() || show_project_name)
-            && selected.iter().all(|repo| {
-                repo.available && !duplicates.contains(repo.name.as_str())
-            })
+            && selected.iter().all(|repo| repo.available())
     });
     if !can_submit {
         return;

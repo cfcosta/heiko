@@ -106,15 +106,24 @@ impl ForgeId {
 }
 
 /// A repository the signed-in account reaches.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct ForgeRepo {
+    #[n(0)]
     pub name: RepositoryName,
+    #[n(1)]
     #[serde(default)]
     pub description: String,
+    #[n(2)]
     pub branch: String,
-    #[serde(default)]
-    pub pushed_at: String,
-    pub remote: Option<String>,
 }
 
 /// A pull request to open: its branch `head` onto `base` in `repo`, and

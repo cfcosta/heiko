@@ -226,9 +226,7 @@ fn list_forge_repos(host: &Arc<Host>, out: &OutTx) {
     let out = out.clone();
     host.runtime.spawn(async move {
         let update = match listed.await {
-            Ok(Ok(repos)) => {
-                SetupUpdate::Repos(repos.into_iter().map(repo_choice).collect())
-            }
+            Ok(Ok(repos)) => SetupUpdate::Repos(repos),
             Ok(Err(error)) => {
                 eprintln!("heiko-ui: cannot list the forge's repos: {error:#}");
                 SetupUpdate::ReposFailed(format!("{error:#}"))
@@ -240,22 +238,6 @@ fn list_forge_repos(host: &Arc<Host>, out: &OutTx) {
         };
         send_update(&out, HostUpdate::Setup(update));
     });
-}
-
-/// A repository on setup's list, not picked yet.
-fn repo_choice(
-    repo: heiko_ui_plugin::forge::ForgeRepo,
-) -> crate::setup::RepoChoice {
-    crate::setup::RepoChoice {
-        name: repo.name.to_string(),
-        description: repo.description,
-        branch: repo.branch,
-        selected: false,
-        available: true,
-        remote_fingerprint: None,
-        pushed_at: repo.pushed_at,
-        remote: repo.remote,
-    }
 }
 
 /// Messages a run never read, as the one it goes on with: their texts,

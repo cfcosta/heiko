@@ -8,7 +8,7 @@
 //! [`WorkspaceEvent`]s the host should carry out. Text fields are
 //! [`TextFieldState`]s, which hold their text as data.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use heiko_agent::{event::RunEvent, tool::RunId};
 use heiko_crdt::{
@@ -1354,7 +1354,7 @@ impl HeadlessWorkspace {
     /// repositories listed, a forge signed in to list them, or the
     /// person asked for it.
     fn repos_to_pick(&self) -> bool {
-        !self.setup.repos.is_empty()
+        self.setup.available_count() > 0
             || self.synced.catalog.pull_requests
             || self.setup_goal == Some(SetupGoal::Repos)
     }
@@ -1563,9 +1563,7 @@ impl HeadlessWorkspace {
         self.project_add_clones.clear();
         self.project_clone_requests = None;
         if matches!(self.adding_to, AddTo::Project(_)) {
-            for repo in &mut self.setup.repos {
-                repo.selected = false;
-            }
+            self.setup.clear_selection();
         }
         let first = plugin_steps
             .iter()
@@ -1672,7 +1670,7 @@ impl HeadlessWorkspace {
         &mut self,
         plugin_steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
-        if self.setup.selected().any(|repo| !repo.available) {
+        if self.setup.selected().any(|repo| !repo.available()) {
             return Vec::new();
         }
         let Some(into) = self.adding_into() else {
@@ -1681,11 +1679,8 @@ impl HeadlessWorkspace {
         let repos: Vec<String> = self
             .setup
             .selected()
-            .map(|repo| repo.name.clone())
+            .map(|r| r.repo.name.to_string())
             .collect();
-        if repos.iter().collect::<HashSet<_>>().len() != repos.len() {
-            return Vec::new();
-        }
         if repos.is_empty() && !matches!(into, AddTo::New(_)) {
             return Vec::new();
         }
@@ -1747,9 +1742,7 @@ impl HeadlessWorkspace {
             }
         }];
         if self.setup_goal == Some(SetupGoal::Repos) {
-            for repo in &mut self.setup.repos {
-                repo.selected = false;
-            }
+            self.setup.clear_selection();
             events.extend(self.leave_setup());
         } else {
             let signed_in = self.synced.catalog.models.access.signed_in;
@@ -1779,9 +1772,7 @@ impl HeadlessWorkspace {
 
     /// Leaves onboarding for a new run, or the inbox when there are runs.
     pub fn finish_setup(&mut self) -> Vec<WorkspaceEvent> {
-        for repo in &mut self.setup.repos {
-            repo.selected = false;
-        }
+        self.setup.clear_selection();
         self.back_stack.clear();
         self.route = if self.synced.runs.is_empty() {
             Route::NewRun
