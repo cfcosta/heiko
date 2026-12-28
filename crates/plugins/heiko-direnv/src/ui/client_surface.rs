@@ -35,11 +35,9 @@ fn record(state: Option<&PluginValue>) -> Option<Record> {
 }
 
 fn emit(host: &mut dyn ClientActionHost, act: Act) {
-    let request = host.next_request_id();
-    host.emit_plugin_act_with_request(
+    host.emit_plugin_act(
         NAME,
         serde_json::to_value(act).expect("direnv action serializes"),
-        Some(request),
     );
 }
 
@@ -420,14 +418,11 @@ mod tests {
             &mut self,
             plugin: &str,
             payload: Value,
-            _request_id: Option<String>,
+            _request_id: Option<heiko_ui_plugin::client_surface::OperationId>,
         ) {
             self.emitted.push((plugin.to_owned(), payload));
         }
         fn navigate_run(&mut self, _run_id: RunId) {}
-        fn next_request_id(&mut self) -> String {
-            "req-1".to_owned()
-        }
     }
 
     #[test]

@@ -166,7 +166,7 @@ t.screen("client_agent_settings edits one agent and ignores stale failure for an
 	app:host_update({
 		PluginActionFinished = {
 			plugin = "heiko-agents",
-			request = "unrelated-change-99",
+			request = "8b984bd1-2325-4f28-a310-d6c26507c4fc",
 			error = "stale failure for another change",
 		},
 	})

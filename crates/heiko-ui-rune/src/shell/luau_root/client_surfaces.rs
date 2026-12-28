@@ -14,7 +14,7 @@ use heiko_ui_plugin::{
         ClientSurfaceHost,
         MountedNativeSlot,
         NativeSlot,
-        PluginActionFinished,
+        OperationId,
         SurfaceConnection,
         SurfaceRoute,
         SurfaceRun,
@@ -31,7 +31,6 @@ use heiko_ui_state::{
     workspace::headless::HeadlessWorkspace,
 };
 use serde_json::Value;
-use uuid::Uuid;
 
 use crate::{
     RuneShellState,
@@ -255,7 +254,7 @@ impl ClientActionHost for RuneShellState {
         &mut self,
         plugin: &str,
         payload: Value,
-        request_id: Option<String>,
+        request_id: Option<OperationId>,
     ) {
         emit_plugin_act_with_request(self, plugin, payload, request_id);
     }
@@ -291,10 +290,6 @@ impl ClientActionHost for RuneShellState {
                 plugin: plugin.to_owned(),
                 edit: heiko_ui_plugin::SettingsEdit::Defaults(settings),
             });
-    }
-
-    fn next_request_id(&mut self) -> String {
-        Uuid::new_v4().to_string()
     }
 }
 
@@ -381,20 +376,6 @@ pub(crate) fn try_dispatch(state: &mut RuneShellState, value: &Value) -> bool {
 }
 
 /// Broadcasts a completed host plugin action to registered plugin client surfaces.
-pub(crate) fn notify_plugin_action_finished(
-    state: &mut RuneShellState,
-    plugin: &str,
-    request: &str,
-    error: Option<&str>,
-) {
-    let event = PluginActionFinished {
-        plugin: plugin.to_owned(),
-        request: request.to_owned(),
-        error: error.map(str::to_owned),
-    };
-    registry().notify_plugin_action_finished(&event, state);
-}
-
 #[cfg(test)]
 #[test]
 fn native_surfaces_only_see_the_selected_owners_sessions() {

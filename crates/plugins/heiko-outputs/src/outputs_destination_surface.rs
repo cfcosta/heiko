@@ -127,7 +127,7 @@ impl Tracker {
         host.emit_plugin_act_with_request(
             LUAU_HOST,
             payload,
-            Some(operation_id.to_string()),
+            Some(operation_id),
         );
     }
 
@@ -440,11 +440,8 @@ impl ClientSurface for OutputsDestinationSurface {
         if event.plugin != LUAU_HOST {
             return;
         }
-        let Ok(id) = event.request.parse() else {
-            return;
-        };
         let mut tracker = read_tracker(host);
-        if tracker.finish(id, event.error.as_deref()) {
+        if tracker.finish(event.request, event.error.as_deref()) {
             write_tracker(host, &tracker);
         }
     }

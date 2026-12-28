@@ -414,11 +414,11 @@ impl RichDemoBridge {
                     };
                     if let Some(request) = request {
                         state.apply_host_update(
-                            &HostUpdate::PluginActionFinished {
+                            &HostUpdate::PluginActionFinished(heiko_ui_plugin::client_surface::PluginActionFinished{
                                 plugin,
                                 request,
                                 error,
-                            },
+                            }),
                             now_nanos,
                         );
                     } else if let Some(error) = error {

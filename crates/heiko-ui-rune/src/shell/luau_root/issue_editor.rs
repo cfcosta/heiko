@@ -21,7 +21,7 @@ use super::{
 use crate::{
     RuneShellState,
     plugins::plugin_input_key,
-    state::submission::{Receipt, Save, Status},
+    state::submission::{Save, Status},
 };
 
 pub(super) const TITLE: &str = "issue-edit-title";
@@ -206,8 +206,11 @@ pub(super) fn cancel(state: &mut RuneShellState, id: OperationId) {
     }
 }
 
-pub(crate) fn finish(state: &mut RuneShellState, receipt: Receipt<'_>) {
-    if let Some((form, draft)) = receipt.finish(&mut state.issue_edits) {
+pub(crate) fn finish(
+    state: &mut RuneShellState,
+    receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
+) {
+    if let Some((form, draft)) = Save::finish(&mut state.issue_edits, receipt) {
         close(state, &form, &draft);
     }
 }

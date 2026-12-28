@@ -10,6 +10,7 @@ use heiko_ui_plugin::client_surface::{
     ClientSurfaceOutput,
     InputKind,
     InputSlot,
+    OperationId,
     PluginActionFinished,
     SurfaceRoute,
     canonical_digest as digest,
@@ -52,7 +53,7 @@ enum Phase {
     Editing,
     Rejected(String),
     Submitting {
-        request: String,
+        request: OperationId,
         draft: String,
     },
 }
@@ -109,9 +110,9 @@ impl Registration {
                 return self.update(host);
             }
         };
-        let request = host.next_request_id();
+        let request = OperationId::new();
         self.phase = Phase::Submitting {
-            request: request.clone(),
+            request,
             draft: digest((&form.name, &form.purpose)),
         };
         self.update(host);

@@ -223,7 +223,7 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::SayFinished { .. }
         | HostUpdate::Stopped(_)
         | HostUpdate::Picture { .. }
-        | HostUpdate::PluginActionFinished { .. }
+        | HostUpdate::PluginActionFinished(_)
         | HostUpdate::PluginReply { .. }
         | HostUpdate::PluginFetched { .. }
         | HostUpdate::Setup(_)

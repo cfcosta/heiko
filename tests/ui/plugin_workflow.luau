@@ -93,7 +93,7 @@ for _, width in { 360, 390, 1440 } do
 		t.equal(act.servers[1], "reviews")
 		t.equal(type(request), "string")
 		app:resize(if width == 390 then 1440 else 390, 940)
-		finish(app, "stale", "Wrong registration")
+		finish(app, "019b3112-4cfa-795e-a754-16ed035fe84d", "Wrong registration")
 		app:assert_text("Creating agent…")
 		t.equal(ui.find_button(app, "Create agent"), nil)
 

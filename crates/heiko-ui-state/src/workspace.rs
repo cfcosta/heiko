@@ -317,7 +317,7 @@ define_workspace_events! {
             3 => setup_scope: Option<String>,
             /// An interface waiting for the action to finish, even without a reply.
             #[serde(default, skip_serializing_if = "Option::is_none")]
-            4 => request: Option<String>,
+            4 => request: Option<heiko_ui_client::operation::OperationId>,
         },
         /// A tree's image asks its plugin's host half for the picture `key`
         /// with `action` (ADR 0045).

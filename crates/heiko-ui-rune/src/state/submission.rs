@@ -69,28 +69,18 @@ impl<T> Save<T> {
     pub fn pending(&self) -> bool {
         matches!(self.status, Status::Pending { .. })
     }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Receipt<'a> {
-    pub plugin: &'a str,
-    pub request: OperationId,
-    pub error: Option<&'a str>,
-}
-
-impl Receipt<'_> {
-    pub fn finish<K: Eq + Hash, T>(
-        self,
-        saves: &mut HashMap<K, Save<T>>,
+    pub fn finish<K: Eq + Hash>(
+        saves: &mut HashMap<K, Self>,
+        receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
     ) -> Option<(K, T)> {
         let matches = |_: &K, save: &mut Save<T>| {
             let Status::Pending { plugin, request } = save.status else {
                 return false;
             };
-            if plugin != self.plugin || request != self.request {
+            if plugin != receipt.plugin || request != receipt.request {
                 return false;
             }
-            if let Some(message) = self.error {
+            if let Some(message) = &receipt.error {
                 save.status = Status::Failed(message.to_owned());
                 return false;
             }

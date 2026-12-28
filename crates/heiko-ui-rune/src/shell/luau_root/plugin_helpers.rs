@@ -251,7 +251,7 @@ pub(super) fn emit_plugin_act_with_request(
     state: &mut RuneShellState,
     plugin: impl Into<String>,
     action: Value,
-    request: Option<String>,
+    request: Option<heiko_ui_plugin::client_surface::OperationId>,
 ) {
     state
         .pending_workspace_events

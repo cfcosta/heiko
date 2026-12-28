@@ -831,17 +831,19 @@ fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
     assert_eq!(action["plugin"], heiko_luau_plugins::names::ISSUES);
     assert_eq!(action["scope"], json!({"owner":project}));
     assert_eq!(action["args"]["text"], DRAFT);
-    let request = request.clone();
+    let request = *request;
     // Simulate the contributed plugin going inactive between the click and
     // host dispatch, using the same owner and handler and request ID.
     action["plugin"] = json!("inactive-issue-plugin");
     ui.send(outgoing);
     ui.wait_for(|screen, out| match out {
-        HostOut::Update(HostUpdate::PluginActionFinished {
-            request: id,
-            error: Some(error),
-            ..
-        }) if id == &request => {
+        HostOut::Update(HostUpdate::PluginActionFinished(
+            heiko_ui_plugin::client_surface::PluginActionFinished {
+                request: id,
+                error: Some(error),
+                ..
+            },
+        )) if id == &request => {
             assert!(error.contains("inactive-issue-plugin is not active"));
             assert_eq!(screen.state().composer_text(), DRAFT);
             assert!(issues(screen).is_empty());
@@ -852,11 +854,13 @@ fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
 
     click_button(&mut ui.screen, "Retry save");
     ui.wait_for(|screen, out| match out {
-        HostOut::Update(HostUpdate::PluginActionFinished {
-            request: id,
-            error: None,
-            ..
-        }) => {
+        HostOut::Update(HostUpdate::PluginActionFinished(
+            heiko_ui_plugin::client_surface::PluginActionFinished {
+                request: id,
+                error: None,
+                ..
+            },
+        )) => {
             assert_ne!(id, &request);
             assert!(screen.state().composer_text().is_empty());
             Some(())

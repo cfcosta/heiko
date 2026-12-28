@@ -11,6 +11,7 @@ use heiko_ui_plugin::client_surface::{
     ClientSurfaceOutput,
     InputKind,
     InputSlot,
+    OperationId,
     PluginActionFinished,
     SurfaceRoute,
     ToolCard,
@@ -68,7 +69,7 @@ enum Phase {
         digest: String,
     },
     Saving {
-        request: String,
+        request: OperationId,
         window: String,
     },
     Rejected {
@@ -197,7 +198,7 @@ impl Phase {
         match (&*self, kind) {
             (Self::Draft | Self::Invalid { .. }, "mcp_editor_request_save") => {
                 *self = Self::Confirming {
-                    token: host.next_request_id(),
+                    token: OperationId::new().to_string(),
                     digest: hash,
                 };
                 return;
@@ -210,9 +211,9 @@ impl Phase {
                 if hash == *digest => {}
             _ => return,
         }
-        let request = host.next_request_id();
+        let request = OperationId::new();
         *self = Self::Saving {
-            request: request.clone(),
+            request,
             window: host.connection().replica_id,
         };
         host.emit_plugin_act_with_request(
@@ -312,7 +313,7 @@ impl Editor {
                 *self = Self::Removing {
                     name,
                     expected,
-                    token: host.next_request_id(),
+                    token: OperationId::new().to_string(),
                 };
                 return;
             }

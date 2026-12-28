@@ -12,6 +12,7 @@ use std::{
 };
 
 use heiko_agent::tool::RunId;
+pub use heiko_ui_client::operation::OperationId;
 use heiko_ui_data::theme::ToolKind;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -222,10 +223,22 @@ pub struct SurfaceConnection {
 }
 
 /// Completion notification for an asynchronous host plugin action.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
 pub struct PluginActionFinished {
+    #[n(0)]
     pub plugin: String,
-    pub request: String,
+    #[n(1)]
+    pub request: OperationId,
+    #[n(2)]
     pub error: Option<String>,
 }
 
@@ -305,7 +318,7 @@ pub trait ClientActionHost: ClientSurfaceHost {
         &mut self,
         plugin: &str,
         payload: Value,
-        request_id: Option<String>,
+        request_id: Option<OperationId>,
     );
     fn navigate_run(&mut self, run_id: RunId);
     fn navigate_plugin(
@@ -323,9 +336,6 @@ pub trait ClientActionHost: ClientSurfaceHost {
         let _ = key;
     }
     fn emit_plugin_settings(&mut self, _plugin: &str, _settings: Value) {}
-    fn next_request_id(&mut self) -> String {
-        String::new()
-    }
 }
 
 /// Typed reads available to both renderers and action handlers.

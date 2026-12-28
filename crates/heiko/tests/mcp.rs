@@ -193,14 +193,16 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
         panic!("expected one tracked settings write");
     };
     assert_eq!(plugin, PLUGIN);
-    let request = request.clone();
+    let request = *request;
     ui.send(outgoing);
     ui.wait_for(|screen, out| {
-        if let HostOut::Update(HostUpdate::PluginActionFinished {
-            request: id,
-            error: Some(_),
-            ..
-        }) = out
+        if let HostOut::Update(HostUpdate::PluginActionFinished(
+            heiko_ui_plugin::client_surface::PluginActionFinished {
+                request: id,
+                error: Some(_),
+                ..
+            },
+        )) = out
             && id == &request
         {
             assert!(shows_text(screen, "Retry save"));
@@ -225,11 +227,13 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
     std::fs::remove_dir(&settings).unwrap();
     click_button(&mut ui.screen, "Retry save");
     ui.wait_for(|screen, out| {
-        if let HostOut::Update(HostUpdate::PluginActionFinished {
-            request: id,
-            error: None,
-            ..
-        }) = out
+        if let HostOut::Update(HostUpdate::PluginActionFinished(
+            heiko_ui_plugin::client_surface::PluginActionFinished {
+                request: id,
+                error: None,
+                ..
+            },
+        )) = out
         {
             assert_ne!(id, &request);
             assert!(!shows_text(screen, "Add server"));

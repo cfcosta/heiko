@@ -279,16 +279,16 @@ fn triage_keeps_unsent_text_when_another_request_finishes() {
     type_reason(&mut runner, "First");
     click_label(&mut runner, "Priority P0");
     let first = actions(&mut runner);
-    update(&mut runner, first[0].1.as_deref().unwrap(), None);
+    update(&mut runner, first[0].1.unwrap(), None);
     click_label(&mut runner, "Block");
     let second = actions(&mut runner);
     assert_eq!(second[0].0["args"]["reason"], "First");
     type_reason(&mut runner, " draft");
-    update(&mut runner, second[0].1.as_deref().unwrap(), None);
+    update(&mut runner, second[0].1.unwrap(), None);
     click_label(&mut runner, "Block");
     let third = actions(&mut runner);
     assert_eq!(third[0].0["args"]["reason"], "First draft");
-    update(&mut runner, third[0].1.as_deref().unwrap(), None);
+    update(&mut runner, third[0].1.unwrap(), None);
     click_label(&mut runner, "Block");
     assert!(actions(&mut runner)[0].0["args"].get("reason").is_none());
 }
@@ -439,7 +439,7 @@ fn issue_form_creates_without_a_run_and_recovers_from_a_refusal() {
             events[0].0,
             json!({"action":"save","args":{"title":"New task","description":"Open later"}})
         );
-        let request = events[0].1.as_deref().unwrap();
+        let request = events[0].1.unwrap();
         assert!(button_by_label(&runner, "Save").is_none());
         update(
             &mut runner,
@@ -454,7 +454,7 @@ fn issue_form_creates_without_a_run_and_recovers_from_a_refusal() {
         click_label(&mut runner, "Save");
         let retry = actions(&mut runner);
         assert_eq!(retry[0].0, events[0].0);
-        let retried = retry[0].1.as_deref().unwrap();
+        let retried = retry[0].1.unwrap();
         assert_ne!(retried, request);
         update(&mut runner, request, None);
         assert!(crate::common::has_key(&runner, TITLE));
@@ -499,7 +499,7 @@ fn issue_form_syncs_text_and_keeps_newer_edits_on_save() {
     );
     fill(&mut phone, TITLE, "Later");
     send_deltas(&mut phone, &mut desktop, 300);
-    update(&mut desktop, saved[0].1.as_deref().unwrap(), None);
+    update(&mut desktop, saved[0].1.unwrap(), None);
     assert_eq!(text_of(&desktop, TITLE).as_deref(), Some("Later"));
     click_label(&mut desktop, "Cancel");
     send_deltas(&mut desktop, &mut phone, 400);
@@ -520,7 +520,7 @@ fn an_old_save_cannot_close_a_reopened_issue_form_with_identical_text() {
     click_label(&mut phone, "Cancel");
     click_label(&mut phone, "Edit");
     send_deltas(&mut phone, &mut desktop, 200);
-    update(&mut desktop, saved[0].1.as_deref().unwrap(), None);
+    update(&mut desktop, saved[0].1.unwrap(), None);
     assert!(has_key(&desktop, TITLE));
     click_label(&mut desktop, "Save");
     let resubmitted = actions(&mut desktop);
@@ -556,7 +556,7 @@ fn issue_forms_are_private_even_for_identical_ids_and_late_replies() {
         Some("Honor Retry-After")
     );
     fill(&mut runner, TITLE, "Peer draft");
-    update(&mut runner, saved[0].1.as_deref().unwrap(), None);
+    update(&mut runner, saved[0].1.unwrap(), None);
     assert_eq!(text_of(&runner, TITLE).as_deref(), Some("Peer draft"));
     runner.state_mut().select_owner(OwnerId::Personal);
     open(&mut runner, "is-1");
@@ -567,11 +567,13 @@ fn issue_forms_are_private_even_for_identical_ids_and_late_replies() {
     click_label(&mut runner, "Save");
     let peer_save = actions(&mut runner);
     assert_eq!(peer_save[0].0["args"]["title"], "Peer draft");
-    update(&mut runner, peer_save[0].1.as_deref().unwrap(), None);
+    update(&mut runner, peer_save[0].1.unwrap(), None);
     assert!(!has_key(&runner, TITLE));
 }
 
-fn actions(runner: &mut RuneScreenRunner) -> Vec<(Value, Option<String>)> {
+fn actions(
+    runner: &mut RuneScreenRunner,
+) -> Vec<(Value, Option<heiko_ui_plugin::client_surface::OperationId>)> {
     runner
         .state_mut()
         .take_workspace_events()
@@ -588,14 +590,20 @@ fn actions(runner: &mut RuneScreenRunner) -> Vec<(Value, Option<String>)> {
         .collect()
 }
 
-fn update(runner: &mut RuneScreenRunner, request: &str, error: Option<String>) {
+fn update(
+    runner: &mut RuneScreenRunner,
+    request: heiko_ui_plugin::client_surface::OperationId,
+    error: Option<String>,
+) {
     apply_update(
         runner,
-        &HostUpdate::PluginActionFinished {
-            plugin: PLUGIN.to_owned(),
-            request: request.to_owned(),
-            error,
-        },
+        &HostUpdate::PluginActionFinished(
+            heiko_ui_plugin::client_surface::PluginActionFinished {
+                plugin: PLUGIN.to_owned(),
+                request,
+                error,
+            },
+        ),
         3,
     );
 }
@@ -644,7 +652,7 @@ fn client_request_identity_tracks_the_declared_effect_across_interleaved_issues(
     );
     assert_eq!(first[1].0["action"], "edit");
     assert_eq!(first[1].0["args"]["issue"], "is-tracked-last");
-    let a = first[1].1.as_deref().expect("first native request");
+    let a = first[1].1.expect("first native request");
 
     open(&mut runner, "is-tracked-first");
     click_label(&mut runner, "Priority P0");
@@ -659,9 +667,8 @@ fn client_request_identity_tracks_the_declared_effect_across_interleaved_issues(
             None
         )
     );
-    let b = second[0].1.as_deref().expect("second native request");
+    let b = second[0].1.expect("second native request");
     assert_ne!(a, b);
-    assert_ne!(b, "script-supplied");
 
     update(&mut runner, a, None);
     update(&mut runner, b, Some("Provider declined B".to_owned()));
@@ -669,7 +676,7 @@ fn client_request_identity_tracks_the_declared_effect_across_interleaved_issues(
     click_label(&mut runner, "Priority P0");
     let retried = actions(&mut runner);
     assert_eq!(retried.len(), 2);
-    let retry = retried[0].1.as_deref().unwrap();
+    let retry = retried[0].1.unwrap();
     assert_ne!(retry, a);
     assert_ne!(retry, b);
     update(&mut runner, retry, None);

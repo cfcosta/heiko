@@ -294,7 +294,8 @@ fn capture_agents_overview(
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct NoticeLocalState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) pending_request: Option<String>,
+    pub(crate) pending_request:
+        Option<heiko_ui_plugin::client_surface::OperationId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<String>,
 }
@@ -609,7 +610,7 @@ pub(crate) struct WakeConfirmState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WakePendingItemState {
-    pub(crate) pending_request: String,
+    pub(crate) pending_request: heiko_ui_plugin::client_surface::OperationId,
 }
 
 pub(crate) fn wake_confirm_key(agent: &str) -> String {

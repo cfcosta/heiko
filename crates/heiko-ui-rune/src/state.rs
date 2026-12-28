@@ -3,7 +3,7 @@
 
 mod commands;
 pub(crate) mod submission;
-use submission::{Receipt, Save};
+use submission::Save;
 type ComposerSave = Save<heiko_crdt::egwalker::DraftSlot>;
 
 use std::{
@@ -522,28 +522,16 @@ impl RuneShellState {
                     setup_scope.as_deref(),
                 );
             }
-            HostUpdate::PluginActionFinished {
-                plugin,
-                request,
-                error,
-            } => {
-                let err = error.as_deref();
-                if let Ok(request) = request.parse() {
-                    let receipt = Receipt {
-                        plugin,
-                        request,
-                        error: err,
-                    };
-                    self.finish_composer_save(receipt);
-                    crate::shell::luau_root::issue_editor::finish(
-                        self, receipt,
-                    );
-                    crate::shell::finish_issue_triage(self, receipt);
-                }
-                crate::plugins::finish_plugin_save(self, plugin, request, err);
-                crate::shell::luau_root::client_surfaces::notify_plugin_action_finished(
-                    self, plugin, request, err,
-                );
+            HostUpdate::PluginActionFinished(receipt) => {
+                self.finish_composer_save(receipt);
+                crate::shell::luau_root::issue_editor::finish(self, receipt);
+                crate::shell::finish_issue_triage(self, receipt);
+                crate::plugins::finish_plugin_save(self, receipt);
+                heiko_ui_state::plugins::registry()
+                    .notify_plugin_action_finished(receipt, self);
+                let plugin = receipt.plugin.as_str();
+                let request = receipt.request;
+                let err = receipt.error.as_deref();
                 crate::shell::luau_root::ui_dispatch::agents::finish_notice_action(
                     self, plugin, request, err,
                 );
@@ -1807,8 +1795,13 @@ impl RuneShellState {
         self.composer_saves.insert(key, save);
     }
 
-    fn finish_composer_save(&mut self, receipt: Receipt<'_>) {
-        if let Some((key, draft)) = receipt.finish(&mut self.composer_saves) {
+    fn finish_composer_save(
+        &mut self,
+        receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
+    ) {
+        if let Some((key, draft)) =
+            Save::finish(&mut self.composer_saves, receipt)
+        {
             self.update_workspace(|ws| {
                 let event = ws.clear_saved_composer_draft(
                     key,

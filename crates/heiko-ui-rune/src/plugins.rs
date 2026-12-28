@@ -308,7 +308,7 @@ pub(crate) fn dispatch_tracked_plugin_action(
                 apply_plugin_request(state, who, request)
             }
             Captured::Primary(who, action) if primary == 1 => {
-                queue_plugin_action(state, who, action, Some(id.to_string()))
+                queue_plugin_action(state, who, action, Some(id))
             }
             Captured::Primary(..) => {}
         }
@@ -324,7 +324,7 @@ fn queue_plugin_action(
     state: &mut RuneShellState,
     plugin: &str,
     action: Value,
-    request: Option<String>,
+    request: Option<OperationId>,
 ) {
     state
         .pending_workspace_events
@@ -412,7 +412,7 @@ pub(crate) fn local_plugin_page(
 
 #[derive(Clone)]
 pub(crate) struct PendingPluginSave {
-    request: String,
+    request: OperationId,
     drafts: Vec<(String, Option<Value>)>,
     status: String,
     abandoned: bool,
@@ -453,20 +453,18 @@ fn set_local_ui(
 
 pub(crate) fn finish_plugin_save(
     state: &mut RuneShellState,
-    plugin: &str,
-    request: &str,
-    error: Option<&str>,
+    receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
 ) {
-    let Some(key) = state.plugin_saves.iter().find_map(|(key, save)| {
-        (key.0 == plugin && save.request == request).then(|| key.clone())
-    }) else {
+    let Some(((plugin, editor), save)) = state
+        .plugin_saves
+        .extract_if(|key, save| {
+            key.0 == receipt.plugin && save.request == receipt.request
+        })
+        .next()
+    else {
         return;
     };
-    let save = state
-        .plugin_saves
-        .remove(&key)
-        .expect("matching plugin save");
-    let (plugin, editor) = key;
+    let error = receipt.error.as_deref();
     let status = (!save.abandoned)
         .then_some(error)
         .flatten()
@@ -531,7 +529,7 @@ pub fn apply_plugin_request(
             if state.plugin_saves.contains_key(&key) {
                 return;
             }
-            let request = uuid::Uuid::new_v4().to_string();
+            let request = OperationId::new();
             let drafts = drafts
                 .into_iter()
                 .map(|key| {
@@ -548,7 +546,7 @@ pub fn apply_plugin_request(
             state.plugin_saves.insert(
                 key,
                 PendingPluginSave {
-                    request: request.clone(),
+                    request,
                     drafts,
                     status,
                     abandoned: false,

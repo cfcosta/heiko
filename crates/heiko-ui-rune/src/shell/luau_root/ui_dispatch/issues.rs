@@ -25,10 +25,7 @@ use super::super::{
     plugin_helpers::plugin_input_text,
     tracker::{linked_runs, moves, proposals, reason_key, tracker},
 };
-use crate::{
-    RuneShellState,
-    state::submission::{self, Receipt},
-};
+use crate::{RuneShellState, state::submission};
 
 /// Applies an Issues command against live shell state.
 pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
@@ -453,13 +450,11 @@ fn apply_triage_proposal(
 
 pub(crate) fn finish_issue_triage(
     state: &mut RuneShellState,
-    receipt: Receipt<'_>,
+    receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
 ) {
-    let Receipt {
-        plugin,
-        request,
-        error,
-    } = receipt;
+    let plugin = receipt.plugin.as_str();
+    let request = receipt.request;
+    let error = receipt.error.as_deref();
     for ((provider, target), status) in &mut state.triage {
         let Triage::Pending {
             request: pending,

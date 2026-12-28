@@ -423,8 +423,7 @@ pub(super) fn handle_workspace_event(
             request,
             setup_scope,
         } => {
-            let (job_plugin, failed_plugin, failed_request) =
-                (plugin.clone(), plugin.clone(), request.clone());
+            let (job_plugin, failed_plugin) = (plugin.clone(), plugin.clone());
             ctx.spawn_job(
                 async move |host| host.plugin_act(&job_plugin, action).await,
                 move |reply, out| {
@@ -444,23 +443,23 @@ pub(super) fn handle_workspace_event(
                     if let Some(request) = request {
                         send_update(
                             out,
-                            HostUpdate::PluginActionFinished {
+                            HostUpdate::PluginActionFinished(heiko_ui_plugin::client_surface::PluginActionFinished{
                                 plugin,
                                 request,
                                 error,
-                            },
+                            }),
                         );
                     }
                 },
                 move |error, out| {
-                    if let Some(request) = failed_request {
+                    if let Some(request) = request {
                         send_update(
                             out,
-                            HostUpdate::PluginActionFinished {
+                            HostUpdate::PluginActionFinished(heiko_ui_plugin::client_surface::PluginActionFinished{
                                 plugin: failed_plugin,
                                 request,
                                 error: Some(error),
-                            },
+                            }),
                         );
                     } else {
                         send_alert(

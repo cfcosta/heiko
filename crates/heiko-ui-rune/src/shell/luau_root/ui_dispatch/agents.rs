@@ -8,12 +8,12 @@ use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
+    client_surface::OperationId,
     tree::draft_key,
     wire_dto::agents::{PLUGIN as AGENTS_PLUGIN, StatusData},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use uuid::Uuid;
 
 use super::DispatchCx;
 use crate::{
@@ -32,22 +32,17 @@ fn emit_tracked_act<R: Serialize, S: Serialize>(
     namespace: &'static str,
     pending_req: &R,
     state_key: String,
-    build_state: impl FnOnce(String) -> S,
+    build_state: impl FnOnce(OperationId) -> S,
     action: Value,
 ) {
-    let request = Uuid::new_v4().to_string();
+    let request = OperationId::new();
     ph::local_ui_set(
         state,
         namespace,
         format!("{PENDING_REQ_PREFIX}{request}"),
         pending_req,
     );
-    ph::local_ui_set(
-        state,
-        namespace,
-        state_key,
-        &build_state(request.clone()),
-    );
+    ph::local_ui_set(state, namespace, state_key, &build_state(request));
     ph::emit_plugin_act_with_request(state, plugin, action, Some(request));
 }
 
@@ -463,7 +458,7 @@ fn apply_wakes_confirm_unschedule(
 fn take_pending_req<T: DeserializeOwned>(
     state: &mut RuneShellState,
     namespace: &'static str,
-    request: &str,
+    request: OperationId,
 ) -> Option<T> {
     let key = format!("{PENDING_REQ_PREFIX}{request}");
     state
@@ -476,10 +471,10 @@ fn take_pending_req<T: DeserializeOwned>(
 pub(crate) fn finish_notice_action(
     state: &mut RuneShellState,
     plugin: &str,
-    request: &str,
+    request: OperationId,
     error: Option<&str>,
 ) {
-    if plugin != AGENTS_PLUGIN || request.is_empty() {
+    if plugin != AGENTS_PLUGIN {
         return;
     }
     let Some(pending) = take_pending_req::<PendingNotice>(
@@ -492,7 +487,7 @@ pub(crate) fn finish_notice_action(
     let state_key = st::notice_state_key(&pending.agent, &pending.notice_id);
     let current: st::NoticeLocalState =
         ph::local_ui_get_or_default(state, st::NOTICE_UI_NAMESPACE, &state_key);
-    if current.pending_request.as_deref() != Some(request) {
+    if current.pending_request != Some(request) {
         return;
     }
 
@@ -535,10 +530,10 @@ pub(crate) fn finish_notice_action(
 pub(crate) fn finish_wake_action(
     state: &mut RuneShellState,
     plugin: &str,
-    request: &str,
+    request: OperationId,
     _error: Option<&str>,
 ) {
-    if plugin != AGENTS_PLUGIN || request.is_empty() {
+    if plugin != AGENTS_PLUGIN {
         return;
     }
     let Some(pending) = take_pending_req::<WakePendingUnschedule>(
@@ -551,9 +546,7 @@ pub(crate) fn finish_wake_action(
     let item_key = st::wake_pending_item_key(&pending.agent, &pending.name);
     let current: Option<st::WakePendingItemState> =
         ph::local_ui_get(state, st::WAKES_UI_NAMESPACE, &item_key);
-    if current.as_ref().map(|item| item.pending_request.as_str())
-        == Some(request)
-    {
+    if current.as_ref().map(|item| item.pending_request) == Some(request) {
         ph::local_ui_remove(state, st::WAKES_UI_NAMESPACE, &item_key);
     }
 }

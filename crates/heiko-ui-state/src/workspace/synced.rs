@@ -300,7 +300,7 @@ impl Synced {
             | HostUpdate::Stopped(_)
             | HostUpdate::Picture { .. }
             | HostUpdate::PluginFetched { .. }
-            | HostUpdate::PluginActionFinished { .. }
+            | HostUpdate::PluginActionFinished(_)
             | HostUpdate::PluginReply { .. }
             | HostUpdate::Setup(_)
             | HostUpdate::MerkleReply { .. }

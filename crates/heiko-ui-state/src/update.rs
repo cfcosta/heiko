@@ -251,14 +251,9 @@ pub enum HostUpdate {
     },
     /// The result of a plugin action for an interface waiting for completion.
     #[n(36)]
-    PluginActionFinished {
-        #[n(0)]
-        plugin: String,
-        #[n(1)]
-        request: String,
-        #[n(2)]
-        error: Option<String>,
-    },
+    PluginActionFinished(
+        #[n(0)] heiko_ui_plugin::client_surface::PluginActionFinished,
+    ),
     /// The picture `key` a plugin's host half answered a tree's image
     /// with (ADR 0045).
     #[n(39)]
@@ -396,7 +391,7 @@ impl HostUpdate {
             Self::PluginRecord { .. } => "plugin record",
             Self::PluginFolded { .. } => "plugin folded",
             Self::PluginReply { .. } => "plugin reply",
-            Self::PluginActionFinished { .. } => "plugin action finished",
+            Self::PluginActionFinished(_) => "plugin action finished",
             Self::PluginFetched { .. } => "plugin fetched",
             Self::Titled { .. } => "titled",
             Self::Repo(_) => "repo",
@@ -452,7 +447,12 @@ impl HostUpdate {
             Self::PluginRecord { plugin, .. }
             | Self::PluginFolded { plugin, .. }
             | Self::PluginReply { plugin, .. }
-            | Self::PluginActionFinished { plugin, .. }
+            | Self::PluginActionFinished(
+                heiko_ui_plugin::client_surface::PluginActionFinished {
+                    plugin,
+                    ..
+                },
+            )
             | Self::PluginFetched { plugin, .. }
             | Self::Ui(heiko_ui_plugin::UiEvent { plugin, .. })
                 if !kept(plugin) =>
@@ -567,7 +567,7 @@ mod tests {
     use crate::{view::RunView, workspace::Synced};
 
     /// How many kinds of update [`carrying`] makes.
-    const KINDS: u8 = 19;
+    const KINDS: u8 = 20;
 
     /// The plugins only the computer may reach, and one a phone may.
     fn plugins() -> (Vec<String>, String) {
@@ -696,6 +696,13 @@ mod tests {
                 });
                 HostUpdate::catalog(catalog)
             }
+            18 => HostUpdate::PluginActionFinished(
+                heiko_ui_plugin::client_surface::PluginActionFinished {
+                    plugin,
+                    request: Default::default(),
+                    error: Some(secret.into()),
+                },
+            ),
             _ => {
                 let mut catalog = Catalog::default();
                 catalog.settings.plugins.insert(plugin.clone(), value());
@@ -712,6 +719,43 @@ mod tests {
 
     /// What a phone is sent of `update`, as lossy UTF-8 over its binary CBOR
     /// wire bytes (CBOR text strings appear verbatim in the byte stream).
+    #[test]
+    fn plugin_operations_reject_bad_ids_and_retain_identity_on_phones() {
+        use heiko_crdt::canonical::{decode, encode};
+        use heiko_ui_plugin::client_surface::{
+            OperationId,
+            PluginActionFinished,
+        };
+
+        use crate::workspace::PhoneEvent;
+
+        let request = OperationId::new();
+        let act = PhoneEvent::PluginAct {
+            plugin: "tracker".into(),
+            action: json!({"edit":1}),
+            request: Some(request),
+            setup_scope: None,
+        };
+        let reply = HostUpdate::PluginActionFinished(PluginActionFinished {
+            plugin: "tracker".into(),
+            request,
+            error: None,
+        });
+        assert_eq!(decode::<PhoneEvent>(&encode(&act).unwrap()).unwrap(), act);
+        assert_eq!(
+            decode::<HostUpdate>(&encode(&reply).unwrap()).unwrap(),
+            reply
+        );
+        for invalid in ["", "edit#1", "00000000-0000-0000-0000-000000000000"] {
+            let mut event = serde_json::to_value(&act).unwrap();
+            event["PluginAct"]["request"] = json!(invalid);
+            assert!(serde_json::from_value::<PhoneEvent>(event).is_err());
+            let mut receipt = serde_json::to_value(&reply).unwrap();
+            receipt["PluginActionFinished"]["request"] = json!(invalid);
+            assert!(serde_json::from_value::<HostUpdate>(receipt).is_err());
+        }
+    }
+
     fn sent(update: HostUpdate) -> String {
         let bytes =
             heiko_crdt::canonical::encode(&update.for_phones()).unwrap();

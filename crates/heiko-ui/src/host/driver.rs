@@ -1483,6 +1483,7 @@ mod tests {
 
     #[test]
     fn issue_edit_plugin_rejection_echoes_the_request() {
+        let expected = heiko_ui_plugin::client_surface::OperationId::new();
         let (_dir, host) = test_host();
         let (out, mut rx) = out_channel(&host);
         handle_workspace_event(
@@ -1491,16 +1492,16 @@ mod tests {
                 plugin: "missing-issues-plugin".into(),
                 action: json!({"action": "edit", "issue": "is-1", "title": "Edited"}),
                 setup_scope: None,
-                request: Some("edit-request".into()),
+                request: Some(expected),
             },
             &out,
             None,
         );
         assert!(matches!(
             recv_out(&host, &mut rx),
-            HostOut::Update(HostUpdate::PluginActionFinished {
+            HostOut::Update(HostUpdate::PluginActionFinished(heiko_ui_plugin::client_surface::PluginActionFinished{
                 plugin, request, error: Some(error),
-            }) if plugin == "missing-issues-plugin" && request == "edit-request" && error.contains("No plugin")
+            })) if plugin == "missing-issues-plugin" && request == expected && error.contains("No plugin")
         ));
         let luau_reply = json!({"error":"cannot save"});
         assert_eq!(
