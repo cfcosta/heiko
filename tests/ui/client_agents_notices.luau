@@ -8,12 +8,18 @@ local has_text, require_client_root = ui.has_text, ui.assert_default_root
 local SECRET_CANARY = "SECRET_NOTICE_KEY_MUST_NOT_LEAK_361"
 local empty = json.decode("[]")
 
+local question = "0199b283-f06a-722b-8c75-476700ee0009"
+local note = "0199b283-f06a-722b-8c75-476700ee0010"
+local shared = "0199b283-f06a-722b-8c75-476700ee0011"
+local timer = "0199b283-f06a-722b-8c75-476700ee0012"
+
 local function notice_entry(id, at, text, choices)
 	return {
 		id = id,
 		at = at,
 		text = text,
-		choices = choices,
+		kind = if choices == nil then "note" elseif #choices == 0 then "free_text" else "choices",
+		choices = if choices and #choices > 0 then choices else nil,
 	}
 end
 
@@ -73,7 +79,9 @@ end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(
-		"client_agents_notices " .. mode .. " answers, dismisses, retains rejected draft, and converges across Overview and Inbox",
+		"client_agents_notices "
+			.. mode
+			.. " answers, dismisses, retains rejected draft, and converges across Overview and Inbox",
 		function(app)
 			app[mode](app)
 			local min_x = mode == "desktop" and 244 or nil
@@ -81,13 +89,13 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:open("agents")
 			publish(app, {
 				agent_entry("alpha", {
-					notice_entry("q-1", 1700000001, "Deploy to production now?", { "Yes", "Wait" }),
+					notice_entry(question, 1700000001, "Deploy to production now?", { "Yes", "Wait" }),
 				}),
 				agent_entry("beta", {
-					notice_entry("q-1", 1700000002, "Deploy to production now?", empty),
+					notice_entry(question, 1700000002, "Deploy to production now?", empty),
 				}),
 				agent_entry("gamma", {
-					notice_entry("n-1", 1700000003, "Nightly build completed.", nil),
+					notice_entry(note, 1700000003, "Nightly build completed.", nil),
 				}),
 			})
 			app:take_events()
@@ -109,7 +117,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(alpha_events[1].PluginAct.action, {
 				act = "answer",
 				agent = fixtures.actor("alpha"),
-				notice = "q-1",
+				notice = question,
 				answer = "Yes",
 			})
 			local alpha_req = alpha_events[1].PluginAct.request
@@ -126,13 +134,13 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(gamma_events[1].PluginAct.action, {
 				act = "dismiss",
 				agent = fixtures.actor("gamma"),
-				notice = "n-1",
+				notice = note,
 			})
 			local gamma_req = gamma_events[1].PluginAct.request
 			assert(type(gamma_req) == "string" and #gamma_req > 0, "expected request id for gamma dismiss")
 
 			-- 3. Type into beta's free-text input, submit, then reject -> draft & error retained.
-			app:click("agent-answer-" .. fixtures.actor("beta") .. "-q-1")
+			app:click("agent-answer-" .. fixtures.actor("beta") .. "-" .. question)
 			app:type("Hold until canary passes")
 			app:take_events()
 			local answer_btn = find_notice_button(app, "beta", "Answer", min_x)
@@ -145,7 +153,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(beta_events[1].PluginAct.action, {
 				act = "answer",
 				agent = fixtures.actor("beta"),
-				notice = "q-1",
+				notice = question,
 				answer = "Hold until canary passes",
 			})
 			local beta_req = beta_events[1].PluginAct.request
@@ -181,7 +189,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			publish(app, {
 				agent_entry("alpha", empty),
 				agent_entry("beta", {
-					notice_entry("q-1", 1700000002, "Deploy to production now?", empty),
+					notice_entry(question, 1700000002, "Deploy to production now?", empty),
 				}),
 				agent_entry("gamma", empty),
 			})
@@ -207,27 +215,27 @@ t.screen("client_agents_notices preserves draft across notice reordering without
 	app:open("agents")
 	publish(app, {
 		agent_entry("alpha", {
-			notice_entry("q-shared", 1700000001, "Ship release?", empty),
+			notice_entry(shared, 1700000001, "Ship release?", empty),
 		}),
 		agent_entry("beta", {
-			notice_entry("q-shared", 1700000002, "Ship release?", empty),
+			notice_entry(shared, 1700000002, "Ship release?", empty),
 		}),
 	})
 	app:take_events()
 	require_client_root(app)
 
 	-- Edit beta's draft while beta is second.
-	app:click("agent-answer-" .. fixtures.actor("beta") .. "-q-shared")
+	app:click("agent-answer-" .. fixtures.actor("beta") .. "-" .. shared)
 	app:type("Beta draft")
 	app:take_events()
 
 	-- Reorder catalog so beta is first and alpha is second.
 	publish(app, {
 		agent_entry("beta", {
-			notice_entry("q-shared", 1700000002, "Ship release?", empty),
+			notice_entry(shared, 1700000002, "Ship release?", empty),
 		}),
 		agent_entry("alpha", {
-			notice_entry("q-shared", 1700000001, "Ship release?", empty),
+			notice_entry(shared, 1700000001, "Ship release?", empty),
 		}),
 	})
 	app:assert_layout_clean()
@@ -242,7 +250,7 @@ t.screen("client_agents_notices preserves draft across notice reordering without
 	t.equal(events[1].PluginAct.action, {
 		act = "answer",
 		agent = fixtures.actor("beta"),
-		notice = "q-shared",
+		notice = shared,
 		answer = "Beta draft",
 	})
 end)
@@ -250,8 +258,8 @@ end)
 t.screen("client_agents_notices opens a named inbox from a desktop notification without a chat", function(app)
 	app:desktop()
 	app:open("page:heiko-agents/agents?agent=" .. fixtures.actor("beta"))
-	local alpha = agent_entry("alpha", { notice_entry("timer", 300, "First private reminder") })
-	local beta = agent_entry("beta", { notice_entry("timer", 300, "Second private reminder") })
+	local alpha = agent_entry("alpha", { notice_entry(timer, 300, "First private reminder") })
+	local beta = agent_entry("beta", { notice_entry(timer, 300, "Second private reminder") })
 	alpha.chat = nil
 	beta.chat = nil
 	publish(app, { alpha, beta })

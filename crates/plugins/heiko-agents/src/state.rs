@@ -52,8 +52,6 @@ pub struct Kept {
     /// Its notes and questions the person has not dealt with yet,
     /// oldest first.
     pub notices: Vec<Notice>,
-    /// How many notices it ever left: the next one's id.
-    pub noticed: u64,
     /// Monotonic counter for command and agent-message event ids so distinct
     /// events within the same second never collide across restarts.
     pub event_seq: u64,

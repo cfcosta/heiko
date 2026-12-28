@@ -99,7 +99,8 @@ pub struct RuneShellState {
     /// Outgoing `PluginFetch` requests queued during `view()` / `plugin_tree()`.
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
 pub(crate) triage:crate::shell::luau_root::ui_dispatch::issues::TriageByIssue,
-    pub(crate) cancellations:crate::shell::luau_root::ui_dispatch::agents::Cancellations,
+    pub(crate) notice_saves: crate::shell::luau_root::ui_dispatch::agents::NoticeSaves,
+pub(crate) cancellations:crate::shell::luau_root::ui_dispatch::agents::Cancellations,
 pub(crate) issue_edits: crate::shell::luau_root::issue_editor::Saves,
 
     pub desktop_actions: Vec<DesktopAction>,
@@ -254,6 +255,7 @@ impl RuneShellState {
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
             triage:HashMap::new(),
             issue_edits: HashMap::new(),
+notice_saves: Default::default(),
 cancellations: Default::default(),
             desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),
@@ -531,12 +533,7 @@ cancellations: Default::default(),
                 crate::plugins::finish_plugin_save(self, receipt);
                 heiko_ui_state::plugins::registry()
                     .notify_plugin_action_finished(receipt, self);
-                let plugin = receipt.plugin.as_str();
-                let request = receipt.request;
-                let err = receipt.error.as_deref();
-                crate::shell::luau_root::ui_dispatch::agents::finish_notice_action(
-                    self, plugin, request, err,
-                );
+                crate::shell::luau_root::ui_dispatch::agents::finish_notice_action(self, receipt);
                 crate::shell::luau_root::ui_dispatch::agents::finish_wake_action(
                     self, receipt,
                 );

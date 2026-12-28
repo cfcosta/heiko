@@ -2,7 +2,7 @@
 //! `heiko-agents` screens (`agents_overview`, `agents_notices`, `agent_panel`,
 //! `agent_wakes`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::state::agents::{
@@ -18,10 +18,12 @@ use heiko_ui_client::bridge::state::agents::{
     AgentWakesState,
     AgentsNoticesState,
     AgentsOverviewState,
+    NoticeBody,
+    NoticeTarget,
     WakePlacement,
 };
 use heiko_ui_plugin::{
-    tree::draft_key,
+    agents::{AgentId, NoticeKind},
     wire_dto::agents::{
         AgentData,
         OverviewData,
@@ -39,7 +41,6 @@ use heiko_ui_state::{
     view::{Item, RunView},
     workspace::headless::HeadlessWorkspace,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::insert_opt;
@@ -51,6 +52,7 @@ use crate::{
         display_capped as display,
         plugin_helpers as ph,
     },
+    state::submission::{Save, Status},
 };
 
 // ---------------------------------------------------------------------------
@@ -60,7 +62,6 @@ use crate::{
 pub(crate) const AGENTS_OVERVIEW_PAGE: &str = "agents";
 pub(crate) const SECTION_PARAM: &str = "section";
 pub(crate) const WAKES_SECTION: &str = "wakes";
-pub(crate) const NOTICE_UI_NAMESPACE: &str = "heiko-agents-notices";
 
 const ALLOWANCE_BARS: u32 = 12;
 const EVENT_KINDS: [&str; 9] = [
@@ -76,7 +77,10 @@ const EVENT_KINDS: [&str; 9] = [
 ];
 
 /// Inserts direct-bridge state keys for Agents into `window.state`.
-pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
+pub(super) fn insert(
+    state: &RuneShellState,
+    map: &mut Map<String, Value>,
+) -> Vec<NoticeTarget> {
     let (overview, panel, wakes, notices_capture) =
         state.with_workspace(|ws| {
             (
@@ -87,21 +91,18 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
             )
         });
 
-    let notices =
-        notices_capture.map(|(surface, filter, overview, notices)| {
-            let waiting_count = waiting_count(&overview, filter.as_deref());
-            AgentsNoticesState {
-                revision: digest((surface, waiting_count, &notices)),
-                surface,
-                waiting_count,
-                notices,
-            }
-        });
-
     insert_opt(map, "agents_overview", overview);
     insert_opt(map, "agent_panel", panel);
     insert_opt(map, "agent_wakes", wakes);
-    insert_opt(map, "agents_notices", notices);
+    let mut fields = Vec::new();
+    if let Some(notices) = notices_capture {
+        fields.extend(notices.notices.iter().filter_map(|row| {
+            matches!(row.body, NoticeBody::FreeText { .. })
+                .then_some(row.target)
+        }));
+        super::insert_view(map, "agents_notices", &notices);
+    }
+    fields
 }
 
 pub(crate) fn plugin_route_params<'a>(
@@ -123,10 +124,6 @@ fn secs_to_ms(secs: i64) -> i64 {
     secs.saturating_mul(1000)
 }
 
-pub(crate) fn answer_input_id(agent: &str, notice_id: &str) -> String {
-    format!("agent-answer-{agent}-{notice_id}")
-}
-
 fn status_str(status: &StatusData) -> &'static str {
     match status {
         StatusData::Working => "working",
@@ -146,19 +143,12 @@ fn allowance_meter(used_today: u64, cap_today: u64) -> (String, u32) {
     )
 }
 
-fn waits_on_you(agent: &AgentData, skip_blank_ids: bool) -> usize {
-    let state_wait =
-        matches!(agent.status, StatusData::AtCap | StatusData::Broken { .. });
-    let count = if skip_blank_ids {
-        agent
-            .notices
-            .iter()
-            .filter(|n| !n.id.trim().is_empty())
-            .count()
-    } else {
-        agent.notices.len()
-    };
-    count + usize::from(state_wait)
+fn waits_on_you(agent: &AgentData) -> usize {
+    agent.notices.len()
+        + usize::from(matches!(
+            agent.status,
+            StatusData::AtCap | StatusData::Broken { .. }
+        ))
 }
 
 fn events_label(count: usize) -> String {
@@ -213,7 +203,7 @@ fn capture_agents_overview(
         let chat_run_id = live_chat_run(ws, owner, agent.chat.as_deref());
         let status = status_str(&agent.status);
         let can_allow_more = status == "at_cap";
-        waits = waits.saturating_add(waits_on_you(agent, false));
+        waits = waits.saturating_add(waits_on_you(agent));
 
         let id = agent.id.to_string();
         let revision = digest((
@@ -291,144 +281,106 @@ fn capture_agents_overview(
 // 2. agents_notices
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct NoticeLocalState {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) pending_request:
-        Option<heiko_ui_plugin::client_surface::OperationId>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) error: Option<String>,
-}
-
-pub(crate) fn notice_state_key(agent: &str, notice_id: &str) -> String {
-    format!("notice_state:{agent}\u{1f}{notice_id}")
-}
-
-pub(crate) fn read_notice_draft(
-    state: &RuneShellState,
+fn notice_surface(
     ws: &HeadlessWorkspace,
-    agent: &str,
-    notice_id: &str,
-) -> String {
-    let input_key = answer_input_id(agent, notice_id);
-    if let Some(edit) = state.plugin_inputs.get(&input_key) {
-        return edit.text.clone();
-    }
-    let dkey = draft_key(&input_key);
-    ph::local_ui_get_raw(state, AGENTS_PLUGIN, &dkey)
-        .or_else(|| ws.synced.ui_state.of(AGENTS_PLUGIN).get(&dkey))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
-}
-
-pub(crate) fn notice_surface_and_filter(
-    ws: &HeadlessWorkspace,
-    overview: &OverviewData,
-) -> Option<(&'static str, Option<String>)> {
+) -> Option<(&'static str, Option<AgentId>)> {
     if let Some(params) =
         plugin_route_params(ws, AGENTS_PLUGIN, AGENTS_OVERVIEW_PAGE)
         && !params.contains_key(SECTION_PARAM)
     {
-        return Some(("overview", params.get("agent").cloned()));
+        let agent =
+            params.get("agent").map(|id| id.parse()).transpose().ok()?;
+        return Some(("overview", agent));
     }
     match ws.route() {
-        Route::Inbox { done: false, .. } => {
-            let filter = overview.owner(ws.project).map(|a| a.id.to_string());
-            Some(("inbox", filter))
-        }
+        Route::Inbox { done: false, .. } => Some(("inbox", ws.project.agent())),
         Route::Run(id) => {
-            let run = ws.synced.runs.iter().find(|run| run.id == *id)?;
-            Some((
-                "inspector",
-                Some(overview.owner(run.project)?.id.to_string()),
-            ))
+            Some(("inspector", Some(ws.owned_run(id)?.project.agent()?)))
         }
         _ => None,
     }
 }
 
-fn waiting_count(overview: &OverviewData, agent_filter: Option<&str>) -> usize {
-    overview
-        .agents
-        .iter()
-        .filter(|a| agent_filter.is_none_or(|f| a.id.to_string() == f))
-        .map(|a| {
-            a.notices.len() + usize::from(matches!(a.status, StatusData::AtCap))
-        })
-        .sum()
+pub(crate) fn live_notice(
+    state: &RuneShellState,
+    target: NoticeTarget,
+) -> Option<NoticeKind> {
+    if state.notice_saves.get(&target).is_some_and(Save::pending) {
+        return None;
+    }
+    state.with_workspace(|ws| {
+        let (_, agent) = notice_surface(ws)?;
+        if agent.is_some_and(|id| id != target.agent) {
+            return None;
+        }
+        let author = ph::read_overview(ws)?
+            .agents
+            .into_iter()
+            .find(|a| a.id == target.agent)?;
+        Some(
+            author
+                .notices
+                .into_iter()
+                .find(|n| n.id == target.notice_id)?
+                .kind,
+        )
+    })
 }
 
 fn capture_agents_notices_workspace(
     state: &RuneShellState,
     ws: &HeadlessWorkspace,
-) -> Option<(
-    &'static str,
-    Option<String>,
-    OverviewData,
-    Vec<AgentNoticeRow>,
-)> {
+) -> Option<AgentsNoticesState> {
+    let (surface, filter) = notice_surface(ws)?;
     let overview = ph::read_overview(ws)?;
-    let (surface, agent_filter) = notice_surface_and_filter(ws, &overview)?;
-    let mut seen = BTreeSet::new();
+    let mut waiting_count = 0;
     let mut notices = Vec::new();
-
-    for agent in &overview.agents {
-        let actor = agent.id.to_string();
-        if agent_filter.as_deref().is_some_and(|f| actor != f) {
-            continue;
-        }
-        for notice in &agent.notices {
-            if notices.len() >= 32 {
-                break;
-            }
-            if notice.id.trim().is_empty()
-                || !seen.insert((actor.clone(), notice.id.clone()))
-            {
-                continue;
-            }
-            let (kind, choices) = match &notice.choices {
-                None => ("note", Vec::new()),
-                Some(c) if !c.is_empty() => {
-                    ("choices", c.iter().take(8).cloned().collect())
-                }
-                Some(_) => ("free_text", Vec::new()),
+    for agent in overview
+        .agents
+        .into_iter()
+        .filter(|a| filter.is_none_or(|id| id == a.id))
+    {
+        waiting_count += waits_on_you(&agent);
+        for notice in agent.notices {
+            let target = NoticeTarget {
+                agent: agent.id,
+                notice_id: notice.id,
             };
-            let local: NoticeLocalState = ph::local_ui_get_or_default(
-                state,
-                NOTICE_UI_NAMESPACE,
-                &notice_state_key(&actor, &notice.id),
-            );
-            let pending = local.pending_request.is_some();
-            let draft = if kind == "free_text" {
-                read_notice_draft(state, ws, &actor, &notice.id)
-            } else {
-                String::new()
+            let (pending, error) =
+                match state.notice_saves.get(&target).map(|s| &s.status) {
+                    Some(Status::Pending { .. }) => (true, None),
+                    Some(Status::Failed(reason)) => {
+                        (false, Some(display(reason, 240)))
+                    }
+                    None => (false, None),
+                };
+            let body = match notice.kind {
+                NoticeKind::Note => NoticeBody::Note,
+                NoticeKind::Choices { choices } => NoticeBody::Choices {
+                    choices: choices.as_slice().to_vec(),
+                },
+                NoticeKind::FreeText => NoticeBody::FreeText {
+                    can_submit: state
+                        .plugin_inputs
+                        .get(&target.input_key())
+                        .is_some_and(|edit| !edit.text.trim().is_empty()),
+                },
             };
-            let text = display(&notice.text, 512);
-            let at_ms = secs_to_ms(notice.at);
-            let revision = digest((
-                surface, &actor, &notice.id, kind, &text, at_ms, &choices,
-                pending,
-            ));
             notices.push(AgentNoticeRow {
-                agent: actor.clone(),
+                target,
                 agent_name: agent.name.clone(),
-                notice_id: notice.id.clone(),
-                revision,
-                kind,
-                text,
-                at_ms,
-                choices,
-                draft,
+                text: notice.text,
+                body,
                 pending,
-                error: local.error,
-                input_key: answer_input_id(&actor, &notice.id),
+                error,
             });
         }
     }
-
-    Some((surface, agent_filter, overview, notices))
+    Some(AgentsNoticesState {
+        surface,
+        waiting_count,
+        notices,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -534,7 +486,7 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
     let paused = status == "paused";
     let (allowance_percent, allowance_lit) =
         allowance_meter(agent.used_today, agent.cap_today);
-    let waits = waits_on_you(&agent, true);
+    let waits = waits_on_you(&agent);
     let versions = project_versions(&agent.versions);
     let mut latest_events: Vec<AgentEventCard> = live_run
         .items

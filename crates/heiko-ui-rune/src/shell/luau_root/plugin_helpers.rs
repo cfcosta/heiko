@@ -73,16 +73,6 @@ pub(super) fn local_ui_set<T: Serialize>(
     }
 }
 
-pub(super) fn local_ui_remove(
-    state: &mut RuneShellState,
-    namespace: &'static str,
-    key: &str,
-) {
-    if let Some(map) = state.local_plugin_ui.get_mut(namespace) {
-        map.remove(key);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // `plugin_inputs` helpers + input box renderer
 // ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-//! Tracked writes to an owner's local issue tracker. Preserve the exact
+//! Tracked writes from forms and inboxes. Preserve the exact
 //! submitted draft on failure. Only a matching success releases it.
 
 use std::{collections::HashMap, hash::Hash};

@@ -56,7 +56,7 @@ pub mod agents {
         #[serde(default)]
         pub sandbox: Option<String>,
         #[serde(default)]
-        pub notices: Vec<NoticeData>,
+        pub notices: Vec<crate::agents::Notice>,
         #[serde(default)]
         pub secrets: Vec<SecretData>,
     }
@@ -144,17 +144,5 @@ pub mod agents {
     pub struct LastData {
         pub at: i64,
         pub line: String,
-    }
-
-    #[derive(Debug, Deserialize)]
-    pub struct NoticeData {
-        #[serde(default)]
-        pub id: String,
-        #[serde(default)]
-        pub at: i64,
-        #[serde(default)]
-        pub text: String,
-        #[serde(default)]
-        pub choices: Option<Vec<String>>,
     }
 }

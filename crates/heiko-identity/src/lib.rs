@@ -113,6 +113,13 @@ pub enum OwnerId {
 }
 
 impl OwnerId {
+    pub fn agent(self) -> Option<AgentId> {
+        match self {
+            Self::Personal => None,
+            Self::Agent(id) => Some(id),
+        }
+    }
+
     pub const PERSONAL_LABEL: &'static str = "Personal";
 }
 
@@ -236,6 +243,11 @@ allocated_id!(
 allocated_id!(
     /// Repeating ticks retain this ID. Replacing a timer allocates a new one.
     ScheduleId, "invalid schedule id"
+);
+
+allocated_id!(
+    /// A single question or note, independent of its author's name.
+    NoticeId, "invalid notice id"
 );
 
 impl AgentId {

@@ -362,7 +362,7 @@ impl Agents {
             .0
             .store
             .commit(name, |kept| {
-                kept.fire_due(name, self.0.clock.as_ref(), now, schedules)?;
+                kept.fire_due(name, self.0.clock.as_ref(), now, schedules);
                 watchers::sync(
                     &mut kept.streams,
                     &streams,
@@ -986,9 +986,9 @@ impl Agents {
                 agent,
                 notice,
                 answer,
-            } => self.answer(agent, &notice, &answer).await?,
+            } => self.answer(agent, notice, &answer).await?,
             Act::Dismiss { agent, notice } => {
-                self.dismiss(agent, &notice).await?;
+                self.dismiss(agent, notice).await?;
             }
             Act::Unschedule { agent, schedule } => {
                 self.0

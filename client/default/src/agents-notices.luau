@@ -4,10 +4,6 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-local function trim(input: string): string
-	return (string.gsub(input, "^%s*(.-)%s*$", "%1"))
-end
-
 local function answer_slot(agent: string, notice_id: string): string
 	return "native/agent-notice-answer/" .. agent .. "/" .. notice_id
 end
@@ -21,22 +17,15 @@ local function render_notice_controls(
 
 	if row.kind == "note" then
 		if row.pending then
-			table.insert(
-				controls,
-				kit.caption("Dismissing...", "info")
-			)
+			table.insert(controls, kit.caption("Dismissing...", "info"))
 		else
 			table.insert(
 				controls,
-				ui.button(
-					"Dismiss",
-					{
-						kind = "agents_notices_dismiss",
-						agent = row.agent,
-						notice_id = row.notice_id,
-					},
-					"agent-notice-dismiss-" .. row.agent .. "-" .. row.notice_id
-				)
+				ui.button("Dismiss", {
+					kind = "agents_notices_dismiss",
+					agent = row.agent,
+					notice_id = row.notice_id,
+				}, "agent-notice-dismiss-" .. row.agent .. "-" .. row.notice_id)
 			)
 		end
 		return controls
@@ -44,33 +33,24 @@ local function render_notice_controls(
 
 	if row.kind == "choices" then
 		if row.pending then
-			table.insert(
-				controls,
-				kit.caption("Sending answer...", "info")
-			)
+			table.insert(controls, kit.caption("Sending answer...", "info"))
 			return controls
 		end
 		local buttons: { heiko.Piece } = {}
 		for idx, choice in row.choices do
-			local btn = ui.button(
-				choice,
-				{
-					kind = "agents_notices_answer",
-					agent = row.agent,
-					notice_id = row.notice_id,
-					answer = choice,
-				},
-				"agent-notice-choice-" .. row.agent .. "-" .. row.notice_id .. "-" .. choice
-			)
+			local btn = ui.button(choice, {
+				kind = "agents_notices_choose",
+				agent = row.agent,
+				notice_id = row.notice_id,
+				answer = choice,
+			}, "agent-notice-choice-" .. row.agent .. "-" .. row.notice_id .. "-" .. tostring(idx))
 			if idx == 1 then
 				btn = ui.style(btn, { tone = "info" })
 			end
 			table.insert(buttons, btn)
 		end
-		if #buttons > 0 then
-			local group = if compact then ui.stack(buttons) else ui.row(buttons)
-			table.insert(controls, ui.style(group, { spacing = "small" }))
-		end
+		local group = if compact or #buttons > 3 then ui.stack(buttons) else ui.row(buttons)
+		table.insert(controls, ui.style(group, { spacing = "small" }))
 		return controls
 	end
 
@@ -79,29 +59,19 @@ local function render_notice_controls(
 	local field_row: { heiko.Piece } = {}
 	if slot then
 		table.insert(field_row, slot)
-	elseif type(row.draft) == "string" and #row.draft > 0 then
-		table.insert(field_row, kit.caption(row.draft))
 	end
 
 	if row.pending then
-		table.insert(
-			field_row,
-			kit.caption("Sending answer...", "info")
-		)
-	elseif type(row.draft) == "string" and trim(row.draft) ~= "" then
+		table.insert(field_row, kit.caption("Sending answer...", "info"))
+	elseif row.can_submit then
 		table.insert(
 			field_row,
 			ui.style(
-				ui.button(
-					"Answer",
-					{
-						kind = "agents_notices_answer",
-						agent = row.agent,
-						notice_id = row.notice_id,
-						answer = row.draft,
-					},
-					"agent-notice-answer-" .. row.agent .. "-" .. row.notice_id
-				),
+				ui.button("Answer", {
+					kind = "agents_notices_submit",
+					agent = row.agent,
+					notice_id = row.notice_id,
+				}, "agent-notice-answer-" .. row.agent .. "-" .. row.notice_id),
 				{ tone = "info" }
 			)
 		)
@@ -114,11 +84,7 @@ local function render_notice_controls(
 	return controls
 end
 
-local function render_notice(
-	row: heiko.AgentsNoticeRow,
-	compact: boolean,
-	children: heiko.RootChildren
-): heiko.Piece
+local function render_notice(row: heiko.AgentsNoticeRow, compact: boolean, children: heiko.RootChildren): heiko.Piece
 	local kind_label = if row.kind == "note" then "says" else "asks"
 	local kind_tone: "neutral" | "info" = if row.kind == "note" then "neutral" else "info"
 
@@ -136,10 +102,7 @@ local function render_notice(
 	}
 
 	if type(row.error) == "string" and #row.error > 0 then
-		table.insert(
-			body_items,
-			kit.caption(row.error, "bad")
-		)
+		table.insert(body_items, kit.caption(row.error, "bad"))
 	end
 
 	local controls = render_notice_controls(row, compact, children)
@@ -161,14 +124,11 @@ local function render_notice(
 end
 
 local function render(
-	view: heiko.AgentsNotices,
+	data: heiko.AgentsNotices,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local data: any = if window ~= nil and (window :: any).state ~= nil and (window :: any).state.agents_notices ~= nil
-		then (window :: any).state.agents_notices
-		else view
 	if #data.notices == 0 then
 		return ui.stack({})
 	end

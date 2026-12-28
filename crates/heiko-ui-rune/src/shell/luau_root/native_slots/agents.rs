@@ -3,18 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use heiko_ui_client::binding::MountId;
+use heiko_ui_client::{binding::MountId, bridge::state::agents::NoticeTarget};
 use heiko_ui_kit_rune::theme::Theme;
-use heiko_ui_plugin::{
-    ENTRY,
-    tree::{Node, draft_key},
-    wire_dto::agents::PLUGIN as AGENTS_PLUGIN,
-};
+use heiko_ui_plugin::{ENTRY, agents::NoticeKind, tree::Node};
 use heiko_ui_state::{
     plugins::{Origin, registry},
     route::Route,
 };
-use rune::{El, TextEdit, col, edit_access};
+use rune::{El, col, edit_access};
 use serde_json::Value;
 
 use crate::{
@@ -29,20 +25,10 @@ use crate::{
                 catalog_plugin_data_raw,
                 draw_card_text_input,
                 draw_scoped_plugin_node,
-                local_ui_get_or_default,
-                local_ui_set_raw,
-                read_overview,
             },
             scoped_plugin::{Mounted, Scope},
             slot_mounts::SlotTable,
-            ui_state::{
-                agents::{
-                    NOTICE_UI_NAMESPACE,
-                    NoticeLocalState,
-                    notice_state_key,
-                },
-                plugin_details::plugin_entry_id,
-            },
+            ui_state::{agents::live_notice, plugin_details::plugin_entry_id},
         },
     },
 };
@@ -176,155 +162,51 @@ impl PluginDetailsSettingsSlot {
 // Agents notices native free-text answer mounts
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MountedNoticeAnswer {
-    agent: String,
-    notice_id: String,
-}
-
-/// Stable native mount table for free-text notice answer inputs so focus,
-/// IME state, and in-progress drafts survive resize and notice reordering.
 #[derive(Default)]
 pub(crate) struct NoticeAnswerMounts {
-    table: SlotTable<MountedNoticeAnswer>,
+    table: SlotTable<NoticeTarget>,
 }
 
 impl NoticeAnswerMounts {
     pub(crate) fn mounts_from_state(
         &mut self,
-        agents_notices: Option<&Value>,
+        inputs: &[NoticeTarget],
     ) -> BTreeMap<String, MountId> {
-        let mut mounts = BTreeMap::new();
-        let Some(rows) = agents_notices
-            .and_then(|v| v.get("notices"))
-            .and_then(Value::as_array)
-        else {
-            return mounts;
-        };
-        for row in rows {
-            if row.get("kind").and_then(Value::as_str) != Some("free_text") {
-                continue;
-            }
-            let Some(agent) = row.get("agent").and_then(Value::as_str) else {
-                continue;
-            };
-            let Some(notice_id) = row.get("notice_id").and_then(Value::as_str)
-            else {
-                continue;
-            };
-            let slot =
-                format!("native/agent-notice-answer/{agent}/{notice_id}");
-            self.table.mount_into(
-                &mut mounts,
-                slot,
-                "agent notice answer mount",
-                || MountedNoticeAnswer {
-                    agent: agent.to_owned(),
-                    notice_id: notice_id.to_owned(),
-                },
-            );
-        }
-        mounts
+        self.table.sync_entries(
+            inputs.iter().map(|target| (target.slot(), *target)),
+            "agent notice answer mount",
+        )
     }
 
     pub(crate) fn draw_mount(
         &self,
         mount: MountId,
-        agents_notices: Option<&Value>,
         state: &RuneShellState,
         theme: &Theme,
     ) -> Option<El> {
-        let mounted = self.table.get(mount)?;
-        let rows = agents_notices?.get("notices")?.as_array()?;
-        let row = rows.iter().find(|entry| {
-            entry.get("agent").and_then(Value::as_str)
-                == Some(mounted.agent.as_str())
-                && entry.get("notice_id").and_then(Value::as_str)
-                    == Some(mounted.notice_id.as_str())
-                && entry.get("kind").and_then(Value::as_str)
-                    == Some("free_text")
-        })?;
-        let input_key = row.get("input_key")?.as_str()?.to_owned();
-        let draft = row
-            .get("draft")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        Some(draw_notice_answer_field(
-            state,
-            &mounted.agent,
-            &mounted.notice_id,
-            input_key,
-            draft,
-            theme,
-        ))
-    }
-}
-
-fn draw_notice_answer_field(
-    state: &RuneShellState,
-    agent: &str,
-    notice_id: &str,
-    input_key: String,
-    draft: String,
-    theme: &Theme,
-) -> El {
-    let dkey = draft_key(&input_key);
-    let edit = state
-        .plugin_inputs
-        .get(&input_key)
-        .cloned()
-        .unwrap_or_else(|| TextEdit::new(draft.clone()));
-    let agent_edit = agent.to_owned();
-    let notice_edit = notice_id.to_owned();
-    let key_edit = input_key.clone();
-    let initial_draft = draft;
-    let key_change = input_key.clone();
-    let dkey_change = dkey;
-
-    draw_card_text_input(
-        &edit,
-        input_key,
-        format!("{agent} answer for {notice_id}"),
-        "Your answer",
-        true,
-        theme,
-    )
-    .on_edit(edit_access(move |s: &mut RuneShellState| {
-        let live_ok = s.with_workspace(|ws| {
-            read_overview(ws).is_some_and(|overview| {
-                overview.agents.iter().any(|agent| {
-                    agent.id.to_string() == agent_edit
-                        && agent.notices.iter().any(|notice| {
-                            notice.id == notice_edit
-                                && matches!(notice.choices.as_deref(), Some([]))
-                        })
-                })
-            })
-        });
-        let pending = local_ui_get_or_default::<NoticeLocalState>(
-            s,
-            NOTICE_UI_NAMESPACE,
-            &notice_state_key(&agent_edit, &notice_edit),
+        let target = *self.table.get(mount)?;
+        let key = target.input_key();
+        let edit = state.plugin_inputs.get(&key).cloned().unwrap_or_default();
+        Some(
+            draw_card_text_input(
+                &edit,
+                key.clone(),
+                format!("{} answer for {}", target.agent, target.notice_id),
+                "Your answer",
+                true,
+                theme,
+            )
+            .on_edit(edit_access(
+                move |state: &mut RuneShellState| {
+                    if !matches!(
+                        live_notice(state, target),
+                        Some(NoticeKind::FreeText)
+                    ) {
+                        return &mut state.ignored_edit;
+                    }
+                    state.plugin_inputs.entry(key.clone()).or_default()
+                },
+            )),
         )
-        .pending_request
-        .is_some();
-        if !live_ok || pending {
-            return &mut s.ignored_edit;
-        }
-        s.plugin_inputs
-            .entry(key_edit.clone())
-            .or_insert_with(|| TextEdit::new(initial_draft.clone()))
-    }))
-    .on_input_change(move |s: &mut RuneShellState, _tx| {
-        if let Some(current) = s.plugin_inputs.get(&key_change) {
-            let text = current.text.clone();
-            local_ui_set_raw(
-                s,
-                AGENTS_PLUGIN,
-                dkey_change.clone(),
-                Value::String(text),
-            );
-        }
-    })
+    }
 }

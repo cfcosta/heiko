@@ -82,27 +82,6 @@ impl<T> SlotTable<T> {
         self.by_mount.get(&mount)
     }
 
-    /// Returns the existing mount for `slot` without overwriting its payload,
-    /// or allocates a new mount with `make()`, and records it in `out`.
-    pub(super) fn mount_into(
-        &mut self,
-        out: &mut BTreeMap<String, MountId>,
-        slot: impl Into<String>,
-        expect_msg: &str,
-        make: impl FnOnce() -> T,
-    ) {
-        let slot = slot.into();
-        let id = if let Some(&existing) = self.by_slot.get(&slot) {
-            existing
-        } else {
-            let id = MountId::allocate().expect(expect_msg);
-            self.by_slot.insert(slot.clone(), id);
-            self.by_mount.insert(id, make());
-            id
-        };
-        out.insert(slot, id);
-    }
-
     /// Retains only slots present in `entries`, allocates IDs for new slots,
     /// updates every retained slot's payload, and returns the active slot map.
     pub(super) fn sync_entries<I>(

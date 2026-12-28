@@ -16,7 +16,7 @@ local function long_event_message()
 		string.rep("abcdefghij", 36)
 	)
 	return "[events · 2 · 14:27:03–14:27:31]\n"
-		.. "- evening · schedule · evening:1791900000 · 14:27:03\n  {\"due\":1791900000}\n"
+		.. '- evening · schedule · evening:1791900000 · 14:27:03\n  {"due":1791900000}\n'
 		.. "- triage · command · cmd:9f2c · 14:27:31\n  "
 		.. payload
 end
@@ -68,7 +68,13 @@ local function agent_entry(name, chat, status, used_today, cap_today, sandbox)
 		},
 		sandbox = sandbox,
 		notices = {
-			{ id = "q-1", at = 1700000000, text = "Approve?", choices = { "Yes" } },
+			{
+				id = "0199b283-f06a-722b-8c75-476700ee0009",
+				kind = "choices",
+				at = 1700000000,
+				text = "Approve?",
+				choices = { "Yes" },
+			},
 		},
 		scheduled = empty,
 	}
@@ -194,9 +200,5 @@ t.screen("client_agent_panel omits agent panel on ordinary non-agent runs", func
 	require_client_root(app)
 	app:assert_layout_clean()
 	t.equal(find_button(app, "Pause"), nil, "ordinary run must not show agent Pause control")
-	t.equal(
-		find_button(app, "Allow as much again today"),
-		nil,
-		"ordinary run must not show agent AllowMore control"
-	)
+	t.equal(find_button(app, "Allow as much again today"), nil, "ordinary run must not show agent AllowMore control")
 end)

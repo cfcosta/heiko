@@ -1960,11 +1960,12 @@ mod tests {
         let mut state = RuneShellState::new_workspace(DESKTOP_SIZE.0);
         let mirror = MirrorPublisher::default();
         let owner = heiko_agents::AgentId::allocate();
+        let reminder = heiko_agents::NoticeId::allocate();
         let catalog = |waiting: bool| {
             let mut catalog = Catalog::default();
             let inbox = if waiting {
                 vec![
-                    serde_json::json!({"id":"reminder","at":900,"text":"Stretch","choices":null}),
+                    serde_json::json!({"id":reminder,"at":900,"text":"Stretch","kind":"note"}),
                 ]
             } else {
                 vec![]

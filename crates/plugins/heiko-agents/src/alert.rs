@@ -32,7 +32,7 @@ fn items(agent: &Agent) -> Vec<WaitItem> {
         .notices
         .iter()
         .map(|notice| WaitItem {
-            id: notice.id.clone(),
+            id: notice.id.to_string(),
             title: if notice.asks() {
                 format!("{} asks you", agent.name)
             } else {

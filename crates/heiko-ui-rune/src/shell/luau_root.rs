@@ -273,10 +273,7 @@ impl SliceMounts {
         input: &Input,
         mounts: &mut BTreeMap<String, MountId>,
     ) {
-        mounts.extend(
-            self.agents_notices
-                .mounts_from_state(input.ui_state.get("agents_notices")),
-        );
+        mounts.extend(self.agents_notices.mounts_from_state(&input.answers));
         mounts.extend(
             self.transcript_text
                 .sync_mounts(input.transcript_text_slot.as_ref()),
@@ -297,12 +294,7 @@ impl SliceMounts {
         installation: u64,
     ) -> Option<El> {
         self.agents_notices
-            .draw_mount(
-                mount,
-                input.and_then(|i| i.ui_state.get("agents_notices")),
-                state,
-                frame.theme,
-            )
+            .draw_mount(mount, state, frame.theme)
             .or_else(|| {
                 let slot = self.transcript_text.slot_name(mount)?;
                 input?.transcript_text_slot.as_ref()?.draw_slot(
@@ -390,6 +382,7 @@ struct Input {
     google_slot: Option<ui_state::models::google_account::Index>,
     chatgpt_slot: Option<ui_state::models::chatgpt_account::Index>,
     issue_editor: Option<issue_editor::Editor>,
+    answers: Vec<heiko_ui_client::bridge::state::agents::NoticeTarget>,
     inbox_slot: Option<inbox::PluginRows>,
     inbox_preview_slot: Option<inbox::InboxPreview>,
     inspector_slot: Option<native_slots::inspector::Inspector>,
@@ -622,7 +615,7 @@ impl Input {
         );
         let client_surfaces =
             client_surfaces::CapturedClientSurfaces::capture(state);
-        let (mut ui_state, inbox, issue_editor) =
+        let (mut ui_state, inbox, issue_editor, answers) =
             ui_state::capture(state, viewport, ctx.inspector_drawer_open);
         let (inbox_slot, inbox_preview_slot) = inbox
             .map(|page| (page.notices, page.preview))
@@ -674,6 +667,7 @@ impl Input {
             google_slot,
             chatgpt_slot,
             issue_editor,
+            answers,
             inbox_slot,
             inbox_preview_slot,
             inspector_slot,

@@ -98,10 +98,12 @@ fn waits(
 
 fn left(id: &str, choices: Option<Vec<String>>) -> heiko_agents::Notice {
     heiko_agents::Notice {
-        id: id.into(),
+        id: heiko_agents::NoticeId::allocate(),
         at: 0,
         text: format!("notice {id}"),
-        choices,
+        kind: choices.map_or(heiko_agents::NoticeKind::Note, |options| {
+            heiko_agents::NoticeKind::question(options).unwrap()
+        }),
     }
 }
 

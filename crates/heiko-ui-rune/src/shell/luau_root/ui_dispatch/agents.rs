@@ -7,47 +7,27 @@
 use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::bridge::state::agents::{Cancellation, WakePlacement};
+use heiko_ui_client::bridge::state::agents::{
+    Cancellation,
+    NoticeTarget,
+    WakePlacement,
+};
 use heiko_ui_plugin::{
-    agents::{AgentId, ScheduleId},
+    agents::{AgentId, NoticeKind, ScheduleId},
     client_surface::{OperationId, PluginActionFinished},
-    tree::draft_key,
     wire_dto::agents::{PLUGIN as AGENTS_PLUGIN, StatusData},
 };
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::DispatchCx;
 use crate::{
     RuneShellState,
     ShellAction,
     shell::luau_root::{plugin_helpers as ph, ui_state::agents as st},
+    state::submission::{Save, Status},
 };
 
 const AGENTS_NEW_PAGE: &str = "new-agent";
-const MAX_ANSWER_BYTES: usize = 4096;
-const PENDING_REQ_PREFIX: &str = "pending_req:";
-
-fn emit_tracked_act<R: Serialize, S: Serialize>(
-    state: &mut RuneShellState,
-    plugin: &'static str,
-    namespace: &'static str,
-    pending_req: &R,
-    state_key: String,
-    build_state: impl FnOnce(OperationId) -> S,
-    action: Value,
-) {
-    let request = OperationId::new();
-    ph::local_ui_set(
-        state,
-        namespace,
-        format!("{PENDING_REQ_PREFIX}{request}"),
-        pending_req,
-    );
-    ph::local_ui_set(state, namespace, state_key, &build_state(request));
-    ph::emit_plugin_act_with_request(state, plugin, action, Some(request));
-}
-
 /// Applies an Agents domain command against live shell state.
 pub(super) fn apply(
     cx: &mut DispatchCx<'_>,
@@ -58,7 +38,7 @@ pub(super) fn apply(
     match command {
         // 1. agents_overview
         C::AgentsOverviewOpenChat { id } => {
-            if let Some(agent) = find_overview_agent(state, &id) {
+            if let Some(agent) = find_overview_agent(state, id) {
                 let project = agent.id.scope();
                 let chat = state.with_workspace(|ws| {
                     st::live_chat_run(ws, project, agent.chat.as_deref())
@@ -76,7 +56,7 @@ pub(super) fn apply(
             }
         }
         C::AgentsOverviewOpenSettings { id } => {
-            if let Some(agent) = find_overview_agent(state, &id) {
+            if let Some(agent) = find_overview_agent(state, id) {
                 cx.nav_plugin(
                     AGENTS_PLUGIN,
                     "settings",
@@ -93,7 +73,7 @@ pub(super) fn apply(
             }
         }
         C::AgentsOverviewAllowMore { id } => {
-            if let Some(agent) = find_overview_agent(state, &id)
+            if let Some(agent) = find_overview_agent(state, id)
                 && matches!(agent.status, StatusData::AtCap)
             {
                 ph::emit_plugin_act(
@@ -105,32 +85,14 @@ pub(super) fn apply(
         }
 
         // 2. agents_notices
-        C::AgentsNoticesSetDraft {
-            agent,
-            notice_id,
-            text,
-        } => {
-            if text.len() <= MAX_ANSWER_BYTES {
-                let ik = st::answer_input_id(&agent, &notice_id);
-                let dk = draft_key(&ik);
-                ph::plugin_input_set(state, ik, text.clone(), false);
-                ph::local_ui_set_raw(
-                    state,
-                    AGENTS_PLUGIN,
-                    dk,
-                    Value::String(text),
-                );
-            }
+        C::AgentsNoticesDismiss { target } => {
+            submit_notice(state, target, Reply::Dismiss)
         }
-        C::AgentsNoticesAnswer {
-            agent,
-            notice_id,
-            answer,
-        } => {
-            apply_notice_act(state, &agent, &notice_id, Some(&answer));
+        C::AgentsNoticesChoose { target, answer } => {
+            submit_notice(state, target, Reply::Choose(answer))
         }
-        C::AgentsNoticesDismiss { agent, notice_id } => {
-            apply_notice_act(state, &agent, &notice_id, None);
+        C::AgentsNoticesSubmit { target } => {
+            submit_notice(state, target, Reply::Submit)
         }
 
         // 3. agent_panel
@@ -143,13 +105,13 @@ pub(super) fn apply(
             }
         }
         C::AgentPanelPause { agent } => {
-            apply_agent_panel_act(state, &agent, "pause");
+            apply_agent_panel_act(state, agent, "pause");
         }
         C::AgentPanelResume { agent } => {
-            apply_agent_panel_act(state, &agent, "resume");
+            apply_agent_panel_act(state, agent, "resume");
         }
         C::AgentPanelAllowMore { agent } => {
-            apply_agent_panel_act(state, &agent, "allow_more");
+            apply_agent_panel_act(state, agent, "allow_more");
         }
 
         // 4. agent_wakes
@@ -232,9 +194,8 @@ pub(super) fn apply(
 
 fn find_overview_agent(
     state: &RuneShellState,
-    id: &str,
+    id: AgentId,
 ) -> Option<heiko_ui_plugin::wire_dto::agents::AgentData> {
-    let id = heiko_ui_plugin::agents::AgentId::try_from(id.to_owned()).ok()?;
     state.with_workspace(|ws| {
         if !st::is_overview_route(ws) {
             return None;
@@ -250,106 +211,69 @@ fn find_overview_agent(
 // 2. agents_notices
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct PendingNotice {
-    agent: String,
-    notice_id: String,
-    submitted_draft: Option<String>,
+pub(crate) type NoticeSaves =
+    std::collections::HashMap<NoticeTarget, Save<Option<String>>>;
+
+enum Reply {
+    Dismiss,
+    Choose(String),
+    Submit,
 }
 
-fn find_live_notice_choices(
-    state: &RuneShellState,
-    agent: &str,
-    notice_id: &str,
-) -> Option<Option<Vec<String>>> {
-    let local: st::NoticeLocalState = ph::local_ui_get_or_default(
-        state,
-        st::NOTICE_UI_NAMESPACE,
-        &st::notice_state_key(agent, notice_id),
-    );
-    if local.pending_request.is_some() {
-        return None;
-    }
-    state.with_workspace(|ws| {
-        let overview = ph::read_overview(ws)?;
-        let (_, filter) = st::notice_surface_and_filter(ws, &overview)?;
-        if filter.as_deref().is_some_and(|f| f != agent) {
-            return None;
-        }
-        let found =
-            overview.agents.iter().find(|a| a.id.to_string() == agent)?;
-        Some(
-            found
-                .notices
-                .iter()
-                .find(|n| n.id == notice_id)?
-                .choices
-                .clone(),
-        )
-    })
-}
-
-fn apply_notice_act(
+fn submit_notice(
     state: &mut RuneShellState,
-    agent: &str,
-    notice_id: &str,
-    answer: Option<&str>,
+    target: NoticeTarget,
+    reply: Reply,
 ) {
-    let Some(live_choices) = find_live_notice_choices(state, agent, notice_id)
-    else {
+    let NoticeTarget { agent, notice_id } = target;
+    let Some(kind) = st::live_notice(state, target) else {
         return;
     };
-    let (submitted_draft, action) = match (answer, live_choices) {
-        (None, None) => (
+    let (action, draft) = match (&kind, reply) {
+        (NoticeKind::Note, Reply::Dismiss) => (
+            json!({"act":"dismiss","agent":agent,"notice":notice_id}),
             None,
-            json!({ "act": "dismiss", "agent": agent, "notice": notice_id }),
         ),
-        (Some(ans), Some(choices)) if !choices.is_empty() => {
-            if !choices.iter().any(|c| c == ans) {
-                return;
-            }
+        (NoticeKind::Choices { .. }, Reply::Choose(answer))
+            if kind.accepts(&answer) =>
+        {
             (
+                json!({"act":"answer","agent":agent,"notice":notice_id,"answer":answer}),
                 None,
-                json!({ "act": "answer", "agent": agent, "notice": notice_id, "answer": ans }),
             )
         }
-        (Some(ans), Some(_)) => {
-            let trimmed = ans.trim();
-            if trimmed.is_empty() || ans.len() > MAX_ANSWER_BYTES {
+        (NoticeKind::FreeText, Reply::Submit) => {
+            let Some(edit) = state.plugin_inputs.get(&target.input_key())
+            else {
+                return;
+            };
+            let text = edit.text.trim();
+            if !kind.accepts(text) {
                 return;
             }
-            let ik = st::answer_input_id(agent, notice_id);
-            let draft = state
-                .plugin_inputs
-                .get(&ik)
-                .map(|e| e.text.clone())
-                .or_else(|| {
-                    ph::local_ui_get_raw(state, AGENTS_PLUGIN, &draft_key(&ik))
-                        .and_then(|v| v.as_str().map(str::to_owned))
-                })
-                .unwrap_or_else(|| ans.to_owned());
             (
-                Some(draft),
-                json!({ "act": "answer", "agent": agent, "notice": notice_id, "answer": trimmed }),
+                json!({"act":"answer","agent":agent,"notice":notice_id,"answer":text}),
+                Some(edit.text.clone()),
             )
         }
         _ => return,
     };
-    emit_tracked_act(
+    let request = OperationId::new();
+    state.notice_saves.insert(
+        target,
+        Save {
+            draft,
+            status: Status::Pending {
+                plugin: AGENTS_PLUGIN,
+                request,
+            },
+        },
+    );
+    ph::emit_plugin_act_with_request(
         state,
         AGENTS_PLUGIN,
-        st::NOTICE_UI_NAMESPACE,
-        &PendingNotice {
-            agent: agent.to_owned(),
-            notice_id: notice_id.to_owned(),
-            submitted_draft,
-        },
-        st::notice_state_key(agent, notice_id),
-        |request| st::NoticeLocalState {
-            pending_request: Some(request),
-            error: None,
-        },
         action,
+        Some(request),
     );
 }
 
@@ -357,10 +281,14 @@ fn apply_notice_act(
 // 3. agent_panel
 // ---------------------------------------------------------------------------
 
-fn apply_agent_panel_act(state: &mut RuneShellState, agent: &str, act: &str) {
+fn apply_agent_panel_act(
+    state: &mut RuneShellState,
+    agent: AgentId,
+    act: &str,
+) {
     let allowed = state.with_workspace(|ws| {
         let (_, live) = st::live_panel_run_and_agent(ws)?;
-        if live.id.to_string() != agent {
+        if live.id != agent {
             return None;
         }
         match act {
@@ -419,74 +347,20 @@ fn clear_wake_confirm(state: &mut RuneShellState) {
 // Host completion callbacks & native slot helpers
 // ---------------------------------------------------------------------------
 
-fn take_pending_req<T: DeserializeOwned>(
-    state: &mut RuneShellState,
-    namespace: &'static str,
-    request: OperationId,
-) -> Option<T> {
-    let key = format!("{PENDING_REQ_PREFIX}{request}");
-    state
-        .local_plugin_ui
-        .get_mut(namespace)?
-        .remove(&key)
-        .and_then(|v| serde_json::from_value(v).ok())
-}
-
 pub(crate) fn finish_notice_action(
     state: &mut RuneShellState,
-    plugin: &str,
-    request: OperationId,
-    error: Option<&str>,
+    receipt: &PluginActionFinished,
 ) {
-    if plugin != AGENTS_PLUGIN {
-        return;
-    }
-    let Some(pending) = take_pending_req::<PendingNotice>(
-        state,
-        st::NOTICE_UI_NAMESPACE,
-        request,
-    ) else {
-        return;
-    };
-    let state_key = st::notice_state_key(&pending.agent, &pending.notice_id);
-    let current: st::NoticeLocalState =
-        ph::local_ui_get_or_default(state, st::NOTICE_UI_NAMESPACE, &state_key);
-    if current.pending_request != Some(request) {
-        return;
-    }
-
-    match error {
-        Some(message) => {
-            ph::local_ui_set(
-                state,
-                st::NOTICE_UI_NAMESPACE,
-                state_key,
-                &st::NoticeLocalState {
-                    pending_request: None,
-                    error: Some(crate::shell::luau_root::display_capped(
-                        message, 240,
-                    )),
-                },
-            );
-        }
-        None => {
-            ph::local_ui_remove(state, st::NOTICE_UI_NAMESPACE, &state_key);
-            if let Some(submitted) = pending.submitted_draft {
-                let live = state.with_workspace(|ws| {
-                    st::read_notice_draft(
-                        state,
-                        ws,
-                        &pending.agent,
-                        &pending.notice_id,
-                    )
-                });
-                if live == submitted {
-                    let ik =
-                        st::answer_input_id(&pending.agent, &pending.notice_id);
-                    state.plugin_inputs.remove(&ik);
-                    ph::local_ui_remove(state, AGENTS_PLUGIN, &draft_key(&ik));
-                }
-            }
+    if let Some((target, Some(submitted))) =
+        Save::finish(&mut state.notice_saves, receipt)
+    {
+        let key = target.input_key();
+        if state
+            .plugin_inputs
+            .get(&key)
+            .is_some_and(|draft| draft.text == submitted)
+        {
+            state.plugin_inputs.remove(&key);
         }
     }
 }

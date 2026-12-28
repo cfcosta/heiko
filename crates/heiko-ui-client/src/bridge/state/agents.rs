@@ -45,26 +45,49 @@ pub struct AgentsOverviewState {
     pub rows: Vec<AgentOverviewRow>,
 }
 
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, serde::Deserialize,
+)]
+pub struct NoticeTarget {
+    pub agent: heiko_identity::AgentId,
+    pub notice_id: heiko_identity::NoticeId,
+}
+
+impl NoticeTarget {
+    pub fn input_key(self) -> String {
+        format!("agent-answer-{}-{}", self.agent, self.notice_id)
+    }
+    pub fn slot(self) -> String {
+        format!(
+            "native/agent-notice-answer/{}/{}",
+            self.agent, self.notice_id
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NoticeBody {
+    Note,
+    Choices { choices: Vec<String> },
+    FreeText { can_submit: bool },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentNoticeRow {
     pub agent_name: String,
-    pub agent: String,
-    pub notice_id: String,
-    pub revision: String,
-    pub kind: &'static str,
+    #[serde(flatten)]
+    pub target: NoticeTarget,
     pub text: String,
-    pub at_ms: i64,
-    pub choices: Vec<String>,
-    pub draft: String,
+    #[serde(flatten)]
+    pub body: NoticeBody,
     pub pending: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    pub input_key: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentsNoticesState {
-    pub revision: String,
     pub surface: &'static str,
     pub waiting_count: usize,
     pub notices: Vec<AgentNoticeRow>,

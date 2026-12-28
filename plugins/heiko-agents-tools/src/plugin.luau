@@ -89,11 +89,10 @@ return heiko.plugin({
 				end
 				local lines = {}
 				for _, notice in ipairs(waiting) do
-					local choices = heiko.values.opt(notice.choices)
-					local kind = type(choices) == "table" and "question" or "note"
-					local suffix = type(choices) == "table" and #choices > 0
-							and (" (choices: " .. table.concat(choices, " / ") .. ")")
-						or ""
+					local kind = if notice.kind == "note" then "note" else "question"
+					local suffix = if notice.kind == "choices"
+						then " (choices: " .. table.concat(notice.choices, " / ") .. ")"
+						else ""
 					table.insert(lines, "- " .. tostring(notice.id) .. " · " .. kind .. " · " .. tostring(notice.text) .. suffix)
 				end
 				return table.concat(lines, "\n")

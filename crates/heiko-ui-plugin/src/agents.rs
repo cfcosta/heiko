@@ -4,7 +4,7 @@
 pub mod work;
 
 use heiko_clock::ScheduleCadence;
-pub use heiko_identity::{Actor, AgentId, Hop, Purpose, ScheduleId};
+pub use heiko_identity::{Actor, AgentId, Hop, NoticeId, Purpose, ScheduleId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -164,4 +164,91 @@ pub trait Directory: Send + Sync {
     fn lookup(&self, id: AgentId) -> Option<Identity>;
     fn named(&self, name: &AgentName) -> Option<Identity>;
     fn list(&self) -> Vec<Identity>;
+}
+
+/// Longest note, question or offered choice, in characters.
+pub const MAX_TEXT: usize = 4000;
+
+/// Persist and send the same notice to every client.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Notice {
+    pub id: NoticeId,
+    pub at: i64,
+    pub text: String,
+    #[serde(flatten)]
+    pub kind: NoticeKind,
+}
+
+impl Notice {
+    pub fn asks(&self) -> bool {
+        !matches!(self.kind, NoticeKind::Note)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NoticeKind {
+    Note,
+    FreeText,
+    Choices { choices: Choices },
+}
+
+impl NoticeKind {
+    pub fn question(options: Vec<String>) -> Result<Self, String> {
+        if options.is_empty() {
+            Ok(Self::FreeText)
+        } else {
+            Ok(Self::Choices {
+                choices: options.try_into()?,
+            })
+        }
+    }
+
+    pub fn accepts(&self, answer: &str) -> bool {
+        match self {
+            Self::Note => false,
+            Self::FreeText => !answer.trim().is_empty(),
+            Self::Choices { choices } => {
+                choices.as_slice().iter().any(|item| item == answer)
+            }
+        }
+    }
+}
+
+/// Nonempty set of answers in the order offered by the agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "Vec<String>")]
+pub struct Choices(Vec<String>);
+
+impl Choices {
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl TryFrom<Vec<String>> for Choices {
+    type Error = String;
+
+    fn try_from(options: Vec<String>) -> Result<Self, String> {
+        if options.is_empty() {
+            return Err("Offer at least one choice".into());
+        }
+        let mut answers = Vec::with_capacity(options.len());
+        let mut seen = std::collections::BTreeSet::new();
+        for choice in &options {
+            let choice = choice.trim();
+            if choice.is_empty() {
+                return Err("A choice is empty".into());
+            }
+            if choice.chars().count() > MAX_TEXT {
+                return Err(format!(
+                    "A choice is longer than {MAX_TEXT} characters"
+                ));
+            }
+            if seen.insert(choice) {
+                answers.push(choice.to_owned());
+            }
+        }
+        Ok(Self(answers))
+    }
 }

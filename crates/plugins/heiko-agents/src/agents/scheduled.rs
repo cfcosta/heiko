@@ -266,7 +266,7 @@ impl crate::state::Kept {
         clock: &dyn clock::Clock,
         now: i64,
         declared: std::collections::BTreeMap<String, ScheduleCadence>,
-    ) -> anyhow::Result<()> {
+    ) {
         self.schedules.retain(|name, due| {
             declared
                 .get(name.as_str())
@@ -341,8 +341,7 @@ impl crate::state::Kept {
             self.enqueue(event);
         }
         for note in notes {
-            self.leave(now, &note, None)?;
+            self.leave(now, &note, crate::NoticeKind::Note);
         }
-        Ok(())
     }
 }

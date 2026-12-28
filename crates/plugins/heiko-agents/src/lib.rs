@@ -17,7 +17,18 @@ pub use heiko_ai::responses::request::ReasoningEffort;
 pub use heiko_clock::{Interval, ScheduleCadence, Weekday};
 pub use heiko_ui_plugin::{
     AgentName,
-    agents::{AgentId, Purpose, ScheduleId, Scheduled, TimerAction, When},
+    agents::{
+        AgentId,
+        MAX_TEXT,
+        Notice,
+        NoticeId,
+        NoticeKind,
+        Purpose,
+        ScheduleId,
+        Scheduled,
+        TimerAction,
+        When,
+    },
 };
 #[cfg(feature = "host")]
 pub mod env;
@@ -46,7 +57,7 @@ pub use agents::{
     Agents,
     SAVE_SOON,
     scheduled::{MAX_SCHEDULED, Made, Plan},
-    talk::{MAX_MESSAGE, MAX_TEXT},
+    talk::MAX_MESSAGE,
 };
 #[cfg(feature = "host")]
 pub use half::AgentsHost;
@@ -319,30 +330,6 @@ pub struct Agent {
     pub scheduled: Vec<Scheduled>,
 }
 
-/// Something an agent left for the person (ADR 0037): a note
-/// (`notify`), kept until they dismiss it, or a question (`ask`), kept
-/// until they answer it. The answer reaches the agent as an event
-/// ([`event::Kind::Answer`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Notice {
-    /// Its own among the agent's: what an answer or a dismissal names.
-    pub id: String,
-    /// When it was left, in seconds since the epoch.
-    pub at: i64,
-    pub text: String,
-    /// For a question, the answers it offers, none meaning any; for a
-    /// note, nothing.
-    #[serde(default)]
-    pub choices: Option<Vec<String>>,
-}
-
-impl Notice {
-    /// Whether it is a question, waiting for an answer.
-    pub fn asks(&self) -> bool {
-        self.choices.is_some()
-    }
-}
-
 /// A secret an agent names, by name only: its value never leaves heiko's
 /// secret store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -517,13 +504,13 @@ pub enum Act {
     /// answer as an event, and the question goes.
     Answer {
         agent: AgentId,
-        notice: String,
+        notice: NoticeId,
         answer: String,
     },
     /// The person read `agent`'s note `notice`: it goes.
     Dismiss {
         agent: AgentId,
-        notice: String,
+        notice: NoticeId,
     },
     /// Cancel the specific schedule the person confirmed.
     Unschedule {

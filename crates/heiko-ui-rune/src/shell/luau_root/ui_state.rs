@@ -52,6 +52,7 @@ pub(super) fn capture(
     UiStateSnapshot,
     Option<super::inbox::InboxPage>,
     Option<super::issue_editor::Editor>,
+    Vec<heiko_ui_client::bridge::state::agents::NoticeTarget>,
 ) {
     let (width, height) = viewport;
     let compact = super::phone_layout(state);
@@ -141,7 +142,7 @@ pub(super) fn capture(
     }
 
     run::insert(&mut map, state, viewport, inspector_drawer_open);
-    agents::insert(state, &mut map);
+    let answers = agents::insert(state, &mut map);
     plugin_details::insert(state, &mut map);
     let domains: BTreeMap<String, Value> = map.into_iter().collect();
     (
@@ -163,6 +164,7 @@ pub(super) fn capture(
         },
         inbox,
         editor,
+        answers,
     )
 }
 

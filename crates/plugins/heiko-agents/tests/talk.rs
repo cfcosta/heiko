@@ -136,8 +136,12 @@ fn notes_and_questions_wait_on_the_person_until_dealt_with() {
     assert_eq!(agent.notices.len(), 2);
     assert!(!agent.notices[0].asks());
     assert_eq!(
-        agent.notices[1].choices.as_deref(),
-        Some(&["Yes".to_owned(), "No".to_owned()][..])
+        agent.notices[1].kind,
+        heiko_agents::NoticeKind::question(vec![
+            "Yes".to_owned(),
+            "No".to_owned()
+        ])
+        .unwrap()
     );
     assert_eq!(agent.waits_on_you(), 2);
     assert!(agent.needs_you());
@@ -152,11 +156,27 @@ fn notes_and_questions_wait_on_the_person_until_dealt_with() {
     assert!(
         f.act(Act::Dismiss {
             agent: f.id("triage"),
-            notice: question.clone(),
+            notice: question,
         })
         .is_err()
     );
+    assert!(
+        f.act(Act::Answer {
+            agent: f.id("triage"),
+            notice: question.clone(),
+            answer: "Other".into()
+        })
+        .is_err(),
+        "Only the offered options can answer this question"
+    );
     assert_eq!(f.agent("triage").waits_on_you(), 1);
+    f.act(Act::Answer {
+        agent: f.id("triage"),
+        notice: question,
+        answer: "No".into(),
+    })
+    .unwrap();
+    assert_eq!(f.agent("triage").waits_on_you(), 0);
     assert!(block_on_io(f.agents.notify(f.id("triage"), "  ")).is_err());
 }
 
@@ -185,7 +205,7 @@ fn an_answer_reaches_the_agent_as_an_event_in_a_turn_of_its_own() {
     assert!(f.tick_past_window().is_empty());
     f.act(Act::Answer {
         agent: f.id("triage"),
-        notice: question.clone(),
+        notice: question,
         answer: "Yes, for a week".into(),
     })
     .unwrap();
@@ -500,7 +520,7 @@ fn an_agent_sees_what_still_waits_for_the_person() {
     assert!(!waiting[1].asks());
     f.act(Act::Answer {
         agent: f.id("triage"),
-        notice: question.clone(),
+        notice: question,
         answer: "Yes".into(),
     })
     .unwrap();
@@ -523,7 +543,7 @@ fn a_failed_save_neither_acknowledges_nor_consumes_an_answer() {
     let answer = || {
         f.act(Act::Answer {
             agent: f.id("triage"),
-            notice: id.clone(),
+            notice: id,
             answer: "Yes".into(),
         })
     };

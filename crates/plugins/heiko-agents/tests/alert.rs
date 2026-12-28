@@ -22,12 +22,18 @@ fn agent(status: Status, notices: Vec<Notice>) -> Agent {
     }
 }
 
-fn notice(id: &str, text: &str, choices: Option<Vec<String>>) -> Notice {
+fn notice(id: &str, text: &str, asks: bool) -> Notice {
     Notice {
-        id: id.into(),
+        id: format!("0199b283-f06a-722b-8c75-476700ee000{}", &id[1..])
+            .parse()
+            .unwrap(),
         at: 0,
         text: text.into(),
-        choices,
+        kind: if asks {
+            heiko_agents::NoticeKind::FreeText
+        } else {
+            heiko_agents::NoticeKind::Note
+        },
     }
 }
 
@@ -63,9 +69,7 @@ fn shown(name: &str, id: heiko_agents::AgentId, look: &Look) -> Agent {
         .iter()
         .zip(&look.notices)
         .filter(|(_, waits)| **waits)
-        .map(|((id, asks), _)| {
-            notice(id, &format!("{name} {id}"), asks.then(Vec::new))
-        })
+        .map(|((id, asks), _)| notice(id, &format!("{name} {id}"), *asks))
         .collect();
     let status = if look.at_cap {
         Status::AtCap

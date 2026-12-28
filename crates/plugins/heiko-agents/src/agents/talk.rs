@@ -17,9 +17,7 @@ use crate::{
 /// a new one comes. Questions stay until answered.
 const NOTES: usize = 20;
 
-/// The longest note, question or choice, in characters: the person
-/// reads them.
-pub const MAX_TEXT: usize = 4000;
+use crate::{MAX_TEXT, NoticeId, NoticeKind};
 
 /// The longest message to another agent, in characters. One over its
 /// message's inline data reaches it as an artifact (ADR 0037).
@@ -31,20 +29,16 @@ impl crate::state::Kept {
         &mut self,
         at: i64,
         text: &str,
-        choices: Option<Vec<String>>,
-    ) -> anyhow::Result<String> {
-        if choices.is_some()
+        kind: NoticeKind,
+    ) -> NoticeId {
+        if !matches!(kind, NoticeKind::Note)
             && let Some(existing) =
                 self.notices.iter().find(|n| n.asks() && n.text == text)
         {
-            return Ok(existing.id.clone());
+            return existing.id;
         }
-        self.noticed = self
-            .noticed
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("Notice ids exhausted"))?;
-        let id = format!("n{}", self.noticed);
-        if choices.is_none() {
+        let id = NoticeId::allocate();
+        if matches!(kind, NoticeKind::Note) {
             self.last = Some(Last {
                 at,
                 line: format!("said: {}", first_line(text)),
@@ -60,12 +54,12 @@ impl crate::state::Kept {
             }
         }
         self.notices.push(Notice {
-            id: id.clone(),
+            id,
             at,
             text: text.to_owned(),
-            choices,
+            kind,
         });
-        Ok(id)
+        id
     }
 }
 
@@ -75,8 +69,8 @@ impl Agents {
         &self,
         agent: AgentId,
         text: &str,
-    ) -> anyhow::Result<String> {
-        self.leave(agent, text, None).await
+    ) -> anyhow::Result<NoticeId> {
+        self.leave(agent, text, NoticeKind::Note).await
     }
 
     /// Leaves the person `agent`'s question, with the answers it offers
@@ -86,15 +80,13 @@ impl Agents {
         agent: AgentId,
         question: &str,
         choices: Vec<String>,
-    ) -> anyhow::Result<String> {
-        for choice in &choices {
-            anyhow::ensure!(!choice.trim().is_empty(), "A choice is empty");
-            anyhow::ensure!(
-                choice.chars().count() <= MAX_TEXT,
-                "A choice is longer than {MAX_TEXT} characters"
-            );
-        }
-        self.leave(agent, question, Some(choices)).await
+    ) -> anyhow::Result<NoticeId> {
+        self.leave(
+            agent,
+            question,
+            NoticeKind::question(choices).map_err(anyhow::Error::msg)?,
+        )
+        .await
     }
 
     /// What `agent` left that the person has not dealt with yet: its
@@ -108,8 +100,8 @@ impl Agents {
         &self,
         agent: AgentId,
         text: &str,
-        choices: Option<Vec<String>>,
-    ) -> anyhow::Result<String> {
+        kind: NoticeKind,
+    ) -> anyhow::Result<NoticeId> {
         let text = text.trim();
         anyhow::ensure!(!text.is_empty(), "Say something");
         anyhow::ensure!(
@@ -120,7 +112,7 @@ impl Agents {
         let id = self
             .0
             .store
-            .transact(agent, |kept| kept.leave(at, text, choices))
+            .update(agent, |kept| kept.leave(at, text, kind))
             .await?;
         self.0.env.refresh();
         Ok(id)
@@ -131,7 +123,7 @@ impl Agents {
     pub(super) async fn answer(
         &self,
         agent: AgentId,
-        notice: &str,
+        notice: NoticeId,
         answer: &str,
     ) -> anyhow::Result<()> {
         let answer = answer.trim();
@@ -140,20 +132,21 @@ impl Agents {
         self.0
             .store
             .transact(agent, |kept| {
-                let at = kept
+                let asked = kept
                     .notices
-                    .iter()
-                    .position(|left| left.id == notice && left.asks())
+                    .extract_if(.., |item| {
+                        item.id == notice && item.kind.accepts(answer)
+                    })
+                    .next()
                     .ok_or_else(|| {
                         anyhow::anyhow!(
-                            "{agent} has no question {notice} waiting"
+                            "No waiting question accepts that answer"
                         )
                     })?;
-                let asked = kept.notices.remove(at);
                 kept.enqueue(Event {
                     trigger: "ask".into(),
                     kind: Kind::Answer,
-                    id: asked.id,
+                    id: asked.id.to_string(),
                     at: now,
                     data: json!({ "question": asked.text, "answer": answer }),
                 });
@@ -167,7 +160,7 @@ impl Agents {
     pub(super) async fn dismiss(
         &self,
         agent: AgentId,
-        notice: &str,
+        notice: NoticeId,
     ) -> anyhow::Result<()> {
         let gone = self
             .0

@@ -395,38 +395,37 @@ pub enum RunCommand {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AgentsCommand {
     AgentsOverviewOpenChat {
-        id: String,
+        id: heiko_identity::AgentId,
     },
     AgentsOverviewOpenSettings {
-        id: String,
+        id: heiko_identity::AgentId,
     },
     AgentsOverviewNewAgent,
     AgentsOverviewAllowMore {
-        id: String,
+        id: heiko_identity::AgentId,
     },
-    AgentsNoticesSetDraft {
-        agent: String,
-        notice_id: String,
-        text: String,
+    AgentsNoticesSubmit {
+        #[serde(flatten)]
+        target: super::state::agents::NoticeTarget,
     },
-    AgentsNoticesAnswer {
-        agent: String,
-        notice_id: String,
+    AgentsNoticesChoose {
+        #[serde(flatten)]
+        target: super::state::agents::NoticeTarget,
         answer: String,
     },
     AgentsNoticesDismiss {
-        agent: String,
-        notice_id: String,
+        #[serde(flatten)]
+        target: super::state::agents::NoticeTarget,
     },
     AgentPanelOpenDetails,
     AgentPanelPause {
-        agent: String,
+        agent: heiko_identity::AgentId,
     },
     AgentPanelResume {
-        agent: String,
+        agent: heiko_identity::AgentId,
     },
     AgentPanelAllowMore {
-        agent: String,
+        agent: heiko_identity::AgentId,
     },
     AgentWakesOpenFull {
         agent: heiko_identity::AgentId,
