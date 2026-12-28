@@ -76,7 +76,10 @@ impl Registry {
             return Err(UnavailableTitlePolicy { package });
         }
         Ok(candidate.map(|active| {
-            self.with_effective_settings(active, &self.settings())
+            self.with_effective_settings(
+                active,
+                &self.settings(crate::Scope::App),
+            )
         }))
     }
 

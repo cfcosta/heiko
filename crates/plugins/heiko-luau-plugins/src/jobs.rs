@@ -156,8 +156,7 @@ pub async fn run(
     cancel: CancellationToken,
 ) -> anyhow::Result<bool> {
     let active = registry
-        .plugin(plugin)
-        .await
+        .plugin(plugin, crate::Scope::App)
         .with_context(|| format!("{plugin} is not active"))?;
     let tick = active.loaded.declaration.jobs.iter().any(|declared| {
         declared.name.as_str() == job && declared.every.get() < TICK_UNDER

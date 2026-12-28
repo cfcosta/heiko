@@ -316,12 +316,12 @@ impl Registry {
         }))
     }
 
-    fn settings(&self) -> crate::LuauSettings {
+    fn settings(&self, scope: crate::Scope) -> crate::LuauSettings {
         self.0
             .setup
             .saved
             .as_ref()
-            .and_then(|saved| saved.read(crate::NAME, crate::Scope::App))
+            .and_then(|saved| saved.read(crate::NAME, scope))
             .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default()
     }
@@ -740,7 +740,12 @@ impl Registry {
                 })
                 .cloned()?
         };
-        Some(self.with_effective_settings(active, &self.settings()))
+        Some(
+            self.with_effective_settings(
+                active,
+                &self.settings(crate::Scope::App),
+            ),
+        )
     }
 
     /// Resolve the store and search index independently of checkout access.
@@ -830,7 +835,7 @@ impl Registry {
                 return views.clone();
             }
         }
-        let settings = self.settings();
+        let settings = self.settings(crate::Scope::App);
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
             state
@@ -929,8 +934,7 @@ impl Registry {
     ) -> anyhow::Result<(serde_json::Value, Option<crate::InterfaceAction>)>
     {
         let active = self
-            .plugin(plugin)
-            .await
+            .plugin(plugin, scope)
             .ok_or_else(|| anyhow::anyhow!("{plugin} is not active"))?;
         let mut context = match scope {
             crate::Scope::Owner(project) => {
@@ -995,7 +999,7 @@ impl Registry {
             .0
             .project_data_gen
             .load(std::sync::atomic::Ordering::SeqCst);
-        let settings = self.settings();
+        let settings = self.settings(project.into());
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
             if let Some(page) = state.project_data.get(&project)
@@ -1068,7 +1072,6 @@ impl Registry {
     /// `recover` lets go of what it held for them, in each project of
     /// `projects` (ids), on its store there.
     pub async fn recover(&self, projects: &[OwnerId], runs: &[String]) {
-        let settings = self.settings();
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
             state
@@ -1080,7 +1083,6 @@ impl Registry {
         };
         for active in plugins {
             let name = active.loaded.declaration.name.clone();
-            let active = self.with_effective_settings(active, &settings);
             // Every project it keeps a store in, listed now or not
             // yet, as heiko starts before it lists them.
             let mut all: std::collections::BTreeSet<OwnerId> =
@@ -1088,6 +1090,10 @@ impl Registry {
             all.extend(self.0.stores.owners_of(&name).await);
 
             for project in all {
+                let active = self.with_effective_settings(
+                    active.clone(),
+                    &self.settings(project.into()),
+                );
                 let context =
                     self.page_context(&active, &self.page_owner(project)).await;
                 let outcome = active
@@ -1181,9 +1187,6 @@ impl Registry {
             );
             serde_json::json!({ "tree": tree.value() })
         };
-        let Some(active) = self.plugin(plugin).await else {
-            return failed(format!("{plugin} is not active"));
-        };
         let project = match params
             .get(crate::ui::PROJECT_PARAM)
             .map(|key| key.parse::<OwnerId>())
@@ -1193,6 +1196,10 @@ impl Registry {
             Err(error) => return failed(error.to_owned()),
         };
 
+        let scope = project.map_or(crate::Scope::App, crate::Scope::Owner);
+        let Some(active) = self.plugin(plugin, scope) else {
+            return failed(format!("{plugin} is not active"));
+        };
         let mut context = match project {
             Some(project) => {
                 self.page_context(&active, &self.page_owner(project)).await
@@ -1245,7 +1252,7 @@ impl Registry {
     }
 
     /// The active version of `plugin`, with the person's settings for it.
-    pub async fn plugin(&self, plugin: &str) -> Option<Active> {
+    pub fn plugin(&self, plugin: &str, scope: crate::Scope) -> Option<Active> {
         let active = {
             let state = self.0.state.read().expect("not poisoned");
             state
@@ -1254,7 +1261,7 @@ impl Registry {
                 .find(|active| active.loaded.declaration.name == plugin)
                 .cloned()?
         };
-        Some(self.with_effective_settings(active, &self.settings()))
+        Some(self.with_effective_settings(active, &self.settings(scope)))
     }
 
     /// The plugins every new run gets.

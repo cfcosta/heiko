@@ -34,8 +34,7 @@ impl WeakRegistry {
             .upgrade()
             .ok_or_else(|| anyhow::anyhow!("Tracker has closed"))?;
         let tracker = host
-            .plugin(ISSUES)
-            .await
+            .plugin(ISSUES, (*owner).into())
             .filter(|active| hook.declared_in(&active.loaded.declaration))
             .ok_or_else(|| {
                 anyhow::anyhow!("Local issue tracker is unavailable")

@@ -188,7 +188,7 @@ fn an_unlisted_owner_still_has_an_isolated_store() {
     let theirs = home.path().join("heiko/one/probe/note.md");
     std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
     std::fs::write(&theirs, "theirs").unwrap();
-    let probe = block_on_io(registry.plugin("probe")).unwrap();
+    let probe = registry.plugin("probe", unknown.into()).unwrap();
     let files = registry
         .files_for(&probe.loaded.declaration, Some(unknown))
         .unwrap();
@@ -872,4 +872,83 @@ return heiko.plugin({
         assert_eq!(state["project"], json!({"id":id,"name":label}));
         assert_eq!(state["run"].get("agent"), actor.map(|a| json!(a)).as_ref());
     }
+}
+
+#[test]
+fn owner_settings_reach_the_page_action_catalog_and_restart_hook() {
+    use heiko_ui_plugin::{SavedSettings, Scope, agents::AgentId};
+    const PLUGIN: &str = r#"
+local heiko = require("heiko")
+return heiko.plugin({
+    uses = { store = true },
+    settings = { default = { format = "normal" } },
+    project_data = function(_, _, env)
+        return { format=env.settings.format, previous=heiko.store.get("previous") }
+    end,
+    pages = { report=function(_, _, env) return heiko.ui.text(env.settings.format) end },
+    actions = { report=function(_, _, env) return env.settings.format end },
+    recover = function(_, _, env) heiko.store.put("previous", env.settings.format) end,
+})
+"#;
+    let data = tempfile::tempdir().unwrap();
+    let saved = SavedSettings::in_memory();
+    let agent = AgentId::allocate().scope();
+    let save = |scope: Scope, format: &str| {
+        block_on_io(saved.save(
+            heiko_luau_plugins::NAME,
+            scope.set(json!({"plugins":{"report":{"format":format}}})),
+        ))
+        .unwrap()
+    };
+    save(Scope::App, "full");
+    save(agent.into(), "brief");
+    let registry = crate::common::open_with(
+        data.path(),
+        heiko_luau_plugins::registry::Setup {
+            built_in: vec![load_described_plugin(
+                "report",
+                "A report.",
+                PLUGIN,
+            )],
+            saved: Some(saved.clone()),
+            ..Default::default()
+        },
+    );
+    block_on_io(registry.load_built_in());
+    block_on_io(registry.recover(&[OwnerId::Personal, agent], &[]));
+    for (owner, format) in [(OwnerId::Personal, "full"), (agent, "brief")] {
+        let data = block_on_io(registry.project_data(owner));
+        assert_eq!(
+            data.0["report"],
+            json!({"format":format,"previous":format})
+        );
+        let action = block_on_io(registry.page_action(
+            "report",
+            owner.into(),
+            "report",
+            json!({}),
+            None,
+            None,
+        ))
+        .unwrap();
+        assert_eq!(action, format);
+        let params = [(
+            heiko_luau_plugins::ui::PROJECT_PARAM.into(),
+            owner.to_string(),
+        )]
+        .into();
+        let page = block_on_io(registry.page(
+            "report",
+            "report",
+            &params,
+            false,
+            &Default::default(),
+        ));
+        assert_eq!(page["tree"]["root"]["text"], format, "{page}");
+    }
+    save(agent.into(), "revised");
+    assert_eq!(
+        block_on_io(registry.project_data(agent)).0["report"]["format"],
+        "revised"
+    );
 }
