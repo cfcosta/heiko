@@ -847,12 +847,15 @@ local tools = {
 }
 
 local actions = {
-	-- The person's "Save for later": a new Ready issue of theirs, with no
-	-- run, from what they wrote.
-	save = function(args, model, env, store)
-		local title, description = issues.split(args.text)
-		if title == nil then
-			error("say what the issue is", 0)
+	-- The composer supplies prose. The board supplies both fields
+	-- explicitly, so a long title or a code block survives verbatim.
+	save = function(args, _model, env, store)
+		local title, description = args.title, args.description
+		if args.text ~= nil then
+			title, description = issues.split(args.text)
+			if title == nil then
+				error("say what the issue is", 0)
+			end
 		end
 		issues.create(store, heiko.now(env), { title = title, description = description })
 		store.bump()

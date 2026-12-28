@@ -55,6 +55,20 @@ t.case("the person's Save for later is a Ready issue of theirs, from what they w
 	t.equal(#book(run).issues, 1)
 end)
 
+t.case("the issue form preserves the exact title and multiline description without a run", function()
+	local run = t.run({ id = "r1" })
+	local title = string.rep("A", issues.TITLE + 20)
+	local description = "A brief\n\n    indented example\n"
+	run:action("save", { title = title, description = description })
+	local saved = book(run).issues[1]
+	t.equal({ saved.title, saved.description }, { title, description })
+	t.equal({ saved.maker, saved.made_in, saved.column, saved.runs }, { "person", nil, "ready", {} })
+	t.errors(function()
+		run:action("save", { title = "  ", description = "No title" })
+	end, "title")
+	t.equal(#book(run).issues, 1)
+end)
+
 -- The hand moves `id`'s page offers, by the column each moves it to.
 local function offered(run, id)
 	local out = {}

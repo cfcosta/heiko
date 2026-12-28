@@ -1761,6 +1761,77 @@ fn reopen(
 }
 
 #[test]
+fn local_issue_forms_survive_restart_without_a_session_or_checkout() {
+    use heiko_luau_plugins::{Act, NAME, names::ISSUES};
+    use heiko_ui_plugin::OwnerId;
+    use serde_json::{Value, json};
+
+    fn issues(host: &Host, owner: OwnerId) -> Vec<Value> {
+        let catalog = host.block_on(host.catalog());
+        let book = &catalog.owner(owner).unwrap().plugins[NAME].json()[ISSUES]
+            ["issues"];
+        book["issues"].as_array().unwrap().clone()
+    }
+    fn act(
+        host: &Host,
+        owner: OwnerId,
+        action: &str,
+        args: Value,
+    ) -> anyhow::Result<()> {
+        let event = Act::PageAction {
+            plugin: ISSUES.into(),
+            scope: owner.into(),
+            action: action.into(),
+            args,
+        };
+        host.block_on(host.plugin_act(NAME, serde_json::to_value(event)?))?;
+        Ok(())
+    }
+    let data = tempfile::tempdir().unwrap();
+    let model = ScriptedModel::new();
+    let mine = OwnerId::Personal;
+    let (agent, issue) = {
+        let (host, _events) = reopen(data.path(), model.clone());
+        let agent = register(&host, "triage").scope();
+        act(&host,mine,"save",json!({"title":"Private checklist","description":"Keep out of chat"})).unwrap();
+        let personal = issues(&host, mine);
+        assert_eq!(personal.len(), 1);
+        let id = personal[0]["id"].as_str().unwrap().to_owned();
+        assert!(
+            act(
+                &host,
+                agent,
+                "edit",
+                json!({"issue":id,"title":"Wrong tracker"})
+            )
+            .is_err()
+        );
+        act(
+            &host,
+            agent,
+            "save",
+            json!({"title":"Release checklist","description":""}),
+        )
+        .unwrap();
+        act(&host,mine,"edit",json!({"issue":id,"title":"Personal checklist","description":"First line\n\nSecond line"})).unwrap();
+        (agent, id)
+    };
+    let (host, _events) = reopen(data.path(), model.clone());
+    let personal = issues(&host, mine);
+    let theirs = issues(&host, agent);
+    assert_eq!(personal.len(), 1);
+    assert_eq!(personal[0]["id"], issue);
+    assert_eq!(personal[0]["title"], "Personal checklist");
+    assert_eq!(personal[0]["description"], "First line\n\nSecond line");
+    assert_eq!(personal[0]["column"], "ready");
+    assert_eq!(personal[0]["runs"], json!([]));
+    assert_eq!(theirs.len(), 1);
+    assert_eq!(theirs[0]["title"], "Release checklist");
+    assert!(host.block_on(host.history()).unwrap().is_empty());
+    assert!(model.requests().is_empty());
+}
+
+#[test]
 fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
     let data = tempfile::tempdir().unwrap();
     let llm = ScriptedModel::new()
