@@ -991,16 +991,18 @@ fn issue_48_empty_github_remote_without_base_branch_refused_before_push() {
     let (host, mut events) = open_host(llm.clone(), forge.clone(), data.path());
 
     let project = host.block_on(host.create_project("empty-proj")).unwrap();
-    host.block_on(host.clone_from_forge_into(
-        "cfcosta/empty",
-        &AddTo::Project(project.clone()),
-    ))
-    .unwrap();
+    let repo = host
+        .block_on(host.clone_from_forge_into(
+            "cfcosta/empty",
+            &AddTo::Project(project.clone()),
+        ))
+        .unwrap();
     let run = host
-        .block_on(host.start_in_project(
+        .block_on(host.start_scoped(
             "init work",
             &ModelChoice::default(),
             &project,
+            Some(&repo.id),
             None,
         ))
         .unwrap();

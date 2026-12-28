@@ -35,6 +35,7 @@ pub(crate) fn new_run(
     issue: Option<&str>,
 ) -> WorkspaceEvent {
     WorkspaceEvent::NewRun {
+        checkout: None,
         prompt: "do the work".into(),
         model: ModelChoice::default(),
         project: project.clone(),

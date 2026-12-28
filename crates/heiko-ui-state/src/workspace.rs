@@ -304,6 +304,7 @@ define_workspace_events! {
             /// sent again starts no second run.
             #[serde(default, skip_serializing_if = "Option::is_none")]
             5 => request: Option<String>,
+            6 => checkout: Option<heiko_ui_plugin::RepoId>,
         },
         /// Stop listing the project. Its runs and its repositories'
         /// checkouts stay.

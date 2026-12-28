@@ -21,6 +21,7 @@ use heiko_crdt::{
 };
 use heiko_ui_plugin::{
     ProjectId,
+    RepoId,
     UiEvent,
     points::SetupAt,
     wire::{Built, ViewKey},
@@ -312,12 +313,17 @@ pub struct HeadlessWorkspace {
     pub launches: Launches,
     /// The New Run request that may still take the composer to its reply.
     composer_launch_to_open: Option<String>,
-    /// The issue each project's New run starts on, picked there (issue
-    /// #103): a pick in one project never follows into another.
-    new_run_issues: BTreeMap<ProjectId, String>,
+    /// Each new draft has an independent, explicit change target.
+    new_work: BTreeMap<ProjectId, NewWork>,
     /// The first run asked for at the end of onboarding, held until the
     /// project being set up is there and cloned (issue #109).
     pub first_run: Option<FirstRun>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct NewWork {
+    issue: Option<String>,
+    checkout: Option<RepoId>,
 }
 
 /// The first run onboarding asks for: the task, its model, and the
@@ -375,7 +381,7 @@ impl HeadlessWorkspace {
             inbox_history_loaded: false,
             launches: Launches::default(),
             composer_launch_to_open: None,
-            new_run_issues: BTreeMap::new(),
+            new_work: BTreeMap::new(),
             first_run: None,
         };
         workspace.composer_draft_key_loaded = workspace.composer_draft_key();
@@ -948,11 +954,13 @@ impl HeadlessWorkspace {
         now: u64,
     ) -> Vec<WorkspaceEvent> {
         let project = self.active_project_id().unwrap_or_default();
-        let issue = self.new_run_issues.remove(&project);
+        let NewWork { issue, checkout } =
+            self.new_work.remove(&project).unwrap_or_default();
         let mut events: Vec<WorkspaceEvent> =
             self.clear_composer_draft(now).into_iter().collect();
         let ask = LaunchAsk {
             project,
+            checkout,
             prompt,
             model,
             source: Source::Composer { issue, images },
@@ -986,6 +994,7 @@ impl HeadlessWorkspace {
         }
         let ask = LaunchAsk {
             project: self.active_project_id().unwrap_or_default(),
+            checkout: None,
             prompt,
             model,
             source: Source::Issue(issue),
@@ -993,26 +1002,34 @@ impl HeadlessWorkspace {
         vec![self.launches.submit(self.hlc.replica(), now, ask)]
     }
 
-    /// The issue the active project's New run starts on, if one is
-    /// picked there (issue #103).
-    pub fn new_run_issue(&self) -> Option<&str> {
-        let project = self.active_project_id().unwrap_or_default();
-        self.new_run_issues.get(&project).map(String::as_str)
+    fn new_work(&self) -> Option<&NewWork> {
+        self.new_work
+            .get(&self.active_project_id().unwrap_or_default())
     }
 
-    /// Picks the issue the active project's New run starts on, or none.
+    pub fn new_run_issue(&self) -> Option<&str> {
+        self.new_work()?.issue.as_deref()
+    }
+
+    pub fn new_run_checkout(&self) -> Option<&RepoId> {
+        self.new_work()?.checkout.as_ref()
+    }
+
+    fn edit_target(&mut self) -> &mut NewWork {
+        self.keep_composing();
+        let project = self.active_project_id().unwrap_or_default();
+        self.new_work.entry(project).or_default()
+    }
+
+    pub fn select_new_run_checkout(&mut self, checkout: Option<RepoId>) {
+        if self.new_run_checkout() != checkout.as_ref() {
+            self.edit_target().checkout = checkout;
+        }
+    }
+
     pub fn select_new_run_issue(&mut self, issue: Option<String>) {
         if self.new_run_issue() != issue.as_deref() {
-            self.keep_composing();
-        }
-        let project = self.active_project_id().unwrap_or_default();
-        match issue {
-            Some(issue) => {
-                self.new_run_issues.insert(project, issue);
-            }
-            None => {
-                self.new_run_issues.remove(&project);
-            }
+            self.edit_target().issue = issue;
         }
     }
 
@@ -1157,12 +1174,22 @@ impl HeadlessWorkspace {
         let Some(first) = self.first_run.take() else {
             return Vec::new();
         };
+        let checkout = match first.repositories.as_slice() {
+            [name] => self
+                .setup
+                .clones
+                .iter()
+                .find(|c| c.name == *name)
+                .and_then(|c| c.id.clone()),
+            _ => None,
+        };
         self.fields.first_task.clear();
         let mut events = self.finish_setup();
         self.project = Some(project.clone());
         events.extend(self.navigate(Route::NewRun));
         let ask = LaunchAsk {
             project,
+            checkout,
             prompt: first.prompt.trim().to_owned(),
             model: first.model,
             source: Source::Composer {
@@ -1199,6 +1226,7 @@ impl HeadlessWorkspace {
         if self.route == Route::NewRun
             && self.fields.composer.text().is_empty()
             && self.new_run_issue().is_none()
+            && self.new_run_checkout().is_none()
             && self.launches.get(request).is_some_and(|launch| {
                 matches!(launch.ask.source, Source::Composer { .. })
                     && self.active_project_id().as_ref()
@@ -1238,10 +1266,13 @@ impl HeadlessWorkspace {
         };
         self.fields.composer.set_text(text);
         let event = self.composer_changed(now);
-        if let Some(issue) = launch.ask.issue() {
-            self.new_run_issues
-                .entry(launch.ask.project.clone())
-                .or_insert_with(|| issue.to_owned());
+        let target =
+            self.new_work.entry(launch.ask.project.clone()).or_default();
+        if target.issue.is_none() {
+            target.issue = launch.ask.issue().map(str::to_owned);
+        }
+        if target.checkout.is_none() {
+            target.checkout.clone_from(&launch.ask.checkout);
         }
         Some((launch, event))
     }

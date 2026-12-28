@@ -457,6 +457,7 @@ pub(super) fn handle_workspace_event(
         // The run is of the project its repository is in now: `project`
         // says where the person was, and the list says where it is.
         WorkspaceEvent::NewRun {
+            checkout,
             prompt,
             model,
             project,
@@ -477,8 +478,14 @@ pub(super) fn handle_workspace_event(
                         .map(IssueId::try_from)
                         .transpose()
                         .map_err(anyhow::Error::msg)?;
-                    host.start_in_project(job_prompt, &model, &project, issue)
-                        .await
+                    host.start_scoped(
+                        job_prompt,
+                        &model,
+                        &project,
+                        checkout.as_ref(),
+                        issue,
+                    )
+                    .await
                 },
                 launch_failed(ctx.host, request),
                 ctx.out,

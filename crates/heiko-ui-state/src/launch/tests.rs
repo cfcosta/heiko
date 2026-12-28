@@ -520,3 +520,41 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
     ws.apply(&started_run("later", "alpha", Some(later_request)), 19);
     assert_eq!(ws.route(), &Route::Run(RunId("later".into())));
 }
+
+#[test]
+fn checkout_is_part_of_a_launch_and_never_chosen_from_the_current_catalog() {
+    let mut ws = interface(1);
+    ws.navigate(Route::NewRun);
+    let a = RepoId("org/alpha".into());
+    let b = RepoId("org/beta".into());
+    let first = launch(&mut ws, "chat", 2);
+    assert_eq!(ws.launches.get(&first).unwrap().ask.checkout, None);
+
+    ws.select_new_run_checkout(Some(b.clone()));
+    let request = launch(&mut ws, "make a change", 3);
+    assert_eq!(ws.new_run_checkout(), None);
+    let failure = HostUpdate::LaunchFailed {
+        request: request.clone(),
+        error: "offline".into(),
+    };
+    ws.apply(&failure, 4);
+    ws.select_new_run_checkout(Some(a.clone()));
+    let sent = ws.retry_launch(&request);
+    assert!(
+        matches!(sent.as_slice(), [WorkspaceEvent::NewRun { checkout: Some(id), .. }] if *id == b)
+    );
+    ws.apply(&failure, 5);
+    ws.edit_launch(&request, 6).unwrap();
+    assert_eq!(ws.new_run_checkout(), Some(&a));
+
+    let request = launch(&mut ws, "again", 7);
+    ws.apply(
+        &HostUpdate::LaunchFailed {
+            request: request.clone(),
+            error: "stale checkout".into(),
+        },
+        8,
+    );
+    ws.edit_launch(&request, 9).unwrap();
+    assert_eq!(ws.new_run_checkout(), Some(&a));
+}

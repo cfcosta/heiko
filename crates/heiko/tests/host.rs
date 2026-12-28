@@ -453,10 +453,11 @@ fn a_chat_of_a_project_with_no_repository_goes_on() {
     let (host, mut events) = host(llm.clone());
     let project = host.block_on(host.create_project("notes")).unwrap();
     let view = host
-        .block_on(host.start_in_project(
+        .block_on(host.start_scoped(
             "hello",
             &ModelChoice::default(),
             &project,
+            None,
             None,
         ))
         .unwrap();
@@ -2255,7 +2256,13 @@ fn a_session_without_a_checkout_keeps_private_files_and_recursive_tools() {
     let project = host.block_on(host.create_project("notes")).unwrap();
     let choice = ModelChoice::default();
     let view = host
-        .block_on(host.start_in_project("Take notes", &choice, &project, None))
+        .block_on(host.start_scoped(
+            "Take notes",
+            &choice,
+            &project,
+            None,
+            None,
+        ))
         .unwrap();
     finish_run(&host, &mut events, &view.id);
     let requests = llm.requests();
@@ -2300,10 +2307,11 @@ fn resuming_keeps_unsaved_files_and_broken_symlinks() {
     let (host, mut events) = host(llm);
     let project = host.block_on(host.create_project("notes")).unwrap();
     let view = host
-        .block_on(host.start_in_project(
+        .block_on(host.start_scoped(
             "capture",
             &ModelChoice::default(),
             &project,
+            None,
             None,
         ))
         .unwrap();

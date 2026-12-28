@@ -1202,39 +1202,15 @@ impl Host {
         .await
     }
 
-    pub async fn start_in_project(
+    pub async fn start_scoped(
         &self,
         prompt: impl Into<Prompt>,
-        choice: &ModelChoice,
-        project: &ProjectId,
-        issue: Option<IssueId>,
-    ) -> anyhow::Result<RunView> {
-        let checkout = {
-            let cat = self.catalog_state();
-            match cat.list.repos_of(project).as_slice() {
-                [] => None,
-                [repo] => Some(repo.id.clone()),
-                _ => anyhow::bail!("Choose a repository for this change"),
-            }
-        };
-        self.start_scoped(
-            prompt.into(),
-            choice,
-            project,
-            checkout.as_ref(),
-            issue,
-        )
-        .await
-    }
-
-    async fn start_scoped(
-        &self,
-        prompt: Prompt,
         choice: &ModelChoice,
         owner: &ProjectId,
         checkout: Option<&RepoId>,
         issue: Option<IssueId>,
     ) -> anyhow::Result<RunView> {
+        let prompt = prompt.into();
         if let Some(profile) = self
             .identities()
             .into_iter()

@@ -600,6 +600,7 @@ pub fn apply_plugin_request(
         class_a: None,
     };
     let new_run_event = |prompt, model, project| WorkspaceEvent::NewRun {
+        checkout: None,
         prompt,
         model,
         project,

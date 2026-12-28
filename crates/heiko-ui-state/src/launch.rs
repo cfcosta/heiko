@@ -16,7 +16,7 @@
 
 use heiko_ai::message::ImageContent;
 use heiko_crdt::dot::ReplicaId;
-use heiko_ui_plugin::ProjectId;
+use heiko_ui_plugin::{ProjectId, RepoId};
 
 use crate::{models::ModelChoice, workspace::WorkspaceEvent};
 
@@ -48,6 +48,7 @@ pub enum Source {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaunchAsk {
     pub project: ProjectId,
+    pub checkout: Option<RepoId>,
     pub prompt: String,
     pub model: ModelChoice,
     pub source: Source,
@@ -75,6 +76,7 @@ impl Launch {
             prompt: self.ask.prompt.clone(),
             model: self.ask.model.clone(),
             project: self.ask.project.clone(),
+            checkout: self.ask.checkout.clone(),
             images: self.ask.images().to_vec(),
             issue: self.ask.issue().map(str::to_owned),
             request: Some(self.request.clone()),
