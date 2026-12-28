@@ -97,16 +97,16 @@ pub fn retry_after() -> RunView {
 
 // One explicit owner per session, independent of the selected checkout.
 const HISTORY_STUBS: &str = "\
-docbert|docbert|docbert-main|Sep 20 10:00|0|3|41000|0.031|Set up the hybrid BM25 + ColBERT search pipeline and index fixtures.
-homelab|homelab.nix|homelab-main|Sep 20 10:05|0|2|22000|0.018|Audit NixOS host modules for deprecated options before the 25.05 bump.
+agent-0199b283-f06a-722b-8c75-476700ee1001|docbert|docbert-main|Sep 20 10:00|0|3|41000|0.031|Set up the hybrid BM25 + ColBERT search pipeline and index fixtures.
+agent-0199b283-f06a-722b-8c75-476700ee1002|homelab.nix|homelab-main|Sep 20 10:05|0|2|22000|0.018|Audit NixOS host modules for deprecated options before the 25.05 bump.
 personal|heiko-agent|plugin-docs|yesterday 22:10|0|14|388000|0.42|Document the Luau plugin hooks and manifest schema in docs/reference/.
 personal|heiko-agent|mutants-triage|Sep 26 19:02|0|20|497000|1.07|Run cargo-mutants on heiko-ai and add tests for every surviving mutant.
 personal|heiko-agent|lane-audit|Sep 26 11:47|0|17|462000|2.0|Audit every WebSocket lane state transition for leaked continuations.
 personal|heiko-agent|grep-all-cores|Sep 25 16:20|0|5|96000|0.112|Parallelize grep across worker threads without breaking line order.
-docbert|docbert|pdf-ingest|today 04:02|1|5|131000|0.094|Stream PDF page extraction so large papers do not spike memory.
-docbert|docbert|rerank-latency|yesterday 18:40|0|9|204000|0.118|Profile the ColBERT reranker and cut p99 latency under 40 ms.
-docbert|docbert|bm25-tokenizer|Sep 26 09:15|0|6|88000|0.064|Handle CJK and hyphenated identifiers cleanly in the BM25 tokenizer.
-homelab|homelab.nix|backup-timer|Sep 24 21:30|0|4|61000|0.052|Add randomized delay and failure alerts to the restic systemd timer.";
+agent-0199b283-f06a-722b-8c75-476700ee1001|docbert|pdf-ingest|today 04:02|1|5|131000|0.094|Stream PDF page extraction so large papers do not spike memory.
+agent-0199b283-f06a-722b-8c75-476700ee1001|docbert|rerank-latency|yesterday 18:40|0|9|204000|0.118|Profile the ColBERT reranker and cut p99 latency under 40 ms.
+agent-0199b283-f06a-722b-8c75-476700ee1001|docbert|bm25-tokenizer|Sep 26 09:15|0|6|88000|0.064|Handle CJK and hyphenated identifiers cleanly in the BM25 tokenizer.
+agent-0199b283-f06a-722b-8c75-476700ee1002|homelab.nix|backup-timer|Sep 24 21:30|0|4|61000|0.052|Add randomized delay and failure alerts to the restic systemd timer.";
 
 /// Recent sessions for the run list.
 pub fn history() -> Vec<RunView> {
@@ -128,7 +128,7 @@ pub fn history() -> Vec<RunView> {
         let id = raw_title;
         let mut view =
             RunView::new(RunId(Arc::from(id)), title, "coder", MODEL)
-                .in_project(owner, repo)
+                .in_project(owner.parse().unwrap(), repo)
                 .started(started);
         view.issue = match id {
             "plugin-docs" => Some("is-8c41"),
@@ -701,9 +701,19 @@ pub fn catalog() -> Catalog {
     };
     Catalog {
         projects: vec![
-            Project::new("personal", "Personal"),
-            Project::new("docbert", "docbert"),
-            Project::new("homelab", "homelab"),
+            Project::new(heiko_ui_plugin::OwnerId::Personal, "Personal"),
+            Project::new(
+                "agent-0199b283-f06a-722b-8c75-476700ee1001"
+                    .parse()
+                    .unwrap(),
+                "docbert",
+            ),
+            Project::new(
+                "agent-0199b283-f06a-722b-8c75-476700ee1002"
+                    .parse()
+                    .unwrap(),
+                "homelab",
+            ),
         ],
         agent: "coder".into(),
         agent_source: Some("ChatGPT plan".into()),

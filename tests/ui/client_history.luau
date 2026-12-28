@@ -28,7 +28,7 @@ local function seed_projects_and_runs(app)
 	app:seed_run({
 		id = "hist-beta-1",
 		title = "Beta-only run",
-		project = "proj-b",
+		project = fixtures.scope("beta"),
 		checkout = "beta-repo",
 		inbox_status = "done",
 	})
@@ -108,11 +108,11 @@ t.screen("client_history renders empty state when scoped project has no runs", f
 	app:seed_catalog({
 		projects = {
 			{ id = "personal", name = "Personal" },
-			{ id = "proj-empty", name = "Empty" },
+			{ id = fixtures.scope("gamma"), name = "Empty" },
 		},
 	})
 	click_button(app, "Empty")
-	t.equal(app:active_project(), "proj-empty")
+	t.equal(app:active_project(), fixtures.scope("gamma"))
 	app:take_events()
 
 	click_button(app, "History")

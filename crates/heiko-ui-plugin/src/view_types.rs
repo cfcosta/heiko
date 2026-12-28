@@ -11,8 +11,8 @@ use crate::{
     CallData,
     Dropped,
     OutputCut,
+    OwnerId,
     PluginValue,
-    ProjectId,
     summarize_args,
 };
 
@@ -148,7 +148,6 @@ impl ToolCard {
     Debug,
     Clone,
     PartialEq,
-    Default,
     Serialize,
     Deserialize,
     minicbor::Encode,
@@ -158,7 +157,7 @@ pub struct Project {
     /// Its own id, which a new name keeps: what a page, a store and the
     /// phone key on.
     #[n(0)]
-    pub id: ProjectId,
+    pub id: OwnerId,
     /// What the switcher calls it.
     #[n(1)]
     pub name: String,
@@ -170,11 +169,11 @@ pub struct Project {
 }
 
 impl Project {
-    pub fn new(id: impl Into<ProjectId>, name: impl Into<String>) -> Self {
+    pub fn new(id: OwnerId, name: impl Into<String>) -> Self {
         Self {
-            id: id.into(),
+            id,
             name: name.into(),
-            ..Self::default()
+            plugins: BTreeMap::new(),
         }
     }
 

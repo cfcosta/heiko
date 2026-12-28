@@ -16,7 +16,7 @@
 //!   or `fatal`) or `{ stop = "length" }`; `name`: the run's model, `m`
 //!   unless given.
 //! - `settings`: over the plugin's defaults; `project` of the
-//!   run (its project's id, `test` unless given; it works in the one
+//!   run (a stable owner, `personal` by default, working in the one
 //!   repository `test`, whose path is the workspace); `reasoning`
 //!   (`"high"` …), `clock` (the time every message is stamped with) and
 //!   `retry = { max_attempts }` of the agent.
@@ -136,7 +136,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     let llm = model(&spec.model)?;
     let stores = Arc::new(crate::store::Stores::at(dir.path().join("stores")));
     let searches = Arc::new(crate::search::SearchIndexes::in_memory());
-    let project = spec.project.take().unwrap_or_else(|| "test".into());
+    let project = spec.project.unwrap_or(heiko_ui_plugin::OwnerId::Personal);
     let looped = Looped {
         name: name.clone(),
         loaded,
@@ -179,7 +179,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         }
     };
     came["workspace"] = written;
-    let project = came["project"].as_str().unwrap_or("test").to_owned();
+    let project = project.to_string();
     let blobs =
         crate::files::blobs_dir(&dir.path().join("blobs"), &name, &project);
     came["blobs"] = read_back(&blobs, &came["state"]).await;
@@ -219,7 +219,7 @@ struct Looped {
     counted: Counted,
     decide: Option<Rules>,
     /// The id of the run's project.
-    project: String,
+    project: heiko_ui_plugin::OwnerId,
     spec: Script,
 }
 
@@ -323,7 +323,7 @@ impl Looped {
                 .map(|(loaded, given)| over(loaded, given)),
         );
         let run = crate::place::run_info(
-            &self.project,
+            &self.project.to_string(),
             None,
             None,
             self.spec.name.as_deref().unwrap_or("m"),
@@ -335,6 +335,10 @@ impl Looped {
                 Arc::new(decide.fake.clone()) as Arc<dyn heiko_decide::Decider>
             }),
         )
+        .with_project(&heiko_ui_plugin::ProjectCtx {
+            id: self.project,
+            name: self.project.to_string(),
+        })
         .with_stores(self.stores.clone())
         .with_searches(self.searches.clone())
         .with_files(Some(self.dir.join("work")), self.dir.join("blobs"))

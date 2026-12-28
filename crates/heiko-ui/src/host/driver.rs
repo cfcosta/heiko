@@ -598,7 +598,7 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
 /// Start a new checkout-free session in a plugin's scope.
 fn start_for_plugin(
     host: &Arc<Host>,
-    owner: ProjectId,
+    owner: OwnerId,
     text: String,
     issue: Option<IssueId>,
     done: Answer<RunId>,

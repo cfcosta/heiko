@@ -12,7 +12,7 @@ local empty = json.decode("[]")
 
 local function seed_projects()
 	return {
-		{ id = "home", name = "Home" },
+		{ id = "personal", name = "Home" },
 		{
 			id = fixtures.scope("alpha"),
 			name = "alpha",

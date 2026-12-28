@@ -1572,7 +1572,7 @@ return heiko.plugin({{
             .with_decide(Arc::new(ConstantDecider));
         block_on_io(registry.load_built_in());
         registry.knows_project(&heiko_ui_plugin::ProjectCtx {
-            id: "r1".into(),
+            id: heiko_ui_plugin::OwnerId::Personal,
             name: "r1".into(),
         });
 
@@ -1596,7 +1596,7 @@ return heiko.plugin({{
             1 => {
                 let out = block_on_io(registry.project_action(
                     "probe",
-                    "r1",
+                    "personal",
                     "check",
                     json!({}),
                     None,
@@ -1606,7 +1606,9 @@ return heiko.plugin({{
                 assert_eq!(out, expected, "project_action mismatch");
             }
             2 => {
-                let out = block_on_io(registry.project_data("r1"));
+                let out = block_on_io(
+                    registry.project_data(heiko_ui_plugin::OwnerId::Personal),
+                );
                 assert_eq!(out.0["probe"], expected, "project_data mismatch");
             }
             _ => {

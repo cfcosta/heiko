@@ -506,7 +506,7 @@ fn resolve_agent(workspace: &HeadlessWorkspace) -> Option<ResolvedAgent> {
                 == Some(KEYS_SECTION) =>
         {
             let project_id = params.get("project")?.clone();
-            let agent = overview.owner(&project_id)?;
+            let agent = overview.owner(project_id.parse().ok()?)?;
             Some(build_resolved(Placement::FullPage, agent, project_id))
         }
         Route::Run(run_id) => {
@@ -515,8 +515,8 @@ fn resolve_agent(workspace: &HeadlessWorkspace) -> Option<ResolvedAgent> {
                 .runs
                 .iter()
                 .find(|entry| entry.id == *run_id)?;
-            let project_id = run.project.as_str().to_owned();
-            let agent = overview.owner(&project_id)?;
+            let project_id = run.project.to_string();
+            let agent = overview.owner(run.project)?;
             Some(build_resolved(
                 Placement::InspectorPreview,
                 agent,

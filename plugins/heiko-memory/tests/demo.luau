@@ -20,6 +20,8 @@ local function date_str(ms)
 	return string.sub(rfc3339.format(math.floor(ms / 1000)), 1, 10)
 end
 
+local DOCBERT = "agent-0199b283-f06a-722b-8c75-476700ee1001"
+local HOMELAB = "agent-0199b283-f06a-722b-8c75-476700ee1002"
 local ENTRIES = {
 	["personal"] = {
 		{
@@ -91,7 +93,7 @@ local ENTRIES = {
 			by = "agent",
 		},
 	},
-	docbert = {
+	[DOCBERT] = {
 		{
 			days = 4,
 			text = "BM25 recalls top 200 candidates and ColBERT reranks only the top 50",
@@ -115,7 +117,7 @@ local ENTRIES = {
 			by = "agent",
 		},
 	},
-	homelab = {
+	[HOMELAB] = {
 		{
 			days = 1,
 			text = "Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
@@ -150,9 +152,9 @@ local SUMMARIES = {
 }
 
 local PROJECTS = {
-	["personal"] = { repos = { "heiko-agent", "heiko-plugins" }, budget = 5 },
-	docbert = { repos = { "docbert" }, budget = 96 },
-	homelab = { repos = { "homelab.nix" }, budget = 96 },
+	["personal"] = 5,
+	[DOCBERT] = 96,
+	[HOMELAB] = 96,
 }
 
 local RECALLED = {
@@ -181,7 +183,7 @@ local SAVED = {
 }
 
 local function build_demo()
-	local stores = { ["personal"] = {}, docbert = {}, homelab = {} }
+	local stores = { ["personal"] = {}, [DOCBERT] = {}, [HOMELAB] = {} }
 	local app_store = {}
 
 	local function with_project(project, fn)
@@ -227,10 +229,10 @@ local function build_demo()
 	end)
 
 	local pages, project_data = {}, {}
-	for project, cfg in pairs(PROJECTS) do
+	for project, budget in pairs(PROJECTS) do
 		with_project(project, function(scope)
 			local meta = scope:meta()
-			pages[project] = ui_notes.page(scope, cfg.budget, NOW, { project = project }, {})
+			pages[project] = ui_notes.page(scope, budget, NOW, { project = project }, {})
 			project_data[project] = {
 				nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 				notes = meta.count,

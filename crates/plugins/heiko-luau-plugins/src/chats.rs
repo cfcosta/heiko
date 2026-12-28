@@ -31,7 +31,7 @@ pub(crate) async fn start(
     let Start { text, issue } =
         serde_json::from_value(args).map_err(|error| error.to_string())?;
     let run = chats
-        .start(owner.clone(), text, issue)
+        .start(*owner, text, issue)
         .await
         .map_err(|error| format!("{error:#}"))?;
     Ok(json!({ "run":run,"project":owner }))
@@ -57,7 +57,7 @@ pub(crate) async fn steer(
     let Steer { run, text } =
         serde_json::from_value(args).map_err(|error| error.to_string())?;
     chats
-        .steer(owner.clone(), run.clone(), text)
+        .steer(*owner, run.clone(), text)
         .await
         .map_err(|error| format!("{error:#}"))?;
     Ok(json!({ "run": run }))

@@ -291,11 +291,11 @@ impl Conversations for FakeChats {
 
     fn start(
         &self,
-        owner: heiko_ui_plugin::ProjectId,
+        owner: heiko_ui_plugin::OwnerId,
         text: String,
         issue: Option<heiko_ui_plugin::agents::work::IssueId>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
-        self.started.lock().unwrap().push((owner.0, text));
+        self.started.lock().unwrap().push((owner.to_string(), text));
         self.issues.lock().unwrap().push(issue.map(Into::into));
         let refuse = self.refuse;
         Box::pin(async move {
@@ -308,14 +308,15 @@ impl Conversations for FakeChats {
 
     fn steer(
         &self,
-        owner: heiko_ui_plugin::ProjectId,
+        owner: heiko_ui_plugin::OwnerId,
         run: heiko_agent::tool::RunId,
         text: String,
     ) -> HostFuture<'_, anyhow::Result<()>> {
-        self.steered
-            .lock()
-            .unwrap()
-            .push((owner.0, run.0.to_string(), text));
+        self.steered.lock().unwrap().push((
+            owner.to_string(),
+            run.0.to_string(),
+            text,
+        ));
         Box::pin(async { Ok(()) })
     }
 }
@@ -529,7 +530,7 @@ pub fn off_count(records: &[Record]) -> usize {
 
 pub fn action_origin(checkout: Option<&str>) -> heiko_ui_plugin::SessionOrigin {
     heiko_ui_plugin::SessionOrigin {
-        owner: heiko_ui_plugin::SessionOwner::Personal,
+        owner: heiko_ui_plugin::OwnerId::Personal,
         checkout: checkout.map(|id| heiko_ui_plugin::RepoId(id.to_owned())),
     }
 }

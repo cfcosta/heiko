@@ -9,7 +9,7 @@ use heiko_agent::{
     tool::RunId,
 };
 use heiko_crdt::{dot::ReplicaId, store::JoinSemilattice as _};
-use heiko_ui_plugin::{ProjectId, RepoId, points::SetupAt};
+use heiko_ui_plugin::{OwnerId, RepoId, points::SetupAt};
 use heiko_ui_state::{
     catalog::{Catalog, Project, Repo},
     class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
@@ -39,7 +39,7 @@ fn utf8_fragment() -> impl hegel::PrintableGenerator<String> {
 fn test_run(id: &str, project: &str, repo: &str, replies: usize) -> RunView {
     let mut run =
         RunView::new(RunId(id.into()), format!("Run {id}"), "coder", "model-a");
-    run.project = ProjectId(project.into());
+    run.project = project.parse().unwrap();
     run.checkout = Some(RepoId(repo.into()));
     for n in 0..replies {
         run.items.push(Item::Text(format!("reply {n}")));
@@ -56,8 +56,13 @@ fn sample_catalog() -> Catalog {
             Repo::new("org/beta", "/tmp/beta"),
         ],
         projects: vec![
-            Project::new("proj-alpha", "Alpha"),
-            Project::new("proj-beta", "Beta"),
+            Project::new(OwnerId::Personal, "Alpha"),
+            Project::new(
+                "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                    .parse()
+                    .unwrap(),
+                "Beta",
+            ),
         ],
         ..Catalog::default()
     };
@@ -77,8 +82,13 @@ impl NavigationModel {
     fn new() -> Self {
         let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([7; 16]));
         ws.apply(&HostUpdate::Catalog(Box::new(sample_catalog())), 1);
-        let r1 = test_run("r-1", "proj-alpha", "org/alpha", 1);
-        let r2 = test_run("r-2", "proj-beta", "org/beta", 2);
+        let r1 = test_run("r-1", "personal", "org/alpha", 1);
+        let r2 = test_run(
+            "r-2",
+            "agent-0199b283-f06a-722b-8c75-476700ee0004",
+            "org/beta",
+            2,
+        );
         ws.apply(&HostUpdate::Run(Box::new(r1)), 2);
         ws.apply(&HostUpdate::Run(Box::new(r2)), 3);
         let routes = vec![
@@ -150,14 +160,18 @@ impl NavigationModel {
     #[rule(weight = 2)]
     fn select_project(&mut self, tc: TestCase) {
         let id = if tc.draw(gs::booleans()) {
-            ProjectId("proj-alpha".into())
+            OwnerId::Personal
         } else {
-            ProjectId("proj-beta".into())
+            "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                .parse()
+                .unwrap()
         };
         let screen_matches = match &self.route {
             Route::Run(run_id) => {
-                (run_id.0.as_ref() == "r-1" && id.0 == "proj-alpha")
-                    || (run_id.0.as_ref() == "r-2" && id.0 == "proj-beta")
+                (run_id.0.as_ref() == "r-1" && id == OwnerId::Personal)
+                    || (run_id.0.as_ref() == "r-2"
+                        && id.to_string()
+                            == "agent-0199b283-f06a-722b-8c75-476700ee0004")
             }
             _ => false,
         };

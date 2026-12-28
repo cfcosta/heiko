@@ -6,7 +6,7 @@ use heiko_agent::{
 };
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_data::theme::Accent;
-use heiko_ui_plugin::{PluginInfo, ProjectId};
+use heiko_ui_plugin::{OwnerId, PluginInfo};
 use heiko_ui_state::{
     catalog::{Catalog, Project, Repo},
     models::{ModelOption, Models},
@@ -53,8 +53,13 @@ fn catalog() -> Catalog {
         agent: "heiko".into(),
         person: "you".into(),
         projects: vec![
-            Project::new(ProjectId::personal(), "Personal"),
-            Project::new("docs", "docs"),
+            Project::new(OwnerId::Personal, "Personal"),
+            Project::new(
+                "agent-0199b283-f06a-722b-8c75-476700ee1001"
+                    .parse()
+                    .unwrap(),
+                "docs",
+            ),
         ],
         repos: vec![heiko, plugins, docs],
         models: Models {

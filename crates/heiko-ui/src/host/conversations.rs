@@ -25,7 +25,7 @@ pub(super) enum Ask {
     },
     /// A new conversation in the requesting plugin’s scope.
     Start {
-        owner: ProjectId,
+        owner: OwnerId,
         text: String,
         issue: Option<IssueId>,
         done: oneshot::Sender<anyhow::Result<RunId>>,
@@ -115,7 +115,7 @@ impl Conversations for HostConversations {
 
     fn start(
         &self,
-        owner: ProjectId,
+        owner: OwnerId,
         text: String,
         issue: Option<IssueId>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
@@ -130,14 +130,14 @@ impl Conversations for HostConversations {
 
     fn steer(
         &self,
-        owner: ProjectId,
+        owner: OwnerId,
         run: RunId,
         text: String,
     ) -> HostFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
             let session = HostRecord::load(&self.store, &run.0).await?;
             anyhow::ensure!(
-                session.origin.owner.scope() == owner,
+                session.origin.owner == owner,
                 "This session belongs to another owner"
             );
             self.ask(move |done| Ask::Steer { run, text, done }).await

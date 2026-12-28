@@ -447,7 +447,7 @@ fn a_personal_chat_continues_without_a_repository() {
         .turn(|t| t.text("hi"))
         .turn(|t| t.text("again"));
     let (host, mut events) = host(llm.clone());
-    let project = heiko_ui_plugin::ProjectId::personal();
+    let project = heiko_ui_plugin::OwnerId::Personal;
     let view = host
         .block_on(host.start_scoped(
             "hello",
@@ -489,7 +489,7 @@ fn runs_come_back_under_their_repository() {
         .block_on(host.start("in the other", &ModelChoice::default(), "other"))
         .unwrap();
     assert_eq!(home_of(&host, &there), "other");
-    assert_eq!(here.project, heiko_ui_plugin::ProjectId::personal());
+    assert_eq!(here.project, heiko_ui_plugin::OwnerId::Personal);
     assert_eq!(here.project, there.project);
     assert_ne!(here.checkout, there.checkout);
     finish_run(&host, &mut events, &there.id);
@@ -499,7 +499,7 @@ fn runs_come_back_under_their_repository() {
         history
             .iter()
             .find(|view| view.id == id)
-            .map(|view| (home_of(&host, view), view.project.clone()))
+            .map(|view| (home_of(&host, view), view.project))
             .unwrap()
     };
     assert_eq!(repo_of(here.id.clone()), (REPO.to_owned(), here.project));
@@ -654,10 +654,7 @@ fn repositories_are_listed_and_remembered() {
     let personal_only = |host: &Host| {
         let catalog = host.block_on(host.catalog());
         assert_eq!(catalog.projects.len(), 1);
-        assert_eq!(
-            catalog.projects[0].id,
-            heiko_ui_plugin::ProjectId::personal()
-        );
+        assert_eq!(catalog.projects[0].id, heiko_ui_plugin::OwnerId::Personal);
     };
     personal_only(&host);
     assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
@@ -1084,7 +1081,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     let kept = |host: &Host| {
         let catalog = host.block_on(host.catalog());
         let project = catalog
-            .project(&heiko_ui_plugin::ProjectId::personal())
+            .project(&heiko_ui_plugin::OwnerId::Personal)
             .expect("the personal tracker is available")
             .clone();
         project
@@ -1098,10 +1095,10 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
             .unwrap_or(0)
     };
     let page = |host: &Host, note_id: Option<&str>| {
-        let project = heiko_ui_plugin::ProjectId::personal();
+        let project = heiko_ui_plugin::OwnerId::Personal;
         let mut params = std::collections::BTreeMap::from([(
             "project".to_owned(),
-            project.0,
+            project.to_string(),
         )]);
         if let Some(id) = note_id {
             params.insert("note".to_owned(), id.to_owned());
@@ -1643,7 +1640,7 @@ fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
             .block_on(host.start("checklist", &choice, REPO))
             .unwrap();
         finish_run(&host, &mut events, &mine.id);
-        assert_eq!(mine.project, heiko_ui_plugin::ProjectId::personal());
+        assert_eq!(mine.project, heiko_ui_plugin::OwnerId::Personal);
         let issue = host
             .block_on(host.issue_head_of(&mine.id))
             .unwrap()
@@ -2444,7 +2441,7 @@ fn a_session_without_a_checkout_keeps_private_files_and_recursive_tools() {
         })
         .turn(|t| t.text("finished"));
     let (host, mut events) = host(llm.clone());
-    let project = heiko_ui_plugin::ProjectId::personal();
+    let project = heiko_ui_plugin::OwnerId::Personal;
     let choice = ModelChoice::default();
     let view = host
         .block_on(host.start_scoped(
@@ -2496,7 +2493,7 @@ fn resuming_keeps_unsaved_files_and_broken_symlinks() {
         .turn(|t| t.text("ready"))
         .turn(|t| t.text("resumed"));
     let (host, mut events) = host(llm);
-    let project = heiko_ui_plugin::ProjectId::personal();
+    let project = heiko_ui_plugin::OwnerId::Personal;
     let view = host
         .block_on(host.start_scoped(
             "capture",
@@ -2571,12 +2568,12 @@ fn plugin_starts_stay_with_the_owner_and_never_acquire_a_default_checkout() {
         .turn(|t| t.text("done"));
     let (host, events) = host(model.clone());
     let agent = register(&host, "dispatch");
-    let local = heiko_ui_plugin::ProjectId::personal();
+    let local = heiko_ui_plugin::OwnerId::Personal;
     let (host, channels) = host.drive(events);
     let service = host.conversations();
     for owner in [local, agent.scope()] {
         let chat = host
-            .block_on(service.start(owner.clone(), "hello".into(), None))
+            .block_on(service.start(owner, "hello".into(), None))
             .unwrap();
         let run = RunId(chat.into());
         wait_until_done(&host, &run);
@@ -2605,7 +2602,7 @@ fn plugin_steering_reaches_idle_and_live_sessions_without_a_frontend() {
     let (host, mut events) = host(model.clone());
     let id = crate::common::host::start_and_finish(&host, &mut events, "hello");
     host.take_unshown(&id);
-    let owner = heiko_ui_plugin::ProjectId::personal();
+    let owner = heiko_ui_plugin::OwnerId::Personal;
     let peer = register(&host, "nudge");
     let (host, channels) = host.drive(events);
     let service = host.conversations();
@@ -2619,7 +2616,7 @@ fn plugin_steering_reaches_idle_and_live_sessions_without_a_frontend() {
             );
             assert_eq!(model.requests().len(), 1);
             service
-                .steer(owner.clone(), id.clone(), "idle input".into())
+                .steer(owner, id.clone(), "idle input".into())
                 .await
                 .unwrap();
             assert!(service.running(&id.0));
@@ -2630,7 +2627,7 @@ fn plugin_steering_reaches_idle_and_live_sessions_without_a_frontend() {
                     .is_err()
             );
             service
-                .steer(owner.clone(), id.clone(), "live input".into())
+                .steer(owner, id.clone(), "live input".into())
                 .await
                 .unwrap();
             assert!(

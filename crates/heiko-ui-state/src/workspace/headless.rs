@@ -20,7 +20,7 @@ use heiko_crdt::{
     sync::{Domain, MerkleChunk, VerifiedReconciler},
 };
 use heiko_ui_plugin::{
-    ProjectId,
+    OwnerId,
     RepoId,
     UiEvent,
     points::SetupAt,
@@ -257,7 +257,7 @@ pub struct MerkleReplyApplied {
 struct NavigationEntry {
     route: Route,
     /// Issues routes are scoped to the project selected when they were shown.
-    issues_project: Option<ProjectId>,
+    issues_project: Option<OwnerId>,
 }
 
 /// The workspace's state without a toolkit (see the module's docs).
@@ -277,7 +277,7 @@ pub struct HeadlessWorkspace {
     /// Replies of each run the person has seen on this device.
     seen_replies: HashMap<RunId, usize>,
     /// The active workspace.
-    pub project: ProjectId,
+    pub project: OwnerId,
     pub fields: WorkspaceFields,
     /// The text last loaded into or read from the composer for the
     /// loaded draft key: what tells a local edit from a remote one.
@@ -295,7 +295,7 @@ pub struct HeadlessWorkspace {
     /// The New Run request that may still take the composer to its reply.
     composer_launch_to_open: Option<String>,
     /// Each new draft has an independent, explicit change target.
-    new_work: BTreeMap<ProjectId, NewWork>,
+    new_work: BTreeMap<OwnerId, NewWork>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -318,7 +318,7 @@ impl HeadlessWorkspace {
             setup_goal: SetupGoal::Onboarding,
             pairing: Pairing::default(),
             seen_replies: HashMap::new(),
-            project: ProjectId::personal(),
+            project: OwnerId::Personal,
             fields: WorkspaceFields::default(),
             composer_draft_shown: String::new(),
             composer_draft_key_loaded: None,
@@ -377,7 +377,7 @@ impl HeadlessWorkspace {
         self.synced = Synced::default();
         self.views = views;
         self.seen_replies.clear();
-        self.project = ProjectId::personal();
+        self.project = OwnerId::Personal;
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
@@ -411,7 +411,7 @@ impl HeadlessWorkspace {
         self.hlc = HlcClock::new(ReplicaId::random());
         self.views.clear();
         self.seen_replies.clear();
-        self.project = ProjectId::personal();
+        self.project = OwnerId::Personal;
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
@@ -808,7 +808,7 @@ impl HeadlessWorkspace {
         model: crate::models::ModelChoice,
         now: u64,
     ) -> Vec<WorkspaceEvent> {
-        let project = self.project.clone();
+        let project = self.project;
         let NewWork { issue, checkout } =
             self.new_work.remove(&project).unwrap_or_default();
         let mut events: Vec<WorkspaceEvent> =
@@ -827,7 +827,7 @@ impl HeadlessWorkspace {
     /// The launch from the active project's issue detail, if awaiting an answer
     /// or available to retry. Composer launches have their own intent.
     pub fn issue_launch(&self, issue: &str) -> Option<&Launch> {
-        let project = self.project.clone();
+        let project = self.project;
         self.launches.all().iter().find(|launch| {
             launch.ask.project == project
                 && matches!(&launch.ask.source,Source::Issue(id) if id==issue)
@@ -848,7 +848,7 @@ impl HeadlessWorkspace {
             return self.retry_launch(&request);
         }
         let ask = LaunchAsk {
-            project: self.project.clone(),
+            project: self.project,
             checkout: None,
             prompt,
             model,
@@ -871,7 +871,7 @@ impl HeadlessWorkspace {
 
     fn edit_target(&mut self) -> &mut NewWork {
         self.keep_composing();
-        let project = self.project.clone();
+        let project = self.project;
         self.new_work.entry(project).or_default()
     }
 
@@ -950,12 +950,12 @@ impl HeadlessWorkspace {
         self.fields.composer.set_text(text);
         let event = self.composer_changed(now);
         // An explicit return to "No checkout" is a choice too.
-        let target = self
-            .new_work
-            .entry(launch.ask.project.clone())
-            .or_insert_with(|| NewWork {
-                issue: None,
-                checkout: launch.ask.checkout.clone(),
+        let target =
+            self.new_work.entry(launch.ask.project).or_insert_with(|| {
+                NewWork {
+                    issue: None,
+                    checkout: launch.ask.checkout.clone(),
+                }
             });
         if target.issue.is_none() {
             target.issue = launch.ask.issue().map(str::to_owned);
@@ -1023,7 +1023,7 @@ impl HeadlessWorkspace {
         let issues_project = if matches!(self.route, Route::Issues { .. })
             || self.route.issues_graph().is_some()
         {
-            Some(self.project.clone())
+            Some(self.project)
         } else {
             None
         };
@@ -1060,7 +1060,7 @@ impl HeadlessWorkspace {
         {
             self.back_stack.pop();
         }
-        let project = Some(self.project.clone());
+        let project = Some(self.project);
         let origin = self
             .back_stack
             .pop_if(|entry| {
@@ -1136,14 +1136,14 @@ impl HeadlessWorkspace {
 
     /// The project the screen is about: a plugin's page of one, or the
     /// project of the run it shows.
-    fn screen_project(&self) -> Option<ProjectId> {
+    fn screen_project(&self) -> Option<OwnerId> {
         match self.route.project() {
-            Some(id) => Some(ProjectId::from(id)),
+            Some(id) => id.parse().ok(),
             None => self
                 .route
                 .run()
                 .and_then(|id| self.run(id))
-                .map(|run| run.project.clone()),
+                .map(|run| run.project),
         }
     }
 
@@ -1154,7 +1154,7 @@ impl HeadlessWorkspace {
         {
             self.project = id;
         } else if !self.synced.catalog.is_listed_project(&self.project) {
-            self.project = ProjectId::personal();
+            self.project = OwnerId::Personal;
         }
     }
 
@@ -1168,8 +1168,7 @@ impl HeadlessWorkspace {
     }
 
     pub fn open_active(&mut self, run: &RunId) -> Vec<WorkspaceEvent> {
-        let Some(project) = self.run(run).map(|view| view.project.clone())
-        else {
+        let Some(project) = self.run(run).map(|view| view.project) else {
             return Vec::new();
         };
         self.project = project;
@@ -1190,8 +1189,8 @@ impl HeadlessWorkspace {
         }
     }
 
-    pub fn select_project(&mut self, id: &ProjectId) -> Vec<WorkspaceEvent> {
-        self.project = id.clone();
+    pub fn select_project(&mut self, id: &OwnerId) -> Vec<WorkspaceEvent> {
+        self.project = *id;
         if self.screen_project().as_ref() != Some(id) {
             if matches!(self.route, Route::Inbox { .. }) {
                 self.route = Route::inbox();
@@ -1760,10 +1759,18 @@ mod inbox_scope_tests {
         }
     }
 
+    fn docbert() -> OwnerId {
+        "agent-0199b283-f06a-722b-8c75-476700ee1001"
+            .parse()
+            .unwrap()
+    }
+
     fn catalog_two_projects() -> Catalog {
         let mut catalog = Catalog::default();
-        catalog.projects.push(Project::new("heiko", "Heiko"));
-        catalog.projects.push(Project::new("docbert", "Docbert"));
+        catalog
+            .projects
+            .push(Project::new(OwnerId::Personal, "Heiko"));
+        catalog.projects.push(Project::new(docbert(), "Docbert"));
         catalog.repos.push(Repo {
             id: RepoId("repo-heiko".into()),
             name: "heiko".into(),
@@ -1773,9 +1780,9 @@ mod inbox_scope_tests {
         catalog
     }
 
-    fn waiting_run(id: &str, project: &str, repo: Option<&str>) -> RunView {
+    fn waiting_run(id: &str, project: OwnerId, repo: Option<&str>) -> RunView {
         let mut run = RunView::new(run_id(id), id, "coder", "test");
-        run.project = ProjectId::from(project);
+        run.project = project;
         if let Some(repo_id) = repo {
             run.checkout = Some(RepoId(repo_id.into()));
         }
@@ -1788,18 +1795,18 @@ mod inbox_scope_tests {
     fn matching_local_issue_numbers_keep_separate_drafts() {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
-        let open = |ws: &mut HeadlessWorkspace, id: &str| {
-            ws.select_project(&ProjectId::from(id));
+        let open = |ws: &mut HeadlessWorkspace, id: OwnerId| {
+            ws.select_project(&id);
             ws.navigate(Route::issue("is-4242"));
         };
-        open(&mut ws, "heiko");
+        open(&mut ws, OwnerId::Personal);
         ws.edit_composer(2, |field| field.set_text("my private notes"))
             .unwrap();
-        open(&mut ws, "docbert");
+        open(&mut ws, docbert());
         assert_eq!(ws.fields.composer.text(), "");
         ws.edit_composer(3, |field| field.set_text("Docbert draft"))
             .unwrap();
-        open(&mut ws, "heiko");
+        open(&mut ws, OwnerId::Personal);
         assert_eq!(ws.fields.composer.text(), "my private notes");
     }
 
@@ -1808,7 +1815,9 @@ mod inbox_scope_tests {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(
             &HostUpdate::Run(Box::new(waiting_run(
-                "peer-run", "docbert", None,
+                "peer-run",
+                docbert(),
+                None,
             ))),
             1,
         );
@@ -1817,10 +1826,10 @@ mod inbox_scope_tests {
         let mut catalog = catalog_two_projects();
         catalog
             .projects
-            .push(Project::new(ProjectId::personal(), "Personal"));
+            .push(Project::new(OwnerId::Personal, "Personal"));
         ws.apply(&HostUpdate::Catalog(Box::new(catalog)), 2);
-        assert_eq!(ws.project, ProjectId::personal());
-        ws.select_project(&ProjectId::from("docbert"));
+        assert_eq!(ws.project, OwnerId::Personal);
+        ws.select_project(&docbert());
         assert_eq!(ws.inbox_preview_run(), Some(run_id("peer-run")));
     }
 
@@ -1831,7 +1840,7 @@ mod inbox_scope_tests {
         ws.apply(
             &HostUpdate::Run(Box::new(waiting_run(
                 "heiko-run",
-                "heiko",
+                OwnerId::Personal,
                 Some("repo-heiko"),
             ))),
             2,
@@ -1839,13 +1848,13 @@ mod inbox_scope_tests {
         ws.apply(
             &HostUpdate::Run(Box::new(waiting_run(
                 "docbert-run",
-                "docbert",
+                docbert(),
                 Some("repo-heiko"),
             ))),
             3,
         );
 
-        ws.select_project(&ProjectId::from("heiko"));
+        ws.select_project(&OwnerId::Personal);
         let waiting: Vec<&str> = ws
             .synced
             .runs
@@ -1863,7 +1872,7 @@ mod inbox_scope_tests {
             done: false,
             item: Some("inbox-heiko-run".into()),
         });
-        ws.select_project(&ProjectId::from("docbert"));
+        ws.select_project(&docbert());
         let waiting: Vec<&str> = ws
             .synced
             .runs
@@ -1886,7 +1895,7 @@ mod inbox_scope_tests {
             ws.apply(
                 &HostUpdate::Run(Box::new(waiting_run(
                     "r-heiko",
-                    "heiko",
+                    OwnerId::Personal,
                     Some("repo-heiko"),
                 ))),
                 2,
@@ -1896,7 +1905,7 @@ mod inbox_scope_tests {
             ws.apply(
                 &HostUpdate::Run(Box::new(waiting_run(
                     "r-docbert",
-                    "docbert",
+                    docbert(),
                     Some("repo-heiko"),
                 ))),
                 3,
@@ -1908,10 +1917,10 @@ mod inbox_scope_tests {
             let action = tc.draw(gs::integers::<u8>().max_value(3));
             match action {
                 0 => {
-                    ws.select_project(&ProjectId::from("heiko"));
+                    ws.select_project(&OwnerId::Personal);
                 }
                 1 => {
-                    ws.select_project(&ProjectId::from("docbert"));
+                    ws.select_project(&docbert());
                 }
                 2 => {
                     let target = tc.draw(gs::sampled_from(vec![
@@ -1929,7 +1938,7 @@ mod inbox_scope_tests {
                 }
             }
 
-            let active = ws.project.clone();
+            let active = ws.project;
             for run in &ws.synced.runs {
                 if ws.run_in_inbox(run) {
                     assert_eq!(run.project, active);

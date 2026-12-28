@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 -- Model just the user's draft per project. Never derive a destination or
 -- expected prompt from the UI under test.
 local t = require("heiko").test
@@ -53,7 +54,7 @@ local function send(m)
 	click(m.app, "composer-submit")
 	local starts = ui.events(m.app, "NewRun")
 	t.equal(#starts, 1)
-	t.equal(starts[1].project, m.project)
+	t.equal(starts[1].project, if m.project == "personal" then "personal" else fixtures.scope(m.project))
 	t.equal(starts[1].prompt, m.drafts[m.project])
 	m.drafts[m.project] = nil
 end

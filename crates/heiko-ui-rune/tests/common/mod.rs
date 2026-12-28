@@ -16,7 +16,6 @@ use heiko_ui_client::{
     PackageId,
 };
 use heiko_ui_client_luau::{Program, root::Root};
-use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{
     RuneScreenRunner,
     RuneShellState,
@@ -209,7 +208,7 @@ pub fn make_catalog(projects: &[(&str, &str)]) -> Catalog {
     for (id, name) in projects {
         catalog
             .projects
-            .push(Project::new(ProjectId::from(*id), (*name).to_owned()));
+            .push(Project::new(id.parse().unwrap(), (*name).to_owned()));
     }
     catalog
 }
@@ -219,7 +218,7 @@ pub fn make_project_catalog(
     project_name: &str,
     repos: &[&str],
 ) -> Catalog {
-    let project = ProjectId::from(project_id);
+    let project = project_id.parse().unwrap();
     let mut catalog = Catalog::default();
     for repo_name in repos {
         let repo = Repo::new(*repo_name, "");
@@ -245,7 +244,7 @@ pub fn make_workspace_runner(
 ) -> RuneScreenRunner {
     let mut state = new_workspace_state(viewport.0, replica_byte);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
-    state.select_workspace_project(&ProjectId::from(owner));
+    state.select_workspace_project(&owner.parse().unwrap());
     state.navigate_workspace(route);
     state.take_workspace_events();
     install_default_root(&mut state);
@@ -261,7 +260,7 @@ pub fn make_runner(
     let mut state = RuneShellState::new_workspace(viewport.0);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
     if let Some(project) = project {
-        state.select_workspace_project(&ProjectId::from(project));
+        state.select_workspace_project(&project.parse().unwrap());
     }
     state.navigate_workspace(route);
     state.take_workspace_events();
@@ -276,7 +275,7 @@ pub fn make_run(
     status: RunStatus,
 ) -> RunView {
     let mut run = RunView::new(RunId(Arc::from(id)), title, "coder", "test");
-    run.project = ProjectId::from(project);
+    run.project = project.parse().unwrap();
     run.status = status;
     run
 }

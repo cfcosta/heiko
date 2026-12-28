@@ -188,7 +188,7 @@ impl Host {
         run: Option<&str>,
     ) -> anyhow::Result<(RunId, Option<RunView>)> {
         self.identity(agent)?;
-        let owner = heiko_ui_plugin::SessionOwner::Agent(agent);
+        let owner = heiko_ui_plugin::OwnerId::Agent(agent);
         if let Some(run) = run.map(|run| RunId(run.into()))
             && self.wakeable(&run).await?
         {
@@ -219,7 +219,7 @@ impl Host {
             .filter(|slot| !slot.hidden)
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
         self.new_conversation_with_record(SessionOrigin {
-            owner: heiko_ui_plugin::SessionOwner::Personal,
+            owner: heiko_ui_plugin::OwnerId::Personal,
             checkout: Some(checkout.id),
         })
         .await

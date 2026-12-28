@@ -101,7 +101,7 @@ fn with_plugin_handle<R>(
             .projects
             .iter()
             .filter_map(|project| {
-                Some((project.id.0.clone(), project.plugins.get(name)?))
+                Some((project.id.to_string(), project.plugins.get(name)?))
             })
             .collect();
         let runs = || -> Vec<(RunInfo, PluginValue)> {
@@ -617,9 +617,7 @@ pub fn apply_plugin_request(
                 let model = default_model_for_ws(ws);
                 let ev = match run {
                     Some(run) => say_event(run, text, model),
-                    None => {
-                        new_run_event(text, model, ws.project.clone(), None)
-                    }
+                    None => new_run_event(text, model, ws.project, None),
                 };
                 ((), vec![ev])
             });
@@ -631,7 +629,7 @@ pub fn apply_plugin_request(
                 {
                     return ((), Vec::new());
                 }
-                let project = ws.project.clone();
+                let project = ws.project;
                 let model = default_model_for_ws(ws);
                 (
                     (),
@@ -730,7 +728,7 @@ pub fn link_to_route(
     if let Some(proj) = link.params.get_mut("project")
         && proj.is_empty()
     {
-        *proj = state.selected_project().0;
+        *proj = state.selected_project().to_string();
     }
     if let Some(run_p) = link.params.get_mut("run")
         && run_p.is_empty()
@@ -1165,13 +1163,16 @@ mod tests {
         let fake = Repo::new("heiko-plugins", "/other");
         state.apply_host_update(
             &HostUpdate::catalog(Catalog {
-                projects: vec![Project::new("home", "Home")],
+                projects: vec![Project::new(
+                    heiko_ui_plugin::OwnerId::Personal,
+                    "Home",
+                )],
                 repos: vec![fake.clone(), source.clone()],
                 ..Catalog::default()
             }),
             1,
         );
-        state.select_workspace_project(&"home".into());
+        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
         state.take_workspace_events();
         let author = |repo: &Repo| Request::AuthorPlugin {
             checkout: repo.id.clone(),
@@ -1185,7 +1186,7 @@ mod tests {
         let events = state.take_workspace_events();
         assert!(
             matches!(events.as_slice(), [WorkspaceEvent::NewRun{project, checkout:Some(id),..}]
-            if project.as_str()=="home" && *id==source.id),
+            if *project==heiko_ui_plugin::OwnerId::Personal && *id==source.id),
             "{events:?}"
         );
     }
@@ -1209,9 +1210,9 @@ mod tests {
         let other_project = tc.draw(gs::booleans());
         let compact = tc.draw(gs::booleans());
         let (project, other) = if other_project {
-            ("beta", "alpha")
+            ("agent-0199b283-f06a-722b-8c75-476700ee0004", "personal")
         } else {
-            ("alpha", "beta")
+            ("personal", "agent-0199b283-f06a-722b-8c75-476700ee0004")
         };
         let viewport = if compact {
             (390.0, 844.0)
@@ -1222,8 +1223,13 @@ mod tests {
         state.apply_host_update(
             &HostUpdate::catalog(Catalog {
                 projects: vec![
-                    Project::new("alpha", "Alpha"),
-                    Project::new("beta", "Beta"),
+                    Project::new(heiko_ui_plugin::OwnerId::Personal, "Alpha"),
+                    Project::new(
+                        "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                            .parse()
+                            .unwrap(),
+                        "Beta",
+                    ),
                 ],
                 ..Catalog::default()
             }),
@@ -1246,7 +1252,7 @@ mod tests {
         if in_chat {
             let mut run =
                 RunView::new(chat_id.clone(), "Test chat", "coder", "model");
-            run.project = project.into();
+            run.project = project.parse().unwrap();
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 2);
             state.navigate_workspace(Route::Run(chat_id));
             state.set_composer_text("Old chat draft");
@@ -1303,7 +1309,7 @@ end }
             Route::NewRun
         };
         assert_eq!(runner.state().route(), destination);
-        assert_eq!(runner.state().selected_project(), project);
+        assert_eq!(runner.state().selected_project().to_string(), project);
         assert_eq!(runner.state().composer_text(), expected);
         if !in_chat {
             runner.state_mut().navigate_workspace(plugin_route);
@@ -1358,7 +1364,7 @@ end }
                     ..
                 },
             ] if !in_chat => {
-                assert_eq!(target.as_str(), project);
+                assert_eq!(target.to_string(), project);
                 assert_eq!(text, &prompt);
             }
             _ => panic!("unexpected plugin composer submission {submitted:?}"),

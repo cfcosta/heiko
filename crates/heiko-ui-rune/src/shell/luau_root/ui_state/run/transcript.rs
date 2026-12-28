@@ -77,7 +77,7 @@ pub(super) fn insert(
             .checkout
             .as_ref()
             .map(|id| capped(workspace.synced.catalog.checkout_name(id), 128));
-        Some((Some(workspace.project.0.clone()), run, checkout))
+        Some((Some(workspace.project.to_string()), run, checkout))
     }) else {
         return;
     };

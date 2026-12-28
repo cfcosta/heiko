@@ -645,7 +645,9 @@ mod tests {
 
         while feeds_rx.try_recv().is_ok() {}
         let mut catalog = Catalog::default();
-        catalog.projects.push(Project::new("heiko", "heiko"));
+        catalog
+            .projects
+            .push(Project::new(heiko_ui_plugin::OwnerId::Personal, "heiko"));
         let update = HostUpdate::catalog(catalog);
         let events = publisher.apply(&mut ws.lock().unwrap(), &update, 1);
         assert!(events.is_empty());

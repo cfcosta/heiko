@@ -3,7 +3,7 @@
 
 use heiko_agent::tool::RunId;
 use heiko_crdt::dot::ReplicaId;
-use heiko_ui_plugin::{ProjectId, RepoId};
+use heiko_ui_plugin::{OwnerId, RepoId};
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
     catalog::{Catalog, Project, Repo},
@@ -30,16 +30,19 @@ pub(crate) fn catalog() -> Catalog {
             .iter()
             .map(|p| Repo::new(format!("org/{p}"), format!("/tmp/{p}")))
             .collect(),
-        projects: ["heiko", "docbert"]
-            .iter()
-            .map(|p| Project::new(*p, *p))
-            .collect(),
+        projects: [
+            ("personal", "heiko"),
+            ("agent-0199b283-f06a-722b-8c75-476700ee1001", "docbert"),
+        ]
+        .iter()
+        .map(|(id, label)| Project::new(id.parse().unwrap(), *label))
+        .collect(),
         ..Catalog::default()
     }
 }
 
 pub(crate) fn client(byte: u8) -> RuneScreenRunner {
-    make_workspace_runner(byte, DESKTOP, &catalog(), "heiko", Route::NewRun)
+    make_workspace_runner(byte, DESKTOP, &catalog(), "personal", Route::NewRun)
 }
 
 /// Submits `prompt` from the composer and answers the launch's request.
@@ -65,14 +68,9 @@ pub(crate) fn submit(runner: &mut RuneScreenRunner, prompt: &str) -> String {
     request.clone()
 }
 
-pub(crate) fn started(
-    id: &str,
-    project: &str,
-    request: Option<&str>,
-) -> HostUpdate {
+pub(crate) fn started(id: &str, request: Option<&str>) -> HostUpdate {
     let mut run = RunView::new(RunId(id.into()), id, "coder", "model");
-    run.project = ProjectId::from(project);
-    run.checkout = Some(RepoId(format!("org/{project}")));
+    run.checkout = Some(RepoId("org/heiko".into()));
     HostUpdate::started(run, request.map(str::to_owned))
 }
 
@@ -93,10 +91,7 @@ fn two_clients_open_only_their_own_runs_when_replies_cross() {
     assert_ne!(ra, rb);
 
     // B's run and a third client's run land first, on both clients.
-    for update in [
-        started("run-b", "heiko", Some(&rb)),
-        started("run-c", "heiko", None),
-    ] {
+    for update in [started("run-b", Some(&rb)), started("run-c", None)] {
         a.state_mut().apply_host_update(&update, 10);
         b.state_mut().apply_host_update(&update, 10);
     }
@@ -110,7 +105,7 @@ fn two_clients_open_only_their_own_runs_when_replies_cross() {
     assert_eq!(route(&b), Route::Run(RunId("run-b".into())));
 
     // A's reply comes last.
-    let update = started("run-a", "heiko", Some(&ra));
+    let update = started("run-a", Some(&ra));
     a.state_mut().apply_host_update(&update, 11);
     b.state_mut().apply_host_update(&update, 11);
     a.invalidate();
@@ -125,7 +120,14 @@ fn a_reply_after_switching_projects_does_not_steal_focus() {
     let mut a = client(1);
     let ra = submit(&mut a, "prompt A");
     a.state_mut().update_workspace(|ws| {
-        ((), ws.select_project(&ProjectId::from("docbert")))
+        (
+            (),
+            ws.select_project(
+                &"agent-0199b283-f06a-722b-8c75-476700ee1001"
+                    .parse()
+                    .unwrap(),
+            ),
+        )
     });
     a.state_mut().navigate_workspace(Route::NewRun);
     a.invalidate();
@@ -135,7 +137,7 @@ fn a_reply_after_switching_projects_does_not_steal_focus() {
         "heiko's launch is not shown on docbert's New run"
     );
     a.state_mut()
-        .apply_host_update(&started("run-a", "heiko", Some(&ra)), 10);
+        .apply_host_update(&started("run-a", Some(&ra)), 10);
     assert_eq!(route(&a), Route::NewRun);
 }
 
@@ -219,7 +221,7 @@ fn a_successful_launch_consumes_the_draft_once() {
     let mut a = client(1);
     let ra = submit(&mut a, "prompt A");
     a.state_mut()
-        .apply_host_update(&started("run-a", "heiko", Some(&ra)), 10);
+        .apply_host_update(&started("run-a", Some(&ra)), 10);
     assert_eq!(route(&a), Route::Run(RunId("run-a".into())));
     a.state_mut().navigate_workspace(Route::NewRun);
     a.invalidate();
@@ -247,7 +249,14 @@ fn an_issue_picked_for_one_project_is_not_sent_from_another() {
     assert_eq!(issue_label(&a).as_deref(), Some("is-14cd"));
 
     a.state_mut().update_workspace(|ws| {
-        ((), ws.select_project(&ProjectId::from("docbert")))
+        (
+            (),
+            ws.select_project(
+                &"agent-0199b283-f06a-722b-8c75-476700ee1001"
+                    .parse()
+                    .unwrap(),
+            ),
+        )
     });
     a.state_mut().navigate_workspace(Route::NewRun);
     a.settle();
@@ -259,14 +268,13 @@ fn an_issue_picked_for_one_project_is_not_sent_from_another() {
         events.iter().any(|e| matches!(
             e,
             WorkspaceEvent::NewRun { project, issue: None, .. }
-                if project.as_str() == "docbert"
+                if project.to_string() == "agent-0199b283-f06a-722b-8c75-476700ee1001"
         )),
         "{events:?}"
     );
 
-    a.state_mut().update_workspace(|ws| {
-        ((), ws.select_project(&ProjectId::from("heiko")))
-    });
+    a.state_mut()
+        .update_workspace(|ws| ((), ws.select_project(&OwnerId::Personal)));
     a.state_mut().navigate_workspace(Route::NewRun);
     a.settle();
     assert_eq!(issue_label(&a).as_deref(), Some("is-14cd"));
@@ -321,8 +329,13 @@ fn onboarding_returns_to_the_regular_composer_and_late_clones_never_launch() {
 #[test]
 fn a_checkout_is_explicit_on_desktop_and_phone_and_used_only_once() {
     for size in [DESKTOP, (390.0, 844.0)] {
-        let mut runner =
-            make_workspace_runner(1, size, &catalog(), "heiko", Route::NewRun);
+        let mut runner = make_workspace_runner(
+            1,
+            size,
+            &catalog(),
+            "personal",
+            Route::NewRun,
+        );
         runner.click("composer-checkout-picker").unwrap();
         runner.click("pick-checkout-org/docbert").unwrap();
         runner.set_composer("one change");

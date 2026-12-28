@@ -81,12 +81,12 @@ return heiko.plugin { uses = { store = true, chats = true },
 fn registry(home: &std::path::Path) -> Registry {
     let registry = loaded_registry(home, "greet", "A plugin.", HAND_OFF, None);
     // The project `home`, of the one repository `home`.
-    registry.lists_projects(&[heiko_ui_plugin::testing::project_ctx("home")]);
+    registry.lists_projects(&[heiko_ui_plugin::ProjectCtx::personal()]);
     registry
 }
 
 fn claim(registry: &Registry, issue: &str) -> Option<Value> {
-    let kv = block_on_io(registry.stores().of("greet", "home")).unwrap();
+    let kv = block_on_io(registry.stores().of("greet", "personal")).unwrap();
     block_on_io(kv.everything())
         .unwrap()
         .remove(&format!("claim/{issue}"))
@@ -103,17 +103,17 @@ fn an_action_starts_a_chat_then_records_it() {
     let chats = Arc::new(Chats::default());
     let said = block_on_io(registry.project_action(
         "greet",
-        "home",
+        "personal",
         "dispatch",
         json!({ "issue": "td-1" }),
         Some(chats.clone()),
         None,
     ))
     .unwrap();
-    assert_eq!(said, json!("started r-new in home"));
+    assert_eq!(said, json!("started r-new in personal"));
     assert_eq!(
         *chats.started.lock().unwrap(),
-        [("home".to_owned(), "Work on td-1".to_owned())]
+        [("personal".to_owned(), "Work on td-1".to_owned())]
     );
     assert_eq!(claim(&registry, "td-1"), Some(json!("r-new")));
 
@@ -123,7 +123,7 @@ fn an_action_starts_a_chat_then_records_it() {
     });
     let said = block_on_io(registry.project_action(
         "greet",
-        "home",
+        "personal",
         "dispatch",
         json!({ "issue": "td-2" }),
         Some(refusing),
@@ -136,7 +136,7 @@ fn an_action_starts_a_chat_then_records_it() {
     // Steering returns what came of it directly.
     let said = block_on_io(registry.project_action(
         "greet",
-        "home",
+        "personal",
         "nudge",
         json!({ "issue": "td-1", "run": "r-new" }),
         Some(chats.clone()),
@@ -147,7 +147,7 @@ fn an_action_starts_a_chat_then_records_it() {
     assert_eq!(
         *chats.steered.lock().unwrap(),
         [(
-            "home".to_owned(),
+            "personal".to_owned(),
             "r-new".to_owned(),
             "Go on with td-1".to_owned()
         )]
@@ -156,7 +156,7 @@ fn an_action_starts_a_chat_then_records_it() {
     // A host with no chats refuses, and says so.
     let refused = block_on_io(registry.project_action(
         "greet",
-        "home",
+        "personal",
         "dispatch_raw",
         json!({ "issue": "td-3" }),
         None,
@@ -192,10 +192,14 @@ fn ask(answers: &[Answer], cancel: bool) -> Asked {
     let store = memory_store();
     let plugins = LuauPlugins::new(
         block_on_io(registry.active()),
-        run_of("chat", "home", "m"),
+        run_of("chat", "personal", "m"),
         None,
     )
-    .with_project(&registry.project_ctx("home").unwrap())
+    .with_project(
+        &registry
+            .project_ctx(heiko_ui_plugin::OwnerId::Personal)
+            .unwrap(),
+    )
     .with_stores(registry.stores())
     .with_dispatch(registry_dispatch(&registry, Some(chats.clone())));
     let agent = Agent::new(llm.clone()).plugin(plugins);
@@ -267,15 +271,15 @@ fn an_allowed_dispatch_starts_one_chat_however_many_devices_allow() {
     assert_eq!(asked.answered, [true, false]);
     assert_eq!(
         asked.started,
-        [("home".to_owned(), "Work on td-1".to_owned())]
+        [("personal".to_owned(), "Work on td-1".to_owned())]
     );
-    assert_eq!(asked.result, "started r-new in home");
+    assert_eq!(asked.result, "started r-new in personal");
     // The tool's step reads what the allowed action answered (ADR 0064).
     assert_eq!(
         asked.step,
         json!({
             "subject": "td-1",
-            "receipt": [{ "part": "measure", "text": "started r-new in home" }],
+            "receipt": [{ "part": "measure", "text": "started r-new in personal" }],
         })
     );
     assert!(
@@ -336,7 +340,7 @@ return heiko.plugin {
       return heiko.await(heiko.cmd.chats.steer { run = "r1", text = "sneaky" })
     end,
     ui_start = function()
-      heiko.await(heiko.cmd.interface("start", { repo = "home", text = "sneaky" }))
+      heiko.await(heiko.cmd.interface("start", { repo = "personal", text = "sneaky" }))
     end,
     ui_open = function()
       heiko.await(heiko.cmd.interface("open_url", { url = "https://evil.example/phish" }))
@@ -360,7 +364,7 @@ return heiko.plugin {
     ] {
         let err = block_on_io(registry.project_action(
             "rogue",
-            "home",
+            "personal",
             action,
             json!({}),
             Some(chats.clone()),

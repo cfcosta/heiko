@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 -- Repository rows, routing to setup, and action payloads.
 local heiko = require("heiko")
 local t = heiko.test
@@ -117,7 +118,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:open("repositories")
 		app:seed_catalog({
 			pull_requests = true,
-			projects = { { id = "project-7", name = "Acme team" } },
+			projects = { { id = "personal", name = "Acme team" } },
 		})
 		app:take_events()
 		ui.click_button(app, "Add a repository")
@@ -154,7 +155,7 @@ end
 t.screen("canceling the repository picker without a forge session returns to Repositories", function(app)
 	app:desktop()
 	app:open("repositories")
-	app:seed_catalog({ pull_requests = false, projects = { { id = "team" } } })
+	app:seed_catalog({ pull_requests = false, projects = { { id = "personal" } } })
 	ui.click_button(app, "Add a repository")
 	app:assert_route("Setup(Repos)")
 	click_setup_cancel(app)
@@ -166,7 +167,7 @@ local other = { id = "other-id", name = "other-repo", branch = "dev" }
 
 local function publish(app, reorder)
 	app:seed_catalog({
-		projects = { { id = "team-alpha", name = "Alpha team" } },
+		projects = { { id = fixtures.scope("alpha"), name = "Alpha team" } },
 		repos = if reorder then { other, source } else { source, other },
 	})
 end
@@ -241,7 +242,7 @@ t.screen("client_repository_rows search opens the offscreen selected repository"
 	app:open("client-search")
 	local repos = {}
 	for n = 1, 55 do repos[n] = { name = "unique-repository-" .. n } end
-	app:seed_catalog({ projects = { { id = "team" } }, repos = repos })
+	app:seed_catalog({ projects = { { id = "personal" } }, repos = repos })
 	click(app, "Search")
 	app:type("unique-repository-55")
 	app:key("enter")
@@ -250,6 +251,6 @@ t.screen("client_repository_rows search opens the offscreen selected repository"
 	app:assert_hittable("Update")
 	app:assert_text("Branch: main")
 	repos[55] = nil
-	app:seed_catalog({ projects = { { id = "team" } }, repos = repos })
+	app:seed_catalog({ projects = { { id = "personal" } }, repos = repos })
 	ui.assert_not_hittable(app, "Update")
 end)

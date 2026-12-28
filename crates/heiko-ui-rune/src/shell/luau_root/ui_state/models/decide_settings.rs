@@ -90,7 +90,7 @@ impl EntryScope {
         };
         Self {
             route: workspace.route().clone(),
-            project: Some(workspace.project.0.clone()),
+            project: Some(workspace.project.to_string()),
             peer: state.client_scope.clone(),
             status_revision: digest((
                 placement,

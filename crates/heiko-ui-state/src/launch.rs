@@ -16,7 +16,7 @@
 
 use heiko_ai::message::ImageContent;
 use heiko_crdt::dot::ReplicaId;
-use heiko_ui_plugin::{ProjectId, RepoId};
+use heiko_ui_plugin::{OwnerId, RepoId};
 
 use crate::{models::ModelChoice, workspace::WorkspaceEvent};
 
@@ -47,7 +47,7 @@ pub enum Source {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaunchAsk {
-    pub project: ProjectId,
+    pub project: OwnerId,
     pub checkout: Option<RepoId>,
     pub prompt: String,
     pub model: ModelChoice,
@@ -75,7 +75,7 @@ impl Launch {
         WorkspaceEvent::NewRun {
             prompt: self.ask.prompt.clone(),
             model: self.ask.model.clone(),
-            project: self.ask.project.clone(),
+            project: self.ask.project,
             checkout: self.ask.checkout.clone(),
             images: self.ask.images().to_vec(),
             issue: self.ask.issue().map(str::to_owned),
@@ -176,7 +176,7 @@ impl Launches {
     /// The launches into `project`, oldest first.
     pub fn of_project<'a>(
         &'a self,
-        project: &'a ProjectId,
+        project: &'a OwnerId,
     ) -> impl Iterator<Item = &'a Launch> + 'a {
         self.list.iter().filter(move |l| &l.ask.project == project)
     }

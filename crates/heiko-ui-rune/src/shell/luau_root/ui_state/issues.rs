@@ -54,7 +54,7 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
             };
             Some((
                 issue.clone(),
-                Some(workspace.project.0.clone()).unwrap_or_default(),
+                workspace.project,
                 workspace
                     .issue_launch(issue)
                     .map(|launch| launch.state.clone()),
@@ -63,17 +63,14 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
     else {
         return;
     };
-    let found = (!project.is_empty())
-        .then(|| {
-            let at = AtProject::new(project.clone());
-            contributions_by(state, points::ISSUES, &at)
-                .into_iter()
-                .find_map(|(plugin, book)| {
-                    let issue = book.issue(&issue_id)?.clone();
-                    Some((plugin, book, issue))
-                })
-        })
-        .flatten();
+    let found =
+        contributions_by(state, points::ISSUES, &AtProject::new(project))
+            .into_iter()
+            .find_map(|(plugin, book)| {
+                let issue = book.issue(&issue_id)?.clone();
+                Some((plugin, book, issue))
+            });
+    let project = project.to_string();
     insert_view(
         map,
         "issue_detail",
@@ -128,7 +125,7 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
                 *view,
                 column.clone(),
                 filters.clone(),
-                Some(workspace.project.0.clone()).unwrap_or_default(),
+                workspace.project,
                 ws_runs,
             ))
         })?;
@@ -138,14 +135,11 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
         IssuesView::Board | IssuesView::Page(_) => "board",
     };
 
-    let book_entry = if project.is_empty() {
-        None
-    } else {
-        let at = AtProject::new(project.clone());
-        contributions_by(state, points::ISSUES, &at)
+    let book_entry =
+        contributions_by(state, points::ISSUES, &AtProject::new(project))
             .into_iter()
-            .next()
-    };
+            .next();
+    let project = project.to_string();
 
     let Some((book_plugin, book)) = book_entry else {
         let controls_revision =

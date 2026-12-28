@@ -13,7 +13,7 @@ local function make_catalog(models, default_model, global_settings, person)
 		agent = "coder",
 		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
 		projects = {
-			{ id = "heiko", name = "heiko" },
+			{ id = "personal", name = "heiko" },
 		},
 		repos = empty,
 		store = { path = "", size = "", sample_query = "" },

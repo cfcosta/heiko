@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::{Host, HostChannels, HostOut};
-use heiko_ui_plugin::ProjectId;
+use heiko_ui_plugin::OwnerId;
 use heiko_ui_state::{WorkspaceEvent, models::ModelChoice, update::HostUpdate};
 
 use crate::common::host::host;
@@ -19,18 +19,18 @@ use crate::common::host::host;
 /// A driven host on a script of `turns` replies, with an empty project.
 pub(crate) fn driven(
     turns: usize,
-) -> (std::sync::Arc<Host>, HostChannels, ProjectId) {
+) -> (std::sync::Arc<Host>, HostChannels, OwnerId) {
     let llm = (0..turns).fold(ScriptedModel::new(), |llm, n| {
         llm.turn(move |t| t.text(format!("done {n}")))
     });
     let (host, events) = host(llm);
-    let project = heiko_ui_plugin::ProjectId::personal();
+    let project = heiko_ui_plugin::OwnerId::Personal;
     let (host, channels) = host.drive(events);
     (host, channels, project)
 }
 
 pub(crate) fn new_run(
-    project: &ProjectId,
+    project: &OwnerId,
     request: &str,
     issue: Option<&str>,
 ) -> WorkspaceEvent {
@@ -38,7 +38,7 @@ pub(crate) fn new_run(
         checkout: None,
         prompt: "do the work".into(),
         model: ModelChoice::default(),
-        project: project.clone(),
+        project: *project,
         images: Vec::new(),
         issue: issue.map(str::to_owned),
         request: Some(request.into()),
@@ -93,7 +93,7 @@ fn the_same_launch_sent_twice_starts_one_run() {
 #[test]
 fn a_rejected_launch_is_answered_by_request_and_can_be_retried() {
     let (host, mut channels, project) = driven(2);
-    let nowhere = ProjectId::from("no-such-project");
+    let nowhere = heiko_ui_plugin::agents::AgentId::allocate().scope();
     channels.events_tx.send(new_run(&nowhere, "req-bad", None));
     let seen = updates(&host, &mut channels, Duration::from_secs(3));
     assert!(

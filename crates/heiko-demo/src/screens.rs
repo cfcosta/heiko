@@ -183,7 +183,11 @@ pub static SCREENS: &[(&str, Screen)] = &[
         );
     }),
     ("memory-import-banner", |ws, _| {
-        memory_at(ws, Some("docbert"), "notes")
+        memory_at(
+            ws,
+            Some("agent-0199b283-f06a-722b-8c75-476700ee1001"),
+            "notes",
+        )
     }),
     ("suggestions", |ws, _| {
         luau_project_page(ws, luau_names::SUGGESTIONS, "suggested", "personal")
@@ -759,7 +763,7 @@ fn plugin_page(
 ) {
     let mut params =
         BTreeMap::from([(heiko_ui_plugin::SCOPE.to_owned(), scope.to_owned())]);
-    params.insert("project".to_owned(), ws.project.0.clone());
+    params.insert("project".to_owned(), ws.project.to_string());
     nav(
         ws,
         Route::Plugin {
@@ -923,10 +927,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
     ws.synced
         .catalog
         .projects
-        .push(heiko_ui_state::catalog::Project::new(
-            owner.clone(),
-            "pr-triage",
-        ));
+        .push(heiko_ui_state::catalog::Project::new(owner, "pr-triage"));
     pin_plugin_data(ws, host, heiko_agents::NAME, PluginValue::typed(overview));
 
     let batch = Batch {

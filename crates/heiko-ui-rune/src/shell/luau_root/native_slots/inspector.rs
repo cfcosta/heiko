@@ -58,7 +58,7 @@ impl Inspector {
             let live_run = workspace.selected_client_run().run()?.clone();
             Some((
                 workspace.route().clone(),
-                Some(workspace.project.0.clone()),
+                Some(workspace.project.to_string()),
                 live_run,
             ))
         })?;

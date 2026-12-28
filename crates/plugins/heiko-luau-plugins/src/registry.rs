@@ -11,6 +11,7 @@ use std::{
 };
 
 use heiko_ui_plugin::{
+    OwnerId,
     PluginHost,
     ScopedHostCx,
     vcs::{Open, Repository, Vcs},
@@ -90,8 +91,7 @@ struct Shared {
     /// Heiko's shared data directory, as the host has it (`HostCx::dir`):
     /// a tempdir in tests so plugins never write into `~/.local/share/heiko/v2`.
     data: Option<PathBuf>,
-    projects:
-        RwLock<std::collections::BTreeMap<String, heiko_ui_plugin::ProjectCtx>>,
+    projects: RwLock<BTreeMap<OwnerId, heiko_ui_plugin::ProjectCtx>>,
     /// What runs' tools ask the person to allow, waiting for an answer.
     allows: crate::chats::Allows,
     /// The forms runs' tools ask the person, waiting for the answers.
@@ -166,7 +166,7 @@ struct State {
     /// Luau settings so catalog rebuilds unrelated to plugin stores avoid
     /// re-running Luau VMs.
     project_data: BTreeMap<
-        String,
+        OwnerId,
         (
             u64,
             std::time::Instant,
@@ -190,7 +190,7 @@ pub struct ActionTarget<'a> {
 }
 struct ActionSession {
     id: heiko_agent::tool::RunId,
-    owner: heiko_ui_plugin::SessionOwner,
+    owner: heiko_ui_plugin::OwnerId,
     checkout: Option<heiko_ui_plugin::RepoCtx>,
     state: serde_json::Value,
     delivery: Delivery,
@@ -367,26 +367,27 @@ impl Registry {
             .projects
             .write()
             .expect("not poisoned")
-            .insert(project.id.0.clone(), project.clone());
+            .insert(project.id, project.clone());
     }
 
     pub fn lists_projects(&self, projects: &[heiko_ui_plugin::ProjectCtx]) {
-        *self.0.projects.write().expect("not poisoned") = projects
-            .iter()
-            .map(|p| (p.id.0.clone(), p.clone()))
-            .collect();
+        *self.0.projects.write().expect("not poisoned") =
+            projects.iter().map(|p| (p.id, p.clone())).collect();
     }
 
-    pub fn project_ctx(&self, id: &str) -> Option<heiko_ui_plugin::ProjectCtx> {
+    pub fn project_ctx(
+        &self,
+        id: OwnerId,
+    ) -> Option<heiko_ui_plugin::ProjectCtx> {
         self.0
             .projects
             .read()
             .expect("not poisoned")
-            .get(id)
+            .get(&id)
             .cloned()
     }
 
-    pub(crate) fn project_at(&self, id: &str) -> crate::ProjectName {
+    pub(crate) fn project_at(&self, id: OwnerId) -> crate::ProjectName {
         self.project_ctx(id).map_or_else(
             || crate::ProjectName::unlisted(id),
             |project| crate::ProjectName::from(&project),
@@ -682,7 +683,7 @@ impl Registry {
     pub fn reach(
         &self,
         active: &Active,
-        project: Option<&str>,
+        project: Option<OwnerId>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
         fallback_model: Option<&str>,
     ) -> Arc<dyn crate::runtime::Reach> {
@@ -703,7 +704,7 @@ impl Registry {
     fn action_reach(
         &self,
         active: &Active,
-        project: Option<&str>,
+        project: Option<OwnerId>,
         checkout: Option<&heiko_ui_plugin::RepoCtx>,
         decide: Option<Arc<dyn heiko_decide::Decider>>,
         fallback_model: Option<&str>,
@@ -715,7 +716,7 @@ impl Registry {
             self,
             active,
             crate::place::Place {
-                owner: project.map(Into::into),
+                owner: project,
                 actor: None,
             },
             fallback_model,
@@ -724,7 +725,12 @@ impl Registry {
             forms,
             interface,
         );
-        self.with_files_at(&active.loaded.declaration, project, checkout, base)
+        self.with_files_at(
+            &active.loaded.declaration,
+            project.map(String::from).as_deref(),
+            checkout,
+            base,
+        )
     }
 
     /// The registry, calling hooks asked from outside the host's runtime
@@ -928,13 +934,13 @@ impl Registry {
     async fn project_context(
         &self,
         active: &Active,
-        project: &str,
+        project: OwnerId,
     ) -> crate::runtime::Context {
         let at = self.project_at(project);
         self.build_context(
             &active.loaded.declaration,
             active.settings.clone(),
-            Some(project),
+            Some(&at.id),
             serde_json::json!({"project":at.id}),
             at.value(),
             serde_json::json!({}),
@@ -1075,7 +1081,7 @@ impl Registry {
     async fn scoped_action_with_interface(
         &self,
         plugin: &str,
-        project: Option<&str>,
+        project: Option<OwnerId>,
         action: &str,
         args: serde_json::Value,
         chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
@@ -1123,7 +1129,7 @@ impl Registry {
             state.app = None;
             match project {
                 Some(project) => {
-                    state.project_data.remove(project);
+                    state.project_data.remove(&project);
                 }
                 None => state.project_data.clear(),
             }
@@ -1141,7 +1147,7 @@ impl Registry {
     /// What each active plugin keeps of the project with the id
     /// `project` (`project_data`), by plugin. One whose hook fails gives
     /// nothing, and says why.
-    pub async fn project_data(&self, project: &str) -> crate::ProjectValues {
+    pub async fn project_data(&self, project: OwnerId) -> crate::ProjectValues {
         let gen_before = self
             .0
             .project_data_gen
@@ -1150,7 +1156,7 @@ impl Registry {
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
             if let Some((cached_gen, at, cached_settings, cached)) =
-                state.project_data.get(project)
+                state.project_data.get(&project)
                 && *cached_gen == gen_before
                 && at.elapsed() < APP_EVERY
                 && *cached_settings == settings
@@ -1202,7 +1208,7 @@ impl Registry {
                 .expect("not poisoned")
                 .project_data
                 .insert(
-                    project.to_owned(),
+                    project,
                     (
                         gen_before,
                         std::time::Instant::now(),
@@ -1217,7 +1223,7 @@ impl Registry {
     /// heiko started, having found `runs` cut off: each active plugin's
     /// `recover` lets go of what it held for them, in each project of
     /// `projects` (ids), on its store there.
-    pub async fn recover(&self, projects: &[String], runs: &[String]) {
+    pub async fn recover(&self, projects: &[OwnerId], runs: &[String]) {
         let settings = (self.0.settings)();
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
@@ -1233,13 +1239,18 @@ impl Registry {
             let active = self.with_effective_settings(active, &settings);
             // Every project it keeps a store in, listed now or not
             // yet, as heiko starts before it lists them.
-            let mut all: Vec<String> = projects.to_vec();
-            for kept in self.0.stores.projects_of(&name).await {
-                if !all.contains(&kept) {
-                    all.push(kept);
-                }
-            }
-            for project in &all {
+            let mut all: std::collections::BTreeSet<OwnerId> =
+                projects.iter().copied().collect();
+            all.extend(
+                self.0
+                    .stores
+                    .projects_of(&name)
+                    .await
+                    .into_iter()
+                    .filter_map(|key| key.parse::<OwnerId>().ok()),
+            );
+
+            for project in all {
                 let context = self.project_context(&active, project).await;
                 let outcome = active
                     .loaded
@@ -1270,7 +1281,7 @@ impl Registry {
     async fn call_project_hook(
         &self,
         active: &Active,
-        project: &str,
+        project: OwnerId,
         hook: &crate::runtime::Hook,
         input: serde_json::Value,
     ) -> anyhow::Result<serde_json::Value> {
@@ -1297,7 +1308,7 @@ impl Registry {
 
     /// What the plugins keep of the project with the id `project`
     /// changed: its `project_data` is read again.
-    fn project_changed(&self, project: &str) {
+    fn project_changed(&self, project: OwnerId) {
         self.0
             .project_data_gen
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1306,7 +1317,7 @@ impl Registry {
             .write()
             .expect("not poisoned")
             .project_data
-            .remove(project);
+            .remove(&project);
     }
 
     /// Draws `plugin`'s page `page` of `params` as a fetched tree: of the
@@ -1334,9 +1345,15 @@ impl Registry {
         let Some(active) = self.plugin(plugin).await else {
             return failed(format!("{plugin} is not active"));
         };
-        let project = params
+        let project = match params
             .get(crate::ui::PROJECT_PARAM)
-            .filter(|project| !project.is_empty());
+            .map(|key| key.parse::<OwnerId>())
+            .transpose()
+        {
+            Ok(owner) => owner,
+            Err(error) => return failed(error.to_owned()),
+        };
+
         let mut context = match project {
             Some(project) => self.project_context(&active, project).await,
             None => self.app_context(&active).await,
@@ -1346,8 +1363,7 @@ impl Registry {
         if !drafts.is_empty() {
             input["drafts"] = serde_json::json!(drafts);
         }
-        let reach =
-            self.reach(&active, project.map(String::as_str), None, None);
+        let reach = self.reach(&active, project, None, None);
         let outcome = active
             .loaded
             .call(
@@ -1365,7 +1381,7 @@ impl Registry {
                     Some(project) => crate::ui::embed_project(
                         &outcome.value,
                         plugin,
-                        project,
+                        &project.to_string(),
                     ),
                     None => crate::ui::embed_app(&outcome.value, plugin),
                 };
@@ -1408,7 +1424,7 @@ impl Registry {
     {
         self.scoped_action_with_interface(
             plugin,
-            Some(project),
+            Some(project.parse().map_err(anyhow::Error::msg)?),
             action,
             args,
             chats,
@@ -1808,8 +1824,8 @@ impl Registry {
         let plugin = target.plugin;
         let session = &target.session;
         let run = session.as_ref().map(|session| &session.id);
-        let owner = session.as_ref().map(|session| session.owner.scope());
-        let project = owner.as_ref().map(|id| id.as_str());
+        let owner = session.as_ref().map(|session| session.owner);
+
         let checkout = session.as_ref().and_then(|s| s.checkout.as_ref());
         let empty = serde_json::json!({});
         let state = session.as_ref().map_or(&empty, |session| &session.state);
@@ -1825,7 +1841,7 @@ impl Registry {
             interface: None,
         };
         let agent = session.as_ref().is_some_and(|s| {
-            matches!(s.owner, heiko_ui_plugin::SessionOwner::Agent(_))
+            matches!(s.owner, heiko_ui_plugin::OwnerId::Agent(_))
         });
         let loaded = {
             let state = self.0.state.read().expect("not poisoned");
@@ -1859,7 +1875,7 @@ impl Registry {
                     Delivery::Live(live) => Some(live.clone()),
                     Delivery::Idle { .. } => None,
                 });
-        let at = project.map(|project| self.project_at(project));
+        let at = owner.map(|id| self.project_at(id));
         let mut info = serde_json::json!({ "id": run, "live": live.is_some(), "decide": decide.is_some() });
         if let Some(at) = &at {
             info["project"] = serde_json::json!(at.id);
@@ -1871,7 +1887,7 @@ impl Registry {
             .build_context(
                 &loaded.declaration,
                 crate::settings::effective(&loaded.declaration, settings).0,
-                project,
+                at.as_ref().map(|at| at.id.as_str()),
                 info,
                 at.as_ref().map_or(serde_json::Value::Null, |at| at.value()),
                 state.clone(),
@@ -1884,7 +1900,7 @@ impl Registry {
         };
         let reach = self.action_reach(
             &active_for_reach,
-            project,
+            owner,
             checkout,
             decide.clone(),
             None,
@@ -2363,7 +2379,7 @@ mod tests {
     async fn startup_waits_only_for_actions_on_its_own_plugin_and_session() {
         use futures_util::FutureExt;
         use heiko_agent::tool::RunId;
-        use heiko_ui_plugin::{SessionOrigin, SessionOwner};
+        use heiko_ui_plugin::{OwnerId, SessionOrigin};
         let home = tempfile::tempdir().unwrap();
         let registry = Registry::at(
             home.path().join("plugins"),
@@ -2376,7 +2392,7 @@ mod tests {
                 "notes",
                 id.clone(),
                 SessionOrigin {
-                    owner: SessionOwner::Personal,
+                    owner: OwnerId::Personal,
                     checkout: None,
                 },
                 &[],

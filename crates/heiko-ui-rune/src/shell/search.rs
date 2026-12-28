@@ -335,7 +335,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
 
     // 2. Project plugin pages (Memory, Constitution, Suggestions, MCP servers, etc.).
     let at = AtProject {
-        project: selected_project.clone(),
+        project: selected_project,
     };
     for (plugin, entry) in contributions_by(s, points::SIDEBAR_PROJECT, &at) {
         if entry.label.eq_ignore_ascii_case("Issues") {
@@ -366,7 +366,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
 
     // 4. Project issues (match by title or id).
     let at = AtProject {
-        project: selected_project.clone(),
+        project: selected_project,
     };
     for (_plugin, book) in contributions_by(s, points::ISSUES, &at) {
         for issue in &book.issues {
@@ -395,11 +395,11 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     if !query.is_empty() {
         s.with_workspace(|ws| {
             for proj in ws.synced.catalog.listed_projects() {
-                if matches(&proj.name) || matches(proj.id.as_str()) {
+                if matches(&proj.name) || matches(&proj.id.to_string()) {
                     push_result(
                         proj.name.clone(),
                         "project",
-                        SearchTarget::Project(proj.id.0.clone()),
+                        SearchTarget::Project(proj.id.to_string()),
                     );
                 }
             }

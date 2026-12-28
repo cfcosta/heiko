@@ -809,7 +809,10 @@ mod tests {
             }
             21 => {
                 let mut catalog = Catalog::default();
-                let mut project = crate::catalog::Project::default();
+                let mut project = crate::catalog::Project::new(
+                    heiko_ui_plugin::OwnerId::Personal,
+                    "Personal",
+                );
                 project.plugins.insert(plugin, value());
                 catalog.projects.push(project);
                 HostUpdate::catalog(catalog)

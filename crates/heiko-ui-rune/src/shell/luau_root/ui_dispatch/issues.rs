@@ -170,23 +170,19 @@ fn update_board_route(
     }
 }
 
-fn active_board_project(state: &RuneShellState) -> Option<String> {
+fn active_board_project(
+    state: &RuneShellState,
+) -> Option<heiko_ui_plugin::OwnerId> {
     state.with_workspace(|ws| {
-        matches!(ws.route(), Route::Issues { .. })
-            .then(|| Some(ws.project.0.clone()))
-            .flatten()
-            .filter(|id| !id.is_empty())
+        matches!(ws.route(), Route::Issues { .. }).then_some(ws.project)
     })
 }
 
 fn live_issue_book(
     state: &RuneShellState,
-    project: &str,
+    project: &heiko_ui_plugin::OwnerId,
 ) -> Option<(&'static str, IssueBook)> {
-    if project.is_empty() {
-        return None;
-    }
-    let at = AtProject::new(project.to_owned());
+    let at = AtProject::new(*project);
     contributions_by(state, points::ISSUES, &at)
         .into_iter()
         .next()
@@ -194,13 +190,10 @@ fn live_issue_book(
 
 fn find_live_issue(
     state: &RuneShellState,
-    project: &str,
+    project: heiko_ui_plugin::OwnerId,
     issue_id: &str,
 ) -> Option<(&'static str, IssueBook, IssueHead)> {
-    if project.is_empty() {
-        return None;
-    }
-    let at = AtProject::new(project.to_owned());
+    let at = AtProject::new(project);
     for (plugin, book) in contributions_by(state, points::ISSUES, &at) {
         if let Some(issue) = book.issue(issue_id) {
             return Some((plugin, book.clone(), issue.clone()));
@@ -214,14 +207,14 @@ fn resolve_live_issue(
     project: &str,
     issue_id: &str,
 ) -> Option<(&'static str, IssueBook, IssueHead)> {
-    let on_route = state.with_workspace(|ws| {
-        matches!(ws.route(), Route::Issue { issue } if issue == issue_id)
-            && ws.project.0 == project
-    });
-    if !on_route || project.is_empty() {
+    let owner = state.with_workspace(|ws| {
+        matches!(ws.route(), Route::Issue {issue} if issue == issue_id)
+            .then_some(ws.project)
+    })?;
+    if owner.to_string() != project {
         return None;
     }
-    find_live_issue(state, project, issue_id)
+    find_live_issue(state, owner, issue_id)
 }
 
 fn launch_issue_run(state: &mut RuneShellState, issue_id: String, title: &str) {
@@ -269,7 +262,7 @@ fn apply_board_open_view(state: &mut RuneShellState, view_id: &str) {
         let mut params = entry.link.params.clone();
         params
             .entry(PROJECT_PARAM.to_owned())
-            .or_insert_with(|| project.clone());
+            .or_insert_with(|| project.to_string());
         let base_id =
             digest((&target_plugin, &entry.link.page, &params, &entry.label));
         let id = if seen_ids.contains(&base_id) {

@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 -- Drive the real chooser callback with synthetic paths. No filesystem
 -- import is made by the scripted host.
 local t = require("heiko").test
@@ -75,7 +76,7 @@ t.screen("local repository workflow survives a catalog replacement during the ch
 	app:open("repositories")
 	app:take_events()
 	choose(app)
-	app:seed_catalog({ projects = { { id = "replacement", name = "heiko-agent" } } })
+	app:seed_catalog({ projects = { { id = fixtures.scope("beta"), name = "heiko-agent" } } })
 	app:take_events()
 	local attempt = import(app, "/tmp/local checkout")
 	reply(app, attempt, "Added")
@@ -84,9 +85,9 @@ t.screen("local repository workflow survives a catalog replacement during the ch
 end)
 
 local third_projects = {
-	{id = "team-alpha", name = "Alpha team"},
-	{id = "team-beta", name = "Beta team"},
-	{id = "team-gamma", name = "Gamma team"},
+	{id = fixtures.scope("alpha"), name = "Alpha team"},
+	{id = fixtures.scope("beta"), name = "Beta team"},
+	{id = fixtures.scope("gamma"), name = "Gamma team"},
 }
 
 local function third_project(app, phone)

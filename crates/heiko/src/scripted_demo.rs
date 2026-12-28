@@ -213,7 +213,7 @@ fn build_demo_api(
             push_effect(
                 &q,
                 DemoEffect::HostUpdate(Box::new(HostUpdate::started(
-                    run_from_spec(&spec),
+                    run_from_spec(&spec).map_err(mlua::Error::external)?,
                     spec["request"].as_str().map(str::to_owned),
                 ))),
             );
@@ -278,7 +278,7 @@ fn build_demo_api(
     Ok(api)
 }
 
-fn run_from_spec(spec: &Value) -> RunView {
+fn run_from_spec(spec: &Value) -> Result<RunView, String> {
     let id = spec["id"].as_str().unwrap_or("demo-1");
     let title = spec["title"].as_str().unwrap_or("Demo run");
     let agent = spec["agent"].as_str().unwrap_or("coder");
@@ -297,14 +297,14 @@ fn run_from_spec(spec: &Value) -> RunView {
         model,
         &messages,
     );
-    heiko_demo::fixtures::set_origin(&mut view, spec);
+    heiko_demo::fixtures::set_origin(&mut view, spec)?;
     // The launch request the run answers (issue #102).
     view.status = match spec["status"].as_str() {
         Some("done") => RunStatus::Finished(StopReason::Stop),
         Some("cancelled") => RunStatus::Finished(StopReason::Cancelled),
         _ => RunStatus::Running,
     };
-    view
+    Ok(view)
 }
 
 #[cfg(test)]
@@ -330,7 +330,7 @@ mod tests {
                 .iter()
                 .find(|r| r.id.0.as_ref() == "demo-1")
                 .unwrap();
-            assert_eq!(run.project, heiko_ui_plugin::ProjectId::personal());
+            assert_eq!(run.project, heiko_ui_plugin::OwnerId::Personal);
             assert_eq!(
                 run.checkout.as_ref(),
                 Some(&catalog.repo("acme/api").unwrap().id)

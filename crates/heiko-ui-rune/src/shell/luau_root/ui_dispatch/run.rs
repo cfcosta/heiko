@@ -176,7 +176,7 @@ fn apply_new_run_launch(
         if !matches!(ws.route(), Route::NewRun) {
             return false;
         }
-        let project = ws.project.clone();
+        let project = ws.project;
         ws.launches.get(request).is_some_and(|launch| {
             launch.ask.project == project
                 && (!matches!(op, LaunchOp::Edit)

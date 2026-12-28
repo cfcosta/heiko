@@ -4,7 +4,7 @@
 //! host fills it from its agents and plugin crates; `heiko_demo` has
 //! an example.
 
-use heiko_ui_plugin::{PluginValue, ProjectId, RepoId};
+use heiko_ui_plugin::{OwnerId, PluginValue, RepoId};
 use serde::{Deserialize, Serialize};
 
 #[derive(
@@ -168,17 +168,17 @@ impl Catalog {
         self.listed().any(|repo| repo.name == name)
     }
 
-    pub fn project(&self, id: &ProjectId) -> Option<&Project> {
+    pub fn project(&self, id: &OwnerId) -> Option<&Project> {
         self.projects.iter().find(|project| &project.id == id)
     }
 
-    pub fn project_mut(&mut self, id: &ProjectId) -> Option<&mut Project> {
+    pub fn project_mut(&mut self, id: &OwnerId) -> Option<&mut Project> {
         self.projects.iter_mut().find(|project| &project.id == id)
     }
 
     /// What `id` is called: the project's name, or nothing when the
     /// catalog has none such.
-    pub fn project_name(&self, id: &ProjectId) -> &str {
+    pub fn project_name(&self, id: &OwnerId) -> &str {
         self.project(id).map_or("", |project| &project.name)
     }
 
@@ -187,7 +187,7 @@ impl Catalog {
     }
 
     /// Whether `id` is one of the person's projects.
-    pub fn is_listed_project(&self, id: &ProjectId) -> bool {
+    pub fn is_listed_project(&self, id: &OwnerId) -> bool {
         self.listed_projects().any(|project| &project.id == id)
     }
 

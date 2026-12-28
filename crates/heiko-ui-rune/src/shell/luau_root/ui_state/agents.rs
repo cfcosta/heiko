@@ -171,7 +171,7 @@ fn events_label(count: usize) -> String {
 
 pub(crate) fn live_chat_run(
     ws: &HeadlessWorkspace,
-    project_id: &str,
+    project_id: heiko_ui_plugin::OwnerId,
     chat: Option<&str>,
 ) -> Option<String> {
     let chat = chat.map(str::trim).filter(|id| !id.is_empty())?;
@@ -182,7 +182,7 @@ pub(crate) fn live_chat_run(
             .runs
             .iter()
             .find(|r| r.id == run_id)
-            .is_none_or(|r| r.project.as_str() != project_id)
+            .is_none_or(|r| r.project != project_id)
     {
         return None;
     }
@@ -209,8 +209,8 @@ fn capture_agents_overview(
     let mut waits = 0usize;
 
     for agent in overview.agents.iter().take(64) {
-        let project_id = agent.id.scope().0;
-        let chat_run_id = live_chat_run(ws, &project_id, agent.chat.as_deref());
+        let owner = agent.id.scope();
+        let chat_run_id = live_chat_run(ws, owner, agent.chat.as_deref());
         let status = status_str(&agent.status);
         let can_allow_more = status == "at_cap";
         waits = waits.saturating_add(waits_on_you(agent, false));
@@ -333,16 +333,14 @@ pub(crate) fn notice_surface_and_filter(
     }
     match ws.route() {
         Route::Inbox { done: false, .. } => {
-            let filter = overview
-                .owner(ws.project.as_str())
-                .map(|a| a.id.to_string());
+            let filter = overview.owner(ws.project).map(|a| a.id.to_string());
             Some(("inbox", filter))
         }
         Route::Run(id) => {
             let run = ws.synced.runs.iter().find(|run| run.id == *id)?;
             Some((
                 "inspector",
-                Some(overview.owner(run.project.as_str())?.id.to_string()),
+                Some(overview.owner(run.project)?.id.to_string()),
             ))
         }
         _ => None,
@@ -630,22 +628,22 @@ pub(crate) fn wakes_active_placement(
         plugin_route_params(ws, AGENTS_PLUGIN, AGENTS_OVERVIEW_PAGE)
         && params.get(SECTION_PARAM).map(String::as_str) == Some(WAKES_SECTION)
     {
-        let project_id = params.get("project")?.as_str();
+        let project_id = params.get("project")?.parse().ok()?;
         return Some((
             "full_page",
             overview.owner(project_id)?.id.to_string(),
-            project_id.to_owned(),
+            project_id.to_string(),
         ));
     }
     let Route::Run(run_id) = ws.route() else {
         return None;
     };
     let run = ws.synced.runs.iter().find(|r| r.id == *run_id)?;
-    let scope = run.project.as_str();
+    let scope = run.project;
     Some((
         "inspector_preview",
         overview.owner(scope)?.id.to_string(),
-        scope.to_owned(),
+        scope.to_string(),
     ))
 }
 
@@ -699,7 +697,7 @@ fn capture_agent_wakes(
 ) -> Option<AgentWakesState> {
     let overview = ph::read_overview(ws)?;
     let (placement, actor, project_id) = wakes_active_placement(ws, &overview)?;
-    let agent = overview.owner(&project_id)?;
+    let agent = overview.owner(project_id.parse().ok()?)?;
 
     let total_count =
         agent.triggers.len().saturating_add(agent.scheduled.len());

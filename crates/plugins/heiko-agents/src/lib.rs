@@ -386,10 +386,8 @@ impl Overview {
     }
 
     /// Identity is shared by all of an agent's sessions.
-    pub fn owner(&self, scope: &str) -> Option<&Agent> {
-        self.agents
-            .iter()
-            .find(|agent| agent.id.scope().as_str() == scope)
+    pub fn owner(&self, scope: heiko_ui_plugin::OwnerId) -> Option<&Agent> {
+        self.agents.iter().find(|agent| agent.id.scope() == scope)
     }
 
     pub fn agent(&self, name: &str) -> Option<&Agent> {

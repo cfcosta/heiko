@@ -231,7 +231,7 @@ fn only_an_agents_runs_have_its_tools() {
         let project = if named {
             f.agents.identity("triage").unwrap().context()
         } else {
-            heiko_ui_plugin::testing::project_ctx("personal")
+            heiko_ui_plugin::ProjectCtx::personal()
         };
         RunCtx {
             checkout: (!named).then(|| RepoCtx {

@@ -5,7 +5,7 @@ use heiko_agent::tool::RunId;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    host::ProjectId,
+    host::OwnerId,
     manifest::{Point, PointCx},
     tree::Node,
     view::{NavEntry, PluginStatus, RunInfo, Waiting},
@@ -25,25 +25,23 @@ impl PointCx for AtApp {
 /// A project (ADR 0075): the scope of a plugin's data and pages.
 #[derive(Debug, Clone)]
 pub struct AtProject {
-    pub project: ProjectId,
+    pub project: OwnerId,
 }
 
 impl AtProject {
-    pub fn new(project: impl Into<ProjectId>) -> Self {
-        Self {
-            project: project.into(),
-        }
+    pub fn new(project: OwnerId) -> Self {
+        Self { project }
     }
 }
 
 impl PointCx for AtProject {
     fn key(&self) -> String {
-        self.project.0.clone()
+        self.project.to_string()
     }
 
     fn wire(&self) -> Option<AtKey> {
         Some(AtKey::Project {
-            project: self.project.clone(),
+            project: self.project,
         })
     }
 }

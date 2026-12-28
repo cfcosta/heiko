@@ -553,7 +553,7 @@ fn a_checkout_shares_unchanged_connections_with_new_sessions() {
     let empty = Fixture::new(None);
     let run = heiko_ui_plugin::RunCtx {
         checkout: None,
-        project: heiko_ui_plugin::testing::project_ctx("personal"),
+        project: heiko_ui_plugin::ProjectCtx::personal(),
         model: "m".into(),
         tier: None,
         effort: None,

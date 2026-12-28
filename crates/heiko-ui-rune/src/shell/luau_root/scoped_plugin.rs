@@ -44,8 +44,8 @@ impl Scope {
             && self.peer == state.client_scope
             && state.with_workspace(|workspace| {
                 workspace.route() == &self.route
-                    && Some(workspace.project.as_str())
-                        == self.project.as_deref()
+                    && self.project.as_ref()
+                        == Some(&workspace.project.to_string())
             })
             && (self.setup_revision.is_none()
                 || crate::plugins::plugin_setup_steps(state).iter().any(

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use heiko_ui_plugin::{
-    ProjectId,
+    OwnerId,
     agents::{
         AgentId,
         work::{Brief, IssueId, Request, Tracker, Update},
@@ -26,7 +26,7 @@ impl Registry {
 impl WeakRegistry {
     async fn issue_hook(
         &self,
-        owner: &ProjectId,
+        owner: &OwnerId,
         hook: Hook,
         input: Value,
     ) -> anyhow::Result<Value> {
@@ -41,10 +41,10 @@ impl WeakRegistry {
                 anyhow::anyhow!("Local issue tracker is unavailable")
             })?;
         let result = host
-            .call_project_hook(&tracker, owner.as_str(), &hook, input)
+            .call_project_hook(&tracker, *owner, &hook, input)
             .await?;
         if !matches!(hook, Hook::ProjectData) {
-            host.project_changed(owner.as_str());
+            host.project_changed(*owner);
         }
         Ok(result)
     }
@@ -53,7 +53,7 @@ impl WeakRegistry {
 impl Tracker for WeakRegistry {
     fn record<'a>(
         &'a self,
-        owner: &'a ProjectId,
+        owner: &'a OwnerId,
         update: Update,
     ) -> HostFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
@@ -69,7 +69,7 @@ impl Tracker for WeakRegistry {
 
     fn lookup<'a>(
         &'a self,
-        owner: &'a ProjectId,
+        owner: &'a OwnerId,
         issue: &'a IssueId,
     ) -> HostFuture<'a, anyhow::Result<Option<IssueHead>>> {
         Box::pin(async move {

@@ -112,7 +112,7 @@ pub(super) fn replace_catalog_projects(
 pub(super) fn demo_run_view(
     id: impl Into<std::sync::Arc<str>>,
     label: impl Into<String>,
-    project: &str,
+    project: heiko_ui_plugin::OwnerId,
 ) -> heiko_ui_state::view::RunView {
     let mut run = heiko_ui_state::view::RunView::new(
         heiko_agent::tool::RunId(id.into()),
@@ -120,7 +120,7 @@ pub(super) fn demo_run_view(
         "coder",
         "model",
     );
-    run.project = project.into();
+    run.project = project;
     run
 }
 
@@ -661,6 +661,10 @@ impl RuneSession {
                     self.runner.state_mut().navigate_workspace(WsRoute::Models);
                     true
                 }
+                "active" => {
+                    self.runner.state_mut().navigate_workspace(WsRoute::Active);
+                    true
+                }
                 "new-run" => {
                     self.runner.state_mut().navigate_workspace(WsRoute::NewRun);
                     true
@@ -669,7 +673,7 @@ impl RuneSession {
                     let state = self.runner.state_mut();
                     if client == "repository-add-third" {
                         state.update_workspace(|ws| {
-                            ((), ws.select_project(&"team-gamma".into()))
+                            ((), ws.select_project(&"agent-0199b283-f06a-722b-8c75-476700ee0005".parse().unwrap()))
                         });
                     }
                     state.navigate_workspace(WsRoute::Repositories);
@@ -1280,7 +1284,7 @@ fn build_seeded_run(
         spec["agent"].as_str().unwrap_or("coder"),
         spec["model"].as_str().unwrap_or("gpt-6.2-sol"),
     );
-    crate::fixtures::set_origin(&mut view, spec);
+    crate::fixtures::set_origin(&mut view, spec)?;
     if matches!(spec["inbox_status"].as_str(), Some("waiting" | "done")) {
         view.status = heiko_ui_state::view::RunStatus::Finished(
             heiko_agent::event::StopReason::Stop,
@@ -1376,7 +1380,10 @@ mod event_tests {
         else {
             panic!("expected plugin settings");
         };
-        params.insert("scope".to_owned(), "docbert".to_owned());
+        params.insert(
+            "scope".to_owned(),
+            "agent-0199b283-f06a-722b-8c75-476700ee1001".to_owned(),
+        );
         let state = session.runner.state_mut();
         state
             .pending_workspace_events
@@ -1397,7 +1404,7 @@ mod event_tests {
             fetch["action"]["fields"]
                 .as_str()
                 .unwrap()
-                .contains("/docbert/")
+                .contains("/agent-0199b283-f06a-722b-8c75-476700ee1001/")
         );
         assert_eq!(changed.as_array().unwrap().len(), 2);
         assert_eq!(session.handle(json!({"op":"events"})).unwrap(), changed);

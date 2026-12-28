@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 -- Ported run header, status banners, review entry, and unavailable fallback.
 local heiko = require("heiko")
 local t = heiko.test
@@ -6,7 +7,7 @@ local function setup_catalog(app)
 	app:seed_catalog({
 		projects = {
 			{ id = "personal", name = "Alpha" },
-			{ id = "proj-b", name = "Beta" },
+			{ id = fixtures.scope("beta"), name = "Beta" },
 		},
 		repos = { { id = "alpha-code", name = "alpha" } },
 	})
@@ -167,7 +168,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 	app:seed_run({
 		id = "run-vanish",
 		title = "Other project run",
-		project = "proj-b",
+		project = fixtures.scope("beta"),
 		prompt = "Elsewhere",
 	})
 	t.equal(has_text(app, "Replacement live run", 244), false, "no stale title when unavailable")

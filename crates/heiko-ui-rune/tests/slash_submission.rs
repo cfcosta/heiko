@@ -1,6 +1,6 @@
 use hegel::{TestCase, generators as gs};
 use heiko_agent::{event::StopReason, tool::RunId};
-use heiko_ui_plugin::ProjectId;
+use heiko_ui_plugin::OwnerId;
 use heiko_ui_rune::{RuneShellState, ShellAction};
 use heiko_ui_state::{
     catalog::{Catalog, Project},
@@ -11,13 +11,14 @@ use heiko_ui_state::{
     workspace::WorkspaceEvent,
 };
 
-const PROJECTS: [&str; 2] = ["first", "second"];
+const PROJECTS: [&str; 2] =
+    ["personal", "agent-0199b283-f06a-722b-8c75-476700ee0004"];
 const RUNS: [[&str; 2]; 2] = [["a", "b"], ["c", "d"]];
 
 fn seed(shell: &mut RuneShellState, project: usize) {
     for name in RUNS[project] {
         let mut run = RunView::new(RunId(name.into()), name, "coder", "one");
-        run.project = ProjectId::from(PROJECTS[project]);
+        run.project = PROJECTS[project].parse().unwrap();
         run.status = RunStatus::Finished(StopReason::Stop);
         run.items.push(Item::Text("Synthetic output".into()));
         shell.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
@@ -109,7 +110,7 @@ fn drain(
                 ..
             } => {
                 let submission = Submission {
-                    target: Target::New(project.0),
+                    target: Target::New(project.to_string()),
                     prompt,
                     model: model.model,
                 };
@@ -152,7 +153,7 @@ enum Step {
 fn a_read_preview_does_not_redirect_a_submission_to_the_next_unread_session() {
     let mut shell = RuneShellState::new_workspace(1440.0);
     let catalog = Catalog {
-        projects: vec![Project::new(PROJECTS[0], PROJECTS[0])],
+        projects: vec![Project::new(OwnerId::Personal, "first")],
         ..Catalog::default()
     };
     shell.apply_host_update(&HostUpdate::catalog(catalog), 0);
@@ -195,7 +196,9 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     );
     let mut shell = RuneShellState::new_workspace(1440.0);
     let mut catalog = Catalog {
-        projects: PROJECTS.map(|id| Project::new(id, id)).into(),
+        projects: PROJECTS
+            .map(|id| Project::new(id.parse().unwrap(), id))
+            .into(),
         ..Catalog::default()
     };
     catalog
@@ -206,7 +209,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     seed(&mut shell, 0);
     seed(&mut shell, 1);
     let mut project = 0;
-    shell.select_workspace_project(&ProjectId::from(PROJECTS[project]));
+    shell.select_workspace_project(&PROJECTS[project].parse().unwrap());
     let mut surface = Surface::Preview(0);
     let mut present = [true; 2];
     let mut unread = [[true; 2]; 2];
@@ -219,9 +222,9 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
         match step {
             SwitchProject => {
                 project ^= 1;
-                shell.select_workspace_project(&ProjectId::from(
-                    PROJECTS[project],
-                ));
+                shell.select_workspace_project(
+                    &PROJECTS[project].parse().unwrap(),
+                );
                 navigate(&mut shell, project, surface);
             }
             Open(next) => {
@@ -235,9 +238,9 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
             DropPreviews => {
                 present[project] = false;
                 shell.update_workspace(|ws| {
-                    ws.synced
-                        .runs
-                        .retain(|run| run.project.0 != PROJECTS[project]);
+                    ws.synced.runs.retain(|run| {
+                        run.project.to_string() != PROJECTS[project]
+                    });
                     ((), Vec::new())
                 });
                 surface = Surface::Preview(0);

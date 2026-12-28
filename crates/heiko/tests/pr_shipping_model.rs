@@ -984,7 +984,7 @@ fn issue_48_empty_github_remote_without_base_branch_refused_before_push() {
     let data = tempfile::tempdir().unwrap();
     let (host, mut events) = open_host(llm.clone(), forge.clone(), data.path());
 
-    let project = heiko_ui_plugin::ProjectId::personal();
+    let project = heiko_ui_plugin::OwnerId::Personal;
     let repo = host
         .block_on(host.clone_from_forge("cfcosta/empty"))
         .unwrap();

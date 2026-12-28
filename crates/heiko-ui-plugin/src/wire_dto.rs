@@ -21,10 +21,8 @@ pub mod agents {
     }
 
     impl OverviewData {
-        pub fn owner(&self, scope: &str) -> Option<&AgentData> {
-            self.agents
-                .iter()
-                .find(|agent| agent.id.scope().as_str() == scope)
+        pub fn owner(&self, scope: crate::OwnerId) -> Option<&AgentData> {
+            self.agents.iter().find(|agent| agent.id.scope() == scope)
         }
     }
     #[derive(Debug, Deserialize)]

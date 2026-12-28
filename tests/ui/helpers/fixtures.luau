@@ -6,6 +6,8 @@ local fixtures = {}
 -- Identity and scope come from the host. Test labels are used only
 -- when assembling fixtures, so actions must address a distinct value.
 local ids = {
+    ["docbert"]="0199b283-f06a-722b-8c75-476700ee1001",
+    ["homelab"]="0199b283-f06a-722b-8c75-476700ee1002",
     ["triage-bot"]="0199b283-f06a-722b-8c75-476700ee0000",
     ["release-bot"]="0199b283-f06a-722b-8c75-476700ee0001",
     ["pr-triage"]="0199b283-f06a-722b-8c75-476700ee0002",
@@ -127,7 +129,7 @@ function fixtures.seed_alpha_beta(app)
 	app:seed_catalog({
 		projects = {
 			-- Keep the default workspace second so catalog order cannot select it.
-			{ id = "proj-b", name = "Beta" },
+			{ id = fixtures.scope("beta"), name = "Beta" },
 			{ id = "personal", name = "Alpha" },
 		},
 	})

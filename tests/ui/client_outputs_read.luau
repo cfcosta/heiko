@@ -48,7 +48,7 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 
 	app:host_update(make_catalog({
 		{ id = "personal", name = "Personal" },
-		{ id = "other-project", name = "other-project" },
+		{ id = fixtures.scope("beta"), name = "other-project" },
 	}))
 	app:host_update({
 		Run = make_run("run-alpha", "personal", {
@@ -69,7 +69,7 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 		}),
 	})
 	app:host_update({
-		Run = make_run("run-foreign", "other-project", {
+		Run = make_run("run-foreign", fixtures.scope("beta"), {
 			make_output("run-foreign", "reports/summary.md", "Foreign secret report", nil, 300, 1, nil),
 		}),
 	})
@@ -92,7 +92,7 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 				["heiko-outputs"] = { stale = true },
 			},
 		},
-		{ id = "other-project", name = "other-project" },
+		{ id = fixtures.scope("beta"), name = "other-project" },
 	}))
 	app:host_update({
 		Run = make_run("run-beta", "personal", {
@@ -136,7 +136,7 @@ t.screen("client_outputs_read: stale click after project switch or revoked acces
 
 	app:host_update(make_catalog({
 		{ id = "personal", name = "Personal" },
-		{ id = "other-project", name = "other-project" },
+		{ id = fixtures.scope("beta"), name = "other-project" },
 	}))
 	app:host_update({
 		Run = make_run("run-alpha", "personal", {
@@ -144,7 +144,7 @@ t.screen("client_outputs_read: stale click after project switch or revoked acces
 		}),
 	})
 	app:host_update({
-		Run = make_run("run-foreign", "other-project", {
+		Run = make_run("run-foreign", fixtures.scope("beta"), {
 			make_output("run-foreign", "reports/summary.md", "Foreign output", nil, 300, 1, nil),
 		}),
 	})
@@ -153,7 +153,7 @@ t.screen("client_outputs_read: stale click after project switch or revoked acces
 
 	-- The current owner disappeared from the catalog. Keep other outputs private.
 	app:host_update(make_catalog({
-		{ id = "other-project", name = "other-project" },
+		{ id = fixtures.scope("beta"), name = "other-project" },
 	}))
 	app:take_events()
 	t.equal(has_text(app, "Outputs are unavailable for this project.", 244), true, "denied state shown")

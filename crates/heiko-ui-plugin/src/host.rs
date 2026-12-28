@@ -40,83 +40,97 @@ impl std::fmt::Display for RepoId {
     }
 }
 
-/// A project's own id: given once, when the project is made, and kept
-/// when it is renamed. A plugin keys what it keeps for a project on it:
-/// its store, its settings' copy, its pages.
+/// A local tracker, its files and preferences belong to the person
+/// or to one registered agent. Labels and checkout paths carry no
+/// authority. JSON keys, stored records and phone messages all use
+/// the same canonical spelling.
 #[derive(
     Debug,
     Clone,
+    Copy,
     PartialEq,
     Eq,
     PartialOrd,
     Ord,
     Hash,
-    Default,
     Serialize,
     Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
 )]
-#[serde(transparent)]
-#[cbor(transparent)]
-pub struct ProjectId(#[n(0)] pub String);
-
-impl ProjectId {
-    pub fn personal() -> Self {
-        Self("personal".to_owned())
-    }
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+#[serde(try_from = "String", into = "String")]
+pub enum OwnerId {
+    Personal,
+    Agent(crate::agents::AgentId),
 }
 
-impl std::fmt::Display for ProjectId {
+impl std::fmt::Display for OwnerId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        match self {
+            Self::Personal => f.write_str("personal"),
+            Self::Agent(id) => write!(f, "agent-{id}"),
+        }
     }
 }
 
-impl PartialEq<str> for ProjectId {
-    fn eq(&self, other: &str) -> bool {
-        self.0 == other
+impl std::str::FromStr for OwnerId {
+    type Err = &'static str;
+
+    fn from_str(key: &str) -> Result<Self, Self::Err> {
+        match key {
+            "personal" => Ok(Self::Personal),
+            _ => key
+                .strip_prefix("agent-")
+                .ok_or("invalid owner")?
+                .parse()
+                .map(Self::Agent),
+        }
     }
 }
 
-impl PartialEq<&str> for ProjectId {
-    fn eq(&self, other: &&str) -> bool {
-        self.0 == *other
+impl TryFrom<String> for OwnerId {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        value.parse()
     }
 }
 
-impl PartialEq<String> for ProjectId {
-    fn eq(&self, other: &String) -> bool {
-        &self.0 == other
+impl From<OwnerId> for String {
+    fn from(id: OwnerId) -> Self {
+        id.to_string()
     }
 }
 
-impl From<String> for ProjectId {
-    fn from(id: String) -> Self {
-        Self(id)
+impl<C> minicbor::Encode<C> for OwnerId {
+    fn encode<W: minicbor::encode::Write>(
+        &self,
+        e: &mut minicbor::Encoder<W>,
+        _: &mut C,
+    ) -> Result<(), minicbor::encode::Error<W::Error>> {
+        e.str(&self.to_string())?;
+        Ok(())
     }
 }
 
-impl From<&str> for ProjectId {
-    fn from(id: &str) -> Self {
-        Self(id.to_owned())
+impl<'b, C> minicbor::Decode<'b, C> for OwnerId {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        d.str()?.parse().map_err(minicbor::decode::Error::message)
     }
 }
 
 /// The identity and display label for a plugin's data and pages.
 /// Merely selecting an owner never grants access to checkout files.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectCtx {
-    pub id: ProjectId,
+    pub id: OwnerId,
     pub name: String,
 }
 impl ProjectCtx {
     pub fn personal() -> Self {
         Self {
-            id: ProjectId::personal(),
+            id: OwnerId::Personal,
             name: "Personal".into(),
         }
     }
@@ -522,28 +536,11 @@ pub enum Push {
 /// ([`HostEntry`]).
 pub const HOST_RECORD: &str = "heiko-host";
 
-/// The principal recorded when a session is created. A display name or a
-/// checkout path cannot grant authority to act for another agent.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SessionOwner {
-    Personal,
-    Agent(crate::agents::AgentId),
-}
-impl SessionOwner {
-    pub fn scope(&self) -> ProjectId {
-        match self {
-            Self::Personal => ProjectId::personal(),
-            Self::Agent(id) => id.scope(),
-        }
-    }
-}
-
 /// Established before a session takes input and immutable afterwards.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SessionOrigin {
-    pub owner: SessionOwner,
+    pub owner: OwnerId,
     pub checkout: Option<RepoId>,
 }
 
@@ -702,7 +699,7 @@ pub trait Conversations: Send + Sync {
     /// requires a separate, explicit choice by the owner.
     fn start(
         &self,
-        owner: ProjectId,
+        owner: OwnerId,
         text: String,
         issue: Option<IssueId>,
     ) -> crate::registry::HostFuture<'_, anyhow::Result<String>> {
@@ -713,7 +710,7 @@ pub trait Conversations: Send + Sync {
     /// A plugin can steer an existing session of the same owner.
     fn steer(
         &self,
-        owner: ProjectId,
+        owner: OwnerId,
         run: RunId,
         text: String,
     ) -> crate::registry::HostFuture<'_, anyhow::Result<()>> {
@@ -967,9 +964,8 @@ impl HostCore {
         self.dir.join("plugins").join(plugin)
     }
 
-    /// The project with the id `id`.
-    pub fn project(&self, id: &str) -> Option<&ProjectCtx> {
-        self.projects.iter().find(|project| project.id.0 == id)
+    pub fn project(&self, id: OwnerId) -> Option<&ProjectCtx> {
+        self.projects.iter().find(|project| project.id == id)
     }
 
     /// The host's conversations, when it lets a host half drive them
@@ -1073,10 +1069,9 @@ impl ScopedHostCx {
     /// Every stored run of `project`.
     pub async fn runs_of(
         &self,
-        project: &ProjectId,
+        project: &OwnerId,
     ) -> anyhow::Result<std::collections::BTreeSet<RunId>> {
-        self.runs_matching(|record| &record.owner.scope() == project)
-            .await
+        self.runs_matching(|record| &record.owner == project).await
     }
 
     /// Every stored run that works in `repo`.

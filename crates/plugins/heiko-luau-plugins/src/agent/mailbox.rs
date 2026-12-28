@@ -163,15 +163,12 @@ impl Inner {
     /// The run's project as a hook reads it (`env.project`): as the host
     /// gave it, else under its id.
     pub(super) fn project_at(&self) -> Option<crate::ProjectName> {
-        self.project
-            .as_ref()
-            .map(crate::ProjectName::from)
-            .or_else(|| self.project_id().map(crate::ProjectName::unlisted))
+        self.project.as_ref().map(crate::ProjectName::from)
     }
 
     pub(super) fn place(&self) -> crate::place::Place {
         crate::place::Place {
-            owner: self.project.as_ref().map(|ctx| ctx.id.clone()),
+            owner: self.project.as_ref().map(|ctx| ctx.id),
             actor: self.actor,
         }
     }

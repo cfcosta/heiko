@@ -5,8 +5,8 @@
 use heiko_ui_plugin::{
     Declaration,
     Manifest,
+    OwnerId,
     PluginValue,
-    ProjectId,
     Registry,
     UiPlugin,
     ViewCx,
@@ -52,7 +52,7 @@ impl UiPlugin for Issues {
         Manifest::new().contribute(
             points::ISSUES,
             |at: &AtProject, view: &mut ViewCx<'_, Self>| {
-                view.data.get(&at.project.0).cloned()
+                view.data.get(&at.project.to_string()).cloned()
             },
         )
     }
@@ -130,14 +130,14 @@ fn install_registry(expected: &[&str], build: impl FnOnce() -> Registry) {
 
 fn with_book(width: f32, book: Value) -> RuneShellState {
     install_registry(&[PLUGIN], || Registry::new().with(Issues));
-    let mut catalog = make_catalog(&[("heiko", "heiko")]);
+    let mut catalog = make_catalog(&[("personal", "heiko")]);
     catalog.plugin_data.insert(
         PLUGIN.to_owned(),
-        PluginValue::from_json(json!({ "heiko": book })),
+        PluginValue::from_json(json!({ "personal": book })),
     );
     let mut state = RuneShellState::new_workspace(width);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
-    state.select_workspace_project(&ProjectId::from("heiko"));
+    state.select_workspace_project(&OwnerId::Personal);
     state.navigate_workspace(Route::issue("is-1"));
     state.take_workspace_events();
     install_default_root(&mut state);

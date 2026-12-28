@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 local t = require("heiko").test
 local ui = require("ui")
 local click_search_result = ui.click_search_result
@@ -114,7 +115,7 @@ for _, via in ipairs({ "history", "active", "recent", "sidebar", "search" }) do
 			enter(app, mode == "phone", via)
 			click(app, "composer-input")
 			app:type("doc work")
-			launch(app, "docbert", "doc work")
+			launch(app, fixtures.scope("docbert"), "doc work")
 		end)
 	end
 end
@@ -126,7 +127,7 @@ t.screen_property("run entry workflow isolates a failed launch while typing in a
 	enter(app, phone, via)
 	click(app, "composer-input")
 	app:type("doc work")
-	local id = launch(app, "docbert", "doc work")
+	local id = launch(app, fixtures.scope("docbert"), "doc work")
 	ui.click_button(app, "Search")
 	app:type("Personal")
 	click_search_result(app, "Personal")

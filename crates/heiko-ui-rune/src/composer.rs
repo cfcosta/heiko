@@ -277,7 +277,7 @@ fn new_work_picker(s: &RuneShellState, t: &Theme) -> Option<El> {
         })),
         ComposerPopover::Issue => {
             let (picked, project) = s.with_workspace(|ws| {
-                (ws.new_run_issue().map(str::to_owned), ws.project.clone())
+                (ws.new_run_issue().map(str::to_owned), ws.project)
             });
             let mut picker =
                 popover_box("issue-picker-popover", Some(240.0), t).child(
@@ -1011,7 +1011,7 @@ pub(crate) fn draw_new_run_composer(
     theme: &Theme,
     installation: u64,
 ) -> Option<El> {
-    let project = state.with_workspace(|ws| ws.project.clone());
+    let project = state.with_workspace(|ws| ws.project);
     let permits: ComposerAuthority = Rc::new(move |s| {
         matches!(
             &s.window_root,
@@ -1020,8 +1020,7 @@ pub(crate) fn draw_new_run_composer(
                 ..
             } if *active == installation
         ) && s.with_workspace(|workspace| {
-            workspace.route() == &Route::NewRun
-                && workspace.project.clone() == project
+            workspace.route() == &Route::NewRun && workspace.project == project
         })
     });
     draw_scoped_composer(state, layout, theme, permits)

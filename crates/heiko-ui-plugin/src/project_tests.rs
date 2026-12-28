@@ -4,9 +4,9 @@ use crate::{
     HostEntry,
     HostRecord,
     IssueLink,
+    OwnerId,
     RepoId,
     SessionOrigin,
-    SessionOwner,
     SessionPlan,
 };
 
@@ -21,7 +21,7 @@ fn replay(entries: &[HostEntry]) -> Option<HostRecord> {
 #[test]
 fn a_session_opens_once_and_has_at_most_one_issue() {
     let bare = HostEntry::Session(SessionOrigin {
-        owner: SessionOwner::Personal,
+        owner: OwnerId::Personal,
         checkout: Some(RepoId("repo".into())),
     });
     let named = |issue: &str| HostEntry::Assigned {
@@ -60,7 +60,7 @@ fn a_session_opens_once_and_has_at_most_one_issue() {
 #[test]
 fn activations_cannot_move_a_session_or_reassign_the_issue() {
     let origin = SessionOrigin {
-        owner: SessionOwner::Personal,
+        owner: OwnerId::Personal,
         checkout: Some(RepoId("repo".into())),
     };
     let start = HostEntry::Session(origin.clone());
@@ -109,4 +109,37 @@ fn the_same_tracker_link_can_only_announce_the_same_id() {
     copy.attach(id("a")).unwrap();
     assert!(copy.attach(id("b")).is_err());
     assert_eq!(link.assignment(), Some(&id("a")));
+}
+
+#[test]
+fn only_personal_and_canonical_agent_ids_can_own_a_session() {
+    let agent = crate::agents::AgentId::allocate();
+    for id in [OwnerId::Personal, OwnerId::Agent(agent)] {
+        let key = id.to_string();
+        assert_eq!(key.parse(), Ok(id));
+        let json = serde_json::to_value(id).unwrap();
+        assert_eq!(json, key);
+        assert_eq!(serde_json::from_value::<OwnerId>(json).unwrap(), id);
+        let bytes = minicbor::to_vec(id).unwrap();
+        assert_eq!(minicbor::decode::<&str>(&bytes).unwrap(), key);
+        assert_eq!(minicbor::decode::<OwnerId>(&bytes).unwrap(), id);
+    }
+    for wrong in [
+        "",
+        "work",
+        "personal/",
+        "Personal",
+        "agent-",
+        "agent-00000000-0000-0000-0000-000000000000",
+        "agent-0199B283-F06A-722B-8C75-476700EE0000",
+        &agent.to_string(),
+        &format!("agent-{agent}/repo"),
+    ] {
+        assert!(wrong.parse::<OwnerId>().is_err());
+        assert!(serde_json::from_value::<OwnerId>(wrong.into()).is_err());
+        assert!(
+            minicbor::decode::<OwnerId>(&minicbor::to_vec(wrong).unwrap())
+                .is_err()
+        );
+    }
 }

@@ -82,7 +82,7 @@ fn build_surface_run(
         .collect();
     Some(SurfaceRun {
         id: run.id.clone(),
-        project: run.project.as_str().to_owned(),
+        project: run.project.to_string(),
         is_live: run.status.is_live(),
         title: run.title.clone(),
         checkout: run
@@ -191,7 +191,7 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
     }
 
     fn active_project_id(&self) -> Option<String> {
-        self.state.with_workspace(|ws| Some(ws.project.0.clone()))
+        self.state.with_workspace(|ws| Some(ws.project.to_string()))
     }
 
     fn project_row(&self, project_id: &str) -> Option<Project> {
@@ -199,20 +199,20 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
             ws.synced
                 .catalog
                 .listed_projects()
-                .find(|row| row.id.as_str() == project_id)
+                .find(|row| row.id.to_string() == project_id)
                 .cloned()
         })
     }
 
     fn synced_runs(&self) -> Vec<SurfaceRunSummary> {
         self.state.with_workspace(|ws| {
-            let active = ws.project.clone();
+            let active = ws.project;
             ws.synced
                 .runs
                 .iter()
                 .map(|run| SurfaceRunSummary {
                     id: run.id.clone(),
-                    project: run.project.as_str().to_owned(),
+                    project: run.project.to_string(),
                     is_live: run.status.is_live(),
                     title: run.title.clone(),
                     in_active_project: active == run.project,

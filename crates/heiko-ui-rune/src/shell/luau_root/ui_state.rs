@@ -95,13 +95,13 @@ pub(super) fn capture(
         }
         settings_store = ws.synced.catalog.models.settings.settings_snapshot();
         let route = heiko_ui_client::route::Route::from(ws.route());
-        let project = Some(ws.project.0.clone());
+        let project = ws.project;
         let projects = ws
             .synced
             .catalog
             .listed_projects()
             .map(|p| ProjectSummary {
-                id: p.id.0.clone(),
+                id: p.id.to_string(),
                 name: p.name.clone(),
             })
             .collect();
@@ -109,17 +109,17 @@ pub(super) fn capture(
     });
     let mut map = Map::new();
     review::insert(&mut map, state);
-    models::populate(&mut map, state, project.as_deref());
+    models::populate(&mut map, state, Some(&project.to_string()));
     issues::insert(state, &mut map);
     setup::populate(state, &mut map);
-    nav::populate(&mut map, state, &route, project.as_deref());
+    nav::populate(&mut map, state, &route, project);
     run::insert(&mut map, state, viewport, inspector_drawer_open);
     agents::insert(state, &mut map);
     plugin_details::insert(state, &mut map);
     let domains: BTreeMap<String, Value> = map.into_iter().collect();
     UiStateSnapshot {
         route,
-        project,
+        project: Some(project.to_string()),
         projects,
         viewport: ViewportState {
             width,

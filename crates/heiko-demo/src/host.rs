@@ -134,7 +134,7 @@ impl DemoHost {
             .projects
             .iter()
             .map(|project| heiko_ui_plugin::ProjectCtx {
-                id: project.id.clone(),
+                id: project.id,
                 name: project.name.clone(),
             })
             .collect();
@@ -335,7 +335,7 @@ impl DemoHost {
             .collect();
         let proposed = self.proposed.load(Ordering::Relaxed);
         for repo in &mut catalog.projects {
-            if let Some(ctx) = self.cx.project(&repo.id.0) {
+            if let Some(ctx) = self.cx.project(repo.id) {
                 repo.plugins = self.runtime.block_on(hosted::project_data(
                     &self.hosted,
                     ctx,
@@ -351,8 +351,8 @@ impl DemoHost {
             .filter_map(|plugin| {
                 let mut kept =
                     crate::luau_fixture(plugin, "demo")["project_data"]
-                        [&repo.id.0]
-                        .clone();
+                        [repo.id.to_string()]
+                    .clone();
                 if !proposed
                     && let Some(moves) = kept.pointer_mut("/issues/moves")
                 {
@@ -361,7 +361,7 @@ impl DemoHost {
                 (!kept.is_null()).then(|| (plugin.to_owned(), kept))
             })
             .collect();
-            if repo.id == "personal" {
+            if repo.id == heiko_ui_plugin::OwnerId::Personal {
                 values.insert(
                     heiko_luau_plugins::names::OUTPUTS.to_owned(),
                     crate::luau_fixture(

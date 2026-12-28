@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 local t = require("heiko").test
 local ui = require("ui")
 local composer = ui.composer_text
@@ -16,7 +17,7 @@ local function submit(app, text, project)
 	local save = events[1].PluginAct
 	t.equal(save.plugin, "heiko-luau-plugins")
 	t.equal(save.action.plugin, "heiko-issues")
-	t.equal(save.action.project, project)
+	t.equal(save.action.project, if project == "personal" then "personal" else fixtures.scope(project))
 	t.equal(save.action.action, "save")
 	t.equal(save.action.args.text, string.match(text, "^%s*(.-)%s*$"))
 	t.equal(type(save.request), "string")

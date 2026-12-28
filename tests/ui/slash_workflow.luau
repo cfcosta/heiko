@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 local t = require("heiko").test
 local ui = require("ui")
 local g = t.gen
@@ -100,7 +101,7 @@ t.screen_machine("slash toolbar preserves drafts across dismissal, resize and pr
 			local launches = ui.events(m.app, "NewRun")
 			t.equal(#launches, 1)
 			t.equal(launches[1].prompt, m.drafts[m.project])
-			t.equal(launches[1].project, m.project)
+			t.equal(launches[1].project, if m.project == "personal" then "personal" else fixtures.scope(m.project))
 			m.drafts[m.project] = nil
 		end,
 	},

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use hegel::{TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_crdt::dot::ReplicaId;
-use heiko_ui_plugin::{ProjectId, RepoId};
+use heiko_ui_plugin::{OwnerId, RepoId};
 
 use super::{Launch, LaunchState};
 use crate::{
@@ -18,15 +18,25 @@ use crate::{
     workspace::{WorkspaceEvent, headless::HeadlessWorkspace},
 };
 
-const PROJECTS: [&str; 2] = ["alpha", "beta"];
+fn owners() -> [OwnerId; 2] {
+    [
+        OwnerId::Personal,
+        "agent-0199b283-f06a-722b-8c75-476700ee0004"
+            .parse()
+            .unwrap(),
+    ]
+}
 
 fn catalog() -> Catalog {
     Catalog {
-        repos: PROJECTS
+        repos: owners()
             .iter()
             .map(|p| Repo::new(format!("org/{p}"), format!("/tmp/{p}")))
             .collect(),
-        projects: PROJECTS.iter().map(|p| Project::new(*p, *p)).collect(),
+        projects: owners()
+            .iter()
+            .map(|p| Project::new(*p, p.to_string()))
+            .collect(),
         ..Catalog::default()
     }
 }
@@ -34,14 +44,18 @@ fn catalog() -> Catalog {
 fn interface(byte: u8) -> HeadlessWorkspace {
     let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([byte; 16]));
     ws.apply(&HostUpdate::Catalog(Box::new(catalog())), 1);
-    ws.select_project(&ProjectId::from("alpha"));
+    ws.select_project(&OwnerId::Personal);
     ws
 }
 
 /// The run the host starts for `project`, echoing `request`.
-fn started_run(id: &str, project: &str, request: Option<&str>) -> HostUpdate {
+fn started_run(
+    id: &str,
+    project: OwnerId,
+    request: Option<&str>,
+) -> HostUpdate {
     let mut run = RunView::new(RunId(id.into()), id, "coder", "model");
-    run.project = ProjectId::from(project);
+    run.project = project;
     run.checkout = Some(RepoId(format!("org/{project}")));
     HostUpdate::started(run, request.map(str::to_owned))
 }
@@ -69,12 +83,12 @@ fn launch(ws: &mut HeadlessWorkspace, prompt: &str, now: u64) -> String {
 #[derive(Default)]
 struct Asked {
     /// Request → project, until answered.
-    pending: BTreeMap<String, String>,
+    pending: BTreeMap<String, OwnerId>,
     opens: Option<String>,
     /// The requests the host could not start, not sent again since.
     failed: HashSet<String>,
     /// Project → the issue its New run starts on (issue #103).
-    issues: BTreeMap<String, String>,
+    issues: BTreeMap<OwnerId, String>,
     /// Request → the issue it was launched on.
     launched_on: BTreeMap<String, Option<String>>,
 }
@@ -85,7 +99,7 @@ struct LaunchModel {
     /// Requests the host claimed (in flight or started).
     claimed: HashSet<String>,
     /// Sent requests the host has not answered, in send order.
-    inflight: Vec<(usize, String, String)>,
+    inflight: Vec<(usize, String, OwnerId)>,
     /// Every request any interface issued.
     issued: HashSet<String>,
     runs: usize,
@@ -122,12 +136,12 @@ impl LaunchModel {
         let now = self.tick();
         for (n, ws) in self.interfaces.iter_mut().enumerate() {
             let before = ws.route().clone();
-            let active = ws.project.clone();
+            let active = ws.project;
             let own = request.and_then(|req| self.asked[n].pending.remove(req));
             ws.apply(update, now);
-            let opens = own.as_deref().is_some_and(|project| {
+            let opens = own.is_some_and(|project| {
                 before == Route::NewRun
-                    && active.as_str() == project
+                    && active == project
                     && request == self.asked[n].opens.as_ref()
             });
             if opens {
@@ -150,13 +164,13 @@ impl LaunchModel {
         if ws.route() != &Route::NewRun {
             ws.navigate(Route::NewRun);
         }
-        let project = ws.project.clone();
+        let project = ws.project;
         let request = launch(ws, "do the work", now);
         assert!(self.issued.insert(request.clone()), "request reused");
         let launch = ws.launches.get(&request).expect("kept until answered");
         assert_eq!(launch.ask.project, project);
         assert_eq!(launch.ask.prompt, "do the work");
-        let issue = self.asked[n].issues.remove(project.as_str());
+        let issue = self.asked[n].issues.remove(&project);
         assert_eq!(
             launch.ask.issue(),
             issue.as_deref(),
@@ -165,11 +179,9 @@ impl LaunchModel {
         assert_eq!(ws.new_run_issue(), None, "the launch took the pick");
         self.asked[n].opens = Some(request.clone());
         self.asked[n].launched_on.insert(request.clone(), issue);
-        self.asked[n]
-            .pending
-            .insert(request.clone(), project.0.to_string());
+        self.asked[n].pending.insert(request.clone(), project);
         if self.claimed.insert(request.clone()) {
-            self.inflight.push((n, request, project.0.to_string()));
+            self.inflight.push((n, request, project));
         }
     }
 
@@ -209,11 +221,8 @@ impl LaunchModel {
         );
         let (_, request, project) = self.inflight.remove(at);
         self.runs += 1;
-        let run = started_run(
-            &format!("run-{}", self.runs),
-            &project,
-            Some(&request),
-        );
+        let run =
+            started_run(&format!("run-{}", self.runs), project, Some(&request));
         self.deliver(&run);
     }
 
@@ -277,7 +286,7 @@ impl LaunchModel {
         let ws = &mut self.interfaces[n];
         let project = &self.asked[n].pending[&request];
         if ws.route() == &Route::NewRun
-            && ws.project.clone().as_str() == project
+            && ws.project == *project
             && ws.fields.composer.text().is_empty()
             && !self.asked[n].issues.contains_key(project)
         {
@@ -298,7 +307,7 @@ impl LaunchModel {
         assert_eq!(prompt, "do the work");
         assert!(self.interfaces[n].retry_launch(&request).is_empty());
         self.asked[n].failed.remove(&request);
-        let project = self.asked[n].pending[&request].clone();
+        let project = self.asked[n].pending[&request];
         assert!(self.claimed.insert(request.clone()));
         self.inflight.push((n, request, project));
     }
@@ -311,10 +320,10 @@ impl LaunchModel {
         };
         self.asked[n].opens = None;
         let newer = tc.draw(gs::sampled_from(vec!["", "newer idea"]));
-        let project = self.asked[n].pending[&request].clone();
+        let project = self.asked[n].pending[&request];
         let now = self.tick();
         let ws = &mut self.interfaces[n];
-        drop(ws.select_project(&ProjectId::from(project.as_str())));
+        drop(ws.select_project(&project));
         drop(ws.navigate(Route::NewRun));
         drop(ws.edit_composer(now, |field| field.set_text(newer)));
         let (launch, _) = ws.edit_launch(&request, now + 1).expect("edits");
@@ -322,7 +331,7 @@ impl LaunchModel {
         let on = self.asked[n].launched_on.remove(&request).flatten();
         let picked = self.asked[n].issues.get(&project).cloned().or(on);
         if let Some(issue) = &picked {
-            self.asked[n].issues.insert(project.clone(), issue.clone());
+            self.asked[n].issues.insert(project, issue.clone());
         }
         assert_eq!(ws.new_run_issue(), picked.as_deref(), "a newer pick wins");
         let want = if newer.is_empty() {
@@ -342,31 +351,24 @@ impl LaunchModel {
         let issue =
             tc.draw(gs::sampled_from(vec![None, Some("is-1"), Some("is-2")]));
         let ws = &mut self.interfaces[n];
-        let project = ws.project.clone();
-        if self.asked[n]
-            .issues
-            .get(project.as_str())
-            .map(String::as_str)
-            != issue
-        {
+        let project = ws.project;
+        if self.asked[n].issues.get(&project).map(String::as_str) != issue {
             self.asked[n].opens = None;
         }
         ws.select_new_run_issue(issue.map(str::to_owned));
         match issue {
             Some(issue) => {
-                self.asked[n]
-                    .issues
-                    .insert(project.0.to_string(), issue.to_owned());
+                self.asked[n].issues.insert(project, issue.to_owned());
             }
             None => {
-                self.asked[n].issues.remove(project.as_str());
+                self.asked[n].issues.remove(&project);
             }
         }
     }
 
     #[rule]
     fn another_client_starts_one(&mut self, tc: TestCase) {
-        let project = tc.draw(gs::sampled_from(PROJECTS.to_vec()));
+        let project = owners()[usize::from(tc.draw(gs::booleans()))];
         self.runs += 1;
         let run = started_run(&format!("run-{}", self.runs), project, None);
         self.deliver(&run);
@@ -383,8 +385,8 @@ impl LaunchModel {
             1 => drop(ws.navigate(Route::History)),
             2 => drop(ws.navigate(Route::inbox())),
             _ => {
-                let project = tc.draw(gs::sampled_from(PROJECTS.to_vec()));
-                drop(ws.select_project(&ProjectId::from(project)));
+                let project = owners()[usize::from(tc.draw(gs::booleans()))];
+                drop(ws.select_project(&project));
             }
         }
         if before != ws.composer_draft_key() {
@@ -418,10 +420,10 @@ impl LaunchModel {
             let mut kept_sorted = kept.clone();
             kept_sorted.sort_unstable();
             assert_eq!(kept_sorted, pending);
-            let project = ws.project.clone();
+            let project = ws.project;
             assert_eq!(
                 ws.new_run_issue(),
-                asked.issues.get(project.as_str()).map(String::as_str),
+                asked.issues.get(&project).map(String::as_str),
                 "the shown pick is the active project's own"
             );
             for launch in ws.launches.all() {
@@ -467,10 +469,10 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
     else {
         panic!("expected one correlated launch: {events:?}")
     };
-    assert_eq!(project.as_str(), "alpha");
+    assert_eq!(*project, OwnerId::Personal);
     assert_eq!(id, "is-14cd");
     assert!(start(&mut ws, 11).is_empty());
-    ws.apply(&started_run("other", "alpha", None), 12);
+    ws.apply(&started_run("other", OwnerId::Personal, None), 12);
     assert_eq!(ws.route(), &issue);
     assert!(start(&mut ws, 13).is_empty());
 
@@ -488,10 +490,10 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
     assert_eq!(start(&mut ws, 15), events);
     assert!(start(&mut ws, 16).is_empty());
 
-    ws.select_project(&ProjectId::from("beta"));
+    ws.select_project(&owners()[1]);
     ws.navigate(issue.clone());
     assert!(ws.issue_launch(id).is_none());
-    let launched = started_run("ours", "alpha", Some(request));
+    let launched = started_run("ours", OwnerId::Personal, Some(request));
     ws.apply(&launched, 17);
     assert_eq!(
         ws.route(),
@@ -499,7 +501,7 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
         "late acknowledgment must not open in another project"
     );
 
-    ws.select_project(&ProjectId::from("alpha"));
+    ws.select_project(&OwnerId::Personal);
     ws.navigate(issue);
     let later = start(&mut ws, 18);
     let [
@@ -512,7 +514,10 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_project() {
         panic!("expected a new launch: {later:?}")
     };
     assert_ne!(later_request, request);
-    ws.apply(&started_run("later", "alpha", Some(later_request)), 19);
+    ws.apply(
+        &started_run("later", OwnerId::Personal, Some(later_request)),
+        19,
+    );
     assert_eq!(ws.route(), &Route::Run(RunId("later".into())));
 }
 

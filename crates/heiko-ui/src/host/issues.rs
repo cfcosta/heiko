@@ -11,7 +11,7 @@ use super::*;
 pub(super) enum Tracking {
     Notify {
         tracker: Arc<dyn Tracker>,
-        owner: ProjectId,
+        owner: OwnerId,
         issue: IssueId,
     },
     Open(heiko_ui_plugin::IssueLink),
@@ -85,7 +85,7 @@ impl Host {
             Some(issue) => match self.tracker() {
                 Some(tracker) => Tracking::Notify {
                     tracker,
-                    owner: run.project.id.clone(),
+                    owner: run.project.id,
                     issue: issue.clone(),
                 },
                 None => Tracking::Linked,
@@ -107,7 +107,7 @@ impl Host {
 
     pub(super) async fn ensure_issue_in(
         &self,
-        owner: &ProjectId,
+        owner: &OwnerId,
         issue: &IssueId,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
@@ -133,7 +133,7 @@ impl Host {
         };
         self.tracker()
             .ok_or_else(|| anyhow::anyhow!("Local tracker is unavailable"))?
-            .lookup(&record.origin.owner.scope(), &issue)
+            .lookup(&record.origin.owner, &issue)
             .await
     }
 
@@ -166,9 +166,7 @@ impl Host {
             prs,
             stage,
         };
-        if let Err(error) =
-            tracker.record(&record.origin.owner.scope(), update).await
-        {
+        if let Err(error) = tracker.record(&record.origin.owner, update).await {
             eprintln!("Could not record publication for {run}: {error}");
         }
         self.catalog_changed();

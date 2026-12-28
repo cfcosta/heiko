@@ -26,19 +26,29 @@ impl Scenario {
         replace_catalog_projects(
             state,
             vec![
-                Project::new("phone-nav-a", "Phone project A"),
-                Project::new("phone-nav-b", "Phone project B"),
+                Project::new(
+                    heiko_ui_plugin::OwnerId::Personal,
+                    "Phone project A",
+                ),
+                Project::new(
+                    "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                        .parse()
+                        .unwrap(),
+                    "Phone project B",
+                ),
             ],
         );
         state.apply_host_update(
             &HostUpdate::Run(Box::new(demo_run_view(
                 "phone-nav-task",
                 "Cached phone detail",
-                "phone-nav-b",
+                "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                    .parse()
+                    .unwrap(),
             ))),
             0,
         );
-        state.select_workspace_project(&"phone-nav-a".into());
+        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
         state.navigate_workspace(Route::inbox());
         state.switch_workspace_tab(heiko_ui_state::route::Tab::Inbox);
     }

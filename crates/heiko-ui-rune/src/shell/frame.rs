@@ -617,7 +617,10 @@ return ui.root {{
             HeadlessWorkspace::new(ReplicaId::from_bytes([5; 16]));
         workspace.apply(
             &HostUpdate::Catalog(Box::new(Catalog {
-                projects: vec![Project::new("work", "Work")],
+                projects: vec![Project::new(
+                    heiko_ui_plugin::OwnerId::Personal,
+                    "Work",
+                )],
                 ..Default::default()
             })),
             0,
@@ -625,7 +628,7 @@ return ui.root {{
         workspace.apply(
             &HostUpdate::Run(Box::new(
                 RunView::new(RunId("r-71".into()), "Run", "coder", "model")
-                    .in_project("work", "work"),
+                    .in_project(heiko_ui_plugin::OwnerId::Personal, "work"),
             )),
             0,
         );

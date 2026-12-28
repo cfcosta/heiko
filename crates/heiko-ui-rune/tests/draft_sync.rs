@@ -2,7 +2,7 @@
 
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_crdt::dot::ReplicaId;
-use heiko_ui_plugin::{ProjectId, tree::Node};
+use heiko_ui_plugin::{OwnerId, tree::Node};
 use heiko_ui_rune::{
     plugins::plugin_input_key,
     screen_runner::RuneScreenRunner,
@@ -82,12 +82,12 @@ fn extract_class_a_deltas(events: &[WorkspaceEvent]) -> Vec<ClassAState> {
 
 #[test]
 fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
-    let catalog = make_catalog(&[("alpha", "Alpha")]);
+    let catalog = make_catalog(&[("personal", "Alpha")]);
     let mut runner = make_workspace_runner(
         1,
         (1440.0, 900.0),
         &catalog,
-        "alpha",
+        "personal",
         Route::NewRun,
     );
 
@@ -100,7 +100,7 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
         has_causal_write(
             &type_events,
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.alpha",
+            "draft.new.personal",
             Some("Draft beforeX"),
         ),
         "typing in Rune composer must emit causal heiko-composer draft edit, got {type_events:?}"
@@ -113,7 +113,7 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
         has_causal_write(
             &del_events,
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.alpha",
+            "draft.new.personal",
             Some("Draft before"),
         ),
         "deleting in Rune composer must emit causal draft edit, got {del_events:?}"
@@ -127,14 +127,15 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
         has_causal_write(
             &paste_events,
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.alpha",
+            "draft.new.personal",
             Some("Draft before a host update"),
         ),
         "pasting in Rune composer must emit causal draft edit, got {paste_events:?}"
     );
 
     // Apply an unrelated run update while still on New Run: draft must survive.
-    let unrelated = make_waiting_run("r-other", "Other run", "alpha", "hello");
+    let unrelated =
+        make_waiting_run("r-other", "Other run", "personal", "hello");
     runner
         .state_mut()
         .apply_host_update(&HostUpdate::Run(Box::new(unrelated)), 50);
@@ -150,19 +151,19 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
 
 #[test]
 fn issue_54_desktop_and_phone_converge_without_echo_or_caret_jump() {
-    let catalog = make_catalog(&[("alpha", "Alpha")]);
+    let catalog = make_catalog(&[("personal", "Alpha")]);
     let mut desktop = make_workspace_runner(
         10,
         (1440.0, 900.0),
         &catalog,
-        "alpha",
+        "personal",
         Route::NewRun,
     );
     let mut phone = make_workspace_runner(
         20,
         (390.0, 844.0),
         &catalog,
-        "alpha",
+        "personal",
         Route::NewRun,
     );
 
@@ -246,19 +247,19 @@ fn issue_54_desktop_and_phone_converge_without_echo_or_caret_jump() {
 
 #[test]
 fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
-    let catalog = make_catalog(&[("alpha", "Alpha")]);
+    let catalog = make_catalog(&[("personal", "Alpha")]);
     let mut desktop = make_workspace_runner(
         11,
         (1440.0, 900.0),
         &catalog,
-        "alpha",
+        "personal",
         Route::NewRun,
     );
     let mut phone = make_workspace_runner(
         21,
         (390.0, 844.0),
         &catalog,
-        "alpha",
+        "personal",
         Route::NewRun,
     );
 
@@ -281,10 +282,10 @@ fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
         has_causal_write(
             &submit_events,
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.alpha",
+            "draft.new.personal",
             None,
         ),
-        "submit must emit causal clear for draft.new.alpha, got {submit_events:?}"
+        "submit must emit causal clear for draft.new.personal, got {submit_events:?}"
     );
     assert!(
         submit_events
@@ -345,7 +346,7 @@ fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
         has_causal_write(
             &clear_events,
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.alpha",
+            "draft.new.personal",
             None,
         ),
         "/clear must emit causal clear, got {clear_events:?}"
@@ -362,12 +363,12 @@ fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
 
 #[test]
 fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
-    let catalog = make_catalog(&[("alpha", "Alpha")]);
+    let catalog = make_catalog(&[("personal", "Alpha")]);
     let mut runner = make_workspace_runner(
         30,
         (1440.0, 900.0),
         &catalog,
-        "alpha",
+        "personal",
         Route::inbox(),
     );
 
@@ -389,8 +390,8 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
 
     // Add two waiting runs (Synced prepends newer runs, so apply r-ask-2 first
     // so r-ask-1 is the first waiting inbox item).
-    let run1 = make_waiting_run("r-ask-1", "First ask", "alpha", "q1");
-    let run2 = make_waiting_run("r-ask-2", "Second ask", "alpha", "q2");
+    let run1 = make_waiting_run("r-ask-1", "First ask", "personal", "q1");
+    let run2 = make_waiting_run("r-ask-2", "Second ask", "personal", "q2");
     runner
         .state_mut()
         .apply_host_update(&HostUpdate::Run(Box::new(run2)), 10);
@@ -484,20 +485,22 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
 
 #[test]
 fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
-    let catalog =
-        make_catalog(&[("proj-a", "Project A"), ("proj-b", "Project B")]);
+    let catalog = make_catalog(&[
+        ("personal", "Project A"),
+        ("agent-0199b283-f06a-722b-8c75-476700ee0004", "Project B"),
+    ]);
     let mut desktop = make_workspace_runner(
         40,
         (1440.0, 900.0),
         &catalog,
-        "proj-a",
+        "personal",
         Route::NewRun,
     );
     let mut phone = make_workspace_runner(
         41,
         (390.0, 844.0),
         &catalog,
-        "proj-a",
+        "personal",
         Route::NewRun,
     );
 
@@ -518,7 +521,7 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
         .apply_host_update(&HostUpdate::ClassADelta(Box::new(delta)), 60);
     assert_eq!(
         desktop.state().with_workspace(|ws| ws.composer_draft_key()),
-        Some("draft.new.proj-a".to_owned())
+        Some("draft.new.personal".to_owned())
     );
     assert_eq!(
         desktop.state().composer_text(),
@@ -526,7 +529,7 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
         "legacy draft.new must not leak into proj-a"
     );
 
-    // Desktop and phone editing New Run in proj-a share `draft.new.proj-a`.
+    // Desktop and phone editing New Run in proj-a share `draft.new.personal`.
     desktop.click("composer-input").expect("focus proj-a");
     type_str(&mut desktop, "Alpha draft");
     let d_a =
@@ -538,10 +541,12 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     }
     assert_eq!(phone.state().composer_text(), "Alpha draft");
 
-    // Switch desktop to proj-b and open New Run -> separate slot `draft.new.proj-b`.
-    desktop
-        .state_mut()
-        .select_workspace_project(&ProjectId::from("proj-b"));
+    // Switch desktop to proj-b and open New Run -> separate slot `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
+    desktop.state_mut().select_workspace_project(
+        &"agent-0199b283-f06a-722b-8c75-476700ee0004"
+            .parse()
+            .unwrap(),
+    );
     desktop.state_mut().navigate_workspace(Route::NewRun);
     desktop.invalidate();
     desktop.settle();
@@ -549,7 +554,7 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
 
     assert_eq!(
         desktop.state().with_workspace(|ws| ws.composer_draft_key()),
-        Some("draft.new.proj-b".to_owned())
+        Some("draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004".to_owned())
     );
     assert_eq!(desktop.state().composer_text(), "");
 
@@ -560,20 +565,22 @@ fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     // Switching back to proj-a restores Alpha draft.
     desktop
         .state_mut()
-        .select_workspace_project(&ProjectId::from("proj-a"));
+        .select_workspace_project(&OwnerId::Personal);
     desktop.state_mut().navigate_workspace(Route::NewRun);
     desktop.invalidate();
     desktop.settle();
     assert_eq!(desktop.state().composer_text(), "Alpha draft");
 
-    // Submitting in proj-a clears `draft.new.proj-a` without affecting `draft.new.proj-b`.
+    // Submitting in proj-a clears `draft.new.personal` without affecting `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
     desktop.click("composer-submit").expect("submit proj-a");
     let _ = desktop.state_mut().take_workspace_events();
     assert_eq!(desktop.state().composer_text(), "");
 
-    desktop
-        .state_mut()
-        .select_workspace_project(&ProjectId::from("proj-b"));
+    desktop.state_mut().select_workspace_project(
+        &"agent-0199b283-f06a-722b-8c75-476700ee0004"
+            .parse()
+            .unwrap(),
+    );
     desktop.state_mut().navigate_workspace(Route::NewRun);
     desktop.invalidate();
     desktop.settle();
@@ -1086,9 +1093,17 @@ struct LiveDraftSyncModel {
 
 impl LiveDraftSyncModel {
     fn new() -> Self {
-        let catalog = make_catalog(&[("proj-a", "Alpha"), ("proj-b", "Beta")]);
-        let run1 = make_waiting_run("r-1", "Ask One", "proj-a", "p1");
-        let run2 = make_waiting_run("r-2", "Ask Two", "proj-b", "p2");
+        let catalog = make_catalog(&[
+            ("personal", "Alpha"),
+            ("agent-0199b283-f06a-722b-8c75-476700ee0004", "Beta"),
+        ]);
+        let run1 = make_waiting_run("r-1", "Ask One", "personal", "p1");
+        let run2 = make_waiting_run(
+            "r-2",
+            "Ask Two",
+            "agent-0199b283-f06a-722b-8c75-476700ee0004",
+            "p2",
+        );
 
         let mut desktop = new_workspace_state(1440.0, 71);
         let mut phone = new_workspace_state(390.0, 72);
@@ -1097,7 +1112,7 @@ impl LiveDraftSyncModel {
                 &HostUpdate::Catalog(Box::new(catalog.clone())),
                 1,
             );
-            peer.select_workspace_project(&ProjectId::from("proj-a"));
+            peer.select_workspace_project(&OwnerId::Personal);
             peer.apply_host_update(&HostUpdate::Run(Box::new(run1.clone())), 2);
             peer.apply_host_update(&HostUpdate::Run(Box::new(run2.clone())), 3);
             peer.navigate_workspace(Route::NewRun);
@@ -1190,10 +1205,12 @@ impl LiveDraftSyncModel {
     #[rule(weight = 2)]
     fn switch_project(&mut self, tc: hegel::TestCase) {
         let peer = tc.draw(hegel::generators::integers::<u8>().max_value(1));
-        let proj =
-            tc.draw(hegel::generators::sampled_from(vec!["proj-a", "proj-b"]));
+        let proj = tc.draw(hegel::generators::sampled_from(vec![
+            "personal",
+            "agent-0199b283-f06a-722b-8c75-476700ee0004",
+        ]));
         let s = self.peer_mut(peer);
-        s.select_workspace_project(&ProjectId::from(proj));
+        s.select_workspace_project(&proj.parse().unwrap());
         s.navigate_workspace(Route::NewRun);
         let events = s.take_workspace_events();
         assert!(extract_class_a_deltas(&events).is_empty());
@@ -1343,7 +1360,10 @@ impl LiveDraftSyncModel {
                 assert!(
                     matches!(
                         key.as_deref(),
-                        Some("draft.new.proj-a" | "draft.new.proj-b")
+                        Some(
+                            "draft.new.personal"
+                                | "draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004"
+                        )
                     ),
                     "project-scoped NewRun must never use legacy draft.new, got {key:?}"
                 );
@@ -1389,19 +1409,19 @@ fn live_rune_draft_sync_state_machine_invariants(tc: hegel::TestCase) {
 
 /// Two composers on one draft, desktop and phone, both on New Run.
 fn two_composers() -> (RuneScreenRunner, RuneScreenRunner) {
-    let catalog = make_catalog(&[("alpha", "Alpha")]);
+    let catalog = make_catalog(&[("personal", "Alpha")]);
     let mut desktop = make_workspace_runner(
         60,
         (1440.0, 900.0),
         &catalog,
-        "alpha",
+        "personal",
         Route::NewRun,
     );
     let mut phone = make_workspace_runner(
         61,
         (390.0, 844.0),
         &catalog,
-        "alpha",
+        "personal",
         Route::NewRun,
     );
     desktop
@@ -1642,32 +1662,37 @@ fn dismissing_the_slash_toolbar_leaves_the_peer_draft_untouched() {
 #[test]
 fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
     for command in ["clear", "models"] {
-        let catalog = make_catalog(&[("alpha", "Alpha"), ("beta", "Beta")]);
+        let catalog = make_catalog(&[
+            ("personal", "Alpha"),
+            ("agent-0199b283-f06a-722b-8c75-476700ee0004", "Beta"),
+        ]);
         let mut desktop = make_workspace_runner(
             70,
             (1440.0, 900.0),
             &catalog,
-            "alpha",
+            "personal",
             Route::NewRun,
         );
         let mut phone = make_workspace_runner(
             71,
             (390.0, 844.0),
             &catalog,
-            "alpha",
+            "personal",
             Route::NewRun,
         );
 
-        desktop
-            .state_mut()
-            .select_workspace_project(&ProjectId::from("beta"));
+        desktop.state_mut().select_workspace_project(
+            &"agent-0199b283-f06a-722b-8c75-476700ee0004"
+                .parse()
+                .unwrap(),
+        );
         desktop.state_mut().navigate_workspace(Route::NewRun);
         desktop.set_composer("other project");
         send_deltas(&mut desktop, &mut phone, 100);
 
         desktop
             .state_mut()
-            .select_workspace_project(&ProjectId::from("alpha"));
+            .select_workspace_project(&OwnerId::Personal);
         desktop.state_mut().navigate_workspace(Route::NewRun);
         desktop.set_composer("/");
         let seed = extract_class_a_deltas(
@@ -1687,7 +1712,7 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
         assert!(is_causal_write(
             &events[0],
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.alpha",
+            "draft.new.personal",
             None,
         ));
         for delta in extract_class_a_deltas(&events).into_iter().chain(seed) {
@@ -1702,9 +1727,11 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
         assert_converged(&desktop, &phone);
 
         for runner in [&mut desktop, &mut phone] {
-            runner
-                .state_mut()
-                .select_workspace_project(&ProjectId::from("beta"));
+            runner.state_mut().select_workspace_project(
+                &"agent-0199b283-f06a-722b-8c75-476700ee0004"
+                    .parse()
+                    .unwrap(),
+            );
             runner.state_mut().navigate_workspace(Route::NewRun);
             assert_eq!(runner.state().composer_text(), "other project");
         }

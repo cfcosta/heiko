@@ -101,20 +101,24 @@ fn repo(home: &Path, name: &str) -> RepoCtx {
     }
 }
 
+const ALPHA: &str = "agent-0199b283-f06a-722b-8c75-476700ee0003";
+const BETA: &str = "agent-0199b283-f06a-722b-8c75-476700ee0004";
+const STORED: &str = "agent-0199b283-f06a-722b-8c75-476700ee0005";
+
 fn project(id: &str, name: &str) -> ProjectCtx {
     ProjectCtx {
-        id: id.into(),
+        id: id.parse().unwrap(),
         name: name.into(),
     }
 }
 
 /// The project metadata is visible. No checkout folder was granted.
 fn assert_hook_is_in(seen: &Value, project: &ProjectCtx) {
-    assert_eq!(seen["run"]["project"], project.id.0);
+    assert_eq!(seen["run"]["project"], project.id.to_string());
     assert!(seen["run"].get("checkout").is_none());
     assert_eq!(
         seen["project"],
-        json!({"id":project.id.0,"name":project.name})
+        json!({"id":project.id,"name":project.name})
     );
     assert!(seen["roots"].get("repository/probe").is_none(), "{seen}");
 }
@@ -125,17 +129,20 @@ fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
     let mut projects = Vec::new();
     for at in 0..count {
-        projects.push(project(&format!("p-{at}"), &format!("Project {at}")));
+        projects.push(project(
+            &format!("agent-0199b283-f06a-722b-8c75-476700ee{at:04}"),
+            &format!("Owner {at}"),
+        ));
     }
     let registry = registry_of(home.path(), PROBE);
     registry.lists_projects(&projects);
     for project in &projects {
-        let kept = block_on_io(registry.project_data(project.id.as_str()));
+        let kept = block_on_io(registry.project_data(project.id));
         assert_hook_is_in(&kept.0["probe"], project);
-        assert_eq!(kept.0["probe"]["run"], json!({"project":project.id.0}));
+        assert_eq!(kept.0["probe"]["run"], json!({"project":project.id}));
         let acted = block_on_io(registry.project_action(
             "probe",
-            project.id.as_str(),
+            &project.id.to_string(),
             "seen",
             json!({}),
             None,
@@ -149,32 +156,36 @@ fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
 #[test]
 fn an_unlisted_owner_still_has_an_isolated_store() {
     let home = tempfile::tempdir().unwrap();
-    let known = project("p-9", "Early");
+    let known = project("agent-0199b283-f06a-722b-8c75-476700ee1001", "Early");
     let registry = registry_of(home.path(), PROBE);
     registry.knows_project(&known);
-    let kept = block_on_io(registry.project_data("p-9"));
+    let kept = block_on_io(registry.project_data(known.id));
     let seen = &kept.0["probe"];
     assert_hook_is_in(seen, &known);
     assert_eq!(seen["project"]["name"], "Early");
-    assert_eq!(registry.project_ctx("p-9"), Some(known));
+    assert_eq!(registry.project_ctx(known.id), Some(known));
 
-    let never = block_on_io(registry.project_data("p-never"));
+    let unknown = heiko_ui_plugin::agents::AgentId::allocate().scope();
+    let never = block_on_io(registry.project_data(unknown));
     let seen = &never.0["probe"];
-    assert_eq!(seen["run"]["project"], "p-never", "{seen}");
-    assert_eq!(seen["project"]["id"], "p-never", "{seen}");
-    assert_eq!(seen["project"]["name"], "p-never", "{seen}");
+    assert_eq!(seen["run"]["project"], unknown.to_string(), "{seen}");
+    assert_eq!(seen["project"]["id"], unknown.to_string(), "{seen}");
+    assert_eq!(seen["project"]["name"], unknown.to_string(), "{seen}");
     assert_eq!(seen["roots"].get("repository/probe"), None, "{seen}");
-    assert_eq!(registry.project_ctx("p-never"), None);
+    assert_eq!(registry.project_ctx(unknown), None);
     // It reaches no repository's folder: not the known project's either.
     let theirs = home.path().join("heiko/one/probe/note.md");
     std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
     std::fs::write(&theirs, "theirs").unwrap();
     let probe = block_on_io(registry.plugin("probe")).unwrap();
     let files = registry
-        .files_for(&probe.loaded.declaration, Some("p-never"))
+        .files_for(&probe.loaded.declaration, Some(&unknown.to_string()))
         .unwrap();
     let own = registry
-        .files_for(&probe.loaded.declaration, Some("p-9"))
+        .files_for(
+            &probe.loaded.declaration,
+            Some("agent-0199b283-f06a-722b-8c75-476700ee1001"),
+        )
         .unwrap();
     let path = json!({ "path": theirs.display().to_string() });
     for scope in [files, own] {
@@ -193,7 +204,7 @@ fn a_plugins_store_is_one_per_project_by_id() {
     let home = tempfile::tempdir().unwrap();
     // Two projects whose repositories have each other's names: a
     // repository's name keys no store.
-    let projects = [project("p-1", "One"), project("p-2", "Two")];
+    let projects = [project(ALPHA, "One"), project(BETA, "Two")];
     let registry = registry_of(home.path(), PROBE)
         .with_stores(Arc::new(Stores::at(home.path().join("stores"))));
     block_on_io(registry.load_built_in());
@@ -204,28 +215,36 @@ fn a_plugins_store_is_one_per_project_by_id() {
         )
         .unwrap()
     };
-    act("p-1", "put", json!({ "key": "k", "value": "one" }));
-    act("p-2", "put", json!({ "key": "k", "value": "two" }));
-    act("p-1", "put", json!({ "key": "only-1", "value": 1 }));
+    act(ALPHA, "put", json!({ "key": "k", "value": "one" }));
+    act(BETA, "put", json!({ "key": "k", "value": "two" }));
+    act(ALPHA, "put", json!({ "key": "only-1", "value": 1 }));
     assert_eq!(
-        act("p-1", "list", json!({})),
+        act(ALPHA, "list", json!({})),
         json!([{ "key": "k", "value": "one" }, { "key": "only-1", "value": 1 }])
     );
     assert_eq!(
-        act("p-2", "list", json!({})),
+        act(BETA, "list", json!({})),
         json!([{ "key": "k", "value": "two" }])
     );
-    act("p-2", "drop", json!({ "key": "only-1" }));
-    act("p-2", "drop", json!({ "key": "k" }));
+    act(BETA, "drop", json!({ "key": "only-1" }));
+    act(BETA, "drop", json!({ "key": "k" }));
     assert_eq!(
-        act("p-1", "list", json!({})),
+        act(ALPHA, "list", json!({})),
         json!([{ "key": "k", "value": "one" }, { "key": "only-1", "value": 1 }]),
         "a delete in one project leaves the other's keys"
     );
-    act("p-2", "put", json!({ "key": "k", "value": "two" }));
+    act(BETA, "put", json!({ "key": "k", "value": "two" }));
     // One database per plugin and project, named by the project's id.
-    assert!(home.path().join("stores/probe/p-1.db").is_file());
-    assert!(home.path().join("stores/probe/p-2.db").is_file());
+    assert!(
+        home.path()
+            .join(format!("stores/probe/{ALPHA}.db"))
+            .is_file()
+    );
+    assert!(
+        home.path()
+            .join(format!("stores/probe/{BETA}.db"))
+            .is_file()
+    );
     assert!(!home.path().join("stores/probe/shared.db").exists());
 
     let dir = home.path().join("jobs");
@@ -251,8 +270,8 @@ fn a_plugins_store_is_one_per_project_by_id() {
     assert_eq!(
         model["swept"],
         json!({
-            "p-1": [{ "key": "k", "value": "one" }, { "key": "only-1", "value": 1 }],
-            "p-2": [{ "key": "k", "value": "two" }],
+            ALPHA: [{ "key": "k", "value": "one" }, { "key": "only-1", "value": 1 }],
+            BETA: [{ "key": "k", "value": "two" }],
         }),
         "{kept}"
     );
@@ -269,7 +288,7 @@ fn a_plugins_store_is_one_per_project_by_id() {
     // What the library calls them: `cmd.projects`, never `cmd.repos`;
     // an image is fetched by project.
     assert_eq!(
-        act("p-1", "names", json!({})),
+        act(ALPHA, "names", json!({})),
         json!({
             "projects": "function", "stores": "function", "repos": "nil",
         })
@@ -283,12 +302,12 @@ fn a_plugins_store_is_one_per_project_by_id() {
 #[test]
 fn recover_runs_in_each_project_by_id() {
     let home = tempfile::tempdir().unwrap();
-    let projects = [project("p-1", "One"), project("p-2", "Two")];
+    let projects = [project(ALPHA, "One"), project(BETA, "Two")];
     let registry = registry_of(home.path(), PROBE);
     registry.lists_projects(&projects);
     block_on_io(registry.project_action(
         "probe",
-        "p-kept",
+        STORED,
         "put",
         json!({ "key": "k", "value": 1 }),
         None,
@@ -296,11 +315,12 @@ fn recover_runs_in_each_project_by_id() {
     ))
     .unwrap();
     block_on_io(
-        registry.recover(&["p-1".into(), "p-2".into()], &["r-dead".into()]),
+        registry
+            .recover(&projects.each_ref().map(|p| p.id), &["r-dead".into()]),
     );
     for project in &projects {
         let kv =
-            block_on_io(registry.stores().of("probe", project.id.as_str()))
+            block_on_io(registry.stores().of("probe", &project.id.to_string()))
                 .unwrap();
         let kept = block_on_io(kv.everything()).unwrap();
         let recovered = &kept["recovered"];
@@ -308,14 +328,14 @@ fn recover_runs_in_each_project_by_id() {
         assert_eq!(
             recovered["run"],
             json!({
-                "project": project.id.0,
+                "project": project.id,
             })
         );
         assert_eq!(recovered["project"]["name"], json!(project.name));
     }
-    let kv = block_on_io(registry.stores().of("probe", "p-kept")).unwrap();
+    let kv = block_on_io(registry.stores().of("probe", STORED)).unwrap();
     let kept = block_on_io(kv.everything()).unwrap();
-    assert_eq!(kept["recovered"]["run"]["project"], "p-kept", "{kept:?}");
+    assert_eq!(kept["recovered"]["run"]["project"], STORED, "{kept:?}");
 }
 
 use crate::common::FakeChats as Chats;
@@ -325,7 +345,7 @@ fn only_the_host_selects_the_owner_for_a_chat() {
     let home = tempfile::tempdir().unwrap();
     let registry = registry_of(home.path(), PROBE);
     let chats = Arc::new(Chats::default());
-    let projects = [project("p-1", "One"), project("p-2", "Two")];
+    let projects = [project(ALPHA, "One"), project(BETA, "Two")];
     registry.lists_projects(&projects);
     let start = |owner: &str, args: Value| {
         block_on_io(registry.project_action(
@@ -337,13 +357,13 @@ fn only_the_host_selects_the_owner_for_a_chat() {
             None,
         ))
     };
-    for owner in ["p-1", "p-2"] {
+    for owner in [ALPHA, BETA] {
         assert_eq!(
             start(owner, json!({"issue":"is-7a20"})).unwrap(),
             json!({"run":"r-new","project":owner})
         );
         for args in [
-            json!({"project":"p-1"}),
+            json!({"project":ALPHA}),
             json!({"repo":"shop"}),
             json!({"issue":" "}),
             json!({"issue":0}),
@@ -353,7 +373,7 @@ fn only_the_host_selects_the_owner_for_a_chat() {
     }
     assert_eq!(
         *chats.started.lock().unwrap(),
-        [("p-1".into(), "go".into()), ("p-2".into(), "go".into())]
+        [(ALPHA.into(), "go".into()), (BETA.into(), "go".into())]
     );
     assert_eq!(
         *chats.issues.lock().unwrap(),
@@ -386,12 +406,12 @@ return heiko.plugin({
         home.path(),
         &[("a-watcher", WATCH), (ISSUES, WATCH)],
     );
-    let owner = "p-1".into();
+    let owner = ALPHA.parse().unwrap();
     let read = |owner: &str, plugin: &str| {
-        block_on_io(registry.project_data(owner)).0[plugin]["event"].clone()
+        block_on_io(registry.project_data(owner.parse().unwrap())).0[plugin]["event"].clone()
     };
     let tracker = registry.tracker();
-    assert_eq!(read("p-1", ISSUES), Value::Null);
+    assert_eq!(read(ALPHA, ISSUES), Value::Null);
     let run = heiko_agent::tool::RunId("r-1".into());
     block_on_io(tracker.record(
         &owner,
@@ -401,9 +421,9 @@ return heiko.plugin({
         },
     ))
     .unwrap();
-    assert_eq!(read("p-1", ISSUES), json!({"run":"r-1","issue":"is-7a20"}));
-    assert_eq!(read("p-1", "a-watcher"), Value::Null);
-    assert_eq!(read("p-2", ISSUES), Value::Null);
+    assert_eq!(read(ALPHA, ISSUES), json!({"run":"r-1","issue":"is-7a20"}));
+    assert_eq!(read(ALPHA, "a-watcher"), Value::Null);
+    assert_eq!(read(BETA, ISSUES), Value::Null);
     block_on_io(tracker.record(
         &owner,
         Update::Published {
@@ -418,11 +438,11 @@ return heiko.plugin({
         },
     ))
     .unwrap();
-    let published = read("p-1", ISSUES);
+    let published = read(ALPHA, ISSUES);
     assert_eq!(published["stage"], "shipped");
     assert_eq!(published["prs"][0]["number"], 17);
-    assert_eq!(read("p-1", "a-watcher"), Value::Null);
-    assert_eq!(read("p-2", ISSUES), Value::Null);
+    assert_eq!(read(ALPHA, "a-watcher"), Value::Null);
+    assert_eq!(read(BETA, ISSUES), Value::Null);
 }
 
 /// ADR 0075, a package's declaration: `project_nav`, `project_menu` and
@@ -484,7 +504,7 @@ return heiko.plugin({
 fn an_action_uses_only_the_attached_checkout() {
     let home = tempfile::tempdir().unwrap();
     let projects = [
-        project("p-1", "One"),
+        project(ALPHA, "One"),
         heiko_ui_plugin::ProjectCtx::personal(),
     ];
     let repos = [repo(home.path(), "shop"), repo(home.path(), "docs")];
@@ -572,14 +592,14 @@ return heiko.plugin({
 #[test]
 fn a_run_sees_its_owner_and_optional_checkout() {
     let home = tempfile::tempdir().unwrap();
-    let project = project("p-1", "Acme");
+    let project = project(ALPHA, "Acme");
     let checkout = &repo(home.path(), "docs");
     let loaded = load_described_plugin("probe", "Probe.", RUNS);
     let settings = loaded.declaration.default_settings();
     let stores = Arc::new(Stores::memory());
     let plugins = LuauPlugins::new(
         vec![Active { loaded, settings }],
-        heiko_luau_plugins::place::run_info("p-1", Some(checkout), None, "m"),
+        heiko_luau_plugins::place::run_info(ALPHA, Some(checkout), None, "m"),
         None,
     )
     .with_stores(stores.clone())
@@ -614,14 +634,14 @@ fn a_run_sees_its_owner_and_optional_checkout() {
     });
     assert_eq!(seen["run"]["id"], json!(run.0.as_ref()), "{seen}");
     assert_eq!(seen["run"]["kind"], "chat");
-    assert_eq!(seen["run"]["project"], "p-1");
+    assert_eq!(seen["run"]["project"], ALPHA);
     assert_eq!(seen["run"]["checkout"], docs);
     assert_eq!(seen["run"]["model"], "m");
     assert_eq!(seen["run"].get("repo"), None, "`run.repo` is gone: {seen}");
     assert_eq!(
         seen["project"],
         json!({
-            "id": "p-1", "name": "Acme",
+            "id": ALPHA, "name": "Acme",
         }),
         "{seen}"
     );
@@ -635,7 +655,7 @@ fn a_run_sees_its_owner_and_optional_checkout() {
         let kv = block_on_io(stores.of("probe", project)).unwrap();
         block_on_io(kv.everything()).unwrap()
     };
-    assert_eq!(of("p-1").get("seen"), Some(&json!(true)));
+    assert_eq!(of(ALPHA).get("seen"), Some(&json!(true)));
     assert!(of("docs").is_empty() && of("shop").is_empty());
 }
 
@@ -762,7 +782,7 @@ end)
 
 /// The loop has a working directory, without a repository.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_loops_run_is_in_a_project() {
+async fn a_loop_runs_for_an_explicit_owner_or_the_person() {
     let files = plugin_files(
         "looped",
         r#"
@@ -776,10 +796,10 @@ return heiko.plugin({
 "#,
     );
     for (spec, id) in [
-        (json!({ "model": [{ "text": "Done." }] }), "test"),
+        (json!({ "model": [{ "text": "Done." }] }), "personal"),
         (
-            json!({ "model": [{ "text": "Done." }], "project": "p-1" }),
-            "p-1",
+            json!({ "model": [{ "text": "Done." }], "project": ALPHA }),
+            ALPHA,
         ),
     ] {
         let came = heiko_luau_plugins::looping::run(&files, &spec)

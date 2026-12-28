@@ -36,7 +36,7 @@ use heiko_store::{Completion, Entry, Store, TurnUsage};
 use heiko_ui_plugin::{
     HOST_RECORD,
     HostRecord,
-    ProjectId,
+    OwnerId,
     RepoId,
     Services,
     SessionOrigin,
@@ -1054,44 +1054,35 @@ impl Host {
         checkout: Option<&RepoId>,
         issue: Option<IssueId>,
     ) -> anyhow::Result<RunView> {
-        let profile = self.identity(id)?;
-        let checkout = checkout.map(|repo| self.acquire(repo)).transpose()?;
-        self.start_session(
-            prompt.into(),
-            choice,
-            entering::Target::agent(profile, checkout),
-            issue,
-        )
-        .await
+        self.start_scoped(prompt, choice, &OwnerId::Agent(id), checkout, issue)
+            .await
     }
 
     pub async fn start_scoped(
         &self,
         prompt: impl Into<Prompt>,
         choice: &ModelChoice,
-        owner: &ProjectId,
+        owner: &OwnerId,
         checkout: Option<&RepoId>,
         issue: Option<IssueId>,
     ) -> anyhow::Result<RunView> {
-        let prompt = prompt.into();
-        if let Some(profile) = self
-            .identities()
-            .into_iter()
-            .find(|profile| profile.id.scope() == *owner)
-        {
-            return self
-                .start_as(prompt, choice, profile.id, checkout, issue)
-                .await;
-        }
-        anyhow::ensure!(*owner == ProjectId::personal(), "No owner {owner}");
         let checkout = checkout.map(|id| self.acquire(id)).transpose()?;
-        self.start_session(
-            prompt,
-            choice,
-            entering::Target::personal(checkout),
-            issue,
-        )
-        .await
+        let target = self.target(*owner, checkout)?;
+        self.start_session(prompt.into(), choice, target, issue)
+            .await
+    }
+
+    fn target(
+        &self,
+        owner: OwnerId,
+        checkout: Option<Listed>,
+    ) -> anyhow::Result<entering::Target> {
+        Ok(match owner {
+            OwnerId::Agent(id) => {
+                entering::Target::agent(self.identity(id)?, checkout)
+            }
+            OwnerId::Personal => entering::Target::personal(checkout),
+        })
     }
 
     /// Reopen the exact resources recorded for this session. A missing
@@ -1100,18 +1091,12 @@ impl Host {
         &self,
         origin: &SessionOrigin,
     ) -> anyhow::Result<entering::Target> {
-        use heiko_ui_plugin::SessionOwner;
         let checkout = origin
             .checkout
             .as_ref()
             .map(|id| self.checkout_by_id(id))
             .transpose()?;
-        Ok(match origin.owner {
-            SessionOwner::Agent(id) => {
-                entering::Target::agent(self.identity(id)?, checkout)
-            }
-            SessionOwner::Personal => entering::Target::personal(checkout),
-        })
+        self.target(origin.owner, checkout)
     }
 
     /// Acquire a checkout only for the repository requested.
@@ -1130,7 +1115,7 @@ impl Host {
         self.start_scoped(
             prompt,
             choice,
-            &ProjectId::personal(),
+            &OwnerId::Personal,
             Some(&repo.id),
             issue,
         )
@@ -1145,8 +1130,7 @@ impl Host {
         issue: Option<IssueId>,
     ) -> anyhow::Result<RunView> {
         if let Some(issue) = &issue {
-            self.ensure_issue_in(&target.origin().owner.scope(), issue)
-                .await?;
+            self.ensure_issue_in(&target.origin().owner, issue).await?;
         }
         self.keep_uploads(&prompt.images).await;
         let choice = &self.models().fit(choice.clone());

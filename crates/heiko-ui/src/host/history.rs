@@ -95,7 +95,7 @@ pub(super) async fn stored_view(
         Some(stop) => view.finish_stored(stop, record.cost_usd, plugin_cost),
         None => view.interrupted_stored(record.cost_usd, plugin_cost),
     }
-    view.project = start.origin.owner.scope();
+    view.project = start.origin.owner;
     view.checkout = start.origin.checkout;
     view.issue = start.issue.map(Into::into);
     if let Some(plan) = start.plan {
@@ -191,7 +191,7 @@ fn personal() -> Entry {
         plugin: HOST_RECORD.to_owned(),
         body: serde_json::to_string(&heiko_ui_plugin::HostEntry::Session(
             SessionOrigin {
-                owner: heiko_ui_plugin::SessionOwner::Personal,
+                owner: heiko_ui_plugin::OwnerId::Personal,
                 checkout: None,
             },
         ))

@@ -1108,7 +1108,7 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     for text in ["milk", "eggs"] {
         block_on_io(registry.project_action(
             "greet",
-            "home",
+            "personal",
             "add",
             serde_json::json!({ "text": text }),
             None,
@@ -1116,14 +1116,21 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
         ))
         .unwrap();
     }
-    let kept = block_on_io(registry.project_data("home"));
+    let kept =
+        block_on_io(registry.project_data(heiko_ui_plugin::OwnerId::Personal));
     assert_eq!(kept.0["greet"]["nav"]["detail"], "2 items");
-    let elsewhere = block_on_io(registry.project_data("work"));
+    let elsewhere = block_on_io(
+        registry.project_data(
+            "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                .parse()
+                .unwrap(),
+        ),
+    );
     assert_eq!(elsewhere.0["greet"]["nav"]["detail"], "0 items");
 
     let params = std::collections::BTreeMap::from([
         ("entry".to_owned(), "greet".to_owned()),
-        ("project".to_owned(), "home".to_owned()),
+        ("project".to_owned(), "personal".to_owned()),
     ]);
     let page = block_on_io(registry.page(
         "greet",
@@ -1149,7 +1156,7 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     // app's store, which holds none of the project's items.
     let old = std::collections::BTreeMap::from([
         ("entry".to_owned(), "greet".to_owned()),
-        ("repo".to_owned(), "home".to_owned()),
+        ("repo".to_owned(), "personal".to_owned()),
     ]);
     let app = block_on_io(registry.page(
         "greet",
@@ -1163,7 +1170,7 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     assert!(app.contains("no key"), "{app}");
     block_on_io(registry.project_action(
         "greet",
-        "home",
+        "personal",
         "drop",
         serde_json::json!({ "key": "item/milk" }),
         None,
@@ -1171,7 +1178,8 @@ fn a_plugins_page_of_a_project_reads_and_writes_its_store_there() {
     ))
     .unwrap();
     assert_eq!(
-        block_on_io(registry.project_data("home")).0["greet"]["nav"]["detail"],
+        block_on_io(registry.project_data(heiko_ui_plugin::OwnerId::Personal))
+            .0["greet"]["nav"]["detail"],
         "1 items"
     );
 }
@@ -1202,9 +1210,13 @@ fn recover_lets_go_of_what_dead_runs_held() {
     let (v1, trunk) = checkout(home.path(), 1, CLAIMS, None);
     block_on_io(registry.reload(&v1, &trunk));
     for (project, issue, run) in [
-        ("a", "td-1", "r-dead"),
-        ("a", "td-2", "r-live"),
-        ("b", "td-3", "r-dead"),
+        ("personal", "td-1", "r-dead"),
+        ("personal", "td-2", "r-live"),
+        (
+            "agent-0199b283-f06a-722b-8c75-476700ee0004",
+            "td-3",
+            "r-dead",
+        ),
     ] {
         block_on_io(registry.project_action(
             "greet",
@@ -1217,14 +1229,22 @@ fn recover_lets_go_of_what_dead_runs_held() {
         .unwrap();
     }
     block_on_io(
-        registry.recover(&["a".into(), "b".into()], &["r-dead".into()]),
+        registry.recover(
+            &[
+                heiko_ui_plugin::OwnerId::Personal,
+                "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                    .parse()
+                    .unwrap(),
+            ],
+            &["r-dead".into()],
+        ),
     );
     let held = |project: &str| -> Vec<String> {
         let kv = block_on_io(registry.stores().of("greet", project)).unwrap();
         block_on_io(kv.everything()).unwrap().into_keys().collect()
     };
-    assert_eq!(held("a"), ["claim/td-2"]);
-    assert!(held("b").is_empty());
+    assert_eq!(held("personal"), ["claim/td-2"]);
+    assert!(held("agent-0199b283-f06a-722b-8c75-476700ee0004").is_empty());
 }
 
 const APP_PAGES: &str = r#"
@@ -1257,11 +1277,13 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     let registry = greet_registry(home.path(), APP_PAGES, None);
     registry.lists_projects(&[
         heiko_ui_plugin::ProjectCtx {
-            id: "p-1".into(),
+            id: heiko_ui_plugin::OwnerId::Personal,
             name: "Acme".into(),
         },
         heiko_ui_plugin::ProjectCtx {
-            id: "p-2".into(),
+            id: "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                .parse()
+                .unwrap(),
             name: "Web".into(),
         },
     ]);
@@ -1285,8 +1307,17 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     assert!(!tree.contains(r#""project":"#), "{tree}");
     assert!(tree.contains("luau-app/greet/tick"), "{tree}");
 
+    for invalid in ["", "shop", "personal "] {
+        let mut bad = params.clone();
+        bad.insert("project".into(), invalid.into());
+        let page =
+            block_on_io(registry.page("greet", "notes", &bad, false, &drafts));
+        let tree = page["tree"].to_string();
+        assert!(tree.contains("Its page failed: invalid owner"), "{tree}");
+    }
+
     let mut of_shop = params.clone();
-    of_shop.insert("project".into(), "p-1".into());
+    of_shop.insert("project".into(), "personal".into());
     let shop = block_on_io(registry.page(
         "greet",
         "notes",
@@ -1295,13 +1326,13 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
         &Default::default(),
     ));
     let tree = shop["tree"].to_string();
-    assert!(tree.contains("project p-1/p-1"), "{tree}");
+    assert!(tree.contains("project personal/personal"), "{tree}");
     assert!(tree.contains("named Acme"), "{tree}");
     assert!(tree.contains("checkout nil"), "{tree}");
     assert!(tree.contains("here nil"), "{tree}");
     assert!(tree.contains("luau-project/greet/tick"), "{tree}");
     // Its links open its pages of that project.
-    assert!(tree.contains(r#""project":"p-1""#), "{tree}");
+    assert!(tree.contains(r#""project":"personal""#), "{tree}");
 }
 
 /// A disconnected client cannot lose state. Race two actions on the same
@@ -1986,7 +2017,7 @@ return heiko.plugin {
     assert!(done.error.unwrap().1.contains("not active"));
     assert!(done.state.get("n").is_none());
     let origin = heiko_ui_plugin::SessionOrigin {
-        owner: heiko_ui_plugin::SessionOwner::Agent(
+        owner: heiko_ui_plugin::OwnerId::Agent(
             heiko_ui_plugin::agents::AgentId::allocate(),
         ),
         checkout: None,

@@ -68,8 +68,9 @@ impl RuneShellState {
                 // Each plugin decodes its own data type into a cached value.
                 let empty = PluginValue::default();
                 let data = catalog.plugin_data.get(id).unwrap_or(&empty);
+                let key = ws.project.to_string();
                 let project = owner.and_then(|owner| {
-                    Some((owner.id.as_str(), owner.plugins.get(id)?))
+                    Some((key.as_str(), owner.plugins.get(id)?))
                 });
                 for info in plugin.commands(CommandsAt { data, project }) {
                     let name =
@@ -174,14 +175,14 @@ impl RuneShellState {
                 .composer_target_run()
                 .and_then(|id| ws.synced.runs.iter().find(|r| r.id == id))
                 .cloned();
-            (ws.project.clone(), run)
+            (ws.project, run)
         });
         let (handled, requests) = plugins::with_plugin(
             self,
             registered.as_ref(),
             run.as_ref(),
             &BTreeMap::new(),
-            |p, env| p.run_command(name, args, Some(project.as_str()), env),
+            |p, env| p.run_command(name, args, Some(&project.to_string()), env),
         );
         if handled {
             self.clear_composer_draft_in_workspace();

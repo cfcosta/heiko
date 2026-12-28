@@ -45,21 +45,22 @@ impl IssuesBoard {
             let Route::Issues { .. } = workspace.route() else {
                 return None;
             };
-            Some(Some(workspace.project.0.clone()).unwrap_or_default())
+            Some(workspace.project)
         })?;
 
-        let book_entry = (!project.is_empty()).then(|| {
-            let at = AtProject::new(project.clone());
-            contributions_by(state, points::ISSUES, &at)
+        let book_entry =
+            contributions_by(state, points::ISSUES, &AtProject::new(project))
                 .into_iter()
-                .next()
-        })?;
+                .next();
 
         let moves = book_entry.and_then(|(book_plugin, book)| {
             (!book.moves.is_empty()).then_some((book_plugin, book.moves))
         });
 
-        Some(Self { project, moves })
+        Some(Self {
+            project: project.to_string(),
+            moves,
+        })
     }
 
     pub(crate) fn has_moves(&self) -> bool {
@@ -86,34 +87,29 @@ impl IssueDetail {
             let Route::Issue { issue } = workspace.route() else {
                 return None;
             };
-            Some((
-                issue.clone(),
-                Some(workspace.project.0.clone()).unwrap_or_default(),
-            ))
+            Some((issue.clone(), workspace.project))
         })?;
 
         let mut found_issue: Option<IssueHead> = None;
         let mut matching_moves: Vec<(&'static str, ProposedMove)> = Vec::new();
         let mut keeper: Option<(&'static str, Option<String>)> = None;
 
-        if !project.is_empty() {
-            let at = AtProject::new(project.clone());
-            for (plugin, book) in contributions_by(state, points::ISSUES, &at) {
-                if let Some(issue) = book.issue(&issue_id) {
-                    for proposed in &book.moves {
-                        if proposed.issue == issue_id {
-                            matching_moves.push((plugin, proposed.clone()));
-                        }
+        let at = AtProject::new(project);
+        for (plugin, book) in contributions_by(state, points::ISSUES, &at) {
+            if let Some(issue) = book.issue(&issue_id) {
+                for proposed in &book.moves {
+                    if proposed.issue == issue_id {
+                        matching_moves.push((plugin, proposed.clone()));
                     }
-                    found_issue = Some(issue.clone());
-                    keeper = Some((plugin, book.edit.clone()));
-                    break;
                 }
+                found_issue = Some(issue.clone());
+                keeper = Some((plugin, book.edit.clone()));
+                break;
             }
         }
 
         Some(Self {
-            project,
+            project: project.to_string(),
             keeper,
             found_issue,
             matching_moves,
@@ -121,15 +117,10 @@ impl IssueDetail {
     }
 
     pub(crate) fn has_triage_slot(&self) -> bool {
-        !self.project.is_empty()
-            && ((self.found_issue.is_some() && self.keeper.is_some())
-                || !self.matching_moves.is_empty())
+        self.found_issue.is_some()
     }
 
     pub(crate) fn draw_triage(&self, theme: &Theme) -> Option<El> {
-        if self.project.is_empty() {
-            return None;
-        }
         let mut stack = col().w_full().min_w(0.0).gap(sp(2.5));
         let mut has_any = false;
         if let (Some((plugin, edit_action)), Some(issue)) =

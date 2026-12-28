@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 -- Desktop sidebar, project switching, history, and phone navigation.
 local heiko = require("heiko")
 local t = heiko.test
@@ -369,7 +370,7 @@ t.screen("client_phone_navigation keeps cached projects, tabs and nested Back on
 	press_phone_nav(app, "Menu")
 	app:assert_visible("Navigation menu")
 	press_phone_nav(app, "Phone project B")
-	t.equal(app:active_project(), "phone-nav-b")
+	t.equal(app:active_project(), fixtures.scope("beta"))
 	t.equal(#app:take_events(), 0)
 
 	press_phone_nav(app, "Inbox")
@@ -467,7 +468,7 @@ t.screen("client_phone_lists opens the exact More destinations and updates proje
 		t.equal(app:route(), 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "heiko-memory", "page": "notes", "project": "' .. workspace .. '"} }')
 	end
 	if app:root().platform == "desktop" then
-		open_memory("phone-lists-work")
+		open_memory("personal")
 		press_phone_nav(app, "Back")
 	end
 	app:open("client-phone-lists-other-project")
@@ -475,7 +476,7 @@ t.screen("client_phone_lists opens the exact More destinations and updates proje
 	press_phone_nav(app, "More")
 	press_phone_nav(app, "More options")
 	t.equal(app:route(), "More")
-	t.equal(app:active_project(), "phone-lists-other")
+	t.equal(app:active_project(), fixtures.scope("beta"))
 	t.equal(#app:take_events(), 0)
-	if app:root().platform == "desktop" then open_memory("phone-lists-other") end
+	if app:root().platform == "desktop" then open_memory(fixtures.scope("beta")) end
 end)

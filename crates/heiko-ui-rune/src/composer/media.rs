@@ -49,7 +49,7 @@ impl PasteTarget {
         }
         state.with_workspace(|workspace| {
             let draft_key = workspace.composer_draft_key()?;
-            let project = Some(workspace.project.0.clone());
+            let project = Some(workspace.project.to_string());
             Some(Self {
                 draft_key,
                 project,
@@ -71,7 +71,7 @@ impl PasteTarget {
         state.with_workspace(|workspace| {
             workspace.composer_draft_key().as_deref()
                 == Some(self.draft_key.as_str())
-                && Some(workspace.project.0.clone()) == self.project
+                && Some(workspace.project.to_string()) == self.project
         })
     }
 }

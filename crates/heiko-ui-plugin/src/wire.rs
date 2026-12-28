@@ -30,7 +30,7 @@ pub enum AtKey {
     #[n(1)]
     Project {
         #[n(0)]
-        project: crate::ProjectId,
+        project: crate::OwnerId,
     },
     #[n(2)]
     Run {

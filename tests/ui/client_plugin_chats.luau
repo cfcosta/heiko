@@ -18,9 +18,9 @@ local function publish(app, source_available, with_manager)
 		plugins = plugins,
 		slots = empty,
 		projects = {
-			{ id = "acme-app", name = "Acme" },
-			{ id = "acme-api", name = "Acme API" },
-			{ id = "plugins-ws", name = "Plugins" },
+			{ id = fixtures.scope("alpha"), name = "Acme" },
+			{ id = fixtures.scope("beta"), name = "Acme API" },
+			{ id = "personal", name = "Plugins" },
 		},
 		plugin_data = {
 			["heiko-luau-plugins"] = {
@@ -57,7 +57,7 @@ local function publish_run(app, id, project, title)
 			title = title,
 			model = "gpt-6.2-sol",
 			project = project,
-			checkout = if project == "plugins-ws" then "heiko-plugins" else nil,
+			checkout = if project == "personal" then "heiko-plugins" else nil,
 			status = "Interrupted",
 		}),
 	})
@@ -70,9 +70,9 @@ t.screen(
 			app:resize(size[1], size[2])
 			app:open("client-inbox")
 			app:open("plugins-yours")
-			publish(app, "plugins-ws", true)
-			publish_run(app, "plugin-chat-1", "plugins-ws", "Build todo plugin")
-			publish_run(app, "other-run-1", "acme-app", "Unrelated app run")
+			publish(app, "personal", true)
+			publish_run(app, "plugin-chat-1", "personal", "Build todo plugin")
+			publish_run(app, "other-run-1", fixtures.scope("alpha"), "Unrelated app run")
 			app:assert_layout_clean()
 			app:assert_text("Build todo plugin")
 
@@ -106,9 +106,9 @@ t.screen(
 
 			-- Return and start writing a plugin (no auto-publish / auto-launch).
 			app:open("plugins-yours")
-			publish(app, "plugins-ws", true)
-			publish_run(app, "plugin-chat-1", "plugins-ws", "Build todo plugin")
-			publish_run(app, "other-run-1", "acme-app", "Unrelated app run")
+			publish(app, "personal", true)
+			publish_run(app, "plugin-chat-1", "personal", "Build todo plugin")
+			publish_run(app, "other-run-1", fixtures.scope("alpha"), "Unrelated app run")
 			app:assert_layout_clean()
 			app:take_events()
 			app:click(button(app, "Write a plugin"))
@@ -133,7 +133,7 @@ t.screen(
 		app:assert_layout_clean()
 		app:assert_text("The plugins repository is not listed yet.")
 
-		publish(app, "plugins-ws", false)
+		publish(app, "personal", false)
 		app:assert_layout_clean()
 		app:assert_text("Plugin writing is unavailable.")
 	end

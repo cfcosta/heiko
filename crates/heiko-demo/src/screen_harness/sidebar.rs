@@ -26,13 +26,14 @@ impl Scenario {
             ("sidebar-topic-a", "Duplicate sidebar title"),
             ("sidebar-topic-b", "Duplicate sidebar title"),
         ] {
-            let mut run = demo_run_view(id, label, "personal");
+            let mut run =
+                demo_run_view(id, label, heiko_ui_plugin::OwnerId::Personal);
             run.items.push(Item::Text(
                 "sidebar-fixture-private-transcript-92635".into(),
             ));
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 0);
         }
-        state.select_workspace_project(&"personal".into());
+        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
         state.navigate_workspace(Route::inbox());
     }
 }

@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 -- Milestone gate (#404): Luau root owns all navigation and discovery screens across desktop and phone.
 -- Portable across both native and packaged roots (--screen-root-matrix native,packaged).
 local heiko = require("heiko")
@@ -16,22 +17,22 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:open("active")
 	app:seed_catalog({
 		projects = {
-			{ id = "proj-a", name = "Alpha" },
-			{ id = "proj-b", name = "Beta" },
+			{ id = "personal", name = "Alpha" },
+			{ id = fixtures.scope("beta"), name = "Beta" },
 		},
 	})
 	app:host_update({ History = json.decode("[]") })
 	app:seed_run({
 		id = "hist-run-a",
 		title = "Alpha active run",
-		project = "proj-a",
+		project = "personal",
 		checkout = "alpha-repo",
 		status = "running",
 	})
 	app:seed_run({
 		id = "hist-run-b",
 		title = "Beta historical run",
-		project = "proj-b",
+		project = fixtures.scope("beta"),
 		checkout = "beta-repo",
 		status = "done",
 		inbox_status = "done",
@@ -45,7 +46,7 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 
 	-- 2. Switch project to proj-b in the sidebar.
 	app:click("Beta")
-	t.equal(app:active_project(), "proj-b", "project switches to proj-b")
+	t.equal(app:active_project(), fixtures.scope("beta"), "project switches to proj-b")
 	t.equal(#app:take_events(), 0, "changing workspaces stays local")
 	assert_no_legacy_body_when_luau(app)
 
@@ -55,7 +56,7 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:type("Beta historical run")
 	app:key("enter")
 	t.equal(app:route(), 'Run(RunId("hist-run-b"))', "Search opens exact historical run")
-	t.equal(app:active_project(), "proj-b", "project stays proj-b after Search")
+	t.equal(app:active_project(), fixtures.scope("beta"), "project stays proj-b after Search")
 	assert_no_legacy_body_when_luau(app)
 
 	-- 4. Resize to phone and return via More drawer to History, then Active work.
@@ -64,14 +65,14 @@ t.screen("client_nav_ownership_active_project_search_resize_more", function(app)
 	app:click("More")
 	app:click("History")
 	t.equal(app:route(), "History", "More drawer navigates to History on phone")
-	t.equal(app:active_project(), "proj-b", "project stays proj-b on phone History")
+	t.equal(app:active_project(), fixtures.scope("beta"), "project stays proj-b on phone History")
 	assert_no_legacy_body_when_luau(app)
 	app:assert_layout_clean()
 
 	app:click("More")
 	app:click("Active work")
 	t.equal(app:route(), "Active", "More drawer returns to Active work on phone")
-	t.equal(app:active_project(), "proj-b", "project stays proj-b after returning via More")
+	t.equal(app:active_project(), fixtures.scope("beta"), "project stays proj-b after returning via More")
 	assert_no_legacy_body_when_luau(app)
 	app:assert_layout_clean()
 	t.equal(#app:take_events(), 0, "phone More navigation emits zero unexpected workspace events")

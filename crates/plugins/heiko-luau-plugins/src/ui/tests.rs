@@ -51,7 +51,7 @@ fn an_ask_draws_its_buttons_while_it_waits() {
     let at = |live: bool| AtCard {
         run: RunInfo {
             id: RunId("r1".into()),
-            project: "home".into(),
+            project: heiko_ui_plugin::OwnerId::Personal,
             checkout: Some(heiko_ui_plugin::RepoId("home".into())),
             issue: None,
             live,

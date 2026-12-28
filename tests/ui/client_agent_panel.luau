@@ -82,7 +82,7 @@ local function publish_catalog(app, agents)
 				name = "pr-triage",
 			},
 			{
-				id = "proj-home",
+				id = "personal",
 				name = "Home",
 			},
 		},

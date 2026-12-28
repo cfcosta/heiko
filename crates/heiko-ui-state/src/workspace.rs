@@ -289,7 +289,7 @@ define_workspace_events! {
         2 => NewRun {
             0 => prompt: String,
             1 => model: ModelChoice,
-            2 => project: heiko_ui_plugin::ProjectId,
+            2 => project: heiko_ui_plugin::OwnerId,
             /// Images that go with the prompt.
             #[serde(default)]
             3 => images: Vec<heiko_ai::message::ImageContent>,

@@ -64,11 +64,7 @@ pub(super) fn apply(
             if let Some(agent) = find_overview_agent(state, &id) {
                 let project = agent.id.scope();
                 let chat = state.with_workspace(|ws| {
-                    st::live_chat_run(
-                        ws,
-                        project.as_str(),
-                        agent.chat.as_deref(),
-                    )
+                    st::live_chat_run(ws, project, agent.chat.as_deref())
                 });
                 if let Some(chat) = chat {
                     let run_id = RunId(chat.into());

@@ -1014,7 +1014,10 @@ mod tests {
         let r1 = Repo::new("web", "/repos/web");
         let catalog = Catalog {
             repos: vec![r0.clone(), r1.clone()],
-            projects: vec![Project::new("proj", "proj")],
+            projects: vec![Project::new(
+                heiko_ui_plugin::OwnerId::Personal,
+                "proj",
+            )],
             ..Catalog::default()
         };
         h.apply_update("seed catalog", HostUpdate::catalog(catalog));

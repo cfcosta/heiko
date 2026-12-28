@@ -32,7 +32,7 @@ struct Seed {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Owner {
-    id: String,
+    id: heiko_ui_plugin::OwnerId,
     name: Option<String>,
 }
 
@@ -105,8 +105,8 @@ pub fn catalog(spec: &Value) -> Result<Catalog, String> {
     }
     for owner in seed.projects {
         catalog.projects.push(Project::new(
-            owner.id.as_str(),
-            owner.name.as_deref().unwrap_or(&owner.id),
+            owner.id,
+            owner.name.unwrap_or_else(|| owner.id.to_string()),
         ));
     }
     for checkout in seed.repos {
@@ -120,12 +120,13 @@ pub fn catalog(spec: &Value) -> Result<Catalog, String> {
     Ok(catalog)
 }
 
-pub fn set_origin(view: &mut RunView, spec: &Value) {
-    view.project = spec["project"]
-        .as_str()
-        .map(heiko_ui_plugin::ProjectId::from)
-        .unwrap_or_else(heiko_ui_plugin::ProjectId::personal);
+pub fn set_origin(view: &mut RunView, spec: &Value) -> Result<(), String> {
+    if let Some(owner) = spec.get("project") {
+        view.project = heiko_ui_plugin::OwnerId::deserialize(owner)
+            .map_err(|e| format!("invalid session owner: {e}"))?;
+    }
     view.checkout = spec["checkout"]
         .as_str()
         .map(|id| heiko_ui_plugin::RepoId(id.to_owned()));
+    Ok(())
 }

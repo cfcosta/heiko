@@ -8,14 +8,14 @@ use crate::ProjectName;
 impl From<&ProjectCtx> for ProjectName {
     fn from(project: &ProjectCtx) -> Self {
         Self {
-            id: project.id.0.clone(),
+            id: project.id.to_string(),
             name: project.name.clone(),
         }
     }
 }
 
 impl ProjectName {
-    pub(crate) fn unlisted(id: &str) -> Self {
+    pub(crate) fn unlisted(id: heiko_ui_plugin::OwnerId) -> Self {
         Self {
             id: id.into(),
             name: id.into(),
@@ -52,6 +52,6 @@ pub fn run_info(
 /// Authority is separate from the metadata exposed to a Luau hook.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Place {
-    pub(crate) owner: Option<heiko_ui_plugin::ProjectId>,
+    pub(crate) owner: Option<heiko_ui_plugin::OwnerId>,
     pub(crate) actor: Option<heiko_ui_plugin::agents::Actor>,
 }

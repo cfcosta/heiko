@@ -9,7 +9,7 @@
     }
   },
   "pages": {
-    "docbert": {
+    "agent-0199b283-f06a-722b-8c75-476700ee1001": {
       "children": [
         {
           "actions": [],
@@ -293,6 +293,138 @@
                           "mono": false,
                           "piece": "toned",
                           "text": "ColBERT late-interaction scoring scales linearly with candidate count; capping at 50 keeps p99 latency under 25 ms.",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "All memories"
+            }
+          ]
+        }
+      ],
+      "piece": "stack"
+    },
+    "agent-0199b283-f06a-722b-8c75-476700ee1002": {
+      "children": [
+        {
+          "actions": [],
+          "meta": [],
+          "piece": "header",
+          "title": "Memory"
+        },
+        {
+          "before": [
+            {
+              "focus": null,
+              "id": "search",
+              "piece": "search",
+              "placeholder": "Search memories",
+              "submit": null
+            }
+          ],
+          "id": "view",
+          "piece": "tabs",
+          "tabs": [
+            {
+              "badge": "1",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "0"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 day ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
+                        },
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "hosts/nas/backup.nix",
+                          "tone": "neutral"
+                        }
+                      ],
+                      "piece": "card"
+                    }
+                  ],
+                  "piece": "stack"
+                }
+              ],
+              "label": "Wake view"
+            },
+            {
+              "badge": "1",
+              "children": [
+                {
+                  "children": [
+                    {
+                      "children": [
+                        {
+                          "children": [
+                            {
+                              "label": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
+                              "piece": "link",
+                              "to": {
+                                "page": "notes",
+                                "params": {
+                                  "note": "0"
+                                },
+                                "plugin": null
+                              }
+                            },
+                            {
+                              "piece": "spacer"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 file",
+                              "tone": "neutral"
+                            },
+                            {
+                              "mono": false,
+                              "piece": "toned",
+                              "text": "1 day ago",
+                              "tone": "neutral"
+                            }
+                          ],
+                          "piece": "row"
+                        },
+                        {
+                          "mono": false,
+                          "piece": "toned",
+                          "text": "hosts/nas/backup.nix",
                           "tone": "neutral"
                         }
                       ],
@@ -1271,138 +1403,6 @@
       ],
       "piece": "stack"
     },
-    "homelab": {
-      "children": [
-        {
-          "actions": [],
-          "meta": [],
-          "piece": "header",
-          "title": "Memory"
-        },
-        {
-          "before": [
-            {
-              "focus": null,
-              "id": "search",
-              "piece": "search",
-              "placeholder": "Search memories",
-              "submit": null
-            }
-          ],
-          "id": "view",
-          "piece": "tabs",
-          "tabs": [
-            {
-              "badge": "1",
-              "children": [
-                {
-                  "children": [
-                    {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "0"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 file",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 day ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
-                        },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "hosts/nas/backup.nix",
-                          "tone": "neutral"
-                        }
-                      ],
-                      "piece": "card"
-                    }
-                  ],
-                  "piece": "stack"
-                }
-              ],
-              "label": "Wake view"
-            },
-            {
-              "badge": "1",
-              "children": [
-                {
-                  "children": [
-                    {
-                      "children": [
-                        {
-                          "children": [
-                            {
-                              "label": "#0 · Restic backups run from systemd backup.timer at 03:00 with Persistent=true so reboots catch up",
-                              "piece": "link",
-                              "to": {
-                                "page": "notes",
-                                "params": {
-                                  "note": "0"
-                                },
-                                "plugin": null
-                              }
-                            },
-                            {
-                              "piece": "spacer"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 file",
-                              "tone": "neutral"
-                            },
-                            {
-                              "mono": false,
-                              "piece": "toned",
-                              "text": "1 day ago",
-                              "tone": "neutral"
-                            }
-                          ],
-                          "piece": "row"
-                        },
-                        {
-                          "mono": false,
-                          "piece": "toned",
-                          "text": "hosts/nas/backup.nix",
-                          "tone": "neutral"
-                        }
-                      ],
-                      "piece": "card"
-                    }
-                  ],
-                  "piece": "stack"
-                }
-              ],
-              "label": "All memories"
-            }
-          ]
-        }
-      ],
-      "piece": "stack"
-    },
     "you": {
       "children": [
         {
@@ -1631,12 +1631,19 @@
     }
   },
   "project_data": {
-    "docbert": {
+    "agent-0199b283-f06a-722b-8c75-476700ee1001": {
       "edited": 1789827200000,
       "nav": {
         "detail": "3 memories"
       },
       "notes": 3
+    },
+    "agent-0199b283-f06a-722b-8c75-476700ee1002": {
+      "edited": 1789913600000,
+      "nav": {
+        "detail": "1 memory"
+      },
+      "notes": 1
     },
     "personal": {
       "edited": 1789827200000,
@@ -1644,13 +1651,6 @@
         "detail": "8 memories"
       },
       "notes": 8
-    },
-    "homelab": {
-      "edited": 1789913600000,
-      "nav": {
-        "detail": "1 memory"
-      },
-      "notes": 1
     }
   },
   "run": [

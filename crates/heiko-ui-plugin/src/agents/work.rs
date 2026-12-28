@@ -145,14 +145,14 @@ pub enum Stage {
 pub trait Tracker: Send + Sync {
     fn record<'a>(
         &'a self,
-        owner: &'a crate::ProjectId,
+        owner: &'a crate::OwnerId,
         update: Update,
     ) -> HostFuture<'a, anyhow::Result<()>>;
 
     /// Read the authoritative local issue, independent of any checkout.
     fn lookup<'a>(
         &'a self,
-        owner: &'a crate::ProjectId,
+        owner: &'a crate::OwnerId,
         issue: &'a IssueId,
     ) -> HostFuture<'a, anyhow::Result<Option<crate::points::IssueHead>>>;
 

@@ -1642,7 +1642,7 @@ fn check(machine: &mut Machine) {
     for view in &views {
         let home = view.checkout.as_ref().expect("a run has a home");
         catalog.repo_by_id(home).expect("its checkout is listed");
-        assert_eq!(view.project, heiko_ui_plugin::ProjectId::personal());
+        assert_eq!(view.project, heiko_ui_plugin::OwnerId::Personal);
     }
 }
 
@@ -1695,7 +1695,7 @@ fn a_chat_cut_off_before_its_first_answer_is_at_home() {
     let home = catalog.repo(REPO).unwrap();
     assert!(catalog.repo("repo-b").is_some());
     assert_eq!(view.checkout.as_ref(), Some(&home.id));
-    assert_eq!(view.project, heiko_ui_plugin::ProjectId::personal());
+    assert_eq!(view.project, heiko_ui_plugin::OwnerId::Personal);
 }
 
 /// The host answers a new chat, or a message to one, only once the

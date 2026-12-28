@@ -19,7 +19,7 @@ pub(super) struct Script {
     pub model: Vec<Value>,
     pub name: Option<String>,
     pub plugins: Vec<Plugin>,
-    pub project: Option<String>,
+    pub project: Option<heiko_ui_plugin::OwnerId>,
     pub clock: Option<u64>,
     pub retry: Option<Retry>,
     pub reasoning: Option<ReasoningEffort>,

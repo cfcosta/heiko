@@ -227,14 +227,19 @@ mod tests {
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(Catalog {
                 projects: vec![
-                    Project::new("work", "Work"),
-                    Project::new("home", "Home"),
+                    Project::new(heiko_ui_plugin::OwnerId::Personal, "Work"),
+                    Project::new(
+                        "agent-0199b283-f06a-722b-8c75-476700ee1002"
+                            .parse()
+                            .unwrap(),
+                        "Home",
+                    ),
                 ],
                 ..Default::default()
             })),
             0,
         );
-        state.select_workspace_project(&"work".into());
+        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
         state.navigate_workspace(heiko_ui_state::route::Route::inbox());
         state.take_workspace_events();
         state
@@ -289,7 +294,7 @@ return h.ui.root {{
     fn client_shortcut_sdk_keyboard_pointer_and_accessibility_share_the_live_target()
      {
         const CONTROL: &str = r#"
-return h.ui.button("Select Home", nav.project("home"), "switch-home")
+return h.ui.button("Select Home", nav.project("agent-0199b283-f06a-722b-8c75-476700ee1002"), "switch-home")
 "#;
         let mut catalog = Catalog::default();
         for (name, chord) in [("first", "mod+j"), ("second", "f8")] {
@@ -345,12 +350,15 @@ return h.ui.button("Select Home", nav.project("home"), "switch-home")
                 }
                 let selected = runner.state().with_workspace(|workspace| {
                     (
-                        workspace.project.clone(),
+                        workspace.project,
                         workspace.route().clone(),
                         workspace.back_stack().cloned().collect::<Vec<_>>(),
                     )
                 });
-                assert_eq!(selected.0.as_str(), "home");
+                assert_eq!(
+                    selected.0.to_string(),
+                    "agent-0199b283-f06a-722b-8c75-476700ee1002"
+                );
                 assert!(runner.state_mut().take_workspace_events().is_empty());
                 results.push(selected);
             }
@@ -434,7 +442,10 @@ return h.ui.stack(items)
         run.choose_root(&roots, &disabled).unwrap();
         run.send_key(key_event(8));
         assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
-        assert_eq!(run.state().selected_project(), "work");
+        assert_eq!(
+            run.state().selected_project(),
+            heiko_ui_plugin::OwnerId::Personal
+        );
 
         run.choose_root(&roots, &second).unwrap();
         run.click("composer-input").unwrap();

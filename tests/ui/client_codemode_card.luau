@@ -11,7 +11,7 @@ local INERT_SCRIPT = '-- INERT_MARKER_DO_NOT_EVAL\nerror("must never execute")\n
 local function setup_run(app, run_id, title)
 	app:seed_catalog({
 		projects = {
-			{ id = "proj-a", name = "Alpha" },
+			{ id = "personal", name = "Alpha" },
 		},
 	})
 	app:host_update({ History = json.decode("[]") })
@@ -20,7 +20,7 @@ local function setup_run(app, run_id, title)
 	app:seed_run({
 		id = run_id,
 		title = title,
-		project = "proj-a",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "Run codemode script",
 	})

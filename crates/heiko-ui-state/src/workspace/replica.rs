@@ -181,9 +181,10 @@ mod tests {
     fn host_with_projects(names: &[&str]) -> Synced {
         let mut catalog = Catalog::default();
         for name in names {
-            catalog
-                .projects
-                .push(Project::new((*name).to_owned(), (*name).to_owned()));
+            catalog.projects.push(Project::new(
+                heiko_ui_plugin::agents::AgentId::allocate().scope(),
+                *name,
+            ));
         }
         Synced {
             catalog,

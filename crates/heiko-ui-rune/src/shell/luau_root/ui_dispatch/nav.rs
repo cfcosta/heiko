@@ -295,9 +295,9 @@ fn validate_history_fields(
         if workspace.route() != &Route::History {
             return None;
         }
-        let active = workspace.project.clone();
-        let active_str = Some(active.as_str());
-        if project.is_some() && project != active_str {
+        let active = workspace.project;
+        let active_str = active.to_string();
+        if project.is_some_and(|id| id != active_str) {
             return None;
         }
         workspace
@@ -305,7 +305,7 @@ fn validate_history_fields(
             .runs
             .iter()
             .any(|r| r.id.0.as_ref() == run && r.project == active)
-            .then(|| (Some(active.0), run.to_owned()))
+            .then(|| (Some(active_str), run.to_owned()))
     })
 }
 
@@ -331,9 +331,8 @@ enum SidebarTarget {
 
 fn apply_sidebar(state: &mut RuneShellState, row_id: &str) {
     let compact = phone_layout(state);
-    let project = state.with_workspace(|ws| ws.project.clone());
-    let Some(target) =
-        resolve_sidebar_target(state, Some(project.as_str()), compact, row_id)
+    let project = state.with_workspace(|ws| ws.project);
+    let Some(target) = resolve_sidebar_target(state, project, compact, row_id)
     else {
         return;
     };
@@ -370,7 +369,7 @@ fn find_plugin_sidebar_target(
 
 fn resolve_sidebar_target(
     state: &RuneShellState,
-    project: Option<&str>,
+    project: heiko_ui_plugin::OwnerId,
     compact: bool,
     row_id: &str,
 ) -> Option<SidebarTarget> {
@@ -378,8 +377,8 @@ fn resolve_sidebar_target(
         ws.synced
             .catalog
             .listed_projects()
-            .find(|e| address_id("nav-owner", &e.id.0) == row_id)
-            .map(|e| e.id.0.clone())
+            .find(|e| address_id("nav-owner", e.id.to_string()) == row_id)
+            .map(|e| e.id.to_string())
     }) {
         return Some(SidebarTarget::Project(project_id));
     }
@@ -408,44 +407,40 @@ fn resolve_sidebar_target(
         _ => {}
     }
 
-    if let Some(project) = project {
-        match row_id {
-            "nav-repositories" => {
-                return Some(SidebarTarget::Route(Route::Repositories));
-            }
-            "nav-issues" => {
-                return Some(SidebarTarget::Route(Route::Issues {
-                    view: IssuesView::Board,
-                    column: None,
-                    filters: Default::default(),
-                }));
-            }
-            _ => {}
+    match row_id {
+        "nav-repositories" => {
+            return Some(SidebarTarget::Route(Route::Repositories));
         }
-        if let Some(target) = state.with_workspace(|ws| {
-            let run = ws.synced.runs.iter().find(|r| {
-                r.project.0 == project
-                    && address_id("nav-run", r.id.0.as_ref()) == row_id
-            })?;
-            Some(SidebarTarget::Route(Route::Run(run.id.clone())))
-        }) {
-            return Some(target);
+        "nav-issues" => {
+            return Some(SidebarTarget::Route(Route::Issues {
+                view: IssuesView::Board,
+                column: None,
+                filters: Default::default(),
+            }));
         }
-        if let Some(target) = find_plugin_sidebar_target(
+        _ => {}
+    }
+    if let Some(target) = state.with_workspace(|ws| {
+        let run = ws.synced.runs.iter().find(|r| {
+            r.project == project
+                && address_id("nav-run", r.id.0.as_ref()) == row_id
+        })?;
+        Some(SidebarTarget::Route(Route::Run(run.id.clone())))
+    }) {
+        return Some(target);
+    }
+    if let Some(target) = find_plugin_sidebar_target(
+        state,
+        "nav-plugin",
+        "Issues",
+        row_id,
+        contributions_by(
             state,
-            "nav-plugin",
-            "Issues",
-            row_id,
-            contributions_by(
-                state,
-                points::SIDEBAR_PROJECT,
-                &AtProject {
-                    project: project.into(),
-                },
-            ),
-        ) {
-            return Some(target);
-        }
+            points::SIDEBAR_PROJECT,
+            &AtProject::new(project),
+        ),
+    ) {
+        return Some(target);
     }
 
     find_plugin_sidebar_target(
@@ -496,7 +491,7 @@ fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
         let Route::Inbox { done, .. } = ws.route() else {
             return None;
         };
-        Some((*done, ws.project.0.clone()))
+        Some((*done, ws.project.to_string()))
     }) else {
         return;
     };

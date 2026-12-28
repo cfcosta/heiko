@@ -14,7 +14,6 @@ use heiko_direnv::{
 use heiko_ui_plugin::{
     PluginValue,
     Project,
-    ProjectId,
     client_surface::{
         ClientSurface,
         ClientSurfaceHost,
@@ -118,10 +117,7 @@ impl ClientSurfaceHost for InboxHost {
         Some(self.active_project.clone())
     }
     fn project_row(&self, project_id: &str) -> Option<Project> {
-        Some(Project {
-            id: ProjectId(project_id.into()),
-            ..Project::default()
-        })
+        Some(Project::new(project_id.parse().ok()?, project_id))
     }
     fn synced_runs(&self) -> Vec<SurfaceRunSummary> {
         self.runs.clone()

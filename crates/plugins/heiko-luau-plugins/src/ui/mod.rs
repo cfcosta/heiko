@@ -522,18 +522,18 @@ impl UiPlugin for LuauPluginsUi {
             )
             // What each plugin puts in the project's inbox (ADR 0075).
             .contribute_many(points::INBOX, |at: &AtProject, view| {
-                let project = at.project.as_str();
+                let project = &at.project.to_string();
                 inbox_items(view.data, view.project(project), project).collect()
             })
             // The new run's composer: the first plugin's suggestion for the
             // project (ADR 0063).
             .contribute(points::COMPOSER_HINT, |at: &AtProject, view| {
-                composer_hint(view.data, view.project(at.project.as_str()))
+                composer_hint(view.data, view.project(&at.project.to_string()))
             })
             // The project's issues, from the plugin that keeps them (ADR
             // 0075).
             .contribute(points::ISSUES, |at: &AtProject, view| {
-                let project = at.project.as_str();
+                let project = &at.project.to_string();
                 issue_book(view.data, view.project(project), project)
             })
             .contribute(points::WAITING, |_: &AtApp, view| {
@@ -542,12 +542,12 @@ impl UiPlugin for LuauPluginsUi {
             // App-backed run status badges (`app.run_status[project]`,
             // ADR 0071).
             .contribute_many(points::STATUS, |at: &AtRun, view| {
-                chrome::app_run_status(view.data, at.run.project.as_str())
+                chrome::app_run_status(view.data, &at.run.project.to_string())
                     .collect()
             })
             // Under each project, the plugins' entries for it.
             .contribute_many(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
-                let project = at.project.as_str();
+                let project = &at.project.to_string();
                 project_nav_entries(view.data, view.project(project), project)
                     .collect()
             })

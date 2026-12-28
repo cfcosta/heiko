@@ -27,8 +27,8 @@ use heiko_ui_plugin::{
     HostHalf,
     IssueLink,
     Manifest,
+    OwnerId,
     PluginInfo,
-    ProjectId,
     RunCtx,
     ScopedHostCx,
     UiPlugin,
@@ -57,7 +57,7 @@ const NAME: &str = "tracker";
 /// a different issue in its reply or make one by hearing a read.
 #[derive(Debug, Clone)]
 struct Heard {
-    project: ProjectId,
+    project: OwnerId,
     run: RunId,
 }
 
@@ -168,7 +168,7 @@ struct TrackerHost;
 impl IssueTracker for TrackerHost {
     fn record<'a>(
         &'a self,
-        owner: &'a ProjectId,
+        owner: &'a OwnerId,
         update: Update,
     ) -> HostFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
@@ -186,7 +186,7 @@ impl IssueTracker for TrackerHost {
                 );
             }
             book.started.push(Heard {
-                project: owner.clone(),
+                project: *owner,
                 run,
             });
             Ok(())
@@ -195,7 +195,7 @@ impl IssueTracker for TrackerHost {
 
     fn lookup<'a>(
         &'a self,
-        _: &'a ProjectId,
+        _: &'a OwnerId,
         id: &'a IssueId,
     ) -> HostFuture<'a, anyhow::Result<Option<IssueHead>>> {
         Box::pin(async move {
@@ -774,7 +774,7 @@ fn save_for_later_retries_a_rejected_project_action_into_one_ready_issue() {
 
     let root = tempfile::tempdir().unwrap();
     let (host, events) = host_on(ScriptedModel::new(), root.path());
-    let project = heiko_ui_plugin::ProjectId::personal();
+    let project = heiko_ui_plugin::OwnerId::Personal;
     let mut ui = HostScreen::new(host, events, Route::NewRun);
     ui.screen.state_mut().take_workspace_events();
 
@@ -783,9 +783,7 @@ fn save_for_later_retries_a_rejected_project_action_into_one_ready_issue() {
         heiko_ui_rune::plugins::contributions_by(
             screen.state(),
             ISSUES,
-            &AtProject {
-                project: project.clone(),
-            },
+            &AtProject { project: project },
         )
         .into_iter()
         .flat_map(|(_, book)| book.issues)
@@ -829,7 +827,7 @@ fn save_for_later_retries_a_rejected_project_action_into_one_ready_issue() {
     };
     assert_eq!(plugin, heiko_luau_plugins::NAME);
     assert_eq!(action["plugin"], heiko_luau_plugins::names::ISSUES);
-    assert_eq!(action["project"], project.0);
+    assert_eq!(action["project"], project.to_string());
     assert_eq!(action["args"]["text"], DRAFT);
     let request = request.clone();
     // Simulate the contributed plugin going inactive between the click and

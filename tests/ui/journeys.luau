@@ -1,3 +1,4 @@
+local fixtures = require("fixtures")
 -- Multi-screen desktop and phone journeys driven by one scripted host.
 local heiko = require("heiko")
 local t = heiko.test
@@ -175,7 +176,7 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 		pull_requests = true,
 		projects = {
 			{ id = "personal", name = "acme-app" },
-			{ id = "docs", name = "docs" },
+			{ id = fixtures.scope("docbert"), name = "docs" },
 		},
 		repos = { { name = "acme/api", branch = "main" }, { name = "acme/docs", branch = "main" } },
 	})

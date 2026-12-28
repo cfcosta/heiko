@@ -2,7 +2,7 @@
 //! by lane, with open, stop and close, on the desktop and the phone.
 
 use heiko_agent::{event::StopReason, tool::RunId};
-use heiko_ui_plugin::ProjectId;
+use heiko_ui_plugin::OwnerId;
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
     route::Route,
@@ -26,27 +26,30 @@ use crate::common::{
 /// Two projects, `heiko` open: a failed docbert run, a working heiko run
 /// and an idle docbert run.
 fn state(width: f32) -> RuneShellState {
-    let catalog = make_catalog(&[("heiko", "heiko"), ("docbert", "docbert")]);
+    let catalog = make_catalog(&[
+        ("personal", "heiko"),
+        ("agent-0199b283-f06a-722b-8c75-476700ee1001", "docbert"),
+    ]);
     let mut state = RuneShellState::new_workspace(width);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 1);
     for view in [
         make_run(
             "failed",
             "failed",
-            "docbert",
+            "agent-0199b283-f06a-722b-8c75-476700ee1001",
             RunStatus::Finished(StopReason::Error("x".into())),
         ),
-        make_run("working", "working", "heiko", RunStatus::Running),
+        make_run("working", "working", "personal", RunStatus::Running),
         make_run(
             "idle",
             "idle",
-            "docbert",
+            "agent-0199b283-f06a-722b-8c75-476700ee1001",
             RunStatus::Finished(StopReason::Stop),
         ),
     ] {
         state.apply_host_update(&HostUpdate::Run(Box::new(view)), 2);
     }
-    state.select_workspace_project(&ProjectId::from("heiko"));
+    state.select_workspace_project(&OwnerId::Personal);
     state.navigate_workspace(Route::Active);
     state.take_workspace_events();
     install_default_root(&mut state);
@@ -103,8 +106,10 @@ fn a_row_opens_its_run_in_its_own_project() {
         click_label(&mut runner, "failed");
         assert_eq!(route(&runner), Route::Run(RunId("failed".into())));
         assert_eq!(
-            runner.state().with_workspace(|ws| ws.project.clone()),
-            ProjectId::from("docbert")
+            runner.state().with_workspace(|ws| ws.project),
+            "agent-0199b283-f06a-722b-8c75-476700ee1001"
+                .parse()
+                .unwrap()
         );
     }
 }
@@ -167,7 +172,7 @@ fn the_sidebar_and_more_reach_it_and_count_what_needs_you() {
 
 #[test]
 fn nothing_open_says_so() {
-    let catalog = make_catalog(&[("heiko", "heiko")]);
+    let catalog = make_catalog(&[("personal", "heiko")]);
     let runner = make_runner(PHONE, &catalog, None, Route::Active);
     assert!(has_live_text(&runner, "No run is open in any project."));
 }

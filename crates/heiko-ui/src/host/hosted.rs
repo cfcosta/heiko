@@ -368,7 +368,8 @@ impl Host {
         let checkout = target.checkout.as_ref().map(|slot| self.repo_ctx(slot));
         let hosted: Vec<(Hosted, PluginValue)> = {
             let settings = self.settings.lock().expect("not poisoned");
-            let project_plugins = settings.project_plugins.get(&project.id.0);
+            let project_plugins =
+                settings.project_plugins.get(&project.id.to_string());
             self.hosted
                 .iter()
                 .map(|hosted| {

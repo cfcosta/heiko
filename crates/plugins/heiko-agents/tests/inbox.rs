@@ -87,7 +87,10 @@ fn missing(look: &Look) -> Vec<&'static str> {
 
 /// The inbox of `project`, as the plugin gives it: `agents` are the
 /// overview's, and `projects` say which project is which agent's.
-fn inbox_of(project: &str, agents: &[Agent]) -> Vec<InboxItem> {
+fn inbox_of(
+    project: heiko_ui_plugin::OwnerId,
+    agents: &[Agent],
+) -> Vec<InboxItem> {
     let overview = Overview {
         agents: agents.to_vec(),
         ..Overview::default()
@@ -138,13 +141,21 @@ fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
     );
     for (triage, deps) in &looks {
         let agents = [shown("triage", triage), shown("deps", deps)];
-        assert!(inbox_of("p-code", &agents).is_empty());
-        assert!(inbox_of("p-unknown", &agents).is_empty());
+        assert!(
+            inbox_of(heiko_ui_plugin::OwnerId::Personal, &agents).is_empty()
+        );
+        assert!(
+            inbox_of(
+                heiko_ui_plugin::agents::AgentId::allocate().scope(),
+                &agents
+            )
+            .is_empty()
+        );
         for (agent, look) in agents.iter().zip([triage, deps]) {
             let name = agent.name.as_str();
             let scope = agent.id.scope();
-            let project = scope.as_str();
-            let items = inbox_of(project, &agents);
+            let project = scope.to_string();
+            let items = inbox_of(scope, &agents);
             let missing = missing(look);
             let mut expected = Vec::new();
             if !missing.is_empty() {

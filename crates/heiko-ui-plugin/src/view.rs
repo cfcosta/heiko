@@ -15,7 +15,7 @@ use crate::UiPlugin;
 pub struct RunInfo {
     pub id: RunId,
     /// The project it belongs to.
-    pub project: crate::ProjectId,
+    pub project: crate::OwnerId,
     pub checkout: Option<crate::RepoId>,
     /// The id of the issue it works on (ADR 0075), once it has one: the
     /// plugin that keeps the project's issues knows the rest

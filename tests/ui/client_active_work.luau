@@ -19,46 +19,21 @@ local function text_index(app, needle, min_x)
 	return nil
 end
 
-local function find_row_open_button(app, context, min_x)
+-- Compact rows put their controls before the caption. Target the
+-- actual title when opening, even though every row has the same title.
+local function click_row(app, context, label, min_x)
 	local elements = app:elements()
-	local ctx_idx = nil
-	for index, el in ipairs(elements) do
-		if el.text == context and (min_x == nil or el.x >= min_x) then
-			ctx_idx = index
-			break
-		end
-	end
-	if ctx_idx == nil then
-		return nil
-	end
-	for index = ctx_idx - 1, 1, -1 do
-		local el = elements[index]
-		if el.kind == "button" and (min_x == nil or el.x >= min_x) then
-			return el
-		end
-	end
-	return nil
-end
-
-local function find_row_control_button(app, context, label, min_x)
-	local elements = app:elements()
-	local ctx_idx = nil
-	for index, el in ipairs(elements) do
-		if el.text == context and (min_x == nil or el.x >= min_x) then
-			ctx_idx = index
-			break
-		end
-	end
-	if ctx_idx == nil then
-		return nil
-	end
-	for index = ctx_idx + 1, #elements do
-		local el = elements[index]
+	local index = assert(text_index(app, context, min_x), "no row " .. context)
+	local step = if label == "Shared run title" or min_x == nil then -1 else 1
+	local limit = if step < 0 then 1 else #elements
+	for i = index + step, limit, step do
+		local el = elements[i]
 		if el.kind == "button" and el.text == label and (min_x == nil or el.x >= min_x) then
-			return el
+			ui.click(app, el.id)
+			return
 		end
 	end
-	return nil
+	error("no " .. label .. " for " .. context)
 end
 
 local function make_run(id, title, project, issue, status, with_unread_reply)
@@ -79,30 +54,30 @@ end
 
 local function seed_cross_project(app)
 	app:host_update(make_catalog({
-		{ id = "alpha", name = "alpha" },
-		{ id = "beta", name = "beta" },
+		{ id = "personal", name = "alpha" },
+		{ id = fixtures.scope("beta"), name = "beta" },
 	}))
 	app:host_update({
 		Run = make_run(
 			"beta-wait",
 			"Shared run title",
-			"beta",
+			fixtures.scope("beta"),
 			"#42",
 			{ Finished = { Error = "needs attention" } },
 			true
 		),
 	})
 	app:host_update({
-		Run = make_run("alpha-work", "Shared run title", "alpha", "#10", "Running", false),
+		Run = make_run("alpha-work", "Shared run title", "personal", "#10", "Running", false),
 	})
 	app:host_update({
-		Run = make_run("beta-work", "Shared run title", "beta", "#22", "Running", false),
+		Run = make_run("beta-work", "Shared run title", fixtures.scope("beta"), "#22", "Running", false),
 	})
 	app:host_update({
-		Run = make_run("alpha-idle", "Shared run title", "alpha", "#30", { Finished = "Stop" }, false),
+		Run = make_run("alpha-idle", "Shared run title", "personal", "#30", { Finished = "Stop" }, false),
 	})
 	app:host_update({
-		Run = make_run("beta-idle", "Shared run title", "beta", "#99", { Finished = "Stop" }, false),
+		Run = make_run("beta-idle", "Shared run title", fixtures.scope("beta"), "#99", { Finished = "Stop" }, false),
 	})
 end
 
@@ -112,8 +87,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		function(app)
 			app[mode](app)
 			local min_x = mode == "desktop" and 244 or nil
-			app:open("client-inbox")
-			app:open("active")
+			app:open("client-inbox-unloaded")
+			app:open("client-active")
 			seed_cross_project(app)
 			app:take_events()
 			require_client_root(app)
@@ -135,7 +110,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 			-- Move alpha-work to waiting (Interrupted -> Needs you).
 			app:host_update({
-				Run = make_run("alpha-work", "Shared run title", "alpha", "#10", "Interrupted", false),
+				Run = make_run("alpha-work", "Shared run title", "personal", "#10", "Interrupted", false),
 			})
 			app:assert_layout_clean()
 			local moved_wait = text_index(app, "Needs you (2)", min_x)
@@ -143,10 +118,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			assert(moved_wait ~= nil and moved_work ~= nil and moved_wait < moved_work, "moved run entered Needs you")
 
 			-- Open beta-idle (despite identical titles across projects).
-			local target = find_row_open_button(app, "beta · #99", min_x)
-			assert(target ~= nil, "expected open button for beta-idle")
-			app:assert_hittable(target.id)
-			app:click(target.id)
+			click_row(app, "beta · #99", "Shared run title", min_x)
 			app:assert_route('Run(RunId("beta-idle"))')
 
 			-- Navigating to NewRun inherits the opened run's project (beta).
@@ -157,15 +129,15 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			ui.click(app, "composer-submit")
 			local launched = ui.events(app, "NewRun")
 			t.equal(#launched, 1, "NewRun emitted once")
-			t.equal(launched[1].project, "beta", "NewRun destination inherits beta project")
+			t.equal(launched[1].project, fixtures.scope("beta"), "NewRun destination inherits beta project")
 		end
 	)
 end
 
 t.screen("client_active_work close and late status update do not resurrect closed rows", function(app)
 	app:desktop()
-	app:open("client-inbox")
-	app:open("active")
+	app:open("client-inbox-unloaded")
+	app:open("client-active")
 	seed_cross_project(app)
 	app:take_events()
 	require_client_root(app)
@@ -173,18 +145,14 @@ t.screen("client_active_work close and late status update do not resurrect close
 	app:assert_layout_clean()
 
 	-- Stop a live run emits Cancel.
-	local stop_btn = find_row_control_button(app, "beta · #22", "Stop", 244)
-	assert(stop_btn ~= nil, "expected Stop control for live run beta-work")
-	app:click(stop_btn.id)
+	click_row(app, "beta · #22", "Stop", 244)
 	local stop_events = app:take_events()
 	t.equal(#stop_events, 1, "Stop emits one event")
 	assert(stop_events[1].Cancel ~= nil, "expected Cancel event")
 	t.equal(stop_events[1].Cancel.run, "beta-work")
 
 	-- Close a finished run emits CloseRun and removes the row.
-	local close_btn = find_row_control_button(app, "beta · #42", "Close", 244)
-	assert(close_btn ~= nil, "expected Close control for finished run beta-wait")
-	app:click(close_btn.id)
+	click_row(app, "beta · #42", "Close", 244)
 	local close_events = app:take_events()
 	t.equal(#close_events, 1, "Close emits one event")
 	assert(close_events[1].CloseRun ~= nil, "expected CloseRun event")
@@ -193,7 +161,7 @@ t.screen("client_active_work close and late status update do not resurrect close
 
 	-- Late status update cannot resurrect the closed row or navigate away.
 	app:host_update({
-		Run = make_run("beta-wait", "Shared run title", "beta", "#42", "Running", false),
+		Run = make_run("beta-wait", "Shared run title", fixtures.scope("beta"), "#42", "Running", false),
 	})
 	app:assert_route("Active")
 	t.equal(has_text(app, "beta · #42", 244), false, "late update must not resurrect closed row")
@@ -201,7 +169,7 @@ t.screen("client_active_work close and late status update do not resurrect close
 
 	-- Removing an owner from the roster also removes their remaining rows.
 	app:host_update(make_catalog({
-		{ id = "alpha", name = "alpha" },
+		{ id = "personal", name = "alpha" },
 	}))
 	app:assert_route("Active")
 	t.equal(has_text(app, "beta · #99", 244), false, "removed owner idle run removed")
@@ -212,9 +180,10 @@ end)
 
 t.screen("client_active_work opens directly on bundled client root and preserves empty state", function(app)
 	app:desktop()
-	app:open("active")
+	app:open("client-inbox-unloaded")
+	app:open("client-active")
 	app:host_update(make_catalog({
-		{ id = "heiko", name = "heiko" },
+		{ id = "personal", name = "heiko" },
 	}))
 	require_client_root(app)
 	app:assert_route("Active")

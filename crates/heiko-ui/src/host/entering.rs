@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::{
+    OwnerId,
     ProjectCtx,
-    SessionOwner,
     agents::{Acting, Identity},
 };
 
@@ -91,8 +91,8 @@ impl Target {
     pub(super) fn origin(&self) -> SessionOrigin {
         SessionOrigin {
             owner: match &self.owner {
-                Owner::Agent(agent) => SessionOwner::Agent(agent.profile.id),
-                Owner::Personal => SessionOwner::Personal,
+                Owner::Agent(agent) => OwnerId::Agent(agent.profile.id),
+                Owner::Personal => OwnerId::Personal,
             },
             checkout: self.checkout.as_ref().map(|slot| slot.id.clone()),
         }

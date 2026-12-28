@@ -168,7 +168,7 @@ impl HostHalf for LuauPluginsHost {
         }
         let actor = run.services.get::<heiko_ui_plugin::agents::Acting>();
         let mut info = crate::place::run_info(
-            run.project.id.as_str(),
+            &run.project.id.to_string(),
             checkout,
             actor.map(|a| a.profile.name.as_str()),
             &run.model,
@@ -268,11 +268,8 @@ impl HostHalf for LuauPluginsHost {
         }
         host.lists_projects(&cx.projects);
         // What the plugins held for runs the last heiko left cut off goes.
-        let projects: Vec<String> = cx
-            .projects
-            .iter()
-            .map(|project| project.id.0.clone())
-            .collect();
+        let projects: Vec<_> =
+            cx.projects.iter().map(|project| project.id).collect();
         host.recover(&projects, cx.interrupted()).await;
         let Some(jobs) = cx.jobs().cloned() else {
             return;
@@ -569,14 +566,8 @@ impl HostHalf for LuauPluginsHost {
         let mut overview = host.app_overview().await;
         overview.title_policy = Some(host.title_policy());
         // Pages use display names independently of stable identities.
-        overview.projects = cx
-            .projects
-            .iter()
-            .map(|project| crate::ProjectName {
-                id: project.id.0.clone(),
-                name: project.name.clone(),
-            })
-            .collect();
+        overview.projects =
+            cx.projects.iter().map(crate::ProjectName::from).collect();
         overview.source = cx
             .repos
             .iter()
@@ -596,7 +587,7 @@ impl HostHalf for LuauPluginsHost {
         _cx: &ScopedHostCx,
     ) -> crate::ProjectValues {
         host.knows_project(project);
-        host.project_data(project.id.as_str()).await
+        host.project_data(project.id).await
     }
 
     async fn act(
@@ -732,7 +723,7 @@ impl HostHalf for LuauPluginsHost {
                                 .await?;
                         let settings = cx.settings_in(
                             crate::NAME,
-                            record.origin.owner.scope().as_str(),
+                            &record.origin.owner.to_string(),
                         );
                         let target = host
                             .target(

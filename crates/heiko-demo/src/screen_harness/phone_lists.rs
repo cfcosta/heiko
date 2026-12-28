@@ -28,15 +28,24 @@ impl Scenario {
         }
         let state = runner.state_mut();
         if matches!(self, Self::OtherProject) {
-            state.select_workspace_project(&"phone-lists-other".into());
+            state.select_workspace_project(
+                &"agent-0199b283-f06a-722b-8c75-476700ee0004"
+                    .parse()
+                    .unwrap(),
+            );
             return;
         }
         set_remote_shell(state, false);
         replace_catalog_projects(
             state,
             vec![
-                Project::new("phone-lists-work", "Lists work"),
-                Project::new("phone-lists-other", "Lists other"),
+                Project::new(heiko_ui_plugin::OwnerId::Personal, "Lists work"),
+                Project::new(
+                    "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                        .parse()
+                        .unwrap(),
+                    "Lists other",
+                ),
             ],
         );
         if matches!(self, Self::Runs) {
@@ -45,18 +54,20 @@ impl Scenario {
                     demo_run_view(
                         format!("phone-list-run-{index}"),
                         format!("Cached run {index}"),
-                        "phone-lists-work",
+                        heiko_ui_plugin::OwnerId::Personal,
                     )
                 })
                 .chain(std::iter::once(demo_run_view(
                     "foreign-phone-run",
                     "Other project only",
-                    "phone-lists-other",
+                    "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                        .parse()
+                        .unwrap(),
                 )))
                 .collect();
             state.apply_host_update(&HostUpdate::History(history), 0);
         }
-        state.select_workspace_project(&"phone-lists-work".into());
+        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
         state.switch_workspace_tab(if matches!(self, Self::Runs) {
             Tab::Runs
         } else {

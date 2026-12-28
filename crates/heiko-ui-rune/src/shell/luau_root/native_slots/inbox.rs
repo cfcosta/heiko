@@ -67,9 +67,9 @@ impl InboxList {
             let Route::Inbox { done, .. } = workspace.route() else {
                 return None;
             };
-            Some((*done, workspace.project.clone()))
+            Some((*done, workspace.project))
         })?;
-        let project = project.0;
+        let project = project.to_string();
         let plugin_rows = if done {
             Vec::new()
         } else {
@@ -157,7 +157,7 @@ impl InboxPreview {
         compact: bool,
     ) -> Option<Self> {
         let (route, project) = state.with_workspace(|workspace| {
-            (workspace.route().clone(), workspace.project.clone())
+            (workspace.route().clone(), workspace.project)
         });
         let Route::Inbox { done, item } = &route else {
             return None;
@@ -165,7 +165,7 @@ impl InboxPreview {
         if compact && item.is_none() {
             return None;
         }
-        let project = Some(project.0);
+        let project = Some(project.to_string());
         let scope =
             scoped_plugin::Scope::new(state, route.clone(), project.as_deref());
         let target = if *done {
@@ -419,7 +419,7 @@ fn inbox_plugin_row_current(
         &state.window_root,
         ActiveRoot::Installed { installation, .. } if *installation == expected
     )) && state.with_workspace(|workspace| matches!(workspace.route(), Route::Inbox { done: false, .. }))
-        && state.selected_project() == project
+&& state.selected_project().to_string() == project
 }
 
 fn inbox_done_body(

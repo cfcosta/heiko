@@ -9,7 +9,7 @@ fn seeded_state(width: f32, height: f32) -> RuneShellState {
     state.window_size = (width, height);
     let mut run_a =
         RunView::new(RunId("hist-run-a".into()), "Alpha active", "coder", "m")
-            .in_project("work", "heiko");
+            .in_project(heiko_ui_plugin::OwnerId::Personal, "heiko");
     run_a.status = RunStatus::Running;
     let run_b = RunView::new(
         RunId("hist-run-b".into()),
@@ -17,9 +17,14 @@ fn seeded_state(width: f32, height: f32) -> RuneShellState {
         "coder",
         "m",
     )
-    .in_project("home", "heiko");
+    .in_project(
+        "agent-0199b283-f06a-722b-8c75-476700ee1002"
+            .parse()
+            .unwrap(),
+        "heiko",
+    );
     state.apply_host_update(&HostUpdate::History(vec![run_a, run_b]), 0);
-    state.select_workspace_project(&"work".into());
+    state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
     state.navigate_workspace(Route::Active);
     state.take_workspace_events();
     state
@@ -45,7 +50,7 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
             runner.state().with_workspace(|ws| {
                 (
                     ws.route().clone(),
-                    Some(ws.project.0.clone()),
+                    Some(ws.project.to_string()),
                     match ws.route() {
                         Route::Run(id) => Some(id.0.to_string()),
                         _ => None,
@@ -153,7 +158,10 @@ fn client_nav_ownership_journey_matches_state_focus_and_actions() {
 
     assert_eq!(luau.len(), 5);
     assert_eq!(luau[0].route, Route::Active);
-    assert_eq!(luau[1].project.as_deref(), Some("home"));
+    assert_eq!(
+        luau[1].project.as_deref(),
+        Some("agent-0199b283-f06a-722b-8c75-476700ee1002")
+    );
     assert_eq!(luau[2].route, Route::Run(RunId("hist-run-b".into())));
     assert_eq!(luau[3].route, Route::History);
     assert_eq!(luau[4].route, Route::Active);
@@ -191,13 +199,13 @@ fn a_finished_run_is_the_same_word_on_every_list() {
     let finished = |state: &mut RuneShellState| {
         let mut going =
             RunView::new(RunId("going".into()), "Going", "coder", "m")
-                .in_project("work", "heiko");
+                .in_project(heiko_ui_plugin::OwnerId::Personal, "heiko");
         going.status = RunStatus::Running;
         let mut over = RunView::new(RunId("over".into()), "Over", "coder", "m")
-            .in_project("work", "heiko");
+            .in_project(heiko_ui_plugin::OwnerId::Personal, "heiko");
         over.status = RunStatus::Finished(heiko_agent::event::StopReason::Stop);
         state.apply_host_update(&HostUpdate::History(vec![going, over]), 0);
-        state.select_workspace_project(&"work".into());
+        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
     };
     let expected = vec![
         ("Going".to_owned(), "working".to_owned()),

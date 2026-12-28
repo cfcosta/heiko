@@ -304,11 +304,11 @@ impl TranscriptTools {
                 return None;
             };
             let run = workspace.selected_client_run().run()?.clone();
-            let project = workspace.project.clone();
+            let project = workspace.project;
             Some((workspace.route().clone(), project, run))
         })?;
         let scope =
-            scoped_plugin::Scope::new(state, route, Some(project.as_str()));
+            scoped_plugin::Scope::new(state, route, Some(&project.to_string()));
 
         let mut slots = BTreeMap::new();
         for (_, card) in

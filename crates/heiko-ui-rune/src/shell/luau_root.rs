@@ -62,11 +62,8 @@ fn client_run_header(
     };
     use heiko_ui_state::view::RunStatus;
 
-    let project = &workspace.project;
-    let project = project.as_str();
-    if workspace.route().run().is_none() || project.is_empty() {
-        return None;
-    }
+    workspace.route().run()?;
+    let project = workspace.project;
     let Some(run) = run.filter(|run| run.title.len() <= 8192) else {
         return Some(RunHeaderRead::Unavailable);
     };
@@ -86,7 +83,7 @@ fn client_run_header(
     ))
     .expect("run header is serializable");
     let header = RunHeader {
-        project: project.to_owned(),
+        project: project.to_string(),
         id: id.to_owned(),
         title: run.title.clone(),
         status,
@@ -2273,8 +2270,8 @@ impl Live {
                 state.with_workspace(|workspace| {
                     heiko_ui_client::route::Route::from(workspace.route())
                         == input.ui_state.route
-                        && Some(workspace.project.as_str())
-                            == input.ui_state.project.as_deref()
+                        && input.ui_state.project.as_ref()
+                            == Some(&workspace.project.to_string())
                 })
             })
     }
@@ -2325,7 +2322,7 @@ fn apply_navigation_effect(state: &mut RuneShellState, effect: &Effect) {
                 ws.synced
                     .catalog
                     .listed_projects()
-                    .any(|p| p.id.0 == *project)
+                    .any(|p| p.id.to_string() == *project)
             }) {
                 state.apply(crate::ShellAction::SelectProject(project.clone()));
             }
@@ -2422,26 +2419,46 @@ end }}
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(Catalog {
                 projects: vec![
-                    Project::new("work", "Work layout"),
-                    Project::new("home", "Home layout"),
+                    Project::new(
+                        heiko_ui_plugin::OwnerId::Personal,
+                        "Work layout",
+                    ),
+                    Project::new(
+                        "agent-0199b283-f06a-722b-8c75-476700ee1002"
+                            .parse()
+                            .unwrap(),
+                        "Home layout",
+                    ),
                 ],
                 ..Default::default()
             })),
             0,
         );
-        for (id, title, project) in [
-            ("run-a", "Open alpha", "work"),
-            ("run-b", "Open beta", "home"),
+        for (id, title, project, checkout) in [
+            (
+                "run-a",
+                "Open alpha",
+                heiko_ui_plugin::OwnerId::Personal,
+                "work",
+            ),
+            (
+                "run-b",
+                "Open beta",
+                "agent-0199b283-f06a-722b-8c75-476700ee1002"
+                    .parse()
+                    .unwrap(),
+                "home",
+            ),
         ] {
             state.apply_host_update(
                 &HostUpdate::Run(Box::new(
                     RunView::new(RunId(id.into()), title, "coder", "model")
-                        .in_project(project, project),
+                        .in_project(project, checkout),
                 )),
                 0,
             );
         }
-        state.select_workspace_project(&"work".into());
+        state.select_workspace_project(&heiko_ui_plugin::OwnerId::Personal);
         state.navigate_workspace(Route::inbox());
         state.take_workspace_events();
         state
@@ -2533,7 +2550,7 @@ end }
                     "coder",
                     "model",
                 )
-                .in_project("work", "work"),
+                .in_project(heiko_ui_plugin::OwnerId::Personal, "work"),
             )),
             0,
         );
@@ -2750,12 +2767,12 @@ end }
                     == Some("PRIVATE TRANSCRIPT"))
             );
         };
-        shown(&runner, "ready:work:Open alpha");
+        shown(&runner, "ready:personal:Open alpha");
         runner.state_mut().use_remote_shell();
         runner.state_mut().set_remote_connection(false);
         runner.invalidate();
         runner.settle();
-        shown(&runner, "stale:work:Open alpha");
+        shown(&runner, "stale:personal:Open alpha");
         assert!(runner.state_mut().take_workspace_events().is_empty());
         runner.state_mut().navigate_workspace(Route::inbox());
         runner.invalidate();
@@ -2789,12 +2806,16 @@ end }
                 native.apply(ShellAction::GoBack);
                 let back = events(&mut runner, &mut native).len();
                 click(&mut runner, "Home layout");
-                native.apply(ShellAction::SelectProject("home".to_owned()));
+                native.apply(ShellAction::SelectProject(
+                    "agent-0199b283-f06a-722b-8c75-476700ee1002".to_owned(),
+                ));
                 assert_eq!(
                     runner
                         .state()
-                        .with_workspace(|workspace| workspace.project.clone()),
-                    "home"
+                        .with_workspace(|workspace| workspace.project),
+                    "agent-0199b283-f06a-722b-8c75-476700ee1002"
+                        .parse::<heiko_ui_plugin::OwnerId>()
+                        .unwrap()
                 );
                 let project = events(&mut runner, &mut native).len();
                 runner.choose_root(&roots, &choice(second)).unwrap();

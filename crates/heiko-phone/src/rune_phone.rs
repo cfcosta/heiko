@@ -1029,9 +1029,10 @@ mod tests {
     fn projects_host_catalog_and_alerts_onto_phone_workspace() {
         let mut phone = PhoneRuneState::new("Pixel 9");
         let mut catalog = Catalog::default();
-        catalog
-            .projects
-            .push(heiko_ui_state::catalog::Project::new("heiko", "heiko"));
+        catalog.projects.push(heiko_ui_state::catalog::Project::new(
+            heiko_ui_plugin::OwnerId::Personal,
+            "heiko",
+        ));
         assert!(phone.apply_remote_out(RemoteOut::Host(HostUpdate::Catalog(
             Box::new(catalog)
         ))));
@@ -1043,7 +1044,7 @@ mod tests {
         );
         assert_eq!(
             phone.shell.selected_project(),
-            heiko_ui_plugin::ProjectId::personal()
+            heiko_ui_plugin::OwnerId::Personal
         );
 
         assert!(phone.apply_remote_out(RemoteOut::Alert {
@@ -1106,10 +1107,18 @@ mod tests {
         };
 
         let mut catalog = Catalog::default();
-        for name in ["alpha", "beta"] {
+        for (owner, name) in [
+            (heiko_ui_plugin::OwnerId::Personal, "alpha"),
+            (
+                "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                    .parse()
+                    .unwrap(),
+                "beta",
+            ),
+        ] {
             catalog
                 .projects
-                .push(heiko_ui_state::catalog::Project::new(name, name));
+                .push(heiko_ui_state::catalog::Project::new(owner, name));
         }
         let host = heiko_ui_state::workspace::Synced {
             catalog,
@@ -1943,7 +1952,7 @@ mod tests {
         let mut host_synced = Synced::default();
         host_synced.catalog.projects.push(
             heiko_ui_state::catalog::Project::new(
-                heiko_ui_plugin::ProjectId::personal(),
+                heiko_ui_plugin::OwnerId::Personal,
                 "Personal",
             ),
         );
@@ -2006,10 +2015,14 @@ mod tests {
         });
 
         // 2. Class B Catalog: host adds a new project.
-        host_synced
-            .catalog
-            .projects
-            .push(heiko_ui_state::catalog::Project::new("proj-2", "Project 2"));
+        host_synced.catalog.projects.push(
+            heiko_ui_state::catalog::Project::new(
+                "agent-0199b283-f06a-722b-8c75-476700ee0004"
+                    .parse()
+                    .unwrap(),
+                "Project 2",
+            ),
+        );
 
         // 3. Class B Runs: host deletes `r-stale`, edits `r-keep`, adds `r-missed`.
         host_synced

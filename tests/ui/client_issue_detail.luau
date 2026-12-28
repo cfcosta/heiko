@@ -8,10 +8,10 @@ local find_button, click_button, find_kind, has_text, require_client_root =
 
 local empty = json.decode("[]")
 
-local function make_issue_project(id, issues)
+local function make_issue_project(name, issues)
 	return {
-		id = id,
-		name = id,
+		id = fixtures.scope(name),
+		name = name,
 		plugins = {
 			["heiko-luau-plugins"] = {
 				["heiko-issues"] = {
@@ -168,30 +168,30 @@ t.screen("client_issue_detail rejects removed issue, project switch with same id
 	app:assert_text("B launch failed")
 	assert(find_button(app, "Retry start", 244) ~= nil, "failed launch offers Retry start")
 
-	-- Issue detail in edit-work vs edit-home with identical issue id "42" isolates projects.
+	-- Issue detail in alpha vs beta with identical issue id "42" isolates projects.
 	app:host_update(make_issues_catalog({
-		make_issue_project("edit-work", { make_issue("42", "edit-work") }),
-		make_issue_project("edit-home", { make_issue("42", "edit-home") }),
+		make_issue_project("alpha", { make_issue("42", "alpha") }),
+		make_issue_project("beta", { make_issue("42", "beta") }),
 	}))
-	click_button(app, "edit-work")
+	click_button(app, "alpha")
 	click_button(app, "Issues")
-	click_button(app, "edit-work title 42", 244)
+	click_button(app, "alpha title 42", 244)
 	require_client_root(app, 'Issue { issue: "42" }')
-	app:assert_text("edit-work title 42")
+	app:assert_text("alpha title 42")
 
-	click_button(app, "edit-home")
+	click_button(app, "beta")
 	if app:route() ~= 'Issue { issue: "42" }' then
 		click_button(app, "Issues")
-		click_button(app, "edit-home title 42", 244)
+		click_button(app, "beta title 42", 244)
 	end
 	require_client_root(app, 'Issue { issue: "42" }')
-	app:assert_text("edit-home title 42")
-	t.equal(has_text(app, "edit-work title 42"), false, "project switch with same issue id shows target project issue")
+	app:assert_text("beta title 42")
+	t.equal(has_text(app, "alpha title 42"), false, "project switch with same issue id shows target project issue")
 
 	-- Removing the open issue from the active project hides Start run and still allows Back.
 	app:host_update(make_issues_catalog({
-		make_issue_project("edit-work", { make_issue("42", "edit-work") }),
-		make_issue_project("edit-home", empty),
+		make_issue_project("alpha", { make_issue("42", "alpha") }),
+		make_issue_project("beta", empty),
 	}))
 	require_client_root(app, 'Issue { issue: "42" }')
 	app:assert_text("This issue is no longer available in this project.")

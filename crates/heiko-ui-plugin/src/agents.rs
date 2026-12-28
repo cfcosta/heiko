@@ -188,9 +188,8 @@ impl When {
 pub struct AgentId(uuid::Uuid);
 
 impl AgentId {
-    /// The plugin store key is disjoint from local checkout ids.
-    pub fn scope(self) -> crate::ProjectId {
-        crate::ProjectId(format!("agent-{self}"))
+    pub fn scope(self) -> crate::OwnerId {
+        crate::OwnerId::Agent(self)
     }
 
     pub fn allocate() -> Self {
@@ -213,8 +212,16 @@ impl From<AgentId> for String {
 impl TryFrom<String> for AgentId {
     type Error = &'static str;
     fn try_from(value: String) -> Result<Self, Self::Error> {
+        value.parse()
+    }
+}
+
+impl std::str::FromStr for AgentId {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         let id =
-            uuid::Uuid::parse_str(&value).map_err(|_| "invalid agent id")?;
+            uuid::Uuid::parse_str(value).map_err(|_| "invalid agent id")?;
         if id.get_version_num() != 7
             || id.get_variant() != uuid::Variant::RFC4122
             || id.to_string() != value

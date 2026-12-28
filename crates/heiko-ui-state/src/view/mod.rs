@@ -80,10 +80,9 @@ pub struct RunView {
     pub agent: String,
     #[n(3)]
     pub model: String,
-    /// The project the run belongs to; empty when the host did not say.
+    /// The immutable owner recorded when this session was created.
     #[n(4)]
-    #[serde(default)]
-    pub project: heiko_ui_plugin::ProjectId,
+    pub project: heiko_ui_plugin::OwnerId,
     /// This session owns at most one checkout.
     #[n(5)]
     pub checkout: Option<heiko_ui_plugin::RepoId>,
@@ -170,7 +169,7 @@ impl RunView {
     pub fn info(&self) -> heiko_ui_plugin::RunInfo {
         heiko_ui_plugin::RunInfo {
             id: self.id.clone(),
-            project: self.project.clone(),
+            project: self.project,
             checkout: self.checkout.clone(),
             issue: self.issue.clone(),
             live: self.status.is_live(),

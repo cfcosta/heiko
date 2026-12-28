@@ -104,17 +104,10 @@ pub fn repo_ctx(name: &str) -> RepoCtx {
     }
 }
 
-pub fn project_ctx(id: &str) -> crate::ProjectCtx {
-    crate::ProjectCtx {
-        id: crate::ProjectId(id.into()),
-        name: id.into(),
-    }
-}
-
 pub fn run_ctx() -> RunCtx {
     RunCtx {
         checkout: Some(repo_ctx("repo")),
-        project: project_ctx("personal"),
+        project: crate::ProjectCtx::personal(),
         model: "gpt-5.5".into(),
         tier: None,
         effort: None,

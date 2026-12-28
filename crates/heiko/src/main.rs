@@ -43,7 +43,7 @@ use heiko_ui::{
 };
 use heiko_ui_kit_rune::assets::{register_fonts, with_heiko_fonts};
 #[cfg(test)]
-use heiko_ui_plugin::ProjectId;
+use heiko_ui_plugin::OwnerId;
 use heiko_ui_plugin::points::{self, AtApp};
 use heiko_ui_rune::{
     ComposerImage,
@@ -1452,7 +1452,7 @@ mod tests {
     {
         use heiko_ui_state::{catalog::Project, view::RunView};
         let catalog = Catalog {
-            projects: vec![Project::new("workspace", "Workspace")],
+            projects: vec![Project::new(OwnerId::Personal, "Workspace")],
             ..Catalog::default()
         };
         let mut state = build_live_state(&Args::default(), Some(catalog), true);
@@ -1504,7 +1504,7 @@ mod tests {
             view::{Item, RunView},
         };
         let mut catalog = Catalog {
-            projects: vec![Project::new("project", "Project")],
+            projects: vec![Project::new(OwnerId::Personal, "Personal")],
             ..Catalog::default()
         };
         catalog.models.settings.set_default(
@@ -1516,13 +1516,13 @@ mod tests {
         for id in ["a", "b"] {
             let mut run =
                 RunView::new(AgentRunId(id.into()), id, "coder", "before");
-            run.project = ProjectId::from("project");
+            run.project = OwnerId::Personal;
             run.items.push(Item::Text("Waiting for an answer.".into()));
             state.apply_host_update(&HostUpdate::Run(Box::new(run)), 1);
         }
         // An inbox preview is scoped to the explicitly selected workspace.
-        state.apply(ShellAction::SelectProject("project".into()));
-        assert_eq!(state.selected_project(), "project");
+        state.apply(ShellAction::SelectProject("personal".into()));
+        assert_eq!(state.selected_project(), OwnerId::Personal);
         for (route, prompt, via_key) in [
             (
                 Route::Inbox {
@@ -1618,8 +1618,13 @@ mod tests {
         runner.set_composer("start from heiko");
         runner.click("composer-submit").unwrap();
         let state = runner.state_mut();
-        state.apply(ShellAction::SelectProject("docs".into()));
-        assert_eq!(state.selected_project(), "docs");
+        state.apply(ShellAction::SelectProject(
+            "agent-0199b283-f06a-722b-8c75-476700ee1001".into(),
+        ));
+        assert_eq!(
+            state.selected_project().to_string(),
+            "agent-0199b283-f06a-722b-8c75-476700ee1001"
+        );
         state.apply(ShellAction::Navigate(Route::run_id("run-1")));
         state.apply(ShellAction::StopActiveRun);
         state.apply(ShellAction::StopActiveRun);
@@ -1637,7 +1642,7 @@ mod tests {
                 [
                     WorkspaceEvent::NewRun { project, checkout: None, model, request: Some(_), prompt, .. },
                     WorkspaceEvent::Cancel { run },
-                ] if project == &ProjectId::personal()
+                ] if project == &OwnerId::Personal
                     && model.model == "claude-sonnet-4"
                     && prompt == "start from heiko"
                     && run.0.as_ref() == "run-1"
@@ -2032,9 +2037,10 @@ mod tests {
             Notifier::new(Default::default(), |_| panic!("unexpected notice"));
         let mut state = RuneShellState::new_workspace(DESKTOP_SIZE.0);
         let mut catalog = Catalog::default();
-        catalog
-            .projects
-            .push(heiko_ui_state::catalog::Project::new("heiko", "heiko"));
+        catalog.projects.push(heiko_ui_state::catalog::Project::new(
+            OwnerId::Personal,
+            "Heiko",
+        ));
         assert!(apply_host_out(
             &mut state,
             &MirrorPublisher::default(),
@@ -2046,10 +2052,10 @@ mod tests {
             1
         );
         assert_eq!(
-            state.with_workspace(|ws| ws.synced.catalog.projects[0].id.clone()),
-            "heiko"
+            state.with_workspace(|ws| ws.synced.catalog.projects[0].id),
+            OwnerId::Personal
         );
-        assert_eq!(state.selected_project(), ProjectId::personal());
+        assert_eq!(state.selected_project(), OwnerId::Personal);
 
         let view = heiko_ui_state::view::RunView::new(
             AgentRunId("run-live".into()),

@@ -10,7 +10,7 @@ use std::{
 
 use heiko_agent::event::RunEvent;
 use heiko_crdt::dot::ReplicaId;
-use heiko_ui_plugin::{ProjectId, RepoId};
+use heiko_ui_plugin::{OwnerId, RepoId};
 pub use heiko_ui_shell::{
     BuiltInSlashCommand,
     ComposerImage,
@@ -318,8 +318,8 @@ impl RuneShellState {
     }
 
     /// Active project id from [`HeadlessWorkspace`].
-    pub fn selected_project(&self) -> ProjectId {
-        self.with_workspace(|ws| ws.project.clone())
+    pub fn selected_project(&self) -> OwnerId {
+        self.with_workspace(|ws| ws.project)
     }
 
     /// Effective viewport width in logical pixels.
@@ -1192,7 +1192,7 @@ impl RuneShellState {
     }
 
     /// Selects a project in the workspace.
-    pub fn select_workspace_project(&mut self, id: &ProjectId) {
+    pub fn select_workspace_project(&mut self, id: &OwnerId) {
         self.update_workspace(|ws| {
             let events = ws.select_project(id);
             ((), events)
@@ -1487,9 +1487,11 @@ impl RuneShellState {
                 }
             },
             ShellAction::SelectProject(project_id) => {
+                let Ok(owner) = project_id.parse() else {
+                    return;
+                };
                 self.update_workspace(|ws| {
-                    let events =
-                        ws.select_project(&ProjectId::from(project_id.clone()));
+                    let events = ws.select_project(&owner);
                     ((), events)
                 });
                 self.observation
@@ -1876,7 +1878,8 @@ impl RuneShellState {
             .map(|(plugin, item)| inbox_plugin_resolution_id(plugin, &item.id))
             .collect();
 
-        let matches_project = |project_id: &str| active_proj == project_id;
+        let matches_project =
+            |project_id: &str| active_proj.to_string() == project_id;
         let mut entries = Vec::new();
         let mut seen_ids = HashSet::new();
 
@@ -1902,7 +1905,7 @@ impl RuneShellState {
                     let display = RunDisplay::of(run);
                     ResolvedInboxItem {
                         id: format!("inbox-done-{}", run.id.0),
-                        project_id: run.project.0.clone(),
+                        project_id: run.project.to_string(),
                         run_id: Some(run.id.0.to_string()),
                         title: run.title.clone(),
                         summary: display.summary(0),
@@ -2345,13 +2348,11 @@ impl RuneShellState {
             return;
         };
         let Some(project) = self.with_workspace(|ws| {
-            matches!(ws.route(), Route::NewRun).then(|| ws.project.clone())
+            matches!(ws.route(), Route::NewRun).then(|| ws.project)
         }) else {
             return;
         };
-        let at = heiko_ui_plugin::points::AtProject {
-            project: project.clone(),
-        };
+        let at = heiko_ui_plugin::points::AtProject { project: project };
         let Some((plugin, action)) = crate::plugins::contributions_by(
             self,
             heiko_ui_plugin::points::ISSUES,
@@ -2362,7 +2363,9 @@ impl RuneShellState {
             return;
         };
         let mut origin = heiko_ui_state::plugins::Origin::default();
-        origin.params.insert("project".to_owned(), project.0);
+        origin
+            .params
+            .insert("project".to_owned(), project.to_string());
         let request = crate::plugins::dispatch_tracked_plugin_action(
             self,
             plugin,
@@ -2517,7 +2520,6 @@ impl RuneShellState {
         let mut store = std::mem::take(&mut self.draft_media);
         let pasted = store.complete_paste(self, &target, content).is_ok();
         self.draft_media = store;
-        if pasted {}
         pasted
     }
 

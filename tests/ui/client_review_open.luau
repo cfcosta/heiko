@@ -94,6 +94,7 @@ end
 local function make_run(id, status)
 	return fixtures.run({
 		id = id,
+		project = "personal",
 		title = "Honor retry-after",
 		model = "gpt-6-luna",
 		status = status,

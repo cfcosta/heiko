@@ -33,7 +33,7 @@ local function publish_audit_catalog(app)
 		},
 		projects = {
 			{
-				id = "proj-audit",
+				id = "personal",
 				name = "Audit Project",
 				plugins = {
 					["heiko-mcp"] = {
@@ -72,7 +72,7 @@ local function seed_audit_run(app, run_id)
 	app:seed_run({
 		id = run_id,
 		title = "Adapter audit run",
-		project = "proj-audit",
+		project = "personal",
 		inbox_status = "waiting",
 		prompt = "Exercise Tools, VCS, Codemode, and MCP cards",
 	})

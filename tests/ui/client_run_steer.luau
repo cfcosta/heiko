@@ -128,7 +128,7 @@ t.screen(
 		app:seed_run({
 			id = "run-b",
 			title = "Beta live",
-			project = "proj-b",
+			project = fixtures.scope("beta"),
 			status = "running",
 			inbox_status = "running",
 			prompt = "Beta work",

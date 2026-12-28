@@ -151,11 +151,11 @@ impl UiPlugin for AgentsUi {
                 })
             })
             .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
-                let project = at.project.as_str();
+                let project = at.project;
                 Some(wakes_entry(agent_of(project, view)?))
             })
             .contribute(points::SIDEBAR_PROJECT, |at: &AtProject, view| {
-                let project = at.project.as_str();
+                let project = at.project;
                 keys_entry(agent_of(project, view)?)
             })
             // What of the agent itself waits on the person, in its own
@@ -177,7 +177,7 @@ pub const KEYS: &str = "keys";
 
 /// The agent the project with the id `project` is, when it is one's.
 pub(crate) fn agent_of<'a>(
-    project: &str,
+    project: heiko_ui_plugin::OwnerId,
     view: &ViewCx<'a, AgentsUi>,
 ) -> Option<&'a Agent> {
     view.data.owner(project)
@@ -188,14 +188,14 @@ pub(crate) fn agent_of_run<'a>(
     run: &heiko_ui_plugin::RunInfo,
     view: &ViewCx<'a, AgentsUi>,
 ) -> Option<&'a Agent> {
-    view.data.owner(run.project.as_str())
+    view.data.owner(run.project)
 }
 
 /// The Agents page, opened for `section` of the agent whose project
 /// has the id `project`.
 fn section_link(agent: &Agent, section: &str) -> Link {
     Link::page(OVERVIEW)
-        .param("project", agent.id.scope().0)
+        .param("project", agent.id.scope().to_string())
         .param(SECTION, section)
 }
 
@@ -230,7 +230,7 @@ pub fn inbox(
     at: &AtProject,
     view: &mut ViewCx<'_, AgentsUi>,
 ) -> Vec<InboxItem> {
-    let project = at.project.as_str();
+    let project = at.project;
     agent_of(project, view).map(inbox_items).unwrap_or_default()
 }
 
