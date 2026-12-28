@@ -109,7 +109,7 @@ pub use host::{
     WatchError,
     WorkspaceDir,
 };
-pub use jobs::{JobCx, JobInfo, Jobs, LiveRepos};
+pub use jobs::{JobCx, JobInfo, Jobs};
 pub use manifest::{
     KeyAt,
     ListedCommand,

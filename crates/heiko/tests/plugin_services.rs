@@ -33,13 +33,7 @@ use heiko_ui_plugin::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::common::host::{
-    fresh_checkout,
-    host_config,
-    jj_repo,
-    own_dir,
-    runtime,
-};
+use crate::common::host::{host_config, own_dir, runtime};
 
 const NAME: &str = "resumer";
 
@@ -108,15 +102,8 @@ impl HostHalf for ResumerHost {
         };
         let jobs = cx.jobs().expect("the host keeps jobs");
         jobs.start(NAME, "count", "Counting", move |job| async move {
-            loop {
-                let names: Vec<String> =
-                    job.repos().into_iter().map(|repo| repo.name).collect();
-                job.progress(0.5, format!("from {from}: {}", names.join(",")));
-                tokio::select! {
-                    () = job.cancelled() => break,
-                    () = tokio::time::sleep(Duration::from_millis(20)) => {}
-                }
-            }
+            job.progress(0.5, format!("from {from}"));
+            job.cancelled().await;
             tokio::fs::write(job.plugin_dir().join("checkpoint"), "stopped")
                 .await?;
             Ok(())
@@ -162,12 +149,9 @@ fn jobs_until(host: &Host, done: impl Fn(&[JobInfo]) -> bool) -> Vec<JobInfo> {
     }
 }
 
-/// A job a plugin's checkpoint says was cut off starts again with the
-/// host, and the catalog lists it with its progress; it reads a
-/// repository listed after it started; cancelled, it stops, writing its
-/// checkpoint, and leaves the catalog.
+/// A resumed job reports progress and finishes saving before it disappears.
 #[test]
-fn a_job_resumes_reports_reads_live_repositories_and_stops() {
+fn a_job_resumes_reports_progress_and_stops() {
     let dir = own_dir();
     let plugin_dir = dir.join("plugins").join(NAME);
     std::fs::create_dir_all(&plugin_dir).unwrap();
@@ -191,16 +175,11 @@ fn a_job_resumes_reports_reads_live_repositories_and_stops() {
             name: "count".into(),
             label: "Counting".into(),
             fraction: 0.5,
-            line: "from 3: ".into(),
+            line: "from 3".into(),
             page: None,
             stopping: false,
         }]
     );
-
-    let host = host.with_repository("later", jj_repo(fresh_checkout()));
-    jobs_until(&host, |jobs| {
-        jobs.iter().any(|job| job.line == "from 3: later")
-    });
 
     let cx = host.host_cx().scoped(NAME, &[]);
     assert!(cx.jobs().unwrap().cancel(NAME, "count"));

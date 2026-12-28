@@ -40,28 +40,12 @@ impl Host {
     pub(super) fn plugin_jobs(
         runtime: &Runtime,
         config: &HostConfig,
-        catalog_state: &Arc<Mutex<repos::CatalogState>>,
         pushes: &mpsc::UnboundedSender<Push>,
     ) -> heiko_ui_plugin::Jobs {
-        let (catalog_state, config) = (catalog_state.clone(), config.clone());
         let pushes = pushes.clone();
         heiko_ui_plugin::Jobs::new(
             runtime.handle().clone(),
             config.shared_dir(),
-            heiko_ui_plugin::LiveRepos::new(move || {
-                let cat = catalog_state.lock().expect("not poisoned");
-                cat.repos
-                    .iter()
-                    .map(|slot| {
-                        let project = cat
-                            .list
-                            .project_of(&slot.id)
-                            .map(|project| project.id.clone())
-                            .unwrap_or_default();
-                        repo_ctx_of(&config, slot, project)
-                    })
-                    .collect()
-            }),
             Arc::new(move |push| {
                 let _ = pushes.send(push);
             }),

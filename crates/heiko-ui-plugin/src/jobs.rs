@@ -18,10 +18,7 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    host::{Push, RepoCtx},
-    view::Link,
-};
+use crate::{host::Push, view::Link};
 
 /// How often progress asks the interface to draw the catalog again, at
 /// most: a job may report on every item it reads.
@@ -67,29 +64,6 @@ pub struct JobInfo {
     #[n(6)]
     #[serde(default)]
     pub stopping: bool,
-}
-
-/// The repositories the host lists now. Clones share it.
-#[derive(Clone)]
-pub struct LiveRepos(Arc<dyn Fn() -> Vec<RepoCtx> + Send + Sync>);
-
-impl LiveRepos {
-    pub fn new(
-        repos: impl Fn() -> Vec<RepoCtx> + Send + Sync + 'static,
-    ) -> Self {
-        Self(Arc::new(repos))
-    }
-
-    /// The repositories as they are now.
-    pub fn now(&self) -> Vec<RepoCtx> {
-        (self.0)()
-    }
-}
-
-impl std::fmt::Debug for LiveRepos {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("LiveRepos")
-    }
 }
 
 /// What a job reaches while it runs.
@@ -178,12 +152,6 @@ impl JobCx {
         &self.dir
     }
 
-    /// The repositories the host lists now, those added since the job
-    /// started among them.
-    pub fn repos(&self) -> Vec<RepoCtx> {
-        self.jobs.0.repos.now()
-    }
-
     fn key(&self) -> (String, String) {
         (self.plugin.to_string(), self.name.to_string())
     }
@@ -208,7 +176,6 @@ struct Inner {
     /// heiko's directory for data shared by every repository, which each
     /// plugin's own is under.
     dir: PathBuf,
-    repos: LiveRepos,
     push: Arc<dyn Fn(Push) + Send + Sync>,
     running: Mutex<BTreeMap<(String, String), Running>>,
     /// Makes each job's id its own, so one that ends never takes a later
@@ -233,18 +200,16 @@ struct Refresh {
 
 impl Jobs {
     /// Jobs that run on `runtime`, each plugin's under its directory in
-    /// `dir`, reading the repositories from `repos`, telling the
+    /// `dir`, telling the
     /// interface through `push`.
     pub fn new(
         runtime: tokio::runtime::Handle,
         dir: PathBuf,
-        repos: LiveRepos,
         push: Arc<dyn Fn(Push) + Send + Sync>,
     ) -> Self {
         Self(Arc::new(Inner {
             runtime,
             dir,
-            repos,
             push,
             running: Mutex::default(),
             next: Default::default(),
@@ -467,40 +432,24 @@ impl std::fmt::Debug for Jobs {
 mod tests {
     use super::*;
 
-    /// A repository named `name`.
-    fn repo(name: &str) -> RepoCtx {
-        RepoCtx {
-            id: crate::RepoId(name.into()),
-            project: crate::ProjectId(name.into()),
-            name: name.into(),
-            remote: None,
-            folder: None,
-            checkout: PathBuf::from("/c").join(name),
-            dir: PathBuf::from("/d").join(name),
-            workspaces: PathBuf::from("/w").join(name),
-        }
-    }
-
-    type Listed = Arc<Mutex<Vec<RepoCtx>>>;
     type Pushed = Arc<Mutex<Vec<Push>>>;
 
     /// Jobs on a runtime whose clock moves only when everything waits,
-    /// over a list of repositories the test changes, with what they push.
-    fn jobs() -> (tokio::runtime::Runtime, Jobs, Listed, Pushed) {
+    /// with a log of refresh requests.
+    fn jobs() -> (tokio::runtime::Runtime, Jobs, Pushed) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .start_paused(true)
             .build()
             .unwrap();
-        let (listed, pushed): (Listed, Pushed) = Default::default();
-        let (live, heard) = (listed.clone(), pushed.clone());
+        let pushed = Pushed::default();
+        let heard = pushed.clone();
         let jobs = Jobs::new(
             runtime.handle().clone(),
             PathBuf::from("/data/heiko"),
-            LiveRepos::new(move || live.lock().unwrap().clone()),
             Arc::new(move |push| heard.lock().unwrap().push(push)),
         );
-        (runtime, jobs, listed, pushed)
+        (runtime, jobs, pushed)
     }
 
     fn catalogs(pushed: &Pushed) -> usize {
@@ -517,7 +466,7 @@ mod tests {
     /// and leaves the list when it ends; a failure is said to the person.
     #[test]
     fn a_job_is_listed_while_it_runs() {
-        let (runtime, jobs, _, pushed) = jobs();
+        let (runtime, jobs, pushed) = jobs();
         let (go, gone) = tokio::sync::oneshot::channel::<()>();
         jobs.start("p", "import", "Importing", |job| {
             job.page(Link::page("review").param("repo", "heiko"));
@@ -574,7 +523,7 @@ mod tests {
     /// once more after for what came meanwhile.
     #[test]
     fn progress_refreshes_the_catalog_at_most_so_often() {
-        let (runtime, jobs, _, pushed) = jobs();
+        let (runtime, jobs, pushed) = jobs();
         let finished = Arc::new(tokio::sync::Notify::new());
         let done = finished.clone();
         jobs.start("p", "count", "Counting", move |job| async move {
@@ -601,38 +550,6 @@ mod tests {
             "expected throttled refresh count (well below 100), got {refreshed}"
         );
         assert_eq!(jobs.running()[0].line, "99");
-    }
-
-    /// A job reads the repositories as they are when it asks.
-    #[test]
-    fn a_job_reads_the_repositories_as_they_are() {
-        let (runtime, jobs, listed, _) = jobs();
-        listed.lock().unwrap().push(repo("first"));
-        let (seen, saw) = tokio::sync::mpsc::unbounded_channel();
-        jobs.start("p", "watch", "Watching", move |job| async move {
-            loop {
-                let names: Vec<String> =
-                    job.repos().into_iter().map(|repo| repo.name).collect();
-                let _ = seen.send(names);
-                tokio::select! {
-                    () = job.cancelled() => return Ok(()),
-                    () = tokio::time::sleep(Duration::from_millis(10)) => {}
-                }
-            }
-        })
-        .unwrap();
-        let mut saw = saw;
-        assert_eq!(runtime.block_on(saw.recv()).unwrap(), ["first"]);
-        listed.lock().unwrap().push(repo("later"));
-        let names = runtime.block_on(async {
-            loop {
-                let names = saw.recv().await.unwrap();
-                if names.len() == 2 {
-                    return names;
-                }
-            }
-        });
-        assert_eq!(names, ["first", "later"]);
     }
 
     /// How a job the model starts ends.
@@ -734,7 +651,7 @@ mod tests {
 
     #[hegel::test(test_cases = 100)]
     fn a_job_leaves_the_list_however_it_ends(tc: hegel::TestCase) {
-        let (runtime, jobs, _, _) = jobs();
+        let (runtime, jobs, _) = jobs();
         hegel::stateful::machine(JobsModel {
             runtime,
             jobs,
@@ -748,7 +665,7 @@ mod tests {
     /// its name could start again.
     #[test]
     fn a_job_that_panics_can_start_again() {
-        let (runtime, jobs, _, pushed) = jobs();
+        let (runtime, jobs, pushed) = jobs();
         jobs.start("p", "sync", "Syncing", |_| async {
             panic!("ran into a panic")
         })
@@ -771,7 +688,7 @@ mod tests {
     /// not is dropped after [`GRACE`].
     #[test]
     fn cancel_stops_a_job() {
-        let (runtime, jobs, _, _) = jobs();
+        let (runtime, jobs, _) = jobs();
         jobs.start("p", "polite", "Polite", |job| async move {
             job.cancelled().await;
             assert!(job.is_cancelled());

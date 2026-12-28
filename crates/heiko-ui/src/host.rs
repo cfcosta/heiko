@@ -535,8 +535,7 @@ impl Host {
             list,
             ..repos::CatalogState::default()
         }));
-        let plugin_jobs =
-            Self::plugin_jobs(&runtime, &config, &catalog_state, &pushes);
+        let plugin_jobs = Self::plugin_jobs(&runtime, &config, &pushes);
         let (pr_update_tx, _) = tokio::sync::broadcast::channel(128);
         let host = Self {
             runtime: OwnedRuntime::new(runtime),
