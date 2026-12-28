@@ -15,6 +15,15 @@ use tokio_util::sync::CancellationToken;
 
 use crate::registry::HostFuture;
 
+/// Only the host's local key editor can invoke this service.
+pub trait KeyWriter: Send + Sync {
+    fn save(
+        &self,
+        key: crate::credentials::PluginKey,
+        value: crate::credentials::KeyValue,
+    ) -> HostFuture<'_, anyhow::Result<()>>;
+}
+
 /// What the plugins page asks the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
@@ -31,13 +40,6 @@ pub enum Act {
     /// Removes a forked override of built-in `plugin` from the plugins
     /// repository, restoring the shipped built-in (ADR 0066).
     RevertBuiltIn { plugin: String },
-    /// Keeps `value` as `plugin`'s secret `name`, which only its HTTP
-    /// requests reach.
-    SetSecret {
-        plugin: String,
-        name: String,
-        value: String,
-    },
     /// A page runs outside a session. The required scope selects exactly
     /// one data store and never grants authority to act as its owner.
     PageAction {

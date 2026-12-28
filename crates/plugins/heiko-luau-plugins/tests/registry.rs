@@ -677,12 +677,24 @@ fn a_plugin_fills_the_forge_slot() {
     assert_eq!(block_on_io(forge.signed_in()), None);
     let error = block_on_io(forge.remote(&me)).unwrap_err().to_string();
     assert!(error.contains("forge-token"), "{error}");
-    block_on_io(registry.set_secret("greet", "forge-token", "t0k3n")).unwrap();
+    block_on_io(registry.set_secret(
+        "greet",
+        &"forge-token".parse().unwrap(),
+        &heiko_ui_plugin::credentials::KeyValue::parse("t0k3n").unwrap(),
+    ))
+    .unwrap();
     assert_eq!(block_on_io(forge.signed_in()).as_deref(), Some("cainã"));
     let remote = block_on_io(forge.remote(&me)).unwrap();
     assert_eq!(remote.token.as_deref(), Some("t0k3n"));
     // A secret it does not name is refused.
-    assert!(block_on_io(registry.set_secret("greet", "github", "x")).is_err());
+    assert!(
+        block_on_io(registry.set_secret(
+            "greet",
+            &"github".parse().unwrap(),
+            &heiko_ui_plugin::credentials::KeyValue::parse("x").unwrap()
+        ))
+        .is_err()
+    );
 
     let repos = block_on_io(forge.repos()).unwrap();
     assert_eq!(repos[0].name, me);

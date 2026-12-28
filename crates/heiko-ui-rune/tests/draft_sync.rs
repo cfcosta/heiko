@@ -1710,3 +1710,80 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
         }
     }
 }
+
+#[test]
+fn only_the_local_plugin_key_editor_can_submit_a_secret() {
+    use heiko_ui_plugin::{
+        credentials::Edit,
+        luau::catalog::MANAGER,
+        tree::PieceSource,
+    };
+    const FIELD: &str =
+        "plugin-input-heiko-luau-plugins-secret/heiko-github/github.draft";
+    fn view(
+        state: &RuneShellState,
+        _: &mut rune::Cx<RuneShellState>,
+    ) -> rune::El {
+        let node = Node::lower(
+            &serde_json::json!({"piece":"secret","name":"github","submit":"echo","placeholder":"Token"}),
+            Some(&PieceSource {
+                plugin: "heiko-github",
+                action_prefix: "luau-app/",
+                map_link: None,
+                submit_action: None,
+                app_credentials: true,
+            }),
+        );
+        heiko_ui_rune::plugins::plugin_tree(
+            state,
+            MANAGER,
+            "github-setup",
+            &node,
+            Default::default(),
+            600.,
+        )
+    }
+    for phone in [false, true] {
+        let mut state = new_workspace_state(800., 88);
+        state.phone_preview = phone;
+        state.take_workspace_events();
+        let mut rt =
+            Runtime::new(state, view, (800., 600.), Env::new(true, 1.));
+        heiko_ui_kit_rune::assets::register_fonts(&mut rt);
+        settle_rt(&mut rt);
+        if phone {
+            assert!(
+                !rt.elements()
+                    .iter()
+                    .any(|el| el.key.as_deref() == Some(FIELD))
+            );
+            continue;
+        }
+        rt.try_click(FIELD).unwrap();
+        let canary = "fake-plugin-key";
+        for ch in canary.chars() {
+            rt.key(key_char(ch));
+            settle_rt(&mut rt);
+        }
+        assert!(field_snapshot(&rt, FIELD).text.is_none());
+        assert!(rt.state.take_workspace_events().is_empty());
+        rt.key(crate::common::key(Key::Enter));
+        settle_rt(&mut rt);
+        let events = rt.state.take_workspace_events();
+        assert!(
+            matches!(events.as_slice(),[WorkspaceEvent::EditKey{change:Edit::Plugin{key,value},..}]
+            if key.package=="heiko-github" && key.name.as_str()=="github" && value.expose()==canary),
+            "{events:?}"
+        );
+        assert!(!serde_json::to_string(&events).unwrap().contains(canary));
+        assert!(!format!("{events:?}").contains(canary));
+        assert!(
+            !rt.state
+                .plugin_inputs
+                .values()
+                .any(|edit| edit.text.contains(canary))
+        );
+        rt.state
+            .with_workspace(|ws| assert_secret_absent(&ws.synced.crdt, canary));
+    }
+}

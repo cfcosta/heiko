@@ -22,6 +22,7 @@ use crate::{
         plugin_input_key,
         stamp_setup_actions,
     },
+    shell::luau_root::secret_slot,
     state::RuneShellState,
 };
 
@@ -210,6 +211,17 @@ fn draw_plugin_tree(
                             s, plugin, &action, &args, &origin,
                         );
                     }
+                    Act::SaveKey(key) => {
+                        if plugin == heiko_ui_plugin::luau::catalog::MANAGER {
+                            let input = scoped_input_key(
+                                plugin,
+                                &draft_key(&key.field()),
+                                true,
+                                setup_scope.as_deref(),
+                            );
+                            secret_slot::submit_plugin(s, key, &input);
+                        }
+                    }
                     Act::Submit {
                         field,
                         action,
@@ -260,6 +272,39 @@ fn draw_plugin_tree(
 
     let t = Theme::heiko();
     let input_hook = |field: &str, secret: bool, _label: &str| -> Option<El> {
+        let failed =
+            if secret {
+                if !secret_slot::plugin_keys_available(state) {
+                    return Some(
+                        text("Edit this key on the local desktop.")
+                            .font(text_style(Type::CAPTION))
+                            .color(t.text),
+                    );
+                }
+                let status =
+                    state.key_saves.iter().find_map(|(target, save)| {
+                        match target {
+                            heiko_ui_plugin::credentials::Target::Plugin(
+                                key,
+                            ) if key.field() == field => Some(&save.status),
+                            _ => None,
+                        }
+                    });
+                use crate::state::submission::Status;
+                match status {
+                    Some(Status::Pending { .. }) => {
+                        return Some(
+                            text("Saving key…")
+                                .font(text_style(Type::CAPTION))
+                                .color(t.text),
+                        );
+                    }
+                    Some(Status::Failed(message)) => Some(message),
+                    None => None,
+                }
+            } else {
+                None
+            };
         let meta = inputs.get(field).copied().unwrap_or(InputMeta::default());
         let shared = !secret && !meta.local;
         let ui_key = draft_key(field);
@@ -333,7 +378,14 @@ fn draw_plugin_tree(
         if !meta.multiline {
             ti = ti.single_line();
         }
-        Some(ti)
+        Some(match failed {
+            Some(message) => col().child(ti).child(
+                text(message.clone())
+                    .font(text_style(Type::CAPTION))
+                    .color(t.red),
+            ),
+            None => ti,
+        })
     };
 
     let child_hook = |token: heiko_ui_client::plan::MountToken| -> Option<El> {

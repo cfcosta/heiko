@@ -50,43 +50,6 @@ impl State {
     }
 }
 
-/// What the scripted flow answers: what heiko-github's page asked of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Act {
-    SignIn,
-    /// "I have approved it", or a token typed in: signed in.
-    Check,
-    SignOut,
-    TokenForm(bool),
-}
-
-/// What `action`, sent to `plugin`, asks of heiko-github, if it is its.
-pub fn act(plugin: &str, action: &serde_json::Value) -> Option<Act> {
-    if plugin != heiko_luau_plugins::NAME {
-        return None;
-    }
-    match serde_json::from_value(action.clone()).ok()? {
-        heiko_luau_plugins::Act::PageAction {
-            scope: heiko_luau_plugins::Scope::App,
-            plugin,
-            action,
-            args,
-        } if plugin == NAME => match action.as_str() {
-            "sign_in" => Some(Act::SignIn),
-            "check" => Some(Act::Check),
-            "sign_out" => Some(Act::SignOut),
-            "token_form" => Some(Act::TokenForm(args["open"] == json!(true))),
-            _ => None,
-        },
-        heiko_luau_plugins::Act::SetSecret { plugin, name, .. }
-            if plugin == NAME && name == "github" =>
-        {
-            Some(Act::Check)
-        }
-        _ => None,
-    }
-}
-
 /// heiko-github, loaded as heiko loads it.
 pub struct GitHub {
     active: Active,

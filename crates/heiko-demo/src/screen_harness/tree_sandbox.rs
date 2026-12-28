@@ -68,6 +68,7 @@ fn render(piece: &Value, width: f32) -> Result<El, String> {
         plugin: "plugin",
         action_prefix: "luau/",
         map_link: None,
+        app_credentials: false,
         submit_action: None,
     };
     let lowered = PluginNode::lower(piece, Some(&opts));
@@ -136,6 +137,7 @@ fn sandbox_owner() -> Owner {
 
 fn act_to_sandbox(act: &Act) -> SandboxAction {
     match act {
+        Act::SaveKey(_) => unreachable!("the sandbox never binds credentials"),
         Act::Plugin { action, args } => SandboxAction::Plugin {
             action: action.clone(),
             args: args.clone(),

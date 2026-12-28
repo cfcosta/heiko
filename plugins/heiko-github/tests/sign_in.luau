@@ -145,9 +145,9 @@ t.case("the step comes before the repositories and starts a sign-in", function()
 	t.equal(find(step.body, "button")[1].action, "sign_in")
 	-- The token form: its input is a secret's, sent past the plugin.
 	r:action("token_form", { open = true })
-	local inputs = find(r:setup(r:app()).body, "input")
-	t.equal(inputs[1].secret, true)
-	t.equal(inputs[1].submit, "heiko.secret/github")
+	local keys = find(r:setup(r:app()).body, "secret")
+	t.equal(keys[1].name, "github")
+	t.equal(keys[1].submit, nil)
 end)
 
 t.case("the code opens GitHub, and signed in the step goes on and the section signs out", function()

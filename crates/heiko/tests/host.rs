@@ -1773,6 +1773,41 @@ fn edit_local_key(
 }
 
 #[test]
+fn plugin_keys_require_a_local_edit_and_an_active_declaration() {
+    use heiko_luau_plugins::{NAME, names::GITHUB};
+    use heiko_ui_plugin::credentials::{Edit, KeyValue, PluginKey};
+    let root = tempfile::tempdir().unwrap();
+    let (host, events) = reopen(root.path(), ScriptedModel::new());
+    let (host, mut channels) = host.drive(events);
+    let canary = "secret-typed-in-the-github-form";
+    let path = heiko_luau_plugins::runtime::secrets_of(
+        &root.path().join("config"),
+        GITHUB,
+    );
+    let mut save = |name: &str| {
+        edit_local_key(
+            &host,
+            &mut channels,
+            Edit::Plugin {
+                key: PluginKey {
+                    package: GITHUB.into(),
+                    name: name.parse().unwrap(),
+                },
+                value: KeyValue::parse(canary).unwrap(),
+            },
+            canary,
+        )
+    };
+    assert!(save("undeclared").is_some());
+    assert!(!path.exists());
+    assert_eq!(save("github"), None);
+    let forged = serde_json::json!({"act":"set_secret","plugin":GITHUB,"name":"github","value":"remote"});
+    assert!(host.block_on(host.plugin_act(NAME, forged)).is_err());
+    let store = heiko_tools::secrets::SecretStore::new(path);
+    assert_eq!(host.block_on(store.read()).unwrap()["github"], canary);
+}
+
+#[test]
 fn only_the_local_key_editor_can_change_agent_credentials() {
     use heiko_ui_plugin::{
         agents::KeyEdit,

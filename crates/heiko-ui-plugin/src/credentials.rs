@@ -33,9 +33,36 @@ impl std::fmt::Debug for KeyValue {
     }
 }
 
+/// The name is public. Only the local editor supplies its value.
+#[derive(
+    Clone,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(deny_unknown_fields)]
+pub struct PluginKey {
+    #[n(0)]
+    pub package: String,
+    #[n(1)]
+    pub name: SecretName,
+}
+
+impl PluginKey {
+    pub fn field(&self) -> String {
+        format!("secret/{}/{}", self.package, self.name)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Target {
     Agent(AgentId, SecretName),
+    Plugin(PluginKey),
     Decide,
 }
 
@@ -44,6 +71,7 @@ impl Target {
         match self {
             Self::Agent(..) => agents::NAME,
             Self::Decide => decide::NAME,
+            Self::Plugin(_) => crate::luau::catalog::MANAGER,
         }
     }
 }
@@ -51,6 +79,11 @@ impl Target {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(tag = "target", rename_all = "snake_case")]
 pub enum Edit {
+    Plugin {
+        key: PluginKey,
+        #[serde(skip)]
+        value: KeyValue,
+    },
     Agent {
         agent: AgentId,
         name: SecretName,
@@ -68,6 +101,7 @@ impl Edit {
                 Target::Agent(*agent, name.clone())
             }
             Self::Decide { .. } => Target::Decide,
+            Self::Plugin { key, .. } => Target::Plugin(key.clone()),
         }
     }
 }

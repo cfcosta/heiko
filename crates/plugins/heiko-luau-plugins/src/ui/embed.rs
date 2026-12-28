@@ -70,6 +70,7 @@ fn lower(piece: &Value, plugin: &str, page: Option<Scope>) -> Node {
             plugin,
             action_prefix: page.map_or(LUAU, prefix),
             map_link: Some(&map),
+            app_credentials: page == Some(Scope::App),
             submit_action: Some(SUBMIT),
         }),
     )

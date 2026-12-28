@@ -15,7 +15,6 @@ use heiko_ui_plugin::{
 use serde_json::{Value, json};
 
 use crate::{
-    Act,
     Declaration,
     LuauSettings,
     settings::{self, FieldKind},
@@ -336,9 +335,6 @@ pub fn settings_view(
     }
 }
 
-/// The action of a secret's input, with its name after it.
-const SET_SECRET: &str = "set-secret/";
-
 /// A field for each secret `declaration` names, which keeps what is typed
 /// as the secret once Enter is pressed: never shown, never in the
 /// interface's state.
@@ -359,14 +355,12 @@ fn secrets_card(entry: &str, declaration: &Declaration) -> Option<Node> {
                 }
             }
         )));
-        children.push(Node::input(
-            format!("secret/{entry}/{name}"),
+        children.push(Node::secret(
+            heiko_ui_plugin::credentials::PluginKey {
+                package: entry.to_owned(),
+                name: name.clone(),
+            },
             Some("Type a new value, then press Enter".into()),
-            false,
-            Some(format!("{SET_SECRET}{name}")),
-            false,
-            true,
-            false,
         ));
     }
     Some(Node::card(children))
@@ -379,18 +373,6 @@ pub fn render(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
 
 /// Saves a change from the settings pane.
 pub fn act(action: &str, args: &Value, view: &mut ViewCx<'_, LuauPluginsUi>) {
-    if let (Some(name), Some(plugin)) =
-        (action.strip_prefix(SET_SECRET), view.entry())
-    {
-        if let Some(value) = args["text"].as_str().filter(|v| !v.is_empty()) {
-            view.handle.act(Act::SetSecret {
-                plugin: plugin.to_owned(),
-                name: name.to_owned(),
-                value: value.to_owned(),
-            });
-        }
-        return;
-    }
     if let (_, Some(saver)) = pane(view) {
         saver.act(action, args);
     }

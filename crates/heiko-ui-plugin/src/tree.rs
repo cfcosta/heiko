@@ -224,6 +224,9 @@ pub struct InputMeta {
 )]
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
+    /// An app credential edited on this host. Its value never enters the tree.
+    #[n(4)]
+    SaveKey(#[n(0)] crate::credentials::PluginKey),
     /// The plugin's own action, with its arguments.
     #[n(0)]
     Plugin {
@@ -645,6 +648,26 @@ impl Node {
         }
     }
 
+    pub fn secret(
+        key: crate::credentials::PluginKey,
+        placeholder: Option<String>,
+    ) -> Self {
+        let field = key.field();
+        Self::Plan {
+            root: PlanNode::Input {
+                key: NodeKey(format!("input-{field}")),
+                label: placeholder.clone().unwrap_or_else(|| field.clone()),
+                field,
+                secret: true,
+                placeholder,
+                submit: Some(BindingRef(1)),
+            },
+            bindings: BTreeMap::from([(1, Act::SaveKey(key))]),
+            inputs: BTreeMap::new(),
+            fetches: BTreeMap::new(),
+        }
+    }
+
     /// Text input field.
     #[allow(clippy::too_many_arguments)]
     pub fn input(
@@ -724,6 +747,7 @@ pub struct PieceSource<'a> {
     pub plugin: &'a str,
     pub action_prefix: &'a str,
     pub map_link: Option<&'a dyn Fn(Link) -> Option<Link>>,
+    pub app_credentials: bool,
     pub submit_action: Option<&'a str>,
 }
 
@@ -1373,6 +1397,38 @@ impl<'a> PieceLowerer<'a> {
                 PlanNode::Stack {
                     key: None,
                     children: rows,
+                }
+            }
+            "secret" => {
+                let Some(source) = self.source.filter(|s| s.app_credentials)
+                else {
+                    return text_node(
+                        "Edit plugin keys in app settings.".into(),
+                    );
+                };
+                let Some(name) = obj
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .and_then(|name| name.parse().ok())
+                else {
+                    return text_node("Invalid plugin key name.".into());
+                };
+                let key = crate::credentials::PluginKey {
+                    package: source.plugin.to_owned(),
+                    name,
+                };
+                let field = key.field();
+                let placeholder = obj
+                    .get("placeholder")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                PlanNode::Input {
+                    key: self.alloc_key("secret"),
+                    label: placeholder.clone().unwrap_or_else(|| field.clone()),
+                    field,
+                    secret: true,
+                    placeholder,
+                    submit: Some(self.bind(Act::SaveKey(key))),
                 }
             }
             "input" | "search" => {
@@ -2117,6 +2173,7 @@ mod tests {
             plugin: "demo",
             action_prefix: "luau/",
             map_link: None,
+            app_credentials: false,
             submit_action: None,
         };
         for local in [
@@ -2178,6 +2235,7 @@ mod tests {
             plugin: "demo",
             action_prefix: "luau/",
             map_link: None,
+            app_credentials: false,
             submit_action: None,
         };
         let lowered = Node::lower(&piece, Some(&opts));

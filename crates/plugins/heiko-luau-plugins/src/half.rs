@@ -396,6 +396,11 @@ impl HostHalf for LuauPluginsHost {
             heiko_ui_plugin::services::names::ISSUE_TRACKER,
             host.tracker(),
         );
+        services.offer(
+            heiko_ui_plugin::services::names::PLUGIN_KEYS,
+            std::sync::Arc::new(host.downgrade())
+                as std::sync::Arc<dyn heiko_ui_plugin::luau::KeyWriter>,
+        );
         let weak = host.downgrade();
         services.offer(
             heiko_ui_plugin::services::names::INFER_PLUGINS,
@@ -610,11 +615,6 @@ impl HostHalf for LuauPluginsHost {
                 )?;
             }
 
-            Act::SetSecret {
-                plugin,
-                name,
-                value,
-            } => host.set_secret(&plugin, &name, &value).await?,
             Act::Action {
                 plugin,
                 action,

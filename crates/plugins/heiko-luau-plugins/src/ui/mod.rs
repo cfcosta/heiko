@@ -159,18 +159,6 @@ impl UiPlugin for LuauPluginsUi {
                 return;
             }
             // `ui.secret`'s Enter: the text to the store, past the plugin.
-            if let Some(name) = own.strip_prefix("heiko.secret/") {
-                if let Some(value) =
-                    args["text"].as_str().filter(|v| !v.is_empty())
-                {
-                    view.handle.act(Act::SetSecret {
-                        plugin: plugin.to_owned(),
-                        name: name.to_owned(),
-                        value: value.to_owned(),
-                    });
-                }
-                return;
-            }
             let (decl, built_in) = plugin_caps(plugin);
             if kernel_action(own, args, None, (&decl, built_in), &view.handle) {
                 return;
@@ -248,6 +236,7 @@ impl UiPlugin for LuauPluginsUi {
             .provides(&[
                 heiko_ui_plugin::services::names::ISSUE_TRACKER,
                 heiko_ui_plugin::services::names::LUAU_PACKAGES,
+                heiko_ui_plugin::services::names::PLUGIN_KEYS,
                 heiko_ui_plugin::services::names::CLIENT_SERVICES,
                 heiko_ui_plugin::services::names::INFER_PLUGINS,
             ])

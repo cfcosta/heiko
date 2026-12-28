@@ -105,6 +105,21 @@ struct Shared {
 /// when the registry is dropped.
 pub(crate) struct WeakRegistry(std::sync::Weak<Shared>);
 
+impl heiko_ui_plugin::luau::KeyWriter for WeakRegistry {
+    fn save(
+        &self,
+        key: heiko_ui_plugin::credentials::PluginKey,
+        value: heiko_ui_plugin::credentials::KeyValue,
+    ) -> heiko_ui_plugin::registry::HostFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.upgrade()
+                .ok_or_else(|| anyhow::anyhow!("Plugin registry closed"))?
+                .set_secret(&key.package, &key.name, &value)
+                .await
+        })
+    }
+}
+
 impl WeakRegistry {
     pub(crate) fn upgrade(&self) -> Option<Registry> {
         self.0.upgrade().map(Registry)
@@ -691,20 +706,14 @@ impl Registry {
     pub async fn set_secret(
         &self,
         plugin: &str,
-        name: &str,
-        value: &str,
+        name: &heiko_ui_plugin::agents::SecretName,
+        value: &heiko_ui_plugin::credentials::KeyValue,
     ) -> anyhow::Result<()> {
         let declared = {
             let state = self.0.state.read().expect("not poisoned");
             state.active.iter().any(|active| {
                 active.loaded.declaration.name == plugin
-                    && active
-                        .loaded
-                        .declaration
-                        .uses
-                        .secrets
-                        .iter()
-                        .any(|s| s.as_str() == name)
+                    && active.loaded.declaration.uses.secrets.contains(name)
             })
         };
         anyhow::ensure!(declared, "{plugin} does not use the secret `{name}`");
@@ -712,7 +721,7 @@ impl Registry {
             .secrets_of(plugin)
             .ok_or_else(|| anyhow::anyhow!("this host keeps no secrets"))?;
         heiko_net::secrets::SecretStore::new(path)
-            .set(name, value)
+            .put(name, value.expose(), heiko_net::secrets::WriteMode::Upsert)
             .await?;
         // What `app` keeps may say who is signed in: read it again.
         {
