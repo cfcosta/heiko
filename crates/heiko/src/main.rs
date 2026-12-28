@@ -831,7 +831,7 @@ fn new_configured_shell_state(
     };
     let mut state = RuneShellState::new_workspace(layout_width);
     state.window_size = viewport;
-    state.phone_preview = phone_preview;
+    state.set_phone_preview(phone_preview);
     state
 }
 
@@ -1877,7 +1877,7 @@ mod tests {
         };
         let (preview_state, _driver) =
             build_demo_state(&preview_args).expect("phone preview demo state");
-        assert!(preview_state.phone_preview);
+        assert!(preview_state.phone_preview());
         assert_eq!(preview_state.layout(), ShellLayout::Phone);
         assert_eq!(preview_state.screen_origin(), (525.0, 28.0));
 

@@ -1,18 +1,12 @@
 //! Direct Luau bridge state projection for Models, Accounts, Decide, and
 //! Agent Keys screens.
 
-use std::sync::Mutex;
-
 use serde_json::{Map, Value};
 
 use super::insert_view;
 use crate::{
     RuneShellState,
-    shell::luau_root::oauth_adapter::{
-        OAuthProvider,
-        ProviderIndex,
-        ProviderTracker,
-    },
+    shell::luau_root::oauth_adapter::{OAuthProvider, ProviderIndex},
 };
 
 pub(crate) mod decide_settings;
@@ -23,13 +17,11 @@ macro_rules! oauth_provider_module {
         pub(crate) mod $mod_name {
             use crate::shell::luau_root::oauth_adapter::{
                 ProviderIndex,
-                ProviderTracker,
                 $config,
                 $marker,
             };
 
             pub(crate) const SIGNIN_SLOT: &str = $config.signin_slot;
-            pub(crate) type Tracker = ProviderTracker<$marker>;
             pub(crate) type Index = ProviderIndex<$marker>;
         }
     };
@@ -50,10 +42,13 @@ pub(crate) struct Panels {
 fn populate_oauth<P: OAuthProvider>(
     map: &mut Map<String, Value>,
     state: &RuneShellState,
-    tracker: &Mutex<ProviderTracker<P>>,
     key: &str,
 ) -> Option<ProviderIndex<P>> {
-    let mut tracker = tracker.lock().expect("oauth signin tracker");
+    let mut tracker = state
+        .oauth_signins
+        .get::<P>()
+        .lock()
+        .expect("oauth signin tracker");
     let before = tracker.inner.clone();
     let mut index = ProviderIndex::<P>::capture(state, &tracker);
     tracker.sync_without_clearing(index.as_ref());
@@ -109,23 +104,8 @@ pub(super) fn populate(
     );
     Panels {
         accounts: account_rows,
-        openrouter: populate_oauth(
-            map,
-            state,
-            &state.openrouter_signin,
-            "openrouter_account",
-        ),
-        google: populate_oauth(
-            map,
-            state,
-            &state.google_signin,
-            "google_account",
-        ),
-        chatgpt: populate_oauth(
-            map,
-            state,
-            &state.chatgpt_signin,
-            "chatgpt_account",
-        ),
+        openrouter: populate_oauth(map, state, "openrouter_account"),
+        google: populate_oauth(map, state, "google_account"),
+        chatgpt: populate_oauth(map, state, "chatgpt_account"),
     }
 }

@@ -51,11 +51,112 @@ use crate::{
     shell::luau_root::{
         agent_keys,
         issue_editor,
+        oauth_adapter,
         secret_slot,
         ui_dispatch::{agents, issues},
         ui_state::models,
     },
 };
+
+/// Host environment mode for [`RuneShellState`].
+///
+/// Desktop shells may toggle centered phone preview or disable the local
+/// repository folder picker; remote phone shells never have phone preview or
+/// local repository folders, and instead track host connectivity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellMode {
+    Desktop {
+        /// Whether the shell renders a centered 390×844 phone preview inside a
+        /// desktop window (`--phone` / `app:preview()`).
+        phone_preview: bool,
+        /// Whether the desktop host can open a repository folder picker.
+        local_repo_folders_available: bool,
+    },
+    Remote {
+        /// Whether the remote phone shell is currently connected to its host.
+        connected: bool,
+    },
+}
+
+impl Default for ShellMode {
+    fn default() -> Self {
+        Self::Desktop {
+            phone_preview: false,
+            local_repo_folders_available: true,
+        }
+    }
+}
+
+impl ShellMode {
+    pub const fn is_desktop(self) -> bool {
+        matches!(self, Self::Desktop { .. })
+    }
+
+    pub const fn is_remote(self) -> bool {
+        matches!(self, Self::Remote { .. })
+    }
+
+    pub const fn is_phone_preview(self) -> bool {
+        matches!(
+            self,
+            Self::Desktop {
+                phone_preview: true,
+                ..
+            }
+        )
+    }
+
+    pub const fn local_repo_folders_available(self) -> bool {
+        matches!(
+            self,
+            Self::Desktop {
+                local_repo_folders_available: true,
+                ..
+            }
+        )
+    }
+
+    pub const fn remote_connection(self) -> Option<bool> {
+        match self {
+            Self::Desktop { .. } => None,
+            Self::Remote { connected } => Some(connected),
+        }
+    }
+
+    pub const fn is_remote_connected(self) -> bool {
+        matches!(self, Self::Remote { connected: true })
+    }
+
+    pub const fn is_remote_offline(self) -> bool {
+        matches!(self, Self::Remote { connected: false })
+    }
+}
+
+/// Health of the packaged Luau window root.
+///
+/// Couples recovery mode with its failure reason so recovery without a reason
+/// (or a dangling reason while healthy) is unrepresentable.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum PackagedRootHealth {
+    #[default]
+    Healthy,
+    Recovery {
+        reason: String,
+    },
+}
+
+impl PackagedRootHealth {
+    pub const fn is_recovery(&self) -> bool {
+        matches!(self, Self::Recovery { .. })
+    }
+
+    pub fn recovery_reason(&self) -> Option<&str> {
+        match self {
+            Self::Healthy => None,
+            Self::Recovery { reason } => Some(reason.as_str()),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct PrInput {
@@ -93,15 +194,15 @@ impl Clone for ShellObservation {
 pub struct RuneShellState {
     pub(crate) window_root: crate::shell::root::ActiveRoot,
     pub(crate) ignored_edit: TextEdit,
-    pub(crate) packaged_root_recovery: bool,
-    pub(crate) packaged_root_recovery_reason: Option<String>,
+    pub(crate) packaged_root_health: PackagedRootHealth,
     /// Authoritative toolkit-free workspace state (`heiko-ui-state`).
     pub workspace: Arc<Mutex<HeadlessWorkspace>>,
     /// Outgoing [`WorkspaceEvent`]s produced by UI interactions for `Host::drive`
     /// or `remote::drive` (and inspected by Luau `t.screen` tests).
     pub pending_workspace_events: Vec<WorkspaceEvent>,
-    /// Remote shell connection state: `None` on desktop, `Some(connected)` on phone.
-    pub(crate) remote_connection: Option<bool>,
+    /// Host environment mode (desktop with optional phone preview / local repo
+    /// folders, or remote phone with connection status).
+    pub mode: ShellMode,
     /// Cached [`heiko_ui_plugin::tree::Node::Fetched`] subtrees keyed by
     /// `(plugin, key)`. `None` means a fetch is currently in flight.
     pub fetched_trees: FetchedTreeCache,
@@ -116,17 +217,12 @@ pub struct RuneShellState {
     pub desktop_actions: Vec<DesktopAction>,
     /// Strings requested to copy to the system clipboard (`Request::Copy`).
     pub pending_clipboard: Vec<String>,
-    /// Whether the shell renders a centered 390×844 phone preview inside a
-    /// desktop window (`--phone` / `app:preview()`).
-    pub phone_preview: bool,
     /// Current logical viewport `(width, height)`.
     pub window_size: (f32, f32),
     /// Expanded repository row on the Repositories screen.
     pub repo_row_menu: Option<RepoId>,
     pub(crate) repository_focus: Option<RepoId>,
     pub(crate) repository_operations: crate::shell::RepositoryOperations,
-    /// The desktop host can open a repository folder picker.
-    pub local_repo_folders_available: bool,
     pub(crate) local_repo_add: crate::shell::repository_folder::Flow,
     /// Whether the repository list in Setup is expanded past the initial 20.
     pub repos_expanded: bool,
@@ -200,10 +296,7 @@ pub struct RuneShellState {
     pub composer: TextEdit,
     /// Draft-keyed composer media store backing `Point::Composer` attachments.
     pub(crate) draft_media: crate::composer::media::DraftMediaStore,
-    pub(crate) openrouter_signin:
-        Arc<Mutex<models::openrouter_account::Tracker>>,
-    pub(crate) google_signin: Arc<Mutex<models::google_account::Tracker>>,
-    pub(crate) chatgpt_signin: Arc<Mutex<models::chatgpt_account::Tracker>>,
+    pub(crate) oauth_signins: oauth_adapter::OAuthTrackers,
     pub(crate) decide_key_entry:
         Arc<Mutex<models::decide_settings::KeyEntryState>>,
     pub(crate) agent_keys_entry: Arc<Mutex<agent_keys::KeyEntryState>>,
@@ -246,11 +339,10 @@ impl RuneShellState {
         let mut state = Self {
             window_root: crate::shell::root::ActiveRoot::Bundled,
             ignored_edit: TextEdit::new(""),
-            packaged_root_recovery: false,
-            packaged_root_recovery_reason: None,
+            packaged_root_health: PackagedRootHealth::Healthy,
             workspace,
             pending_workspace_events: Vec::new(),
-            remote_connection: None,
+            mode: ShellMode::default(),
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
             triage: HashMap::new(),
@@ -260,12 +352,10 @@ impl RuneShellState {
             cancellations: Default::default(),
             desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),
-            phone_preview: false,
             window_size: (viewport_width, 900.0),
             repo_row_menu: None,
             repository_focus: None,
             repository_operations: Default::default(),
-            local_repo_folders_available: true,
             local_repo_add: Default::default(),
             repos_expanded: false,
             composer_popover: ComposerPopover::Closed,
@@ -307,9 +397,7 @@ impl RuneShellState {
             resolved_inbox: HashMap::new(),
             composer: TextEdit::default(),
             draft_media: crate::composer::media::DraftMediaStore::default(),
-            openrouter_signin: Default::default(),
-            google_signin: Default::default(),
-            chatgpt_signin: Default::default(),
+            oauth_signins: Default::default(),
             decide_key_entry: Default::default(),
             agent_keys_entry: Default::default(),
             search_revision: 0,
@@ -334,9 +422,9 @@ impl RuneShellState {
         self.window_size.0
     }
 
-    /// Responsive layout tier derived from [`Self::window_size`] and [`Self::phone_preview`].
+    /// Responsive layout tier derived from [`Self::window_size`] and [`Self::mode`].
     pub fn layout(&self) -> ShellLayout {
-        let effective = if self.phone_preview {
+        let effective = if self.phone_preview() {
             390.0
         } else {
             self.window_size.0
@@ -477,7 +565,7 @@ impl RuneShellState {
                 ws.keep_composing();
             }
             use heiko_ui_state::workspace::ReplicaRole;
-            let role = if self.remote_connection.is_some() {
+            let role = if self.mode.is_remote() {
                 ReplicaRole::Phone
             } else {
                 ReplicaRole::Computer
@@ -696,15 +784,62 @@ impl RuneShellState {
         events
     }
 
+    /// Returns the active [`ShellMode`].
+    pub const fn mode(&self) -> ShellMode {
+        self.mode
+    }
+
+    /// Whether the shell is running as a remote phone shell.
+    pub const fn is_remote(&self) -> bool {
+        self.mode.is_remote()
+    }
+
+    /// Whether the desktop shell renders a centered 390×844 phone preview.
+    /// Always `false` on a remote phone shell.
+    pub const fn phone_preview(&self) -> bool {
+        self.mode.is_phone_preview()
+    }
+
+    /// Enables or disables centered phone preview on a desktop shell.
+    /// No-op on a remote phone shell, which cannot enter phone preview.
+    pub fn set_phone_preview(&mut self, enabled: bool) {
+        if let ShellMode::Desktop { phone_preview, .. } = &mut self.mode {
+            *phone_preview = enabled;
+        }
+    }
+
+    /// Whether the desktop host can open a local repository folder picker.
+    /// Always `false` on a remote phone shell.
+    pub const fn local_repo_folders_available(&self) -> bool {
+        self.mode.local_repo_folders_available()
+    }
+
+    /// Updates whether the desktop host can open a local repository folder
+    /// picker. No-op on a remote phone shell.
+    pub fn set_local_repo_folders_available(&mut self, available: bool) {
+        if let ShellMode::Desktop {
+            local_repo_folders_available,
+            ..
+        } = &mut self.mode
+        {
+            *local_repo_folders_available = available;
+        }
+    }
+
     /// Marks this shell as a remote phone shell, starting offline until connected.
     pub fn use_remote_shell(&mut self) {
-        self.remote_connection.get_or_insert(false);
+        if !self.mode.is_remote() {
+            self.mode = ShellMode::Remote { connected: false };
+        }
     }
 
     /// Updates whether the remote phone shell is currently connected to its host.
     pub fn set_remote_connection(&mut self, connected: bool) {
-        if let Some(remote) = &mut self.remote_connection {
-            *remote = connected;
+        if let ShellMode::Remote {
+            connected: is_connected,
+        } = &mut self.mode
+        {
+            *is_connected = connected;
         }
     }
 
@@ -724,9 +859,8 @@ impl RuneShellState {
         let mut next =
             Self::from_shared(self.workspace.clone(), self.viewport_width());
         next.client_scope = scope;
-        next.remote_connection = Some(connected);
+        next.mode = ShellMode::Remote { connected };
         next.window_size = self.window_size;
-        next.local_repo_folders_available = false;
         if self.phone_client_root_ready() {
             next.start_embedded_phone_client_root();
         }
@@ -745,15 +879,12 @@ impl RuneShellState {
         scope: Option<heiko_ui_state::pairing::ClientScope>,
     ) {
         if self.client_scope != scope {
-            self.replace_phone_controls(
-                scope,
-                self.remote_connection == Some(true),
-            );
+            self.replace_phone_controls(scope, self.mode.is_remote_connected());
         }
     }
 
-    pub(crate) fn remote_connection(&self) -> Option<bool> {
-        self.remote_connection
+    pub(crate) const fn remote_connection(&self) -> Option<bool> {
+        self.mode.remote_connection()
     }
 
     /// Drains pending [`WorkspaceEvent`]s produced by the UI.
@@ -782,7 +913,7 @@ impl RuneShellState {
 
     /// Current effective screen width (390px in phone preview, else viewport width).
     pub fn screen_width(&self) -> f32 {
-        if self.phone_preview {
+        if self.phone_preview() {
             390.0
         } else {
             self.window_size.0
@@ -791,13 +922,13 @@ impl RuneShellState {
 
     /// Whether the shell is currently rendering in compact/phone layout.
     pub fn is_compact(&self) -> bool {
-        self.phone_preview || self.layout().is_phone()
+        self.phone_preview() || self.layout().is_phone()
     }
 
     /// Left origin `(x, y)` of the phone screen inside the window when
     /// `phone_preview` is active, else `(0.0, 0.0)`.
     pub fn screen_origin(&self) -> (f32, f32) {
-        if self.phone_preview {
+        if self.phone_preview() {
             let left = ((self.window_size.0 - 390.0) / 2.0).max(0.0);
             let top = ((self.window_size.1 - 844.0) / 2.0).max(0.0);
             (left, top)
@@ -1014,7 +1145,7 @@ impl RuneShellState {
                 if next != prev {
                     if self
                         .overlay
-                        .on_resize(self.phone_preview || next.is_phone())
+                        .on_resize(self.phone_preview() || next.is_phone())
                     {
                         self.observation.record(|| {
                             ShellEvent::PhoneDrawerChanged { open: false }
@@ -1317,7 +1448,7 @@ impl RuneShellState {
             && self.cancelling_runs.contains(run.id.0.as_ref())
         {
             RunControls::Cancelling
-        } else if self.remote_connection() == Some(false) {
+        } else if self.mode.is_remote_offline() {
             RunControls::Offline
         } else if run.status.is_live() {
             RunControls::Live
@@ -1343,7 +1474,7 @@ impl RuneShellState {
 
     pub fn phone_drawer_visible(&self) -> bool {
         self.overlay.is_phone_drawer()
-            && (self.phone_preview || self.layout().is_phone())
+            && (self.phone_preview() || self.layout().is_phone())
     }
 
     /// Whether the Inbox is currently on the Done tab.
@@ -1974,5 +2105,124 @@ mod submission_tests {
             ws.composer_draft_at("draft.run.peer").is_none()
         }));
         assert_eq!(state.active_run_id(), None);
+    }
+}
+
+#[cfg(test)]
+mod shell_mode_and_health_tests {
+    use super::*;
+    use crate::shell::luau_root::oauth_adapter::{
+        ChatGpt,
+        Google,
+        OAuthTrackers,
+        OpenRouter,
+    };
+
+    #[test]
+    fn desktop_mode_default_and_toggles() {
+        let mut state = RuneShellState::new(1440.0);
+        assert_eq!(
+            state.mode(),
+            ShellMode::Desktop {
+                phone_preview: false,
+                local_repo_folders_available: true,
+            }
+        );
+        assert!(state.mode().is_desktop());
+        assert!(!state.is_remote());
+        assert!(!state.phone_preview());
+        assert!(state.local_repo_folders_available());
+        assert_eq!(state.remote_connection(), None);
+        assert_eq!(state.screen_width(), 1440.0);
+        assert_eq!(state.screen_origin(), (0.0, 0.0));
+        assert_eq!(state.layout(), ShellLayout::Desktop);
+        assert!(!state.is_compact());
+
+        // Remote connection updates are ignored while in desktop mode.
+        state.set_remote_connection(true);
+        assert_eq!(state.remote_connection(), None);
+        assert!(state.mode().is_desktop());
+
+        // Enabling phone preview switches effective layout to Phone and centers
+        // the 390x844 frame inside the 1440x900 window.
+        state.set_phone_preview(true);
+        assert!(state.phone_preview());
+        assert_eq!(state.screen_width(), 390.0);
+        assert_eq!(state.screen_origin(), (525.0, 28.0));
+        assert_eq!(state.layout(), ShellLayout::Phone);
+        assert!(state.is_compact());
+
+        // Disabling local repo folders updates only the desktop flag.
+        state.set_local_repo_folders_available(false);
+        assert_eq!(
+            state.mode(),
+            ShellMode::Desktop {
+                phone_preview: true,
+                local_repo_folders_available: false,
+            }
+        );
+    }
+
+    #[test]
+    fn remote_mode_forbids_desktop_flags_and_tracks_connectivity() {
+        let mut state = RuneShellState::new(1440.0);
+        state.set_phone_preview(true);
+        assert!(state.phone_preview());
+        assert!(state.local_repo_folders_available());
+
+        // Transitioning to remote starts offline and makes desktop-only flags
+        // unrepresentable.
+        state.use_remote_shell();
+        assert_eq!(state.mode(), ShellMode::Remote { connected: false });
+        assert!(state.is_remote());
+        assert!(!state.phone_preview());
+        assert!(!state.local_repo_folders_available());
+        assert_eq!(state.remote_connection(), Some(false));
+        assert!(state.mode().is_remote_offline());
+        assert!(!state.mode().is_remote_connected());
+
+        // Desktop-only setters are no-ops while remote.
+        state.set_phone_preview(true);
+        state.set_local_repo_folders_available(true);
+        assert_eq!(state.mode(), ShellMode::Remote { connected: false });
+
+        // Connectivity toggles cleanly, and repeated `use_remote_shell` does
+        // not clobber an active connection.
+        state.set_remote_connection(true);
+        assert_eq!(state.mode(), ShellMode::Remote { connected: true });
+        assert!(state.mode().is_remote_connected());
+        state.use_remote_shell();
+        assert_eq!(state.mode(), ShellMode::Remote { connected: true });
+
+        // Resetting phone projection keeps remote mode (offline) and never
+        // re-enables local repo folders.
+        state.reset_phone_projection();
+        assert_eq!(state.mode(), ShellMode::Remote { connected: false });
+        assert!(!state.local_repo_folders_available());
+    }
+
+    #[test]
+    fn packaged_root_health_couples_recovery_and_reason() {
+        let healthy = PackagedRootHealth::default();
+        assert_eq!(healthy, PackagedRootHealth::Healthy);
+        assert!(!healthy.is_recovery());
+        assert_eq!(healthy.recovery_reason(), None);
+
+        let recovery = PackagedRootHealth::Recovery {
+            reason: "syntax error".to_owned(),
+        };
+        assert!(recovery.is_recovery());
+        assert_eq!(recovery.recovery_reason(), Some("syntax error"));
+    }
+
+    #[test]
+    fn oauth_trackers_dispatch_to_distinct_provider_slots() {
+        let trackers = OAuthTrackers::default();
+        assert!(Arc::ptr_eq(
+            trackers.get::<OpenRouter>(),
+            &trackers.openrouter
+        ));
+        assert!(Arc::ptr_eq(trackers.get::<Google>(), &trackers.google));
+        assert!(Arc::ptr_eq(trackers.get::<ChatGpt>(), &trackers.chatgpt));
     }
 }

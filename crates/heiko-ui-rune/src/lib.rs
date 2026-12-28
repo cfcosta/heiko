@@ -21,6 +21,7 @@ pub use state::{
     BuiltInSlashCommand,
     ComposerImage,
     DesktopAction,
+    PackagedRootHealth,
     PendingSteer,
     RunAlert,
     RunId,
@@ -29,5 +30,6 @@ pub use state::{
     ShellAction,
     ShellEvent,
     ShellLayout,
+    ShellMode,
     SteeringDelivery,
 };

@@ -174,7 +174,6 @@ impl ScreenProfile {
         if self.platform == ScreenPlatform::Phone {
             require_empty_registry()?;
             state.use_remote_shell();
-            state.local_repo_folders_available = false;
         }
         if matches!(self.root, ScreenRoot::Automatic) {
             heiko_ui_rune::shell::root::activate(state)?;
@@ -453,7 +452,8 @@ impl RuneSession {
 
     fn on_screen(&self) -> (Vec<ProbedBox>, f32) {
         let (left, width) = self.screen;
-        let preview = self.tree.is_none() && self.runner.state().phone_preview;
+        let preview =
+            self.tree.is_none() && self.runner.state().phone_preview();
         let boxes = self
             .probed_boxes()
             .into_iter()
@@ -545,7 +545,7 @@ impl RuneSession {
     fn viewport_edges(&self) -> [f32; 4] {
         let (left, width) = self.screen;
         let (top, height) =
-            if self.tree.is_none() && self.runner.state().phone_preview {
+            if self.tree.is_none() && self.runner.state().phone_preview() {
                 (self.runner.state().screen_origin().1, 844.0)
             } else {
                 (0.0, self.height)
@@ -637,8 +637,9 @@ impl RuneSession {
             }
             match client {
                 "repository-add-revoke" => {
-                    self.runner.state_mut().local_repo_folders_available =
-                        false;
+                    self.runner
+                        .state_mut()
+                        .set_local_repo_folders_available(false);
                     true
                 }
                 "settings-bottom" => {
@@ -867,7 +868,7 @@ impl RuneSession {
                     tree.state.resize(width)?;
                     tree.set_viewport((width, height), 1.0);
                 } else {
-                    self.runner.state_mut().phone_preview = false;
+                    self.runner.state_mut().set_phone_preview(false);
                     self.runner.resize(width, height);
                 }
                 self.settle();
@@ -877,7 +878,7 @@ impl RuneSession {
                 self.tree = None;
                 self.width = DEFAULT_WIDTH;
                 self.height = DEFAULT_HEIGHT;
-                self.runner.state_mut().phone_preview = true;
+                self.runner.state_mut().set_phone_preview(true);
                 self.runner.resize(DEFAULT_WIDTH, DEFAULT_HEIGHT);
                 self.screen = (self.runner.state().screen_origin().0, 390.0);
                 self.settle();

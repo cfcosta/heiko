@@ -49,7 +49,7 @@ pub(crate) fn folder_status(state: &RuneShellState) -> Option<&'static str> {
 pub use crate::effect::FolderRequest;
 
 pub(crate) fn supports_folder(state: &RuneShellState) -> bool {
-    state.local_repo_folders_available
+    state.local_repo_folders_available()
         && !state.is_compact()
         && state.client_scope.is_none()
 }

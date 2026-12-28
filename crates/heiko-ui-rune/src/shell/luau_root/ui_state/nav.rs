@@ -1047,10 +1047,14 @@ mod tests {
     fn phone_state() -> RuneShellState {
         let mut state = RuneShellState::default();
         state.window_size = (390.0, 844.0);
-        state.phone_preview = true;
-        let mut catalog = Catalog::default();
-        catalog.owners =
-            Some(OwnerCatalog::new([(OwnerId::Personal, "heiko-agent")]));
+        state.set_phone_preview(true);
+        let catalog = Catalog {
+            owners: Some(OwnerCatalog::new([(
+                OwnerId::Personal,
+                "heiko-agent",
+            )])),
+            ..Default::default()
+        };
         state.apply_host_update(
             &heiko_ui_state::update::HostUpdate::Catalog(Box::new(catalog)),
             0,

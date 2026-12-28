@@ -27,7 +27,7 @@ pub(super) fn insert(
     viewport: (f32, f32),
     inspector_drawer_open: bool,
 ) {
-    let allows_inspector = !state.phone_preview
+    let allows_inspector = !state.phone_preview()
         && crate::ShellLayout::from_width(viewport.0).allows_inspector();
 
     chrome::insert(map, state);

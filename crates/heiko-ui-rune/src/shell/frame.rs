@@ -43,11 +43,12 @@ pub(super) fn render(
 ) -> El {
     let t = Theme::heiko();
     let (width, height) = cx.window_size();
-    let effective_width = if s.phone_preview { 390.0 } else { width };
+    let phone_preview = s.phone_preview();
+    let effective_width = if phone_preview { 390.0 } else { width };
     let layout = ShellLayout::from_width(effective_width);
     cx.foreground(t.text);
 
-    let titlebar_inset = if s.phone_preview {
+    let titlebar_inset = if phone_preview {
         0.0
     } else {
         cx.titlebar_inset()
@@ -63,7 +64,7 @@ pub(super) fn render(
     let [safe_top, safe_right, safe_bottom, safe_left] = cx.safe_area();
     let safe_top = safe_top.max(cx.full_screen_top_inset());
     let safe_bottom = safe_bottom.max(cx.keyboard_inset());
-    let client_overlay_viewport = if s.phone_preview {
+    let client_overlay_viewport = if phone_preview {
         (390.0, 844.0)
     } else {
         (
@@ -99,7 +100,7 @@ pub(super) fn render(
         .h_full()
         .child(base)
         .children(client_overlays.into_inner());
-    if s.phone_preview {
+    if phone_preview {
         let mut phone_frame = el()
             .key("phone-preview-frame")
             .w(390.0)
@@ -196,7 +197,7 @@ mod tests {
             for preview in [false, true] {
                 let height = 900.0;
                 let mut state = RuneShellState::new(width);
-                state.phone_preview = preview;
+                state.set_phone_preview(preview);
                 let mut runtime = Runtime::new(
                     state,
                     fixture,
@@ -325,7 +326,7 @@ mod tests {
         for (width, preview) in [(390.0, false), (1440.0, true)] {
             let mut runner = RuneScreenRunner::sample((width, 900.0));
             install_default_root(runner.state_mut());
-            runner.state_mut().phone_preview = preview;
+            runner.state_mut().set_phone_preview(preview);
             runner.resize(width, 900.0);
             let image = rune::clipboard::ClipboardImage::from_rgba(
                 1,

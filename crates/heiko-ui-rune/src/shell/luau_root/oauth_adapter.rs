@@ -10,7 +10,7 @@ use std::{
     collections::BTreeMap,
     fmt::Debug,
     marker::PhantomData,
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 
 /// Placement of an OAuth account surface (`setup` onboarding or `models` page).
@@ -86,22 +86,58 @@ pub(crate) trait OAuthProvider:
     Copy + Clone + Debug + Default + PartialEq + Eq + Send + 'static
 {
     const CONFIG: &'static OAuthProviderConfig;
+
+    fn tracker(trackers: &OAuthTrackers) -> &Arc<Mutex<ProviderTracker<Self>>>;
+}
+
+/// All computer-local OAuth sign-in trackers held by [`RuneShellState`].
+#[derive(Clone, Default)]
+pub(crate) struct OAuthTrackers {
+    pub(crate) openrouter: Arc<Mutex<ProviderTracker<OpenRouter>>>,
+    pub(crate) google: Arc<Mutex<ProviderTracker<Google>>>,
+    pub(crate) chatgpt: Arc<Mutex<ProviderTracker<ChatGpt>>>,
+}
+
+impl OAuthTrackers {
+    pub(crate) fn get<P: OAuthProvider>(
+        &self,
+    ) -> &Arc<Mutex<ProviderTracker<P>>> {
+        P::tracker(self)
+    }
+
+    pub(crate) fn sync_all(state: &mut RuneShellState) {
+        fn sync<P: OAuthProvider>(state: &mut RuneShellState) {
+            let tracker_arc = Arc::clone(state.oauth_signins.get::<P>());
+            let mut tracker = tracker_arc.lock().expect("oauth signin tracker");
+            let index = ProviderIndex::<P>::capture(state, &tracker);
+            tracker.sync(state, index.as_ref());
+        }
+        sync::<OpenRouter>(state);
+        sync::<Google>(state);
+        sync::<ChatGpt>(state);
+    }
 }
 
 macro_rules! define_provider {
-    ($name:ident, $cfg:ident) => {
+    ($name:ident, $cfg:ident, $field:ident) => {
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
         pub(crate) struct $name;
 
         impl OAuthProvider for $name {
             const CONFIG: &'static OAuthProviderConfig = &$cfg;
+
+            fn tracker(
+                trackers: &OAuthTrackers,
+            ) -> &Arc<Mutex<ProviderTracker<Self>>> {
+                &trackers.$field
+            }
         }
     };
 }
 
-define_provider!(OpenRouter, OPENROUTER_CONFIG);
-define_provider!(Google, GOOGLE_CONFIG);
-define_provider!(ChatGpt, CHATGPT_CONFIG);
+define_provider!(OpenRouter, OPENROUTER_CONFIG, openrouter);
+define_provider!(Google, GOOGLE_CONFIG, google);
+define_provider!(ChatGpt, CHATGPT_CONFIG, chatgpt);
 
 pub(crate) const OPENROUTER_CONFIG: OAuthProviderConfig = OAuthProviderConfig {
     kind: OAuthProviderKind::OpenRouter,

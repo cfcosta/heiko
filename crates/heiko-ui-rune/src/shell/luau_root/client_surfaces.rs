@@ -102,9 +102,7 @@ fn read_connection(state: &RuneShellState) -> SurfaceConnection {
             .as_ref()
             .map(|c| c.name.clone()),
         replica_id: workspace.replica().to_string(),
-        offline: state
-            .remote_connection()
-            .is_some_and(|connected| !connected),
+        offline: state.mode.is_remote_offline(),
     })
 }
 
@@ -211,9 +209,9 @@ impl ClientSurfaceHost for RuneShellState {
     }
 
     fn manage_available(&self) -> bool {
-        !self.phone_preview
+        !self.phone_preview()
             && !cfg!(any(target_os = "android", target_os = "ios"))
-            && self.remote_connection().is_none()
+            && self.mode.is_desktop()
     }
 }
 

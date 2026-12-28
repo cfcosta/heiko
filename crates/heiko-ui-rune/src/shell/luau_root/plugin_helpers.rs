@@ -269,8 +269,7 @@ pub(crate) fn plugin_scope_denied(
 ) -> bool {
     let disabled =
         crate::plugins::is_plugin_disabled(&workspace.synced.catalog, plugin);
-    let scope_revoked =
-        state.remote_connection().is_some() && state.client_scope.is_none();
+    let scope_revoked = state.mode.is_remote() && state.client_scope.is_none();
     disabled || scope_revoked
 }
 
@@ -293,9 +292,9 @@ pub(super) fn is_desktop_local(
     state: &RuneShellState,
     check_phone_preview: bool,
 ) -> bool {
-    (!check_phone_preview || !state.phone_preview)
+    (!check_phone_preview || !state.phone_preview())
         && !cfg!(any(target_os = "android", target_os = "ios"))
-        && state.remote_connection().is_none()
+        && state.mode.is_desktop()
         && state.client_scope.is_none()
 }
 

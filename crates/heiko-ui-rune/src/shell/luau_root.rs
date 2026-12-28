@@ -33,7 +33,7 @@ use crate::RuneShellState;
 pub(crate) mod client_surfaces;
 mod inbox;
 mod native_slots;
-mod oauth_adapter;
+pub(crate) mod oauth_adapter;
 mod overlays;
 mod plugin_helpers;
 pub(crate) use plugin_helpers::plugin_scope_denied;
@@ -131,7 +131,7 @@ const NAVIGATION_LISTS: [&str; 6] = [
 ];
 
 fn phone_layout(state: &RuneShellState) -> bool {
-    state.phone_preview
+    state.phone_preview()
         || crate::ShellLayout::from_width(state.window_size.0).is_phone()
 }
 
@@ -242,17 +242,7 @@ pub(crate) fn reconcile_account_slices(state: &mut RuneShellState) {
 }
 
 fn sync_account_trackers(state: &mut RuneShellState) {
-    fn sync<P: oauth_adapter::OAuthProvider>(
-        tracker: Arc<Mutex<oauth_adapter::ProviderTracker<P>>>,
-        state: &mut RuneShellState,
-    ) {
-        let mut tracker = tracker.lock().expect("oauth signin tracker");
-        let index = oauth_adapter::ProviderIndex::<P>::capture(state, &tracker);
-        tracker.sync(state, index.as_ref());
-    }
-    sync(Arc::clone(&state.openrouter_signin), state);
-    sync(Arc::clone(&state.google_signin), state);
-    sync(Arc::clone(&state.chatgpt_signin), state);
+    oauth_adapter::OAuthTrackers::sync_all(state);
     Arc::clone(&state.decide_key_entry)
         .lock()
         .expect("decide key editor")
@@ -557,7 +547,7 @@ impl Input {
         viewport: (f32, f32),
         inspector_drawer_open: bool,
     ) -> Self {
-        let viewport = if state.phone_preview {
+        let viewport = if state.phone_preview() {
             (390.0, 844.0)
         } else {
             viewport
@@ -1481,7 +1471,7 @@ impl Live {
                     input?.models.openrouter.as_ref()?,
                     state,
                     child_frame,
-                    &state.openrouter_signin,
+                    &state.oauth_signins.openrouter,
                 )
             }
             ui_state::models::google_account::SIGNIN_SLOT => {
@@ -1489,7 +1479,7 @@ impl Live {
                     input?.models.google.as_ref()?,
                     state,
                     child_frame,
-                    &state.google_signin,
+                    &state.oauth_signins.google,
                 )
             }
             ui_state::models::chatgpt_account::SIGNIN_SLOT => {
@@ -1497,7 +1487,7 @@ impl Live {
                     input?.models.chatgpt.as_ref()?,
                     state,
                     child_frame,
-                    &state.chatgpt_signin,
+                    &state.oauth_signins.chatgpt,
                 )
             }
             _ => draw_input_slot!(

@@ -1,9 +1,6 @@
 //! Direct Luau dispatch for Models, Accounts and Decide.
 
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 use heiko_ui_client::bridge::ModelsCommand as ModelsDispatchEvent;
 use heiko_ui_state::{route::Route, workspace::WorkspaceEvent};
@@ -32,13 +29,12 @@ enum OAuthCommon {
 
 fn with_oauth<P: OAuthProvider>(
     state: &mut RuneShellState,
-    tracker_of: impl Fn(&RuneShellState) -> &Arc<Mutex<ProviderTracker<P>>>,
     f: impl FnOnce(&mut RuneShellState, &mut ProviderTracker<P>, ProviderIndex<P>),
 ) {
     if !P::CONFIG.computer_local(state) {
         return;
     }
-    let tracker_arc = Arc::clone(tracker_of(state));
+    let tracker_arc = Arc::clone(state.oauth_signins.get::<P>());
     let mut tracker = tracker_arc.lock().expect("oauth signin tracker");
     if let Some(index) = ProviderIndex::<P>::capture(state, &tracker) {
         f(state, &mut tracker, index);
@@ -47,10 +43,9 @@ fn with_oauth<P: OAuthProvider>(
 
 fn dispatch_oauth_common<P: OAuthProvider>(
     state: &mut RuneShellState,
-    tracker_of: impl Fn(&RuneShellState) -> &Arc<Mutex<ProviderTracker<P>>>,
     action: OAuthCommon,
 ) {
-    with_oauth(state, tracker_of, |state, tracker, index| match action {
+    with_oauth::<P>(state, |state, tracker, index| match action {
         OAuthCommon::Cancel(attempt) => {
             if index.view.can_cancel && index.view.attempt == attempt {
                 tracker.emit_cancel(state, attempt, index.waiting_digest);
@@ -91,11 +86,6 @@ fn dispatch_oauth_common<P: OAuthProvider>(
 }
 
 pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
-    macro_rules! oauth_common {
-        ($field:ident, $action:expr) => {
-            dispatch_oauth_common(state, |s| &s.$field, $action)
-        };
-    }
     match event {
         ModelsDispatchEvent::ModelsSelect { row } => {
             let phone = super::super::phone_layout(state);
@@ -152,132 +142,122 @@ pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
             }
         }
         ModelsDispatchEvent::OpenrouterSignIn => {
-            with_oauth::<OpenRouter>(
-                state,
-                |s| &s.openrouter_signin,
-                |state, tracker, index| {
-                    if index.view.can_sign_in {
-                        tracker.on_sign_in(state, None);
-                        OpenRouter::CONFIG
-                            .emit_plugin_act(state, json!({ "do": "sign_in" }));
-                    }
-                },
-            );
+            with_oauth::<OpenRouter>(state, |state, tracker, index| {
+                if index.view.can_sign_in {
+                    tracker.on_sign_in(state, None);
+                    OpenRouter::CONFIG
+                        .emit_plugin_act(state, json!({ "do": "sign_in" }));
+                }
+            });
         }
         ModelsDispatchEvent::OpenrouterCancel { attempt } => {
-            oauth_common!(openrouter_signin, OAuthCommon::Cancel(attempt));
-        }
-        ModelsDispatchEvent::OpenrouterSwitch { id } => {
-            oauth_common!(openrouter_signin, OAuthCommon::Switch(id));
-        }
-        ModelsDispatchEvent::OpenrouterSignOut => {
-            oauth_common!(openrouter_signin, OAuthCommon::SignOut);
-        }
-        ModelsDispatchEvent::GoogleCancel { attempt } => {
-            oauth_common!(google_signin, OAuthCommon::Cancel(attempt));
-        }
-        ModelsDispatchEvent::GoogleSwitch { id } => {
-            oauth_common!(google_signin, OAuthCommon::Switch(id));
-        }
-        ModelsDispatchEvent::GoogleSignOut => {
-            oauth_common!(google_signin, OAuthCommon::SignOut);
-        }
-        ModelsDispatchEvent::ChatgptCancel { attempt } => {
-            oauth_common!(chatgpt_signin, OAuthCommon::Cancel(attempt));
-        }
-        ModelsDispatchEvent::ChatgptSwitch { id } => {
-            oauth_common!(chatgpt_signin, OAuthCommon::Switch(id));
-        }
-        ModelsDispatchEvent::ChatgptSignOut => {
-            oauth_common!(chatgpt_signin, OAuthCommon::SignOut);
-        }
-        ModelsDispatchEvent::GoogleSignIn { force_consent } => {
-            with_oauth::<Google>(
+            dispatch_oauth_common::<OpenRouter>(
                 state,
-                |s| &s.google_signin,
-                |state, tracker, index| {
-                    let allowed = if force_consent {
-                        index.view.can_retry_force_consent.unwrap_or(false)
-                    } else {
-                        index.view.can_sign_in
-                    };
-                    if allowed {
-                        tracker.on_sign_in(state, None);
-                        Google::CONFIG.emit_plugin_act(
-                            state,
-                            json!({
-                                "do": "sign_in",
-                                "force_consent": force_consent,
-                            }),
-                        );
-                    }
-                },
+                OAuthCommon::Cancel(attempt),
             );
         }
-        ModelsDispatchEvent::ChatgptSignIn { account, consent } => {
-            with_oauth::<ChatGpt>(
+        ModelsDispatchEvent::OpenrouterSwitch { id } => {
+            dispatch_oauth_common::<OpenRouter>(state, OAuthCommon::Switch(id));
+        }
+        ModelsDispatchEvent::OpenrouterSignOut => {
+            dispatch_oauth_common::<OpenRouter>(state, OAuthCommon::SignOut);
+        }
+        ModelsDispatchEvent::GoogleCancel { attempt } => {
+            dispatch_oauth_common::<Google>(
                 state,
-                |s| &s.chatgpt_signin,
-                |state, tracker, index| {
-                    let allowed = if consent {
-                        match &account {
-                            Some(id) => index.view.accounts.iter().any(|row| {
-                                &row.id == id
-                                    && row.state
-                                        == Some(AccountState::PlanDisabled)
-                            }),
-                            None => {
-                                index.view.can_enable_plan_use.unwrap_or(false)
-                            }
-                        }
-                    } else {
-                        index.view.can_sign_in
-                            || index.view.can_reauth.unwrap_or(false)
-                    };
-                    if !allowed {
-                        return;
-                    }
-                    let raw_account = match account {
-                        Some(id) => match index.account_ids.get(&id) {
-                            Some(raw_id) => Some(raw_id.clone()),
-                            None => return,
-                        },
-                        None => None,
-                    };
-                    tracker.on_sign_in(state, index.active_account_key);
-                    ChatGpt::CONFIG.emit_plugin_act(
+                OAuthCommon::Cancel(attempt),
+            );
+        }
+        ModelsDispatchEvent::GoogleSwitch { id } => {
+            dispatch_oauth_common::<Google>(state, OAuthCommon::Switch(id));
+        }
+        ModelsDispatchEvent::GoogleSignOut => {
+            dispatch_oauth_common::<Google>(state, OAuthCommon::SignOut);
+        }
+        ModelsDispatchEvent::ChatgptCancel { attempt } => {
+            dispatch_oauth_common::<ChatGpt>(
+                state,
+                OAuthCommon::Cancel(attempt),
+            );
+        }
+        ModelsDispatchEvent::ChatgptSwitch { id } => {
+            dispatch_oauth_common::<ChatGpt>(state, OAuthCommon::Switch(id));
+        }
+        ModelsDispatchEvent::ChatgptSignOut => {
+            dispatch_oauth_common::<ChatGpt>(state, OAuthCommon::SignOut);
+        }
+        ModelsDispatchEvent::GoogleSignIn { force_consent } => {
+            with_oauth::<Google>(state, |state, tracker, index| {
+                let allowed = if force_consent {
+                    index.view.can_retry_force_consent.unwrap_or(false)
+                } else {
+                    index.view.can_sign_in
+                };
+                if allowed {
+                    tracker.on_sign_in(state, None);
+                    Google::CONFIG.emit_plugin_act(
                         state,
                         json!({
                             "do": "sign_in",
-                            "account": raw_account,
-                            "consent": consent,
+                            "force_consent": force_consent,
                         }),
                     );
-                },
-            );
+                }
+            });
+        }
+        ModelsDispatchEvent::ChatgptSignIn { account, consent } => {
+            with_oauth::<ChatGpt>(state, |state, tracker, index| {
+                let allowed = if consent {
+                    match &account {
+                        Some(id) => index.view.accounts.iter().any(|row| {
+                            &row.id == id
+                                && row.state == Some(AccountState::PlanDisabled)
+                        }),
+                        None => index.view.can_enable_plan_use.unwrap_or(false),
+                    }
+                } else {
+                    index.view.can_sign_in
+                        || index.view.can_reauth.unwrap_or(false)
+                };
+                if !allowed {
+                    return;
+                }
+                let raw_account = match account {
+                    Some(id) => match index.account_ids.get(&id) {
+                        Some(raw_id) => Some(raw_id.clone()),
+                        None => return,
+                    },
+                    None => None,
+                };
+                tracker.on_sign_in(state, index.active_account_key);
+                ChatGpt::CONFIG.emit_plugin_act(
+                    state,
+                    json!({
+                        "do": "sign_in",
+                        "account": raw_account,
+                        "consent": consent,
+                    }),
+                );
+            });
         }
         ModelsDispatchEvent::ChatgptContinue => {
-            with_oauth::<ChatGpt>(
-                state,
-                |s| &s.chatgpt_signin,
-                |state, tracker, index| {
-                    if index.view.placement == Placement::Setup
-                        && index.view.can_continue.unwrap_or(false)
-                    {
-                        tracker.on_leave(state);
-                        let steps = plugin_setup_meta(state);
-                        state.update_workspace(|ws| {
-                            (
-                                (),
-                                ws.plugin_setup_step_done(
-                                    ChatGpt::CONFIG.plugin,
-                                    &steps,
-                                ),
-                            )
-                        });
-                    }
-                },
-            );
+            with_oauth::<ChatGpt>(state, |state, tracker, index| {
+                if index.view.placement == Placement::Setup
+                    && index.view.can_continue.unwrap_or(false)
+                {
+                    tracker.on_leave(state);
+                    let steps = plugin_setup_meta(state);
+                    state.update_workspace(|ws| {
+                        (
+                            (),
+                            ws.plugin_setup_step_done(
+                                ChatGpt::CONFIG.plugin,
+                                &steps,
+                            ),
+                        )
+                    });
+                }
+            });
         }
         ModelsDispatchEvent::DecideOpenKeyPage => {
             if matches!(state.route(), Route::Models | Route::Accounts) {

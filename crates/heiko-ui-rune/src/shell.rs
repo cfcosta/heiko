@@ -8,7 +8,12 @@ use heiko_ui_kit_rune::{
 use heiko_ui_state::route::Route;
 use rune::{Cx, El, KeyEvent, Tx, col, row, text};
 
-use crate::state::{RuneShellState, ShellAction, ShellLayout};
+use crate::state::{
+    PackagedRootHealth,
+    RuneShellState,
+    ShellAction,
+    ShellLayout,
+};
 
 mod frame;
 pub(crate) mod luau_root;
@@ -64,38 +69,40 @@ fn recovery_shell(s: &RuneShellState, frame: ContentFrame<'_>) -> El {
         .fill(t.card)
         .border(size::LINE, t.border);
 
-    if s.packaged_root_recovery {
-        card = card.child(
-            text("The Luau interface could not start.")
-                .key("packaged-root-recovery")
-                .font(text_style(Type::SECTION))
-                .color(t.bright)
-                .wrap(),
-        );
-        if let Some(reason) = &s.packaged_root_recovery_reason {
-            card = card.child(
-                text(reason.clone())
-                    .key("recovery-error-reason")
-                    .font(text_style(Type::BODY))
-                    .color(t.red)
-                    .wrap_anywhere(),
-            );
+    match &s.packaged_root_health {
+        PackagedRootHealth::Recovery { reason } => {
+            card = card
+                .child(
+                    text("The Luau interface could not start.")
+                        .key("packaged-root-recovery")
+                        .font(text_style(Type::SECTION))
+                        .color(t.bright)
+                        .wrap(),
+                )
+                .child(
+                    text(reason.clone())
+                        .key("recovery-error-reason")
+                        .font(text_style(Type::BODY))
+                        .color(t.red)
+                        .wrap_anywhere(),
+                );
         }
-    } else {
-        card = card
-            .child(
-                text("Recovery mode")
-                    .key("recovery-status")
-                    .font(text_style(Type::SECTION))
-                    .color(t.bright)
-                    .wrap(),
-            )
-            .child(
-                text("No Luau client root is loaded.")
-                    .font(text_style(Type::BODY))
-                    .color(t.text_soft)
-                    .wrap(),
-            );
+        PackagedRootHealth::Healthy => {
+            card = card
+                .child(
+                    text("Recovery mode")
+                        .key("recovery-status")
+                        .font(text_style(Type::SECTION))
+                        .color(t.bright)
+                        .wrap(),
+                )
+                .child(
+                    text("No Luau client root is loaded.")
+                        .font(text_style(Type::BODY))
+                        .color(t.text_soft)
+                        .wrap(),
+                );
+        }
     }
 
     let actions = row().w_full().min_w(0.0).gap(sp(2.0)).flex_wrap().child(
@@ -124,7 +131,8 @@ pub fn handle_key(s: &mut RuneShellState, ev: &KeyEvent, tx: &mut Tx) -> bool {
 
 /// Delivers phone Back to the top layer before changing the route history.
 pub(crate) fn phone_back(s: &mut RuneShellState) -> bool {
-    if !s.phone_preview && !ShellLayout::from_width(s.window_size.0).is_phone()
+    if !s.phone_preview()
+        && !ShellLayout::from_width(s.window_size.0).is_phone()
     {
         return false;
     }

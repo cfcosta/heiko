@@ -377,7 +377,6 @@ impl PhoneRuneState {
         heiko_ui_state::plugins::install_if_unset(heiko_plugins::plugins);
         let mut shell = RuneShellState::new_workspace(PHONE_VIEWPORT.0);
         shell.use_remote_shell();
-        shell.local_repo_folders_available = false;
         shell.window_size = PHONE_VIEWPORT;
         shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
         shell.take_workspace_events();
@@ -398,7 +397,7 @@ impl PhoneRuneState {
     /// Creates a sample phone state at [`PHONE_VIEWPORT`] for previews and tests.
     pub fn sample() -> Self {
         let mut shell = RuneShellState::sample();
-        shell.local_repo_folders_available = false;
+        shell.set_local_repo_folders_available(false);
         shell.apply(ShellAction::Resize(PHONE_VIEWPORT.0));
         shell.take_workspace_events();
         let mut bridge = PhoneBridge::new("Heiko Phone");

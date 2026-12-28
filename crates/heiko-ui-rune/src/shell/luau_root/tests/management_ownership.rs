@@ -75,7 +75,7 @@ fn seeded_management_state(
 ) -> RuneShellState {
     let mut state = workspace(width);
     state.window_size = (width, height);
-    state.phone_preview = phone;
+    state.set_phone_preview(phone);
     state.apply_host_update(
         &HostUpdate::Catalog(Box::new(management_catalog(digest))),
         0,

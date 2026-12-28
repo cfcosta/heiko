@@ -13,7 +13,7 @@ use crate::shell::root::{Catalog as Roots, Choice};
 fn seeded_run_state(width: f32, height: f32, phone: bool) -> RuneShellState {
     let mut state = workspace(width);
     state.window_size = (width, height);
-    state.phone_preview = phone;
+    state.set_phone_preview(phone);
     let mut run_a = RunView::new(
         RunId("run-a".into()),
         "Inbox item A",

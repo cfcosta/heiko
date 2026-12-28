@@ -22,7 +22,7 @@ impl RuneShellState {
     }
 
     pub fn phone_client_recovery_reason(&self) -> Option<&str> {
-        self.packaged_root_recovery_reason.as_deref()
+        self.packaged_root_health.recovery_reason()
     }
 
     pub fn phone_client_root_ready(&self) -> bool {
@@ -31,7 +31,7 @@ impl RuneShellState {
 }
 
 pub(super) fn controls(s: &RuneShellState, t: &Theme) -> Option<El> {
-    if s.local_repo_folders_available {
+    if s.local_repo_folders_available() {
         return None;
     }
     let (pairing, unpaired) = s.with_workspace(|ws| {

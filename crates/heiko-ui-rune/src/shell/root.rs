@@ -25,7 +25,7 @@ use heiko_ui_client_luau::{
 use rune::El;
 
 use super::{ContentFrame, luau_root::Live};
-use crate::state::RuneShellState;
+use crate::state::{PackagedRootHealth, RuneShellState};
 
 pub const UI_DIR_ENV: &str = "HEIKO_UI_DIR";
 
@@ -186,8 +186,7 @@ impl RuneShellState {
         match choice {
             Choice::Bundled => {
                 self.window_root = ActiveRoot::Bundled;
-                self.packaged_root_recovery = false;
-                self.packaged_root_recovery_reason = None;
+                self.packaged_root_health = PackagedRootHealth::Healthy;
                 Ok(())
             }
             Choice::Installed(id) => {
@@ -214,8 +213,7 @@ impl RuneShellState {
                     render: prepared.render,
                     client: prepared.client,
                 };
-                self.packaged_root_recovery = false;
-                self.packaged_root_recovery_reason = None;
+                self.packaged_root_health = PackagedRootHealth::Healthy;
                 Ok(())
             }
         }
@@ -237,8 +235,7 @@ impl RuneShellState {
             render: prepared.render,
             client: prepared.client,
         };
-        self.packaged_root_recovery = false;
-        self.packaged_root_recovery_reason = None;
+        self.packaged_root_health = PackagedRootHealth::Healthy;
         Ok(())
     }
 
@@ -252,15 +249,13 @@ impl RuneShellState {
             render: prepared.render,
             client: prepared.client,
         };
-        self.packaged_root_recovery = false;
-        self.packaged_root_recovery_reason = None;
+        self.packaged_root_health = PackagedRootHealth::Healthy;
         Ok(())
     }
 
     pub fn recover_bundled_root(&mut self) -> Choice {
         self.window_root = ActiveRoot::Bundled;
-        self.packaged_root_recovery = false;
-        self.packaged_root_recovery_reason = None;
+        self.packaged_root_health = PackagedRootHealth::Healthy;
         self.selected_root()
     }
 
@@ -272,12 +267,16 @@ impl RuneShellState {
         self.window_root.choice()
     }
 
+    pub const fn packaged_root_health(&self) -> &PackagedRootHealth {
+        &self.packaged_root_health
+    }
+
     pub const fn packaged_root_recovery(&self) -> bool {
-        self.packaged_root_recovery
+        self.packaged_root_health.is_recovery()
     }
 
     pub fn packaged_root_recovery_reason(&self) -> Option<&str> {
-        self.packaged_root_recovery_reason.as_deref()
+        self.packaged_root_health.recovery_reason()
     }
 }
 
@@ -292,12 +291,12 @@ pub fn activate_modules(
         .map(|()| "embedded".to_owned());
     match &result {
         Ok(_) => {
-            state.packaged_root_recovery = false;
-            state.packaged_root_recovery_reason = None;
+            state.packaged_root_health = PackagedRootHealth::Healthy;
         }
         Err(reason) => {
-            state.packaged_root_recovery = true;
-            state.packaged_root_recovery_reason = Some(reason.clone());
+            state.packaged_root_health = PackagedRootHealth::Recovery {
+                reason: reason.clone(),
+            };
         }
     }
     result
@@ -386,5 +385,15 @@ mod tests {
         assert!(activate_with_override(&mut broken, Some(dir.path())).is_err());
         assert!(broken.packaged_root_recovery());
         assert!(broken.packaged_root_recovery_reason().is_some());
+        assert!(matches!(
+            broken.packaged_root_health(),
+            PackagedRootHealth::Recovery { reason } if !reason.is_empty()
+        ));
+
+        // Recovering the bundled root clears recovery health atomically.
+        assert_eq!(broken.recover_bundled_root(), Choice::Bundled);
+        assert_eq!(broken.packaged_root_health(), &PackagedRootHealth::Healthy);
+        assert!(!broken.packaged_root_recovery());
+        assert_eq!(broken.packaged_root_recovery_reason(), None);
     }
 }

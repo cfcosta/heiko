@@ -35,7 +35,7 @@ end }
     {
         let mut pair_state = workspace(width);
         pair_state.window_size = (width, height);
-        pair_state.phone_preview = phone;
+        pair_state.set_phone_preview(phone);
         pair_state.navigate_workspace(Route::Pair(PairStep::Address));
         let Err(err) = RuneScreenRunner::with_root(
             pair_state,
