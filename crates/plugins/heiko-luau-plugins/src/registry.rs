@@ -1537,7 +1537,7 @@ impl Registry {
         let mailbox = if let Some(mailbox) = live {
             ActionMailbox::Live(mailbox)
         } else {
-            match Idle::open(&loaded, state.clone()).await {
+            match loaded.instance(state.clone()).await {
                 Ok(idle) => ActionMailbox::Idle(idle),
                 Err(error) => {
                     done.error = Some((format!("actions.{action}"), error));
@@ -2031,7 +2031,7 @@ async fn app_view_with(
 
 enum ActionMailbox {
     Live(Arc<crate::mailbox::Mailbox>),
-    Idle(Idle),
+    Idle(crate::runtime::HookVm),
 }
 impl ActionMailbox {
     fn get(&self) -> &crate::mailbox::Mailbox {
@@ -2042,36 +2042,9 @@ impl ActionMailbox {
     }
 }
 
-impl Idle {
-    async fn open(
-        loaded: &Loaded,
-        seed: serde_json::Value,
-    ) -> Result<Self, String> {
-        let modules = loaded.modules.clone();
-        let name = loaded.declaration.name.clone();
-        let actor = tokio::task::spawn_blocking(move || {
-            crate::actor::Actor::new(&modules, "plugin", &seed)
-                .map(|actor| actor.named(&name))
-        })
-        .await
-        .map_err(|error| format!("the plugin's VM stopped: {error}"))??;
-        let logs = Arc::new(crate::mailbox::KeepLogs::default());
-        Ok(Self {
-            mailbox: crate::mailbox::Mailbox::new(actor, logs.clone()),
-            logs,
-        })
-    }
-}
-
-/// A run and a plugin of it, by name.
 type RunPlugin = (heiko_agent::tool::RunId, String);
 
 /// Kept just for the duration of one action.
-struct Idle {
-    mailbox: crate::mailbox::Mailbox,
-    logs: Arc<crate::mailbox::KeepLogs>,
-}
-
 #[cfg(test)]
 #[allow(
     clippy::disallowed_methods,

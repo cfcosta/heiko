@@ -1251,11 +1251,40 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
     }))
 }
 
+/// A non-session hook owns its actor and its logs together. Only a
+/// successful invocation can hand the VM back to a recurring job.
+pub(crate) struct HookVm {
+    digest: String,
+    pub(crate) mailbox: crate::mailbox::Mailbox,
+    pub(crate) logs: Arc<crate::mailbox::KeepLogs>,
+}
+
 impl Package {
-    /// Starts a fresh plugin actor initialized with `model`.
-    pub fn actor(&self, model: &Value) -> Result<crate::actor::Actor, String> {
-        crate::actor::Actor::new(&self.modules, "plugin", model)
-            .map(|actor| actor.named(&self.declaration.name))
+    pub(crate) async fn actor(
+        &self,
+        model: Value,
+    ) -> Result<crate::actor::Actor, String> {
+        let modules = self.modules.clone();
+        let module = self.files.root.module;
+        let name = self.declaration.name.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::actor::Actor::new(&modules, module, &model)
+                .map(|actor| actor.named(&name))
+        })
+        .await
+        .map_err(|error| format!("the plugin's VM stopped: {error}"))?
+    }
+
+    pub(crate) async fn instance(&self, seed: Value) -> Result<HookVm, String> {
+        let actor = self
+            .actor(if seed.is_null() { json!({}) } else { seed })
+            .await?;
+        let logs = Arc::new(crate::mailbox::KeepLogs::default());
+        Ok(HookVm {
+            digest: self.digest.clone(),
+            mailbox: crate::mailbox::Mailbox::new(actor, logs.clone()),
+            logs,
+        })
     }
 
     /// Calls `hook` with `input` and `context`, reaching only what
@@ -1269,61 +1298,18 @@ impl Package {
         reach: Arc<dyn Reach>,
         cancel: CancellationToken,
     ) -> Outcome {
-        if !hook.declared_in(&self.declaration) {
-            return Outcome {
-                value: Value::Null,
-                state: context.state.clone(),
-                logs: Vec::new(),
-                error: None,
-                raised: false,
-                wall: Duration::ZERO,
-            };
-        }
-        // A hook alone (ADR 0056): an actor made from the context's state,
-        // taking the hook's steps, what it awaits carried out on `reach`,
-        // and what it leaves of the model given back.
-        let started = std::time::Instant::now();
-        let failed = |error: String| Outcome {
-            value: Value::Null,
-            state: context.state.clone(),
-            logs: Vec::new(),
-            raised: !(error.contains("it ran past its")
-                || error.contains("it was cancelled")),
-            error: Some(error),
-            wall: started.elapsed(),
-        };
-        let model = match &context.state {
-            Value::Null => json!({}),
-            state => state.clone(),
-        };
-        let actor = match crate::actor::Actor::new(
-            &self.modules,
-            self.files.root.module,
-            &model,
-        ) {
-            Ok(actor) => actor.named(&self.declaration.name),
-            Err(error) => return failed(error),
-        };
-        let logs = Arc::new(crate::mailbox::KeepLogs::default());
-        let mailbox = crate::mailbox::Mailbox::new(actor, logs.clone());
-        self.call_on_mailbox(
-            &mailbox, &logs, hook, input, context, reach, cancel,
-        )
-        .await
+        self.call_reusing(hook, input, context, reach, cancel, &mut None)
+            .await
     }
 
-    /// Calls `hook` against an existing `mailbox` and its `logs` collector so
-    /// callers such as recurring tick jobs can reuse a warm VM across calls.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) async fn call_on_mailbox(
+    pub(crate) async fn call_reusing(
         &self,
-        mailbox: &crate::mailbox::Mailbox,
-        logs: &crate::mailbox::KeepLogs,
         hook: &Hook,
         input: Value,
         context: &Context,
         reach: Arc<dyn Reach>,
         cancel: CancellationToken,
+        cached: &mut Option<HookVm>,
     ) -> Outcome {
         if !hook.declared_in(&self.declaration) {
             return Outcome {
@@ -1345,6 +1331,14 @@ impl Package {
             error: Some(error),
             wall: started.elapsed(),
         };
+        let vm = match cached.take().filter(|vm| vm.digest == self.digest) {
+            Some(vm) => vm,
+            None => match self.instance(context.state.clone()).await {
+                Ok(vm) => vm,
+                Err(error) => return failed(error),
+            },
+        };
+        let mailbox = &vm.mailbox;
         let env = match hook {
             Hook::Action(_) => context.action_env(plan_models()),
             _ => context.env(plan_models()),
@@ -1368,8 +1362,8 @@ impl Package {
         let (ended, kept) = mailbox
             .call_kept(hook.path(), input, env, &executor, limit, &cancel, None)
             .await;
-        let logs = logs.take();
-        match ended {
+        let logs = vm.logs.take();
+        let outcome = match ended {
             crate::actor::Ended::Value { value } => Outcome {
                 value,
                 state: match kept {
@@ -1388,7 +1382,11 @@ impl Package {
                 logs,
                 ..failed(error)
             },
+        };
+        if outcome.error.is_none() {
+            *cached = Some(vm);
         }
+        outcome
     }
 }
 

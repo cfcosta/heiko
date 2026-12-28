@@ -405,16 +405,7 @@ impl Inner {
         };
         // Making a VM loads the plugin's modules, and a replay takes its
         // steps again: both on a thread that may block (ADR 0028).
-        let actor = {
-            let modules = active.loaded.modules.clone();
-            let (model, name) = (model.clone(), name.clone());
-            tokio::task::spawn_blocking(move || {
-                Actor::new(&modules, "plugin", &model)
-                    .map(|actor| actor.named(&name))
-            })
-            .await
-            .map_err(|error| format!("the plugin's VM stopped: {error}"))??
-        };
+        let actor = active.loaded.actor(model.clone()).await?;
         let mailbox = self
             .build_mailbox(
                 active, actor, model, replay, failures, last_views, live_turn,

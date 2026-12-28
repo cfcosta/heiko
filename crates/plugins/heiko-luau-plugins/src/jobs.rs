@@ -8,7 +8,6 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -102,15 +101,9 @@ pub async fn due_now(
     due_now
 }
 
-struct TickVm {
-    digest: String,
-    mailbox: Arc<crate::mailbox::Mailbox>,
-    logs: Arc<crate::mailbox::KeepLogs>,
-}
-
 struct TickEntry {
     state: Value,
-    vm: Option<TickVm>,
+    vm: Option<crate::runtime::HookVm>,
 }
 
 /// What ticks left, by plugin and job, while heiko runs: a tick reads its
@@ -152,105 +145,40 @@ pub async fn run(
     let tick = declared.is_tick();
     let job = &declared.name;
     let key = (plugin.to_owned(), job.clone());
-    let (remembered, cached_vm) = {
-        let guard = ticks.0.lock().expect("not poisoned");
-        match guard.get(&key) {
-            Some(entry) if tick => {
-                let vm = entry
-                    .vm
-                    .as_ref()
-                    .filter(|vm| vm.digest == active.loaded.digest)
-                    .map(|vm| (vm.mailbox.clone(), vm.logs.clone()));
-                (Some(entry.state.clone()), vm)
-            }
-            _ => (None, None),
-        }
+    let cached = if tick {
+        ticks
+            .0
+            .lock()
+            .expect("not poisoned")
+            .get_mut(&key)
+            .map(|entry| (entry.state.clone(), entry.vm.take()))
+    } else {
+        None
     };
-    let before = match remembered {
-        Some(state) if tick => Kept { state, ran_at: 0 },
-        _ => kept(dir, plugin, job).await,
+    let (before, mut tick_vm) = match cached {
+        Some(entry) => entry,
+        None => (kept(dir, plugin, job).await.state, None),
     };
     let mut cx = registry
         .context(&active, crate::place::Site::Job(reach))
         .await;
-    cx.state = if before.state.is_null() {
+    cx.state = if before.is_null() {
         json!({})
     } else {
-        before.state.clone()
+        before.clone()
     };
     let began = cx.state.clone();
-    let hook = Hook::Job(job.to_owned());
-    let (outcome, tick_vm) = if tick {
-        let vm = match cached_vm {
-            Some(vm) => Ok(vm),
-            None => {
-                let modules = active.loaded.modules.clone();
-                let entry_module = active.loaded.files.root.module;
-                let model = cx.state.clone();
-                let name = plugin.to_owned();
-                tokio::task::spawn_blocking(move || {
-                    crate::actor::Actor::new(&modules, entry_module, &model)
-                        .map(|actor| actor.named(&name))
-                })
-                .await
-                .map_err(|error| format!("the plugin's VM stopped: {error}"))
-                .and_then(|res| res)
-                .map(|actor| {
-                    let logs = Arc::new(crate::mailbox::KeepLogs::default());
-                    let mailbox = Arc::new(crate::mailbox::Mailbox::new(
-                        actor,
-                        logs.clone(),
-                    ));
-                    (mailbox, logs)
-                })
-            }
-        };
-        match vm {
-            Ok((mailbox, logs)) => {
-                let outcome = active
-                    .loaded
-                    .call_on_mailbox(
-                        &mailbox,
-                        &logs,
-                        &hook,
-                        Value::Null,
-                        &cx,
-                        registry.reach(&active, None, None, None),
-                        cancel,
-                    )
-                    .await;
-                let keep_vm = outcome.error.is_none().then(|| TickVm {
-                    digest: active.loaded.digest.clone(),
-                    mailbox,
-                    logs,
-                });
-                (outcome, keep_vm)
-            }
-            Err(error) => (
-                crate::runtime::Outcome {
-                    value: Value::Null,
-                    state: cx.state.clone(),
-                    logs: Vec::new(),
-                    error: Some(error),
-                    raised: true,
-                    wall: Duration::ZERO,
-                },
-                None,
-            ),
-        }
-    } else {
-        let outcome = active
-            .loaded
-            .call(
-                &hook,
-                Value::Null,
-                &cx,
-                registry.reach(&active, None, None, None),
-                cancel,
-            )
-            .await;
-        (outcome, None)
-    };
+    let outcome = active
+        .loaded
+        .call_reusing(
+            &Hook::Job(job.clone()),
+            Value::Null,
+            &cx,
+            registry.reach(&active, None, None, None),
+            cancel,
+            &mut tick_vm,
+        )
+        .await;
     let after = Kept {
         state: outcome.state,
         ran_at: now(),
@@ -267,7 +195,7 @@ pub async fn run(
         );
     }
     let changed = after.state != began;
-    if !tick || after.state != before.state {
+    if !tick || after.state != before {
         let target = file(dir, plugin, job);
         let bytes = serde_json::to_vec(&after)?;
         heiko_ai::files::write_private_async(&target, &bytes).await?;
