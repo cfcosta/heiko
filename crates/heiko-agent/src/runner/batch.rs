@@ -596,7 +596,12 @@ impl Runner {
                 return Prepared::Immediate(ToolOutput::text(message));
             }
         };
-        let args = match tool.schema.validate(&args) {
+        let parsed = if parent.is_some() {
+            tool.schema.check_value(&args).map(|()| args)
+        } else {
+            tool.schema.parse_model(args)
+        };
+        let args = match parsed {
             Ok(args) => args,
             Err(error) => {
                 return Prepared::Immediate(ToolOutput::text(
@@ -623,16 +628,12 @@ impl Runner {
                     )));
                 }
             }
-            if call_seen.args != before {
-                // Changed arguments must still satisfy the tool's schema.
-                match tool.schema.validate(&call_seen.args) {
-                    Ok(args) => call_seen.args = args,
-                    Err(error) => {
-                        return Prepared::Immediate(ToolOutput::text(
-                            error.to_string(),
-                        ));
-                    }
-                }
+            if call_seen.args != before
+                && let Err(error) = tool.schema.check_value(&call_seen.args)
+            {
+                return Prepared::Immediate(ToolOutput::text(
+                    error.to_string(),
+                ));
             }
         }
         Prepared::Ready {

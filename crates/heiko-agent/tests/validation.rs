@@ -1,228 +1,119 @@
-//! Tool-argument coercion and validation (`heiko_agent::validation`).
-//!
-//! Oracle for the rules: pi's `validateToolArguments`
-//! (`packages/ai/src/utils/validation.ts:317`) and its test file
-//! `packages/ai/test/validation.test.ts`. See
-//! `docs/reference/testing.md`'s `heiko-agent` property inventory (the
-//! "Coercion ..." rows) and `docs/reference/agent-loop.md`'s "Coercion
-//! before validation" for the rules ported here.
+//! Inputs to tools preserve the values the caller supplied.
 
-use hegel::{TestCase, extras::serde_json as json_gs, generators as gs};
+use hegel::{TestCase, generators as gs};
 use heiko_agent::validation::ArgumentSchema;
 use heiko_testing::generators;
 use serde_json::{Value, json};
 
 fn compile(schema: &Value) -> ArgumentSchema {
-    ArgumentSchema::new(schema)
-        .unwrap_or_else(|error| panic!("{schema} did not compile: {error}"))
+    ArgumentSchema::new(schema).unwrap()
 }
 
-/// Structural equality that treats two JSON numbers as equal whenever
-/// they hold the same `f64` value, regardless of whether either is
-/// backed by an integer or a float. Used only where a test compares
-/// values that reached the same number through different coercion
-/// paths (e.g. a string parsed to a float vs. an integer already in
-/// canonical form); tests that compare a single coercion's output
-/// against its exact input use plain `assert_eq!` instead, since
-/// [`heiko_agent::validation`] never renumbers a value it does not touch.
-fn assert_semantically_equal(a: &Value, b: &Value) {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => {
-            assert_eq!(x.as_f64(), y.as_f64(), "{a} != {b}");
-        }
-        (Value::Array(xs), Value::Array(ys)) => {
-            assert_eq!(xs.len(), ys.len(), "{a} != {b}");
-            for (x, y) in xs.iter().zip(ys) {
-                assert_semantically_equal(x, y);
-            }
-        }
-        (Value::Object(xs), Value::Object(ys)) => {
-            assert_eq!(xs.len(), ys.len(), "{a} != {b}");
-            for (key, x) in xs {
-                let y = ys
-                    .get(key)
-                    .unwrap_or_else(|| panic!("{b} is missing key {key:?}"));
-                assert_semantically_equal(x, y);
-            }
-        }
-        _ => assert_eq!(a, b),
-    }
-}
-
-// =============================================================================
-// Properties (testing.md, `heiko-agent` property inventory)
-// =============================================================================
-
-/// Property inventory: `jsonschema::is_valid` is the independent validity
-/// oracle, while `validate` and `coerce` must preserve each valid input exactly.
-/// `arg_schema(3)` bounds schema depth and `arg_value_for_schema` constructs its
-/// partner; shrinking redraws the value for the shrunk schema, preserving validity.
 #[hegel::test(test_cases = 300)]
-fn coercion_leaves_a_valid_value_unchanged(tc: TestCase) {
+fn valid_arguments_reach_the_tool_unchanged(tc: TestCase) {
     let schema = tc.draw(generators::arg_schema(3));
     let value = tc.draw(generators::arg_value_for_schema(schema.clone()));
-    assert!(
-        jsonschema::is_valid(&schema, &value),
-        "{value} is invalid under {schema}"
+    let compiled = compile(&schema);
+    compiled.check_value(&value).unwrap();
+    assert_eq!(compiled.parse_model(value.clone()).unwrap(), value);
+}
+
+#[test]
+fn only_model_supplied_nulls_for_missing_strict_fields_are_removed() {
+    let schema = compile(&json!({
+        "type":"object",
+        "properties":{"rows":{"type":"array","items":{"$ref":"#/$defs/row"}}},
+        "required":["rows"],
+        "$defs":{"row":{"type":"object","properties":{
+            "limit":{"type":"integer"},
+            "flag":{"type":"boolean"},
+            "title":{"type":["string","null"]}
+        }, "required":["limit"]}}
+    }));
+    let input = json!({"rows":[{"limit":2,"flag":null,"title":null}]});
+    assert!(schema.check_value(&input).is_err());
+    assert_eq!(
+        schema.parse_model(input).unwrap(),
+        json!({"rows":[{"limit":2,"title":null}]})
     );
-    let compiled = compile(&schema);
-    let validated = compiled.validate(&value).unwrap_or_else(|error| {
-        panic!("valid input {value} was rejected: {error}")
-    });
-    assert_eq!(validated, value);
-    assert_eq!(compiled.coerce(&value), value);
+    assert!(
+        schema
+            .parse_model(json!({"rows":[{"limit":null}]}))
+            .is_err()
+    );
+
+    let plain = compile(
+        &json!({"type":"object","properties":{"limit":{"type":"integer"}},"additionalProperties":true}),
+    );
+    assert!(plain.parse_model(json!({"limit":null})).is_err());
 }
 
-/// Coercion is idempotent, for any value, not only one that already
-/// validates: applying it twice gives the same result as applying it
-/// once.
-#[hegel::test(test_cases = 300)]
-fn coercion_is_idempotent(tc: TestCase) {
-    let schema = tc.draw(generators::arg_schema(3));
-    // An arbitrary JSON value, unrelated to `schema`, so this exercises
-    // coercion on inputs that do not already match (including ones
-    // coercion cannot fix at all).
-    let value = tc.draw(json_gs::values());
-    let compiled = compile(&schema);
-    let once = compiled.coerce(&value);
-    let twice = compiled.coerce(&once);
-    assert_eq!(once, twice);
+#[test]
+fn optional_fields_inside_an_object_variant_keep_explicit_nulls() {
+    let schema = compile(&json!({
+        "type":"object",
+        "properties":{"action":{"anyOf":[
+            {"type":"null"},
+            {"type":"object","properties":{
+                "checkout":{"type":"string"},
+                "target":{"type":["string","null"]}},
+                "required":["target"]}
+        ]}},
+        "required":["action"]
+    }));
+    let decoded = schema
+        .parse_model(json!({"action":{"checkout":null,"target":null}}))
+        .unwrap();
+    assert_eq!(decoded, json!({"action":{"target":null}}));
+    assert!(
+        schema
+            .parse_model(json!({"action":{"checkout":false,"target":null}}))
+            .is_err()
+    );
 }
 
-fn draw_metamorphic_case(tc: &TestCase) -> (Value, Value, Value) {
-    let (leaf, canonical, alternate) =
-        match tc.draw(gs::integers::<u8>().max_value(3)) {
-            0 => {
-                let value = tc.draw(generators::json_number());
-                let alternate = Value::String(value.to_string());
-                (json!({"type": "number"}), Value::Number(value), alternate)
+#[test]
+fn ambiguous_nulls_do_not_pick_a_variant_by_position() {
+    let schema = compile(&json!({
+        "type":"object",
+        "properties":{"action":{"anyOf":[
+            {"type":"object","properties":{"a":{"type":"string"},"b":{"type":"null"}},"required":["b"]},
+            {"type":"object","properties":{"a":{"type":"null"},"b":{"type":"string"}},"required":["a"]}
+        ]}},
+        "required":["action"]
+    }));
+    assert!(
+        schema
+            .parse_model(json!({"action":{"a":null,"b":null}}))
+            .is_err()
+    );
+}
+
+#[test]
+fn invalid_values_cannot_turn_into_actions() {
+    for (ty, wrong, right) in [
+        ("integer", json!("7"), json!(7)),
+        ("number", json!(false), json!(0.0)),
+        ("boolean", json!("false"), json!(false)),
+        ("boolean", json!(1), json!(true)),
+        ("array", json!({"a":1}), json!([{"a":1}])),
+        ("string", json!(42), json!("42")),
+        ("null", json!(""), Value::Null),
+    ] {
+        let schema = compile(
+            &json!({"type":"object","properties":{"arg":{"type":ty}},"required":["arg"]}),
+        );
+        for value in [wrong, Value::Null] {
+            if ty == "null" && value.is_null() {
+                continue;
             }
-            1 => {
-                let value = tc.draw(
-                    gs::integers::<i64>()
-                        .min_value(-1_000_000)
-                        .max_value(1_000_000),
-                );
-                let alternate = Value::String(value.to_string());
-                (json!({"type": "integer"}), json!(value), alternate)
-            }
-            2 => {
-                let value = tc.draw(gs::booleans());
-                let alternate = Value::String(value.to_string());
-                (json!({"type": "boolean"}), Value::Bool(value), alternate)
-            }
-            _ => {
-                let element = Value::String(tc.draw(generators::text(8)));
-                let canonical = Value::Array(vec![element.clone()]);
-                (
-                    json!({"type": "array", "items": {"type": "string"}}),
-                    canonical,
-                    element,
-                )
-            }
-        };
-    let schema = json!({
-        "type": "object",
-        "properties": {"value": leaf},
-        "required": ["value"],
-    });
-    (
-        schema,
-        json!({"value": canonical}),
-        json!({"value": alternate}),
-    )
-}
-
-/// A number, a boolean or a one-element array gives the same result as
-/// its string or scalar form after coercion: `42` and `"42"` under
-/// `number`/`integer`, `true`/`false` and `"true"`/`"false"` under
-/// `boolean`, and `["x"]` and `"x"` under `array`.
-#[hegel::test(test_cases = 300)]
-fn string_or_scalar_form_coerces_to_the_same_result(tc: TestCase) {
-    let (schema, canonical_args, alternate_args) = draw_metamorphic_case(&tc);
-    let compiled = compile(&schema);
-    let from_canonical = compiled.coerce(&canonical_args);
-    let from_alternate = compiled.coerce(&alternate_args);
-    assert_semantically_equal(&from_canonical, &from_alternate);
-    // Both forms must actually validate: the point of the metamorphic
-    // relation is that they reach the *same valid* result, not merely
-    // an equal invalid one.
-    assert!(compiled.validate(&canonical_args).is_ok());
-    assert!(compiled.validate(&alternate_args).is_ok());
-}
-
-fn draw_optional_null_case(tc: &TestCase) -> (Value, Value, Value) {
-    // A leaf type whose own schema never accepts `null`, so the
-    // property is unambiguously "optional, not nullable".
-    let leaf = tc.draw(gs::sampled_from(vec![
-        json!({"type": "string"}),
-        json!({"type": "number"}),
-        json!({"type": "boolean"}),
-    ]));
-    let schema = json!({
-        "type": "object",
-        "properties": {"present": {"type": "string"}, "extra": leaf},
-        "required": ["present"],
-    });
-    let present = Value::String(tc.draw(generators::text(8)));
-
-    let without_extra = json!({"present": present});
-    let mut with_null = without_extra.clone();
-    with_null["extra"] = Value::Null;
-
-    (schema, with_null, without_extra)
-}
-
-/// Validation accepts exactly the values whose coerced form the schema
-/// accepts, by the `jsonschema` crate asked directly, and hands back that
-/// coerced form. Checked on arbitrary values, on values valid under the
-/// schema, and on values built for an unrelated schema; now and then the
-/// schema, or the schema of a required property, is `true` or `false`,
-/// which no coercion can satisfy or fail.
-#[hegel::test(test_cases = 300)]
-fn validation_accepts_exactly_what_coercion_makes_valid(tc: TestCase) {
-    let boolean = tc.draw(gs::weighted_booleans(0.15));
-    let schema = if boolean {
-        tc.event("a boolean schema");
-        let schema = Value::Bool(tc.draw(gs::booleans()));
-        if tc.draw(gs::booleans()) {
-            schema
-        } else {
-            wrap(schema)
+            let input = json!({"arg": value});
+            let error = schema.parse_model(input.clone()).unwrap_err();
+            assert!(error.to_string().contains("arg:"), "{error}");
+            assert!(schema.check_value(&input).is_err());
         }
-    } else {
-        tc.draw(generators::arg_schema(3))
-    };
-    // A boolean schema has no value built for it: `false` has none.
-    let kinds = if boolean {
-        vec!["arbitrary", "for another schema"]
-    } else {
-        vec!["arbitrary", "valid", "for another schema"]
-    };
-    let value = match tc.draw(gs::sampled_from(kinds)) {
-        "arbitrary" => tc.draw(json_gs::values()),
-        "valid" => tc.draw(generators::arg_value_for_schema(schema.clone())),
-        _ => {
-            let other = tc.draw(generators::arg_schema(3));
-            tc.draw(generators::arg_value_for_schema(other))
-        }
-    };
-    let compiled = compile(&schema);
-    let coerced = compiled.coerce(&value);
-    let accepted = jsonschema::is_valid(&schema, &coerced);
-    tc.event(if accepted { "accepted" } else { "rejected" });
-    match compiled.validate(&value) {
-        Ok(validated) => {
-            assert!(accepted, "{schema} accepted {value} as {validated}");
-            assert_eq!(validated, coerced);
-        }
-        Err(error) => {
-            assert!(!accepted, "{schema} rejected {value}: {error}");
-            assert!(
-                error.to_string().starts_with("Validation failed:\n  - "),
-                "{error}"
-            );
-        }
+        let input = json!({"arg":right});
+        assert_eq!(schema.parse_model(input.clone()).unwrap(), input);
     }
 }
 
@@ -316,7 +207,7 @@ fn missing_required_property_is_rejected_with_its_path(tc: TestCase) {
     });
     let valid = tc.draw(generators::arg_value_for_schema(schema.clone()));
     let compiled = compile(&schema);
-    assert!(compiled.validate(&valid).is_ok());
+    assert!(compiled.check_value(&valid).is_ok());
 
     let mut slots = Vec::new();
     required_slots(&schema, &valid, "", "", &mut slots);
@@ -342,7 +233,7 @@ fn missing_required_property_is_rejected_with_its_path(tc: TestCase) {
         format!("{path}.{key}")
     };
     let error = compiled
-        .validate(&broken)
+        .check_value(&broken)
         .expect_err("a required property was dropped");
     let want = format!(
         "Validation failed:\n  - {missing}: \"{key}\" is a required property\n\nReceived arguments:\n"
@@ -353,102 +244,6 @@ fn missing_required_property_is_rejected_with_its_path(tc: TestCase) {
     );
 }
 
-/// A value of a leaf type that no coercion rule turns into `ty`: an
-/// object or an array for any scalar type, and for the non-string types
-/// a string or number the coercion rules leave alone.
-fn uncoercible(tc: &TestCase, ty: &str) -> Value {
-    let mut kinds = vec!["object", "array"];
-    match ty {
-        "number" | "integer" => kinds.push("word"),
-        "boolean" => kinds.extend(["word", "other number"]),
-        "null" => kinds.extend(["word", "other number", "true"]),
-        _ => {}
-    }
-    if ty == "integer" {
-        kinds.push("fraction");
-    }
-    match tc.draw(gs::sampled_from(kinds)) {
-        "object" => json!({"unexpected": tc.draw(json_gs::values())}),
-        "array" => {
-            Value::Array(tc.draw(gs::vecs(json_gs::values()).max_size(3)))
-        }
-        // Letters alone never parse as a finite number, and "true" and
-        // "false" are the only strings a boolean takes: a word not
-        // starting with `t` or `f` is neither.
-        "word" => Value::String(
-            tc.draw(gs::from_regex("[a-eg-su-z][a-z]{0,7}").fullmatch(true)),
-        ),
-        "other number" => json!(tc.draw(hegel::one_of!(
-            gs::integers::<i64>().max_value(-1),
-            gs::integers::<i64>().min_value(2),
-        ))),
-        "true" => Value::Bool(true),
-        _ => json!(
-            tc.draw(gs::integers::<i32>()) as f64
-                + tc.draw(gs::sampled_from(vec![0.25, 0.5, 0.75]))
-        ),
-    }
-}
-
-/// A value whose type cannot be coerced into what a required property
-/// demands is rejected, and the error names that property's field path,
-/// however deep the property sits.
-#[hegel::test(test_cases = 300)]
-fn wrong_type_that_cannot_coerce_is_rejected_with_its_path(tc: TestCase) {
-    let ty = tc.draw(gs::sampled_from(vec![
-        "string", "number", "integer", "boolean", "null",
-    ]));
-    let leaf = json!({"type": ty});
-    let bad = uncoercible(&tc, ty);
-    assert!(!jsonschema::is_valid(&leaf, &bad), "{bad} is a {ty}");
-    let keys: Vec<String> = tc.draw(
-        gs::vecs(gs::from_regex("[a-z]{1,4}").fullmatch(true))
-            .min_size(1)
-            .max_size(4),
-    );
-    let (mut schema, mut args) = (leaf, bad);
-    for key in keys.iter().rev() {
-        schema = json!({
-            "type": "object",
-            "properties": {key.as_str(): schema},
-            "required": [key],
-        });
-        args = json!({key.as_str(): args});
-    }
-    let compiled = compile(&schema);
-    let error = compiled
-        .validate(&args)
-        .expect_err("the value cannot coerce into the leaf type");
-    let want = format!("Validation failed:\n  - {}: ", keys.join("."));
-    assert!(
-        error.to_string().starts_with(&want),
-        "want {want:?}, got: {error}"
-    );
-    tc.event(ty);
-}
-
-// =============================================================================
-// Known cases, ported from pi's `validation.test.ts` (commit `2b0a123`)
-// =============================================================================
-
-fn wrap(schema: Value) -> Value {
-    json!({
-        "type": "object",
-        "properties": {"value": schema},
-        "required": ["value"],
-    })
-}
-
-// =============================================================================
-// Golden error messages
-// =============================================================================
-
-/// The envelope around a validation failure: a `- path: message` line
-/// per violation, then the pretty-printed original arguments (not the
-/// coerced ones), exactly as pi's own message pairs its errors with the
-/// call's original arguments (`validation.test.ts:347`), minus the tool
-/// name pi's version opens with (`ArgumentSchema` does not know it; see
-/// the module doc comment).
 #[test]
 fn error_message_names_the_path_and_shows_original_arguments() {
     let schema = json!({
@@ -458,7 +253,7 @@ fn error_message_names_the_path_and_shows_original_arguments() {
     });
     let compiled = compile(&schema);
     let args = json!({"count": "not-a-number"});
-    let error = compiled.validate(&args).unwrap_err();
+    let error = compiled.check_value(&args).unwrap_err();
     let message = error.to_string();
     assert!(
         message.starts_with("Validation failed:\n  - count: "),
@@ -484,352 +279,4 @@ fn incompatible_schema_is_a_schema_error_not_a_panic() {
     let error = ArgumentSchema::new(&unresolvable)
         .expect_err("an unresolvable $ref must not compile");
     assert!(!error.to_string().is_empty());
-}
-
-// =============================================================================
-// Containers
-// =============================================================================
-
-/// The places a schema can hold a value that the coercion walk follows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Container {
-    /// A required property of an object.
-    Property,
-    /// Every element of an array, under a single `items` schema.
-    Items,
-    /// The first position of a draft-07 tuple (`items` as an array).
-    Positional,
-    /// The first position of a 2020-12 tuple (`prefixItems`).
-    Prefix,
-    /// A key `properties` does not declare, under `additionalProperties`.
-    Additional,
-    /// A `$ref` to a definition.
-    Ref,
-}
-
-hegel::pretty_print_as_debug!(Container);
-
-/// The schema, the value and the expected coerced value, each put in
-/// `container`. A tuple's other position and an object's declared key
-/// hold a string that stays as it is; a definition goes into `defs`.
-fn contain(
-    container: Container,
-    (schema, value, expected): (Value, Value, Value),
-    defs: &mut serde_json::Map<String, Value>,
-) -> (Value, Value, Value) {
-    match container {
-        Container::Property => (
-            json!({"type": "object", "properties": {"inner": schema}, "required": ["inner"]}),
-            json!({"inner": value}),
-            json!({"inner": expected}),
-        ),
-        Container::Items => (
-            json!({"type": "array", "items": schema}),
-            json!([value, value]),
-            json!([expected, expected]),
-        ),
-        Container::Positional => (
-            json!({"type": "array", "items": [schema, {"type": "string"}]}),
-            json!([value, "tag"]),
-            json!([expected, "tag"]),
-        ),
-        Container::Prefix => (
-            json!({"type": "array", "prefixItems": [schema]}),
-            json!([value]),
-            json!([expected]),
-        ),
-        // The declared key's "42" would become a number under a number
-        // schema: it must go through its own schema, not the other one.
-        Container::Additional => (
-            json!({
-                "type": "object",
-                "properties": {"known": {"type": "string"}},
-                "additionalProperties": schema,
-                "required": ["known"],
-            }),
-            json!({"known": "42", "extra": value}),
-            json!({"known": "42", "extra": expected}),
-        ),
-        Container::Ref => {
-            let name = format!("D{}", defs.len());
-            defs.insert(name.clone(), schema);
-            (json!({"$ref": format!("#/$defs/{name}")}), value, expected)
-        }
-    }
-}
-
-/// Property inventory: coercion inside any container, one or two deep,
-/// is the coercion of what the container holds, by itself. What it holds
-/// is a leaf under one to three type names, coerced alone, or an object
-/// whose optional, non-nullable property came as `null`, which coerces
-/// as though it had not come at all (`docs/reference/agent-loop.md`,
-/// "Coercion before validation", rule 2; pi's `normalizeOptionalNulls`).
-/// Oracle: the same schema and value coerced outside any container, or,
-/// for the optional null, the object without it.
-#[hegel::test(test_cases = 300)]
-fn coercing_inside_a_container_is_coercing_its_contents(tc: TestCase) {
-    let mut containers = vec![
-        Container::Property,
-        Container::Items,
-        Container::Positional,
-        Container::Prefix,
-        Container::Additional,
-        Container::Ref,
-    ];
-    let inner = if tc.draw(gs::booleans()) {
-        let types = tc.draw(leaf_types());
-        let value = tc.draw(leaf_value());
-        let ty = match types.as_slice() {
-            [one] => json!(one),
-            many => json!(many),
-        };
-        let schema = json!({"type": ty});
-        let alone = compile(&wrap(schema.clone()))
-            .coerce(&json!({"value": value}))["value"]
-            .clone();
-        (schema, value, alone)
-    } else {
-        tc.event("an optional null inside");
-        // The walk that drops optional nulls follows declared properties,
-        // array items and `$ref`, not `additionalProperties`: a null in
-        // an object held there is coerced like any other value.
-        containers.retain(|&c| c != Container::Additional);
-        let (schema, with_null, without) = draw_optional_null_case(&tc);
-        (schema, with_null, without)
-    };
-    let layers = tc.draw(
-        gs::vecs(gs::sampled_from(containers))
-            .min_size(1)
-            .max_size(2),
-    );
-    let mut defs = serde_json::Map::new();
-    let (schema, value, expected) = layers
-        .iter()
-        .fold(inner, |held, &layer| contain(layer, held, &mut defs));
-    let mut root = wrap(schema);
-    if !defs.is_empty() {
-        root["$defs"] = Value::Object(defs);
-    }
-    // A tuple spelled as an `items` array is draft 7; `$schema` only
-    // takes effect at the root.
-    if layers.contains(&Container::Positional) {
-        root["$schema"] = json!("http://json-schema.org/draft-07/schema#");
-    }
-    let coerced = compile(&root).coerce(&json!({"value": value}));
-    assert_eq!(coerced["value"], expected, "{root}");
-}
-
-/// The scalar `type` keywords a leaf schema can name.
-const LEAF_TYPES: [&str; 7] = [
-    "number", "integer", "boolean", "string", "null", "array", "object",
-];
-
-/// A leaf schema's `type`: one to three distinct names, in drawn order
-/// (the order is the order coercion tries them in).
-#[hegel::composite]
-fn leaf_types(tc: &TestCase) -> Vec<String> {
-    let mut types: Vec<String> = Vec::new();
-    for ty in tc.draw(
-        gs::vecs(gs::sampled_from(LEAF_TYPES.to_vec()))
-            .min_size(1)
-            .max_size(3),
-    ) {
-        if !types.iter().any(|seen| seen == ty) {
-            types.push(ty.to_owned());
-        }
-    }
-    types
-}
-
-/// A leaf value a model might send: null, a boolean, an integer, an
-/// `f64`-backed number (whole ones and 2^53 included), a string that
-/// does or does not read as a number or a boolean, any text, or an
-/// array or object.
-#[hegel::composite]
-fn leaf_value(tc: &TestCase) -> Value {
-    match tc.draw(gs::integers::<u8>().max_value(7)) {
-        0 => Value::Null,
-        1 => Value::Bool(tc.draw(gs::booleans())),
-        2 => json!(tc.draw(gs::integers::<i64>().min_value(-3).max_value(3))),
-        3 => Value::from(tc.draw(gs::sampled_from(vec![
-            0.0,
-            -0.0,
-            1.0,
-            5.0,
-            5.5,
-            -2.25,
-            9_007_199_254_740_992.0,
-            1e300,
-        ]))),
-        4 => Value::from(
-            tc.draw(gs::floats::<f64>().allow_nan(false).allow_infinity(false)),
-        ),
-        5 => Value::String(
-            tc.draw(gs::sampled_from(vec![
-                "42",
-                "-7",
-                "42.1",
-                "1e3",
-                " 8 ",
-                "",
-                "Infinity",
-                "NaN",
-                "inf",
-                "9007199254740992",
-                "true",
-                "false",
-                "1",
-                "0",
-                "-0",
-                "+5",
-                "0x10",
-                "null",
-            ]))
-            .to_owned(),
-        ),
-        6 => Value::String(tc.draw(generators::text(8))),
-        _ => tc.draw(gs::sampled_from(vec![json!([]), json!([1]), json!({})])),
-    }
-}
-
-// =============================================================================
-// Tuples
-// =============================================================================
-
-/// Tuples coerce position by position, differentially: coercing
-/// `[a, b, c]` under a tuple of `S1, S2` with `R` for the rest equals
-/// coercing `a` under `S1`, `b` under `S2` and `c` under `R` one at a
-/// time. It holds for both spellings: 2020-12's `prefixItems` + `items`
-/// (what `schemars` emits for tuples) and the positional `items` array
-/// + `additionalItems`. Each element is drawn loose (a number as a
-/// string, a scalar where an array is expected) or valid.
-#[hegel::test(test_cases = 200)]
-fn tuples_coerce_each_position_under_its_schema(tc: TestCase) {
-    let schemas: Vec<Value> =
-        (0..3).map(|_| tc.draw(generators::arg_schema(1))).collect();
-    let values: Vec<Value> = schemas
-        .iter()
-        .map(|schema| {
-            let value =
-                tc.draw(generators::arg_value_for_schema(schema.clone()));
-            match (tc.draw(gs::booleans()), &value) {
-                (true, Value::Number(n)) => Value::String(n.to_string()),
-                (true, Value::Array(items)) if items.len() == 1 => {
-                    items[0].clone()
-                }
-                _ => value,
-            }
-        })
-        .collect();
-    // The positional `items` array is draft 7; `$schema` only takes
-    // effect at the root.
-    let one = |value: &Value, schema: &Value| {
-        compile(&json!({
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "type": "object",
-            "properties": {"v": schema},
-            // Required, so a `null` element is coerced, not dropped as
-            // an omitted optional.
-            "required": ["v"],
-        }))
-        .coerce(&json!({"v": value}))["v"]
-            .clone()
-    };
-    let expected: Vec<Value> = values
-        .iter()
-        .zip(&schemas)
-        .map(|(v, s)| one(v, s))
-        .collect();
-    let spellings = [
-        json!({"type": "array", "prefixItems": [schemas[0], schemas[1]], "items": schemas[2]}),
-        json!({"type": "array", "items": [schemas[0], schemas[1]], "additionalItems": schemas[2]}),
-    ];
-    for tuple in spellings {
-        let coerced = one(&Value::Array(values.clone()), &tuple);
-        assert_eq!(coerced, Value::Array(expected.clone()), "under {tuple}");
-    }
-}
-
-/// A Rust tuple argument, as `schemars` describes it, is coerced item
-/// by item and then validates: `("3", "true", 5)` becomes `[3, true,
-/// "5"]`. pi does not coerce `prefixItems` at all.
-#[test]
-fn schemars_tuples_are_coerced_item_by_item() {
-    #[allow(dead_code)]
-    #[derive(schemars::JsonSchema)]
-    struct Args {
-        point: (u32, bool, String),
-    }
-    let schema = serde_json::to_value(schemars::schema_for!(Args)).unwrap();
-    assert!(schema.to_string().contains("prefixItems"), "{schema}");
-    let args = json!({"point": ["3", "true", 5]});
-    assert_eq!(
-        compile(&schema).validate(&args).unwrap(),
-        json!({"point": [3, true, "5"]})
-    );
-}
-
-/// Positions past a tuple with no schema for the rest, and positions
-/// whose schema is a boolean, are left alone.
-#[test]
-fn tuple_positions_without_a_schema_are_left_alone() {
-    let cases = [
-        json!({"type": "array", "prefixItems": [{"type": "number"}]}),
-        json!({"type": "array", "items": [{"type": "number"}]}),
-        json!({"type": "array", "prefixItems": [{"type": "number"}], "items": true}),
-    ];
-    for schema in cases {
-        let wrapped = json!({
-            "$schema": "http://json-schema.org/draft-07/schema#",
-            "type": "object",
-            "properties": {"v": schema},
-        });
-        assert_eq!(
-            compile(&wrapped).coerce(&json!({"v": ["1", "2"]})),
-            json!({"v": [1, "2"]}),
-            "under {schema}"
-        );
-    }
-    let boolean = json!({"type": "object", "properties": {"v": {"type": "array", "prefixItems": [true, {"type": "number"}]}}});
-    assert_eq!(
-        compile(&boolean).coerce(&json!({"v": ["1", "2"]})),
-        json!({"v": ["1", 2]})
-    );
-}
-
-// =============================================================================
-// Integers
-// =============================================================================
-
-/// An integer drawn from the whole `i64` or `u64` range, biased toward
-/// the values past 2^53, where an `f64` can no longer hold every one.
-#[hegel::composite]
-fn wide_integer(tc: &TestCase) -> Value {
-    match tc.draw(gs::integers::<u8>().max_value(3)) {
-        0 => json!(tc.draw(gs::integers::<i64>())),
-        1 => json!(tc.draw(gs::integers::<u64>())),
-        2 => {
-            let past: i64 = tc
-                .draw(gs::integers::<i64>().min_value(-1_000).max_value(1_000));
-            json!((1i64 << 53) + past)
-        }
-        _ => {
-            let past: i64 = tc
-                .draw(gs::integers::<i64>().min_value(-1_000).max_value(1_000));
-            json!(-(1i64 << 53) + past)
-        }
-    }
-}
-
-/// A whole number written as a string coerces to exactly that integer
-/// under `integer`, over the whole `i64` and `u64` range: `"n"` and `n`
-/// coerce to the same `Value`, and so validate to it. An ID past 2^53
-/// reaches the tool as the ID it was, not the nearest `f64`.
-#[hegel::test(test_cases = 300)]
-fn an_integer_string_coerces_to_its_exact_value(tc: TestCase) {
-    let n = tc.draw(wide_integer());
-    let compiled = compile(&wrap(json!({"type": "integer"})));
-    let args = json!({"value": n.to_string()});
-    assert_eq!(compiled.coerce(&args), json!({"value": n}));
-    assert_eq!(compiled.validate(&args).unwrap(), json!({"value": n}));
 }

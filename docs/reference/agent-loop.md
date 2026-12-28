@@ -106,7 +106,7 @@ reports it.
   1. Look the tool up among the tools declared to the model (`Direct`
      and `ModelOnly`). An unknown tool, or a `Nested` one, yields an
      immediate error result.
-  2. Run the coercion pass, then JSON-schema validation. A failure
+  2. Decode the arguments against the registered tool schema. A failure
      yields an error result carrying the validation message.
   3. Run the plugins' `before_tool` seams in registration order:
      - the first plugin that blocks wins;
@@ -152,23 +152,17 @@ reports it.
   The batch ends once every call and every nested call has ended. See
   [plugins.md](plugins.md), "Nested calls".
 
-## Coercion before validation
+## Tool arguments
 
-heiko-agent reproduces pi's `validateToolArguments`
-(`packages/ai/src/utils/validation.ts:317`):
+A compiled tool pairs its original parameter schema with the strict
+declaration sent to the model, when the schema supports one. A strict
+declaration can encode an omitted optional property as `null`. The
+decoder drops that placeholder if the original property rejects `null`.
+Required and genuinely nullable fields retain their values.
 
-1. Clone the arguments.
-2. `null` on an optional property counts as absent.
-3. Lenient conversion as typebox `Value.Convert` does it:
-   - a string that parses as a number becomes a number where the schema
-     says `number` or `integer`;
-   - `"true"` and `"false"` become booleans;
-   - a single value becomes a one-element array where the schema says
-     `array`.
-4. Validate against the compiled schema.
-
-Without the coercion pass, heiko-agent would reject tool calls that pi
-accepts today.
+Nested tools and plugin hooks use the original schema directly. The
+runner checks changes before showing them to the next hook. It reports
+the path and original input when a value has the wrong type.
 
 ## Steering
 

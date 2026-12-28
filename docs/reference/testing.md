@@ -476,11 +476,8 @@ also run in the nightly tier and under `cargo mutants`
 | Strict schema rewrite is idempotent                                                                                                                                                                                                   | Algebraic    |
 | A value valid under the original schema, with missing optional fields set to `null`, is valid under the strict schema                                                                                                                 | Metamorphic  |
 | A schema with a string `format` has a strict form exactly when OpenAI's strict mode takes the format, and a strict form holds no other                                                                                                | Invariant    |
-| Coercion leaves a value that already validates unchanged                                                                                                                                                                              | Invariant    |
-| Coercion is idempotent                                                                                                                                                                                                                | Algebraic    |
-| Coercing inside one or two containers (a property, `items`, either tuple spelling, `additionalProperties`, `$ref`) equals coercing the contents alone                                                                                 | Metamorphic  |
-| A scalar coerced under one to three type names comes out as pi's primitive table, written out in the test, says                                                                                                                       | Differential |
-| A number, a boolean or a one-element array gives the same result as its string or scalar form after coercion                                                                                                                          | Metamorphic  |
+| Valid tool inputs arrive unchanged and wrong types are rejected at the field path                                                                                                                                                     | Invariant    |
+| Model-only null placeholders disappear while nullable properties keep explicit nulls                                                                                                                                                  | Example      |
 | `before_tool` plugins: the result equals a left fold over the plugins in which the first `Block` or error wins                                                                                                                        | Model        |
 | **Loop, over generated scripts** (tool calls, tool results that succeed, fail or take time, steering, cancel at any point):                                                                                                           | Model        |
 | · every tool call in the transcript has exactly one result, including after a cancel                                                                                                                                                  |              |
@@ -860,8 +857,8 @@ shell, after changing `reflink.rs`.
 silent bug costs the most:
 
 - `heiko-ai`: the delta rule, the lane state and the event processor;
-- `heiko-agent`: the loop, plugins, runs (typed results, forks,
-  sub-agents), coercion and the strict schema rewrite;
+- `heiko-agent`: the loop, plugins, typed results, argument decoding
+  and the strict schema rewrite;
 - `heiko-decide`: answer checking;
 - `heiko-store-sqlite`: the append and transcript queries;
 - `heiko-tools-host`: `edit`, which rewrites files, and truncation.

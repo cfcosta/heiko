@@ -63,11 +63,10 @@ impl Toolbox {
     }
 
     /// The tools declared to the model, in order.
-    pub(crate) fn declared(&self) -> impl Iterator<Item = &Arc<dyn AgentTool>> {
+    pub(crate) fn declared(&self) -> impl Iterator<Item = &LoopTool> {
         self.tools
             .iter()
-            .map(|tool| &tool.tool)
-            .filter(|tool| tool.exposure().declared())
+            .filter(|tool| tool.tool.exposure().declared())
     }
 
     /// The tool the model calls by `name`: only a declared one.

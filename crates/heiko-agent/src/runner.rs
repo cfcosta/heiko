@@ -941,8 +941,10 @@ mod tests {
             }
         }
 
-        let seen: Vec<String> =
-            toolbox.declared().map(|t| t.name().to_owned()).collect();
+        let seen: Vec<String> = toolbox
+            .declared()
+            .map(|t| t.tool.name().to_owned())
+            .collect();
         assert_eq!(seen, declared);
         let catalog = toolbox.catalog();
         let listed: Vec<String> = catalog

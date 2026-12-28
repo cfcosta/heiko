@@ -801,9 +801,9 @@ enum Hooked {
     Allow,
     Block,
     Fail,
-    /// Changes the arguments to ones that validate after coercion.
+    /// Supplies a different valid delay.
     Fix,
-    /// Changes the arguments to ones that never validate.
+    /// Substitutes text for a numeric delay.
     Break,
 }
 
@@ -843,11 +843,11 @@ impl PluginRun for Hook {
             }
             Hooked::Fail => Err(format!("{} failed", self.name).into()),
             Hooked::Fix => {
-                call.args = json!({"ms": "7"});
+                call.args = json!({"ms": 7});
                 Ok(Decision::Allow)
             }
             Hooked::Break => {
-                call.args = json!({"ms": "not a number at all"});
+                call.args = json!({"ms": "7"});
                 Ok(Decision::Allow)
             }
         }
@@ -869,7 +869,7 @@ enum Ends {
 /// in the order they were added each see the arguments as the ones before
 /// left them; the first that blocks or fails ends the call with its
 /// reason; arguments a hook changed are validated at once, an invalid
-/// change ends the call, and a valid one goes on coerced; a call no hook
+/// change ends the call, and a valid one goes on unchanged; a call no hook
 /// stopped runs with the arguments the last hook left. A stopped call
 /// never reaches a later hook or the tool.
 #[hegel::test(test_cases = 60)]

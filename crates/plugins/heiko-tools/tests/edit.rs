@@ -924,6 +924,9 @@ fn only_a_list_of_exact_replacements_can_write() {
     std::fs::write(&file, "hello").unwrap();
     let edit = new_edit(dir.path());
     let pair = json!({"oldText":"hello","newText":"world"});
+    let schema =
+        heiko_agent::validation::ArgumentSchema::new(edit.parameters())
+            .unwrap();
     for malformed in [
         json!({"path":"f.txt","oldText":"hello","newText":"world"}),
         json!({"path":"f.txt","edits":pair}),
@@ -932,6 +935,10 @@ fn only_a_list_of_exact_replacements_can_write() {
         json!({"path":"f.txt","edits":[pair,{"oldText":"a"}]}),
         json!({"path":"f.txt","edits":[{"oldText":"hello","newText":"world","unexpected":true}]}),
     ] {
+        assert!(
+            schema.parse_model(malformed.clone()).is_err(),
+            "{malformed}"
+        );
         assert!(call(&edit, malformed.clone()).is_err(), "{malformed}");
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "hello");
     }
