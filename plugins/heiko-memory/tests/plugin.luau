@@ -12,7 +12,7 @@ local contains = support.contains
 t.property("memories written through memory_note zoom and recall across project and user scopes", function(draw)
 	local run = t.run({ models = MODELS })
 	local word = draw(g.from_regex("^[a-z]{6,10}$"))
-	local scope = draw(g.sampled_from({ "project", "repository", "user" }))
+	local scope = draw(g.sampled_from({ "project", "user" }))
 	local headline = "Always pass --flag-" .. word .. " when running integration checks"
 	local detail = "Verified in CI with token-" .. word .. " on 2026-12-11."
 	local reply, data = run:tool("memory_note", {

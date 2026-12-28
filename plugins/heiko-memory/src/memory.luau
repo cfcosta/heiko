@@ -86,11 +86,6 @@ export type NapWriter = {
 	effort: string?,
 }
 
-export type Scopes = {
-	project: any?,
-	user: any?,
-}
-
 type ScopeData = {
 	store: any,
 	prefix: string,
@@ -113,6 +108,11 @@ local Scope = {}
 Scope.__index = Scope
 
 export type Scope = typeof(setmetatable({} :: ScopeData, Scope))
+
+export type Scopes = {
+	project: Scope?,
+	user: Scope,
+}
 
 local function clean_meta(raw: any): Meta
 	if type(raw) ~= "table" or raw == json.null then
@@ -196,16 +196,13 @@ function M.date_of(env: { now: any }?, now_ms: number?): string
 	return string.sub(rfc3339.format(sec), 1, 10)
 end
 
--- Wraps a `StoreHandle` (`heiko.store`, `heiko.store.app`, or
--- `heiko.store.of(project)`) and optional Tantivy `SearchHandle` as a memory `Scope`.
-function M.wrap(store_handle: any, prefix: string?, search_handle: any?): Scope?
-	if store_handle == nil then
-		return nil
-	end
+-- The package declares both store and search. Keep an index and its
+-- source together so a query never falls through to a different store.
+local function wrap(store: any, search: any, prefix: string): Scope
 	return setmetatable({
-		store = store_handle,
-		prefix = prefix or "",
-		search = search_handle,
+		store = store,
+		prefix = prefix,
+		search = search.namespace(M.SEARCH_NAMESPACE),
 	}, Scope)
 end
 
@@ -226,9 +223,6 @@ local function search_doc_fields(entry: MemoryEntry): { [string]: any }
 end
 
 function Scope.index_entry(self: Scope, entry: MemoryEntry, new_count: number?): ()
-	if self.search == nil or type(entry) ~= "table" or type(entry.id) ~= "number" then
-		return
-	end
 	self.search.upsert(tostring(entry.id), search_doc_fields(entry))
 	if type(new_count) == "number" then
 		self.search.upsert(SEARCH_SENTINEL_ID, {
@@ -270,9 +264,6 @@ end
 -- indexed entry count watermark does not match `meta.count` (e.g., first run,
 -- after `import_log`, or after a crash before commit).
 function Scope.ensure_search_index(self: Scope): boolean
-	if self.search == nil then
-		return false
-	end
 	local meta = self:meta()
 	if meta.count == 0 then
 		return false
@@ -685,7 +676,7 @@ function Scope.recall(self: Scope, query: string, opts: RecallOpts?): ({ RecallH
 	local limit = math.clamp(math.floor(tonumber(o.limit) or 12), 1, 100)
 	local fetch = math.min(math.max(limit * 2 + 1, 50), 200)
 
-	if not regex_mode and self.search ~= nil then
+	if not regex_mode then
 		if not self:ensure_search_index() then
 			return {}, nil, 0, false
 		end
@@ -744,7 +735,7 @@ function Scope.recall(self: Scope, query: string, opts: RecallOpts?): ({ RecallH
 	end
 
 	local ok, rows = pcall(self.store.search, "log:", query, {
-		regex = regex_mode,
+		regex = true,
 		limit = fetch,
 	})
 	if not ok then
@@ -757,25 +748,14 @@ function Scope.recall(self: Scope, query: string, opts: RecallOpts?): ({ RecallH
 		local entry = row.value
 		if type(entry) == "table" and type(entry.id) == "number" then
 			local score = tonumber(row.score) or 1.0
-			if not regex_mode and entry.superseded_by ~= nil then
-				score *= M.SUPERSEDED_WEIGHT
-			end
 			table.insert(hits, {
 				id = `{self.prefix}{entry.id}`,
 				prefix = self.prefix,
 				entry = entry,
 				score = score,
-				snippet = best_detail_snippet(entry.detail, query, regex_mode),
+				snippet = best_detail_snippet(entry.detail, query, true),
 			})
 		end
-	end
-	if not regex_mode then
-		table.sort(hits, function(a: RecallHit, b: RecallHit): boolean
-			if a.score ~= b.score then
-				return a.score > b.score
-			end
-			return a.entry.id > b.entry.id
-		end)
 	end
 	local total = #hits
 	local has_more = truncated_by_fetch or (total > limit)
@@ -1316,68 +1296,39 @@ function Scope.block_detail(self: Scope, lo: number, hi: number): { [string]: an
 	}
 end
 
--- Active scopes for a hook's `env`: `{ project = Scope?, user = Scope }`.
-function M.scopes(env: { project: any }?): Scopes
-	local has_project = env ~= nil
-		and type(env.project) == "table"
-		and env.project ~= json.null
-		and type(env.project.id) == "string"
-		and env.project.id ~= ""
-	local project_search = if heiko.search ~= nil then heiko.search.namespace(M.SEARCH_NAMESPACE) else nil
-	local user_search = if heiko.search ~= nil and heiko.search.app ~= nil
-		then heiko.search.app.namespace(M.SEARCH_NAMESPACE)
-		else nil
+function M.user_scope(): Scope
+	return wrap(heiko.store.app, heiko.search.app, M.USER)
+end
+
+-- Only background jobs are given the two cross-workspace handles.
+function M.project_scope(project_id: string): Scope
+	return wrap(heiko.store.of(project_id), heiko.search.of(project_id), "")
+end
+
+function M.scopes(env: { project: any? }): Scopes
 	return {
-		project = if has_project then M.wrap(heiko.store, "", project_search) else nil,
-		user = M.wrap(heiko.store.app, M.USER, user_search),
+		project = if env.project ~= nil then wrap(heiko.store, heiko.search, "") else nil,
+		user = M.user_scope(),
 	}
 end
 
--- Scopes for background `jobs`, addressing a specific `project_id` via `heiko.store.of`.
-function M.project_scope(project_id: unknown): Scope?
-	if type(project_id) ~= "string" or project_id == "" then
-		return nil
+-- Only an explicit scope or a qualified id can address shared preferences.
+function M.resolve(scopes: Scopes, raw_id: string, scope_arg: unknown): (Scope?, string?, string?)
+	local id = tree.strip_hash(heiko.text.trim(raw_id))
+	if scope_arg ~= nil and scope_arg ~= "project" and scope_arg ~= "user" then
+		return nil, nil, string.format("%q is not a valid scope: use `project` or `user`", tostring(scope_arg))
 	end
-	local project_search = if heiko.search ~= nil and heiko.search.of ~= nil
-		then heiko.search.of(project_id).namespace(M.SEARCH_NAMESPACE)
-		else nil
-	return M.wrap(heiko.store.of(project_id), "", project_search)
-end
-
-function M.user_scope(): Scope?
-	local user_search = if heiko.search ~= nil and heiko.search.app ~= nil
-		then heiko.search.app.namespace(M.SEARCH_NAMESPACE)
-		else nil
-	return M.wrap(heiko.store.app, M.USER, user_search)
-end
-
--- Resolves `(scope_arg, id_str)` against `scopes`:
--- - `id_str` starting with `"user:"` or `"#user:"` always selects `scopes.user`
--- - `scope_arg == "user"` selects `scopes.user`
--- - otherwise selects `scopes.project` (falling back to `scopes.user` only when
---   outside any project and `scope_arg` was nil).
-function M.resolve(scopes: Scopes, raw_id: unknown, scope_arg: unknown): (Scope?, string?, string?)
-	local id: string = if type(raw_id) == "string" then tree.strip_hash(heiko.text.trim(raw_id)) else ""
 	if heiko.text.starts_with(id, M.USER) then
-		if scopes.user == nil then
-			return nil, nil, "user memory store is unavailable"
+		if scope_arg == "project" then
+			return nil, nil, "user memory id conflicts with the requested scope"
 		end
 		return scopes.user, string.sub(id, #M.USER + 1), nil
 	end
 	if scope_arg == "user" then
-		if scopes.user == nil then
-			return nil, nil, "user memory store is unavailable"
-		end
 		return scopes.user, id, nil
 	end
-	if scope_arg ~= nil and scope_arg ~= "project" and scope_arg ~= "repository" then
-		return nil, nil, string.format("%q is not a valid scope: use `project` or `user`", tostring(scope_arg))
-	end
 	if scopes.project == nil then
-		if scope_arg == nil and scopes.user ~= nil then
-			return scopes.user, id, nil
-		end
-		return nil, nil, "this run is not inside a project; pass `scope = \"user\"`"
+		return nil, nil, "no workspace memory here; use `scope = \"user\"` for shared preferences"
 	end
 	return scopes.project, id, nil
 end
@@ -1391,26 +1342,18 @@ end
 function M.recall_all(scopes: Scopes, query: string, opts: RecallOpts?): ({ RecallHit }?, string?, number?, boolean?)
 	local o: RecallOpts = opts or {}
 	local limit = math.clamp(math.floor(tonumber(o.limit) or 12), 1, 100)
-	local scope_arg = o.scope
 	local targets: { Scope } = {}
-	if scope_arg == "user" then
-		if scopes.user ~= nil then
-			table.insert(targets, scopes.user)
+	if o.scope ~= nil then
+		local target, _, err = M.resolve(scopes, "", o.scope)
+		if target == nil then
+			return nil, err, nil, nil
 		end
-	elseif scope_arg == "project" or scope_arg == "repository" then
-		if scopes.project == nil then
-			return nil, "this run is not inside a project; pass `scope = \"user\"`", nil, nil
-		end
-		table.insert(targets, scopes.project)
-	elseif scope_arg ~= nil then
-		return nil, string.format("%q is not a valid scope: use `project` or `user`", tostring(scope_arg)), nil, nil
+		table.insert(targets, target)
 	else
 		if scopes.project ~= nil then
 			table.insert(targets, scopes.project)
 		end
-		if scopes.user ~= nil then
-			table.insert(targets, scopes.user)
-		end
+		table.insert(targets, scopes.user)
 	end
 
 	local all_hits: { RecallHit } = {}

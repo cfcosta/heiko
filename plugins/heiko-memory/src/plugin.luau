@@ -591,7 +591,7 @@ local plugin = heiko.plugin({
 		if given ~= nil then
 			if given.had_omitted then
 				local p_wake = if scopes.project ~= nil then scopes.project:wake(p_budget) else nil
-				local u_wake = if scopes.user ~= nil then scopes.user:wake(u_budget) else nil
+				local u_wake = scopes.user:wake(u_budget)
 				local p_count: number = if p_wake ~= nil then p_wake.count or 0 else 0
 				local u_count: number = if u_wake ~= nil then u_wake.count or 0 else 0
 				local still_omitted = ((if p_wake ~= nil then p_wake.omitted_before or 0 else 0) > 0)
@@ -623,7 +623,7 @@ local plugin = heiko.plugin({
 		end
 
 		local p_wake = if scopes.project ~= nil then scopes.project:wake(p_budget) else nil
-		local u_wake = if scopes.user ~= nil then scopes.user:wake(u_budget) else nil
+		local u_wake = scopes.user:wake(u_budget)
 		local p_count: number = if p_wake ~= nil then p_wake.count or 0 else 0
 		local u_count: number = if u_wake ~= nil then u_wake.count or 0 else 0
 		local had_omitted = ((if p_wake ~= nil then p_wake.omitted_before or 0 else 0) > 0)
@@ -724,8 +724,7 @@ local plugin = heiko.plugin({
 	tabs = { ui_notes.TABS },
 
 	app = function(_: any, _model: PluginModel, _env: MemoryEnv): { [string]: any }
-		local user = memory.user_scope()
-		local meta = if user ~= nil then user:meta() else { count = 0 }
+		local meta = memory.user_scope():meta()
 		return {
 			nav = { detail = heiko.count.plural(meta.count, "memory", "memories") },
 			you = { notes = meta.count, edited = meta.updated },

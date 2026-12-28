@@ -125,7 +125,7 @@ t.machine("each project's SQLite store holds only its own memories plus shared u
 			weight = 4,
 			run = function(w, draw)
 				local project = draw(g.sampled_from(PROJECTS))
-				write_mem(w, project, draw(g.sampled_from({ "project", "repository", "user" })))
+				write_mem(w, project, draw(g.sampled_from({ "project", "user" })))
 			end,
 		},
 		zooms = {

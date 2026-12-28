@@ -12,6 +12,28 @@ local function with_scope(fn, spec)
 	return support.with_scope(t, fn, spec)
 end
 
+t.case("memory scopes reject aliases, conflicting targets and implicit shared writes", function()
+	with_scope(function(project, user, scopes)
+		local local_note = memory.resolve(scopes, "", nil)
+		t.equal(local_note == project, true)
+		local target, id = memory.resolve(scopes, "#user:4", nil)
+		t.equal(target == user, true)
+		t.equal(id, "4")
+		for _, invalid in { "repository", "unknown" } do
+			local wrong, _, reason = memory.resolve(scopes, "user:4", invalid)
+			t.equal(wrong == nil, true, "accepted invalid memory scope " .. invalid)
+			t.contains(reason, "scope")
+			local hits, err = memory.recall_all(scopes, "query", { scope = invalid })
+			t.equal(hits, nil)
+			t.contains(err, "scope")
+		end
+		t.equal(memory.resolve(scopes, "user:4", "project") == nil, true)
+		local app = memory.scopes({})
+		t.equal(memory.resolve(app, "", nil) == nil, true)
+		t.equal(memory.resolve(app, "", "user") == app.user, true)
+	end)
+end)
+
 t.case("note appends chronological entries, enforces safety, and links supersessions", function()
 	with_scope(function(project)
 		local first, err1 = project:note({
