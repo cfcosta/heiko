@@ -152,7 +152,6 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path();
     let settings = path.join("models.json");
-    std::fs::create_dir(&settings).unwrap();
     let rt = runtime();
     let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     let (host, events) = Host::with_agent_no_jobs(
@@ -173,6 +172,7 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
     );
     ui.screen.state_mut().take_workspace_events();
 
+    std::fs::create_dir(&settings).unwrap();
     let original = entry("Should outlive a rejected write").to_string();
     click_button(&mut ui.screen, "Add a server");
     type_into(&mut ui.screen, NAME_INPUT, SERVER_NAME);

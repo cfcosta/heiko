@@ -447,8 +447,12 @@ impl Host {
         store: Store,
         config: HostConfig,
     ) -> anyhow::Result<(Self, SessionEvents)> {
-        let list =
-            runtime.block_on(Repositories::load(&config.repository_list))?;
+        let (list, mut settings) = runtime.block_on(async {
+            tokio::try_join!(
+                Repositories::load(&config.repository_list),
+                StoredSettings::load(&config)
+            )
+        })?;
         let (events, receiver) = mpsc::unbounded_channel();
         let (pushes, pushed) = mpsc::unbounded_channel();
         let (asks, asked) = mpsc::unbounded_channel();
@@ -462,15 +466,9 @@ impl Host {
                 Vec::new()
             }
         };
-        let (mut settings, mut ui_state, (crdt, effect_host)) = runtime
-            .block_on(async {
-                (
-                    load_settings(&config.settings, &config.default_model())
-                        .await,
-                    Self::load_ui_state(&config).await,
-                    Self::load_crdt(&config).await,
-                )
-            });
+        let (mut ui_state, (crdt, effect_host)) = runtime.block_on(async {
+            tokio::join!(Self::load_ui_state(&config), Self::load_crdt(&config))
+        });
         // Project winning Class A CRDT state over legacy JSON files on boot.
         crdt.state.project_ui(&mut ui_state);
         crdt.state.project_model_settings(&mut settings.models);

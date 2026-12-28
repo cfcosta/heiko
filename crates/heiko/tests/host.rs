@@ -620,17 +620,33 @@ fn on_github(host: Host, remote: &Path) -> Host {
 }
 
 #[test]
-fn an_invalid_catalog_is_never_replaced_at_startup() {
+fn invalid_settings_and_catalogs_do_not_reopen_as_editable_defaults() {
     let data = tempfile::tempdir().unwrap();
     let config = config_on(data.path());
-    let path = config.repository_list.clone();
-    let malformed = br#"[{"id":"not a checkout"}]"#;
-    std::fs::write(&path, malformed).unwrap();
-    let error = Host::new(config)
-        .err()
-        .expect("invalid catalog must stop startup");
-    assert!(error.to_string().contains("repositories.json"), "{error:#}");
-    assert_eq!(std::fs::read(&path).unwrap(), malformed);
+    for (path, malformed) in [
+        (&config.repository_list, r#"[{"id":"not a checkout"}]"#),
+        (
+            &config.settings,
+            r#"{"owner_plugins":{"missing-owner":{}}}"#,
+        ),
+    ] {
+        let rejected = || {
+            let error = Host::new(config.clone())
+                .err()
+                .expect("invalid configuration must stop startup");
+            assert!(
+                error.to_string().contains(path.to_str().unwrap()),
+                "{error:#}"
+            );
+        };
+        std::fs::write(path, malformed).unwrap();
+        rejected();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), malformed);
+        std::fs::remove_file(path).unwrap();
+        std::fs::create_dir(path).unwrap();
+        rejected();
+        std::fs::remove_dir(path).unwrap();
+    }
 }
 
 #[test]

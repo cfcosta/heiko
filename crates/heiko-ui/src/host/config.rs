@@ -192,18 +192,9 @@ impl TryFrom<Vec<Listed>> for Repositories {
 
 impl Repositories {
     pub(super) async fn load(path: &Path) -> anyhow::Result<Self> {
-        use anyhow::Context;
-        match tokio::fs::read(path).await {
-            Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| {
-                format!("Invalid repository catalog at {}", path.display())
-            }),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Ok(Self::default())
-            }
-            Err(error) => Err(error).with_context(|| {
-                format!("Cannot read repository catalog at {}", path.display())
-            }),
-        }
+        Ok(read_config(path, "repository catalog")
+            .await?
+            .unwrap_or_default())
     }
 
     pub(super) fn entries(&self) -> &[Listed] {
@@ -351,24 +342,37 @@ pub(super) struct StoredSettings {
     pub(super) plugins: heiko_ui_plugin::PluginSettings,
 }
 
-/// The saved model choices at `path`, or the defaults with `model` for
-/// coder when there are none (or the file does not read).
-pub(super) async fn load_settings(
-    path: &std::path::Path,
-    model: &str,
-) -> StoredSettings {
-    tokio::fs::read_to_string(path)
-        .await
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_else(|| {
-            let mut settings = StoredSettings::default();
-            settings.models.set_default(
-                "coder",
-                ModelChoice::new(model, Effort::default()),
-            );
-            settings
-        })
+/// Missing files use first-run defaults. An unreadable or damaged file
+/// must survive for repair before the host can publish any edits.
+async fn read_config<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    kind: &str,
+) -> anyhow::Result<Option<T>> {
+    use anyhow::Context;
+    match tokio::fs::read(path).await {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .with_context(|| format!("Invalid {kind} at {}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| {
+            format!("Cannot read {kind} at {}", path.display())
+        }),
+    }
+}
+
+impl StoredSettings {
+    pub(super) async fn load(config: &HostConfig) -> anyhow::Result<Self> {
+        Ok(read_config(&config.settings, "settings")
+            .await?
+            .unwrap_or_else(|| {
+                let mut settings = Self::default();
+                settings.models.set_default(
+                    "coder",
+                    ModelChoice::new(config.default_model(), Effort::default()),
+                );
+                settings
+            }))
+    }
 }
 
 #[cfg(test)]
