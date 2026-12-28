@@ -1293,17 +1293,14 @@ names it (`heiko-luau-plugins-host`'s `tests/projects.rs` unless said).
   `Continue, 2 more`). Each has the item's lifecycle as a machine or a
   property in its own `tests/inbox.luau`.
 
-- **Tests.** A fake run (`t.run`) takes `project` (`test` by default),
-  `project_name`, `run_repos` (`env.run.repos`; one repository `test` at
-  `/test` by default) and `project_repos` (`env.project.repos`; the
-  run's by default); `spec.repos` stays what `cmd.files.repositories()`
-  lists. A loop (`t.loop`) takes `project`
-  (`the_fake_run_of_a_test_is_in_a_project`, `a_loops_run_is_in_a_project`).
-  `run:started{ run, issue?, parent?, text, repo? }` calls
-  `run_started` and returns the id it answers (`repo` is the run's home
-  unless given); `run:landed{ run, repos }` calls `run_landed`; and a
-  chat a test started on an issue says so in `run.chats[n].issue`, as
-  `spec.chats.start` is given it.
+- **Tests.** A fake run (`t.run`) takes an owner key (`project`), display
+  label (`project_name`), and optional `checkout` with `id` and `name`.
+  A real loop (`t.loop`) starts a personal session by default. To run as
+  a named agent, supply `agent` with its canonical UUIDv7 `id`, `name`,
+  `purpose` and `servers`. The host derives the owner key and display
+  label. The test `a_loop_runs_for_an_explicit_owner_or_the_person` covers
+  both paths. Use `run:receive_work(input)` to exercise delivery to the
+  local tracker. A chat started from an issue keeps `run.chats[n].issue`.
 
 ### The standard part of `heiko`
 

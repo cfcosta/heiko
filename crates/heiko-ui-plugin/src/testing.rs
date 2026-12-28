@@ -14,7 +14,6 @@ use crate::{
     RepoCtx,
     RunCtx,
     RunCx,
-    Services,
     UiPlugin,
 };
 
@@ -107,11 +106,7 @@ pub fn repo_ctx(name: &str) -> RepoCtx {
 pub fn run_ctx() -> RunCtx {
     RunCtx {
         checkout: Some(repo_ctx("repo")),
-        owner: crate::agents::SessionOwner::Personal,
-        model: "gpt-5.5".into(),
-        tier: None,
-        effort: None,
-        services: Services::default(),
+        ..RunCtx::new(crate::agents::SessionOwner::Personal, "gpt-5.5")
     }
 }
 

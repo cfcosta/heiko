@@ -123,6 +123,34 @@ fn assert_hook_is_in(seen: &Value, project: &ProjectCtx) {
     assert!(seen["roots"].get("repository/probe").is_none(), "{seen}");
 }
 
+#[test]
+fn opening_an_agents_workspace_cannot_impersonate_it() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = registry_of(
+        home.path(),
+        r#"
+        local heiko = require("heiko")
+        return heiko.plugin({
+            uses = { agents = true },
+            actions = { send = function()
+                return heiko.await(heiko.cmd.agents.send({ to = "review", text = "go" }))
+            end },
+        })
+    "#,
+    );
+    registry.lists_projects(&[project(ALPHA, "Acme")]);
+    let error = block_on_io(registry.project_action(
+        "probe",
+        ALPHA,
+        "send",
+        json!({}),
+        None,
+        None,
+    ))
+    .unwrap_err();
+    assert!(error.to_string().contains("Only a named agent"), "{error}");
+}
+
 #[hegel::test(test_cases = 20)]
 fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
     let home = tempfile::tempdir().unwrap();
@@ -592,18 +620,27 @@ return heiko.plugin({
 #[test]
 fn a_run_sees_its_owner_and_optional_checkout() {
     let home = tempfile::tempdir().unwrap();
-    let project = project(ALPHA, "Acme");
+    use heiko_ui_plugin::agents::{Actor, SessionOwner};
+    let owner = SessionOwner::Agent {
+        actor: Actor::direct(
+            ALPHA.strip_prefix("agent-").unwrap().parse().unwrap(),
+        ),
+        name: "acme".to_owned().try_into().unwrap(),
+        purpose: "Document changes".to_owned().try_into().unwrap(),
+    };
     let checkout = &repo(home.path(), "docs");
     let loaded = load_described_plugin("probe", "Probe.", RUNS);
     let settings = loaded.declaration.default_settings();
     let stores = Arc::new(Stores::memory());
     let plugins = LuauPlugins::new(
         vec![Active { loaded, settings }],
-        heiko_luau_plugins::place::run_info(ALPHA, Some(checkout), None, "m"),
+        &heiko_ui_plugin::RunCtx {
+            checkout: Some(checkout.clone()),
+            ..heiko_ui_plugin::RunCtx::new(owner, "m")
+        },
         None,
     )
     .with_stores(stores.clone())
-    .with_project(&project)
     .with_files(None, home.path().join("blobs"))
     .with_folders(Some(checkout.dir.clone()), None);
     let llm = ScriptedModel::new()
@@ -635,13 +672,14 @@ fn a_run_sees_its_owner_and_optional_checkout() {
     assert_eq!(seen["run"]["id"], json!(run.0.as_ref()), "{seen}");
     assert_eq!(seen["run"]["kind"], "chat");
     assert_eq!(seen["run"]["project"], ALPHA);
+    assert_eq!(seen["run"]["agent"], "acme");
     assert_eq!(seen["run"]["checkout"], docs);
     assert_eq!(seen["run"]["model"], "m");
     assert_eq!(seen["run"].get("repo"), None, "`run.repo` is gone: {seen}");
     assert_eq!(
         seen["project"],
         json!({
-            "id": ALPHA, "name": "Acme",
+            "id": ALPHA, "name": "acme",
         }),
         "{seen}"
     );
@@ -795,11 +833,22 @@ return heiko.plugin({
 })
 "#,
     );
-    for (spec, id) in [
-        (json!({ "model": [{ "text": "Done." }] }), "personal"),
+    use heiko_ui_plugin::{OwnerId, agents::AgentId};
+    let agent = AgentId::allocate();
+    for (spec, id, label, actor) in [
         (
-            json!({ "model": [{ "text": "Done." }], "project": ALPHA }),
-            ALPHA,
+            json!({ "model": [{ "text": "Done." }] }),
+            OwnerId::Personal,
+            "Personal",
+            None,
+        ),
+        (
+            json!({ "model": [{ "text": "Done." }], "agent": {
+                "id":agent, "name":"review", "purpose":"Review", "servers":[]
+            } }),
+            agent.scope(),
+            "review",
+            Some("review"),
         ),
     ] {
         let came = heiko_luau_plugins::looping::run(&files, &spec)
@@ -809,6 +858,7 @@ return heiko.plugin({
         let state = &came["state"];
         assert_eq!(state["run"]["project"], json!(id), "{state}");
         assert!(state["run"].get("checkout").is_none());
-        assert_eq!(state["project"], json!({"id":id,"name":id}));
+        assert_eq!(state["project"], json!({"id":id,"name":label}));
+        assert_eq!(state["run"].get("agent"), actor.map(|a| json!(a)).as_ref());
     }
 }

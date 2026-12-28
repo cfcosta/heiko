@@ -715,10 +715,10 @@ impl Registry {
         let base = crate::slots::ModelReach::full(
             self,
             active,
-            crate::place::Place {
-                owner: project,
-                actor: None,
-            },
+            project.map_or(
+                crate::place::Place::App,
+                crate::place::Place::Workspace,
+            ),
             fallback_model,
             decide,
             chats,

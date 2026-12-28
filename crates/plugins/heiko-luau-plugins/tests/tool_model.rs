@@ -219,7 +219,7 @@ fn holds(turns: &[Vec<Call>]) {
     let store = memory_store();
     let plugins = LuauPlugins::new(
         vec![active("alpha", &plugin("a")), active("beta", &plugin("b"))],
-        json!({}),
+        &super::common::run_of("m"),
         None,
     );
     let agent = Agent::new(llm.clone()).tool(Echo).plugin(plugins);

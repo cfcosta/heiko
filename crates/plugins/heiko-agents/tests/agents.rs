@@ -1468,16 +1468,12 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
     };
     let plugin = LuauPlugins::new(
         vec![active],
-        json!({
-            "kind": "chat",
-            "project": "project",
-            "repos": [],
-            "agent": "greet",
-            "model": "test",
-        }),
+        &heiko_ui_plugin::RunCtx::new(
+            f.agents.identity("greet").unwrap().into(),
+            "test",
+        ),
         None,
     )
-    .with_actor(Some(Actor::direct(f.id())))
     .with_dispatch(Dispatch {
         allows: registry.allows(),
         forms: registry.forms(),

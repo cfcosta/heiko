@@ -140,8 +140,7 @@ impl HostHalf for LuauPluginsHost {
         settings: &LuauSettings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
         let mut plugins: Vec<Box<dyn Plugin>> = Vec::new();
-        let project = run.owner.context();
-        host.knows_project(&project);
+        host.knows_project(&run.owner.context());
         let checkout = run.checkout.as_ref();
         let workspace = run
             .services
@@ -164,18 +163,6 @@ impl HostHalf for LuauPluginsHost {
         {
             host.bind_agents(agents);
         }
-        let actor = run.owner.actor();
-        let mut info = crate::place::run_info(
-            &project.id.to_string(),
-            checkout,
-            actor.map(|_| project.name.as_str()),
-            &run.model,
-        );
-        if run.is_external_agent()
-            && let Some(obj) = info.as_object_mut()
-        {
-            obj.insert("external".into(), serde_json::Value::Bool(true));
-        }
         let decide = run
             .services
             .get::<std::sync::Arc<dyn heiko_decide::Decider>>()
@@ -185,11 +172,11 @@ impl HostHalf for LuauPluginsHost {
         let versions = RunVersions {
             registry: host.clone(),
             settings: settings.clone(),
-            agent: actor.is_some(),
+            agent: run.owner.actor().is_some(),
         };
         let luau = crate::agent::LuauPlugins::live(
             std::sync::Arc::new(versions),
-            info,
+            run,
             decide,
         )
         .await;
@@ -198,8 +185,6 @@ impl HostHalf for LuauPluginsHost {
         let luau = luau
             .with_stores(host.stores())
             .with_searches(host.searches())
-            .with_project(&project)
-            .with_actor(actor)
             .with_issue_link(
                 run.services.get::<heiko_ui_plugin::IssueLink>().cloned(),
             );

@@ -994,14 +994,9 @@ pub(crate) async fn dispatch_host_command(
                 .map(ToolReply::success),
         ),
         name if crate::agents_bridge::handles(name) => Some(
-            crate::agents_bridge::call(
-                agents,
-                place.actor.as_ref(),
-                name,
-                &call.args,
-            )
-            .await
-            .map(ToolReply::success),
+            crate::agents_bridge::call(agents, place.actor(), name, &call.args)
+                .await
+                .map(ToolReply::success),
         ),
         _ => None,
     }

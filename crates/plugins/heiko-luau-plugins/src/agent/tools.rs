@@ -120,12 +120,12 @@ impl AgentTool for LuauTool {
             plugin: plugin.clone(),
             decide: inner.decide.clone(),
             named: uses.model.clone(),
-            run_model: inner.run["model"].as_str().unwrap_or_default().into(),
+            run_model: inner.chat.model.clone(),
             transcript: None,
             conversation: None,
             chats: inner.dispatch.as_ref().and_then(|d| d.chats.clone()),
             agents: inner.dispatch.as_ref().and_then(|d| d.registry.agents()),
-            place: inner.place(),
+            place: inner.chat.place(),
             listed: inner
                 .dispatch
                 .as_ref()
@@ -139,7 +139,7 @@ impl AgentTool for LuauTool {
             files,
             run,
             dispatch: inner.dispatch.clone(),
-            place: inner.place(),
+            place: inner.chat.place(),
         });
         let shared = inner.run_state(&ctx.run);
         let failures_map =

@@ -119,15 +119,12 @@ pub fn test_error(result: &TestResult) -> &str {
     result.error.as_deref().unwrap_or_default()
 }
 
-/// `env.run` as a run's host gives it: a run of `kind` on `model` in the
-/// project with the id `project`, working in its one repository of the
-/// same name.
-pub fn run_of(kind: &str, project: &str, model: &str) -> Value {
-    json!({
-        "kind": kind,
-        "project": project,
-        "model": model,
-    })
+/// A personal session without a checkout.
+pub fn run_of(model: &str) -> heiko_ui_plugin::RunCtx {
+    heiko_ui_plugin::RunCtx::new(
+        heiko_ui_plugin::agents::SessionOwner::Personal,
+        model,
+    )
 }
 
 /// An in-memory SQLite `Store`.
@@ -135,13 +132,9 @@ pub fn memory_store() -> Store {
     block_on_io(heiko_store_sqlite::memory()).unwrap()
 }
 
-/// Build `LuauPlugins` for a single active plugin in `run_of("main", "r", "m")`.
+/// Bind one plugin to a personal session.
 pub fn main_plugin(name: &str, source: &str) -> LuauPlugins {
-    LuauPlugins::new(
-        vec![active_plugin(name, source)],
-        run_of("main", "r", "m"),
-        None,
-    )
+    LuauPlugins::new(vec![active_plugin(name, source)], &run_of("m"), None)
 }
 
 /// Run `agent` on `prompt` against `store`, collecting all `RunEvent`s alongside the `Outcome`.

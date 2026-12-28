@@ -89,10 +89,7 @@ struct Inner {
     versions: Arc<dyn Versions>,
     /// The versions as last taken, in the order they are active.
     active: Arc<Mutex<Arc<Vec<Active>>>>,
-    /// Public session details. The host supplies the owner separately.
-    run: Value,
-    project: Option<heiko_ui_plugin::ProjectCtx>,
-    actor: Option<heiko_ui_plugin::agents::Actor>,
+    chat: crate::place::Chat,
     issue_link: Option<heiko_ui_plugin::IssueLink>,
     decide: Option<Arc<dyn Decider>>,
     /// heiko's configuration directory, where each plugin's secrets are.
@@ -187,44 +184,13 @@ pub struct Dispatch {
 }
 
 impl LuauPlugins {
-    /// The plugins `active`, always. `run` is `{ kind, project, repos,
-    /// agent, model }` ([`crate::place::run_info`]); `decide` is what
-    /// plugins that use the decider ask.
+    /// Bind a fixed set of plugins to one host session.
     pub fn new(
         active: Vec<Active>,
-        run: Value,
+        run: &heiko_ui_plugin::RunCtx,
         decide: Option<Arc<dyn Decider>>,
     ) -> Self {
-        Self(Arc::new(Inner {
-            active: Arc::new(Mutex::new(Arc::new(active.clone()))),
-            versions: Arc::new(Fixed(active)),
-            run,
-            project: None,
-            actor: None,
-            issue_link: None,
-            decide,
-            config: None,
-            stores: None,
-            searches: None,
-            workspace: None,
-            blobs: None,
-            skills: None,
-            home: None,
-            repository: None,
-            data: None,
-            files_changed: None,
-            commit: Default::default(),
-            dispatch: None,
-            runs: Mutex::default(),
-        }))
-    }
-
-    pub fn with_actor(
-        mut self,
-        actor: Option<heiko_ui_plugin::agents::Actor>,
-    ) -> Self {
-        Arc::get_mut(&mut self.0).expect("before sharing").actor = actor;
-        self
+        Self::bind(Arc::new(Fixed(active.clone())), active, run, decide)
     }
 
     pub(crate) fn with_issue_link(
@@ -255,21 +221,6 @@ impl LuauPlugins {
                 "the search indexes are given before the plugins are shared",
             )
             .searches = Some(searches);
-        self
-    }
-
-    /// The plugins, knowing the run's project as the host has it: its
-    /// name and all its repositories (`env.project`), and heiko's
-    /// directory for each, which `uses.files`' `repository` folders are
-    /// reached in (ADR 0075). Without it a hook reads the project under
-    /// its id, with the repositories the run works in.
-    pub fn with_project(
-        mut self,
-        project: &heiko_ui_plugin::ProjectCtx,
-    ) -> Self {
-        Arc::get_mut(&mut self.0)
-            .expect("the project is given before the plugins are shared")
-            .project = Some(project.clone());
         self
     }
 
@@ -360,16 +311,23 @@ impl LuauPlugins {
     /// again before each model request.
     pub async fn live(
         versions: Arc<dyn Versions>,
-        run: Value,
+        run: &heiko_ui_plugin::RunCtx,
         decide: Option<Arc<dyn Decider>>,
     ) -> Self {
         let active = versions.now().await;
+        Self::bind(versions, active, run, decide)
+    }
+
+    fn bind(
+        versions: Arc<dyn Versions>,
+        active: Vec<Active>,
+        run: &heiko_ui_plugin::RunCtx,
+        decide: Option<Arc<dyn Decider>>,
+    ) -> Self {
         Self(Arc::new(Inner {
             active: Arc::new(Mutex::new(Arc::new(active))),
             versions,
-            run,
-            project: None,
-            actor: None,
+            chat: run.into(),
             issue_link: None,
             decide,
             config: None,

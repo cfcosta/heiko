@@ -136,7 +136,15 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     let llm = model(&spec.model)?;
     let stores = Arc::new(crate::store::Stores::at(dir.path().join("stores")));
     let searches = Arc::new(crate::search::SearchIndexes::in_memory());
-    let project = spec.project.unwrap_or(heiko_ui_plugin::OwnerId::Personal);
+    let owner = spec
+        .agent
+        .take()
+        .map_or(heiko_ui_plugin::agents::SessionOwner::Personal, Into::into);
+    let project = owner.id();
+    let run = heiko_ui_plugin::RunCtx::new(
+        owner,
+        spec.name.as_deref().unwrap_or("m"),
+    );
     let looped = Looped {
         name: name.clone(),
         loaded,
@@ -147,7 +155,7 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
         counted: Counted::new(llm.clone()),
         llm,
         decide: spec.decide.as_ref().map(Rules::new).transpose()?,
-        project,
+        run,
         spec,
     };
     let ran = tokio::spawn(async move {
@@ -218,8 +226,7 @@ struct Looped {
     /// `llm`, counting the responses going on at once.
     counted: Counted,
     decide: Option<Rules>,
-    /// The id of the run's project.
-    project: heiko_ui_plugin::OwnerId,
+    run: heiko_ui_plugin::RunCtx,
     spec: Script,
 }
 
@@ -263,7 +270,7 @@ impl Looped {
         came["requests"] = requests(&self.llm);
         came["most_at_once"] = json!(self.counted.most());
         came["decide"] = self.decide.as_ref().map_or(json!([]), Rules::asked);
-        came["project"] = json!(self.project);
+        came["project"] = json!(self.run.owner.id());
         Ok(came)
     }
 
@@ -322,23 +329,13 @@ impl Looped {
                 .iter()
                 .map(|(loaded, given)| over(loaded, given)),
         );
-        let run = crate::place::run_info(
-            &self.project.to_string(),
-            None,
-            None,
-            self.spec.name.as_deref().unwrap_or("m"),
-        );
         let plugins = LuauPlugins::new(
             active,
-            run,
+            &self.run,
             self.decide.as_ref().map(|decide| {
                 Arc::new(decide.fake.clone()) as Arc<dyn heiko_decide::Decider>
             }),
         )
-        .with_project(&heiko_ui_plugin::ProjectCtx {
-            id: self.project,
-            name: self.project.to_string(),
-        })
         .with_stores(self.stores.clone())
         .with_searches(self.searches.clone())
         .with_files(Some(self.dir.join("work")), self.dir.join("blobs"))

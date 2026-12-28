@@ -24,14 +24,11 @@ pub(crate) async fn start(
     args: Value,
 ) -> Result<Value, String> {
     let chats = chats.ok_or("this host starts and steers no chats")?;
-    let owner = place
-        .owner
-        .as_ref()
-        .ok_or("starting work requires an owner")?;
+    let owner = place.owner().ok_or("starting work requires an owner")?;
     let Start { text, issue } =
         serde_json::from_value(args).map_err(|error| error.to_string())?;
     let run = chats
-        .start(*owner, text, issue)
+        .start(owner, text, issue)
         .await
         .map_err(|error| format!("{error:#}"))?;
     Ok(json!({ "run":run,"project":owner }))
@@ -51,13 +48,12 @@ pub(crate) async fn steer(
 ) -> Result<Value, String> {
     let chats = chats.ok_or("this host starts and steers no chats")?;
     let owner = place
-        .owner
-        .as_ref()
+        .owner()
         .ok_or("steering a session requires an owner")?;
     let Steer { run, text } =
         serde_json::from_value(args).map_err(|error| error.to_string())?;
     chats
-        .steer(*owner, run.clone(), text)
+        .steer(owner, run.clone(), text)
         .await
         .map_err(|error| format!("{error:#}"))?;
     Ok(json!({ "run": run }))

@@ -81,7 +81,7 @@ impl Inner {
             crate::files::FilesContext {
                 workspace: self.workspace.clone(),
                 blobs_root: self.blobs.as_deref(),
-                project: self.project_id(),
+                project: Some(&self.chat.owner.id().to_string()),
                 skills: self.skills.clone(),
                 home: self.home.clone(),
                 data: self.data.clone(),
@@ -128,10 +128,7 @@ impl Inner {
                 plugin: ctx.clone(),
                 decide: self.decide.clone(),
                 named: uses.model.clone(),
-                run_model: self.run["model"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .into(),
+                run_model: self.chat.model.clone(),
                 transcript,
                 conversation: conversation.filter(|_| uses.infer),
                 chats: self.dispatch.as_ref().and_then(|d| d.chats.clone()),
@@ -139,7 +136,7 @@ impl Inner {
                     .dispatch
                     .as_ref()
                     .and_then(|d| d.registry.agents()),
-                place: self.place(),
+                place: self.chat.place(),
                 listed: self
                     .dispatch
                     .as_ref()
@@ -154,41 +151,14 @@ impl Inner {
         }
     }
 
-    /// The id of the run's project: what keys each plugin's store and
-    /// blobs.
-    pub(super) fn project_id(&self) -> Option<&str> {
-        self.run["project"].as_str()
-    }
-
-    /// The run's project as a hook reads it (`env.project`): as the host
-    /// gave it, else under its id.
-    pub(super) fn project_at(&self) -> Option<crate::ProjectName> {
-        self.project.as_ref().map(crate::ProjectName::from)
-    }
-
-    pub(super) fn place(&self) -> crate::place::Place {
-        crate::place::Place {
-            owner: self.project.as_ref().map(|ctx| ctx.id),
-            actor: self.actor,
-        }
-    }
-
     fn context(&self, run: &RunId, turn: u32, active: &Active) -> Context {
-        let mut info = self.run.clone();
-        if let Some(info) = info.as_object_mut() {
-            info.insert("id".into(), json!(run.0.as_ref()));
-            info.insert("turn".into(), json!(turn));
-            // As an action of the run sees them: the run goes on, and
-            // whether the decider answers.
-            info.insert("live".into(), json!(true));
-            info.insert("decide".into(), json!(self.decide.is_some()));
-        }
+        let mut info = self.chat.info(run, self.decide.is_some());
+        info["turn"] = json!(turn);
+        info["live"] = json!(true);
         let name = &active.loaded.declaration.name;
         Context {
             run: info,
-            project: self
-                .project_at()
-                .map_or(Value::Null, |project| project.value()),
+            project: self.chat.label(),
             now: now(),
             settings: active.settings.clone(),
             state: Value::Null,
@@ -213,9 +183,9 @@ impl Inner {
         if !declaration.uses.store {
             return None;
         }
-        let project = self.project_id()?;
+        let project = self.chat.owner.id().to_string();
         let stores = self.stores.as_ref()?;
-        match stores.of(&declaration.name, project).await {
+        match stores.of(&declaration.name, &project).await {
             Ok(store) => Some(crate::runtime::StoreRef(store)),
             Err(error) => {
                 eprintln!("{}'s store in {project}: {error}", declaration.name);
@@ -249,9 +219,9 @@ impl Inner {
         if !declaration.uses.search {
             return None;
         }
-        let project = self.project_id()?;
+        let project = self.chat.owner.id().to_string();
         let searches = self.searches.as_ref()?;
-        match searches.of(&declaration.name, project) {
+        match searches.of(&declaration.name, &project) {
             Ok(index) => Some(crate::runtime::SearchRef(index)),
             Err(error) => {
                 eprintln!(
@@ -613,13 +583,8 @@ impl Inner {
         ctx: &PluginCtx,
     ) -> Mailbox {
         if active.loaded.declaration.hooks.view {
-            let mut run_base = match &self.run {
-                Value::Object(fields) => fields.clone(),
-                _ => serde_json::Map::new(),
-            };
-            run_base.insert("id".into(), json!(ctx.run.0));
-            run_base.insert("decide".into(), json!(self.decide.is_some()));
-            let project = self.project_at().map(|project| project.value());
+            let run_base = self.chat.info(&ctx.run, self.decide.is_some());
+            let project = self.chat.label();
             let active_ref = self.active.clone();
             let plugin_name = active.loaded.declaration.name.clone();
             let fallback_settings = active.settings.clone();
@@ -629,10 +594,8 @@ impl Inner {
                 .map(|dispatch| dispatch.registry.clone());
             mailbox = mailbox.drawing(Hook::View.path(), move || {
                 let mut run = run_base.clone();
-                run.insert(
-                    "turn".into(),
-                    json!(live_turn.load(std::sync::atomic::Ordering::Relaxed)),
-                );
+                run["turn"] =
+                    json!(live_turn.load(std::sync::atomic::Ordering::Relaxed));
                 let settings = active_ref
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -644,16 +607,13 @@ impl Inner {
                     crate::runtime::plan_models,
                     crate::registry::Registry::models_env,
                 );
-                let mut env = json!({
-                    "run": Value::Object(run),
+                json!({
+                    "run": run,
+                    "project": project,
                     "now": now(),
                     "settings": settings,
                     "models": models,
-                });
-                if let Some(project) = &project {
-                    env["project"] = project.clone();
-                }
-                env
+                })
             });
         }
         mailbox

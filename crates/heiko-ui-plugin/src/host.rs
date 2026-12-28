@@ -316,6 +316,21 @@ pub struct RunCtx {
 }
 
 impl RunCtx {
+    /// A private session with no checkout or host capabilities.
+    pub fn new(
+        owner: crate::agents::SessionOwner,
+        model: impl Into<String>,
+    ) -> Self {
+        Self {
+            owner,
+            model: model.into(),
+            checkout: None,
+            tier: None,
+            effort: None,
+            services: Services::default(),
+        }
+    }
+
     /// Whether this run executes through an external CLI agent runtime
     /// instead of heiko's in-process LLM + tool loop.
     pub fn is_external_agent(&self) -> bool {

@@ -123,12 +123,9 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
         .turn(|t| t.tool_call(tool, json!({})))
         .turn(|t| t.text("asked"));
     let store = memory_store();
-    let plugins = LuauPlugins::new(
-        block_on_io(registry.active()),
-        run_of("chat", "home", "m"),
-        None,
-    )
-    .with_dispatch(registry_dispatch(&registry, None));
+    let plugins =
+        LuauPlugins::new(block_on_io(registry.active()), &run_of("m"), None)
+            .with_dispatch(registry_dispatch(&registry, None));
     let agent = Agent::new(llm.clone()).plugin(plugins);
     let forms = registry.forms();
     let (events, run, errors) = block_on_io(async {
@@ -232,11 +229,8 @@ fn a_cancelled_run_stops_waiting_for_the_form() {
 fn a_tool_that_waits_for_the_person_is_the_models_alone() {
     let home = tempfile::tempdir().unwrap();
     let registry = registry(home.path());
-    let plugins = LuauPlugins::new(
-        block_on_io(registry.active()),
-        run_of("chat", "home", "m"),
-        None,
-    );
+    let plugins =
+        LuauPlugins::new(block_on_io(registry.active()), &run_of("m"), None);
     use heiko_agent::plugin::Plugin as _;
     let exposures: Vec<(String, heiko_agent::tool::Exposure)> = plugins
         .tools()
