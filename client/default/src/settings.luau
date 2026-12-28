@@ -6,6 +6,7 @@ local kit = require("./ui-kit")
 local registry = require("./ui-registry")
 
 export type SettingsState = {
+	can_go_back: boolean,
 	title: string,
 	framed: boolean,
 	slot: string?,
@@ -63,10 +64,17 @@ local function render(window: heiko.Window, children: heiko.RootChildren, naviga
 	local body: heiko.Piece = if content ~= nil
 		then content
 		else ui.text(if message ~= nil then message else "This settings page is unavailable.")
-	if settings ~= nil and settings.framed then
-		return ui.with_header(kit.heading(settings.title), body)
+	if settings == nil then
+		return body
 	end
-	return body
+	local header: { heiko.Piece } = {}
+	if settings.can_go_back then
+		table.insert(header, ui.button("Back", kit.dispatch({ kind = "back" }), "plugin-page-back"))
+	end
+	if settings.framed then
+		table.insert(header, kit.heading(settings.title))
+	end
+	return if #header == 0 then body else ui.with_header(kit.row(header, "normal"), body)
 end
 
 return table.freeze({ render = render })

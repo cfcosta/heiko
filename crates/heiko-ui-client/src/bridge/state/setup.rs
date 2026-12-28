@@ -177,6 +177,7 @@ pub struct RepositoryAddState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SettingsPanelState {
+    pub can_go_back: bool,
     pub title: String,
     pub framed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

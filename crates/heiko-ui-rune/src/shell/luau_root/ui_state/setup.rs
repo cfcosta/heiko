@@ -468,10 +468,13 @@ fn capture_settings(
             && params.contains_key(ENTRY)
             && params.get("page").is_none_or(|page| page == "settings"));
 
+    let can_go_back = !super::super::phone_layout(state)
+        && state.with_workspace(|ws| ws.can_go_back());
     let panel = |title: String,
                  framed: bool,
                  slot: Option<&'static str>,
                  message: Option<String>| SettingsPanelState {
+        can_go_back,
         title,
         framed,
         slot,

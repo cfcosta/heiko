@@ -261,6 +261,17 @@ local function virtual_issues(
 	})
 end
 
+local function column_button(column: any): heiko.Piece
+	return ui.style(
+		ui.button(
+			column.title,
+			kit.dispatch({ kind = "issues_board_column", column = column.id }),
+			"issues-column-" .. column.id
+		),
+		{ selected = column.selected, variant = "tab", badge = tostring(column.count) }
+	)
+end
+
 local function render(
 	legacy_board: any,
 	window: heiko.Window,
@@ -399,17 +410,7 @@ local function render(
 	if compact and board.mode == "board" and #board.columns > 0 then
 		local col_buttons: { heiko.Piece } = {}
 		for _, col in board.columns do
-			table.insert(
-				col_buttons,
-				ui.style(
-					ui.button(
-						col.title,
-						kit.dispatch({ kind = "issues_board_column", column = col.id }),
-						"issues-column-" .. col.id
-					),
-					{ selected = col.selected, variant = "tab", badge = tostring(col.count) }
-				)
-			)
+			table.insert(col_buttons, column_button(col))
 		end
 		-- As many column tabs on a line as the width holds: one row of
 		-- them all runs past a phone's edge.
@@ -502,14 +503,7 @@ local function render(
 
 	local sections: { heiko.Piece } = {}
 	for _, col in board.columns do
-		local col_header = ui.style(
-			ui.row({
-				kit.body(col.title),
-				kit.mono(tostring(col.count)),
-			}),
-			{ spacing = "small", align = "center" }
-		)
-		local children_in_col: { heiko.Piece } = { col_header }
+		local children_in_col: { heiko.Piece } = { column_button(col) }
 		local items = by_column[col.id] or {}
 		if #items == 0 then
 			table.insert(children_in_col, ui.style(ui.stack({}), { surface = "drop_zone" }))

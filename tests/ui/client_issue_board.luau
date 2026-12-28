@@ -111,7 +111,19 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			assert(graph_route:find('"view": "graph"', 1, true), "exact graph view param: " .. graph_route)
 			assert(graph_route:find('"project": "personal"', 1, true), "exact graph project param: " .. graph_route)
 			require_client_root(app)
-			t.equal(#app:take_events(), 0, "opening Graph emits no stray workspace events")
+			local events = app:take_events()
+			t.equal(#events, 1, "opening Graph only fetches the contributed page")
+			local fetch = assert(events[1].PluginFetch, "Graph must fetch its plugin page")
+			t.equal(fetch.plugin, "heiko-luau-plugins")
+			t.equal(fetch.action.act, "page")
+			t.equal(fetch.action.plugin, "heiko-issues")
+			t.equal(fetch.action.page, "board")
+			t.equal(fetch.action.params, {
+				entry = "heiko-issues",
+				page = "board",
+				project = "personal",
+				view = "graph",
+			})
 			app:assert_layout_clean()
 
 			-- Back from Graph restores the exact Issues route (List, column, filters).
