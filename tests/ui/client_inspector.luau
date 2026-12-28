@@ -11,8 +11,8 @@ local function setup_catalog(app)
 			{
 				id = "proj-a",
 				name = "Alpha",
-				repositories = {
-					{ id = "repo-1", name = "demo-repo", trunk = "main" },
+				repos = {
+					{ id = "repo-1", name = "demo-repo", branch = "main" },
 				},
 			},
 		},
@@ -44,6 +44,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 
 	app:seed_run({
 		id = "run-insp",
+		repo = "repo-1",
 		title = "Inspector target run",
 		project = "proj-a",
 		inbox_status = "waiting",
@@ -57,6 +58,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 
 	-- Desktop pane is open by default with Details selected and Events collapsed.
 	t.equal(has_text_substr(app, "Status", 1100), true, "desktop inspector renders status row")
+	t.equal(has_text_substr(app, "demo-repo", 1100), true, "shows the attached checkout by name")
 	t.equal(has_text_substr(app, "Agent", 1100), true, "desktop inspector renders agent row")
 	t.equal(has_text_substr(app, "Context", 1100), true, "desktop inspector renders context row")
 	t.equal(has_text_substr(app, "User: Inspector unique prompt text", 1100), false, "Events starts collapsed")
@@ -125,9 +127,9 @@ t.screen("client_inspector isolates switched runs, keeps composer working, and p
 		prompt = "beta-visible-prompt",
 	})
 
-	click_button(app, "Secret Alpha", 244)
-	click_button(app, "Open the run", 244)
+	click_button(app, "Secret Alpha")
 	app:assert_route('Run(RunId("run-secret-a"))')
+	t.equal(has_text_substr(app, "Private directory", 1100), true, "a standalone chat has no checkout")
 	click_button_prefix(app, "Events (", 1100)
 	t.equal(has_text_substr(app, "alpha-private-secret-output", 1100), true, "run A events show run A prompt")
 

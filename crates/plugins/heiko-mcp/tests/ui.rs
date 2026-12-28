@@ -1446,9 +1446,6 @@ impl heiko_ui_plugin::client_surface::ClientSurfaceHost for McpInboxHost {
     ) -> Option<heiko_ui_plugin::step::Step> {
         None
     }
-    fn resolve_repo_name(&self, repo_id: &str) -> String {
-        repo_id.to_owned()
-    }
     fn active_project_id(&self) -> Option<String> {
         Some(self.project.clone())
     }

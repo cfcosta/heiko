@@ -1445,7 +1445,7 @@ impl HeadlessWorkspace {
     pub fn project_of(&self, run: &RunView) -> ProjectId {
         let catalog = &self.synced.catalog;
         if let Some(home) =
-            run.repos.first().and_then(|id| catalog.repo_by_id(id))
+            run.checkout.as_ref().and_then(|id| catalog.repo_by_id(id))
         {
             return home.project.clone();
         }
@@ -2400,7 +2400,7 @@ mod inbox_scope_tests {
         let mut run = RunView::new(run_id(id), id, "coder", "test");
         run.project = ProjectId::from(project);
         if let Some(repo_id) = repo {
-            run.repos.push(RepoId(repo_id.into()));
+            run.checkout = Some(RepoId(repo_id.into()));
         }
         run.status = RunStatus::Running;
         run.items.push(Item::Text("Waiting for reply".into()));

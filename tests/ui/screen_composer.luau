@@ -270,9 +270,9 @@ t.screen("composer speed follows the model catalog and is independent of effort"
 			{ id = "acme", name = "acme", repos = { { name = "acme/api", branch = "main" } } },
 		},
 	})
-	app:click("Get started")
-	app:click("Continue")
-	app:click("Skip for now")
+	app:host_update({ History = json.decode("[]") })
+	app:open("client-inbox")
+	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
 	app:click("composer-speed-picker")
 	app:assert_visible("speed-picker-popover")
@@ -374,9 +374,9 @@ t.screen("creating a run from NewRun auto-navigates to the created run on HostUp
 			{ id = "acme", name = "acme", repos = { { name = "acme/api", branch = "main" } } },
 		},
 	})
-	app:click("Get started")
-	app:click("Continue")
-	app:click("Skip for now")
+	app:host_update({ History = json.decode("[]") })
+	app:open("client-inbox")
+	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
 	app:take_events()
 

@@ -36,7 +36,6 @@ use uuid::Uuid;
 
 use crate::{
     RuneShellState,
-    format::resolve_run_repository_names,
     plugins::{contributions_by, is_plugin_disabled},
     shell::luau_root::{
         plugin_helpers::{
@@ -73,14 +72,6 @@ fn build_surface_run(
     run_id: &RunId,
 ) -> Option<SurfaceRun> {
     let run = workspace.synced.runs.iter().find(|r| r.id == *run_id)?;
-    let resolved = resolve_run_repository_names(
-        &run.repos,
-        &workspace.synced.catalog.repos,
-    );
-    let mut repo_names = BTreeMap::new();
-    for (repo_id, name) in run.repos.iter().zip(resolved) {
-        repo_names.insert(repo_id.0.clone(), name);
-    }
     let tool_cards = run
         .items
         .iter()
@@ -94,9 +85,10 @@ fn build_surface_run(
         project: run.project.as_str().to_owned(),
         is_live: run.status.is_live(),
         title: run.title.clone(),
-        repo_ids: run.repos.clone(),
-        repo_names,
-        heads: run.heads.clone(),
+        checkout: run
+            .checkout
+            .as_ref()
+            .map(|id| workspace.synced.catalog.checkout_name(id).to_owned()),
         tool_cards,
         plugin_states: run.plugin_states.clone(),
     })
@@ -196,18 +188,6 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
             .into_iter()
             .next()
             .map(|(_, step)| step)
-    }
-
-    fn resolve_repo_name(&self, repo_id: &str) -> String {
-        self.state.with_workspace(|ws| {
-            ws.synced
-                .catalog
-                .repos
-                .iter()
-                .find(|r| r.id.0 == repo_id)
-                .map(|r| r.name.clone())
-                .unwrap_or_else(|| repo_id.to_owned())
-        })
     }
 
     fn active_project_id(&self) -> Option<String> {
@@ -364,10 +344,6 @@ impl ClientSurfaceHost for RuneActionHost<'_> {
 
     fn step_contribution(&self, run_id: &RunId, call_id: &str) -> Option<Step> {
         RuneSurfaceHost { state: self.state }.step_contribution(run_id, call_id)
-    }
-
-    fn resolve_repo_name(&self, repo_id: &str) -> String {
-        RuneSurfaceHost { state: self.state }.resolve_repo_name(repo_id)
     }
 
     fn active_project_id(&self) -> Option<String> {

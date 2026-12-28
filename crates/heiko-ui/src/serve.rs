@@ -1065,7 +1065,7 @@ mod tests {
         let mut main_view =
             RunView::new(main_id.clone(), "Main chat", "coder", "gpt-5.5")
                 .in_repo("api");
-        main_view.repos = vec![r0.id.clone(), r1.id.clone()];
+        main_view.checkout = Some(r0.id.clone());
         main_view.update(RunUpdate::User("build it".into()));
         h.add_run("seed main", main_view);
 
@@ -1120,7 +1120,7 @@ mod tests {
                         "gpt-5.5",
                     )
                     .in_repo("api");
-                    other.repos = vec![r0.id.clone(), r1.id.clone()];
+                    other.checkout = Some(r1.id.clone());
                     other.update(RunUpdate::User(format!("try {step}")));
                     h.add_run("other run", other);
                     h.end_run("other end", &other_id, StopReason::Stop, 0.02);

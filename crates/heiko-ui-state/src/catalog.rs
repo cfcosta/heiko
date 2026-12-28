@@ -161,6 +161,11 @@ impl Catalog {
         self.repos.iter().find(|repo| &repo.id == id)
     }
 
+    /// A removed checkout still has a stable id in history.
+    pub fn checkout_name<'a>(&'a self, id: &'a RepoId) -> &'a str {
+        self.repo_by_id(id).map_or(&id.0, |repo| &repo.name)
+    }
+
     /// The person's repositories, in the list's order: heiko's own,
     /// removed ones and those of a hidden project are left out.
     pub fn listed(&self) -> impl Iterator<Item = &Repo> {

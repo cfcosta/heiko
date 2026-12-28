@@ -40,7 +40,7 @@ fn test_run(id: &str, project: &str, repo: &str, replies: usize) -> RunView {
     let mut run =
         RunView::new(RunId(id.into()), format!("Run {id}"), "coder", "model-a");
     run.project = ProjectId(project.into());
-    run.repos = vec![RepoId(repo.into())];
+    run.checkout = Some(RepoId(repo.into()));
     for n in 0..replies {
         run.items.push(Item::Text(format!("reply {n}")));
         run.items.push(Item::TurnEnd { turn: n as u32 + 1 });

@@ -182,11 +182,11 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
             })
             .unwrap_or_default();
         let branch = run
-            .repos
-            .first()
+            .checkout
+            .as_ref()
             .and_then(|id| workspace.synced.catalog.repo_by_id(id))
             .and_then(|repo| repo.trunk.clone())
-            .unwrap_or_else(|| "main".to_owned());
+            .unwrap_or_default();
         let can_cancel = run.status.is_live();
         let cancelling =
             can_cancel && state.cancelling_runs.contains(run.id.0.as_ref());

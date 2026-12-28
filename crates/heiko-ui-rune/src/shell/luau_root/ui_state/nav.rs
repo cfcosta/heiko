@@ -322,28 +322,22 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<HistoryState> {
     let rows: Vec<HistoryRow> = scoped
         .iter()
         .map(|(run, project_id)| {
-            let (repository, branch) = run
-                .repos
-                .first()
-                .and_then(|id| catalog.repo_by_id(id))
-                .map(|repo| {
-                    (
-                        repo.name.as_str(),
-                        repo.trunk.as_deref().unwrap_or("main"),
-                    )
-                })
-                .unwrap_or_else(|| {
-                    (
-                        if project_id.is_empty() {
-                            "workspace"
-                        } else {
-                            project_id.as_str()
-                        },
-                        "main",
-                    )
-                });
             let tokens_used = run.context.used.max(run.usage.tokens);
-            let subtitle = format!("{repository} · {branch} · {}", run.model);
+            let subtitle = match &run.checkout {
+                None => run.model.clone(),
+                Some(id) => {
+                    let repository = catalog.checkout_name(id);
+                    match catalog
+                        .repo_by_id(id)
+                        .and_then(|repo| repo.trunk.as_deref())
+                    {
+                        Some(branch) => {
+                            format!("{repository} · {branch} · {}", run.model)
+                        }
+                        None => format!("{repository} · {}", run.model),
+                    }
+                }
+            };
             HistoryRow {
                 id: run.id.0.to_string(),
                 project: display(project_id, 120),

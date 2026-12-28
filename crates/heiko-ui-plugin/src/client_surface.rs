@@ -18,7 +18,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub use crate::view_types::{Project, ToolCard, ToolState};
-use crate::{PluginValue, RepoId, step::Step, tree::Node};
+use crate::{PluginValue, step::Step, tree::Node};
 
 /// Single shared label byte limit for client surface projections.
 pub const MAX_LABEL_BYTES: usize = 256;
@@ -152,9 +152,8 @@ pub struct SurfaceRun {
     pub project: String,
     pub is_live: bool,
     pub title: String,
-    pub repo_ids: Vec<RepoId>,
-    pub repo_names: BTreeMap<String, String>,
-    pub heads: BTreeMap<String, String>,
+    /// Resolved by the host, or absent for a private directory.
+    pub checkout: Option<String>,
     pub tool_cards: Vec<ToolCard>,
     pub plugin_states: BTreeMap<String, PluginValue>,
 }
@@ -245,7 +244,6 @@ pub trait ClientSurfaceHost {
     fn fetched_tree(&self, plugin: &str, key: &str)
     -> Option<FetchedTreeState>;
     fn step_contribution(&self, run_id: &RunId, call_id: &str) -> Option<Step>;
-    fn resolve_repo_name(&self, repo_id: &str) -> String;
     fn active_project_id(&self) -> Option<String>;
     fn project_row(&self, project_id: &str) -> Option<Project>;
     fn synced_runs(&self) -> Vec<SurfaceRunSummary>;
@@ -816,9 +814,7 @@ mod tests {
             project: String::new(),
             is_live: true,
             title: "Prop run".into(),
-            repo_ids: Vec::new(),
-            repo_names: BTreeMap::new(),
-            heads: BTreeMap::new(),
+            checkout: None,
             tool_cards: entries
                 .iter()
                 .map(|(id_num, matches)| {

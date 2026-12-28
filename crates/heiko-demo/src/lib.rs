@@ -286,7 +286,6 @@ fn rotation_jitter() -> RunView {
     let base = retry_after();
     view.limits = base.limits;
     view.context = base.context;
-    view.enter(heiko_ui_plugin::RepoId("heiko-plugins".into()));
     view
 }
 
@@ -2178,7 +2177,9 @@ mod tests {
         runs.extend(history());
         for run in &runs {
             assert!(
-                catalog.repo_by_id(&run.repos[0]).is_some(),
+                run.checkout
+                    .as_ref()
+                    .is_some_and(|id| catalog.repo_by_id(id).is_some()),
                 "{}",
                 run.title
             );

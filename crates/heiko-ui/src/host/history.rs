@@ -69,7 +69,7 @@ pub(super) async fn stored_view(
     }
     if let Some(start) = start {
         view.project = start.origin.owner.scope();
-        view.repos = start.origin.checkout.into_iter().collect();
+        view.checkout = start.origin.checkout;
         view.issue = start.issue;
         if let Some(plan) = start.plan {
             view.set_base_plan(&plan);
@@ -133,7 +133,7 @@ impl Host {
         let mut views = history(&self.store).await?;
         // A failed start can leave a row before there is any user input or owner.
         views.retain(|view| {
-            !(view.repos.is_empty()
+            !(view.checkout.is_none()
                 && view.project.as_str().is_empty()
                 && !view
                     .items

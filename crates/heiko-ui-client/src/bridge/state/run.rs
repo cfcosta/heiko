@@ -275,11 +275,13 @@ pub struct InspectorDetailsView {
     pub status: &'static str,
     pub turns: usize,
     pub model: String,
-    pub mode: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
     pub agent: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    pub repositories: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<String>,
     pub tokens: String,
     pub limits: Vec<InspectorLimitView>,
 }

@@ -84,11 +84,9 @@ pub struct RunView {
     #[n(4)]
     #[serde(default)]
     pub project: heiko_ui_plugin::ProjectId,
-    /// The repositories the run works in, its home first; none when the
-    /// host did not say.
+    /// This session owns at most one checkout.
     #[n(5)]
-    #[serde(default)]
-    pub repos: Vec<heiko_ui_plugin::RepoId>,
+    pub checkout: Option<heiko_ui_plugin::RepoId>,
     /// The id of the issue the run works on (ADR 0075), once the host
     /// said: the plugin that keeps the project's issues knows the rest
     /// ([`heiko_ui_plugin::points::ISSUES`]).
@@ -155,14 +153,6 @@ pub struct RunView {
 }
 
 impl RunView {
-    /// Lets the run into `repo` too: it works there beside its home.
-    /// One it works in already stays once.
-    pub fn enter(&mut self, repo: heiko_ui_plugin::RepoId) {
-        if !self.repos.contains(&repo) {
-            self.repos.push(repo);
-        }
-    }
-
     /// Removes pending context-rewrite keys for plugins matching `drop`.
     pub(crate) fn strip_pending_rewrites(
         &mut self,
@@ -181,7 +171,7 @@ impl RunView {
         heiko_ui_plugin::RunInfo {
             id: self.id.clone(),
             project: self.project.clone(),
-            repos: self.repos.clone(),
+            checkout: self.checkout.clone(),
             issue: self.issue.clone(),
             live: self.status.is_live(),
             title: self.title.clone(),

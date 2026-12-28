@@ -5,7 +5,6 @@ pub(crate) use heiko_ui_shell::format::{
     format_retry_label,
     format_stop_notice,
     format_tokens,
-    resolve_run_repository_names,
 };
 
 use crate::state::{RuneShellState, ShellLayout};

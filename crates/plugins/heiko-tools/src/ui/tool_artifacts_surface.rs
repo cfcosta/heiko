@@ -448,23 +448,14 @@ fn capture_view(
     host: &dyn ClientSurfaceHost,
 ) -> Option<(RunId, View, Vec<MountedNativeSlot>)> {
     let run = host.active_run()?;
-    let default_root = run
-        .repo_ids
-        .first()
-        .map(|id| {
-            run.repo_names
-                .get(id.0.as_str())
-                .cloned()
-                .unwrap_or_else(|| host.resolve_repo_name(id.0.as_str()))
-        })
-        .unwrap_or_else(|| "workspace".to_owned());
+    let default_root = run.checkout.as_deref().unwrap_or("workspace");
 
     let mut slots = Vec::new();
     let edits: Vec<EditCard> = unique_tool_cards(&run, MAX_EDITS, |c| {
         matches!(c.tool.as_str(), "edit" | "write")
     })
     .into_iter()
-    .filter_map(|card| project_edit_card(card, &default_root, &mut slots))
+    .filter_map(|card| project_edit_card(card, default_root, &mut slots))
     .collect();
 
     let tools_state: State = run.plugin_state(OWNER);

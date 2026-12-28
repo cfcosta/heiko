@@ -37,7 +37,7 @@ impl RunView {
             agent: agent.into(),
             model: model.into(),
             project: Default::default(),
-            repos: Vec::new(),
+            checkout: None,
             issue: None,
             status: RunStatus::Planning,
             turn: 0,
@@ -291,7 +291,7 @@ impl RunView {
     pub fn set_base_plan(&mut self, plan: &heiko_ui_plugin::SessionPlan) {
         self.model.clone_from(&plan.choice.model);
         self.context.window = plan.window;
-        let checkout = !self.repos.is_empty();
+        let checkout = self.checkout.is_some();
         let field = |name: &str, value: &str, set_by: Option<&str>| PlanField {
             name: name.into(),
             value: value.into(),
@@ -357,7 +357,7 @@ impl RunView {
     /// The run, of the project and in the repositories `other` is.
     pub fn in_run_of(mut self, other: &Self) -> Self {
         self.project = other.project.clone();
-        self.repos = other.repos.clone();
+        self.checkout.clone_from(&other.checkout);
         self
     }
 
@@ -369,7 +369,7 @@ impl RunView {
         repo: impl Into<String>,
     ) -> Self {
         self.project = heiko_ui_plugin::ProjectId(project.into());
-        self.repos = vec![heiko_ui_plugin::RepoId(repo.into())];
+        self.checkout = Some(heiko_ui_plugin::RepoId(repo.into()));
         self
     }
 

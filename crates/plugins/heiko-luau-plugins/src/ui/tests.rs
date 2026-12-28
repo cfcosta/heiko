@@ -52,7 +52,7 @@ fn an_ask_draws_its_buttons_while_it_waits() {
         run: RunInfo {
             id: RunId("r1".into()),
             project: "home".into(),
-            repos: vec![heiko_ui_plugin::RepoId("home".into())],
+            checkout: Some(heiko_ui_plugin::RepoId("home".into())),
             issue: None,
             live,
             title: String::new(),
@@ -1728,7 +1728,7 @@ fn the_host_names_the_projects_and_the_plugins_repositorys_own() {
     let run = |id: &str, project: &str| RunInfo {
         id: RunId(id.into()),
         project: project.into(),
-        repos: Vec::new(),
+        checkout: None,
         issue: None,
         live: false,
         title: format!("chat {id}"),

@@ -381,7 +381,7 @@ pub(in crate::shell::luau_root) fn offers_review(
     pr: Option<&PullRequest>,
 ) -> bool {
     pr.is_some()
-        || (!run.repos.is_empty()
+        || (run.checkout.is_some()
             && !run.status.is_live()
             && run.ending.is_none())
 }

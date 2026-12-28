@@ -16,8 +16,7 @@ pub struct RunInfo {
     pub id: RunId,
     /// The project it belongs to.
     pub project: crate::ProjectId,
-    /// The repositories it works in, its home first.
-    pub repos: Vec<crate::RepoId>,
+    pub checkout: Option<crate::RepoId>,
     /// The id of the issue it works on (ADR 0075), once it has one: the
     /// plugin that keeps the project's issues knows the rest
     /// ([`crate::points::ISSUES`]).

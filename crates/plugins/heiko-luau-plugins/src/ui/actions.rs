@@ -228,7 +228,7 @@ impl RunAt {
     pub(super) fn of(run: &RunInfo) -> Self {
         Self {
             project: Some(run.project.0.clone()),
-            repos: run.repos.iter().map(|repo| repo.0.to_string()).collect(),
+            repos: run.checkout.iter().map(|repo| repo.0.to_string()).collect(),
         }
     }
 }

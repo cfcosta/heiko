@@ -39,12 +39,7 @@ use super::{
 };
 use crate::{
     RuneShellState,
-    format::{
-        format_retry_label,
-        format_stop_notice,
-        format_tokens,
-        resolve_run_repository_names,
-    },
+    format::{format_retry_label, format_stop_notice, format_tokens},
     plugins::contributions_by,
     shell::luau_root::{
         MAX_LABEL_BYTES,
@@ -64,7 +59,6 @@ const MAX_URL_BYTES: usize = 2048;
 const MAX_TEXT_ROWS: usize = 64;
 const MAX_PLUGIN_SLOTS_PER_POINT: usize = 8;
 const MAX_EVENTS: usize = 64;
-const MAX_REPOS: usize = 16;
 const METER_TICKS: usize = 24;
 const CONTEXT_SLOT: &str = "native/transcript-context";
 
@@ -74,24 +68,17 @@ pub(super) fn insert(
     allows_inspector: bool,
     inspector_drawer_open: bool,
 ) {
-    let Some((project_id, run, repositories)) =
-        state.with_workspace(|workspace| {
-            let Route::Run(_) = workspace.route() else {
-                return None;
-            };
-            let run = workspace.selected_client_run().run()?.clone();
-            let mut repositories = resolve_run_repository_names(
-                &run.repos,
-                &workspace.synced.catalog.repos,
-            );
-            repositories.truncate(MAX_REPOS);
-            Some((
-                workspace.active_project_id().map(|id| id.0),
-                run,
-                repositories,
-            ))
-        })
-    else {
+    let Some((project_id, run, checkout)) = state.with_workspace(|workspace| {
+        let Route::Run(_) = workspace.route() else {
+            return None;
+        };
+        let run = workspace.selected_client_run().run()?.clone();
+        let checkout = run
+            .checkout
+            .as_ref()
+            .map(|id| capped(workspace.synced.catalog.checkout_name(id), 128));
+        Some((workspace.active_project_id().map(|id| id.0), run, checkout))
+    }) else {
         return;
     };
     let project = project_id.as_deref();
@@ -117,7 +104,7 @@ pub(super) fn insert(
             state,
             project,
             &run,
-            repositories,
+            checkout,
             allows_inspector,
             inspector_drawer_open,
         ),
@@ -691,7 +678,7 @@ fn capture_inspector(
     state: &RuneShellState,
     project: Option<&str>,
     live_run: &RunView,
-    repositories: Vec<String>,
+    checkout: Option<String>,
     allows_inspector: bool,
     inspector_drawer_open: bool,
 ) -> InspectorState {
@@ -774,18 +761,18 @@ fn capture_inspector(
                     meter: format_meter_ratio(m.share),
                 })
                 .collect();
-            let repos = repositories
-                .into_iter()
-                .map(|repo| capped(&repo, 128))
-                .collect();
             details = Some(InspectorDetailsView {
                 status,
                 turns,
                 model: capped(model, 128),
-                mode: state.selected_effort.label(),
+                mode: live_run
+                    .plan
+                    .iter()
+                    .find(|field| field.name == "reasoning")
+                    .map(|field| capped(&field.value, 64)),
                 agent: capped(agent, 64),
                 error: terminal_error,
-                repositories: repos,
+                checkout,
                 tokens: format_tokens(tokens_used),
                 limits,
             });

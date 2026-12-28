@@ -467,7 +467,7 @@ fn a_chat_of_a_project_with_no_repository_goes_on() {
     let history = host.block_on(host.history()).unwrap();
     let stored = history.iter().find(|run| run.id == view.id).unwrap();
     assert_eq!(stored.project, project);
-    assert!(stored.repos.is_empty());
+    assert!(stored.checkout.is_none());
     assert!(stored.items.contains(&Item::User("and more".into())));
 }
 
@@ -516,7 +516,7 @@ fn runs_come_back_under_their_repository() {
 /// The name of the repository `view` is at home in, as `host` lists it.
 fn home_of(host: &Host, view: &heiko_ui_state::view::RunView) -> String {
     let catalog = host.block_on(host.catalog());
-    let home = view.repos.first().expect("a run has a home");
+    let home = view.checkout.as_ref().expect("a run has a home");
     catalog.repo_by_id(home).expect("listed").name.clone()
 }
 
@@ -1531,7 +1531,7 @@ fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
         .unwrap();
     finish_run(&host, &mut events, &view.id);
     assert_eq!(view.project, id.scope());
-    assert!(view.repos.is_empty());
+    assert!(view.checkout.is_none());
     host.block_on(host.plugin_act(
         heiko_agents::NAME,
         serde_json::json!({"act":"rename","agent":id,"name":"watch"}),

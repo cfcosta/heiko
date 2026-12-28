@@ -101,9 +101,6 @@ impl ClientSurfaceHost for CardSurfaceHost {
     ) -> Option<heiko_ui_plugin::step::Step> {
         None
     }
-    fn resolve_repo_name(&self, repo_id: &str) -> String {
-        repo_id.to_owned()
-    }
     fn active_project_id(&self) -> Option<String> {
         None
     }
@@ -125,9 +122,7 @@ fn capture_card(data: CallData, state: ToolState) -> Value {
             project: "proj".into(),
             is_live: true,
             title: "t".into(),
-            repo_ids: Vec::new(),
-            repo_names: BTreeMap::new(),
-            heads: BTreeMap::new(),
+            checkout: None,
             tool_cards: vec![ToolCard {
                 call_id: CALL.into(),
                 tool: "codemode".into(),

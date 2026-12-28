@@ -1706,7 +1706,7 @@ impl Host {
         )
         .started("just now");
         view.project = run.project.id.clone();
-        view.repos = run.checkout.iter().map(|repo| repo.id.clone()).collect();
+        view.checkout = run.checkout.as_ref().map(|repo| repo.id.clone());
         view.issue = self.session_of(&view.id).issue;
         if !prompt.text.trim().is_empty() {
             view.push_user(prompt.text.clone());

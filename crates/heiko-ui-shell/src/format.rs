@@ -86,26 +86,6 @@ pub fn format_stop_notice(
     }
 }
 
-/// Resolves display names for a run's own repository membership against the
-/// catalog without falling back to unrelated catalog repositories.
-pub fn resolve_run_repository_names(
-    repo_ids: &[heiko_ui_plugin::RepoId],
-    catalog_repos: &[heiko_ui_state::catalog::Repo],
-) -> Vec<String> {
-    repo_ids
-        .iter()
-        .map(|id| {
-            catalog_repos
-                .iter()
-                .find(|r| r.id == *id)
-                .map(|r| r.name.as_str())
-                .filter(|name| !name.is_empty())
-                .unwrap_or(id.0.as_str())
-                .to_owned()
-        })
-        .collect()
-}
-
 pub fn content_width_for(screen_width: f32, is_phone: bool) -> f32 {
     if is_phone {
         (screen_width - 8.0 * UNIT).max(200.0)

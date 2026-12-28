@@ -75,7 +75,7 @@ pub(crate) fn started(
 ) -> HostUpdate {
     let mut run = RunView::new(RunId(id.into()), id, "coder", "model");
     run.project = ProjectId::from(project);
-    run.repos = vec![RepoId(format!("org/{project}"))];
+    run.checkout = Some(RepoId(format!("org/{project}")));
     HostUpdate::started(run, request.map(str::to_owned))
 }
 

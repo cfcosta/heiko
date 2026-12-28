@@ -570,7 +570,7 @@ fn repo_runs(
         .filter(|run| {
             !workspace.synced.closed.contains(&run.id)
                 && run.ending.is_none()
-                && run.repos.contains(&repo.id)
+                && run.checkout.as_ref() == Some(&repo.id)
         })
         .map(|run| RepositoryRunSummary {
             title: capped(&run.title, 80),

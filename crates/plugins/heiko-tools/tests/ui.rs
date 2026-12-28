@@ -78,9 +78,6 @@ impl ClientSurfaceHost for ArtifactsHost {
     ) -> Option<heiko_ui_plugin::step::Step> {
         None
     }
-    fn resolve_repo_name(&self, repo_id: &str) -> String {
-        repo_id.to_owned()
-    }
     fn active_project_id(&self) -> Option<String> {
         None
     }
@@ -130,9 +127,7 @@ fn only_a_successful_result_with_a_diff_mounts_a_diff_slot() {
             project: "proj".into(),
             is_live: true,
             title: "t".into(),
-            repo_ids: Vec::new(),
-            repo_names: BTreeMap::new(),
-            heads: BTreeMap::new(),
+            checkout: None,
             tool_cards: vec![
                 make_card("c-ok", Some(json!({ "diff": diff })), false),
                 make_card("c-err", Some(json!({ "diff": diff })), true),
@@ -181,9 +176,7 @@ fn artifact_grant_fold_reloads_and_surface_projects_bounded_metadata() {
             project: "proj".into(),
             is_live: true,
             title: "t".into(),
-            repo_ids: Vec::new(),
-            repo_names: BTreeMap::new(),
-            heads: BTreeMap::new(),
+            checkout: None,
             tool_cards: Vec::new(),
             plugin_states: BTreeMap::from([(
                 NAME.to_owned(),

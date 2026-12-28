@@ -69,7 +69,7 @@ local function detail_body(
 			meta_row("Status", ui.style(ui.text(kit.run_label(details.status)), status_style)),
 			meta_row("Turn", kit.body(tostring(details.turns))),
 			meta_row("Model", ui.badge(details.model)),
-			meta_row("Mode", ui.badge(details.mode)),
+			meta_row("Reasoning", ui.badge(details.mode or "—")),
 			meta_row("Agent", kit.body(details.agent)),
 		}
 		if type(details.started) == "string" and #details.started > 0 then
@@ -86,15 +86,9 @@ local function detail_body(
 		end
 		table.insert(sections, kit.stack(meta_items, "normal"))
 
-		local repo_items: { heiko.Piece } = {}
-		if #details.repositories == 0 then
-			table.insert(repo_items, meta_row("Repositories", kit.caption("None")))
-		else
-			table.insert(repo_items, kit.caption("Repositories"))
-			for _, repo in details.repositories do
-				table.insert(repo_items, ui.style(ui.text(repo), { text = "body", icon = "fork" }))
-			end
-		end
+		local repo_items: { heiko.Piece } = {
+			meta_row("Checkout", if details.checkout then kit.body(details.checkout) else kit.caption("Private directory")),
+		}
 		if
 			chrome ~= nil
 			and chrome.available

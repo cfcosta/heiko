@@ -1657,7 +1657,7 @@ fn check(machine: &mut Machine) {
     let views = host.block_on(host.history()).unwrap();
     let home_of = |run: &RunId| {
         let view = views.iter().find(|view| view.id == *run)?;
-        Some(catalog.repo_by_id(view.repos.first()?)?.name.clone())
+        Some(catalog.repo_by_id(view.checkout.as_ref()?)?.name.clone())
     };
     for (run, repo) in &machine.elsewhere {
         assert_eq!(home_of(run).as_deref(), Some(&**repo), "{}", run.0);
@@ -1695,7 +1695,7 @@ fn check(machine: &mut Machine) {
         .collect();
     assert_eq!(visible, started, "history differs from admitted sessions");
     for view in &views {
-        let home = view.repos.first().expect("a run has a home");
+        let home = view.checkout.as_ref().expect("a run has a home");
         let repo = catalog.repo_by_id(home).expect("its home is listed");
         // Its project is the one its home is in now.
         assert!(
@@ -1756,7 +1756,7 @@ fn a_chat_cut_off_before_its_first_answer_is_at_home() {
     let catalog = host.block_on(host.catalog());
     let home = catalog.repo(REPO).unwrap();
     assert!(catalog.repo("repo-b").is_some());
-    assert_eq!(view.repos, [home.id.clone()]);
+    assert_eq!(view.checkout.as_ref(), Some(&home.id));
     assert_eq!(view.project, home.project, "and of its project");
 }
 
