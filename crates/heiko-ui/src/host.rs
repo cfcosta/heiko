@@ -1975,22 +1975,6 @@ mod tests {
         let path = PathBuf::from(format!("/home/p/{name}"));
         let kind = tc.draw(gs::integers::<u8>().max_value(3));
         let text = || gs::from_regex("[a-z0-9-]{1,8}").fullmatch(true);
-        let local = (kind == 2).then(|| Local {
-            main_dir: PathBuf::from(format!("/data/local/{n}/main")),
-            runs_dir: PathBuf::from(format!(
-                "/data/local/{n}/runs/{}",
-                tc.draw(text())
-            )),
-            push: if tc.draw(gs::booleans()) {
-                PushTo::Forge(
-                    format!("org-{}/{}", tc.draw(text()), tc.draw(text()))
-                        .parse()
-                        .unwrap(),
-                )
-            } else {
-                PushTo::Nowhere
-            },
-        });
         Listed {
             id: RepoId(tc.draw(text())),
             name,
@@ -2002,7 +1986,19 @@ mod tests {
                 },
                 1 => RepoSource::Plugins,
                 2 => RepoSource::Local {
-                    setup: local.unwrap(),
+                    push: if tc.draw(gs::booleans()) {
+                        PushTo::Forge(
+                            format!(
+                                "org-{}/{}",
+                                tc.draw(text()),
+                                tc.draw(text())
+                            )
+                            .parse()
+                            .unwrap(),
+                        )
+                    } else {
+                        PushTo::Nowhere
+                    },
                 },
                 _ => RepoSource::Existing,
             },

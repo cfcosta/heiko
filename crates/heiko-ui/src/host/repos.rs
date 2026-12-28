@@ -147,10 +147,9 @@ impl Host {
             .get_or_try_init(|| async {
                 let vcs = self.vcs().ok_or_else(no_vcs)?;
                 let how = match &listed.source {
-                    RepoSource::Local { setup } => Open::Local {
-                        folder: listed.path.clone(),
-                        main_dir: setup.main_dir.clone(),
-                        runs_dir: setup.runs_dir.clone(),
+                    RepoSource::Local { .. } => Open::Local {
+                        storage: self.config.local_storage(),
+                        id: listed.id.0.parse()?,
                     },
                     RepoSource::Plugins => {
                         let plugin = self
@@ -520,70 +519,21 @@ impl Host {
         }
         let push = self.push_to(&found).await;
         let folder = found.root;
-        // If a prior add completed in-place setup under this host's local
-        // data directory but failed or crashed before saving the project
-        // catalog, adopt that exact setup and ID instead of allocating a
-        // duplicate ID and second main workspace.
-        let adopted = vcs
-            .existing_local_setup(&folder)
+        let (id, repository) = vcs
+            .setup_local(
+                &folder,
+                self.config.local_storage(),
+                Box::new(progress),
+            )
             .await
-            .map_err(NotAdded::Failed)?
-            .and_then(|existing| {
-                let is_main = existing.main_dir.file_name()
-                    == Some(std::ffi::OsStr::new("main"));
-                let parent = existing.main_dir.parent()?;
-                let existing_id =
-                    RepoId(parent.file_name()?.to_str()?.to_owned());
-                if !is_main
-                    || existing_id.0.is_empty()
-                    || self.config.local_dir(&existing_id) != parent
-                {
-                    return None;
-                }
-                Some((existing_id, existing.main_dir, existing.runs_dir))
-            });
-        let (id, main_dir, runs_dir, repository) =
-            if let Some((existing_id, main_dir, runs_dir)) = adopted {
-                let repository = vcs
-                    .open(
-                        &folder,
-                        Open::Local {
-                            folder: folder.clone(),
-                            main_dir: main_dir.clone(),
-                            runs_dir: runs_dir.clone(),
-                        },
-                    )
-                    .await
-                    .map_err(NotAdded::Failed)?;
-                (existing_id, main_dir, runs_dir, repository)
-            } else {
-                let id = new_id();
-                let dir = self.config.local_dir(&id);
-                let runs = dir.join("runs");
-                let runs_dir = runs.join(vcs.runs_dir_name(&runs, &folder));
-                let main_dir = dir.join("main");
-                let repository = vcs
-                    .setup_local(
-                        &folder,
-                        main_dir.clone(),
-                        runs_dir.clone(),
-                        Box::new(progress),
-                    )
-                    .await
-                    .map_err(NotAdded::Failed)?;
-                (id, main_dir, runs_dir, repository)
-            };
-        let local = Local {
-            main_dir,
-            runs_dir,
-            push,
-        };
+            .map_err(NotAdded::Failed)?;
+        let id = RepoId(id.to_string());
         let added = self
             .edit_catalog(move |catalog| {
                 let entry = catalog.list.list_local(
                     id.clone(),
                     folder,
-                    local,
+                    push,
                     &AddTo::Own,
                 )?;
                 catalog.ready(id, repository);
@@ -710,7 +660,7 @@ impl Host {
             .iter()
             .find(|listed| listed.name == name)
             .and_then(|listed| listed.source.local())
-            .map(|local| local.push.clone())
+            .cloned()
     }
 
     /// Why `repo` cannot be pushed, fetched or opened pull requests on

@@ -53,7 +53,7 @@ use crate::{
 
 mod setup;
 
-pub use setup::{State, Step, runs_dir_name, unfinished};
+pub use setup::{State, Step, unfinished};
 pub(crate) use setup::{is_local, setup};
 
 /// Why a read failed, for [`Refusal::Unreadable`].

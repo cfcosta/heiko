@@ -44,7 +44,7 @@ use hegel::{TestCase, generators as gs};
 use heiko_testing::{block_on_io, files::copy_dir_all};
 use heiko_vcs::{
     CheckoutRepo,
-    Layout,
+    LocalLayout,
     Vcs,
     VcsError,
     local::{self, Found, Kind, State, Step},
@@ -373,13 +373,6 @@ fn build(
 }
 
 /// Where heiko keeps the main chat's workspace and the runs, under `base`.
-fn layout(base: &Path, folder: &Path) -> Layout {
-    let data = base.join("data");
-    let runs = data.join("runs");
-    let name = local::runs_dir_name(&runs, folder);
-    Layout::local(folder, data.join("main"), runs.join(name))
-}
-
 fn found(person: &Person, folder: &Path) -> Found {
     local::inspect_blocking(folder, &person.identity()).unwrap()
 }
@@ -514,10 +507,10 @@ fn setup_leaves_the_persons_git_as_it_was(tc: TestCase) {
         .as_deref()
         .filter(|_| found.kind == Kind::Jj)
         .map(|jj| persons_jj(jj, &person, &folder));
-    let layout = layout(base.path(), &folder);
-    let checkout = CheckoutRepo::setup_local(
+    let storage = base.path().join("data");
+    let (_, checkout) = CheckoutRepo::setup_local(
         &found,
-        layout.clone(),
+        &storage,
         person.identity(),
         &mut go_on,
     )
@@ -588,13 +581,12 @@ fn setup_leaves_the_persons_git_as_it_was(tc: TestCase) {
     assert_eq!(state.main_workspace, checkout.main_workspace());
     assert_eq!(state.main_workspace, "heiko-main");
     assert_eq!(
-        Some(state.runs_dir.as_str()),
-        layout.runs_dir.file_name().and_then(|name| name.to_str())
+        checkout.main_dir(),
+        storage.join(state.repo_id.to_string()).join("main")
     );
-    assert!(!state.repo_id.is_empty());
     assert!(!local::unfinished(&folder));
     let common =
-        person.git(&layout.main_dir, &["rev-parse", "--git-common-dir"]);
+        person.git(checkout.main_dir(), &["rev-parse", "--git-common-dir"]);
     assert_eq!(
         std::fs::canonicalize(&common).unwrap(),
         std::fs::canonicalize(folder.join(".git")).unwrap()
@@ -610,7 +602,11 @@ fn setup_leaves_the_persons_git_as_it_was(tc: TestCase) {
     } else if state.trunk.is_none() {
         assert_eq!(found.branch, None);
     }
-    let opened = CheckoutRepo::open_local(layout, person.identity()).unwrap();
+    let opened = CheckoutRepo::open_local(
+        LocalLayout::local(&folder, &storage, state.repo_id),
+        person.identity(),
+    )
+    .unwrap();
     assert_eq!(opened.main_workspace(), "heiko-main");
     // Trunk is the branch chosen, wherever its bookmark is.
     if let Some(trunk) = &state.trunk
@@ -764,16 +760,15 @@ fn failed_setup_leaves_the_folder(
     let Some(found) = try_found(&person, &folder) else {
         return;
     };
-    let mut layout = layout(base.path(), &folder);
+    let storage = base.path().join("data");
     if matches!(cut, Cut::Blocked) {
-        write(&base.path().join("data/blocked"), "");
-        layout.main_dir = base.path().join("data/blocked/main");
+        write(&storage, "");
     }
     let before = everything(base.path());
     let mut announced = Vec::new();
     let made = CheckoutRepo::setup_local(
         &found,
-        layout.clone(),
+        &storage,
         person.identity(),
         &mut |step| {
             announced.push(step);
@@ -831,7 +826,7 @@ fn failed_setup_leaves_the_folder(
         let found = self::found(&person, &folder);
         CheckoutRepo::setup_local(
             &found,
-            layout,
+            &storage,
             person.identity(),
             &mut go_on,
         )
@@ -855,12 +850,12 @@ fn a_setup_cut_off_by_a_crash_is_cleared_by_the_next(tc: TestCase) {
     let folder = build(&person, base.path(), &world, None);
     let first = found(&person, &folder);
     let before = git_view(&person, &folder);
-    let layout = layout(base.path(), &folder);
+    let storage = base.path().join("data");
     let crashed =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             CheckoutRepo::setup_local(
                 &first,
-                layout.clone(),
+                &storage,
                 person.identity(),
                 &mut |step| {
                     assert!(step != crash, "heiko closed");
@@ -876,7 +871,7 @@ fn a_setup_cut_off_by_a_crash_is_cleared_by_the_next(tc: TestCase) {
     }
     let again = found(&person, &folder);
     assert_eq!(again, first);
-    CheckoutRepo::setup_local(&again, layout, person.identity(), &mut go_on)
+    CheckoutRepo::setup_local(&again, &storage, person.identity(), &mut go_on)
         .unwrap();
     assert!(!local::unfinished(&folder));
     assert_eq!(git_view(&person, &folder), before);
@@ -906,11 +901,71 @@ fn a_setup_cut_off_inside_making_its_jj_is_cleared_by_the_next(tc: TestCase) {
     assert!(local::unfinished(&folder));
     let again = found(&person, &folder);
     assert_eq!(again, first);
-    let layout = layout(base.path(), &folder);
-    CheckoutRepo::setup_local(&again, layout, person.identity(), &mut go_on)
+    let storage = base.path().join("data");
+    CheckoutRepo::setup_local(&again, &storage, person.identity(), &mut go_on)
         .unwrap();
     assert!(!local::unfinished(&folder));
     assert_eq!(git_view(&person, &folder), before);
+}
+
+fn remove_interrupted_workspace(storage: &Path) {
+    let mut dirs = std::fs::read_dir(storage).unwrap();
+    let dir = dirs.next().unwrap().unwrap().path();
+    assert!(dirs.next().is_none());
+    std::fs::remove_dir_all(dir.join("main/.jj")).unwrap();
+}
+
+#[test]
+fn local_reopen_ties_the_stored_id_and_workspace_pointer_to_the_checkout() {
+    let base = tempfile::tempdir().unwrap();
+    let person = Person::new(&base.path().join("person"));
+    let folder = base.path().join("repo");
+    let storage = base.path().join("storage");
+    std::fs::create_dir_all(&folder).unwrap();
+    person.git(&folder, &["init", "--quiet", "-b", "main"]);
+    write(&folder.join("one"), "one");
+    person.git(&folder, &["add", "-A"]);
+    person.git(&folder, &["commit", "--quiet", "-m", "one"]);
+    let (id, repo) = CheckoutRepo::setup_local(
+        &found(&person, &folder),
+        &storage,
+        person.identity(),
+        &mut go_on,
+    )
+    .unwrap();
+    let (again, opened) = CheckoutRepo::setup_local(
+        &found(&person, &folder),
+        &storage,
+        person.identity(),
+        &mut |_| panic!("setup repeated"),
+    )
+    .unwrap();
+    assert_eq!(again, id);
+    assert_eq!(opened.main_dir(), repo.main_dir());
+    let open = || {
+        CheckoutRepo::open_local(
+            LocalLayout::local(&folder, &storage, id),
+            person.identity(),
+        )
+    };
+    let path = folder.join(".jj/repo/heiko/state.json");
+    let saved = std::fs::read(&path).unwrap();
+    let mut data: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    data["repo_id"] = serde_json::json!(uuid::Uuid::now_v7());
+    std::fs::write(&path, data.to_string()).unwrap();
+    assert!(matches!(open(), Err(VcsError::UnownedWorkspace(_))));
+    data["repo_id"] = serde_json::json!(id);
+    data["main_workspace"] = serde_json::json!("../some-other-run");
+    std::fs::write(&path, data.to_string()).unwrap();
+    assert!(matches!(open(), Err(VcsError::LocalState { .. })));
+    std::fs::write(&path, saved).unwrap();
+    open().unwrap();
+    std::fs::write(
+        repo.main_dir().join(".jj/repo"),
+        folder.as_os_str().as_encoded_bytes(),
+    )
+    .unwrap();
+    assert!(matches!(open(), Err(VcsError::UnownedWorkspace(_))));
 }
 
 /// What a setup cut off by a crash at `crash` leaves, then a setup
@@ -925,7 +980,7 @@ fn crash_then_recover(
     world: &World,
     crash: Step,
     jj: Option<&Path>,
-    cut: &dyn Fn(&Layout),
+    cut: &dyn Fn(&Path),
 ) {
     let base = tempfile::tempdir().unwrap();
     let person = Person::new(&base.path().join("person"));
@@ -933,13 +988,13 @@ fn crash_then_recover(
     let Some(first) = try_found(&person, &folder) else {
         return;
     };
-    let layout = layout(base.path(), &folder);
+    let storage = base.path().join("data");
     let before = everything(base.path());
     let crashed =
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             CheckoutRepo::setup_local(
                 &first,
-                layout.clone(),
+                &storage,
                 person.identity(),
                 &mut |step| {
                     assert!(step != crash, "heiko closed");
@@ -952,12 +1007,12 @@ fn crash_then_recover(
         assert_eq!((crash, first.kind), (Step::Snapshot, Kind::Jj));
         return;
     }
-    cut(&layout);
+    cut(&storage);
     let again = found(&person, &folder);
     assert_eq!(again, first);
     let stopped = CheckoutRepo::setup_local(
         &again,
-        layout.clone(),
+        &storage,
         person.identity(),
         &mut |_| ControlFlow::Break(()),
     );
@@ -981,7 +1036,7 @@ fn crash_then_recover(
         assert!(stores(path), "{} was added", path.display());
     }
     let found = self::found(&person, &folder);
-    CheckoutRepo::setup_local(&found, layout, person.identity(), &mut go_on)
+    CheckoutRepo::setup_local(&found, &storage, person.identity(), &mut go_on)
         .unwrap();
 }
 
@@ -1012,9 +1067,12 @@ fn a_crashed_setup_is_taken_away_by_the_next(tc: TestCase) {
 )]
 fn a_half_made_main_worktree_is_taken_away_by_the_next(tc: TestCase) {
     let world = world(&tc, false, tc.draw(gs::booleans()));
-    crash_then_recover(&world, Step::Record, None, &|layout| {
-        std::fs::remove_dir_all(layout.main_dir.join(".jj")).unwrap();
-    });
+    crash_then_recover(
+        &world,
+        Step::Record,
+        None,
+        &remove_interrupted_workspace,
+    );
 }
 
 /// A detached `HEAD` in a folder with one branch, `main`, and a remote's
@@ -1045,9 +1103,12 @@ fn a_crash_after_a_tracked_branch_was_made_keeps_the_one_branch_trunk() {
     for crash in [Step::Snapshot, Step::Workspace, Step::Record] {
         crash_then_recover(&world, crash, None, &|_| {});
     }
-    crash_then_recover(&world, Step::Record, None, &|layout| {
-        std::fs::remove_dir_all(layout.main_dir.join(".jj")).unwrap();
-    });
+    crash_then_recover(
+        &world,
+        Step::Record,
+        None,
+        &remove_interrupted_workspace,
+    );
 }
 
 /// What jj shows of a repository, the index aside: read without a
@@ -1168,18 +1229,21 @@ fn trunk_is_chosen_as_the_repository_is_set_up() {
         let person = Person::new(&base.path().join("person"));
         let folder = build(&person, base.path(), &world, None);
         let found = found(&person, &folder);
-        let layout = layout(base.path(), &folder);
+        let storage = base.path().join("data");
         CheckoutRepo::setup_local(
             &found,
-            layout.clone(),
+            &storage,
             person.identity(),
             &mut go_on,
         )
         .unwrap();
         let state = State::read(&folder).unwrap().unwrap();
         assert_eq!(state.trunk.as_deref(), Some(trunk));
-        let opened =
-            CheckoutRepo::open_local(layout, person.identity()).unwrap();
+        let opened = CheckoutRepo::open_local(
+            LocalLayout::local(&folder, &storage, state.repo_id),
+            person.identity(),
+        )
+        .unwrap();
         assert_eq!(opened.trunk_name().unwrap(), trunk);
         let at = person.git(&folder, &["rev-parse", trunk]);
         assert_eq!(opened.trunk().unwrap(), at);
@@ -1201,7 +1265,7 @@ fn matches_jj_git_init_colocate(world: &World) {
     let found = found(&person, &folder);
     CheckoutRepo::setup_local(
         &found,
-        layout(base.path(), &folder),
+        base.path().join("data"),
         person.identity(),
         &mut go_on,
     )
@@ -1259,10 +1323,10 @@ impl Machine {
         person.git(&folder, &["add", "-A"]);
         person.git(&folder, &["commit", "--quiet", "-m", "first"]);
         let found = found(&person, &folder);
-        let layout = layout(base.path(), &folder);
-        let checkout = CheckoutRepo::setup_local(
+        let storage = base.path().join("data");
+        let (_, checkout) = CheckoutRepo::setup_local(
             &found,
-            layout.clone(),
+            &storage,
             person.identity(),
             &mut go_on,
         )
@@ -1276,7 +1340,7 @@ impl Machine {
             folder,
             abandon,
             vcs,
-            main_dir: layout.main_dir,
+            main_dir: checkout.main_dir().to_owned(),
             _base: base,
             commits: 0,
         }
@@ -1505,23 +1569,15 @@ fn concurrent_local_setups_serialize_and_preserve_winner() {
 
     let found_a = found(&person, &folder);
     let found_b = found_a.clone();
-    let layout_a = Layout::local(
-        &folder,
-        base.path().join("data-a/main"),
-        base.path().join("data-a/runs/repo"),
-    );
-    let layout_b = Layout::local(
-        &folder,
-        base.path().join("data-b/main"),
-        base.path().join("data-b/runs/repo"),
-    );
+    let storage_a = base.path().join("data-a");
+    let storage_b = base.path().join("data-b");
     let id_a = person.identity();
     let id_b = person.identity();
     let entered = Arc::new(AtomicBool::new(false));
     let entered_a = Arc::clone(&entered);
 
     let t_a = std::thread::spawn(move || {
-        CheckoutRepo::setup_local(&found_a, layout_a, id_a, &mut |step| {
+        CheckoutRepo::setup_local(&found_a, storage_a, id_a, &mut |step| {
             if step == Step::ImportRefs {
                 entered_a.store(true, Ordering::Release);
                 // Hold the lock while thread B enters `setup_local`.
@@ -1535,17 +1591,18 @@ fn concurrent_local_setups_serialize_and_preserve_winner() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 
-    let res_b = CheckoutRepo::setup_local(&found_b, layout_b, id_b, &mut go_on);
+    let res_b =
+        CheckoutRepo::setup_local(&found_b, storage_b, id_b, &mut go_on);
     let res_a = t_a.join().unwrap();
 
-    let winners: Vec<CheckoutRepo> =
+    let winners: Vec<_> =
         [res_a, res_b].into_iter().filter_map(Result::ok).collect();
     assert_eq!(
         winners.len(),
         1,
         "at most one concurrent setup should claim the folder"
     );
-    let winner = &winners[0];
+    let (_, winner) = &winners[0];
     assert_eq!(winner.trunk().unwrap(), head);
     assert!(State::read(&folder).unwrap().is_some());
 }
@@ -1576,8 +1633,8 @@ fn detached_nonempty_local_repo_resolves_single_branch_or_refuses() {
     let trunk = inspected.trunk.as_ref().expect("resolved single branch");
     assert_eq!(trunk.branch, "develop");
     assert_eq!(trunk.from, TrunkFrom::SingleBranch);
-    let lay = layout(&base.path().join("d1"), &single);
-    let checkout = CheckoutRepo::setup_local(
+    let lay = base.path().join("d1");
+    let (_, checkout) = CheckoutRepo::setup_local(
         &inspected,
         lay,
         person.identity(),
@@ -1656,17 +1713,20 @@ fn separate_git_dir_absolute_and_relative_setup_works() {
     let abs_head = person.git(&abs_work, &["rev-parse", "HEAD"]);
 
     let inspected = found(&person, &abs_work);
-    let abs_layout = layout(&base.path().join("d-abs"), &abs_work);
-    let checkout = CheckoutRepo::setup_local(
+    let abs_layout = base.path().join("d-abs");
+    let (id, checkout) = CheckoutRepo::setup_local(
         &inspected,
-        abs_layout.clone(),
+        &abs_layout,
         person.identity(),
         &mut go_on,
     )
     .unwrap();
     assert_eq!(checkout.trunk().unwrap(), abs_head);
-    let opened =
-        CheckoutRepo::open_local(abs_layout, person.identity()).unwrap();
+    let opened = CheckoutRepo::open_local(
+        LocalLayout::local(&abs_work, &abs_layout, id),
+        person.identity(),
+    )
+    .unwrap();
     assert_eq!(opened.trunk().unwrap(), abs_head);
     let run = opened.add_workspace("run-abs", &abs_head).unwrap();
     assert_eq!(
@@ -1696,17 +1756,20 @@ fn separate_git_dir_absolute_and_relative_setup_works() {
     let rel_head = person.git(&rel_work, &["rev-parse", "HEAD"]);
 
     let inspected = found(&person, &rel_work);
-    let rel_layout = layout(&base.path().join("d-rel"), &rel_work);
-    let checkout = CheckoutRepo::setup_local(
+    let rel_layout = base.path().join("d-rel");
+    let (id, checkout) = CheckoutRepo::setup_local(
         &inspected,
-        rel_layout.clone(),
+        &rel_layout,
         person.identity(),
         &mut go_on,
     )
     .unwrap();
     assert_eq!(checkout.trunk().unwrap(), rel_head);
-    let opened =
-        CheckoutRepo::open_local(rel_layout, person.identity()).unwrap();
+    let opened = CheckoutRepo::open_local(
+        LocalLayout::local(&rel_work, &rel_layout, id),
+        person.identity(),
+    )
+    .unwrap();
     assert_eq!(opened.trunk().unwrap(), rel_head);
 
     // Linked worktree is still refused as `Refusal::Worktree`.

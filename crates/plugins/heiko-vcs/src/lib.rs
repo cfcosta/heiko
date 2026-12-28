@@ -68,6 +68,7 @@ pub use checkout::{
     Checkout,
     CheckoutRepo,
     Layout,
+    LocalLayout,
     MAIN_WORKSPACE,
     REMOTE,
     UpdateFrom,

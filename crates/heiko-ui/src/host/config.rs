@@ -77,11 +77,9 @@ impl HostConfig {
         self.repos.join(id.as_str())
     }
 
-    /// heiko's own directory for the local repository `id` (ADR 0043), out
-    /// of the person's folder: the main chat's workspace, the runs', and
-    /// what plugins keep for it (`RepoCtx::dir`).
-    pub fn local_dir(&self, id: &RepoId) -> PathBuf {
-        self.repos.join("local").join(&id.0)
+    /// Parent of the private workspace directories for local repositories.
+    pub fn local_storage(&self) -> PathBuf {
+        self.repos.join("local")
     }
 
     /// heiko's directory for data shared by every repository, where each
@@ -150,15 +148,15 @@ pub(super) enum RepoSource {
         remote: heiko_ui_plugin::forge::RepositoryName,
     },
     Local {
-        setup: Local,
+        push: PushTo,
     },
     Plugins,
 }
 
 impl RepoSource {
-    pub(super) fn local(&self) -> Option<&Local> {
+    pub(super) fn local(&self) -> Option<&PushTo> {
         match self {
-            Self::Local { setup } => Some(setup),
+            Self::Local { push } => Some(push),
             _ => None,
         }
     }
@@ -171,20 +169,6 @@ impl RepoSource {
             _ => None,
         }
     }
-}
-
-/// What the host keeps of a local repository (ADR 0043) to open it
-/// again: its folder, and heiko's directories for it, under
-/// [`HostConfig::local_dir`], each named once, as it was added, and
-/// never made again from the folder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Local {
-    /// The main chat's workspace's directory.
-    pub(super) main_dir: PathBuf,
-    /// Where the runs' workspaces are (`local::runs_dir_name`).
-    pub(super) runs_dir: PathBuf,
-    /// Where pushes go, chosen as it was added.
-    pub(super) push: PushTo,
 }
 
 /// Where a local repository's pushes go (ADR 0043): to the forge when
@@ -525,7 +509,7 @@ impl ProjectList {
         &mut self,
         id: RepoId,
         folder: PathBuf,
-        local: Local,
+        push: PushTo,
         into: &AddTo,
     ) -> anyhow::Result<Listed> {
         anyhow::ensure!(
@@ -537,7 +521,7 @@ impl ProjectList {
             name: self.free_name(&folder),
             path: folder,
             hidden: false,
-            source: RepoSource::Local { setup: local },
+            source: RepoSource::Local { push },
         };
         self.repos.push(entry.clone());
         self.put_into(id, &entry.name, into);

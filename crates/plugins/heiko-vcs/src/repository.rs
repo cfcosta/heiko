@@ -15,7 +15,6 @@ use heiko_ui_plugin::{
     vcs::{
         self,
         After,
-        ExistingLocalSetup,
         FileDiff,
         LocalFolder,
         Newest,
@@ -33,7 +32,7 @@ use crate::{
     CheckoutRepo,
     Head,
     Identity,
-    Layout,
+    LocalLayout,
     RunWorkspace,
     UpdateFrom,
     Vcs,
@@ -73,14 +72,12 @@ impl vcs::Vcs for JjVcs {
                 }
                 // Never `Checkout::open`: it would take the person's
                 // `heiko/*` branches for run heads of heiko's.
-                Open::Local {
-                    folder,
-                    main_dir,
-                    runs_dir,
-                } => {
-                    let layout =
-                        crate::Layout::local(folder, main_dir, runs_dir);
-                    Checkout::open_local(layout, identity).await
+                Open::Local { storage, id } => {
+                    Checkout::open_local(
+                        LocalLayout::local(root, &storage, id),
+                        identity,
+                    )
+                    .await
                 }
             }?;
             let repository = JjRepository::new(checkout, self.identity.clone());
@@ -122,65 +119,29 @@ impl vcs::Vcs for JjVcs {
         })
     }
 
-    fn runs_dir_name(&self, runs: &Path, root: &Path) -> String {
-        local::runs_dir_name(runs, root)
-    }
-
     /// Inspects the folder again: what the setup reads is what it finds
     /// now.
     fn setup_local<'a>(
         &'a self,
         folder: &'a Path,
-        main_dir: PathBuf,
-        runs_dir: PathBuf,
+        storage: PathBuf,
         mut progress: Box<dyn FnMut(SetupStep) -> ControlFlow<()> + Send>,
-    ) -> HostFuture<'a, anyhow::Result<Arc<dyn vcs::Repository>>> {
+    ) -> HostFuture<'a, anyhow::Result<(uuid::Uuid, Arc<dyn vcs::Repository>)>>
+    {
         Box::pin(async move {
             let identity = self.identity.clone();
             let found = local::inspect(folder, identity.clone()).await?;
-            let layout = Layout::local(&found.root, main_dir, runs_dir);
-            let steps = local::Step::ALL;
-            let checkout =
-                Checkout::setup_local(found, layout, identity, move |step| {
+            let (id, checkout) =
+                Checkout::setup_local(found, storage, identity, move |step| {
                     progress(SetupStep {
-                        at: steps
-                            .iter()
-                            .position(|known| *known == step)
-                            .unwrap_or_default(),
-                        of: steps.len(),
+                        at: step as usize,
+                        of: local::Step::ALL.len(),
                         doing: step.to_string(),
                     })
                 })
                 .await?;
             let repository = JjRepository::new(checkout, self.identity.clone());
-            Ok(Arc::new(repository) as Arc<dyn vcs::Repository>)
-        })
-    }
-
-    fn existing_local_setup<'a>(
-        &'a self,
-        folder: &'a Path,
-    ) -> HostFuture<'a, anyhow::Result<Option<ExistingLocalSetup>>> {
-        let folder = folder.to_owned();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                let Some(state) = local::State::read(&folder)? else {
-                    return Ok(None);
-                };
-                let (Some(main_dir), Some(runs_dir)) =
-                    (state.main_dir, state.runs_dir_path)
-                else {
-                    return Ok(None);
-                };
-                if !crate::workspace_init::is_made(&main_dir) {
-                    return Ok(None);
-                }
-                Ok(Some(ExistingLocalSetup { main_dir, runs_dir }))
-            })
-            .await
-            .unwrap_or_else(|error| {
-                std::panic::resume_unwind(error.into_panic())
-            })
+            Ok((id, Arc::new(repository) as Arc<dyn vcs::Repository>))
         })
     }
 }

@@ -15,7 +15,7 @@
 //!   and a Git worktree of `main/.git` (`crate::worktree`).
 //!
 //! [`Layout`] says where each is. Runs never touch the user's own
-//! checkout. A local repository ([`Layout::local`]) is the person's
+//! checkout. A local repository ([`LocalLayout::local`]) is the person's
 //! folder instead, set up in place (`CheckoutRepo::setup_local`), with
 //! the main workspace and the runs' in heiko's data directory.
 //! [`CheckoutRepo`]'s functions block; async code reaches them through
@@ -77,61 +77,64 @@ pub fn main_workspace_name(taken: impl Fn(&str) -> bool) -> String {
         .expect("some number is free")
 }
 
-/// Where a checkout keeps its repository and its workspaces
-/// (`docs/reference/vcs.md`, "Checkouts").
+/// A local setup knows its ID before jj chooses the workspace. An open
+/// checkout carries either the local state or the managed clone defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Layout {
-    /// The repository's directory: `.jj`, with the repository itself in
-    /// `.jj/repo`, beside its Git store, `.git`.
-    pub repo_root: PathBuf,
-    /// Where run workspaces are, each in the directory named after it.
-    pub runs_dir: PathBuf,
-    /// The main workspace's name.
-    pub main_workspace: String,
-    /// The main workspace's directory.
-    pub main_dir: PathBuf,
-    /// Whether the repository is the person's own folder, worked in
-    /// where it is (ADR 0043): its `default` workspace is theirs, and
-    /// heiko never moves Git's `HEAD` or index there.
-    pub local: bool,
+pub struct Layout<S = Option<crate::local::State>> {
+    pub(crate) repo_root: PathBuf,
+    pub(crate) main_dir: PathBuf,
+    pub(crate) runs_dir: PathBuf,
+    pub(crate) state: S,
 }
 
-impl Layout {
-    /// A repository heiko owns at `root`, as a clone, an import or
-    /// [`CheckoutRepo::init`] makes it: `main/` is the repository and the
-    /// main workspace, and `runs/` holds the
-    /// runs' workspaces.
-    fn of_clone(root: &Path) -> Self {
-        let main = root.join("main");
-        Self {
-            repo_root: main.clone(),
-            runs_dir: root.join("runs"),
-            main_workspace: MAIN_WORKSPACE.into(),
-            main_dir: main,
-            local: false,
-        }
-    }
+pub type LocalLayout = Layout<uuid::Uuid>;
 
-    /// The person's repository at `folder`, worked in where it is (ADR
-    /// 0043): the main workspace at `main_dir` and the runs' under
-    /// `runs_dir`, both outside the folder, in heiko's data directory. The
-    /// main workspace's name is [`MAIN_WORKSPACE`] until setting
-    /// the repository up picks one ([`CheckoutRepo::setup_local`]) or
-    /// opening it reads the one it picked ([`CheckoutRepo::open_local`]).
+impl LocalLayout {
+    /// Both workspaces are rooted in the application's storage. A repository
+    /// can name its ID, never a directory to open under another tree.
     pub fn local(
         folder: impl Into<PathBuf>,
-        main_dir: impl Into<PathBuf>,
-        runs_dir: impl Into<PathBuf>,
+        storage: &Path,
+        id: uuid::Uuid,
     ) -> Self {
+        let dir = storage.join(id.to_string());
         Self {
             repo_root: folder.into(),
-            runs_dir: runs_dir.into(),
-            main_workspace: MAIN_WORKSPACE.to_owned(),
-            main_dir: main_dir.into(),
-            local: true,
+            main_dir: dir.join("main"),
+            runs_dir: dir.join("runs"),
+            state: id,
         }
     }
 
+    pub fn main_dir(&self) -> &Path {
+        &self.main_dir
+    }
+
+    pub(crate) fn points_here(&self) -> bool {
+        let jj = self.main_dir.join(".jj");
+        std::fs::read_to_string(jj.join("repo")).is_ok_and(|text| {
+            let path = jj.join(text.trim());
+            crate::colocate::same_dir(&path, &self.repo_path())
+        })
+    }
+
+    pub(crate) fn opened(
+        self,
+        state: crate::local::State,
+    ) -> Result<Layout, VcsError> {
+        if self.state != state.repo_id || !self.points_here() {
+            return Err(VcsError::UnownedWorkspace(self.main_dir));
+        }
+        Ok(Layout {
+            repo_root: self.repo_root,
+            main_dir: self.main_dir,
+            runs_dir: self.runs_dir,
+            state: Some(state),
+        })
+    }
+}
+
+impl<S> Layout<S> {
     /// The repository's `.jj/repo`.
     pub fn repo_path(&self) -> PathBuf {
         self.repo_root.join(".jj").join("repo")
@@ -142,12 +145,34 @@ impl Layout {
     pub fn git_dir(&self) -> PathBuf {
         crate::git_store::resolve_git_dir(&self.repo_root)
     }
+}
+
+impl Layout {
+    fn of_clone(root: &Path) -> Self {
+        let main = root.join("main");
+        Self {
+            repo_root: main.clone(),
+            main_dir: main,
+            runs_dir: root.join("runs"),
+            state: None,
+        }
+    }
+
+    fn main_workspace(&self) -> &str {
+        self.state
+            .as_ref()
+            .map_or(MAIN_WORKSPACE, |state| state.main_workspace.as_str())
+    }
+
+    fn trunk(&self) -> Option<String> {
+        self.state.as_ref().and_then(|state| state.trunk.clone())
+    }
 
     /// Where workspace `name` is: the main workspace's directory for its
     /// workspace, else a run's under the runs directory, whether or not
     /// it exists.
     pub fn workspace_dir(&self, name: &str) -> PathBuf {
-        if name == self.main_workspace {
+        if name == self.main_workspace() {
             return self.main_dir.clone();
         }
         self.runs_dir.join(name)
@@ -248,22 +273,29 @@ impl Checkout {
     /// [`CheckoutRepo::setup_local`].
     pub async fn setup_local(
         found: crate::local::Found,
-        layout: Layout,
+        storage: PathBuf,
         identity: Identity,
         mut progress: impl FnMut(crate::local::Step) -> std::ops::ControlFlow<()>
         + Send
         + 'static,
-    ) -> Result<Self, VcsError> {
-        Self::make(move || {
-            CheckoutRepo::setup_local(&found, layout, identity, &mut progress)
+    ) -> Result<(uuid::Uuid, Self), VcsError> {
+        tokio::task::spawn_blocking(move || {
+            let (id, repo) = CheckoutRepo::setup_local(
+                &found,
+                storage,
+                identity,
+                &mut progress,
+            )?;
+            Ok((id, Self::from(repo)))
         })
         .await
+        .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
     }
 
     /// Opens a local repository set up before. See
     /// [`CheckoutRepo::open_local`].
     pub async fn open_local(
-        layout: Layout,
+        layout: LocalLayout,
         identity: Identity,
     ) -> Result<Self, VcsError> {
         Self::make(move || CheckoutRepo::open_local(layout, identity)).await
@@ -363,9 +395,6 @@ struct Inner {
     layout: Layout,
     identity: Identity,
     settings: std::sync::RwLock<UserSettings>,
-    /// A local repository's trunk branch, as its setup chose it
-    /// (`local::State::trunk`).
-    trunk: Option<String>,
 }
 
 impl std::fmt::Debug for CheckoutRepo {
@@ -585,35 +614,41 @@ impl CheckoutRepo {
     /// --colocate` does there, but leaving Git's `HEAD` and index as they
     /// are (ADR 0043, `docs/reference/vcs.md`, "Setting up a local
     /// repository"); a colocated jj repository of the person's is kept as
-    /// it is. `layout` ([`Layout::local`]) says where the main chat's
-    /// workspace, made here as a Git worktree, and the runs' go.
+    /// it is. A setup allocates its ID under the same lock that recovers
+    /// an interrupted setup. Existing checkouts keep their ID.
     /// `progress` hears of each step before it starts, and stops the
     /// setup by breaking. All or nothing: a setup that fails or is
     /// stopped takes away what it added.
     pub fn setup_local(
         found: &crate::local::Found,
-        mut layout: Layout,
+        storage: impl AsRef<Path>,
         identity: Identity,
         progress: &mut dyn FnMut(
             crate::local::Step,
         ) -> std::ops::ControlFlow<()>,
-    ) -> Result<Self, VcsError> {
-        layout.main_workspace =
-            crate::local::setup(found, &layout, &identity, progress)?;
-        Self::with_layout(layout.repo_root.clone(), layout, identity)
+    ) -> Result<(uuid::Uuid, Self), VcsError> {
+        let (id, layout) =
+            crate::local::setup(found, storage.as_ref(), &identity, progress)?;
+        Ok((id, Self::from_local(layout, identity)?))
     }
 
-    /// Opens the local repository `layout` ([`Layout::local`]) names, set
+    /// Opens the local repository `layout` ([`LocalLayout::local`]) names, set
     /// up before ([`Self::setup_local`]), with the main workspace
     /// heiko's state names, and each of heiko's workspaces made a whole Git
     /// worktree where it is not one (`Self::link_worktree`).
     pub fn open_local(
-        mut layout: Layout,
+        layout: LocalLayout,
         identity: Identity,
     ) -> Result<Self, VcsError> {
         let state = crate::local::State::read(&layout.repo_root)?
             .ok_or_else(|| VcsError::NotSetUp(layout.repo_root.clone()))?;
-        layout.main_workspace = state.main_workspace;
+        Self::from_local(layout.opened(state)?, identity)
+    }
+
+    fn from_local(
+        layout: Layout,
+        identity: Identity,
+    ) -> Result<Self, VcsError> {
         let checkout =
             Self::with_layout(layout.repo_root.clone(), layout, identity)?;
         let main = checkout.main_workspace().to_owned();
@@ -946,19 +981,12 @@ impl CheckoutRepo {
             &layout.main_dir,
             &layout.repo_path(),
         )?;
-        let trunk = if layout.local {
-            crate::local::State::read(&layout.repo_root)?
-                .and_then(|state| state.trunk)
-        } else {
-            None
-        };
         Ok(Self {
             inner: Arc::new(Inner {
                 root,
                 layout,
                 identity,
                 settings: std::sync::RwLock::new(settings),
-                trunk,
             }),
         })
     }
@@ -1055,8 +1083,8 @@ impl CheckoutRepo {
     ) -> Vec<CommitId> {
         let trunk = self
             .inner
-            .trunk
-            .clone()
+            .layout
+            .trunk()
             .into_iter()
             .chain(self.default_branch())
             .chain(["main", "master", "trunk"].map(str::to_owned))
@@ -1188,7 +1216,7 @@ impl CheckoutRepo {
 
     /// The name of the main workspace.
     pub fn main_workspace(&self) -> &str {
-        &self.inner.layout.main_workspace
+        self.inner.layout.main_workspace()
     }
 
     /// The main workspace's directory.
@@ -1209,7 +1237,7 @@ impl CheckoutRepo {
             return id;
         }
         let root_id = repo.store().root_commit_id();
-        if self.inner.layout.local {
+        if self.inner.layout.state.is_some() {
             let view = repo.view();
             if let Some(head) =
                 view.git_head(WorkspaceName::DEFAULT).as_normal()
@@ -1269,8 +1297,8 @@ impl CheckoutRepo {
             .map(|(name, _)| name)
             .unwrap_or_else(|| {
                 self.inner
-                    .trunk
-                    .clone()
+                    .layout
+                    .trunk()
                     .or_else(|| self.default_branch())
                     .unwrap_or_else(|| "main".to_owned())
             }))
@@ -1285,8 +1313,8 @@ impl CheckoutRepo {
     ) -> Option<(String, CommitId)> {
         let view = repo.view();
         self.inner
-            .trunk
-            .clone()
+            .layout
+            .trunk()
             .into_iter()
             .chain(self.default_branch())
             .chain(["main", "master", "trunk"].map(str::to_owned))
@@ -2123,7 +2151,7 @@ impl CheckoutRepo {
         git: &crate::lock::GitLock,
     ) -> Result<Arc<ReadonlyRepo>, VcsError> {
         let repo = self.load()?;
-        if !self.inner.layout.local {
+        if self.inner.layout.state.is_none() {
             return Ok(repo);
         }
         let settings = self.settings();

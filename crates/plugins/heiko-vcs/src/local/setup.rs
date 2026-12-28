@@ -54,6 +54,7 @@ use super::{Found, Kind};
 use crate::{
     Identity,
     Layout,
+    LocalLayout,
     error::VcsError,
     lock::GitLock,
     main_workspace_name,
@@ -73,6 +74,7 @@ const MAKING_FILE: &str = "making";
 /// The `default` workspace's snapshot is skipped in a jj repository of
 /// the person's: its working copy is theirs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(usize)]
 pub enum Step {
     /// Git's branches and tags become jj's bookmarks and tags.
     ImportRefs,
@@ -108,28 +110,32 @@ impl fmt::Display for Step {
 /// What heiko keeps about a local repository in it, in
 /// `.jj/repo/heiko/state.json`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct State {
-    /// The repository's stable id: plugin data keys on it, not on the
-    /// folder's path. A setup again after heiko's state was kept keeps it.
-    pub repo_id: String,
-    /// The main workspace's name ([`main_workspace_name`]).
+    pub repo_id: uuid::Uuid,
+    #[serde(deserialize_with = "main_name")]
     pub main_workspace: String,
-    /// The name of the runs' directory, made unique when the repository
-    /// was added ([`runs_dir_name`]) and never made again.
-    pub runs_dir: String,
-    /// Trunk's branch, chosen as the repository was set up and never
-    /// chosen again: a bookmark at the commit jj's `trunk()` names, under
-    /// the person's config and the alias the setup wrote, else the
-    /// checked-out branch; none when neither is there.
-    #[serde(default)]
     pub trunk: Option<String>,
-    /// The main workspace's directory recorded at setup time, for recovering
-    /// a completed local setup if writing the host project catalog fails.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub main_dir: Option<PathBuf>,
-    /// The runs' directory recorded at setup time, paired with `main_dir`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runs_dir_path: Option<PathBuf>,
+}
+
+fn main_name<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<String, D::Error> {
+    let name = <String as serde::Deserialize>::deserialize(input)?;
+    if name == crate::MAIN_WORKSPACE
+        || name
+            .strip_prefix(crate::MAIN_WORKSPACE)
+            .and_then(|name| name.strip_prefix('-'))
+            .is_some_and(|s| {
+                s.parse::<u64>().is_ok_and(|n| n >= 2 && s == n.to_string())
+            })
+    {
+        Ok(name)
+    } else {
+        Err(serde::de::Error::custom(
+            "expected a Heiko main workspace name",
+        ))
+    }
 }
 
 impl State {
@@ -203,84 +209,61 @@ pub fn unfinished(folder: &Path) -> bool {
         || heiko_dir(folder).join(MAKING_FILE).is_file()
 }
 
-/// A name for a new local repository's runs' directory under `parent`:
-/// the folder's name, its characters other than letters, digits, `.`,
-/// `-` and `_` made `-`, or `repo` for none, with `-2`, `-3` and so on
-/// when `parent` has one by that name. The caller keeps the name: it is
-/// recorded in [`State`], and never made again from the folder.
-pub fn runs_dir_name(parent: &Path, folder: &Path) -> String {
-    let base: String = folder
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let base = base.trim_start_matches('.');
-    let base = if base.is_empty() { "repo" } else { base };
-    let taken = |name: &str| parent.join(name).exists();
-    if !taken(base) {
-        return base.to_owned();
-    }
-    (2_u64..)
-        .map(|n| format!("{base}-{n}"))
-        .find(|name| !taken(name))
-        .expect("some number is free")
-}
-
 /// Exclusive lock file in the resolved Git directory serializing concurrent
 /// local setups before journal recovery or creation.
 const SETUP_LOCK_FILE: &str = "heiko-setup.lock";
 
-/// Sets jj up in the folder `found` describes, laid out as `layout` says
-/// (`layout.repo_root` is the folder). Returns the main chat's
-/// workspace's name. See the module's documentation.
+/// Choose the local checkout ID under the setup lock. A crashed setup
+/// leaves this ID in its journal before creating any workspace.
 pub(crate) fn setup(
     found: &Found,
-    layout: &Layout,
+    storage: &Path,
     identity: &Identity,
     progress: &mut dyn FnMut(Step) -> ControlFlow<()>,
-) -> Result<String, VcsError> {
-    let folder = &layout.repo_root;
-    if !layout.local || !crate::colocate::same_dir(folder, &found.root) {
-        return Err(VcsError::FolderChanged {
-            folder: found.root.clone(),
-            reason: "the layout is not for this folder".to_owned(),
-        });
-    }
+) -> Result<(uuid::Uuid, Layout), VcsError> {
+    let folder = &found.root;
     if found.commits > 0 && found.trunk.is_none() {
         return Err(VcsError::SetupTrunk(
             "HEAD is detached with no default branch; check out a branch first"
                 .to_owned(),
         ));
     }
-    let git_dir = layout.git_dir();
+    let git_dir = crate::git_store::resolve_git_dir(folder);
     let _setup_lock =
         jj_lib::lock::FileLock::lock(git_dir.join(SETUP_LOCK_FILE))
             .map_err(VcsError::Lock)?;
-    // What a setup a crash cut off left: finished, or taken away.
+    let layout = |id| LocalLayout::local(folder, storage, id);
     let mut cleared = false;
-    if let Some(left) = Journal::resume(layout, identity)? {
+    let id = if let Some(record) = Record::left(&git_dir)? {
+        let id = record.repo_id;
+        let previous = layout(id);
+        let left = Journal {
+            layout: &previous,
+            identity,
+            path: git_dir.join(JOURNAL_FILE),
+            record,
+        };
         if left.finished {
+            let state = State::read(folder)?
+                .ok_or_else(|| VcsError::NotSetUp(folder.clone()))?;
+            let opened = previous.clone().opened(state)?;
             left.take_marks_off()?;
             left.forget()?;
-            if let Some(state) = State::read(folder)? {
-                return Ok(state.main_workspace);
-            }
-        } else {
-            left.undo()?;
-            left.forget()?;
-            cleared = true;
+            return Ok((id, opened));
         }
-    }
+        left.undo()?;
+        left.forget()?;
+        cleared = true;
+        id
+    } else if let Some(state) = State::read(folder)? {
+        let id = state.repo_id;
+        return Ok((id, layout(id).opened(state)?));
+    } else {
+        uuid::Uuid::now_v7()
+    };
+    let layout = layout(id);
     if unfinished(folder) {
-        clear_unfinished(folder, layout, identity)?;
+        clear_unfinished(folder, &layout, identity)?;
         cleared = true;
     }
     let has_jj = folder.join(".jj").exists();
@@ -294,9 +277,9 @@ pub(crate) fn setup(
             },
         });
     }
-    let mut journal = Journal::begin(layout, identity, has_jj)?;
+    let mut journal = Journal::begin(&layout, identity, has_jj)?;
     match journal.run(found, progress) {
-        Ok(name) => Ok(name),
+        Ok(state) => Ok((id, layout.opened(state)?)),
         Err(error) => match journal.undo().and_then(|()| journal.forget()) {
             Ok(()) => Err(error),
             Err(undo) => Err(VcsError::SetupNotUndone {
@@ -315,7 +298,7 @@ const JOURNAL_FILE: &str = "heiko-setup.json";
 /// does, so the next setup takes away what a crash left
 /// ([`Journal::resume`]).
 struct Journal<'a> {
-    layout: &'a Layout,
+    layout: &'a LocalLayout,
     identity: &'a Identity,
     path: PathBuf,
     record: Record,
@@ -337,6 +320,7 @@ impl std::ops::DerefMut for Journal<'_> {
 /// What a setup did, to take it away again ([`Journal::undo`]).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Record {
+    repo_id: uuid::Uuid,
     git_dir: PathBuf,
     /// Whether the folder had a jj repository of the person's.
     had_jj: bool,
@@ -446,7 +430,7 @@ enum Was {
 
 impl<'a> Journal<'a> {
     fn begin(
-        layout: &'a Layout,
+        layout: &'a LocalLayout,
         identity: &'a Identity,
         had_jj: bool,
     ) -> Result<Self, VcsError> {
@@ -458,6 +442,7 @@ impl<'a> Journal<'a> {
         }
         let refs_before = refs(&git_dir)?;
         let mut record = Record {
+            repo_id: layout.state,
             logs_before: logs(&git_dir, &refs_before),
             refs_before,
             git_dirs_before: git_dirs(&git_dir),
@@ -504,21 +489,6 @@ impl<'a> Journal<'a> {
         Ok(journal)
     }
 
-    /// The journal a setup left in `layout`'s Git store, cut off by a
-    /// crash, if one did.
-    fn resume(
-        layout: &'a Layout,
-        identity: &'a Identity,
-    ) -> Result<Option<Self>, VcsError> {
-        let git_dir = layout.git_dir();
-        Ok(Record::left(&git_dir)?.map(|record| Self {
-            layout,
-            identity,
-            path: git_dir.join(JOURNAL_FILE),
-            record,
-        }))
-    }
-
     /// Writes the journal down, whole or not at all, before what it
     /// notes is done.
     fn save(&self) -> Result<(), VcsError> {
@@ -549,12 +519,12 @@ impl<'a> Journal<'a> {
         remove_file(&heiko_dir(folder).join(MAKING_FILE))
     }
 
-    /// The setup's steps. Returns the main workspace's name.
+    /// Run the setup and persist its identity before dropping the journal.
     fn run(
         &mut self,
         found: &Found,
         progress: &mut dyn FnMut(Step) -> ControlFlow<()>,
-    ) -> Result<String, VcsError> {
+    ) -> Result<State, VcsError> {
         let folder = self.layout.repo_root.clone();
         let repo_path = self.layout.repo_path();
         // What the jj CLI would run with in the folder: the import
@@ -600,32 +570,17 @@ impl<'a> Journal<'a> {
         drop(lock);
 
         step(progress, Step::Record)?;
-        let repo_id = State::read(&folder)
-            .ok()
-            .flatten()
-            .map(|state| state.repo_id)
-            .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
-        let runs_dir = self
-            .layout
-            .runs_dir
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let trunk = self.choose_trunk(found)?;
-        State {
-            repo_id,
-            main_workspace: name.clone(),
-            runs_dir,
-            trunk,
-            main_dir: Some(self.layout.main_dir.clone()),
-            runs_dir_path: Some(self.layout.runs_dir.clone()),
-        }
-        .write(&folder)?;
+        let state = State {
+            repo_id: self.layout.state,
+            main_workspace: name,
+            trunk: self.choose_trunk(found)?,
+        };
+        state.write(&folder)?;
         self.finished = true;
         self.save()?;
         self.take_marks_off()?;
         self.forget()?;
-        Ok(name)
+        Ok(state)
     }
 
     /// Trunk's branch (decision 6 of ADR 0043): of the bookmarks at the
@@ -1078,23 +1033,14 @@ enum First {
 /// when `layout`'s directory holds a workspace of that repository.
 fn clear_unfinished(
     folder: &Path,
-    layout: &Layout,
+    layout: &LocalLayout,
     identity: &Identity,
 ) -> Result<(), VcsError> {
     let repo_path = folder.join(".jj").join("repo");
     let git_dir = layout.git_dir();
-    if layout.main_dir.join(".jj").exists() {
-        let points_here =
-            std::fs::read_to_string(layout.main_dir.join(".jj").join("repo"))
-                .ok()
-                .map(|text| layout.main_dir.join(".jj").join(text.trim()))
-                .is_some_and(|path| {
-                    crate::colocate::same_dir(&path, &repo_path)
-                });
-        if points_here {
-            crate::worktree::unlink(&git_dir, &layout.main_dir)?;
-            empty_dir(&layout.main_dir)?;
-        }
+    if layout.points_here() {
+        crate::worktree::unlink(&git_dir, &layout.main_dir)?;
+        empty_dir(&layout.main_dir)?;
     }
     let jj_refs: Vec<String> = refs(&git_dir)?
         .into_keys()

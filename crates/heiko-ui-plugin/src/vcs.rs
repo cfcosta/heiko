@@ -213,14 +213,8 @@ pub enum Open {
     /// Made empty the first time, with these files, by path and text:
     /// heiko's own repositories.
     OrInit(Vec<(String, String)>),
-    /// A repository the person works on in place, set up before (ADR
-    /// 0043): its folder, the main chat's workspace and where runs'
-    /// workspaces go.
-    Local {
-        folder: PathBuf,
-        main_dir: PathBuf,
-        runs_dir: PathBuf,
-    },
+    /// Open the person's checkout using the catalog ID and application root.
+    Local { storage: PathBuf, id: uuid::Uuid },
 }
 
 /// A folder on this computer that can be added as a repository worked
@@ -231,14 +225,6 @@ pub struct LocalFolder {
     pub root: PathBuf,
     /// The URL of its `origin` remote, when it has one.
     pub origin: Option<String>,
-}
-
-/// An existing in-place local setup recorded in a folder, e.g. left by a
-/// prior setup whose catalog write failed or crashed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExistingLocalSetup {
-    pub main_dir: PathBuf,
-    pub runs_dir: PathBuf,
 }
 
 /// A step of setting a repository up in place ([`Vcs::setup_local`]),
@@ -284,29 +270,14 @@ pub trait Vcs: Send + Sync {
         folder: &'a Path,
     ) -> HostFuture<'a, anyhow::Result<LocalFolder>>;
 
-    /// A name for the runs' directory of the repository at `root`, under
-    /// `runs`, which no directory there has.
-    fn runs_dir_name(&self, runs: &Path, root: &Path) -> String;
-
-    /// Sets the repository at `folder` up to work in where it is (ADR
-    /// 0043), all or nothing: the main chat's workspace at `main_dir`
-    /// and runs' under `runs_dir`. `progress` hears of each step before
-    /// it starts, and stops the setup by breaking.
+    /// Open a completed local setup or initialize one under `storage`.
+    /// The returned ID is recorded with the checkout before it is listed.
     fn setup_local<'a>(
         &'a self,
         folder: &'a Path,
-        main_dir: PathBuf,
-        runs_dir: PathBuf,
+        storage: PathBuf,
         progress: Box<dyn FnMut(SetupStep) -> ControlFlow<()> + Send>,
-    ) -> HostFuture<'a, anyhow::Result<Arc<dyn Repository>>>;
-
-    /// Reads an existing local setup recorded in `folder`, if any.
-    fn existing_local_setup<'a>(
-        &'a self,
-        _folder: &'a Path,
-    ) -> HostFuture<'a, anyhow::Result<Option<ExistingLocalSetup>>> {
-        Box::pin(async { Ok(None) })
-    }
+    ) -> HostFuture<'a, anyhow::Result<(uuid::Uuid, Arc<dyn Repository>)>>;
 }
 
 /// A repository grants the host exactly one checkout. The file root,

@@ -234,7 +234,7 @@ impl Host {
     pub(super) fn repo_ctx(&self, slot: &Listed) -> RepoCtx {
         let local = slot.source.local().is_some();
         let dir = if local {
-            self.config.local_dir(&slot.id)
+            self.config.local_storage().join(&slot.id.0)
         } else {
             slot.path.clone()
         };
@@ -247,10 +247,7 @@ impl Host {
                 }
                 _ => heiko_ui_plugin::RepoPurpose::Code,
             },
-            checkout: slot.source.local().map_or_else(
-                || dir.join("main"),
-                |setup| setup.main_dir.clone(),
-            ),
+            checkout: dir.join("main"),
             dir,
         }
     }
