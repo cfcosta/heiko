@@ -446,7 +446,7 @@ fn onboarding_flow_respects_gates_and_disabled_steps(tc: TestCase) {
 // ============================================================================
 
 const DRAFT_KEYS: [&str; 3] =
-    ["draft.new", "draft.run.r-1", "draft.issue.iss-1"];
+    ["draft.new", "draft.run.r-1", "draft.issue.personal.iss-1"];
 
 fn draft_routes() -> [Route; 4] {
     [

@@ -1543,7 +1543,7 @@ impl HeadlessWorkspace {
     ///   `draft.new.<project>`, falling back to unscoped `draft.new` only
     ///   when no project is selected or listed (legacy `draft.new` is never
     ///   copied into project-scoped slots).
-    /// - `Route::Issue { issue }` uses `draft.issue.<issue>`.
+    /// - `Route::Issue { issue }` uses `draft.issue.<owner>.<issue>`.
     pub fn composer_draft_key(&self) -> Option<String> {
         match &self.route {
             Route::Run(run) => Some(format!("draft.run.{run}")),
@@ -1556,7 +1556,10 @@ impl HeadlessWorkspace {
                 }
                 _ => Some("draft.new".to_owned()),
             },
-            Route::Issue { issue } => Some(format!("draft.issue.{issue}")),
+            Route::Issue { issue } => Some(format!(
+                "draft.issue.{}.{issue}",
+                self.active_project_id().unwrap_or_else(ProjectId::personal)
+            )),
             _ => None,
         }
     }
@@ -1846,6 +1849,25 @@ mod inbox_scope_tests {
         run.status = RunStatus::Running;
         run.items.push(Item::Text("Waiting for reply".into()));
         run
+    }
+
+    #[test]
+    fn matching_local_issue_numbers_keep_separate_drafts() {
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
+        let open = |ws: &mut HeadlessWorkspace, id: &str| {
+            ws.select_project(&ProjectId::from(id));
+            ws.navigate(Route::issue("is-4242"));
+        };
+        open(&mut ws, "heiko");
+        ws.edit_composer(2, |field| field.set_text("my private notes"))
+            .unwrap();
+        open(&mut ws, "docbert");
+        assert_eq!(ws.fields.composer.text(), "");
+        ws.edit_composer(3, |field| field.set_text("Docbert draft"))
+            .unwrap();
+        open(&mut ws, "heiko");
+        assert_eq!(ws.fields.composer.text(), "my private notes");
     }
 
     #[test]
