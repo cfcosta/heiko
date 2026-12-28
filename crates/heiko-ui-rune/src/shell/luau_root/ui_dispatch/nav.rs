@@ -13,7 +13,6 @@ use heiko_ui_state::{
     pairing::PairStep,
     route::{IssuesView, Route, Tab as WorkspaceTab},
 };
-use serde_json::Value;
 
 use crate::{
     RuneShellState,
@@ -70,10 +69,13 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 });
             }
         }
-        NavDispatch::HistoryOpen { run, owner } => {
-            if validate_history_fields(state, &run, owner.as_deref()).is_some()
-            {
-                state.apply(ShellAction::Navigate(Route::run_id(run)));
+        NavDispatch::HistoryOpen { run } => {
+            let id = RunId(run.into());
+            if state.with_workspace(|ws| {
+                ws.route() == &Route::History && ws.owned_run(&id).is_some()
+            }) {
+                state.history_focus = Some(id.clone());
+                state.apply(ShellAction::Navigate(Route::Run(id)));
             }
         }
         NavDispatch::SidebarOpen { row } => apply_sidebar(state, &row),
@@ -185,43 +187,6 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
             apply_title_policy(state, None);
         }
     }
-}
-
-fn validate_history_fields(
-    state: &RuneShellState,
-    run: &str,
-    owner: Option<&str>,
-) -> Option<(Option<String>, String)> {
-    state.with_workspace(|workspace| {
-        if workspace.route() != &Route::History {
-            return None;
-        }
-        let active = workspace.owner;
-        let active_str = active.to_string();
-        if owner.is_some_and(|id| id != active_str) {
-            return None;
-        }
-        workspace
-            .synced
-            .runs
-            .iter()
-            .any(|r| r.id.0.as_ref() == run && r.owner == active)
-            .then(|| (Some(active_str), run.to_owned()))
-    })
-}
-
-/// Validates a `history_open` payload against live state and returns
-/// `(active_owner_id, run_id)` if admitted.
-pub(crate) fn validate_history_open(
-    state: &RuneShellState,
-    value: &Value,
-) -> Option<(Option<String>, String)> {
-    let NavDispatch::HistoryOpen { run, owner } =
-        serde_json::from_value::<NavDispatch>(value.clone()).ok()?
-    else {
-        return None;
-    };
-    validate_history_fields(state, &run, owner.as_deref())
 }
 
 enum SidebarTarget {

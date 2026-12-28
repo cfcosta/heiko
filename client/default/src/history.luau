@@ -7,21 +7,19 @@ local kit = require("./ui-kit")
 local TOKENS_COL_WIDTH = 96
 local STATUS_COL_WIDTH = 96
 
-local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: boolean): heiko.Piece
+local function row_piece(run: heiko.HistoryRow, selected: boolean, compact: boolean): heiko.Piece
 	local open = ui.style(
 		ui.button(
 			run.title,
 			kit.dispatch({
 				kind = "history_open",
 				run = run.id,
-				owner = page.owner,
-				revision = page.revision,
 			}),
 			"open"
 		),
 		{
 			variant = "ghost",
-			selected = run.selected,
+			selected = selected,
 			mark = run.status,
 			grow = true,
 		}
@@ -60,7 +58,6 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 		}),
 		{ spacing = "none", grow = true }
 	)
-	local owner_name = if type(run.owner) == "string" and #run.owner > 0 then run.owner else "—"
 	local tokens_col = ui.style(
 		ui.row({ ui.style(ui.text(tokens), { text = "mono" }) }),
 		{ justify = "end", max_width = TOKENS_COL_WIDTH, align = "center" }
@@ -72,7 +69,6 @@ local function row_piece(run: heiko.HistoryRow, page: heiko.History, compact: bo
 	return ui.style(
 		ui.row({
 			run_col,
-			ui.style(ui.text(owner_name), { text = "caption", grow = true }),
 			tokens_col,
 			status_col,
 		}),
@@ -92,7 +88,6 @@ local function table_head(): heiko.Piece
 	return ui.style(
 		ui.row({
 			ui.style(ui.text("Run"), { text = "caption", grow = true }),
-			ui.style(ui.text("Workspace"), { text = "caption", grow = true }),
 			tokens_col,
 			status_col,
 		}),
@@ -107,44 +102,37 @@ local function render(
 ): heiko.Piece
 	local compact = window.viewport.width < 720
 	local title_items: { heiko.Piece } = { kit.heading("History") }
-	if history_page.count > 0 then
-		local count_label = if history_page.count == 1
+	if #history_page.rows > 0 then
+		local count_label = if #history_page.rows == 1
 			then "1 run"
-			else string.format("%d runs", history_page.count)
+			else string.format("%d runs", #history_page.rows)
 		table.insert(title_items, kit.caption(count_label))
 	end
 	local title_row = kit.between(title_items, "normal", "center")
-	local header: heiko.Piece = if not compact and history_page.count > 0
+	local header: heiko.Piece = if not compact and #history_page.rows > 0
 		then kit.stack({ title_row, table_head() }, "small")
 		else title_row
 	local body = kit.virtual_list({
-		key = "history-runs",
-		count = history_page.count,
+		key = "history",
+		count = #history_page.rows,
 		revision = history_page.revision,
 		-- A phone's row holds a 44 px button over its line of details.
 		row_height = if compact then 68 else 56,
-		start = history_page.start,
+		start = 0,
 		rows = history_page.rows,
 		anchor_index = history_page.anchor_index,
 		locate = function(anchor: string): number?
 			for i, item in history_page.rows do
 				if item.id == anchor then
-					return history_page.start + i - 1
-				end
-			end
-			if type(history_page.selected_run) == "string" and #history_page.selected_run > 0 then
-				for i, item in history_page.rows do
-					if item.id == history_page.selected_run then
-						return history_page.start + i - 1
-					end
+					return i - 1
 				end
 			end
 			return history_page.anchor_index
 		end,
-		viewport = window.virtual_lists["history-runs"],
+		viewport = window.virtual_lists["history"],
 		empty = ui.style(ui.text("No runs yet."), { tone = "neutral" }),
-		render_row = function(run: heiko.HistoryRow)
-			return { id = run.id, content = row_piece(run, history_page, compact) }
+		render_row = function(run: heiko.HistoryRow, index: number)
+			return { id = run.id, content = row_piece(run, index == history_page.anchor_index, compact) }
 		end,
 	})
 	return ui.with_header(header, body)

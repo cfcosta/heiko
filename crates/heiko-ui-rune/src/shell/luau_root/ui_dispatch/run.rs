@@ -31,8 +31,12 @@ pub(super) fn apply(
             apply_new_run_launch(state, request, LaunchOp::Dismiss);
         }
         RunAction::NewRunOpenRecentRun { run } => {
-            if !run.is_empty() {
-                state.apply(ShellAction::Navigate(Route::run_id(run)));
+            let id = RunId(run.into());
+            if state.with_workspace(|ws| {
+                ws.route() == &Route::NewRun
+                    && ws.recent_runs().any(|row| row.id == id)
+            }) {
+                state.apply(ShellAction::Navigate(Route::Run(id)));
             }
         }
 

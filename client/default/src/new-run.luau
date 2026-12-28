@@ -6,7 +6,6 @@ local kit = require("./ui-kit")
 
 local function render_launch_row(
 	launch: any,
-	revision: string,
 	compact: boolean
 ): heiko.Piece
 	local is_failed = launch.status.kind == "failed"
@@ -36,7 +35,6 @@ local function render_launch_row(
 				{
 					kind = "new_run_retry_launch",
 					request = launch.request,
-					revision = revision,
 				},
 				"launch-retry-" .. launch.request
 			),
@@ -45,7 +43,6 @@ local function render_launch_row(
 				{
 					kind = "new_run_edit_launch",
 					request = launch.request,
-					revision = revision,
 				},
 				"launch-edit-" .. launch.request
 			),
@@ -54,7 +51,6 @@ local function render_launch_row(
 				{
 					kind = "new_run_dismiss_launch",
 					request = launch.request,
-					revision = revision,
 				},
 				"launch-dismiss-" .. launch.request
 			),
@@ -71,7 +67,6 @@ end
 
 local function render_recent_row(
 	recent: any,
-	revision: string,
 	compact: boolean
 ): heiko.Piece
 	local open_btn = ui.style(
@@ -80,7 +75,6 @@ local function render_recent_row(
 			{
 				kind = "new_run_open_recent_run",
 				run = recent.run,
-				revision = revision,
 			},
 			"recent-run-" .. recent.run
 		),
@@ -144,7 +138,7 @@ local function render(
 	if #view.launches > 0 then
 		local launch_items: { heiko.Piece } = {}
 		for _, launch in view.launches do
-			table.insert(launch_items, render_launch_row(launch, view.revision, compact))
+			table.insert(launch_items, render_launch_row(launch, compact))
 		end
 		table.insert(body_items, kit.stack(launch_items, "small"))
 	end
@@ -174,7 +168,7 @@ local function render(
 			if index > 1 then
 				table.insert(recent_rows, ui.rule())
 			end
-			table.insert(recent_rows, render_recent_row(recent, view.revision, compact))
+			table.insert(recent_rows, render_recent_row(recent, compact))
 		end
 		table.insert(
 			body_items,

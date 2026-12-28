@@ -267,8 +267,6 @@ pub enum NavCommand {
     },
     HistoryOpen {
         run: String,
-        #[serde(default)]
-        owner: Option<String>,
     },
     SidebarOpen {
         row: String,

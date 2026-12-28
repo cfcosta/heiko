@@ -22,17 +22,13 @@ use serde_json::{Map, Value};
 use super::super::insert_opt;
 use crate::{
     RuneShellState,
-    shell::luau_root::{
-        MAX_LABEL_BYTES,
-        canonical_digest as digest,
-        display_capped as capped,
-    },
+    shell::luau_root::{MAX_LABEL_BYTES, display_capped as capped},
     state::SteeringDelivery,
 };
 
 const NEW_RUN_HEADLINE: &str = "What should this run do?";
 const MAX_LAUNCHES: usize = 32;
-const MAX_RECENT_RUNS: usize = 6;
+const MAX_READY_ISSUES: usize = 6;
 const MAX_TITLE_BYTES: usize = 8192;
 const MAX_TEXT_BYTES: usize = 4096;
 const MAX_ERROR_BYTES: usize = 400;
@@ -43,7 +39,7 @@ pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
 }
 
 fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
-    let (owner, launches) = state.with_workspace(|workspace| {
+    let (owner, launches, recent_runs) = state.with_workspace(|workspace| {
         if !matches!(workspace.route(), Route::NewRun) {
             return None;
         }
@@ -61,31 +57,22 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
                 };
                 NewRunLaunchRow {
                     request: launch.request,
-                    owner: launch.ask.owner.to_string(),
                     headline: capped(&launch.headline(), 200),
                     model: capped(&launch.ask.model.model, 120),
                     status,
                 }
             })
             .collect();
-        Some((owner, launches))
-    })?;
-
-    let recent_runs: Vec<NewRunRecentRow> = state.with_workspace(|ws| {
-        ws.synced
-            .runs
-            .iter()
-            .filter(|run| run.owner == owner)
-            .take(MAX_RECENT_RUNS)
+        let recent_runs = workspace
+            .recent_runs()
             .map(|run| NewRunRecentRow {
                 run: run.id.0.to_string(),
                 title: capped(&run.title, 200),
                 status: RunDisplay::of(run).word(),
             })
-            .collect()
-    });
-
-    let owner_id = owner.to_string();
+            .collect();
+        Some((owner, launches, recent_runs))
+    })?;
     let ready_issues: Vec<NewRunReadyIssueRow> =
         crate::plugins::contributions_by(
             state,
@@ -95,16 +82,10 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
         .into_iter()
         .next()
         .map(|(_, book)| {
-            let ready_col = book
-                .columns
-                .iter()
-                .find(|c| c.id.eq_ignore_ascii_case("ready"))
-                .map(|c| c.id.as_str())
-                .unwrap_or("ready");
             book.issues
                 .iter()
-                .filter(|issue| issue.column.eq_ignore_ascii_case(ready_col))
-                .take(MAX_RECENT_RUNS)
+                .filter(|issue| issue.column.eq_ignore_ascii_case("ready"))
+                .take(MAX_READY_ISSUES)
                 .map(|issue| NewRunReadyIssueRow {
                     id: capped(&issue.id, 48),
                     title: capped(&issue.title, 200),
@@ -114,16 +95,7 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
         })
         .unwrap_or_default();
 
-    let revision = digest((
-        &owner_id,
-        launches.len(),
-        recent_runs.len(),
-        ready_issues.len(),
-    ));
-
     Some(NewRunState {
-        owner: owner_id,
-        revision,
         headline: NEW_RUN_HEADLINE,
         launches,
         ready_issues,
@@ -229,7 +201,7 @@ fn recent_sessions_are_limited_after_filtering_by_owner() {
         "model",
     );
     state.apply_host_update(&HostUpdate::Run(Box::new(mine)), 2);
-    for n in 0..MAX_RECENT_RUNS + 1 {
+    for n in 0..7 {
         let mut run = RunView::new(
             heiko_agent::tool::RunId(format!("peer-{n}").into()),
             "Agent",
@@ -245,6 +217,30 @@ fn recent_sessions_are_limited_after_filtering_by_owner() {
     state.select_owner(peer);
     state.navigate_workspace(Route::NewRun);
     let recent = capture_new_run(&state).unwrap().recent_runs;
-    assert_eq!(recent.len(), MAX_RECENT_RUNS);
+    assert_eq!(recent.len(), 6);
     assert!(recent.iter().all(|row| row.run.starts_with("peer-")));
+
+    let click = |state: &mut RuneShellState, kind: &str, run: &str| {
+        let _ = crate::shell::luau_root::ui_dispatch::apply(
+            state,
+            serde_json::json!({"kind":kind,"run":run}),
+        );
+    };
+    for stale in ["mine", "peer-0", "absent"] {
+        click(&mut state, "new_run_open_recent_run", stale);
+        assert_eq!(state.route(), Route::NewRun);
+    }
+    click(&mut state, "new_run_open_recent_run", &recent[0].run);
+    assert_eq!(state.route(), Route::run_id(recent[0].run.clone()));
+
+    state.navigate_workspace(Route::History);
+    click(&mut state, "new_run_open_recent_run", &recent[0].run);
+    click(&mut state, "history_open", "mine");
+    assert_eq!(state.route(), Route::History);
+    assert!(state.history_focus.is_none());
+
+    click(&mut state, "history_open", "peer-0");
+    assert_eq!(state.route(), Route::run_id("peer-0"));
+    state.select_owner(heiko_ui_plugin::OwnerId::Personal);
+    assert!(state.history_focus.is_none());
 }

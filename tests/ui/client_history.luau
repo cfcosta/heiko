@@ -1,4 +1,4 @@
--- Ported History screen: exact selected run preservation through Back, owner scoping, and opt-in boundary.
+-- Session identity, owner isolation and scroll restoration on History.
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
@@ -54,11 +54,8 @@ t.screen("client_history desktop opens exact repeated-title run and preserves se
 	app:assert_hittable(repeated[2].id)
 	app:click(repeated[2].id)
 
-	local opened_route = app:route()
-	assert(
-		opened_route == 'Run(RunId("hist-alpha-1"))' or opened_route == 'Run(RunId("hist-alpha-2"))',
-		"expected exact alpha run route, got " .. opened_route
-	)
+	-- Incoming sessions are listed newest first. The second is alpha-1.
+	app:assert_route('Run(RunId("hist-alpha-1"))')
 	ui.quiet(app)
 
 	-- Navigate Back via shortcut and confirm we return to History with clean layout.
@@ -88,11 +85,8 @@ t.screen("client_history phone opens History from More tab and returns through B
 	app:assert_hittable(repeated[2].id)
 	app:click(repeated[2].id)
 
-	local opened_route = app:route()
-	assert(
-		opened_route == 'Run(RunId("hist-alpha-1"))' or opened_route == 'Run(RunId("hist-alpha-2"))',
-		"expected exact alpha run route on phone, got " .. opened_route
-	)
+	-- Incoming sessions are listed newest first. The second is alpha-1.
+	app:assert_route('Run(RunId("hist-alpha-1"))')
 	ui.quiet(app)
 
 	click_button(app, "Back")
@@ -128,4 +122,31 @@ t.screen("client_history opens directly on bundled client root", function(app)
 	require_client_root(app, "History")
 	assert(find_button(app, "History") ~= nil or has_text(app, "History"), "History renders")
 	app:assert_layout_clean()
+end)
+
+t.screen("Back keeps the session visible after history grows past a full viewport", function(app)
+	app:desktop()
+	app:open("client-inbox")
+	seed_owners_and_runs(app)
+	local function add(n)
+		app:seed_run({
+			id = "hist-extra-" .. n,
+			title = "Follow-up " .. n,
+			owner = "personal",
+			status = "done",
+		})
+	end
+	add(0)
+	click_button(app, "History")
+	click_button(app, "Follow-up 0", 244)
+	app:assert_route('Run(RunId("hist-extra-0"))')
+	for n = 1, 41 do
+		add(n)
+	end
+	app:key("alt+left")
+	app:assert_route("History")
+	local selected = assert(find_button(app, "Follow-up 0", 244), "lost the selected history row")
+	app:assert_hittable(selected.id)
+	app:click(selected.id)
+	app:assert_route('Run(RunId("hist-extra-0"))')
 end)

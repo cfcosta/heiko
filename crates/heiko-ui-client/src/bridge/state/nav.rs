@@ -36,21 +36,17 @@ pub struct ActiveWorkState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HistoryRow {
     pub id: String,
-    pub owner: String,
     pub title: String,
     pub subtitle: String,
     pub tokens: String,
     pub status: &'static str,
-    pub selected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HistoryState {
     pub revision: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub owner: Option<String>,
-    pub count: usize,
-    pub start: usize,
+    pub anchor_index: Option<usize>,
     pub rows: Vec<HistoryRow>,
 }
 

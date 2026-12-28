@@ -648,7 +648,6 @@ pub(crate) struct Live {
     input: Option<Input>,
     mounts: SliceMounts,
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
-    history_selected: Option<(Option<String>, String)>,
     rendered: Option<Rendered>,
     failure: Option<String>,
     registry: Registry<Target>,
@@ -694,7 +693,6 @@ impl Live {
                 .into_iter()
                 .map(|key| (key, Arc::new(Mutex::new(0.0))))
                 .collect(),
-            history_selected: None,
             rendered: None,
             failure: None,
             registry: Registry::default(),
@@ -770,7 +768,6 @@ impl Live {
                 });
             }
             if changed_owner {
-                self.history_selected = None;
                 for scroll in self.navigation_scroll.values_mut() {
                     *scroll = Arc::new(Mutex::new(0.0));
                 }
@@ -940,14 +937,6 @@ impl Live {
             if let Some(phone) = ui_state.domain_mut("phone_navigation") {
                 phone["drawer_open"] = serde_json::Value::Bool(drawer_open);
             }
-        }
-        if let Some((proj, run_id)) = &self.history_selected {
-            let ui_state = props.state.to_mut();
-            ui_state::nav::apply_history_selection(
-                ui_state,
-                proj.as_deref(),
-                run_id,
-            );
         }
         let mounts = input.mounts(&mut self.mounts);
         let frame = self
@@ -1943,11 +1932,6 @@ impl Live {
             }
             Effect::Dispatch(value) => {
                 if self.activate_direct(&owner, &event, &effect) {
-                    if let Some((proj, run_id)) =
-                        ui_dispatch::nav::validate_history_open(state, value)
-                    {
-                        self.history_selected = Some((proj, run_id));
-                    }
                     let effects = ui_dispatch::apply(state, value.clone());
                     if let Some(tx) = tx {
                         crate::effect::apply_rune_effects(effects, tx);

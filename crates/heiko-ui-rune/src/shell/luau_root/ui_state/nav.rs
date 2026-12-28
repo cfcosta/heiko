@@ -65,7 +65,7 @@ pub(super) fn populate(
     let (active_work, history, plugin_directory) = state.with_workspace(|ws| {
         (
             capture_active_work(state, ws),
-            capture_history(ws),
+            capture_history(ws, state.history_focus.as_ref()),
             capture_plugin_directory(state, ws),
         )
     });
@@ -84,37 +84,6 @@ pub(super) fn populate(
     }
     insert_opt(map, "phone_list", capture_phone_list(state, route, owner));
     insert_opt(map, "plugin_directory", plugin_directory);
-}
-
-/// Applies live `history_selected` state from `Live` onto `props["state"]["history"]`.
-pub(crate) fn apply_history_selection(
-    ui_state: &mut heiko_ui_client::bridge::UiStateSnapshot,
-    selected_owner: Option<&str>,
-    selected_run: &str,
-) {
-    let Some(history) = ui_state.domain_mut("history") else {
-        return;
-    };
-    if history.get("owner").and_then(Value::as_str) != selected_owner {
-        return;
-    }
-    let Some(rows) = history.get_mut("rows").and_then(Value::as_array_mut)
-    else {
-        return;
-    };
-    let mut found = None;
-    for (idx, row) in rows.iter_mut().enumerate() {
-        let is_selected =
-            row.get("id").and_then(Value::as_str) == Some(selected_run);
-        row["selected"] = Value::Bool(is_selected);
-        if is_selected {
-            found = Some(idx);
-        }
-    }
-    if let Some(idx) = found {
-        history["selected_run"] = Value::String(selected_run.to_owned());
-        history["anchor_index"] = Value::from(idx);
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,18 +215,15 @@ fn capture_active_work(
     })
 }
 
-fn capture_history(workspace: &HeadlessWorkspace) -> Option<HistoryState> {
+fn capture_history(
+    workspace: &HeadlessWorkspace,
+    focus: Option<&heiko_agent::tool::RunId>,
+) -> Option<HistoryState> {
     if workspace.route() != &Route::History {
         return None;
     }
     let catalog = &workspace.synced.catalog;
-    let active = workspace.owner;
-    let scoped: Vec<&RunView> = workspace
-        .synced
-        .runs
-        .iter()
-        .filter(|run| run.owner == active)
-        .collect();
+    let scoped: Vec<_> = workspace.owner_runs().collect();
     let rows: Vec<HistoryRow> = scoped
         .iter()
         .map(|run| {
@@ -279,21 +245,21 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<HistoryState> {
             };
             HistoryRow {
                 id: run.id.0.to_string(),
-                owner: active.to_string(),
                 title: display(&run.title, 120),
                 subtitle: display(&subtitle, 160),
                 tokens: format_tokens(tokens_used),
                 status: RunDisplay::of(run).word(),
-                selected: false,
             }
         })
         .collect();
-    let identity: Vec<_> = scoped.iter().map(|run| &run.id).collect();
+    let anchor_index =
+        focus.and_then(|id| scoped.iter().position(|run| &run.id == id));
     Some(HistoryState {
-        revision: digest((active, identity)),
-        owner: Some(active.to_string()),
-        count: scoped.len(),
-        start: 0,
+        revision: digest((
+            workspace.owner,
+            scoped.iter().map(|run| &run.id).collect::<Vec<_>>(),
+        )),
+        anchor_index,
         rows,
     })
 }
