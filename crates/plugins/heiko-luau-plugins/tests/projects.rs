@@ -12,7 +12,6 @@ use heiko_agent::{agent::Agent, event::RunEvent};
 use heiko_luau_plugins::{
     agent::{Active, LuauPlugins},
     registry::Registry,
-    runtime::JobRef,
     store::Stores,
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
@@ -247,20 +246,12 @@ fn a_job_reads_each_owners_independent_store() {
     assert!(!home.path().join("stores/probe/shared.db").exists());
 
     let dir = home.path().join("jobs");
-    block_on_io(heiko_luau_plugins::jobs::run(
-        &registry,
-        "probe",
-        "sweep",
-        &dir,
-        &heiko_luau_plugins::jobs::Ticks::default(),
-        JobRef {
-            stores: registry.stores(),
-            searches: Some(registry.searches()),
-            conversations: None,
-        },
-        Default::default(),
-    ))
-    .unwrap();
+    let mut schedule = heiko_luau_plugins::jobs::Schedule::new(dir.clone());
+    let due = block_on_io(schedule.due_at(&registry, 86_400))
+        .pop()
+        .unwrap();
+    assert_eq!(due.id(), "probe/sweep");
+    block_on_io(due.run(None, Default::default())).unwrap();
     let kept: Value = serde_json::from_slice(
         &std::fs::read(dir.join("probe.sweep.json")).unwrap(),
     )

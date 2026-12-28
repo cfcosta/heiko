@@ -214,164 +214,40 @@ impl HostHalf for LuauPluginsHost {
         let conversations = cx.conversations();
         let refresh = cx.refresher();
         let task = cx.runtime.spawn(async move {
-            struct CancelOnDrop(tokio_util::sync::CancellationToken);
-            impl Drop for CancelOnDrop {
-                fn drop(&mut self) {
-                    self.0.cancel();
-                }
-            }
             let shutdown = tokio_util::sync::CancellationToken::new();
-            let _cancel_on_drop = CancelOnDrop(shutdown.clone());
-            let mut ran = std::collections::HashMap::new();
-            let ticks = std::sync::Arc::new(crate::jobs::Ticks::default());
-            // The ticks going: one still going waits for its next turn.
-            let going = std::sync::Arc::new(std::sync::Mutex::new(
-                std::collections::HashSet::new(),
-            ));
-            // Consecutive tick failures back off exponentially (5s..=60s)
-            // so a persistently failing 1s tick does not spin at 1 Hz.
-            let fail_backoff: std::sync::Arc<
-                std::sync::Mutex<
-                    std::collections::HashMap<
-                        String,
-                        (u32, std::time::Instant),
-                    >,
-                >,
-            > = std::sync::Arc::new(std::sync::Mutex::new(
-                std::collections::HashMap::new(),
-            ));
+            let _shutdown = shutdown.clone().drop_guard();
+            let mut schedule = crate::jobs::Schedule::new(dir);
             loop {
                 let Some(registry) = weak_registry.upgrade() else {
                     break;
                 };
-                for due in crate::jobs::due_now(&registry, &dir, &mut ran).await
+                for due in schedule.due_at(&registry, crate::jobs::now()).await
                 {
-                    let (registry, dir) = (registry.clone(), dir.clone());
-                    let ticks = ticks.clone();
-                    let reach = crate::runtime::JobRef {
-                        stores: registry.stores(),
-                        searches: Some(registry.searches()),
-                        conversations: conversations.clone(),
-                    };
-                    let id = format!("{}/{}", due.plugin, due.job.name);
-                    if due.job.is_tick() {
-                        let backed_off = fail_backoff
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .get(&id)
-                            .is_some_and(|(_, retry_at)| {
-                                std::time::Instant::now() < *retry_at
-                            });
-                        if backed_off {
-                            continue;
-                        }
-                        if !going
-                            .lock()
-                            .expect("not poisoned")
-                            .insert(id.clone())
-                        {
-                            continue;
-                        }
-                        let going = going.clone();
-                        let fail_backoff = fail_backoff.clone();
+                    let conversations = conversations.clone();
+                    if due.is_tick() {
                         let refresh = refresh.clone();
                         let cancel = shutdown.child_token();
                         tokio::spawn(async move {
-                            struct GoingGuard {
-                                going: std::sync::Arc<
-                                    std::sync::Mutex<
-                                        std::collections::HashSet<String>,
-                                    >,
-                                >,
-                                id: String,
-                            }
-                            impl Drop for GoingGuard {
-                                fn drop(&mut self) {
-                                    self.going
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner())
-                                        .remove(&self.id);
-                                }
-                            }
-                            let _guard = GoingGuard {
-                                going,
-                                id: id.clone(),
-                            };
-                            match crate::jobs::run(
-                                &registry,
-                                &due.plugin,
-                                due.job.name.as_str(),
-                                &dir,
-                                &ticks,
-                                reach,
-                                cancel,
-                            )
-                            .await
-                            {
-                                // A tick is not one of the person's jobs,
-                                // whose end draws the interface again:
-                                // one that changed its state asks.
-                                Ok(true) => {
-                                    fail_backoff
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner())
-                                        .remove(&id);
-                                    refresh();
-                                }
-                                Ok(false) => {
-                                    fail_backoff
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner())
-                                        .remove(&id);
-                                }
+                            match due.run(conversations, cancel).await {
+                                Ok(true) => refresh(),
+                                Ok(false) => {}
                                 Err(error) => {
-                                    let mut map = fail_backoff
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner());
-                                    let failures = map
-                                        .get(&id)
-                                        .map_or(0, |(n, _)| *n)
-                                        .saturating_add(1);
-                                    let shift =
-                                        failures.saturating_sub(1).min(4);
-                                    let delay = std::time::Duration::from_secs(
-                                        (5u64 << shift).min(60),
-                                    );
-                                    map.insert(
-                                        id,
-                                        (
-                                            failures,
-                                            std::time::Instant::now() + delay,
-                                        ),
-                                    );
-                                    drop(map);
-                                    eprintln!("{}: {error:#}", crate::NAME);
+                                    eprintln!("{}: {error:#}", crate::NAME)
                                 }
                             }
                         });
-                        continue;
-                    }
-                    let (named, what) =
-                        (due.plugin.clone(), due.job.name.as_str().to_owned());
-                    // One already going waits for its next turn.
-                    let _ = jobs.start(
+                    } else if let Err(error) = jobs.start(
                         crate::NAME,
-                        &id,
-                        format!("{}: {}", due.plugin, due.job.label),
-                        move |job_cx| async move {
-                            crate::jobs::run(
-                                &registry,
-                                &named,
-                                &what,
-                                &dir,
-                                &ticks,
-                                reach,
-                                job_cx.cancel_token().clone(),
-                            )
-                            .await
-                            .map(|_| ())
+                        &due.id(),
+                        due.label(),
+                        move |cx| async move {
+                            due.run(conversations, cx.cancel_token().clone())
+                                .await
+                                .map(|_| ())
                         },
-                    );
+                    ) {
+                        eprintln!("{}: {error:#}", crate::NAME);
+                    }
                 }
                 drop(registry);
                 tokio::time::sleep(crate::jobs::LOOK).await;

@@ -1631,22 +1631,13 @@ return heiko.plugin({{
             }
             _ => {
                 let dir = home.path().join("jobs");
-                let ticks = heiko_luau_plugins::jobs::Ticks::default();
-                let job_ref = heiko_luau_plugins::runtime::JobRef {
-                    stores: registry.stores(),
-                    searches: Some(registry.searches()),
-                    conversations: None,
-                };
-                block_on_io(heiko_luau_plugins::jobs::run(
-                    &registry,
-                    "probe",
-                    "tick",
-                    &dir,
-                    &ticks,
-                    job_ref,
-                    CancellationToken::new(),
-                ))
-                .unwrap();
+                let mut schedule =
+                    heiko_luau_plugins::jobs::Schedule::new(dir.clone());
+                let due = block_on_io(schedule.due_at(&registry, 86_400))
+                    .pop()
+                    .unwrap();
+                assert_eq!(due.id(), "probe/tick");
+                block_on_io(due.run(None, Default::default())).unwrap();
                 let saved: serde_json::Value = serde_json::from_slice(
                     &std::fs::read(dir.join("probe.tick.json")).unwrap(),
                 )

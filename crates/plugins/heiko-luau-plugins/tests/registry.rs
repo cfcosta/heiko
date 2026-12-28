@@ -13,6 +13,7 @@ use std::sync::{
 use heiko_luau_plugins::{
     PackageSource,
     Standing,
+    jobs::{Due, Schedule},
     registry::{Registry, Setup},
     runtime::{Files, Loaded, Manifest, load},
 };
@@ -877,60 +878,72 @@ return heiko.plugin { jobs = {
 }
 "#;
 
-/// A plugin's job is due once its time came, keeps what its model
-/// left from run to run, and once run waits for its next time. A new job
-/// waits for the person's Allow, as any new reach does.
-#[test]
-fn a_plugins_job_runs_when_due_and_keeps_its_state() {
-    use heiko_luau_plugins::jobs;
-    let home = tempfile::tempdir().unwrap();
-    let registry = greet_registry(home.path(), COUNTS, None);
-    assert_eq!(standing(&registry), Standing::Active);
-    let dir = home.path().join("jobs");
-    let ran = || std::collections::HashMap::new();
-    let due = block_on_io(jobs::due_now(&registry, &dir, &mut ran()));
-    let [due] = due.as_slice() else {
-        panic!("expected only count")
-    };
-    assert_eq!(due.plugin, "greet");
-    assert_eq!(due.job.name.as_str(), "count");
-    assert_eq!(due.job.label, "Counts");
-    assert_eq!(due.job.every.get(), 3600);
-    for _ in 0..2 {
-        let changed = block_on_io(jobs::run(
-            &registry,
-            "greet",
-            "count",
-            &dir,
-            &jobs::Ticks::default(),
-            heiko_luau_plugins::runtime::JobRef {
-                stores: registry.stores(),
-                searches: Some(registry.searches()),
-                conversations: None,
-            },
-            Default::default(),
-        ))
-        .unwrap();
-        // Each run counts one more: it changed its state.
-        assert!(changed);
-    }
-    let kept: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.join("greet.count.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(kept["state"], serde_json::json!({ "n": 2 }));
-    assert!(block_on_io(jobs::due_now(&registry, &dir, &mut ran())).is_empty());
+fn claim(schedule: &mut Schedule, registry: &Registry, at: u64) -> Due {
+    let mut ready = block_on_io(schedule.due_at(registry, at));
+    assert_eq!(ready.len(), 1, "due at {at}");
+    ready.pop().unwrap()
 }
 
-/// A job is due once `every` seconds passed since it last ran, and not
-/// before; one that never ran is due.
+fn tick(
+    schedule: &mut Schedule,
+    registry: &Registry,
+    at: u64,
+) -> anyhow::Result<bool> {
+    block_on_io(claim(schedule, registry, at).run(None, Default::default()))
+}
+
 #[test]
-fn a_job_is_due_after_its_interval() {
-    use heiko_luau_plugins::jobs::due;
-    assert!(due(0, 60, 60));
-    assert!(due(100, 60, 160));
-    assert!(!due(100, 60, 159));
-    assert!(!due(100, 60, 50), "a clock that went back waits");
+fn a_job_keeps_its_interval_and_model_when_the_host_restarts() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = greet_registry(home.path(), COUNTS, None);
+    let dir = home.path().join("jobs");
+    let mut schedule = Schedule::new(dir.clone());
+    let first = claim(&mut schedule, &registry, 0);
+    assert_eq!(first.id(), "greet/count");
+    assert_eq!(first.label(), "greet: Counts");
+    assert!(!first.is_tick());
+    // A second poll cannot launch the same job while this claim exists.
+    assert!(block_on_io(schedule.due_at(&registry, 7200)).is_empty());
+    // Abandoning an unstarted claim makes it due immediately.
+    drop(first);
+    assert!(tick(&mut schedule, &registry, 3600).unwrap());
+    drop(schedule);
+    let mut resumed = Schedule::new(dir.clone());
+    for early in [3599, 3600, 7199] {
+        assert!(block_on_io(resumed.due_at(&registry, early)).is_empty());
+    }
+    assert!(tick(&mut resumed, &registry, 7200).unwrap());
+    let kept: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(dir.join("greet.count.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        kept,
+        serde_json::json!({ "state": { "n": 2 }, "ran_at": 7200 })
+    );
+}
+
+#[test]
+fn an_unreadable_job_does_not_restart_at_zero_or_block_other_jobs() {
+    let home = tempfile::tempdir().unwrap();
+    let source = COUNTS.replace(
+        "count = {",
+        "other = { every = 1, run = function() end }, count = {",
+    );
+    let registry = greet_registry(home.path(), &source, None);
+    let dir = home.path().join("jobs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("greet.count.json");
+    std::fs::write(&file, br#"{"state": {"n": 5}}"#).unwrap();
+    let mut schedule = Schedule::new(dir);
+    let other = claim(&mut schedule, &registry, 3600);
+    assert_eq!(other.id(), "greet/other");
+    std::fs::write(&file, br#"{"state":{"n":5},"ran_at":0}"#).unwrap();
+    assert!(block_on_io(schedule.due_at(&registry, 3659)).is_empty());
+    assert!(tick(&mut schedule, &registry, 3660).unwrap());
+    let kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(kept["state"]["n"], 6);
 }
 
 const STEPS: &str = r#"
@@ -959,7 +972,6 @@ return heiko.plugin { uses = { store = true },
 /// heiko-github's sign-in polls the device code its action asked for.
 #[test]
 fn a_job_shares_its_plugins_store_with_its_actions() {
-    use heiko_luau_plugins::jobs;
     let home = tempfile::tempdir().unwrap();
     let registry = greet_registry(home.path(), STEPS, None);
     block_on_io(registry.page_action(
@@ -972,22 +984,9 @@ fn a_job_shares_its_plugins_store_with_its_actions() {
     ))
     .unwrap();
     let dir = home.path().join("jobs");
-    let ticks = jobs::Ticks::default();
-    for _ in 0..2 {
-        let changed = block_on_io(jobs::run(
-            &registry,
-            "greet",
-            "step",
-            &dir,
-            &ticks,
-            heiko_luau_plugins::runtime::JobRef {
-                stores: registry.stores(),
-                searches: Some(registry.searches()),
-                conversations: None,
-            },
-            Default::default(),
-        ))
-        .unwrap();
+    let mut schedule = Schedule::new(dir);
+    for at in [1, 2] {
+        let changed = tick(&mut schedule, &registry, at).unwrap();
         assert!(!changed, "it wrote its store, and left its state");
     }
     let store = block_on_io(
@@ -1001,12 +1000,49 @@ fn a_job_shares_its_plugins_store_with_its_actions() {
     assert_eq!(going, Some(serde_json::json!({ "n": 2 })));
 }
 
+#[test]
+fn a_failed_tick_save_is_retried_even_if_the_next_tick_is_unchanged() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = greet_registry(
+        home.path(),
+        r#"
+local heiko = require("heiko")
+return heiko.plugin { jobs = {
+    pulse = { every = 1, run = function(_, model)
+        model.n = math.min(2, (model.n or 0) + 1)
+    end },
+} }
+"#,
+        None,
+    );
+    let dir = home.path().join("jobs");
+    let mut schedule = Schedule::new(dir.clone());
+    let file = dir.join("greet.pulse.json");
+    let saved = dir.join("previous");
+    assert!(tick(&mut schedule, &registry, 1).unwrap());
+    std::fs::rename(&file, &saved).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    tick(&mut schedule, &registry, 2)
+        .expect_err("a directory blocks the atomic save");
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(&saved, &file).unwrap();
+    block_on_io(registry.set_enabled("greet", false)).unwrap();
+    assert!(block_on_io(schedule.due_at(&registry, 6)).is_empty());
+    // The retry completes the previous save without invoking the hook.
+    assert!(tick(&mut schedule, &registry, 7).unwrap());
+    let kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(kept, serde_json::json!({"state":{"n":2},"ran_at":2}));
+    assert!(block_on_io(schedule.due_at(&registry, 8)).is_empty());
+    block_on_io(registry.set_enabled("greet", true)).unwrap();
+    assert!(!tick(&mut Schedule::new(dir), &registry, 8).unwrap());
+}
+
 /// A tick job reuses its warm VM across ticks, drops the VM on error so the
 /// next tick recovers cleanly from persisted state, and replaces the VM when
 /// the plugin reloads to a new version.
 #[test]
 fn a_tick_job_reuses_its_vm_recovers_from_errors_and_reloads() {
-    use heiko_luau_plugins::jobs;
     let home = tempfile::tempdir().unwrap();
     let registry = open_registry(home.path());
     let source_v1 = r#"
@@ -1031,39 +1067,16 @@ return heiko.plugin {
     let (v1, trunk) = checkout(home.path(), 1, source_v1, None);
     block_on_io(registry.reload(&v1, &trunk));
     let dir = home.path().join("jobs");
-    let ticks = jobs::Ticks::default();
-    let job_ref = || heiko_luau_plugins::runtime::JobRef {
-        stores: registry.stores(),
-        searches: Some(registry.searches()),
-        conversations: None,
-    };
-    // First tick: creates VM (loads = 1, n = 1).
-    let changed = block_on_io(jobs::run(
-        &registry,
-        "greet",
-        "pulse",
-        &dir,
-        &ticks,
-        job_ref(),
-        Default::default(),
-    ))
-    .unwrap();
-    assert!(changed);
-    // Second tick: reuses VM (loads = 2, n = 2) and errors, rolling back
-    // `model` to n = 1 and evicting the cached VM.
-    let err = block_on_io(jobs::run(
-        &registry,
-        "greet",
-        "pulse",
-        &dir,
-        &ticks,
-        job_ref(),
-        Default::default(),
-    ))
-    .unwrap_err();
-    assert!(err.to_string().contains("transient tick error"), "{err}");
-    // Reload v2 without the error and with a version tag: must build a fresh
-    // VM on the new digest and reuse it across subsequent ticks.
+    let mut schedule = Schedule::new(dir.clone());
+    assert!(tick(&mut schedule, &registry, 1).unwrap());
+    let err = tick(&mut schedule, &registry, 2).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("transient tick error"),
+        "{err:#}"
+    );
+    assert!(block_on_io(schedule.due_at(&registry, 6)).is_empty());
+    let stale = claim(&mut schedule, &registry, 7);
+
     let source_v2 = r#"
 local heiko = require("heiko")
 local loads = 0
@@ -1083,19 +1096,10 @@ return heiko.plugin {
 "#;
     let (v2, trunk2) = checkout(home.path(), 2, source_v2, None);
     block_on_io(registry.reload(&v2, &trunk2));
-    for _ in 0..2 {
-        assert!(
-            block_on_io(jobs::run(
-                &registry,
-                "greet",
-                "pulse",
-                &dir,
-                &ticks,
-                job_ref(),
-                Default::default(),
-            ))
-            .unwrap()
-        );
+    // A previously selected invocation must not run replacement code.
+    assert!(!block_on_io(stale.run(None, Default::default())).unwrap());
+    for at in [7, 8] {
+        assert!(tick(&mut schedule, &registry, at).unwrap());
     }
     let kept: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(dir.join("greet.pulse.json")).unwrap(),
