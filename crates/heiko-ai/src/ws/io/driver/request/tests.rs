@@ -134,3 +134,87 @@ fn successful_continuations_agree_with_a_full_conversion(tc: hegel::TestCase) {
     }
     assert_eq!(caller.finish().unwrap(), message);
 }
+
+/// The three content events occupy exactly three credits even if the
+/// controls arrive in the same read. A rejected batch keeps its bill.
+#[test]
+fn batching_preserves_order_and_terminal_usage_at_the_queue_bound() {
+    use statig::blocking::IntoStateMachineExt as _;
+
+    use super::{Effects, Input, Request};
+    use crate::{
+        retry::{
+            AttemptBudget,
+            Class,
+            Delivery,
+            TransportKind,
+            activity::Activity,
+        },
+        ws::io::driver::queue::{QueueLimits, Queues, Ticket},
+    };
+
+    let frames = [
+        json!({"type":"response.output_item.added","output_index":0,
+            "item":{"type":"message","id":"m"}}),
+        json!({"type":"response.output_text.delta","output_index":0,
+            "content_index":0,"delta":"preview"}),
+        json!({"type":"response.output_item.done","output_index":0,
+            "item":{"type":"message","id":"m","content":[{"type":"output_text","text":"final"}]}}),
+        json!({"type":"response.completed","response":{"id":"r","status":"completed",
+            "usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18}}}),
+    ].map(|v| (v, 1));
+    heiko_testing::block_on(async {
+        for (credits, batch) in [(3, 1), (3, 2), (3, 4), (2, 4)] {
+            let queues = Queues::new(QueueLimits {
+                events_per_response: credits,
+                ..QueueLimits::default()
+            });
+            let (events, mut inbox) = queues.channel(&Ticket::default());
+            let budget = AttemptBudget::default();
+            let activity = Activity::claim(
+                budget.clone(),
+                TransportKind::WebSocket,
+                &queues.quota,
+            )
+            .unwrap();
+            let mut request =
+                Request::new(events, "m".into(), 0, false, activity)
+                    .state_machine();
+            request
+                .handle_with_context(&Input::Sent(1), &mut Effects::default());
+            for chunk in frames.chunks(batch) {
+                request.handle_with_context(
+                    &Input::Frames(chunk),
+                    &mut Effects::default(),
+                );
+            }
+            drop(request);
+            budget.wait_for_idle().await;
+            let mut answer = Accumulator::new();
+            let mut seen = Vec::new();
+            while let Some(event) = inbox.recv().await {
+                answer.push(event.clone()).unwrap();
+                seen.push(event);
+            }
+            let message = answer.finish().unwrap();
+            assert_eq!((message.usage.input, message.usage.output), (11, 7));
+            let record = &budget.history()[0];
+            assert_eq!(record.response_bytes, 4);
+            if credits == 3 {
+                assert_eq!(record.delivery, Delivery::Completed);
+                assert_eq!(seen.len(), 5);
+                assert!(
+                    matches!(&seen[2], AssistantEvent::TextDelta { delta, .. } if delta == "preview")
+                );
+                assert_eq!(message.text(), "final");
+            } else {
+                assert_eq!(record.delivery, Delivery::Accepted);
+                assert_eq!(seen.len(), 2);
+                assert!(
+                    matches!(&seen[1], AssistantEvent::Error { class: Class::Fatal, message, .. } if message.contains("queue limit"))
+                );
+            }
+            assert_eq!(budget.retry(Class::Retryable, 0.), None);
+        }
+    });
+}

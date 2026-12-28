@@ -17,7 +17,10 @@ use crate::{
     event::{AssistantEvent, ErrorReason, Grammar, GrammarError},
     message::{AssistantBlock, Timestamp, Usage},
     refusal::Refusal,
-    responses::{input::completed_items, stream::StreamProcessor},
+    responses::{
+        input::completed_items,
+        stream::{StreamProcessor, parse_usage},
+    },
     retry::{AttemptOutcome, Class, activity::Activity},
     ws::{
         io::connection::SocketError,
@@ -377,77 +380,68 @@ impl Request {
         context: &mut Effects,
         frame: &Value,
     ) -> Outcome<State> {
-        let events = attempt.processor.push(frame);
+        // Decode directly into the batch that will own the queue credits.
+        // Start and the terminal use the two reserved control slots.
+        let pending = &mut context.pending;
+        let first = pending.len();
+        attempt.processor.append(frame, parse_usage, pending);
         if attempt.processor.accepted() && self.activity.acknowledge() {
             // An acknowledgement disallows replay, even without content.
             context.lane.push(lane::Event::Output);
             context.progress = true;
         }
-        for event in events {
-            if attempt.record(&event).is_err() {
+        for event in &pending[first..] {
+            if attempt.record(event).is_err() {
                 return self.abort(
                     context,
                     "invalid WebSocket event sequence",
                     attempt.processor.usage(),
                 );
             }
-            if let AssistantEvent::Error { usage, .. }
-            | AssistantEvent::Done { usage, .. } = &event
-                && let Err(reason) = self.events.flush(&mut context.pending)
-            {
-                // Retain a terminal usage report even if its preceding
-                // content exceeded the queue bound.
-                return self.abort(context, reason, usage.clone());
-            }
-            match event {
-                AssistantEvent::Error { class, .. } => {
-                    let code = attempt.processor.error_code();
-                    self.activity.finish_with(|record| {
-                        record.status = attempt.processor.error_status;
-                        record.request_id =
-                            frame["request_id"].as_str().map(str::to_owned);
-                        record.stream_error(
-                            class,
-                            code,
-                            context.refusal.as_ref(),
-                        )
-                    });
-                    context.lane.push(lane::Event::ServerError {
-                        code: code
-                            .filter(|_| self.activity.budget.can_recover())
-                            .map(str::to_owned),
-                    });
-                    return Transition(State::held(event));
-                }
-                AssistantEvent::Done {
-                    ref response_id, ..
-                } => {
-                    context.lane.push(lane::Event::Completed {
-                        response_id: response_id.clone().unwrap_or_default(),
-                        output_items: completed_items(
-                            response_id.as_deref(),
-                            &attempt.blocks,
-                        ),
-                    });
-                    self.activity.finish(AttemptOutcome::Completed);
-                    self.send(event);
-                    return Transition(State::over());
-                }
-                _ => {
-                    let start = matches!(event, AssistantEvent::Start { .. });
-                    if !start && self.activity.acknowledge() {
-                        context.lane.push(lane::Event::Output);
-                        context.progress = true;
-                    }
-                    context.progress |= self.activity.observe(&event);
-                    if start {
-                        self.send(event);
-                    } else {
-                        context.pending.push(event);
-                    }
-                }
-            }
+            context.progress |= self.activity.observe(event);
         }
-        Handled
+        if matches!(pending.get(first), Some(AssistantEvent::Start { .. })) {
+            self.send(pending.remove(first));
+        }
+        if !attempt.processor.is_finished() {
+            return Handled;
+        }
+        let terminal = pending.pop().expect("finished with a terminal");
+        if let Err(reason) = self.events.flush(pending) {
+            // Keep the bill even if the preceding content overflowed.
+            return self.abort(context, reason, attempt.processor.usage());
+        }
+        match terminal {
+            AssistantEvent::Error { class, .. } => {
+                let code = attempt.processor.error_code();
+                self.activity.finish_with(|record| {
+                    record.status = attempt.processor.error_status;
+                    record.request_id =
+                        frame["request_id"].as_str().map(str::to_owned);
+                    record.stream_error(class, code, context.refusal.as_ref())
+                });
+                context.lane.push(lane::Event::ServerError {
+                    code: code
+                        .filter(|_| self.activity.budget.can_recover())
+                        .map(str::to_owned),
+                });
+                Transition(State::held(terminal))
+            }
+            AssistantEvent::Done {
+                ref response_id, ..
+            } => {
+                context.lane.push(lane::Event::Completed {
+                    response_id: response_id.clone().unwrap_or_default(),
+                    output_items: completed_items(
+                        response_id.as_deref(),
+                        &attempt.blocks,
+                    ),
+                });
+                self.activity.finish(AttemptOutcome::Completed);
+                self.send(terminal);
+                Transition(State::over())
+            }
+            _ => unreachable!("finished with a terminal"),
+        }
     }
 }
