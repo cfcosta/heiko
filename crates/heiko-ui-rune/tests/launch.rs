@@ -207,14 +207,8 @@ fn a_rejected_launch_shows_why_and_retries_or_edits_without_losing_the_prompt()
     );
     a.open(Route::NewRun);
     assert_eq!(a.state().active_composer_image_count(), 1);
-    let target = a.state().composer_media_capture_target().unwrap();
-    a.state_mut().reset_composer_media();
+    a.state_mut().reset_phone_projection();
     assert_eq!(a.state().active_composer_image_count(), 0);
-    assert_eq!(
-        a.state_mut()
-            .composer_media_complete_paste(target.0, target.1, target.2, None),
-        Err("stale_target")
-    );
     assert!(!has_live_text(&a, "prompt A"));
 }
 

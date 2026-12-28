@@ -165,3 +165,95 @@ fn mounted_composer_cannot_submit_the_next_draft_before_redraw() {
         matches!(event, WorkspaceEvent::Say{run,text,..} if run.0.as_ref()=="run-b" && text=="second")
     ));
 }
+
+fn pixel(color: [u8; 4]) -> rune::clipboard::ClipboardImage {
+    rune::clipboard::ClipboardImage::from_rgba(1, 1, &color).unwrap()
+}
+
+#[test]
+fn a_pending_clipboard_event_cannot_attach_to_the_next_run() {
+    for focused in [false, true] {
+        let mut runner = run_composer();
+        if focused {
+            runner.click("composer-input").unwrap();
+        }
+        let content = || {
+            rune::ClipboardContent::new("").with_image(pixel([2, 3, 4, 255]))
+        };
+        runner
+            .state_mut()
+            .navigate_workspace(Route::run_id("run-b"));
+        runner.paste_content(content());
+        assert_eq!(
+            runner.state().active_composer_image_count(),
+            0,
+            "focused={focused}"
+        );
+        runner.invalidate();
+        runner.settle();
+        runner.paste_content(content());
+        assert_eq!(runner.state().active_composer_image_count(), 1);
+        runner.open(Route::run_id("run-a"));
+        assert_eq!(runner.state().active_composer_image_count(), 0);
+    }
+}
+
+#[test]
+fn clipboard_images_belong_to_one_draft_and_only_the_remaining_bytes_are_sent()
+{
+    let mut runner = run_composer();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.png");
+    let files = || rune::ClipboardContent::new("").with_files([path.clone()]);
+    runner.click("composer-input").unwrap();
+    std::fs::write(&path, b"private text with an image extension").unwrap();
+    runner.paste_content(files());
+    assert_eq!(
+        runner.state().active_composer_image_count(),
+        0,
+        "a file extension is not a parsed image"
+    );
+    std::fs::write(&path, pixel([1, 2, 3, 255]).png()).unwrap();
+    runner.paste_content(files());
+    assert_eq!(runner.state().active_composer_image_count(), 1);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_len(16 * 1024 * 1024 + 1)
+        .unwrap();
+    runner.paste_content(files());
+    assert_eq!(
+        runner.state().active_composer_image_count(),
+        1,
+        "over the Heiko image limit"
+    );
+    let image = pixel([5, 6, 7, 255]);
+    let expected = crate::ComposerImage::from_bytes(
+        "expected",
+        "image/png",
+        image.png(),
+        None,
+    )
+    .into_image_content();
+    runner.paste_content(rune::ClipboardContent::new("").with_image(image));
+    assert_eq!(runner.state().active_composer_image_count(), 2);
+    runner.open(Route::run_id("run-b"));
+    assert_eq!(runner.state().active_composer_image_count(), 0);
+    runner.open(Route::run_id("run-a"));
+    runner.click("composer-attachment-remove-0").unwrap();
+    assert_eq!(runner.state().active_composer_image_count(), 1);
+    runner.state_mut().take_workspace_events();
+    runner.click("composer-submit").unwrap();
+    let sent: Vec<_> = runner
+        .state_mut()
+        .take_workspace_events()
+        .into_iter()
+        .filter_map(|event| match event {
+            WorkspaceEvent::Say { run, images, .. } => Some((run, images)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, vec![(RunId("run-a".into()), vec![expected])]);
+    assert_eq!(runner.state().active_composer_image_count(), 0);
+}

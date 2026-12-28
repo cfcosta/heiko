@@ -107,6 +107,11 @@ impl Editor {
     fn capture(state: &RuneShellState, installation: u64) -> Option<Rc<Self>> {
         state.with_workspace(|ws| {
             ws.composer_target()?;
+            if state.is_compact()
+                && matches!(ws.route(), Route::Inbox { item: None, .. })
+            {
+                return None;
+            }
             Some(Rc::new(Self {
                 screen: ScreenScope::new(state, ws.route().clone(), ws.project),
                 installation,
@@ -125,6 +130,14 @@ impl Editor {
             })
     }
 
+    fn paste(
+        &self,
+        state: &mut RuneShellState,
+        content: &rune::ClipboardContent,
+    ) -> bool {
+        self.active(state) && state.draft_media.paste(&self.draft, content)
+    }
+
     fn press<F>(self: &Rc<Self>, f: F) -> impl Fn(&mut RuneShellState) + use<F>
     where
         F: Fn(&mut RuneShellState) + 'static,
@@ -136,6 +149,20 @@ impl Editor {
             }
         }
     }
+}
+
+/// Rune delivers an unfocused paste to the window instead of the input.
+pub(crate) fn bind_window_paste(state: &RuneShellState, root: El) -> El {
+    let Some(editor) = state
+        .window_root
+        .installation()
+        .and_then(|id| Editor::capture(state, id))
+    else {
+        return root;
+    };
+    root.on_paste_content(move |state: &mut RuneShellState, content, _| {
+        editor.paste(state, content);
+    })
 }
 
 enum Composer<'a> {
@@ -386,7 +413,7 @@ fn draw_composer_field(
             }
         })
         .on_input_paste(move |state: &mut RuneShellState, content, _tx| {
-            may_paste.active(state) && state.attach_clipboard_content(content)
+            may_paste.paste(state, content)
         })
         .on_submit(move |state: &mut RuneShellState, _tx| {
             if !may_enter.active(state)
@@ -700,7 +727,7 @@ fn draw_composer(
             .mb(sp(2.0));
         for (idx, attachment) in draft_attachments.iter().enumerate() {
             let image = &attachment.image;
-            let id = attachment.id.clone();
+            let id = attachment.id;
             let meta = image.size_label();
             let remove_key = editor.draft.clone();
             let chip = row()
@@ -732,7 +759,7 @@ fn draw_composer(
                         .radius(radius::CONTROL)
                         .hover_fill(t.card)
                         .on_press(editor.press(move |state| {
-                            state.draft_media.remove(&remove_key, &id);
+                            state.draft_media.remove(&remove_key, id);
                         }))
                         .child(
                             text("×")

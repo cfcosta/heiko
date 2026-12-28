@@ -1370,7 +1370,7 @@ local APP_ONE_ARG = {
 	scroll_into_view = { "selector", true },
 	assert_hittable = { "selector", true }, assert_text = { "text", true },
 }
-local APP_ACTION_OPTS = { "composer_media", "agent_form", "issue_form", "external_package" }
+local APP_ACTION_OPTS = { "agent_form", "issue_form", "external_package" }
 
 local function make_app()
 	local function call(op, args)

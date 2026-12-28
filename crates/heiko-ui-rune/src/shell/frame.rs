@@ -1,7 +1,7 @@
 //! Native window framing and interaction around the selected content.
 
 use heiko_ui_kit_rune::theme::{Theme, radius, size};
-use rune::{ClipboardContent, Cx, El, Tx, col, el};
+use rune::{Cx, El, col, el};
 
 use crate::state::{RuneShellState, ShellAction, ShellLayout};
 
@@ -120,9 +120,8 @@ pub(super) fn render(
             .h_full()
             .center()
             .fill(t.panel)
-            .on_paste_content(paste)
             .child(phone_frame);
-        return escape(s, root);
+        return bind_window_input(s, root);
     }
 
     let mut root = el()
@@ -134,7 +133,6 @@ pub(super) fn render(
         .pb(safe_bottom)
         .pl(safe_left)
         .fill(t.panel)
-        .on_paste_content(paste)
         .child(base)
         .children(modals.into_inner());
 
@@ -144,22 +142,17 @@ pub(super) fn render(
         root = root.child(search);
     }
 
-    escape(s, root)
+    bind_window_input(s, root)
 }
 
-fn escape(state: &RuneShellState, root: El) -> El {
+fn bind_window_input(state: &RuneShellState, root: El) -> El {
+    let root = crate::composer::bind_window_paste(state, root);
     if super::shortcuts::has_overlay(state) {
         root.on_escape(|state: &mut RuneShellState, _| {
             state.apply(ShellAction::DismissTopOverlay);
         })
     } else {
         root
-    }
-}
-
-fn paste(state: &mut RuneShellState, content: &ClipboardContent, _tx: &mut Tx) {
-    if state.has_active_composer() {
-        state.attach_clipboard_content(content);
     }
 }
 
@@ -173,7 +166,7 @@ mod tests {
         view::RunView,
         workspace::headless::HeadlessWorkspace,
     };
-    use rune::{ElementInfo, Env, Runtime};
+    use rune::{ClipboardContent, ElementInfo, Env, Runtime};
 
     use super::*;
     use crate::RuneScreenRunner;

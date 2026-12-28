@@ -1011,12 +1011,6 @@ impl RuneSession {
                 self.settle();
                 Ok(Value::Null)
             }
-            "composer_media" => {
-                let result =
-                    handle_composer_media(self.runner.state_mut(), &args)?;
-                self.settle();
-                Ok(result)
-            }
             "elements" => {
                 let list: Vec<Value> = self
                     .probed_boxes()
@@ -1311,50 +1305,6 @@ fn build_seeded_run(
             .push(heiko_ui_state::view::Item::TurnEnd { turn: 0 });
     }
     Ok(view)
-}
-
-fn handle_composer_media(
-    state: &mut RuneShellState,
-    args: &Value,
-) -> Result<Value, String> {
-    let media_ids = |res: Result<Vec<String>, &'static str>| match res {
-        Ok(ids) => json!({ "ok": true, "ids": ids }),
-        Err(reason) => json!({ "ok": false, "reason": reason }),
-    };
-    match args["action"].as_str().unwrap_or_default() {
-        "paste_png" => Ok(media_ids(
-            state.composer_media_paste_png(args["label"].as_str()),
-        )),
-        "paste_oversized" => {
-            Ok(media_ids(state.composer_media_paste_oversized()))
-        }
-        "capture_target" => Ok(match state.composer_media_capture_target() {
-            Some((draft_key, project, editor_epoch)) => json!({
-                "draft_key": draft_key,
-                "project": project,
-                "editor_epoch": editor_epoch,
-            }),
-            None => Value::Null,
-        }),
-        "complete_paste" => {
-            let t = &args["target"];
-            Ok(media_ids(state.composer_media_complete_paste(
-                t["draft_key"].as_str().unwrap_or_default().to_owned(),
-                t["project"].as_str().map(str::to_owned),
-                t["editor_epoch"].as_u64().unwrap_or(0),
-                args["label"].as_str(),
-            )))
-        }
-        "bump_editor_epoch" => Ok(
-            json!({ "editor_epoch": state.composer_media_bump_editor_epoch() }),
-        ),
-        "set_supported" => {
-            let supported = args["supported"].as_bool().unwrap_or(true);
-            state.composer_media_set_supported(supported);
-            Ok(json!({ "supported": supported }))
-        }
-        other => Err(format!("unknown composer_media action `{other}`")),
-    }
 }
 
 #[cfg(test)]

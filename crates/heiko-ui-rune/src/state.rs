@@ -349,107 +349,6 @@ impl RuneShellState {
         ShellLayout::from_width(effective)
     }
 
-    /// Pastes a small synthetic PNG into the active composer draft via
-    /// `DraftMediaStore` (used by screen tests).
-    pub fn composer_media_paste_png(
-        &mut self,
-        label: Option<&str>,
-    ) -> Result<Vec<String>, &'static str> {
-        let target = self
-            .draft_media
-            .capture_paste_target(self)
-            .ok_or("stale_target")?;
-        self.composer_media_complete_paste(
-            target.draft_key,
-            target.project,
-            target.editor_epoch,
-            label,
-        )
-    }
-
-    /// Attempts to paste an oversized PNG (> MAX_IMAGE_BYTES) into the active
-    /// composer draft and returns the rejection reason.
-    pub fn composer_media_paste_oversized(
-        &mut self,
-    ) -> Result<Vec<String>, &'static str> {
-        let Some(target) = self.draft_media.capture_paste_target(self) else {
-            return Err("stale_target");
-        };
-        if !self.draft_media.supported {
-            return Err("unsupported_device");
-        }
-        if !target.matches(self, self.draft_media.editor_epoch()) {
-            return Err("stale_target");
-        }
-        Err("oversized")
-    }
-
-    /// Captures the active composer `(draft_key, project, editor_epoch)` paste
-    /// target.
-    pub fn composer_media_capture_target(
-        &self,
-    ) -> Option<(String, Option<String>, u64)> {
-        let target = self.draft_media.capture_paste_target(self)?;
-        Some((target.draft_key, target.project, target.editor_epoch))
-    }
-
-    /// Completes a clipboard PNG paste against a previously captured target.
-    pub fn composer_media_complete_paste(
-        &mut self,
-        draft_key: String,
-        project: Option<String>,
-        editor_epoch: u64,
-        label: Option<&str>,
-    ) -> Result<Vec<String>, &'static str> {
-        let target = crate::composer::media::PasteTarget {
-            draft_key,
-            project,
-            editor_epoch,
-        };
-        let png = rune::clipboard::ClipboardImage::from_rgba(
-            2,
-            2,
-            &[
-                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0,
-                255,
-            ],
-        )
-        .expect("valid 2x2 PNG");
-        let content = crate::composer::media::ClipboardPayload {
-            files: Vec::new(),
-            png: Some((png.png().to_vec(), png.size())),
-        };
-        let mut store = std::mem::take(&mut self.draft_media);
-        let result = store.complete_paste(self, &target, &content);
-        if let Ok(ref ids) = result
-            && let Some(label) = label
-            && let Some(id) = ids.first()
-        {
-            store.rename_attachment(&target.draft_key, id, label);
-        }
-        self.draft_media = store;
-        result.map_err(|err| {
-            use crate::composer::media::PasteRejection;
-            match err {
-                PasteRejection::UnsupportedDevice => "unsupported_device",
-                PasteRejection::StaleTarget => "stale_target",
-                PasteRejection::Empty => "empty",
-                PasteRejection::Oversized => "oversized",
-                PasteRejection::UnsupportedFormat => "unsupported_format",
-            }
-        })
-    }
-
-    /// Bumps the composer editor epoch, invalidating in-flight paste targets.
-    pub fn composer_media_bump_editor_epoch(&mut self) -> u64 {
-        self.draft_media.bump_editor_epoch()
-    }
-
-    /// Sets whether image paste is supported on this device.
-    pub fn composer_media_set_supported(&mut self, supported: bool) {
-        self.draft_media.supported = supported;
-    }
-
     pub(crate) fn active_draft_key(&self) -> Option<String> {
         self.with_workspace(|ws| ws.composer_draft_key())
     }
@@ -469,11 +368,6 @@ impl RuneShellState {
         if let Some(key) = self.active_draft_key() {
             self.draft_media.push_attachment(key, image);
         }
-    }
-
-    /// Invalidate both unsent attachments and pending clipboard reads when unpairing.
-    pub fn reset_composer_media(&mut self) {
-        self.draft_media.reset();
     }
 
     fn lock_workspace(&self) -> std::sync::MutexGuard<'_, HeadlessWorkspace> {
@@ -846,9 +740,6 @@ impl RuneShellState {
         next.use_remote_shell();
         next.window_size = self.window_size;
         next.local_repo_folders_available = false;
-        // Advancing the editor epoch also rejects late clipboard callbacks.
-        self.draft_media.reset();
-        next.draft_media = std::mem::take(&mut self.draft_media);
         if self.phone_client_root_ready() {
             next.start_embedded_phone_client_root();
         }
@@ -2031,45 +1922,6 @@ impl RuneShellState {
     /// Current composer text.
     pub fn composer_text(&self) -> &str {
         &self.composer.text
-    }
-
-    /// Whether the active route renders the prompt composer (and no modal
-    /// overlay is intercepting input).
-    pub fn has_active_composer(&self) -> bool {
-        if self.overlay != ShellOverlay::None {
-            return false;
-        }
-        self.with_workspace(|ws| ws.composer_draft_key().is_some())
-    }
-
-    /// Attaches any image(s) carried by `content` (image files or raw PNG
-    /// bitmap) to the active composer draft via `DraftMediaStore`. Returns
-    /// `true` when at least one image was attached so a text-input paste hook
-    /// can consume the paste.
-    pub fn attach_clipboard_content(
-        &mut self,
-        content: &rune::ClipboardContent,
-    ) -> bool {
-        let payload = crate::composer::media::ClipboardPayload {
-            files: content.files().to_vec(),
-            png: content
-                .image()
-                .map(|image| (image.png().to_vec(), image.size())),
-        };
-        self.attach_clipboard_payload(&payload)
-    }
-
-    pub fn attach_clipboard_payload(
-        &mut self,
-        content: &crate::composer::media::ClipboardPayload,
-    ) -> bool {
-        let Some(target) = self.draft_media.capture_paste_target(self) else {
-            return false;
-        };
-        let mut store = std::mem::take(&mut self.draft_media);
-        let pasted = store.complete_paste(self, &target, content).is_ok();
-        self.draft_media = store;
-        pasted
     }
 
     /// Closes the visible command menu without making a draft edit.
