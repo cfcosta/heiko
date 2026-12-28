@@ -181,11 +181,7 @@ pub struct Host {
     ui_saving: Saving,
     /// Class A causal delta-CRDT state and HLC clock, persisted in `crdt.cbor`
     /// (ADR 0072 Phase 3).
-    crdt: Mutex<heiko_ui_state::class_a::PersistedClassA>,
-    /// Immutable replica identity for this host (mirrors `crdt.hlc.replica()`).
-    replica_id: heiko_crdt::dot::ReplicaId,
-    // Durable namespace for effects from a locally installed workflow.
-    effect_host: heiko_crdt::dot::ReplicaId,
+    crdt: Mutex<crdt::Replica>,
     crdt_saving: Saving,
     /// Sessions with new commits awaiting a coalesced push.
     keep_push_dirty: Arc<Mutex<HashSet<RunId>>>,
@@ -447,10 +443,11 @@ impl Host {
         store: Store,
         config: HostConfig,
     ) -> anyhow::Result<(Self, SessionEvents)> {
-        let (list, mut settings) = runtime.block_on(async {
+        let (list, mut settings, crdt) = runtime.block_on(async {
             tokio::try_join!(
                 Repositories::load(&config.repository_list),
-                StoredSettings::load(&config)
+                StoredSettings::load(&config),
+                Self::load_crdt(&config)
             )
         })?;
         let (events, receiver) = mpsc::unbounded_channel();
@@ -466,13 +463,10 @@ impl Host {
                 Vec::new()
             }
         };
-        let (mut ui_state, (crdt, effect_host)) = runtime.block_on(async {
-            tokio::join!(Self::load_ui_state(&config), Self::load_crdt(&config))
-        });
+        let mut ui_state = runtime.block_on(Self::load_ui_state(&config));
         // Project winning Class A CRDT state over legacy JSON files on boot.
         crdt.state.project_ui(&mut ui_state);
         crdt.state.project_model_settings(&mut settings.models);
-        let replica_id = crdt.hlc.replica();
         let catalog_state =
             Arc::new(Mutex::new(repos::CatalogState::new(list)));
         let plugin_jobs = Self::plugin_jobs(&runtime, &config, &pushes);
@@ -503,8 +497,6 @@ impl Host {
             ui_state: Mutex::new(ui_state),
             ui_saving: Saving::default(),
             crdt: Mutex::new(crdt),
-            effect_host,
-            replica_id,
             crdt_saving: Saving::default(),
             keep_push_dirty: Arc::default(),
             keep_push_wanted: Arc::default(),

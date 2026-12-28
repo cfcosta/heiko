@@ -1164,7 +1164,7 @@ mod tests {
 
     fn read_persisted_ui(path: &Path) -> Option<serde_json::Value> {
         let bytes = std::fs::read(path).ok()?;
-        let persisted: heiko_ui_state::class_a::PersistedClassA =
+        let persisted: crdt::Replica =
             heiko_crdt::canonical::decode(&bytes).ok()?;
         persisted.state.ui_value("todo", "filter")?.cloned()
     }

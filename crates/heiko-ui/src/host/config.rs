@@ -344,13 +344,24 @@ pub(super) struct StoredSettings {
 
 /// Missing files use first-run defaults. An unreadable or damaged file
 /// must survive for repair before the host can publish any edits.
-async fn read_config<T: serde::de::DeserializeOwned>(
+pub(super) async fn read_config<T: serde::de::DeserializeOwned>(
     path: &Path,
     kind: &str,
 ) -> anyhow::Result<Option<T>> {
+    read_saved(path, kind, |bytes| serde_json::from_slice(bytes)).await
+}
+
+pub(super) async fn read_saved<
+    T,
+    E: std::error::Error + Send + Sync + 'static,
+>(
+    path: &Path,
+    kind: &str,
+    parse: impl FnOnce(&[u8]) -> Result<T, E>,
+) -> anyhow::Result<Option<T>> {
     use anyhow::Context;
     match tokio::fs::read(path).await {
-        Ok(bytes) => serde_json::from_slice(&bytes)
+        Ok(bytes) => parse(&bytes)
             .map(Some)
             .with_context(|| format!("Invalid {kind} at {}", path.display())),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),

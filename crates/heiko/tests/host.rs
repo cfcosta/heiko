@@ -623,7 +623,9 @@ fn on_github(host: Host, remote: &Path) -> Host {
 fn invalid_settings_and_catalogs_do_not_reopen_as_editable_defaults() {
     let data = tempfile::tempdir().unwrap();
     let config = config_on(data.path());
+    let crdt = data.path().join("crdt.cbor");
     for (path, malformed) in [
+        (&crdt, "unsupported sync state"),
         (&config.repository_list, r#"[{"id":"not a checkout"}]"#),
         (
             &config.settings,

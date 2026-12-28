@@ -20,7 +20,7 @@ use std::{collections::BTreeMap, time::SystemTime};
 use heiko_agent::tool::RunId;
 use heiko_crdt::{
     canonical::{self, Hash},
-    dot::{Hlc, HlcClock, ReplicaId},
+    dot::{Hlc, ReplicaId},
     egwalker::DraftSlot,
     store::JoinSemilattice,
     types::CausalLwwMap,
@@ -54,7 +54,7 @@ pub fn wall_nanos_at(time: SystemTime) -> WallNanos {
 }
 
 /// Current wall-clock time in nanoseconds since UNIX epoch, used as the
-/// physical component of [`HlcClock::tick`] and [`HlcClock::receive`].
+/// physical component of [`heiko_crdt::dot::HlcClock::tick`] and [`heiko_crdt::dot::HlcClock::receive`].
 ///
 /// Nanosecond precision distinguishes sequential edits microseconds apart
 /// across disconnected devices without waiting, while fitting in `u64` until
@@ -147,7 +147,7 @@ impl ClassAState {
     }
 
     /// Maximum [`Hlc`] across all live entries, for advancing a receiver's
-    /// [`HlcClock`].
+    /// [`heiko_crdt::dot::HlcClock`].
     pub fn max_hlc(&self) -> Option<Hlc> {
         [
             self.ui.max_hlc(),
@@ -355,58 +355,10 @@ impl JoinSemilattice for ClassAState {
     }
 }
 
-pub const FORMAT_VERSION: u32 = 1;
-
-fn format_version() -> u32 {
-    FORMAT_VERSION
-}
-
-/// On-disk persistence container for the host's Class A CRDT state and
-/// monotonic [`HlcClock`], written as canonical binary CBOR (`crdt.cbor`).
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct PersistedClassA {
-    #[n(0)]
-    #[serde(default = "format_version")]
-    pub version: u32,
-    #[n(1)]
-    pub state: ClassAState,
-    #[n(2)]
-    pub hlc: HlcClock,
-}
-
-impl PersistedClassA {
-    pub fn new(replica: ReplicaId) -> Self {
-        Self {
-            version: FORMAT_VERSION,
-            state: ClassAState::new(),
-            hlc: HlcClock::new(replica),
-        }
-    }
-
-    /// This state as a process takes it back from disk: the same state
-    /// and time under a fresh replica id, since the dots it minted after
-    /// the save may already be on other replicas
-    /// ([`HlcClock::with_fresh_replica`]).
-    #[must_use]
-    pub fn reopened(self) -> Self {
-        Self {
-            hlc: self.hlc.with_fresh_replica(),
-            ..self
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use hegel::{TestCase, generators as gs};
+    use heiko_crdt::dot::HlcClock;
     use serde_json::json;
 
     use super::*;

@@ -12,7 +12,7 @@ use heiko_crdt::{
 use heiko_ui_plugin::UiEvent;
 use heiko_ui_state::{
     WorkspaceEvent,
-    class_a::{ClassAState, PersistedClassA, is_draft_key, wall_nanos_at},
+    class_a::{ClassAState, is_draft_key, wall_nanos_at},
 };
 use serde_json::Value;
 
@@ -26,47 +26,28 @@ fn now_wall() -> WallNanos {
     crdt_wall_nanos_at(std::time::SystemTime::now())
 }
 
-#[derive(minicbor::Encode, minicbor::Decode)]
-struct StoredHostClassA {
-    #[n(0)]
-    version: u32,
+/// Unknown disk formats fail in the decoder, before a replica can be used.
+#[derive(Clone, minicbor::Encode, minicbor::Decode)]
+#[cbor(index_only)]
+enum Format {
     #[n(1)]
-    state: ClassAState,
-    #[n(2)]
-    hlc: heiko_crdt::dot::HlcClock,
-    #[n(3)]
-    effect_host: Option<ReplicaId>,
+    V1,
 }
 
-impl StoredHostClassA {
-    fn from_parts(
-        class_a: PersistedClassA,
-        effect_host: Option<ReplicaId>,
-    ) -> Self {
-        Self {
-            version: class_a.version,
-            state: class_a.state,
-            hlc: class_a.hlc,
-            effect_host,
-        }
-    }
-
-    fn into_parts(self) -> (PersistedClassA, Option<ReplicaId>) {
-        (
-            PersistedClassA {
-                version: self.version,
-                state: self.state,
-                hlc: self.hlc,
-            },
-            self.effect_host,
-        )
-    }
+#[derive(Clone, minicbor::Encode, minicbor::Decode)]
+pub(super) struct Replica {
+    #[n(0)]
+    format: Format,
+    #[n(1)]
+    pub(super) state: ClassAState,
+    #[n(2)]
+    hlc: heiko_crdt::dot::HlcClock,
 }
 
 /// Joins an incoming causal delta into `persisted`, or mints a local CRDT
 /// delta via `fallback` when no causal delta accompanied the event.
 fn merge_incoming(
-    persisted: &mut PersistedClassA,
+    persisted: &mut Replica,
     incoming: Option<(Hlc, Option<ClassAState>)>,
     fallback: impl FnOnce(&mut ClassAState, ReplicaId, Hlc) -> ClassAState,
 ) -> ClassAState {
@@ -100,53 +81,27 @@ impl Host {
         config.repository_list.with_file_name("crdt.cbor")
     }
 
-    /// Loads `crdt.cbor`, or initializes a fresh replica if absent/unreadable
-    /// (backing up corrupt files to `crdt.cbor.corrupt`).
     pub(super) async fn load_crdt(
         config: &HostConfig,
-    ) -> (PersistedClassA, ReplicaId) {
+    ) -> anyhow::Result<Replica> {
         let path = Self::crdt_path(config);
-        let fresh = || {
-            let replica = ReplicaId::random();
-            (PersistedClassA::new(replica), replica)
-        };
-        match tokio::fs::read(&path).await {
-            Ok(bytes) => match canonical::decode::<StoredHostClassA>(&bytes) {
-                Ok(persisted)
-                    if persisted.version
-                        == heiko_ui_state::class_a::FORMAT_VERSION =>
-                {
-                    let (class_a, effect_host) = persisted.into_parts();
-                    let host =
-                        effect_host.unwrap_or_else(|| class_a.hlc.replica());
-                    (class_a.reopened(), host)
-                }
-                Ok(persisted) => {
-                    let error = format!(
-                        "unsupported crdt.cbor format version {}",
-                        persisted.version
-                    );
-                    heiko_ai::files::backup_corrupt_async(&path, &error).await;
-                    fresh()
-                }
-                Err(error) => {
-                    heiko_ai::files::backup_corrupt_async(&path, &error).await;
-                    fresh()
-                }
+        Ok(
+            match read_saved(&path, "sync state", canonical::decode::<Replica>)
+                .await?
+            {
+                // Dots minted since the saved snapshot may have reached a
+                // peer. Preserve time but never reuse the old counter space.
+                Some(saved) => Replica {
+                    hlc: saved.hlc.with_fresh_replica(),
+                    ..saved
+                },
+                None => Replica {
+                    format: Format::V1,
+                    state: ClassAState::new(),
+                    hlc: heiko_crdt::dot::HlcClock::new(ReplicaId::random()),
+                },
             },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                fresh()
-            }
-            Err(error) => {
-                eprintln!("heiko-ui: cannot read {}: {error}", path.display());
-                fresh()
-            }
-        }
-    }
-
-    /// The Class A replica which mints dots for this host process.
-    pub fn replica_id(&self) -> ReplicaId {
-        self.replica_id
+        )
     }
 
     /// Snapshot of the host's Class A CRDT state.
@@ -157,16 +112,11 @@ impl Host {
     /// Persists `crdt.cbor` atomically in save order (ADR 0028).
     pub async fn save_crdt(&self) -> anyhow::Result<()> {
         let path = Self::crdt_path(&self.config);
-        let effect_host = self.effect_host;
         self.crdt_saving
             .save(
                 || self.crdt.lock().expect("not poisoned").clone(),
                 async move |persisted| {
-                    let bytes =
-                        canonical::encode(&StoredHostClassA::from_parts(
-                            persisted,
-                            Some(effect_host),
-                        ))?;
+                    let bytes = canonical::encode(&persisted)?;
                     super::write_atomic(&path, &bytes).await
                 },
             )
@@ -373,5 +323,47 @@ impl Host {
             self.catalog_changed();
         }
         (changed, joined)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restart_preserves_drafts_and_time_under_a_fresh_replica() {
+        use heiko_ui_state::class_a::COMPOSER_DRAFT_PLUGIN as PLUGIN;
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::test_support::test_host_config(dir.path());
+        let open = || {
+            crate::test_support::test_host_with_config(
+                crate::test_support::multi_thread_runtime(),
+                config.clone(),
+            )
+        };
+        let host = open();
+        let value = Value::String("unsent".into());
+        host.apply_ui_crdt(
+            &UiEvent {
+                plugin: PLUGIN.into(),
+                key: "draft.new.personal".into(),
+                value: Some(value.clone()),
+            },
+            None,
+        );
+        let before = host.crdt.lock().unwrap().hlc.last();
+        host.block_on(host.save_crdt()).unwrap();
+        drop(host);
+        let reopened = open();
+        let after = reopened.crdt.lock().unwrap().hlc.last();
+        assert_eq!(
+            (after.millis, after.logical),
+            (before.millis, before.logical)
+        );
+        assert_ne!(after.replica, before.replica);
+        assert_eq!(
+            reopened.ui_state().get(PLUGIN, "draft.new.personal"),
+            Some(&value)
+        );
     }
 }
