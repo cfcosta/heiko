@@ -63,13 +63,7 @@ use heiko_ui_state::models::ModelChoice;
 use heiko_vcs::{Checkout, CheckoutRepo, Head, Identity, JjRepository};
 
 use crate::common::{
-    host::{
-        REPO,
-        WAIT,
-        disable_memory_after_run,
-        host_config,
-        stamp_forge_on_project_list,
-    },
+    host::{REPO, WAIT, disable_memory_after_run, host_config},
     projects::{self, assert_one_project_each},
 };
 
@@ -805,10 +799,7 @@ impl Life {
             fuse: fuse.clone(),
         });
         let root = disk.dir.path();
-        // heiko lists only repositories from GitHub, as this one stands for:
-        // so the list keeps its main chat across starts.
         let first = !root.join("projects.json").exists();
-        stamp_forge_on_project_list(root);
         let agent = Agent::new(Coder::default()).name("coder");
         heiko::install();
         let (host, events) =

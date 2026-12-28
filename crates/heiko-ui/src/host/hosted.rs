@@ -455,7 +455,7 @@ impl Host {
     ) -> Option<heiko_ui_plugin::RepoLauncher> {
         let repository = repo.checkout.ready()?;
         let main = repository.main_workspace().to_owned();
-        if repo.local.is_none()
+        if repo.source.local().is_none()
             && let Err(error) = repository.catch_up(&main).await
         {
             eprintln!(
@@ -714,14 +714,14 @@ fn repo_ctx_of(
     slot: &RepoSlot,
     project: ProjectId,
 ) -> RepoCtx {
-    if let Some(local) = &slot.local {
+    if slot.source.local().is_some() {
         let dir = config.local_dir(&slot.id);
         return RepoCtx {
             id: slot.id.clone(),
             project,
             name: slot.name.clone(),
             remote: slot.remote.clone(),
-            folder: Some(local.folder.clone()),
+            folder: Some(slot.path.clone()),
             checkout: slot.path.clone(),
             dir: dir.clone(),
             workspaces: dir,

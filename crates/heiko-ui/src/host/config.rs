@@ -94,53 +94,6 @@ impl HostConfig {
     pub fn runs_dir(&self) -> PathBuf {
         self.shared_dir().join("runs")
     }
-
-    /// The checkout directory for the clone at `path`: its name and a
-    /// hash of its full path, so two clones with one name get two
-    /// checkouts. A repository of heiko's own, and a clone heiko made among
-    /// the checkouts (from the forge, [`Self::forge_dir`]), is its
-    /// checkout.
-    pub fn checkout_dir_of(&self, path: &Path) -> PathBuf {
-        // heiko's own repositories are checkouts where they are.
-        if self.managed_repo(path).is_some()
-            || path.starts_with(&self.repos)
-            || path.starts_with(canonical(&self.repos))
-        {
-            return path.to_owned();
-        }
-        let full = canonical(path);
-        self.repos.join(format!(
-            "{}-{:08x}",
-            dir_name(&full),
-            fnv(&full.to_string_lossy())
-        ))
-    }
-
-    /// Async counterpart to [`Self::checkout_dir_of`], resolving symlinks
-    /// via `tokio::fs::canonicalize` without blocking a Tokio worker.
-    pub async fn checkout_dir_of_async(&self, path: &Path) -> PathBuf {
-        if self.managed_repo(path).is_some() || path.starts_with(&self.repos) {
-            return path.to_owned();
-        }
-        let repos_canonical = tokio::fs::canonicalize(&self.repos)
-            .await
-            .unwrap_or_else(|_| self.repos.clone());
-        if path.starts_with(&repos_canonical) {
-            return path.to_owned();
-        }
-        let full = tokio::fs::canonicalize(path)
-            .await
-            .unwrap_or_else(|_| path.to_owned());
-        self.repos.join(format!(
-            "{}-{:08x}",
-            dir_name(&full),
-            fnv(&full.to_string_lossy())
-        ))
-    }
-}
-
-pub(super) fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
 }
 
 /// A directory's last component, or `checkout`.
@@ -179,6 +132,7 @@ pub(super) struct ListedProject {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Listed {
     /// Its own id, given as it is first listed.
     pub(super) id: RepoId,
@@ -187,17 +141,37 @@ pub(super) struct Listed {
     /// Removed from its project: not listed, but its runs keep it.
     #[serde(default)]
     pub(super) hidden: bool,
-    /// Cloned from the forge, as its full name (`owner/name`): updates
-    /// fetch from there.
-    #[serde(default)]
-    pub(super) forge: Option<String>,
-    /// Label for a repository managed by a plugin.
-    #[serde(default)]
-    pub(super) kind: Option<String>,
-    /// A local repository, worked in the person's folder (ADR 0043), at
-    /// `path`: what opens it again.
-    #[serde(default)]
-    pub(super) local: Option<Local>,
+    pub(super) source: RepoSource,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum RepoSource {
+    /// A caller supplied an existing jj repository.
+    Existing,
+    Clone {
+        remote: String,
+    },
+    Local {
+        setup: Local,
+    },
+    Plugins,
+}
+
+impl RepoSource {
+    pub(super) fn local(&self) -> Option<&Local> {
+        match self {
+            Self::Local { setup } => Some(setup),
+            _ => None,
+        }
+    }
+
+    pub(super) fn forge(&self) -> Option<&str> {
+        match self {
+            Self::Clone { remote } => Some(remote),
+            _ => None,
+        }
+    }
 }
 
 /// What the host keeps of a local repository (ADR 0043) to open it
@@ -206,19 +180,12 @@ pub(super) struct Listed {
 /// never made again from the folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Local {
-    /// The person's folder, as inspecting it found it.
-    pub(super) folder: PathBuf,
     /// The main chat's workspace's directory.
     pub(super) main_dir: PathBuf,
     /// Where the runs' workspaces are (`local::runs_dir_name`).
     pub(super) runs_dir: PathBuf,
-    /// The main chat's workspace's name, as the setup picked it.
-    pub(super) main_workspace: String,
     /// Where pushes go, chosen as it was added.
     pub(super) push: PushTo,
-    /// The untracked paths in the folder linked into each run's
-    /// workspace: none until the person names some.
-    pub(super) links: Vec<PathBuf>,
 }
 
 /// Where a local repository's pushes go (ADR 0043): to the forge when
@@ -303,6 +270,7 @@ impl ProjectList {
     /// # Panics
     ///
     /// When none is: callers ask for one they just listed.
+    #[cfg(test)]
     pub(super) fn id_of(&self, name: &str) -> RepoId {
         self.repo(name)
             .map(|listed| listed.id.clone())
@@ -381,7 +349,7 @@ impl ProjectList {
                     .repos
                     .first()
                     .and_then(|repo| self.repo_by_id(repo))
-                    .is_none_or(|repo| repo.kind.is_none())
+                    .is_none_or(|repo| repo.source != RepoSource::Plugins)
         })
     }
 
@@ -392,7 +360,7 @@ impl ProjectList {
     ) -> bool {
         self.repo(name).is_some_and(|listed| {
             !listed.hidden
-                && listed.kind.is_none()
+                && listed.source != RepoSource::Plugins
                 && listed.id == scope.repository
         }) && self
             .project_of(&scope.repository)
@@ -455,40 +423,49 @@ impl ProjectList {
     /// Lists the clone at `path`, a canonical path, in the project `into`
     /// says, or lists it again where it was if it was removed, and
     /// returns its name: the directory's, made unique.
+    #[cfg(test)]
     pub(super) fn list(&mut self, path: &Path, into: &AddTo) -> String {
-        let path = path.to_owned();
-        if let Some((id, name)) = self
+        let source = self
             .repos
             .iter()
-            .find(|listed| listed.path == path)
-            .map(|listed| (listed.id.clone(), listed.name.clone()))
-        {
-            let was_shown = self.shows(&name);
-            if let Some(listed) = self.repo_mut(&name) {
-                listed.hidden = false;
-            }
-            self.relist_into(&id, &name, was_shown, into);
-            return name;
-        }
-        let name = self.free_name(&path);
-        let id = new_id();
-        self.repos.push(Listed {
-            id: id.clone(),
-            name: name.clone(),
-            path,
-            hidden: false,
-            forge: None,
-            kind: None,
-            local: None,
-        });
-        self.put_into(id, &name, into);
-        name
+            .find(|entry| entry.path == path)
+            .map_or(RepoSource::Existing, |entry| entry.source.clone());
+        self.register(path, source, into).unwrap().name
     }
 
-    /// Places a previously known repository `id` (`name`) when added
-    /// again under `into`. Actively visible repositories keep their
-    /// current project; unshown ones move into `into` when `into` names
-    /// a target project, or revive their prior project for [`AddTo::Own`].
+    pub(super) fn register(
+        &mut self,
+        path: &Path,
+        source: RepoSource,
+        into: &AddTo,
+    ) -> anyhow::Result<Listed> {
+        if let Some(index) =
+            self.repos.iter().position(|listed| listed.path == path)
+        {
+            let was_shown = self.shows(&self.repos[index].name);
+            let existing = &mut self.repos[index];
+            anyhow::ensure!(
+                existing.source == source,
+                "Checkout already belongs to {}",
+                existing.name
+            );
+            existing.hidden = false;
+            let listed = existing.clone();
+            self.relist_into(&listed.id, &listed.name, was_shown, into);
+            return Ok(listed);
+        }
+        let listed = Listed {
+            id: new_id(),
+            name: self.free_name(path),
+            path: path.to_owned(),
+            hidden: false,
+            source,
+        };
+        self.repos.push(listed.clone());
+        self.put_into(listed.id.clone(), &listed.name, into);
+        Ok(listed)
+    }
+
     pub(super) fn relist_into(
         &mut self,
         id: &RepoId,
@@ -559,18 +536,17 @@ impl ProjectList {
     pub(super) fn list_local(
         &mut self,
         id: RepoId,
+        folder: PathBuf,
         local: Local,
         into: &AddTo,
     ) -> String {
-        let name = self.free_name(&local.folder);
+        let name = self.free_name(&folder);
         self.repos.push(Listed {
             id: id.clone(),
             name: name.clone(),
-            path: local.folder.clone(),
+            path: folder,
             hidden: false,
-            forge: None,
-            kind: None,
-            local: Some(local),
+            source: RepoSource::Local { setup: local },
         });
         self.put_into(id, &name, into);
         name
@@ -754,6 +730,28 @@ pub(super) async fn load_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repository_has_one_source_that_cannot_be_reassigned_by_relisting_its_path()
+     {
+        let mut list = ProjectList::default();
+        let path = Path::new("source");
+        let source = RepoSource::Clone {
+            remote: "me/source".to_owned(),
+        };
+        let first = list.register(path, source.clone(), &AddTo::Own).unwrap();
+        let saved = list.clone();
+        assert!(
+            list.register(path, RepoSource::Plugins, &AddTo::Own)
+                .is_err()
+        );
+        assert_eq!(list, saved);
+        assert_eq!(list.register(path, source, &AddTo::Own).unwrap(), first);
+        assert_eq!(list, saved);
+        let mut record = serde_json::to_value(first).unwrap();
+        record["source"]["setup"] = serde_json::json!({});
+        assert!(serde_json::from_value::<Listed>(record).is_err());
+    }
 
     #[test]
     fn put_into_trims_new_name_and_does_not_revive_unlisted_project() {

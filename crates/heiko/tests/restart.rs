@@ -22,7 +22,6 @@ use crate::common::{
         host_in,
         jj_repo,
         runtime,
-        stamp_forge_on_project_list,
         start_and_finish,
     },
     vcs_commit,
@@ -59,9 +58,6 @@ impl Disk {
         let rt = runtime();
         let store = rt.block_on(heiko_store_sqlite::open(self.db())).unwrap();
         let root = self.dir.path();
-        // heiko lists only repositories from GitHub, as this one stands
-        // for: so the list keeps its main chat across starts.
-        stamp_forge_on_project_list(root);
         let (host, events) =
             host_in(root, rt, store, Agent::new(llm).name("coder"));
         (

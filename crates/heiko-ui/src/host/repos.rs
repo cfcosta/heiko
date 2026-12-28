@@ -51,13 +51,6 @@ pub(super) async fn stored_start(
     HostRecord::load(store, run).await.ok()
 }
 
-/// A stable 32-bit FNV-1a hash, for directory names.
-pub(super) fn fnv(text: &str) -> u32 {
-    text.bytes().fold(0x811c_9dc5, |hash, byte| {
-        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
-    })
-}
-
 /// The checkout runs work in, which may still be importing. Anything
 /// that needs it awaits [`CheckoutSlot::wait`].
 pub(super) struct CheckoutSlot {
@@ -137,8 +130,7 @@ pub(super) struct RepoSlot {
     /// Resolved checkout directory (cached once at slot creation so reading
     /// slots under `self.repos` never runs blocking `canonicalize`).
     pub(super) checkout_dir: PathBuf,
-    /// A local repository, worked in the person's folder (ADR 0043).
-    pub(super) local: Option<Local>,
+    pub(super) source: RepoSource,
     pub(super) checkout: Arc<CheckoutSlot>,
 }
 
@@ -282,6 +274,32 @@ pub(super) fn clone_into_heiko(
 }
 
 impl Host {
+    pub(super) fn opening(&self, listed: &Listed) -> RepoSlot {
+        RepoSlot {
+            id: listed.id.clone(),
+            name: listed.name.clone(),
+            remote: self.remote_of(listed),
+            path: listed.path.clone(),
+            checkout_dir: match &listed.source {
+                RepoSource::Local { .. } => self.config.local_dir(&listed.id),
+                _ => listed.path.clone(),
+            },
+            source: listed.source.clone(),
+            checkout: CheckoutSlot::new(CheckoutState::Importing),
+        }
+    }
+
+    pub(super) fn open_listed(&self, listed: &Listed) {
+        let slot = self.opening(listed);
+        let mut cat = self.catalog_state();
+        if cat.repos.iter().any(|open| open.id == slot.id) {
+            return;
+        }
+        cat.repos.push(slot.clone());
+        drop(cat);
+        self.spawn_import(&slot);
+    }
+
     /// Opens or copies a repository's checkout on the host's runtime;
     /// the catalog follows once it is done. A local repository opens
     /// where it was set up, laid out as it was listed.
@@ -289,32 +307,28 @@ impl Host {
         let checkout = slot.checkout.clone();
         let source = slot.path.to_string_lossy().into_owned();
         let dir = slot.checkout_dir.clone();
-        // heiko's own repositories are made here the first time, each with
-        // what it starts with; a clone is a checkout from the start.
-        let first_files = self
-            .config
-            .managed_repo(&slot.path)
-            .map(|repo| (repo.first_files)());
-        let how = if let Some(local) = &slot.local {
-            Open::Local {
-                folder: local.folder.clone(),
-                main_dir: local.main_dir.clone(),
-                runs_dir: local.runs_dir.clone(),
+        let how = match &slot.source {
+            RepoSource::Local { setup } => Ok(Open::Local {
+                folder: slot.path.clone(),
+                main_dir: setup.main_dir.clone(),
+                runs_dir: setup.runs_dir.clone(),
+            }),
+            RepoSource::Plugins => self
+                .config
+                .managed_repo(&slot.path)
+                .map(|repo| Open::OrInit((repo.first_files)()))
+                .ok_or_else(|| {
+                    anyhow::anyhow!("The plugin source is unavailable")
+                }),
+            RepoSource::Existing | RepoSource::Clone { .. } => {
+                Ok(Open::Existing)
             }
-        } else if let Some(first_files) = first_files {
-            Open::OrInit(first_files)
-        } else if dir == slot.path {
-            Open::Existing
-        } else {
-            Open::OrImport(slot.path.clone())
         };
         let catalog = self.catalog_wanted.clone();
         let vcs = self.vcs();
         self.runtime.spawn(async move {
-            let opened = match &vcs {
-                Some(vcs) => vcs.open(&dir, how).await,
-                None => Err(no_vcs()),
-            };
+            let opened =
+                async { vcs.ok_or_else(no_vcs)?.open(&dir, how?).await }.await;
             checkout.set(match opened {
                 Ok(repository) => CheckoutState::Ready(repository),
                 Err(error) => {
@@ -348,15 +362,13 @@ impl Host {
                 name: name.to_owned(),
                 path: path.clone(),
                 hidden,
-                forge: None,
-                kind: None,
-                local: None,
+                source: RepoSource::Existing,
             });
             // In the project it was in, or one of its own.
             list.settle();
             id
         };
-        let checkout_dir = self.config.checkout_dir_of(&path);
+        let checkout_dir = path.clone();
         let mut cat = self.catalog_state();
         let repos = &mut cat.repos;
         repos.retain(|slot| slot.name != name);
@@ -366,7 +378,7 @@ impl Host {
             remote: None,
             path,
             checkout_dir,
-            local: None,
+            source: RepoSource::Existing,
             checkout: CheckoutSlot::new(CheckoutState::Ready(repository)),
         });
         drop(cat);
@@ -552,7 +564,7 @@ impl Host {
         let dir = tokio::fs::canonicalize(dir)
             .await
             .unwrap_or_else(|_| dir.to_owned());
-        let (name, id) = {
+        let listed = {
             let mut cat = self.catalog_state();
             let list = &mut cat.list;
             if let AddTo::Project(project) = into {
@@ -561,29 +573,17 @@ impl Host {
                     "The destination project is no longer listed"
                 );
             }
-            let name = list.list(&dir, into);
-            if let Some(listed) = list.repo_mut(&name) {
-                listed.forge = Some(full_name.to_owned());
-            }
-            let id = list.id_of(&name);
-            (name, id)
+            list.register(
+                &dir,
+                RepoSource::Clone {
+                    remote: full_name.to_owned(),
+                },
+                into,
+            )?
         };
         self.save_list().await?;
-        if self.slot(&name).is_none() {
-            let checkout_dir = self.config.checkout_dir_of_async(&dir).await;
-            let slot = RepoSlot {
-                id: id.clone(),
-                name: name.clone(),
-                remote: self.forge().map(|forge| forge.clone_url(full_name)),
-                path: dir.clone(),
-                checkout_dir,
-                local: None,
-                checkout: CheckoutSlot::new(CheckoutState::Importing),
-            };
-            self.spawn_import(&slot);
-            self.catalog_state().repos.push(slot);
-        }
-        let _ = (dir, id);
+        let name = listed.name.clone();
+        self.open_listed(&listed);
         self.show_project_of_repo(&name).await;
         self.repo_entry(&name)
     }
@@ -604,8 +604,9 @@ impl Host {
             .project_of(&listed.id)
             .map(|project| project.id.clone())
             .unwrap_or_default();
-        repo.kind = listed.kind.clone();
-        repo.forge = listed.forge.clone();
+        repo.kind = (listed.source == RepoSource::Plugins)
+            .then(|| "plugins".to_owned());
+        repo.forge = listed.source.forge().map(str::to_owned);
         repo.hidden = listed.hidden;
         Ok(repo)
     }
@@ -782,10 +783,7 @@ impl Host {
             list.repos
                 .iter()
                 .find(|listed| {
-                    listed
-                        .local
-                        .as_ref()
-                        .is_some_and(|local| local.folder == found.root)
+                    listed.source.local().is_some() && listed.path == found.root
                 })
                 // Removed from its project, or its project hidden:
                 // adding it again lists it again.
@@ -863,29 +861,29 @@ impl Host {
                 (id, main_dir, runs_dir, repository)
             };
         let local = Local {
-            folder: folder.clone(),
             main_dir,
             runs_dir,
-            main_workspace: repository.main_workspace().to_owned(),
             push,
-            links: Vec::new(),
         };
         let name = {
             let mut cat = self.catalog_state();
             ensure_target(&cat.list)?;
-            cat.list.list_local(id.clone(), local.clone(), &into)
+            cat.list.list_local(
+                id.clone(),
+                folder.clone(),
+                local.clone(),
+                &into,
+            )
         };
         let checkout_dir = self.config.local_dir(&id);
         let slot = RepoSlot {
             id: id.clone(),
             name: name.clone(),
             remote: self.listed(&name).and_then(|l| self.remote_of(&l)),
-            path: folder.clone(),
+            path: folder,
             checkout_dir,
-            local: Some(local),
-            checkout: CheckoutSlot::new(CheckoutState::Ready(
-                repository.clone(),
-            )),
+            source: RepoSource::Local { setup: local },
+            checkout: CheckoutSlot::new(CheckoutState::Ready(repository)),
         };
         self.catalog_state().repos.push(slot);
         // Kept, or not listed at all: the next start lists what this
@@ -901,7 +899,6 @@ impl Host {
         // again, for every interface too.
         self.show_project_of_repo(&name).await;
         self.catalog_changed();
-        let _ = (folder, id, repository);
         self.repo_entry(&name).map_err(NotAdded::Failed)
     }
 
@@ -913,7 +910,7 @@ impl Host {
         name: &str,
         into: &AddTo,
     ) -> anyhow::Result<Repo> {
-        let (id, path) = {
+        let listed = {
             let mut cat = self.catalog_state();
             let list = &mut cat.list;
             if let AddTo::Project(project) = into {
@@ -923,42 +920,18 @@ impl Host {
                 );
             }
             let was_shown = list.shows(name);
-            let (id, path) = {
-                let listed = list
-                    .repos
-                    .iter_mut()
-                    .find(|listed| listed.name == name)
-                    .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
-                listed.hidden = false;
-                (listed.id.clone(), listed.path.clone())
-            };
-            list.relist_into(&id, name, was_shown, into);
-            (id, path)
+            let listed = list
+                .repo_mut(name)
+                .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
+            listed.hidden = false;
+            let listed = listed.clone();
+            list.relist_into(&listed.id, name, was_shown, into);
+            listed
         };
         self.show_project_of_repo(name).await;
         self.save_list().await?;
-        if self.slot(name).is_none()
-            && let Some(listed) = self.listed(name)
-        {
-            let checkout_dir = if listed.local.is_some() {
-                self.config.local_dir(&id)
-            } else {
-                self.config.checkout_dir_of_async(&path).await
-            };
-            let slot = RepoSlot {
-                id: id.clone(),
-                name: name.to_owned(),
-                remote: self.remote_of(&listed),
-                path: path.clone(),
-                checkout_dir,
-                local: listed.local.clone(),
-                checkout: CheckoutSlot::new(CheckoutState::Importing),
-            };
-            self.spawn_import(&slot);
-            self.catalog_state().repos.push(slot);
-        }
+        self.open_listed(&listed);
         self.catalog_changed();
-        let _ = path;
         self.repo_entry(name)
     }
 
@@ -1060,9 +1033,7 @@ impl Host {
                     name: repo.name.to_owned(),
                     path,
                     hidden: false,
-                    forge: None,
-                    kind: Some(repo.kind.to_owned()),
-                    local: None,
+                    source: RepoSource::Plugins,
                 });
             }
             if list.repos.len() == before {
@@ -1082,16 +1053,18 @@ impl Host {
     /// pushes go there.
     pub(super) fn remote_of(&self, listed: &Listed) -> Option<String> {
         let forge = self.forge()?;
-        let pushed =
-            listed.local.as_ref().and_then(|local| match &local.push {
-                PushTo::Forge(full_name) => Some(full_name),
-                PushTo::Nowhere => None,
-            });
-        listed
-            .forge
-            .as_ref()
-            .or(pushed)
-            .map(|full_name| forge.clone_url(full_name))
+        let remote = match &listed.source {
+            RepoSource::Clone { remote }
+            | RepoSource::Local {
+                setup:
+                    Local {
+                        push: PushTo::Forge(remote),
+                        ..
+                    },
+            } => remote,
+            _ => return None,
+        };
+        Some(forge.clone_url(remote))
     }
 
     /// Whether the listed repository `name` is a local one, worked in
@@ -1102,7 +1075,7 @@ impl Host {
             .repos
             .iter()
             .find(|listed| listed.name == name)
-            .and_then(|listed| listed.local.as_ref())
+            .and_then(|listed| listed.source.local())
             .map(|local| local.push.clone())
     }
 
@@ -1135,7 +1108,7 @@ impl Host {
             .repos
             .iter()
             .find(|listed| listed.name == name)
-            .and_then(|listed| listed.forge.clone())
+            .and_then(|listed| listed.source.forge().map(str::to_owned))
     }
 
     /// Stops listing a project. Its repositories' checkouts and its runs

@@ -49,7 +49,6 @@ use crate::common::host::{
     host_in,
     jj_repo,
     runtime,
-    stamp_forge_on_project_list,
 };
 
 const NAME: &str = "tracker";
@@ -296,9 +295,6 @@ impl Disk {
             .join("disabled.json");
         std::fs::create_dir_all(disabled.parent().unwrap()).unwrap();
         std::fs::write(disabled, serde_json::to_string(&off).unwrap()).unwrap();
-        // heiko lists only repositories from GitHub, as this one stands
-        // for: so the list keeps its main chat across starts.
-        stamp_forge_on_project_list(root);
         let (host, events) = host_in(root, rt, store, agent);
         (
             host.with_repository(REPO, jj_repo(self.checkout.clone())),

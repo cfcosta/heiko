@@ -1161,7 +1161,7 @@ impl Host {
         if !slots.is_empty() {
             host.catalog_changed();
         }
-        for slot in slots.iter().filter(|slot| slot.local.is_none()) {
+        for slot in slots.iter().filter(|slot| slot.source.local().is_none()) {
             update_in_background(&host, &slot.name, false, None, &out_tx);
         }
 
@@ -1506,9 +1506,7 @@ mod tests {
                 name: "display-name".into(),
                 path: dir.path().join("checkout"),
                 hidden: false,
-                forge: None,
-                kind: None,
-                local: None,
+                source: crate::host::config::RepoSource::Existing,
             });
             catalog.list.projects.extend([
                 ListedProject {

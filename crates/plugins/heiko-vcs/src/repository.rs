@@ -71,10 +71,6 @@ impl vcs::Vcs for JjVcs {
                 Open::OrInit(files) => {
                     Checkout::open_or_init(root, identity, files).await
                 }
-                Open::OrImport(source) => {
-                    let source = source.to_string_lossy().into_owned();
-                    Checkout::open_or_import(source, root, identity).await
-                }
                 // Never `Checkout::open`: it would take the person's
                 // `heiko/*` branches for run heads of heiko's.
                 Open::Local {

@@ -74,19 +74,6 @@ pub(crate) fn disable_memory_after_run(host: Host) -> Host {
     )
 }
 
-/// Stamps `"owner/repo"` as the forge on saved repositories in
-/// `root/projects.json`, so restarted hosts keep their main chat across starts.
-pub(crate) fn stamp_forge_on_project_list(root: &Path) {
-    let list = root.join("projects.json");
-    if let Ok(text) = std::fs::read_to_string(&list) {
-        let mut saved: serde_json::Value = serde_json::from_str(&text).unwrap();
-        for repo in saved["repos"].as_array_mut().into_iter().flatten() {
-            repo["forge"] = serde_json::json!("owner/repo");
-        }
-        std::fs::write(&list, saved.to_string()).unwrap();
-    }
-}
-
 pub(crate) fn host(
     llm: ScriptedModel,
 ) -> (Host, heiko_ui::host::SessionEvents) {

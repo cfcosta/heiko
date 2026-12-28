@@ -409,10 +409,7 @@ impl Host {
         Ok((host, events))
     }
 
-    /// Opens the repositories `projects.json` lists, as heiko starts, each on
-    /// the host's runtime, and makes their main chats where they have
-    /// none: what [`Self::new`] does, for a host built elsewhere, as in
-    /// tests.
+    /// Begin opening each listed checkout once on the host runtime.
     pub fn with_listed_repos(self) -> anyhow::Result<Self> {
         // Importing clones can take a while; the window opens first.
         let listed: Vec<Listed> = self
@@ -423,26 +420,9 @@ impl Host {
             .filter(|listed| !listed.hidden)
             .cloned()
             .collect();
-        let mut slots = Vec::new();
         for listed in &listed {
-            let checkout_dir = if listed.local.is_some() {
-                self.config.local_dir(&listed.id)
-            } else {
-                self.config.checkout_dir_of(&listed.path)
-            };
-            let slot = RepoSlot {
-                id: listed.id.clone(),
-                name: listed.name.clone(),
-                remote: self.remote_of(listed),
-                path: listed.path.clone(),
-                checkout_dir,
-                local: listed.local.clone(),
-                checkout: CheckoutSlot::new(CheckoutState::Importing),
-            };
-            self.spawn_import(&slot);
-            slots.push(slot);
+            self.open_listed(listed);
         }
-        self.catalog_state().repos = slots;
         Ok(self)
     }
 
@@ -2049,16 +2029,11 @@ mod tests {
         let kind = tc.draw(gs::integers::<u8>().max_value(3));
         let text = || gs::from_regex("[a-z0-9-]{1,8}").fullmatch(true);
         let local = (kind == 2).then(|| Local {
-            folder: path.clone(),
             main_dir: PathBuf::from(format!("/data/local/{n}/main")),
             runs_dir: PathBuf::from(format!(
                 "/data/local/{n}/runs/{}",
                 tc.draw(text())
             )),
-            main_workspace: tc.draw(gs::sampled_from(vec![
-                "heiko-main".to_owned(),
-                "heiko-main-2".to_owned(),
-            ])),
             push: if tc.draw(gs::booleans()) {
                 PushTo::Forge(format!(
                     "{}/{}",
@@ -2068,20 +2043,22 @@ mod tests {
             } else {
                 PushTo::Nowhere
             },
-            links: tc
-                .draw(gs::vecs(text()).max_size(3))
-                .into_iter()
-                .map(PathBuf::from)
-                .collect(),
         });
         Listed {
             id: RepoId(tc.draw(text())),
             name,
             path,
             hidden: tc.draw(gs::booleans()),
-            forge: (kind == 0).then(|| format!("o/{n}")),
-            kind: (kind == 1).then(|| "agent".to_owned()),
-            local,
+            source: match kind {
+                0 => RepoSource::Clone {
+                    remote: format!("o/{n}"),
+                },
+                1 => RepoSource::Plugins,
+                2 => RepoSource::Local {
+                    setup: local.unwrap(),
+                },
+                _ => RepoSource::Existing,
+            },
         }
     }
 

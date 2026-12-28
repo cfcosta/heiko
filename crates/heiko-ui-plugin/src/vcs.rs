@@ -213,8 +213,6 @@ pub enum Open {
     /// Made empty the first time, with these files, by path and text:
     /// heiko's own repositories.
     OrInit(Vec<(String, String)>),
-    /// Made the first time from the repository at this path.
-    OrImport(PathBuf),
     /// A repository the person works on in place, set up before (ADR
     /// 0043): its folder, the main chat's workspace and where runs'
     /// workspaces go.
