@@ -62,6 +62,8 @@ pub(crate) async fn drive<C: Caller>(
     tokio::pin!(expired, cancelled);
     let mut call = InferenceCall::new(budget);
     let mut stream = None;
+    const MAX_READY_EVENTS: usize = 128;
+    let mut ready = 0;
     let mut steer = None;
     let mut input = if cancel.is_cancelled() {
         Input::Cancel
@@ -70,7 +72,10 @@ pub(crate) async fn drive<C: Caller>(
     };
     loop {
         match call.advance(input) {
-            Effect::Send => stream = Some(caller.send(call.budget()).await?),
+            Effect::Send => {
+                ready = 0;
+                stream = Some(caller.send(call.budget()).await?);
+            }
             Effect::Emit(delta) => caller.emit(delta).await,
             Effect::Read => {}
             Effect::Retry {
@@ -97,18 +102,34 @@ pub(crate) async fn drive<C: Caller>(
                 unreachable!("driver only advances the current stream")
             }
         }
-        // Stop as soon as the terminal arrives. Always check cancellation
-        // and the absolute deadline before reading the next event.
+        // A ready stream wins over steering for at most one burst. Yield
+        // even with a custom stream that does no IO or scheduling of its own.
+        if ready == MAX_READY_EVENTS {
+            tokio::task::yield_now().await;
+        }
         let source = stream.as_mut().expect("sent");
         input = poll_fn(|cx| {
-            if cancelled.as_mut().poll(cx).is_ready() {
+            if cancel.is_cancelled() {
                 return Poll::Ready(Input::Cancel);
             }
             if expired.as_mut().poll(cx).is_ready() {
                 return Poll::Ready(Input::Deadline);
             }
+            if ready == MAX_READY_EVENTS {
+                ready = 0;
+                if let Poll::Ready(Some(prompt)) = caller.poll_steer(cx) {
+                    steer = Some(prompt);
+                    return Poll::Ready(Input::Cut);
+                }
+            }
             if let Poll::Ready(event) = source.as_mut().poll_next(cx) {
+                ready += 1;
                 return Poll::Ready(event.map_or(Input::Closed, Input::Event));
+            }
+            ready = 0;
+            // Register a wakeup only when the stream actually blocks.
+            if cancelled.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Input::Cancel);
             }
             if let Poll::Ready(Some(prompt)) = caller.poll_steer(cx) {
                 steer = Some(prompt);
@@ -346,6 +367,87 @@ mod tests {
         });
     }
 
+    struct Once(Option<EventStream>, Option<Prompt>);
+    impl Caller for Once {
+        type Error = Infallible;
+        async fn send(
+            &mut self,
+            _: &AttemptBudget,
+        ) -> Result<EventStream, Self::Error> {
+            Ok(self.0.take().expect("one request"))
+        }
+        fn poll_steer(&mut self, _: &mut Context<'_>) -> Poll<Option<Prompt>> {
+            Poll::Ready(self.1.take())
+        }
+
+        async fn retry(&mut self, _: u32, _: Duration, _: &AssistantMessage) {
+            panic!("unexpected retry")
+        }
+    }
+
+    fn ready_stream(
+        mut on_delta: impl FnMut() + Send + 'static,
+    ) -> EventStream {
+        stream::iter([
+            AssistantEvent::Start {
+                model: "m".into(),
+                timestamp: 0,
+                response_id: None,
+            },
+            AssistantEvent::TextStart { index: 0 },
+        ])
+        .chain(stream::iter((0..4096).map(move |_| {
+            on_delta();
+            AssistantEvent::TextDelta {
+                index: 0,
+                delta: "a".into(),
+            }
+        })))
+        .boxed()
+    }
+
+    #[test]
+    fn a_queued_steer_can_interrupt_a_ready_stream() {
+        heiko_testing::block_on(async {
+            let cancel = CancellationToken::new();
+            let mut once = Once(Some(ready_stream(|| {})), Some("stop".into()));
+            let Ok(reply) =
+                drive(&mut once, AttemptBudget::default(), &cancel).await;
+            assert_eq!(reply.end, End::Cut);
+            assert_eq!(reply.steer.unwrap().text, "stop");
+            let n = reply.answer.cut().unwrap().text().len();
+            assert!((1..4096).contains(&n), "{n}");
+        });
+    }
+
+    /// Even a third-party stream implemented as a ready iterator must
+    /// give the task that requested cancellation a chance to run.
+    #[test]
+    fn a_ready_stream_yields_to_cancellation() {
+        heiko_testing::block_on(async {
+            let cancel = CancellationToken::new();
+            let token = cancel.clone();
+            let (started, first) = tokio::sync::oneshot::channel();
+            let stopped = tokio::spawn(async move {
+                first.await.unwrap();
+                token.cancel();
+            });
+            let mut started = Some(started);
+            let stream = ready_stream(move || {
+                if let Some(tx) = started.take() {
+                    tx.send(()).unwrap();
+                }
+            });
+            let mut once = Once(Some(stream), None);
+            let Ok(reply) =
+                drive(&mut once, AttemptBudget::default(), &cancel).await;
+            stopped.await.unwrap();
+            assert_eq!(reply.end, End::Cancelled);
+            let n = reply.answer.partial().unwrap().text().len();
+            assert!((1..4096).contains(&n), "{n}");
+        });
+    }
+
     /// A stream that stays open after its terminal event is read up to
     /// that event: a cancel or a steer that comes later finds a finished
     /// response, not one to abort or cut short.
@@ -363,24 +465,6 @@ mod tests {
                 response_id: Some("r".into()),
             },
         ];
-        struct Once(Option<EventStream>);
-        impl Caller for Once {
-            type Error = Infallible;
-            async fn send(
-                &mut self,
-                _: &AttemptBudget,
-            ) -> Result<EventStream, Self::Error> {
-                Ok(self.0.take().expect("one request"))
-            }
-            async fn retry(
-                &mut self,
-                _: u32,
-                _: Duration,
-                _: &AssistantMessage,
-            ) {
-                panic!("unexpected retry")
-            }
-        }
         heiko_testing::block_on(async {
             let cancel = CancellationToken::new();
             let token = cancel.clone();
@@ -392,7 +476,7 @@ mod tests {
                 })
                 .chain(stream::pending())
                 .boxed();
-            let mut once = Once(Some(stream));
+            let mut once = Once(Some(stream), None);
             let Ok(reply) =
                 drive(&mut once, AttemptBudget::default(), &cancel).await;
             assert!(cancel.is_cancelled());

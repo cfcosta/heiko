@@ -190,8 +190,9 @@ pub struct GrammarError {
 pub struct Accumulator {
     grammar: Grammar,
     message: Option<AssistantMessage>,
-    /// Raw JSON of the open tool call's arguments, as streamed so far.
-    arguments: String,
+    /// Reuse the streamed preview after an authoritative block replaces it.
+    /// While a tool call is open this holds its raw argument fragments.
+    buffer: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,7 +312,7 @@ impl Accumulator {
     /// The raw JSON arguments streamed so far for the open tool call.
     pub fn partial_arguments(&self) -> Option<&str> {
         matches!(self.grammar.open, Some(OpenBlock::ToolCall(_)))
-            .then_some(self.arguments.as_str())
+            .then_some(self.buffer.as_str())
     }
 
     /// Whether a terminal event has been applied.
@@ -409,11 +410,32 @@ impl Accumulator {
             return Ok(Update::Boundary);
         }
         let message = self.message.as_mut().expect("validated Start");
+        let mut close = |index: usize, block| {
+            let slot = &mut message.content[index];
+            match slot {
+                AssistantBlock::Text(text) => {
+                    self.buffer = std::mem::take(&mut text.text)
+                }
+                AssistantBlock::Thinking(text) => {
+                    self.buffer = std::mem::take(&mut text.thinking)
+                }
+                AssistantBlock::ToolCall(_) => {}
+            }
+            // A large preview must not pin its entire allocation if a
+            // later, much shorter block is interrupted and kept.
+            if self.buffer.capacity() > 64 * 1024 {
+                self.buffer = String::new();
+            } else {
+                self.buffer.clear();
+            }
+            *slot = block;
+            Ok(Update::Boundary)
+        };
         match event {
             AssistantEvent::Start { .. } => unreachable!("handled above"),
             AssistantEvent::TextStart { .. } => {
                 message.content.push(AssistantBlock::Text(TextContent {
-                    text: String::new(),
+                    text: std::mem::take(&mut self.buffer),
                     text_signature: None,
                 }));
                 Ok(Update::Boundary)
@@ -427,14 +449,13 @@ impl Accumulator {
                 Ok(Update::Fragment(Delta::Text { index, delta }))
             }
             AssistantEvent::TextEnd { index, content } => {
-                message.content[index] = AssistantBlock::Text(content);
-                Ok(Update::Boundary)
+                close(index, AssistantBlock::Text(content))
             }
 
             AssistantEvent::ThinkingStart { .. } => {
                 message.content.push(AssistantBlock::Thinking(
                     ThinkingContent {
-                        thinking: String::new(),
+                        thinking: std::mem::take(&mut self.buffer),
                         thinking_signature: None,
                         redacted: None,
                     },
@@ -450,8 +471,7 @@ impl Accumulator {
                 Ok(Update::Fragment(Delta::Thinking { index, delta }))
             }
             AssistantEvent::ThinkingEnd { index, content } => {
-                message.content[index] = AssistantBlock::Thinking(content);
-                Ok(Update::Boundary)
+                close(index, AssistantBlock::Thinking(content))
             }
 
             AssistantEvent::ToolCallStart { id, name, .. } => {
@@ -461,7 +481,6 @@ impl Accumulator {
                     arguments: Default::default(),
                     arguments_error: None,
                 }));
-                self.arguments.clear();
                 Ok(Update::Boundary)
             }
             AssistantEvent::ToolCallDelta { index, delta } => {
@@ -470,7 +489,7 @@ impl Accumulator {
                 else {
                     unreachable!("validated tool call");
                 };
-                self.arguments.push_str(&delta);
+                self.buffer.push_str(&delta);
                 Ok(Update::Fragment(Delta::ToolCall {
                     index,
                     id: &call.id,
@@ -478,9 +497,7 @@ impl Accumulator {
                 }))
             }
             AssistantEvent::ToolCallEnd { index, tool_call } => {
-                message.content[index] = AssistantBlock::ToolCall(tool_call);
-                self.arguments.clear();
-                Ok(Update::Boundary)
+                close(index, AssistantBlock::ToolCall(tool_call))
             }
 
             AssistantEvent::Done {

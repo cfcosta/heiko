@@ -552,3 +552,56 @@ fn unterminated_stream_has_no_message() {
     assert!(acc.finish().is_err());
     assert!(Accumulator::new().finish().is_err());
 }
+
+/// The last preview can be reused but a retained partial answer must
+/// neither expose discarded text nor pin a large earlier allocation.
+#[test]
+fn a_cut_after_a_correction_keeps_only_a_bounded_preview() {
+    for size in [1024, 1024 * 1024] {
+        let mut acc = Accumulator::new();
+        for event in [
+            AssistantEvent::Start {
+                model: "model".into(),
+                response_id: None,
+                timestamp: 0,
+            },
+            AssistantEvent::TextStart { index: 0 },
+            AssistantEvent::TextDelta {
+                index: 0,
+                delta: "x".repeat(size),
+            },
+        ] {
+            acc.push(event).unwrap();
+        }
+        let AssistantBlock::Text(first) = &acc.partial().unwrap().content[0]
+        else {
+            panic!("missing first preview")
+        };
+        let preview = first.text.as_ptr();
+        for event in [
+            AssistantEvent::TextEnd {
+                index: 0,
+                content: TextContent {
+                    text: "corrected".into(),
+                    text_signature: Some("signed".into()),
+                },
+            },
+            AssistantEvent::TextStart { index: 1 },
+            AssistantEvent::TextDelta {
+                index: 1,
+                delta: "y".into(),
+            },
+        ] {
+            acc.push(event).unwrap();
+        }
+        let cut = acc.cut().unwrap();
+        assert_eq!(cut.text(), "corrected\ny");
+        let AssistantBlock::Text(second) = &cut.content[1] else {
+            panic!("missing second preview")
+        };
+        if size == 1024 {
+            assert_eq!(second.text.as_ptr(), preview);
+        }
+        assert!(second.text.capacity() <= 64 * 1024);
+    }
+}
