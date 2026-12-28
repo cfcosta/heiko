@@ -673,7 +673,7 @@ impl HeadlessWorkspace {
         let Some(active) = self.active_project_id() else {
             return true;
         };
-        self.project_of(run) == active
+        run.project == active
     }
 
     /// Whether `run` currently appears in the active project's Waiting inbox.
@@ -1179,24 +1179,6 @@ impl HeadlessWorkspace {
 
     // Projects.
 
-    /// The project `run` belongs to: the one its home repository is in,
-    /// else the one it recorded, or the first listed when the host did
-    /// not say.
-    pub fn project_of(&self, run: &RunView) -> ProjectId {
-        let catalog = &self.synced.catalog;
-        if let Some(home) =
-            run.checkout.as_ref().and_then(|id| catalog.repo_by_id(id))
-        {
-            return home.project.clone();
-        }
-        if run.project.0.is_empty()
-            && let Some(first) = catalog.listed_projects().next()
-        {
-            return first.id.clone();
-        }
-        run.project.clone()
-    }
-
     /// The project the screen is about: a plugin's page of one, or the
     /// project of the run it shows.
     fn screen_project(&self) -> Option<ProjectId> {
@@ -1206,7 +1188,7 @@ impl HeadlessWorkspace {
                 .route
                 .run()
                 .and_then(|id| self.run(id))
-                .map(|run| self.project_of(run)),
+                .map(|run| run.project.clone()),
         }
     }
 
@@ -1238,13 +1220,13 @@ impl HeadlessWorkspace {
             .filter(|run| {
                 project
                     .as_ref()
-                    .is_none_or(|project| self.project_of(run) == *project)
+                    .is_none_or(|project| run.project == *project)
             });
         SelectedRun { run }
     }
 
     pub fn open_active(&mut self, run: &RunId) -> Vec<WorkspaceEvent> {
-        let Some(project) = self.run(run).map(|view| self.project_of(view))
+        let Some(project) = self.run(run).map(|view| view.project.clone())
         else {
             return Vec::new();
         };
@@ -1855,13 +1837,6 @@ mod inbox_scope_tests {
             trunk: Some("main".into()),
             ..Repo::default()
         });
-        catalog.repos.push(Repo {
-            id: RepoId("repo-docbert".into()),
-            name: "docbert".into(),
-            project: ProjectId::from("docbert"),
-            trunk: Some("main".into()),
-            ..Repo::default()
-        });
         catalog
     }
 
@@ -1877,14 +1852,13 @@ mod inbox_scope_tests {
     }
 
     #[test]
-    fn inbox_is_scoped_to_active_project_including_repo_resolved_runs() {
+    fn sharing_a_repository_does_not_share_an_inbox() {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
-        // `heiko-via-repo` leaves `run.project` empty so it must resolve via `repo-heiko`.
         ws.apply(
             &HostUpdate::Run(Box::new(waiting_run(
-                "heiko-via-repo",
-                "",
+                "heiko-run",
+                "heiko",
                 Some("repo-heiko"),
             ))),
             2,
@@ -1893,7 +1867,7 @@ mod inbox_scope_tests {
             &HostUpdate::Run(Box::new(waiting_run(
                 "docbert-run",
                 "docbert",
-                Some("repo-docbert"),
+                Some("repo-heiko"),
             ))),
             3,
         );
@@ -1906,21 +1880,15 @@ mod inbox_scope_tests {
             .filter(|r| ws.run_in_inbox(r))
             .map(|r| r.id.0.as_ref())
             .collect();
-        assert_eq!(waiting, vec!["heiko-via-repo"]);
-        assert_eq!(
-            ws.inbox_preview_run(),
-            Some(RunId("heiko-via-repo".into()))
-        );
-        assert_eq!(
-            ws.composer_target_run(),
-            Some(RunId("heiko-via-repo".into()))
-        );
+        assert_eq!(waiting, vec!["heiko-run"]);
+        assert_eq!(ws.inbox_preview_run(), Some(RunId("heiko-run".into())));
+        assert_eq!(ws.composer_target_run(), Some(RunId("heiko-run".into())));
 
         // Select an explicit item in Heiko, then switch to Docbert: preview & composer
         // target must switch to Docbert and never silently target Heiko.
         ws.navigate(Route::Inbox {
             done: false,
-            item: Some("inbox-heiko-via-repo".into()),
+            item: Some("inbox-heiko-run".into()),
         });
         ws.select_project(&ProjectId::from("docbert"));
         let waiting: Vec<&str> = ws
@@ -1945,7 +1913,7 @@ mod inbox_scope_tests {
             ws.apply(
                 &HostUpdate::Run(Box::new(waiting_run(
                     "r-heiko",
-                    "",
+                    "heiko",
                     Some("repo-heiko"),
                 ))),
                 2,
@@ -1956,7 +1924,7 @@ mod inbox_scope_tests {
                 &HostUpdate::Run(Box::new(waiting_run(
                     "r-docbert",
                     "docbert",
-                    Some("repo-docbert"),
+                    Some("repo-heiko"),
                 ))),
                 3,
             );
@@ -1991,10 +1959,10 @@ mod inbox_scope_tests {
             let active = ws.active_project_id().expect("active project");
             for run in &ws.synced.runs {
                 if ws.run_in_inbox(run) {
-                    assert_eq!(ws.project_of(run), active);
+                    assert_eq!(run.project, active);
                 }
                 if ws.run_in_inbox_done(run) {
-                    assert_eq!(ws.project_of(run), active);
+                    assert_eq!(run.project, active);
                     assert!(!ws.run_in_inbox(run));
                 }
             }
@@ -2005,7 +1973,7 @@ mod inbox_scope_tests {
                     .iter()
                     .find(|r| r.id == preview_id)
                     .expect("preview run exists");
-                assert_eq!(ws.project_of(preview), active);
+                assert_eq!(preview.project, active);
                 assert!(ws.run_in_inbox(preview));
             }
             if matches!(ws.route(), Route::Inbox { .. }) {

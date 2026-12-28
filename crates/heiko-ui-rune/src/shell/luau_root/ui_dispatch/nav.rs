@@ -306,7 +306,7 @@ fn validate_history_fields(
             .iter()
             .any(|r| {
                 r.id.0.as_ref() == run
-                    && active_str.is_none_or(|p| workspace.project_of(r).0 == p)
+                    && active_str.is_none_or(|p| r.project.0 == p)
             })
             .then(|| (active.map(|p| p.0), run.to_owned()))
     })
@@ -430,7 +430,7 @@ fn resolve_sidebar_target(
         }
         if let Some(target) = state.with_workspace(|ws| {
             let run = ws.synced.runs.iter().find(|r| {
-                ws.project_of(r).0 == project
+                r.project.0 == project
                     && address_id("nav-run", r.id.0.as_ref()) == row_id
             })?;
             Some(SidebarTarget::Route(Route::Run(run.id.clone())))

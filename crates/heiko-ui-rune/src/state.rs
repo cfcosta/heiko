@@ -1954,7 +1954,7 @@ impl RuneShellState {
                     let display = RunDisplay::of(run);
                     ResolvedInboxItem {
                         id: format!("inbox-done-{}", run.id.0),
-                        project_id: ws.project_of(run).0,
+                        project_id: run.project.0.clone(),
                         run_id: Some(run.id.0.to_string()),
                         title: run.title.clone(),
                         summary: display.summary(0),

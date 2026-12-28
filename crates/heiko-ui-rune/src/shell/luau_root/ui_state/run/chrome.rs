@@ -240,11 +240,7 @@ fn capture_run_steer(state: &RuneShellState) -> Option<RunSteerState> {
             .active_project_id()
             .map(|id| id.as_str().to_owned())
             .unwrap_or_default();
-        let project = if !run.project.as_str().is_empty() {
-            run.project.as_str().to_owned()
-        } else {
-            active_project.clone()
-        };
+        let project = run.project.0.clone();
         let offline = state.remote_connection() == Some(false);
         let ended = run.ending.as_ref().map(|ending| ending.headline());
         let is_live = ended.is_none() && run.status.is_live();

@@ -196,7 +196,7 @@ pub(in crate::shell::luau_root) fn active_work_runs(
         .enumerate()
         .filter(|(_, run)| !synced.is_closed(&run.id) && run.ending.is_none())
         .filter_map(|(at, run)| {
-            let project = workspace.project_of(run);
+            let project = run.project.clone();
             let place = order.iter().position(|id| **id == project)?;
             let unread = workspace.unread(run);
             let display = RunDisplay::of(run);
@@ -311,7 +311,7 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<HistoryState> {
         .runs
         .iter()
         .filter_map(|run| {
-            let project_id = workspace.project_of(run).0;
+            let project_id = run.project.0.clone();
             active_str
                 .is_none_or(|p| project_id == p)
                 .then_some((run, project_id))
@@ -416,11 +416,7 @@ impl SidebarBuilder {
     }
 
     fn runs(&mut self, ws: &HeadlessWorkspace, project: &str) {
-        for run in ws
-            .synced
-            .runs
-            .iter()
-            .filter(|run| ws.project_of(run).0 == project)
+        for run in ws.synced.runs.iter().filter(|run| run.project.0 == project)
         {
             let run_id = run.id.0.as_ref();
             let id = address_id("nav-run", run_id);
