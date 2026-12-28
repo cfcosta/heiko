@@ -176,9 +176,6 @@ struct RunState {
 /// the person's own, and the chats those actions ask of.
 #[derive(Clone)]
 pub struct Dispatch {
-    pub allows: crate::chats::Allows,
-    /// The forms its tools ask (`heiko.ask`), waiting for the answers.
-    pub forms: crate::forms::Forms,
     pub registry: crate::registry::Registry,
     pub chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
 }

@@ -361,8 +361,6 @@ pub fn registry_dispatch(
     chats: Option<Arc<dyn Conversations>>,
 ) -> Dispatch {
     Dispatch {
-        allows: registry.allows(),
-        forms: registry.forms(),
         registry: registry.clone(),
         chats,
     }

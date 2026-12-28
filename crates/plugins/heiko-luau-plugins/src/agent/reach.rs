@@ -19,19 +19,9 @@ use crate::{Record, infer::Refused, runtime::Reach};
 /// files, model/archive/chats, and human approval/form commands (`allow`,
 /// `ask`) (ADR 0067).
 pub(super) struct ToolReach {
-    pub(super) plugin_name: String,
     pub(super) ctx: ToolCtx,
-    pub(super) plugin: PluginCtx,
-    pub(super) decide: Option<Arc<dyn Decider>>,
-    /// What `ctx.files` and `ctx.blobs` reach, with `uses.files`.
     pub(super) files: Option<Arc<crate::files::Files>>,
-    /// Model, archive, and chat reach when declared in `uses.*`.
-    pub(super) run: Option<RunReach>,
-    /// Host dispatch handles (`allows`, `forms`, `chats`).
-    pub(super) dispatch: Option<Dispatch>,
-    /// The run's project and its home: where a chat starts, and the
-    /// agent a call is about, when it names none.
-    pub(super) place: crate::place::Place,
+    pub(super) run: RunReach,
 }
 
 #[async_trait]
@@ -47,15 +37,20 @@ impl Reach for ToolReach {
                 use crate::Outcome;
                 let ask = crate::chats::AllowRequest::parse(&call.args)?;
                 let dispatch = self
+                    .run
                     .dispatch
                     .as_ref()
                     .ok_or("this host asks the person nothing")?;
                 let call_id = self.ctx.call_id().to_owned();
-                let waiting =
-                    dispatch.allows.wait(&self.ctx.run.0, &call_id, ());
-                self.plugin
+                let waiting = dispatch.registry.allows().wait(
+                    &self.ctx.run.0,
+                    &call_id,
+                    (),
+                );
+                self.run
+                    .plugin
                     .publish(&Record::Asked {
-                        plugin: self.plugin_name.clone(),
+                        plugin: self.run.plugin_name.clone(),
                         call_id: call_id.clone(),
                         title: ask.title.clone(),
                         text: ask.text.clone(),
@@ -76,9 +71,10 @@ impl Reach for ToolReach {
                     Some(_) => Outcome::Denied,
                     None => Outcome::Withdrawn,
                 };
-                self.plugin
+                self.run
+                    .plugin
                     .publish(&Record::Answered {
-                        plugin: self.plugin_name.clone(),
+                        plugin: self.run.plugin_name.clone(),
                         call_id,
                         outcome,
                     })
@@ -93,15 +89,16 @@ impl Reach for ToolReach {
             "ask" => {
                 let form = crate::forms::parse_form(&call.args)?;
                 let dispatch = self
+                    .run
                     .dispatch
                     .as_ref()
                     .ok_or("this host asks the person nothing")?;
                 let call_id = self.ctx.call_id().to_owned();
-                let waiting = dispatch.forms.wait(
+                let waiting = dispatch.registry.forms().wait(
                     &self.ctx.run.0,
                     &call_id,
                     crate::forms::Asked {
-                        plugin: self.plugin_name.clone(),
+                        plugin: self.run.plugin_name.clone(),
                         form,
                     },
                 );
@@ -123,23 +120,7 @@ impl Reach for ToolReach {
             }
             _ => {}
         }
-        let agents = self.dispatch.as_ref().and_then(|d| d.registry.agents());
-        if let Some(reply) = crate::runtime::dispatch_host_command(
-            &call,
-            self.dispatch.as_ref().and_then(|d| d.chats.as_deref()),
-            agents.as_deref(),
-            &self.place,
-        )
-        .await
-        {
-            return reply;
-        }
-        if let Some(run) = &self.run
-            && matches!(call.name.as_str(), "infer" | "infer_turn")
-        {
-            return run.call(call).await;
-        }
-        Err(format!("`{}` cannot be called from this hook", call.name))
+        self.run.call(call).await
     }
 
     async fn call_tool(&self, call: ScriptCall) -> Result<ToolReply, String> {
@@ -155,11 +136,11 @@ impl Reach for ToolReach {
     }
 
     fn decide(&self) -> Option<Arc<dyn Decider>> {
-        self.decide.clone()
+        self.run.decide()
     }
 
     fn charge(&self, usage: &Usage) {
-        self.plugin.charge(usage);
+        self.run.charge(usage);
     }
 }
 
@@ -180,15 +161,8 @@ pub(super) struct RunReach {
     /// Where `infer{ conversation }` asks, in the hook that holds the
     /// run's conversation.
     pub(super) conversation: Option<Asks>,
-    /// The host's chats, for `chat_start` / `chat_steer` (`uses.chats`).
-    pub(super) chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
-    /// Autonomous-agent runtime control bridge (`uses.agents`, ADR 0071).
-    pub(super) agents: Option<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
-    /// The run's project and its home: where a chat starts, and the
-    /// agent a call is about, when it names none.
+    pub(super) dispatch: Option<Dispatch>,
     pub(super) place: crate::place::Place,
-    /// What says which repositories another project has.
-    pub(super) listed: Option<crate::registry::Registry>,
 }
 
 #[async_trait]
@@ -211,10 +185,11 @@ impl Reach for RunReach {
                 transcript, from, limit,
             )));
         }
+        let agents = self.dispatch.as_ref().and_then(|d| d.registry.agents());
         if let Some(reply) = crate::runtime::dispatch_host_command(
             &call,
-            self.chats.as_deref(),
-            self.agents.as_deref(),
+            self.dispatch.as_ref().and_then(|d| d.chats.as_deref()),
+            agents.as_deref(),
             &self.place,
         )
         .await
@@ -249,7 +224,8 @@ impl crate::infer::InferBackend for RunReach {
         &self,
         requested: Option<&str>,
     ) -> Result<String, Refused> {
-        if let Some(reg) = &self.listed {
+        if let Some(dispatch) = &self.dispatch {
+            let reg = &dispatch.registry;
             match reg.policy_of(&self.plugin_name) {
                 heiko_ui_plugin::model::PluginModelPolicy::Off => {
                     return Err(

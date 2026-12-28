@@ -9,12 +9,7 @@ use heiko_agent::{
 };
 use serde_json::{Value, json};
 
-use super::{
-    LuauPlugins,
-    MAX_FAILURES,
-    failures_of,
-    reach::{RunReach, ToolReach},
-};
+use super::{LuauPlugins, MAX_FAILURES, failures_of, reach::ToolReach};
 use crate::{
     Record,
     ToolSpec,
@@ -113,33 +108,10 @@ impl AgentTool for LuauTool {
             )
             .into());
         };
-        let files = inner.files_of(&active);
-        let uses = &active.loaded.declaration.uses;
-        let run = (uses.infer || uses.chats || uses.agents).then(|| RunReach {
-            plugin_name: self.plugin.clone(),
-            plugin: plugin.clone(),
-            decide: inner.decide.clone(),
-            named: uses.model.clone(),
-            run_model: inner.chat.model.clone(),
-            transcript: None,
-            conversation: None,
-            chats: inner.dispatch.as_ref().and_then(|d| d.chats.clone()),
-            agents: inner.dispatch.as_ref().and_then(|d| d.registry.agents()),
-            place: inner.chat.place(),
-            listed: inner
-                .dispatch
-                .as_ref()
-                .map(|dispatch| dispatch.registry.clone()),
-        });
         let reach: Arc<dyn Reach> = Arc::new(ToolReach {
-            plugin_name: self.plugin.clone(),
             ctx: ctx.clone(),
-            plugin: plugin.clone(),
-            decide: inner.decide.clone(),
-            files,
-            run,
-            dispatch: inner.dispatch.clone(),
-            place: inner.chat.place(),
+            files: inner.files_of(&active),
+            run: inner.run_reach(&active, &plugin, None, None),
         });
         let shared = inner.run_state(&ctx.run);
         let failures_map =

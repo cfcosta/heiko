@@ -1475,8 +1475,6 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
         None,
     )
     .with_dispatch(Dispatch {
-        allows: registry.allows(),
-        forms: registry.forms(),
         registry,
         chats: None,
     });

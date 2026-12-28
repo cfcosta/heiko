@@ -123,31 +123,36 @@ impl Inner {
         {
             Arc::new(NoReach)
         } else {
-            Arc::new(RunReach {
-                plugin_name: active.loaded.declaration.name.clone(),
-                plugin: ctx.clone(),
-                decide: self.decide.clone(),
-                named: uses.model.clone(),
-                run_model: self.chat.model.clone(),
-                transcript,
-                conversation: conversation.filter(|_| uses.infer),
-                chats: self.dispatch.as_ref().and_then(|d| d.chats.clone()),
-                agents: self
-                    .dispatch
-                    .as_ref()
-                    .and_then(|d| d.registry.agents()),
-                place: self.chat.place(),
-                listed: self
-                    .dispatch
-                    .as_ref()
-                    .map(|dispatch| dispatch.registry.clone()),
-            })
+            Arc::new(self.run_reach(active, ctx, transcript, conversation))
         };
         match self.files_of(active) {
             Some(files) => {
                 Arc::new(crate::runtime::WithFiles { reach: base, files })
             }
             None => base,
+        }
+    }
+
+    /// Tools and lifecycle hooks share the same model policy and host
+    /// authority. Only a hook can attach a transcript or a continuation.
+    pub(super) fn run_reach(
+        &self,
+        active: &Active,
+        ctx: &PluginCtx,
+        transcript: Option<Arc<[Message]>>,
+        conversation: Option<Asks>,
+    ) -> RunReach {
+        let declaration = &active.loaded.declaration;
+        RunReach {
+            plugin_name: declaration.name.clone(),
+            plugin: ctx.clone(),
+            decide: self.decide.clone(),
+            named: declaration.uses.model.clone(),
+            run_model: self.chat.model.clone(),
+            transcript,
+            conversation: conversation.filter(|_| declaration.uses.infer),
+            dispatch: self.dispatch.clone(),
+            place: self.chat.place(),
         }
     }
 
