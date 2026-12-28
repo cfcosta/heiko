@@ -775,6 +775,16 @@ impl StreamProcessor {
             _ if !self.slots.is_empty() => TerminalOutcome::Error(
                 "The response ended with an output item still open".to_owned(),
             ),
+            _ if !incomplete
+                && (crate::wire_json::has_failure_details(frame)
+                    || response.is_some_and(
+                        crate::wire_json::has_failure_details,
+                    )) =>
+            {
+                TerminalOutcome::Error(
+                    "Successful response included failure details".to_owned(),
+                )
+            }
             _ if incomplete != (status == Some("incomplete")) => {
                 TerminalOutcome::Error(
                     "Response event and status disagree".to_owned(),

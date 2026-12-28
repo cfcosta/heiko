@@ -380,3 +380,24 @@ fn openrouter_requires_matching_tool_output_at_completion() {
         assert_eq!(trace.outcome.usage.cost.total, 0.03125);
     });
 }
+
+#[test]
+fn sse_rejects_success_with_failure_details() {
+    block_on_io(async {
+        for provider in BOTH {
+            for field in ["error", "incomplete_details"] {
+                let marker = r#""usage":"#;
+                let body = provider.tool();
+                assert_eq!(body.matches(marker).count(), 1);
+                let failed = body.replace(
+                    marker,
+                    &format!(r#""{field}":{{"reason":"incomplete"}},"usage":"#),
+                );
+                let trace = provider.drive(vec![MockReply::sse(failed)]).await;
+                trace.failed_once();
+                assert_eq!(trace.outcome.usage.input, 13);
+                assert_eq!(trace.outcome.usage.output, 6);
+            }
+        }
+    });
+}

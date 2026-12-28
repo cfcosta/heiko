@@ -493,3 +493,21 @@ fn websocket_requires_matching_tool_output_at_completion() {
         }
     });
 }
+
+#[test]
+fn websocket_rejects_success_with_failure_details() {
+    block_on_io(async {
+        for field in ["error", "incomplete_details"] {
+            let mut frames = call_frames(json!("{}"));
+            if field == "error" {
+                frames[5][field] = json!({"reason":"incomplete"});
+            } else {
+                frames[5]["response"][field] = json!({"reason":"incomplete"});
+            }
+            let trace = drive(vec![envelope(frames), unexpected()], 3).await;
+            assert!(trace.calls.is_empty(), "{field} allowed a tool call");
+            trace.failed_once();
+            assert_eq!(trace.outcome.usage.total_tokens, 7);
+        }
+    });
+}

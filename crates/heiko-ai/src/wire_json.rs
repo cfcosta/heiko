@@ -21,6 +21,12 @@ pub(crate) fn parse(text: &str) -> serde_json::Result<Value> {
     serde_json::from_str::<Unique>(text).map(|value| value.0)
 }
 
+/// A success envelope may include null placeholders. An explicit
+/// failure must never be treated as permission to run a tool.
+pub(crate) fn has_failure_details(envelope: &Value) -> bool {
+    !envelope["error"].is_null() || !envelope["incomplete_details"].is_null()
+}
+
 /// One streamed turn can describe a generation in a nested object or by
 /// its reference. Neither a tool's id nor a transport event id belongs here.
 /// Permit late and omitted ids, but never switch generations.

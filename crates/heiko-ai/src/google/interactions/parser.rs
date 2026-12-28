@@ -546,6 +546,14 @@ impl InteractionsParser {
                     .and_then(Value::as_str)
                     .unwrap_or("");
                 if !status.eq_ignore_ascii_case("incomplete") {
+                    if crate::wire_json::has_failure_details(event)
+                        || crate::wire_json::has_failure_details(interaction)
+                    {
+                        return self.emit_error(
+                            "Successful interaction included failure details",
+                            out,
+                        );
+                    }
                     if open_call {
                         return self.emit_error(
                             "Unfinished Google function call",
