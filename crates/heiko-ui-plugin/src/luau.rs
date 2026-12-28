@@ -5,6 +5,8 @@
 //! `heiko-agents-host`) talk to the Luau runtime through [`LuauPackages`]
 //! instead of depending directly on `heiko-luau-plugins-host`.
 
+pub mod catalog;
+
 use std::{sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
