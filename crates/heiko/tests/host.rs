@@ -1503,14 +1503,104 @@ fn memory_saves_after_each_run_on_luna_by_default() {
     llm.assert_exhausted();
 }
 
-/// Agents live beside the plugins repository, a repository each (ADR
-/// 0037), and each is its own checkout, as the plugins repository is.
+/// Create an identity without opening a conversation or a checkout.
 fn register(host: &Host, name: &str) -> heiko_agents::AgentId {
     let created=host.block_on(host.plugin_act(heiko_agents::NAME,serde_json::json!({
         "act":"create","name":name,"purpose":"Follow the release checklist"
     }))).unwrap().unwrap();
     serde_json::from_value(created["id"].clone()).unwrap()
 }
+
+#[test]
+fn a_change_keeps_the_named_owner_and_private_files_after_restart() {
+    let data = tempfile::tempdir().unwrap();
+    let checkout = fresh_checkout();
+    let llm = ScriptedModel::new()
+        .turn(|t| t.tool_call("write", write_x("work.txt")))
+        .turn(|t| t.text("started"))
+        .turn(|t| t.text("peer"))
+        .turn(|t| t.text("resumed"));
+    let open = || {
+        let rt = runtime();
+        let store = rt
+            .block_on(heiko_store_sqlite::open(data.path().join("runs.db")))
+            .unwrap();
+        let (host, events) = common::host::host_in(
+            data.path(),
+            rt,
+            store,
+            Agent::new(llm.clone()).name("coder"),
+        );
+        (
+            host.with_repository(REPO, jj_repo(checkout.clone())),
+            events,
+        )
+    };
+    let choice = ModelChoice::default();
+    let (owner, repo, change, dir) = {
+        let (host, mut events) = open();
+        let owner = register(&host, "dev");
+        let peer = register(&host, "review");
+        let repo = host.block_on(host.catalog()).repo(REPO).unwrap().id.clone();
+        let first = host
+            .block_on(host.start_as("edit", &choice, owner, Some(&repo), None))
+            .unwrap();
+        finish_run(&host, &mut events, &first.id);
+        assert_eq!(first.project, owner.scope());
+        assert_eq!(first.checkout.as_ref(), Some(&repo));
+        let dir = host.block_on(host.workspace(&first.id)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("work.txt")).unwrap(),
+            "x\n"
+        );
+        std::fs::write(dir.join("draft"), "unfinished").unwrap();
+        let other = host
+            .block_on(host.start_as("review", &choice, peer, Some(&repo), None))
+            .unwrap();
+        finish_run(&host, &mut events, &other.id);
+        let their = host.block_on(host.workspace(&other.id)).unwrap();
+        assert_ne!(dir, their);
+        assert!(!their.join("draft").exists());
+        assert!(!their.join("work.txt").exists());
+        assert_eq!(other.project, peer.scope());
+        host.block_on(host.remove_repo(REPO)).unwrap();
+        assert!(
+            host.block_on(host.start_as(
+                "new",
+                &choice,
+                owner,
+                Some(&repo),
+                None
+            ))
+            .is_err()
+        );
+        (owner, repo, first.id, dir)
+    };
+    let (host, mut events) = open();
+    let history = host.block_on(host.history()).unwrap();
+    let prior = history.iter().find(|view| view.id == change).unwrap();
+    assert_eq!(prior.project, owner.scope());
+    assert_eq!(prior.checkout.as_ref(), Some(&repo));
+    host.block_on(host.resume(&change, "continue", &choice))
+        .unwrap();
+    finish_run(&host, &mut events, &change);
+    let restored = host.block_on(host.workspace(&change)).unwrap();
+    assert_eq!(restored, dir);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("draft")).unwrap(),
+        "unfinished"
+    );
+    let requests = llm.requests();
+    let resumed = requests.last().unwrap();
+    assert!(instructions_of(resumed).contains("Your name is dev."));
+    let tools =
+        format!("{:?} {:?}", resumed.settings.tools, resumed.transcript);
+    assert!(tools.contains("vcs_commit"));
+    assert!(!tools.contains("exec_command"));
+    assert!(!tools.contains("write_stdin"));
+    llm.assert_exhausted();
+}
+
 
 #[test]
 fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
@@ -1527,7 +1617,7 @@ fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
     assert!(model.requests().is_empty());
     let choice = ModelChoice::default();
     let view = host
-        .block_on(host.start_as("hello", &choice, id, None))
+        .block_on(host.start_as("hello", &choice, id, None, None))
         .unwrap();
     finish_run(&host, &mut events, &view.id);
     assert_eq!(view.project, id.scope());
@@ -1613,7 +1703,7 @@ fn only_an_agent_s_runs_have_http() {
     let id = register(&host, REPO);
     let choice = ModelChoice::default();
     let run = host
-        .block_on(host.start_as("probe", &choice, id, None))
+        .block_on(host.start_as("probe", &choice, id, None, None))
         .unwrap();
     finish_run(&host, &mut events, &run.id);
     let local = host.block_on(host.start("probe", &choice, REPO)).unwrap();
@@ -1636,7 +1726,13 @@ fn agents_without_checkouts_have_no_shell_or_checkout_tools() {
     let (host, mut events) = host(llm.clone());
     let id = register(&host, "triage");
     let agents = host
-        .block_on(host.start_as("hello", &ModelChoice::default(), id, None))
+        .block_on(host.start_as(
+            "hello",
+            &ModelChoice::default(),
+            id,
+            None,
+            None,
+        ))
         .unwrap()
         .id;
     finish_run(&host, &mut events, &agents);

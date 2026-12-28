@@ -1181,22 +1181,25 @@ impl Host {
         self.start_on(prompt, choice, repo, None).await
     }
 
-    /// Start independent work with the profile and grants resolved now.
+    /// Acquire at most one checkout for an agent. This never changes the
+    /// owner of a session, an existing chat or the repository itself.
     pub async fn start_as(
         &self,
         prompt: impl Into<Prompt>,
         choice: &ModelChoice,
         id: heiko_ui_plugin::agents::AgentId,
+        checkout: Option<&RepoId>,
         issue: Option<String>,
     ) -> anyhow::Result<RunView> {
         let profile = self.identity(id)?;
         if let Some(issue) = &issue {
             self.ensure_issue_in(&id.scope(), issue).await?;
         }
+        let checkout = checkout.map(|repo| self.acquire(repo)).transpose()?;
         self.start_session(
             prompt.into(),
             choice,
-            entering::Target::agent(profile, None),
+            entering::Target::agent(profile, checkout),
             issue,
         )
         .await
@@ -1216,7 +1219,9 @@ impl Host {
             .into_iter()
             .find(|profile| profile.id.scope() == *project)
         {
-            return self.start_as(prompt, choice, profile.id, issue).await;
+            return self
+                .start_as(prompt, choice, profile.id, None, issue)
+                .await;
         }
         let checkout = {
             let cat = self.catalog_state();

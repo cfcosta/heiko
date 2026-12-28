@@ -391,8 +391,9 @@ impl Host {
         {
             let record = stored_start(&self.store, &run.0).await;
             anyhow::ensure!(
-                record.is_some_and(|record| record.origin.owner == owner),
-                "conversation {run} does not belong to {agent}"
+                record.is_some_and(|record| record.origin.owner == owner
+                    && record.origin.checkout.is_none()),
+                "{run} is not an inbox conversation of {agent}"
             );
             return Ok((run, None));
         }
@@ -481,6 +482,17 @@ impl Host {
                 .ok_or_else(|| anyhow::anyhow!("{run} has no checkout"))?,
         };
         self.checkout_by_id(&id)
+    }
+
+    /// A removed checkout remains available to its existing sessions.
+    /// Only listed repositories accept new changes.
+    pub(super) fn acquire(&self, id: &RepoId) -> anyhow::Result<RepoSlot> {
+        let cat = self.catalog_state();
+        cat.repos
+            .iter()
+            .find(|slot| slot.id == *id && cat.list.shows(&slot.name))
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("No available repository {}", id.0))
     }
 
     pub(super) fn checkout_by_id(
