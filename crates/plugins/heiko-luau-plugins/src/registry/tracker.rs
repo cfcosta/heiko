@@ -48,7 +48,7 @@ impl WeakRegistry {
                 (Hook::RunPublished, Value::Bool(false))
             )
         {
-            host.project_changed(*owner);
+            host.invalidate_views();
         }
         Ok(result)
     }

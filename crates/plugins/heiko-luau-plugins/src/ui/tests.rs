@@ -391,7 +391,7 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
                     listed_commands: true,
                     ..Declaration::named("heiko-skills")
                 }),
-                app: Some(Box::new(app)),
+                app: Some(std::sync::Arc::new(app)),
                 origin: PluginOrigin::BuiltIn {
                     setup: None,
                     overridden: false,
@@ -545,7 +545,7 @@ fn what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects() {
         state: EntryState::Active {
             declaration: std::sync::Arc::new(Declaration::named(name)),
             app: app.map(|value| {
-                Box::new(crate::AppView {
+                std::sync::Arc::new(crate::AppView {
                     value,
                     ..crate::AppView::default()
                 })
@@ -1198,7 +1198,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
                     pages: vec!["notes".into()],
                     ..Declaration::named("heiko-memory")
                 }),
-                app: Some(Box::new(app)),
+                app: Some(std::sync::Arc::new(app)),
                 origin: PluginOrigin::BuiltIn {
                     setup,
                     overridden: false,
@@ -1537,7 +1537,7 @@ fn adr_0071_app_points_and_ago_node_project_cleanly() {
                 declaration: std::sync::Arc::new(Declaration::named(
                     "demo-agents",
                 )),
-                app: Some(Box::new(crate::AppView {
+                app: Some(std::sync::Arc::new(crate::AppView {
                     value: json!({
                         "waiting": {
                             "groups": [{

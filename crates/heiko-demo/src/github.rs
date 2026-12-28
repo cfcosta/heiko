@@ -81,7 +81,7 @@ impl GitHub {
             version: self.active.loaded.files.manifest.version.clone(),
             state: heiko_luau_plugins::EntryState::Active {
                 declaration: self.active.loaded.declaration.clone(),
-                app: Some(Box::new(drawn.view)),
+                app: Some(std::sync::Arc::new(drawn.view)),
                 origin: heiko_luau_plugins::PluginOrigin::BuiltIn {
                     setup: drawn.setup,
                     overridden: false,

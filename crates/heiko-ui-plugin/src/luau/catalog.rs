@@ -711,7 +711,7 @@ pub enum PluginOrigin {
 pub enum EntryState {
     Active {
         declaration: std::sync::Arc<Declaration>,
-        app: Option<Box<AppView>>,
+        app: Option<std::sync::Arc<AppView>>,
         origin: PluginOrigin,
     },
     Disabled {

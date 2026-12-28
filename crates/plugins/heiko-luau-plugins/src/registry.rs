@@ -73,7 +73,7 @@ struct Shared {
     slots: std::sync::Mutex<
         std::collections::HashMap<RunPlugin, Arc<tokio::sync::Mutex<Live>>>,
     >,
-    state: RwLock<State>,
+    state: Arc<RwLock<State>>,
     title_policy: RwLock<Option<String>>,
     setup: Setup,
     refresh: Arc<dyn Fn() + Send + Sync>,
@@ -93,9 +93,6 @@ struct Shared {
         std::sync::OnceLock<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
     /// Background watcher and job-ticker tasks aborted when the registry drops.
     background: BackgroundTasks,
-    /// Monotonic counter bumped whenever any plugin's SQLite store commits a
-    /// write or plugin state changes, invalidating cached `owner_data` views.
-    owner_data_gen: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// A weak handle to a [`Registry`] for background tasks that should stop
@@ -213,14 +210,26 @@ fn a_trunk_read_retries_unpublished_revisions_and_redraws_only_changed_errors()
 #[derive(Default)]
 struct State {
     trunk: Trunk,
-    packages: Packages,
-    /// What each active plugin's `app` kept, by plugin, and when it was
-    /// read (ADR 0050, gap K).
-    app: Option<(std::time::Instant, BTreeMap<String, DrawnApp>)>,
-    owner_data: BTreeMap<OwnerId, CachedPage>,
+    packages: Arc<Packages>,
+    views: Arc<RwLock<Views>>,
 }
 
 impl State {
+    fn invalidate(&mut self) {
+        self.views = Arc::default();
+    }
+
+    fn header(&self) -> Overview {
+        Overview {
+            commit: self.trunk.commit.clone(),
+            error: match &self.packages.preferences {
+                Preferences::Unavailable { error, .. } => Some(error.clone()),
+                _ => self.trunk.error.clone(),
+            },
+            ..Overview::default()
+        }
+    }
+
     fn find(&self, plugin: &str) -> Option<&Active> {
         self.packages
             .active()
@@ -236,15 +245,38 @@ struct PageOwner {
     name: String,
 }
 
-struct CachedPage {
-    generation: u64,
-    at: std::time::Instant,
-    name: String,
-    settings: crate::LuauSettings,
-    values: Arc<crate::OwnerValues>,
+/// Every draw retains its own generation while awaiting hooks. Writes
+/// replace the handle, so late results can only fill the old cache.
+#[derive(Default)]
+struct Views {
+    app: Option<Cached<crate::LuauSettings, Vec<Entry>>>,
+    owners: BTreeMap<
+        OwnerId,
+        Cached<(String, crate::LuauSettings), Arc<crate::OwnerValues>>,
+    >,
 }
 
-/// How long what `app` kept is drawn before it is read again.
+struct Cached<K, V> {
+    at: std::time::Instant,
+    key: K,
+    value: V,
+}
+
+impl<K: PartialEq, V: Clone> Cached<K, V> {
+    fn new(key: K, value: V) -> Self {
+        Self {
+            at: std::time::Instant::now(),
+            key,
+            value,
+        }
+    }
+
+    fn get(&self, key: &K) -> Option<V> {
+        (self.key == *key && self.at.elapsed() < APP_EVERY)
+            .then(|| self.value.clone())
+    }
+}
+
 const APP_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
 type Live = std::sync::Weak<crate::mailbox::Mailbox>;
@@ -359,12 +391,14 @@ impl Registry {
                 disabled_path.with_file_name("blobs"),
             ),
         };
-        let owner_data_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let bump = owner_data_gen.clone();
+        let state = Arc::new(RwLock::new(State::default()));
+        let changed_state = Arc::downgrade(&state);
         let refresh = Arc::new(refresh);
         let changed = refresh.clone();
         let stores = stores.with_changed(Arc::new(move || {
-            bump.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(state) = changed_state.upgrade() {
+                state.write().expect("not poisoned").invalidate();
+            }
             changed();
         }));
         Self(Arc::new(Shared {
@@ -375,7 +409,7 @@ impl Registry {
             vcs: Default::default(),
             reloading: Default::default(),
             slots: Default::default(),
-            state: Default::default(),
+            state,
             title_policy: Default::default(),
             stores: Arc::new(stores),
             searches: Arc::new(searches),
@@ -385,7 +419,6 @@ impl Registry {
             forms: crate::forms::Forms::default(),
             agents: std::sync::OnceLock::new(),
             background: BackgroundTasks::default(),
-            owner_data_gen,
         }))
     }
 
@@ -445,10 +478,7 @@ impl Registry {
         let weak = Arc::downgrade(&self.0);
         Arc::new(move || {
             if let Some(shared) = weak.upgrade() {
-                shared
-                    .owner_data_gen
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                shared.state.write().expect("not poisoned").app = None;
+                shared.state.write().expect("not poisoned").invalidate();
             }
         })
     }
@@ -748,9 +778,8 @@ impl Registry {
             state.trunk.commit = Some(revision.to_owned());
             state.trunk.error = None;
         }
-        state.packages = packages;
-        state.app = None;
-        state.owner_data.clear();
+        state.packages = Arc::new(packages);
+        state.invalidate();
         drop(state);
         (self.0.refresh)();
     }
@@ -784,12 +813,7 @@ impl Registry {
         heiko_net::secrets::SecretStore::new(path)
             .put(name, value.expose(), heiko_net::secrets::WriteMode::Upsert)
             .await?;
-        // What `app` keeps may say who is signed in: read it again.
-        {
-            let mut state = self.0.state.write().expect("not poisoned");
-            state.app = None;
-            state.owner_data.clear();
-        }
+        self.invalidate_views();
         (self.0.refresh)();
         Ok(())
     }
@@ -879,57 +903,43 @@ impl Registry {
         .await
     }
 
-    /// The overview, with what each active plugin with an `app` keeps of
-    /// the whole app, the commands it lists and the page it draws of it
-    /// (ADR 0050, gap K): read again at most once a second.
+    /// Render and cache one catalog revision, including its app hooks.
     pub async fn app_overview(&self) -> Overview {
-        let mut overview = self.overview().await;
-        let views = self.app_views().await;
-        for entry in &mut overview.plugins {
-            if let EntryState::Active { app, origin, .. } = &mut entry.state
-                && let Some(drawn) = views.get(&entry.name)
-            {
-                *app = Some(Box::new(drawn.view.clone()));
-                if let PluginOrigin::BuiltIn { setup, .. } = origin {
-                    *setup = drawn.setup.clone();
-                }
-            }
+        let (mut overview, packages, views) = {
+            let state = self.0.state.read().expect("not poisoned");
+            (state.header(), state.packages.clone(), state.views.clone())
+        };
+        let settings = self.settings(crate::Scope::App);
+        if let Some(entries) = views
+            .read()
+            .expect("not poisoned")
+            .app
+            .as_ref()
+            .and_then(|cached| cached.get(&settings))
+        {
+            overview.plugins = entries;
+            return overview;
         }
+        for version in &packages.versions {
+            let drawn = match version.selected(&packages.preferences) {
+                Some(Build::Passed(active, _))
+                    if active.loaded.declaration.hooks.app =>
+                {
+                    let plugin =
+                        self.with_effective_settings(active.clone(), &settings);
+                    Some(self.app_view(&plugin).await)
+                }
+                _ => None,
+            };
+            overview
+                .plugins
+                .push(version.entry(&packages.preferences, drawn));
+        }
+        views.write().expect("not poisoned").app =
+            Some(Cached::new(settings, overview.plugins.clone()));
         overview
     }
 
-    async fn app_views(&self) -> BTreeMap<String, DrawnApp> {
-        {
-            let state = self.0.state.read().expect("not poisoned");
-            if let Some((at, views)) = &state.app
-                && at.elapsed() < APP_EVERY
-            {
-                return views.clone();
-            }
-        }
-        let settings = self.settings(crate::Scope::App);
-        let plugins: Vec<Active> = {
-            let state = self.0.state.read().expect("not poisoned");
-            state
-                .packages
-                .active()
-                .filter(|active| active.loaded.declaration.hooks.app)
-                .cloned()
-                .collect()
-        };
-        let mut views = BTreeMap::new();
-        for active in plugins {
-            let name = active.loaded.declaration.name.clone();
-            let active = self.with_effective_settings(active, &settings);
-            views.insert(name, self.app_view(&active).await);
-        }
-        self.0.state.write().expect("not poisoned").app =
-            Some((std::time::Instant::now(), views.clone()));
-        views
-    }
-
-    /// What `active`'s `app` keeps, with its tools' folders read, and what
-    /// it lists and draws of it.
     async fn app_view(&self, active: &Active) -> DrawnApp {
         let declaration = &active.loaded.declaration;
         let files = self.files_for(declaration, None).unwrap_or_else(|| {
@@ -1042,16 +1052,7 @@ impl Registry {
                 CancellationToken::new(),
             )
             .await;
-        {
-            let mut state = self.0.state.write().expect("not poisoned");
-            state.app = None;
-            match scope {
-                crate::Scope::Owner(project) => {
-                    state.owner_data.remove(&project);
-                }
-                crate::Scope::App => state.owner_data.clear(),
-            }
-        }
+        self.invalidate_views();
         match outcome.error {
             Some(error) => anyhow::bail!("{plugin}'s {action}: {error}"),
             None => {
@@ -1070,32 +1071,27 @@ impl Registry {
         project: OwnerId,
     ) -> Arc<crate::OwnerValues> {
         let owner = self.page_owner(project);
-        let gen_before = self
-            .0
-            .owner_data_gen
-            .load(std::sync::atomic::Ordering::SeqCst);
-        let settings = self.settings(project.into());
-        let plugins: Vec<Active> = {
+        let (packages, views) = {
             let state = self.0.state.read().expect("not poisoned");
-            if let Some(page) = state.owner_data.get(&project)
-                && page.generation == gen_before
-                && page.at.elapsed() < APP_EVERY
-                && page.name == owner.name
-                && page.settings == settings
-            {
-                return page.values.clone();
-            }
-            state
-                .packages
-                .active()
-                .filter(|active| active.loaded.declaration.hooks.owner_data)
-                .cloned()
-                .collect()
+            (state.packages.clone(), state.views.clone())
         };
+        let key = (owner.name.clone(), self.settings(project.into()));
+        if let Some(values) = views
+            .read()
+            .expect("not poisoned")
+            .owners
+            .get(&project)
+            .and_then(|cached| cached.get(&key))
+        {
+            return values;
+        }
         let mut values = BTreeMap::new();
-        for active in plugins {
+        for active in packages
+            .active()
+            .filter(|p| p.loaded.declaration.hooks.owner_data)
+        {
             let name = active.loaded.declaration.name.clone();
-            let active = self.with_effective_settings(active, &settings);
+            let active = self.with_effective_settings(active.clone(), &key.1);
             let context = self.page_context(&active, &owner).await;
             let reach = self.reach(&active, Some(project), None, None);
             let outcome = active
@@ -1118,28 +1114,11 @@ impl Registry {
             }
         }
         let result = Arc::new(crate::OwnerValues(values));
-        if self
-            .0
-            .owner_data_gen
-            .load(std::sync::atomic::Ordering::SeqCst)
-            == gen_before
-        {
-            self.0
-                .state
-                .write()
-                .expect("not poisoned")
-                .owner_data
-                .insert(
-                    project,
-                    CachedPage {
-                        generation: gen_before,
-                        at: std::time::Instant::now(),
-                        name: owner.name,
-                        settings,
-                        values: result.clone(),
-                    },
-                );
-        }
+        views
+            .write()
+            .expect("not poisoned")
+            .owners
+            .insert(project, Cached::new(key, result.clone()));
         result
     }
 
@@ -1186,15 +1165,7 @@ impl Registry {
                 }
             }
         }
-        self.0
-            .owner_data_gen
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.0
-            .state
-            .write()
-            .expect("not poisoned")
-            .owner_data
-            .clear();
+        self.invalidate_views();
     }
 
     async fn call_project_hook(
@@ -1226,18 +1197,8 @@ impl Registry {
         }
     }
 
-    /// What the plugins keep of the project with the id `project`
-    /// changed: its `owner_data` is read again.
-    fn project_changed(&self, project: OwnerId) {
-        self.0
-            .owner_data_gen
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.0
-            .state
-            .write()
-            .expect("not poisoned")
-            .owner_data
-            .remove(&project);
+    fn invalidate_views(&self) {
+        self.0.state.write().expect("not poisoned").invalidate();
     }
 
     /// Draw a page in the requested store with the current editor drafts.
@@ -1333,13 +1294,8 @@ impl Registry {
     pub async fn overview(&self) -> Overview {
         let state = self.0.state.read().expect("not poisoned");
         Overview {
-            commit: state.trunk.commit.clone(),
-            error: match &state.packages.preferences {
-                Preferences::Unavailable { error, .. } => Some(error.clone()),
-                _ => state.trunk.error.clone(),
-            },
             plugins: state.packages.entries(),
-            ..Overview::default()
+            ..state.header()
         }
     }
 
@@ -1947,15 +1903,23 @@ impl PublishedPackage {
         (!preferences.disabled(&self.name)).then_some(&self.build)
     }
 
-    fn entry(&self, preferences: &Preferences) -> Entry {
+    fn entry(
+        &self,
+        preferences: &Preferences,
+        drawn: Option<DrawnApp>,
+    ) -> Entry {
         let source = self.source;
         let (state, tests) = match self.selected(preferences) {
             Some(Build::Passed(active, tests)) => {
+                let (app, setup) = match drawn {
+                    Some(drawn) => (Some(Arc::new(drawn.view)), drawn.setup),
+                    None => (None, None),
+                };
                 let origin = match source {
                     PackageSource::User => PluginOrigin::User {},
                     PackageSource::BuiltIn | PackageSource::Override => {
                         PluginOrigin::BuiltIn {
-                            setup: None,
+                            setup,
                             overridden: source == PackageSource::Override,
                         }
                     }
@@ -1963,7 +1927,7 @@ impl PublishedPackage {
                 (
                     EntryState::Active {
                         declaration: active.loaded.declaration.clone(),
-                        app: None,
+                        app,
                         origin,
                     },
                     tests.clone(),
@@ -2027,7 +1991,7 @@ impl Packages {
     fn entries(&self) -> Vec<Entry> {
         self.versions
             .iter()
-            .map(|v| v.entry(&self.preferences))
+            .map(|v| v.entry(&self.preferences, None))
             .collect()
     }
 }

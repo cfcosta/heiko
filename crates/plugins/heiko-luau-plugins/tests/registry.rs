@@ -1355,6 +1355,99 @@ fn recover_lets_go_of_what_dead_runs_held() {
     assert!(held("agent-0199b283-f06a-722b-8c75-476700ee0004").is_empty());
 }
 
+#[test]
+fn a_store_commit_immediately_refreshes_app_and_owner_views() {
+    let home = tempfile::tempdir().unwrap();
+    let registry = greet_registry(
+        home.path(),
+        r#"
+local heiko = require("heiko")
+local function count()
+  return { count = heiko.await(heiko.cmd.app_store.get("count")) or 0 }
+end
+return heiko.plugin { uses = { store = true }, app = count, owner_data = count }
+"#,
+        None,
+    );
+    block_on_io(async {
+        let store = registry
+            .stores()
+            .of("greet", heiko_luau_plugins::Scope::App)
+            .await
+            .unwrap();
+        for count in 0..3 {
+            if count != 0 {
+                let mut session = store.session().await;
+                session.put("count", serde_json::json!(count));
+                session.commit().await.unwrap();
+            }
+            let overview = registry.app_overview().await;
+            let app = overview.plugins[0].app().unwrap();
+            assert_eq!(app.error, None);
+            let owner = registry
+                .owner_data(heiko_ui_plugin::OwnerId::Personal)
+                .await;
+            assert_eq!(owner.0["greet"]["count"], count);
+            assert_eq!(app.value["count"], count);
+        }
+    });
+}
+
+#[test]
+fn a_late_render_cannot_refill_a_reloaded_packages_cache() {
+    use std::{future::poll_fn, pin::pin, task::Poll};
+    let home = tempfile::tempdir().unwrap();
+    let registry = greet_registry(
+        home.path(),
+        r#"
+local heiko = require("heiko")
+local function slow()
+  heiko.await(heiko.cmd.app_store.get("lock"))
+  return { version = 1 }
+end
+return heiko.plugin { uses = {store=true}, app = slow, owner_data = slow }
+"#,
+        None,
+    );
+    let (repo, trunk) = checkout(
+        home.path(),
+        2,
+        r#"
+local heiko = require("heiko")
+local function current() return { version = 2 } end
+return heiko.plugin { app = current, owner_data = current }
+"#,
+        None,
+    );
+    block_on_io(async {
+        let owner = heiko_ui_plugin::OwnerId::Personal;
+        let store = registry
+            .stores()
+            .of("greet", heiko_luau_plugins::Scope::App)
+            .await
+            .unwrap();
+        let held = store.session().await;
+        let mut app = pin!(registry.app_overview());
+        let mut data = pin!(registry.owner_data(owner));
+        // Start both reads while the first package cannot finish.
+        poll_fn(|cx| {
+            assert!(app.as_mut().poll(cx).is_pending());
+            assert!(data.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        registry.reload(&repo, &trunk).await;
+        drop(held);
+        let version = |overview: heiko_luau_plugins::Overview| {
+            overview.plugins[0].app().unwrap().value["version"].clone()
+        };
+        assert_eq!(version(app.await), 1);
+        assert_eq!(data.await.0["greet"]["version"], 1);
+        assert_eq!(version(registry.app_overview().await), 2);
+        assert_eq!(registry.owner_data(owner).await.0["greet"]["version"], 2);
+    });
+}
+
 const APP_PAGES: &str = r#"
 local heiko = require("heiko")
 local ui = heiko.ui
