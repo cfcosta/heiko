@@ -38,14 +38,9 @@ mod tests {
     }
 
     #[test]
-    fn client_types_declare_settings_and_model_selectors() {
+    fn client_types_declare_the_model_selectors() {
         assert!(CLIENT_TYPES.starts_with("--!strict\n"));
         for needle in [
-            "export type HeikoSettings =",
-            "namespace:",
-            "get:",
-            "set:",
-            "reset:",
             "export type PickerOption =",
             "export type AppModelSelector =",
             "export type PluginModelSelector =",

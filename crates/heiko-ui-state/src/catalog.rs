@@ -103,14 +103,6 @@ impl Catalog {
             })
             .or_else(|| self.plugin_settings.get(plugin))
     }
-
-    /// Whether the project `project` keeps its own copy of `plugin`'s
-    /// settings.
-    pub fn has_own_settings(&self, project: &str, plugin: &str) -> bool {
-        self.project_plugin_settings
-            .get(project)
-            .is_some_and(|plugins| plugins.contains_key(plugin))
-    }
 }
 
 impl Catalog {

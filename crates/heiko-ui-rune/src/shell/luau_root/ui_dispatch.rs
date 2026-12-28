@@ -113,19 +113,6 @@ fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
                 state.apply(ShellAction::SelectProject(project));
             }
         }
-        ShellCommand::SettingsPatch {
-            namespace,
-            project,
-            patch,
-            unset,
-        } => {
-            state.request_patch_setting(
-                &namespace,
-                project.as_deref(),
-                patch,
-                unset,
-            );
-        }
         ShellCommand::OpenOverlay { .. }
         | ShellCommand::DismissOverlay { .. } => {}
     }

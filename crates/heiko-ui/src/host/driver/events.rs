@@ -525,27 +525,6 @@ pub(super) fn handle_workspace_event(
             });
             ctx.save_settings(false);
         }
-        WorkspaceEvent::PatchSetting {
-            namespace,
-            project,
-            patch,
-            unset,
-        } => {
-            let mut changed = false;
-            ctx.host.change_settings_now(|settings| {
-                changed = settings.patch_setting(
-                    &namespace,
-                    project.as_deref(),
-                    patch.json(),
-                    &unset,
-                );
-            });
-            if changed {
-                ctx.save_settings(false);
-            } else {
-                ctx.confirm_now();
-            }
-        }
         WorkspaceEvent::Ui { event, .. } => {
             if heiko_ui_state::update::computer_only(&event.plugin) {
                 ctx.host.apply_ui(&event);

@@ -516,52 +516,6 @@ return left.label
     }
 
     #[test]
-    fn sdk_settings_reads_merges_and_builds_patch_and_reset_actions() {
-        let program = Program::v1(
-            PackageId::new("settings-sdk-test"),
-            BTreeMap::from([(
-                "client".to_owned(),
-                r#"
-                local heiko = require("heiko")
-                local window = {
-                    state = {
-                        settings_store = {
-                            global = {
-                                app = { density = "normal", wake_lines = 96 },
-                            },
-                            projects = {
-                                alpha = {
-                                    app = { wake_lines = 160 },
-                                },
-                            },
-                        },
-                    },
-                }
-                assert(heiko.settings.get(window, "app", "density") == "normal")
-                assert(heiko.settings.get(window, "app", "wake_lines") == 96)
-                assert(heiko.settings.get(window, "app", "wake_lines", 0, "alpha") == 160)
-                assert(heiko.settings.get(window, "app", "missing", "fallback") == "fallback")
-                local set_act = heiko.settings.set("app", { density = "compact" }, "alpha")
-                assert(set_act.kind == "settings_patch")
-                assert(set_act.namespace == "app")
-                assert(set_act.project == "alpha")
-                assert(set_act.patch.density == "compact")
-                local reset_act = heiko.settings.reset("app", "wake_lines", "alpha")
-                assert(reset_act.kind == "settings_patch")
-                assert(reset_act.unset[1] == "wake_lines")
-                return "ok"
-                "#
-                .to_owned(),
-            )]),
-        );
-        let mut vm = ClientVm::new(program).unwrap();
-        assert_eq!(
-            vm.load_string("client", Cancellation::default()).unwrap(),
-            "ok"
-        );
-    }
-
-    #[test]
     fn sdk_strict_bytecode_compiles_and_runs_machine_and_layout() {
         assert!(!v1_sdk_bytecode().is_empty());
         let program = Program::v1(

@@ -52,7 +52,6 @@ pub(super) fn capture(
     let (width, height) = viewport;
     let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
-    let mut settings_store = Value::Null;
     let (route, project, projects) = state.with_workspace(|ws| {
         let catalog_plugins =
             crate::plugins::catalog_plugins(&ws.synced.catalog);
@@ -93,7 +92,6 @@ pub(super) fn capture(
             }
             enabled_plugins_opt = Some(enabled_plugins);
         }
-        settings_store = ws.synced.catalog.models.settings.settings_snapshot();
         let route = heiko_ui_client::route::Route::from(ws.route());
         let project = ws.project;
         let projects = ws
@@ -130,7 +128,6 @@ pub(super) fn capture(
             direct_dispatch: true,
         },
         enabled_plugins: enabled_plugins_opt,
-        settings_store,
         search: None,
         domains,
     }
@@ -198,36 +195,5 @@ mod tests {
                 "heiko-luau-plugins".to_owned(),
             ])
         );
-    }
-
-    #[test]
-    fn settings_patch_updates_settings_store_and_emits_workspace_event() {
-        let mut state = RuneShellState::default();
-        super::super::ui_dispatch::apply(
-            &mut state,
-            json!({
-                "kind": "settings_patch",
-                "namespace": "app",
-                "patch": {
-                    "density": "compact",
-                    "app_model": { "kind": "off" },
-                }
-            }),
-        );
-        let captured = capture(&state, (1280.0, 800.0), false);
-        let store = &captured.settings_store;
-        assert_eq!(store["global"]["app"]["density"], json!("compact"));
-        assert_eq!(
-            store["global"]["app"]["app_model"],
-            json!({ "kind": "off" })
-        );
-        assert!(state.pending_workspace_events.iter().any(|ev| matches!(
-            ev,
-            heiko_ui_state::workspace::WorkspaceEvent::PatchSetting {
-                namespace,
-                project: None,
-                ..
-            } if namespace == "app"
-        )));
     }
 }

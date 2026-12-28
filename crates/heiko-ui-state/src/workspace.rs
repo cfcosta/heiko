@@ -431,15 +431,6 @@ define_workspace_events! {
             0 => plugin: String,
             1 => choice: crate::models::PluginModelChoice,
         },
-        /// Patch or unset keys in a unified settings namespace (global or per-project).
-        60 => PatchSetting {
-            0 => namespace: String,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            1 => project: Option<String>,
-            2 => patch: heiko_ui_plugin::PluginValue,
-            #[serde(default, skip_serializing_if = "Vec::is_empty")]
-            3 => unset: Vec<String>,
-        },
     }
     local {
         /// Pair this phone with the heiko on a computer, or reach it again.

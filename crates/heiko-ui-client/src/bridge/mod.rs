@@ -56,7 +56,6 @@ pub struct UiStateSnapshot {
     pub capabilities: CapabilitiesState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled_plugins: Option<Vec<String>>,
-    pub settings_store: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search: Option<search::View>,
     #[serde(flatten)]

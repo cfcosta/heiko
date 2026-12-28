@@ -153,9 +153,6 @@ impl PhoneEvent {
             Self::SetPluginModel { plugin, .. } => {
                 (format!("Model of {plugin}"), None)
             }
-            Self::PatchSetting { namespace, .. } => {
-                (format!("Settings of {namespace}"), None)
-            }
             Self::HideModel { hidden: true, .. } => {
                 ("Hide a model".to_owned(), None)
             }

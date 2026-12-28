@@ -169,26 +169,6 @@ export type Machine = {
 	step: (self: Machine, state: MachineState?, event: MachineEvent) -> (MachineState, { MachineEffect }),
 }
 
-export type SettingsStore = {
-	global: { [string]: { [string]: any } }?,
-	projects: { [string]: { [string]: { [string]: any } } }?,
-}
-
-export type SettingsPatchAction = {
-	kind: "settings_patch",
-	namespace: string,
-	patch: { [string]: any },
-	unset: { string }?,
-	project: string?,
-}
-
-export type HeikoSettings = {
-	namespace: (window: any, namespace: string, project: string?) -> { [string]: any },
-	get: (window: any, namespace: string, key: string?, default_value: any?, project: string?) -> any,
-	set: (namespace: string, patch: { [string]: any }, project: string?) -> SettingsPatchAction,
-	reset: (namespace: string, keys: string | { string }, project: string?) -> SettingsPatchAction,
-}
-
 export type PickerOption = {
 	kind: "auto" | "app_default" | "off" | "model",
 	model: string?,
@@ -318,7 +298,6 @@ export type HeikoUi = {
 export type ClientSdk = {
 	api: number,
 	ui: HeikoUi,
-	settings: HeikoSettings,
 	machine: (spec: MachineSpec) -> Machine,
 }
 

@@ -87,16 +87,6 @@ pub enum ShellCommand {
     OpenOverlay { id: String },
     /// Dismisses the topmost client overlay if it matches `id`.
     DismissOverlay { id: String },
-    /// Patches or unsets keys in a unified settings namespace (`heiko.settings.set`/`reset`).
-    SettingsPatch {
-        namespace: String,
-        #[serde(default)]
-        project: Option<String>,
-        #[serde(default)]
-        patch: serde_json::Value,
-        #[serde(default)]
-        unset: Vec<String>,
-    },
 }
 
 /// Review & ship commands.

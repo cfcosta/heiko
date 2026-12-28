@@ -32,27 +32,13 @@ type VirtualViewport = {
 	anchor: string?,
 }
 
-type SettingsStore = {
-	global: { [string]: { [string]: any } }?,
-	projects: { [string]: { [string]: { [string]: any } } }?,
-}
-
-type SettingsPatchAction = {
-	kind: "settings_patch",
-	namespace: string,
-	patch: { [string]: any },
-	unset: { string }?,
-	project: string?,
-}
-
 local array_fn: ArrayFn = (_G :: any).array
 
 local heiko: {
 	ui: { [string]: any },
-	settings: { [string]: any },
 	machine: ((spec: MachineSpec) -> Machine)?,
 	api: number,
-} = { ui = {}, settings = {}, api = 1 }
+} = { ui = {}, api = 1 }
 
 -- Machines copy the initial snapshot before invoking a transition.
 local function copy(value: any): any
@@ -263,107 +249,5 @@ function heiko.ui.button(label: any, binding: any, key: string?): Piece
 	return { piece = "button", label = tostring(label), binding = binding, key = key }
 end
 
--- Unified settings stdlib: reads live global + per-project values from
--- `window.state.settings_store` and returns standard `settings_patch` actions.
-local function settings_store_of(window: any): SettingsStore?
-	if type(window) ~= "table" then
-		return nil
-	end
-	local tbl: { [string]: any } = window
-	local state = tbl.state
-	if type(state) == "table" and type((state :: { [string]: any }).settings_store) == "table" then
-		return (state :: { [string]: any }).settings_store :: SettingsStore
-	end
-	if type(tbl.settings_store) == "table" then
-		return tbl.settings_store :: SettingsStore
-	end
-	return nil
-end
-
-function heiko.settings.namespace(window: any, namespace: string, project: string?): { [string]: any }
-	if type(namespace) ~= "string" or #namespace == 0 then
-		error("heiko.settings.namespace needs a non-empty namespace string", 2)
-	end
-	local merged: { [string]: any } = {}
-	local store = settings_store_of(window)
-	if store == nil then
-		return merged
-	end
-	local global_ns = if type(store.global) == "table" then (store.global :: { [string]: any })[namespace] else nil
-	if type(global_ns) == "table" then
-		for k, v in global_ns :: { [string]: any } do
-			merged[k] = copy(v)
-		end
-	end
-	if type(project) == "string" and #project > 0 and type(store.projects) == "table" then
-		local scoped = (store.projects :: { [string]: any })[project]
-		if type(scoped) == "table" and type((scoped :: { [string]: any })[namespace]) == "table" then
-			for k, v in (scoped :: { [string]: any })[namespace] :: { [string]: any } do
-				merged[k] = copy(v)
-			end
-		end
-	end
-	return merged
-end
-
-function heiko.settings.get(window: any, namespace: string, key: string?, default_value: any, project: string?): any
-	local values = heiko.settings.namespace(window, namespace, project)
-	if key == nil then
-		return values
-	end
-	local value = values[key]
-	if value == nil then
-		return default_value
-	end
-	return value
-end
-
-function heiko.settings.set(namespace: string, patch: { [string]: any }, project: string?): SettingsPatchAction
-	if type(namespace) ~= "string" or #namespace == 0 then
-		error("heiko.settings.set needs a non-empty namespace string", 2)
-	end
-	if type(patch) ~= "table" then
-		error("heiko.settings.set needs a patch table", 2)
-	end
-	local action: SettingsPatchAction = {
-		kind = "settings_patch",
-		namespace = namespace,
-		patch = copy(patch),
-	}
-	if type(project) == "string" and #project > 0 then
-		action.project = project
-	end
-	return action
-end
-
-function heiko.settings.reset(namespace: string, keys: string | { string }, project: string?): SettingsPatchAction
-	if type(namespace) ~= "string" or #namespace == 0 then
-		error("heiko.settings.reset needs a non-empty namespace string", 2)
-	end
-	local unset: { string } = {}
-	if type(keys) == "string" then
-		unset = { keys }
-	elseif type(keys) == "table" then
-		for _, k in keys :: { any } do
-			if type(k) == "string" and #k > 0 then
-				table.insert(unset, k)
-			end
-		end
-	else
-		error("heiko.settings.reset needs a key string or array of key strings", 2)
-	end
-	local action: SettingsPatchAction = {
-		kind = "settings_patch",
-		namespace = namespace,
-		patch = {},
-		unset = array_fn(unset),
-	}
-	if type(project) == "string" and #project > 0 then
-		action.project = project
-	end
-	return action
-end
-
-table.freeze(heiko.settings)
 table.freeze(heiko.ui)
 return table.freeze(heiko)
