@@ -30,15 +30,11 @@ pub use heiko_ui_shell::{
     ShellLayout,
     SteeringDelivery,
 };
-pub(crate) use heiko_ui_shell::{
-    WaitingInboxRun,
-    default_agent,
-    inbox_plugin_resolution_id,
-};
+pub(crate) use heiko_ui_shell::{WaitingInboxRun, default_agent};
 use heiko_ui_state::{
     models::{ModelChoice, Speed},
     pull_request::{ChangeReview, DraftId},
-    route::Route,
+    route::{InboxSelection, Route},
     run_display::RunDisplay,
     update::HostUpdate,
     view::RunView,
@@ -1362,7 +1358,6 @@ impl RuneShellState {
                     let display = RunDisplay::of(run);
                     let unread = ws.unread(run);
                     WaitingInboxRun {
-                        id: format!("inbox-{}", run.id.0),
                         run_id: run.id.clone(),
                         title: run.title.clone(),
                         summary: display.summary(unread),
@@ -1438,7 +1433,7 @@ impl RuneShellState {
     ) -> Vec<ResolvedInboxItem> {
         let pending: HashSet<_> = plugin_items
             .iter()
-            .map(|(plugin, item)| inbox_plugin_resolution_id(plugin, &item.id))
+            .map(|(plugin, item)| InboxSelection::notice(plugin, &item.id))
             .collect();
         self.with_workspace(|ws| {
             let answers = self
@@ -1461,7 +1456,7 @@ impl RuneShellState {
                 .map(|run| {
                     let display = RunDisplay::of(run);
                     ResolvedInboxItem {
-                        id: format!("inbox-done-{}", run.id.0),
+                        id: InboxSelection::run(&run.id),
                         run_id: Some(run.id.clone()),
                         title: run.title.clone(),
                         summary: display.summary(0),
@@ -1867,7 +1862,7 @@ mod resolution_tests {
 
     fn record(state: &mut RuneShellState, text: &str) {
         state.record_resolved_inbox(ResolvedInboxItem {
-            id: inbox_plugin_resolution_id("issues", "is-1"),
+            id: InboxSelection::notice("issues", "is-1"),
             run_id: None,
             title: "A local issue".to_owned(),
             summary: String::new(),
@@ -1880,7 +1875,7 @@ mod resolution_tests {
             .done_inbox_entries_with(&[])
             .into_iter()
             .filter(|entry| {
-                entry.id == inbox_plugin_resolution_id("issues", "is-1")
+                entry.id == InboxSelection::notice("issues", "is-1")
             })
             .map(|item| item.resolution)
             .collect()

@@ -1507,7 +1507,7 @@ mod tests {
             (
                 Route::Inbox {
                     done: false,
-                    item: Some("inbox-a".into()),
+                    item: Some(heiko_ui_state::route::InboxSelection::run("a")),
                 },
                 "/plan preview",
                 false,

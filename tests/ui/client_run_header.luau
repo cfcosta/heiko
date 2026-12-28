@@ -175,7 +175,7 @@ t.screen("client_run_header clears review on replacement or unavailability, supp
 
 	-- Back navigation works from the missing-run fallback.
 	click_button(app, "Back", 244)
-	app:assert_route('Inbox { done: false, item: Some("inbox-run-vanish") }')
+	app:assert_route('Inbox { done: false, item: Some(Run { id: "run-vanish" }) }')
 end)
 
 t.screen("client_run_header opens directly on bundled client root", function(app)

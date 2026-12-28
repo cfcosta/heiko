@@ -442,7 +442,7 @@ fn a_done_answer_never_previews_another_owners_transcript() {
 
     use crate::state::ResolvedInboxItem;
     let mut runner = run_composer();
-    let id = "inbox-plugin/check/answer";
+    let id = heiko_ui_client::route::InboxSelection::notice("check", "answer");
     let state = runner.state_mut();
     let peer =
         state.with_workspace(|ws| ws.synced.catalog.owners().nth(1).unwrap().0);
@@ -452,7 +452,7 @@ fn a_done_answer_never_previews_another_owners_transcript() {
     run.items.push(Item::User("private-text-from-peer".into()));
     state.apply_host_update(&HostUpdate::Run(Box::new(run)), 5);
     state.record_resolved_inbox(ResolvedInboxItem {
-        id: id.into(),
+        id: id.clone(),
         run_id: Some(RunId("private-chat".into())),
         title: "Question".into(),
         summary: String::new(),
@@ -460,7 +460,7 @@ fn a_done_answer_never_previews_another_owners_transcript() {
     });
     runner.open(Route::Inbox {
         done: true,
-        item: Some(id.into()),
+        item: Some(id),
     });
     assert!(has_text_substr(&runner, "Decision here"));
     assert!(!has_text_substr(&runner, "private-text-from-peer"));

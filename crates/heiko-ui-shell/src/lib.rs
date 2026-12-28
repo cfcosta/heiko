@@ -29,7 +29,6 @@ pub use types::{
     ShellLayout,
     WaitingInboxRun,
     default_agent,
-    inbox_plugin_resolution_id,
 };
 
 #[cfg(test)]

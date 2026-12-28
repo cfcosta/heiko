@@ -35,7 +35,7 @@ use crate::{
     launch::{Launch, LaunchAsk, Launches, Source},
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
     phones::PhoneUp,
-    route::{Route, Tab},
+    route::{InboxSelection, Route, Tab},
     setup::{Setup, SetupStep, SetupUpdate, Stage},
     update::HostUpdate,
     view::RunView,
@@ -621,20 +621,21 @@ impl HeadlessWorkspace {
 
     /// Resolves the run currently previewed by [`Route::Inbox`], if any.
     ///
-    /// Matches an explicit `item` id (`"inbox-<run_id>"` or `"<run_id>"`)
-    /// against waiting inbox runs. The first waiting run is implicit only
-    /// before an item has been selected.
+    /// An implicit desktop preview follows the first waiting run. A
+    /// notice may link to a session, but cannot acquire its draft.
     pub fn inbox_preview_run(&self) -> Option<&RunView> {
         let Route::Inbox { done: false, item } = &self.route else {
             return None;
         };
-        let target = item
-            .as_deref()
-            .map(|id| id.strip_prefix("inbox-").unwrap_or(id));
-        self.synced.runs.iter().find(|run| {
-            target.is_none_or(|id| run.id.0.as_ref() == id)
-                && self.run_in_inbox(run)
-        })
+        match item {
+            Some(InboxSelection::Notice { .. }) => None,
+            Some(InboxSelection::Run { id }) => {
+                self.synced.runs.iter().find(|run| {
+                    run.id.0.as_ref() == id && self.run_in_inbox(run)
+                })
+            }
+            None => self.synced.runs.iter().find(|run| self.run_in_inbox(run)),
+        }
     }
 
     /// A run route grants access only while that run belongs to this workspace.
@@ -1831,6 +1832,45 @@ mod inbox_scope_tests {
     }
 
     #[test]
+    fn opaque_run_names_and_plugin_notices_do_not_alias_drafts() {
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
+        let ids = ["a", "inbox-a", "inbox-plugin/alpha/request"];
+        for id in ids {
+            ws.apply(
+                &HostUpdate::Run(Box::new(waiting_run(
+                    id,
+                    OwnerId::Personal,
+                    None,
+                ))),
+                2,
+            );
+        }
+        for id in ids {
+            ws.navigate(Route::Inbox {
+                done: false,
+                item: Some(InboxSelection::run(id)),
+            });
+            assert_eq!(ws.inbox_preview_run().unwrap().id, run_id(id));
+            assert_eq!(
+                ws.composer_draft_key(),
+                Some(format!("draft.run.{id}"))
+            );
+        }
+        ws.navigate(Route::Inbox {
+            done: false,
+            item: Some(InboxSelection::notice("alpha", "request")),
+        });
+        assert!(ws.inbox_preview_run().is_none());
+        assert!(ws.composer_target().is_none());
+        assert!(ws.composer_draft_key().is_none());
+        assert_ne!(
+            InboxSelection::notice("a", "b/c"),
+            InboxSelection::notice("a/b", "c")
+        );
+    }
+
+    #[test]
     fn receiving_a_run_before_the_catalog_never_selects_a_peer() {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(
@@ -1903,7 +1943,7 @@ mod inbox_scope_tests {
         // target must switch to Docbert and never silently target Heiko.
         ws.navigate(Route::Inbox {
             done: false,
-            item: Some("inbox-heiko-run".into()),
+            item: Some(InboxSelection::run("heiko-run")),
         });
         ws.select_owner(docbert());
         let waiting: Vec<&str> = ws
@@ -1964,13 +2004,11 @@ mod inbox_scope_tests {
                     ws.select_owner(docbert());
                 }
                 2 => {
-                    let target = tc.draw(gs::sampled_from(vec![
-                        "inbox-r-heiko",
-                        "inbox-r-docbert",
-                    ]));
+                    let target =
+                        tc.draw(gs::sampled_from(vec!["r-heiko", "r-docbert"]));
                     ws.navigate(Route::Inbox {
                         done: false,
-                        item: Some(target.to_owned()),
+                        item: Some(InboxSelection::run(target)),
                     });
                 }
                 _ => {

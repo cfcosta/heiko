@@ -1,11 +1,14 @@
 //! The body, editor and client commands share the same preview target.
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::bridge::state::nav::{
-    InboxListRow,
-    InboxListState,
-    InboxPreviewAnswer,
-    InboxPreviewState,
+use heiko_ui_client::{
+    bridge::state::nav::{
+        InboxListRow,
+        InboxListState,
+        InboxPreviewAnswer,
+        InboxPreviewState,
+    },
+    route::InboxSelection,
 };
 use heiko_ui_plugin::{
     OwnerId,
@@ -20,7 +23,7 @@ use super::{
 };
 use crate::{
     RuneShellState,
-    state::{ResolvedInboxItem, WaitingInboxRun, inbox_plugin_resolution_id},
+    state::{ResolvedInboxItem, WaitingInboxRun},
 };
 
 #[derive(PartialEq)]
@@ -102,29 +105,26 @@ impl InboxPage {
             }
             .cloned()
             .map(Target::Done)
-        } else if let Some(id) =
-            item.as_ref().filter(|id| id.starts_with("inbox-plugin/"))
-        {
-            plugins
-                .iter()
-                .find(|(by, i)| inbox_plugin_resolution_id(by, &i.id) == *id)
-                .map(|(provider, item)| Target::Plugin {
-                    provider,
-                    item: Box::new(item.clone()),
-                })
         } else {
-            match item.as_ref() {
-                Some(id) => wait
+            match &item {
+                Some(InboxSelection::Notice { provider, id }) => plugins
                     .iter()
-                    .find(|e| &e.id == id || e.run_id.0.as_ref() == id),
-                None => wait.first(),
+                    .find(|(by, i)| by == provider && &i.id == id)
+                    .map(|(provider, item)| Target::Plugin {
+                        provider,
+                        item: Box::new(item.clone()),
+                    }),
+                Some(InboxSelection::Run { id }) => wait
+                    .iter()
+                    .find(|e| e.run_id.0.as_ref() == id)
+                    .cloned()
+                    .map(Target::Waiting),
+                None => wait.first().cloned().map(Target::Waiting),
             }
-            .cloned()
-            .map(Target::Waiting)
         };
         let selected = target.as_ref().and_then(|t| match t {
-            Target::Waiting(entry) => Some(entry.id.as_str()),
-            Target::Done(e) => Some(e.id.as_str()),
+            Target::Waiting(entry) => Some(InboxSelection::run(&entry.run_id)),
+            Target::Done(e) => Some(e.id.clone()),
             Target::Plugin { .. } => None,
         });
         let controls_revision = digest((&project, done, compact));
@@ -133,7 +133,7 @@ impl InboxPage {
         // A waiting row is a run, and says its state; a resolved one is
         // drawn done, whatever it was.
         let mut push_inbox_row =
-            |item_id: &str,
+            |item_id: &InboxSelection,
              run: Option<&RunId>,
              title: &str,
              caption: &str,
@@ -144,7 +144,7 @@ impl InboxPage {
                     revision: digest((&controls_revision, &key)),
                     title: display(title, 156),
                     caption: display(caption, 190),
-                    selected: selected == Some(item_id),
+                    selected: selected.as_ref() == Some(item_id),
                     selectable: !compact || run.is_some(),
                     status,
                     timestamp: run.and_then(|id| started.get(id)).cloned(),
@@ -169,7 +169,7 @@ impl InboxPage {
         } else {
             for entry in &wait {
                 push_inbox_row(
-                    &entry.id,
+                    &InboxSelection::run(&entry.run_id),
                     Some(&entry.run_id),
                     &entry.title,
                     &entry.summary,
@@ -323,7 +323,7 @@ pub(super) fn apply_choice(
         }
     };
     state.record_resolved_inbox(ResolvedInboxItem {
-        id: inbox_plugin_resolution_id(plugin, &item.id),
+        id: InboxSelection::notice(plugin, &item.id),
         run_id: item.run.clone(),
         title: item.title.clone(),
         summary: item.line.clone(),

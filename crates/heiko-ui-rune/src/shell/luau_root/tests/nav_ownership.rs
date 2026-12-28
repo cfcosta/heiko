@@ -312,7 +312,7 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
     );
     assert_eq!(state.attention_count(), 3);
     state.apply(crate::state::ShellAction::SelectInboxItem(
-        crate::state::inbox_plugin_resolution_id("a", "duplicate"),
+        heiko_ui_client::route::InboxSelection::notice("a", "duplicate"),
     ));
     let data = sent(&state, (1280., 820.));
     assert_eq!(data["inbox_list"]["waiting"], 3);
@@ -320,7 +320,9 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
     let answer_id = |state: &mut RuneShellState| {
         state.navigate_workspace(Route::Inbox {
             done: false,
-            item: Some(crate::state::inbox_plugin_resolution_id("b", "local")),
+            item: Some(heiko_ui_client::route::InboxSelection::notice(
+                "b", "local",
+            )),
         });
         sent(state, (1280., 820.))["inbox_preview"]["answers"][0]["id"]
             .as_str()
@@ -376,7 +378,9 @@ fn inbox_rows_bind_the_provider_and_ignore_a_click_after_navigation() {
     let [x, y, w, h] = button_by_label(&runner, "Yes b").unwrap().rect;
     runner.state_mut().navigate_workspace(Route::Inbox {
         done: false,
-        item: Some(crate::state::inbox_plugin_resolution_id("a", "local")),
+        item: Some(heiko_ui_client::route::InboxSelection::notice(
+            "a", "local",
+        )),
     });
     runner.state_mut().take_workspace_events();
     // Deliver the pointer before redraw. A key lookup would render first.
@@ -451,7 +455,10 @@ fn inbox_links_open_the_contributor_page_without_answering() {
             .state()
             .done_inbox_entries_with(&[])
             .iter()
-            .all(|entry| entry.id != "inbox-plugin/a/proposal")
+            .all(|entry| entry.id
+                != heiko_ui_client::route::InboxSelection::notice(
+                    "a", "proposal"
+                ))
     );
 }
 

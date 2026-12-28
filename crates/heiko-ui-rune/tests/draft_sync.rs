@@ -433,7 +433,7 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
     // Switching Inbox preview to r-ask-2 must NOT carry r-ask-1's text.
     runner.state_mut().navigate_workspace(Route::Inbox {
         done: false,
-        item: Some("inbox-r-ask-2".to_owned()),
+        item: Some(heiko_ui_state::route::InboxSelection::run("r-ask-2")),
     });
     runner.invalidate();
     runner.settle();
@@ -1183,11 +1183,11 @@ impl LiveDraftSyncModel {
             2 => Route::Run(AgentRunId("r-2".into())),
             3 => Route::Inbox {
                 done: false,
-                item: Some("inbox-r-1".into()),
+                item: Some(heiko_ui_state::route::InboxSelection::run("r-1")),
             },
             _ => Route::Inbox {
                 done: false,
-                item: Some("inbox-r-2".into()),
+                item: Some(heiko_ui_state::route::InboxSelection::run("r-2")),
             },
         };
         let s = self.peer_mut(peer);

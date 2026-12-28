@@ -11,7 +11,7 @@ use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
 use heiko_ui_state::{
     catalog::Catalog,
     models::Speed,
-    route::Route,
+    route::{InboxSelection, Route},
     run_display::RunDisplay,
 };
 use serde::{Deserialize, Serialize};
@@ -75,7 +75,6 @@ pub enum DesktopAction {
 /// On-demand view of a waiting run in the Inbox, computed from `HeadlessWorkspace`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitingInboxRun {
-    pub id: String,
     pub run_id: heiko_agent::tool::RunId,
     pub title: String,
     pub summary: String,
@@ -85,15 +84,11 @@ pub struct WaitingInboxRun {
 /// Resolved attention item shown on the Inbox Done tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedInboxItem {
-    pub id: String,
+    pub id: InboxSelection,
     pub run_id: Option<heiko_agent::tool::RunId>,
     pub title: String,
     pub summary: String,
     pub resolution: String,
-}
-
-pub fn inbox_plugin_resolution_id(plugin: &str, item: &str) -> String {
-    format!("inbox-plugin/{plugin}/{item}")
 }
 
 /// One of the shell's own slash commands, as the composer popover
@@ -256,7 +251,7 @@ pub enum ShellAction {
     SelectIssue(Option<String>),
     SelectCheckout(Option<heiko_ui_plugin::RepoId>),
     ToggleInspectorEvents,
-    SelectInboxItem(String),
+    SelectInboxItem(InboxSelection),
     SetInboxDone(bool),
 }
 

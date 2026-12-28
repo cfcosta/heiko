@@ -76,7 +76,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			target = "command-target"
 			fixtures.seed_waiting(app, target, "Command target", "Show next steps")
 			ui.click_button(app, "Command target", 244)
-			app:assert_route('Inbox { done: false, item: Some("inbox-command-target") }')
+			app:assert_route('Inbox { done: false, item: Some(Run { id: "command-target" }) }')
 		else
 			app:open("run")
 			target = string.match(app:route(), '^Run%(RunId%("(.-)"%)%)$')

@@ -149,7 +149,7 @@ for _, width in ipairs({390, 719, 720, 1440}) do
 		else
 			app:assert_hittable("Open the run")
 			click_row(app, "Waiting alpha", width >= 720)
-			app:assert_route('Inbox { done: false, item: Some("inbox-waiting-a") }')
+			app:assert_route('Inbox { done: false, item: Some(Run { id: "waiting-a" }) }')
 		end
 
 		app:take_events()
@@ -158,7 +158,7 @@ for _, width in ipairs({390, 719, 720, 1440}) do
 		-- On a phone, opening alpha read the reply. The desktop only previewed it.
 		app:assert_text(if width < 720 then "2" else "3")
 		if width >= 720 then
-			app:assert_route('Inbox { done: false, item: Some("inbox-waiting-a") }')
+			app:assert_route('Inbox { done: false, item: Some(Run { id: "waiting-a" }) }')
 			app:assert_text("alpha preview details")
 			ui.assert_not_text(app, "earlier offscreen preview payload")
 		end
@@ -171,7 +171,7 @@ for _, width in ipairs({390, 719, 720, 1440}) do
 			click(app, "Back")
 			app:assert_route("Inbox { done: true, item: None }")
 		else
-			app:assert_route('Inbox { done: true, item: Some("inbox-done-inbox-finished") }')
+			app:assert_route('Inbox { done: true, item: Some(Run { id: "inbox-finished" }) }')
 		end
 		click(app, "Waiting")
 		app:assert_route("Inbox { done: false, item: None }")
@@ -192,7 +192,7 @@ t.screen("client_inbox_list distinguishes missing data and keeps a removed selec
 	click_row(app, "Waiting alpha", true)
 	app:take_events()
 	inbox_catalog(app, {"waiting-a"})
-	app:assert_route('Inbox { done: false, item: Some("inbox-waiting-a") }')
+	app:assert_route('Inbox { done: false, item: Some(Run { id: "waiting-a" }) }')
 	app:assert_text("Select an item to preview.")
 	ui.assert_not_hittable(app, "Open the run")
 	ui.assert_not_text(app, "beta preview details")
@@ -269,21 +269,21 @@ t.screen("client_inbox_preview isolates drafts across A/B/C, replies only to B, 
 	-- Return to Inbox, preview B, and type B's draft.
 	app:open("client-inbox")
 	click_row(app, "Run B target", true)
-	app:assert_route('Inbox { done: false, item: Some("inbox-run-b") }')
+	app:assert_route('Inbox { done: false, item: Some(Run { id: "run-b" }) }')
 	app:assert_text("run B question")
 	app:click("composer-input")
 	app:type("reply for B")
 
 	-- Switch to C: independent draft, type C's draft.
 	click_row(app, "Run C other", true)
-	app:assert_route('Inbox { done: false, item: Some("inbox-run-c") }')
+	app:assert_route('Inbox { done: false, item: Some(Run { id: "run-c" }) }')
 	app:assert_text("run C question")
 	app:click("composer-input")
 	app:type("draft for C")
 
 	-- Return to B and send via Send button: only B receives Say, never A or NewRun.
 	click_row(app, "Run B target", true)
-	app:assert_route('Inbox { done: false, item: Some("inbox-run-b") }')
+	app:assert_route('Inbox { done: false, item: Some(Run { id: "run-b" }) }')
 	app:take_events()
 	click(app, "Send")
 	local sent = app:take_events()
@@ -300,7 +300,7 @@ t.screen("client_inbox_preview isolates drafts across A/B/C, replies only to B, 
 
 	-- C's draft is preserved independently.
 	click_row(app, "Run C other", true)
-	app:assert_route('Inbox { done: false, item: Some("inbox-run-c") }')
+	app:assert_route('Inbox { done: false, item: Some(Run { id: "run-c" }) }')
 	app:take_events()
 	click(app, "Send")
 	local c_says = ui.events(app, "Say")
@@ -424,7 +424,7 @@ for _, width in ipairs({390, 719}) do
 		seed(app, "phone-b", "Phone waiting B", "waiting", "phone B preview payload")
 
 		click(app, "Preview")
-		app:assert_route('Inbox { done: false, item: Some("inbox-phone-b") }')
+		app:assert_route('Inbox { done: false, item: Some(Run { id: "phone-b" }) }')
 		app:assert_text("phone B preview payload")
 		app:assert_hittable("Back")
 		app:assert_hittable("Open the run")
@@ -445,7 +445,7 @@ for _, width in ipairs({390, 719}) do
 		click(app, "Done")
 		app:assert_route("Inbox { done: true, item: None }")
 		click(app, "Preview")
-		app:assert_route('Inbox { done: true, item: Some("inbox-done-phone-done") }')
+		app:assert_route('Inbox { done: true, item: Some(Run { id: "phone-done" }) }')
 		click(app, "Back")
 		app:assert_route("Inbox { done: true, item: None }")
 		app:assert_layout_clean()

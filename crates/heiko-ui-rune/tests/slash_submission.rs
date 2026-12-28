@@ -71,7 +71,9 @@ fn navigate(shell: &mut RuneShellState, project: usize, surface: Surface) {
         Surface::Run(slot) => Route::Run(RunId(RUNS[project][slot].into())),
         Surface::Preview(slot) => Route::Inbox {
             done: false,
-            item: Some(format!("inbox-{}", RUNS[project][slot])),
+            item: Some(heiko_ui_state::route::InboxSelection::run(
+                RUNS[project][slot],
+            )),
         },
         Surface::NewRun => Route::NewRun,
     };

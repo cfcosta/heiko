@@ -3,7 +3,10 @@
 //! `inbox_preview`, and `plugin_directory`.
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::bridge::NavCommand as NavDispatch;
+use heiko_ui_client::{
+    bridge::NavCommand as NavDispatch,
+    route::InboxSelection,
+};
 use heiko_ui_plugin::{
     points::{self, AtApp, AtProject},
     title::TitlePolicyChoice,
@@ -403,8 +406,9 @@ fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
             })
     } else {
         state.waiting_inbox_runs().into_iter().find_map(|entry| {
-            (digest((&project, done, &entry.id, &entry.run_id)) == row_id)
-                .then_some((entry.id, Some(entry.run_id)))
+            let id = InboxSelection::run(&entry.run_id);
+            (digest((&project, done, &id, &entry.run_id)) == row_id)
+                .then_some((id, Some(entry.run_id)))
         })
     };
     let Some((item_id, run_id)) = found else {
