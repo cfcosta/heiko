@@ -71,24 +71,12 @@ where
         request_id: Option<String>,
         body: &str,
     ) -> (Vec<AssistantEvent>, Option<Refusal>) {
-        if !self.reject() {
+        if !self.fresh() {
             return (Vec::new(), None);
         }
         let failure =
             self.post_error(status, request_id.as_deref(), body, false);
         self.failed(failure)
-    }
-
-    pub(super) fn failed(
-        &self,
-        failure: Failure,
-    ) -> (Vec<AssistantEvent>, Option<Refusal>) {
-        let events = self.single_error_events(
-            failure.message,
-            failure.class,
-            failure.usage,
-        );
-        (events, failure.refusal)
     }
 
     pub(super) fn post_error(

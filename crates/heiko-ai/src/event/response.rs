@@ -17,11 +17,6 @@ impl Phase {
     pub(crate) fn finish(&mut self) -> bool {
         std::mem::replace(self, Self::Finished) != Self::Finished
     }
-
-    /// HTTP rejection is only possible before the body stream starts.
-    pub(crate) fn reject(&mut self) -> bool {
-        *self == Self::Opening && self.finish()
-    }
 }
 
 /// A concrete bill takes priority over a placeholder. Prefer the nested

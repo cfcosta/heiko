@@ -823,6 +823,51 @@ fn deadline_turn(
 }
 
 #[test]
+fn a_started_sse_turn_can_never_dispatch_another_request() {
+    block_on(async {
+        for prefix in [b": ping\n\n".as_slice(), START, &[START, END].concat()]
+        {
+            let budget = AttemptBudget::default();
+            let mut turn = deadline_turn(&budget);
+            let mut events = turn.chunk(prefix);
+            let complete = turn.is_finished();
+            let (client, mut peers) = pool(http::Limits::default());
+            let stream = drive_sse_with_client(
+                client,
+                Default::default(),
+                turn,
+                "second",
+                || async {
+                    panic!("the same SSE turn reached preparation twice")
+                },
+            );
+            events.extend(stream.collect::<Vec<_>>().await);
+            let [AssistantEvent::Start { .. }, terminal] = events.as_slice()
+            else {
+                panic!("expected one start and one terminal, got {events:?}");
+            };
+            if complete {
+                assert!(matches!(terminal, AssistantEvent::Done { .. }));
+            } else {
+                assert!(
+                    matches!(
+                        terminal,
+                        AssistantEvent::Error {
+                            class: Class::Fatal,
+                            ..
+                        }
+                    ),
+                    "{terminal:?}"
+                );
+            }
+            assert!(budget.history()[0].transport.is_none());
+            assert!(budget.wait_for_idle().now_or_never().is_some());
+            assert!(peers.try_recv().is_err());
+        }
+    });
+}
+
+#[test]
 fn an_in_flight_budget_cannot_authorize_a_second_http_send() {
     block_on(async {
         let (client, mut peers) = pool(http::Limits::default());

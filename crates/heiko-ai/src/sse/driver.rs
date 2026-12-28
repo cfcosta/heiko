@@ -303,7 +303,8 @@ where
 }
 
 /// Drives a turn on a provider's shared client. Admission precedes
-/// credential lookup and construction of the HTTP request.
+/// credential lookup and construction of the HTTP request. A turn that
+/// already consumed body bytes can only finish its existing response.
 pub fn drive_sse_with_client<D, P, F, Prep, PrepFut>(
     client: http::Client<D>,
     last_refusal: Arc<Mutex<Option<Refusal>>>,
@@ -318,6 +319,13 @@ where
     Prep: FnOnce() -> PrepFut + Send + 'static,
     PrepFut: Future<Output = Prepared> + Send + 'static,
 {
+    if !turn.fresh() {
+        return stream::once(async move {
+            turn.transport_error("SSE turn has already started")
+        })
+        .flat_map(stream::iter)
+        .boxed();
+    }
     let (budget, reserved) = match turn.reservation.take() {
         Some(Reservation::Fallback(activity)) => {
             (activity.budget.clone(), Some(activity))

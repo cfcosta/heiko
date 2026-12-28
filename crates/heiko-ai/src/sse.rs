@@ -417,8 +417,8 @@ where
         self.grammar.phase == Phase::Finished
     }
 
-    fn reject(&mut self) -> bool {
-        self.received.is_none() && self.grammar.phase.reject()
+    fn fresh(&self) -> bool {
+        self.received.is_none() && self.grammar.phase == Phase::Opening
     }
 
     /// Fails the turn before HTTP open (e.g. missing credentials or bad URL).
@@ -428,13 +428,24 @@ where
         class: Class,
         refusal: Option<Refusal>,
     ) -> (Vec<AssistantEvent>, Option<Refusal>) {
-        if !self.reject() {
+        if !self.fresh() {
             return (Vec::new(), None);
         }
-        (
-            self.single_error_events(message, class, Usage::default()),
-            refusal,
-        )
+        self.failed((message, class, refusal).into())
+    }
+
+    fn failed(
+        &mut self,
+        failure: rejection::Failure,
+    ) -> (Vec<AssistantEvent>, Option<Refusal>) {
+        let mut events = Vec::with_capacity(2);
+        self.push_error(
+            &mut events,
+            failure.message,
+            failure.class,
+            failure.usage,
+        );
+        (events, failure.refusal)
     }
 
     /// Feeds one response body chunk into the SSE parser.
@@ -492,7 +503,7 @@ where
                     _ => Usage::default(),
                 };
                 events.truncate(i);
-                self.invalid(events, error.to_string(), usage);
+                self.push_error(events, error.to_string(), Class::Fatal, usage);
                 return;
             }
             if self.is_finished() {
@@ -501,25 +512,27 @@ where
             }
         }
         if last {
-            self.invalid(
+            self.push_error(
                 events,
                 "SSE parser stopped without a terminal event".into(),
+                Class::Fatal,
                 Usage::default(),
             );
         }
     }
 
-    fn invalid(
+    fn push_error(
         &mut self,
         events: &mut Vec<AssistantEvent>,
-        reason: String,
+        message: String,
+        class: Class,
         usage: Usage,
     ) {
         let [start, error] = AssistantEvent::failure(
-            self.model.clone(),
+            std::mem::take(&mut self.model),
             self.timestamp,
-            Class::Fatal,
-            reason,
+            class,
+            message,
             usage,
         );
         if self.grammar.phase == Phase::Opening {
@@ -527,22 +540,6 @@ where
         }
         events.push(error);
         self.grammar.phase.finish();
-    }
-
-    fn single_error_events(
-        &self,
-        message: String,
-        class: Class,
-        usage: Usage,
-    ) -> Vec<AssistantEvent> {
-        AssistantEvent::failure(
-            self.model.clone(),
-            self.timestamp,
-            class,
-            message,
-            usage,
-        )
-        .into()
     }
 }
 
