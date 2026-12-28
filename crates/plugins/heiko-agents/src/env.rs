@@ -165,20 +165,11 @@ impl Env for HostEnv {
         agent: AgentId,
         since: i64,
     ) -> HostFuture<'_, anyhow::Result<u64>> {
-        let project = agent.scope();
         Box::pin(async move {
-            let runs: Vec<String> = self
-                .cx
-                .runs_of(&project)
-                .await?
-                .into_iter()
-                .map(|run| run.0.to_string())
-                .collect();
-            // A run's sub-agents, and theirs, are its project's too.
             Ok(self
                 .cx
                 .store
-                .tokens_since(&runs, &crate::clock::stamp(since))
+                .tokens_since(agent.scope(), &crate::clock::stamp(since))
                 .await?)
         })
     }

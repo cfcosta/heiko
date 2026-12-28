@@ -999,7 +999,6 @@ impl Host {
             window,
         };
         let tag = RunTag {
-            origin: target.origin(),
             issue: issue.clone(),
             activation: target.activation(plan.clone()),
             tracking,
@@ -1130,7 +1129,7 @@ impl Host {
         }
         uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
         let choice = &self.models().fit(choice.clone());
-        let session = NewSession::reserve();
+        let session = NewSession::owned(target.origin());
         let built = self
             .agent_for_run(choice, &target, session.id(), issue)
             .await?;
@@ -1191,7 +1190,10 @@ impl Host {
         let Some(claim) = self.try_claim(&run) else {
             return Ok(Waking::Busy);
         };
-        let record = HostRecord::load(&self.store, &run.0).await?;
+        let Some(row) = self.store.run(&run.0).await? else {
+            return Ok(Waking::Gone);
+        };
+        let record = HostRecord::for_run(&self.store, &row).await?;
         anyhow::ensure!(
             record.origin.inbox() == Some(turn.actor.id),
             "Inbox and session have different owners"
@@ -1199,7 +1201,7 @@ impl Host {
         if record.received(turn.request) {
             return Ok(Waking::Started);
         }
-        if !self.wakeable(&run).await? {
+        if stored_ending(&row)?.is_some() {
             return Ok(Waking::Gone);
         }
         let target = entering::Target::inbox(
@@ -1529,7 +1531,7 @@ impl Host {
         let Some(record) = self.store.run(&run.0).await? else {
             return Ok(false);
         };
-        Ok(stored_ending(&record)?.is_none())
+        Ok(record.origin.is_some() && stored_ending(&record)?.is_none())
     }
 
     pub async fn ending_of(

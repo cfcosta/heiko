@@ -325,10 +325,10 @@ impl Backend for FusedStore {
 
     async fn tokens_since(
         &self,
-        runs: &[String],
+        owner: heiko_store::OwnerId,
         since: &str,
     ) -> heiko_store::Result<u64> {
-        self.inner.tokens_since(runs, since).await
+        self.inner.tokens_since(owner, since).await
     }
 }
 
@@ -1544,17 +1544,12 @@ fn check(machine: &mut Machine) {
     // No workspace serves two runs.
     let runs = host.block_on(life.raw.retained_runs()).unwrap();
     for record in &runs {
-        let entries = host
-            .block_on(
-                life.raw
-                    .plugin_entries(&record.id, heiko_ui_plugin::HOST_RECORD),
-            )
-            .unwrap();
-        if !entries.is_empty() {
-            let tag = heiko_ui_plugin::HostRecord::of(
-                entries.iter().map(|(_, body)| body.as_str()),
-            )
-            .expect("each session has one valid origin");
+        if record.origin.is_some() {
+            let tag = host
+                .block_on(heiko_ui_plugin::HostRecord::for_run(
+                    &life.raw, record,
+                ))
+                .expect("each session has one valid origin");
             let Some(plan) = tag.plan else { continue };
             let dir = plan.workspace;
             let home = tag.origin.checkout.as_ref().map(|id| id.0.as_str());
@@ -1595,6 +1590,7 @@ fn check(machine: &mut Machine) {
     let visible: BTreeSet<String> =
         views.iter().map(|view| view.id.0.to_string()).collect();
     for record in &runs {
+        assert_eq!(visible.contains(&record.id), record.origin.is_some());
         if !visible.contains(&record.id) {
             assert!(
                 host.block_on(life.raw.first_prompt(&record.id))

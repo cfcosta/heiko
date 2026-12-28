@@ -26,36 +26,24 @@ impl Host {
     }
 }
 
-fn origin(entries: &[Entry], run: &str) -> anyhow::Result<Option<HostRecord>> {
-    let mut origins = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Plugin { plugin, body } if plugin == HOST_RECORD => {
-                Some(body.as_str())
-            }
-            _ => None,
-        })
-        .peekable();
-    // A failed start can reserve a row before writing the first turn.
-    if origins.peek().is_none() {
-        return Ok(None);
-    }
-    HostRecord::of(origins)
-        .map(Some)
-        .ok_or_else(|| anyhow::anyhow!("Invalid session record for {run}"))
-}
-
 /// One stored run, rebuilt as the interface shows it.
 pub(super) async fn stored_view(
     store: &Store,
     record: &heiko_store::RunRecord,
 ) -> anyhow::Result<Option<RunView>> {
-    // The messages, and in place among them what plugins recorded: the
-    // effort each message ran at, the checks and verdicts on the calls.
-    let entries = store.timeline(&record.id).await?;
-    let Some(start) = origin(&entries, &record.id)? else {
+    let Some(origin) = record.origin.clone() else {
         return Ok(None);
     };
+    let entries = store.timeline(&record.id).await?;
+    let events = entries.iter().filter_map(|entry| match entry {
+        Entry::Plugin { plugin, body } if plugin == HOST_RECORD => {
+            Some(body.as_str())
+        }
+        _ => None,
+    });
+    let start = HostRecord::of(origin, events).ok_or_else(|| {
+        anyhow::anyhow!("Invalid session record for {}", record.id)
+    })?;
     let timeline: Vec<Stored> = entries
         .into_iter()
         .filter_map(|entry| match entry {
@@ -209,17 +197,24 @@ async fn create(store: &Store, id: &str, entries: &[Entry]) {
 }
 
 #[cfg(test)]
-fn personal() -> Entry {
-    Entry::Plugin {
-        plugin: HOST_RECORD.to_owned(),
-        body: serde_json::to_string(&heiko_ui_plugin::HostEntry::Session(
-            SessionOrigin {
-                owner: heiko_ui_plugin::OwnerId::Personal,
-                checkout: None,
+async fn personal(store: &Store, run: &str) {
+    create(store, run, &[]).await;
+    let origin = SessionOrigin {
+        owner: heiko_ui_plugin::OwnerId::Personal,
+        checkout: None,
+    };
+    store
+        .append(
+            heiko_store::Append::Open {
+                run,
+                origin: &origin,
             },
-        ))
-        .unwrap(),
-    }
+            &[],
+            TurnUsage::default(),
+            &[],
+        )
+        .await
+        .unwrap();
 }
 
 #[cfg(test)]
@@ -238,7 +233,7 @@ async fn only_sessions_with_an_origin_appear_in_history() {
         ))],
     )
     .await;
-    create(&store, "unopened", &[personal()]).await;
+    personal(&store, "unopened").await;
     let views = history(&store).await.unwrap();
     assert_eq!(views.len(), 1);
     assert_eq!(&*views[0].id.0, "unopened");
@@ -246,9 +241,17 @@ async fn only_sessions_with_an_origin_appear_in_history() {
 
 #[cfg(test)]
 #[tokio::test]
-async fn corrupt_origins_are_not_silently_read_as_personal() {
+async fn host_records_cannot_change_the_owner() {
     let store = heiko_store_sqlite::memory().await.unwrap();
-    create(&store, "corrupt", &[personal(), personal()]).await;
+    personal(&store, "corrupt").await;
+    let forged = Entry::Plugin {
+        plugin: HOST_RECORD.to_owned(),
+        body: r#"{"kind":"session","owner":"personal"}"#.into(),
+    };
+    store
+        .append_turn("corrupt", &[forged], TurnUsage::default())
+        .await
+        .unwrap();
     let error = history(&store).await.unwrap_err();
     assert!(error.to_string().contains("corrupt"));
 }
@@ -261,7 +264,7 @@ async fn history_preserves_which_limit_stopped_a_session() {
     let store = heiko_store_sqlite::memory().await.unwrap();
     for kind in LimitKind::ALL {
         let id = kind.name();
-        create(&store, id, &[personal()]).await;
+        personal(&store, id).await;
         store
             .finish_run(
                 id,
@@ -286,7 +289,7 @@ async fn history_preserves_which_limit_stopped_a_session() {
 #[tokio::test]
 async fn an_unknown_publication_cannot_reopen_a_session() {
     let store = heiko_store_sqlite::memory().await.unwrap();
-    create(&store, "damaged", &[personal()]).await;
+    personal(&store, "damaged").await;
     store
         .set_publication("damaged", r#"{"phase":"unknown"}"#)
         .await

@@ -392,7 +392,6 @@ pub struct SessionPlan {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HostEntry {
-    Session(SessionOrigin),
     Activated(SessionPlan),
     /// The initial input and the receipt for an inbox turn commit together.
     Delivered {
@@ -419,26 +418,40 @@ impl HostRecord {
         self.received.contains(&request)
     }
 
-    /// Only the host log fixes a session's identity, even for an
-    /// action issued by a disconnected client.
+    /// Always resolve ownership from the store, including when a client
+    /// action arrives after the original conversation disconnected.
     pub async fn load(store: &Store, run: &str) -> anyhow::Result<Self> {
+        let row = store
+            .run(run)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("No run {run}"))?;
+        Self::for_run(store, &row).await
+    }
+
+    pub async fn for_run(
+        store: &Store,
+        row: &heiko_store::RunRecord,
+    ) -> anyhow::Result<Self> {
+        let run = &row.id;
+        let origin = row
+            .origin
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("No session for {run}"))?;
         let rows = store.records(run, HOST_RECORD).await?;
-        Self::of(rows.iter().map(String::as_str))
+        Self::of(origin, rows.iter().map(String::as_str))
             .ok_or_else(|| anyhow::anyhow!("No valid session record for {run}"))
     }
 
-    pub fn of<'a>(bodies: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        let mut entries =
-            bodies.into_iter().map(serde_json::from_str::<HostEntry>);
-        let HostEntry::Session(origin) = entries.next()?.ok()? else {
-            return None;
-        };
+    pub fn of<'a>(
+        origin: SessionOrigin,
+        bodies: impl IntoIterator<Item = &'a str>,
+    ) -> Option<Self> {
+        let entries = bodies.into_iter().map(serde_json::from_str::<HostEntry>);
         let mut plan = None;
         let mut received = std::collections::HashSet::new();
         let assigned = IssueLink::default();
         for entry in entries {
             match entry.ok()? {
-                HostEntry::Session(_) => return None,
                 HostEntry::Activated(next) => plan = Some(next),
                 HostEntry::Delivered {
                     request,
@@ -915,38 +928,6 @@ impl ScopedHostCx {
         Ok(bodies
             .iter()
             .filter_map(|body| serde_json::from_str(body).ok())
-            .collect())
-    }
-
-    /// Every stored run of `project`.
-    pub async fn runs_of(
-        &self,
-        project: &OwnerId,
-    ) -> anyhow::Result<std::collections::BTreeSet<RunId>> {
-        self.runs_matching(|record| &record.owner == project).await
-    }
-
-    /// Every stored run that works in `repo`.
-    pub async fn runs_in(
-        &self,
-        repo: &RepoCtx,
-    ) -> anyhow::Result<std::collections::BTreeSet<RunId>> {
-        self.runs_matching(|record| record.checkout.as_ref() == Some(&repo.id))
-            .await
-    }
-
-    async fn runs_matching(
-        &self,
-        matches: impl Fn(&SessionOrigin) -> bool,
-    ) -> anyhow::Result<std::collections::BTreeSet<RunId>> {
-        Ok(self
-            .records_everywhere(HOST_RECORD)
-            .await?
-            .into_iter()
-            .filter(|(_, body)| {
-                matches!(serde_json::from_value::<HostEntry>(body.clone()),Ok(HostEntry::Session(record)) if matches(&record))
-            })
-            .map(|(run, _)| run)
             .collect())
     }
 

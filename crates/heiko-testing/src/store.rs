@@ -370,8 +370,12 @@ impl Backend for FaultyStore {
         self.inner.plugin_entries_everywhere(plugin).await
     }
 
-    async fn tokens_since(&self, runs: &[String], since: &str) -> Result<u64> {
+    async fn tokens_since(
+        &self,
+        owner: heiko_store::OwnerId,
+        since: &str,
+    ) -> Result<u64> {
         self.check(StoreOp::TokensSince)?;
-        self.inner.tokens_since(runs, since).await
+        self.inner.tokens_since(owner, since).await
     }
 }

@@ -445,9 +445,9 @@ pub trait Backend: Debug + Send + Sync {
         plugin: &str,
     ) -> Result<Vec<(String, String)>>;
 
-    /// The tokens `runs` used from `since` on (a time as
+    /// The tokens `owner` used across all its sessions from `since` on (a time as
     /// [`RunRecord::created_at`] writes it), input and output together:
     /// every write's, its turns', its compactions' and its plugins'
     /// charges.
-    async fn tokens_since(&self, runs: &[String], since: &str) -> Result<u64>;
+    async fn tokens_since(&self, owner: OwnerId, since: &str) -> Result<u64>;
 }

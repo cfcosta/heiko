@@ -1364,13 +1364,7 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
 fn action_state_survives_disconnects_and_host_restart() {
     use heiko_agent::tool::RunId;
     use heiko_luau_plugins::{LuauPluginsHost, NAME, Record};
-    use heiko_ui_plugin::{
-        HOST_RECORD,
-        HostEntry,
-        HostHalf,
-        Services,
-        UnscopedHostCx,
-    };
+    use heiko_ui_plugin::{HostHalf, Services, UnscopedHostCx};
     use serde_json::json;
 
     const SLOW: &str = r#"
@@ -1406,8 +1400,16 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
             Arc::new(|_| {}),
         );
         let origin = crate::common::action_origin(None);
-        root.scoped(HOST_RECORD, &[])
-            .publish(&id, &json!(HostEntry::Session(origin)))
+        store
+            .append(
+                heiko_store::Append::Open {
+                    run: &id.0,
+                    origin: &origin,
+                },
+                &[],
+                heiko_store::TurnUsage::default(),
+                &[],
+            )
             .await
             .unwrap();
         root.scoped(NAME, &[])

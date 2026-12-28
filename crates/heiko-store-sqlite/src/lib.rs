@@ -26,6 +26,7 @@ use heiko_store::{
     Completion,
     Entry,
     NewRun,
+    OwnerId,
     PluginCost,
     RepoId,
     Result,
@@ -861,19 +862,23 @@ impl Backend for SqliteStore {
         Ok(rows.into_iter().map(|row| (row.run, row.body)).collect())
     }
 
-    async fn tokens_since(&self, runs: &[String], since: &str) -> Result<u64> {
-        let runs = serde_json::to_string(runs)?;
+    async fn tokens_since(&self, owner: OwnerId, since: &str) -> Result<u64> {
+        let owner = owner.to_string();
         let tokens = sqlx::query_scalar!(
-            r#"SELECT COALESCE(sum(tokens), 0) AS "tokens!: i64"
-               FROM spend
-               WHERE run_id IN (SELECT value FROM json_each(?1)) AND at >= ?2"#,
-            runs,
+            r#"SELECT COALESCE(sum(s.tokens), 0) AS "tokens!: i64"
+               FROM runs r JOIN spend s ON r.id = s.run_id
+               WHERE r.owner = ?1 AND s.at >= ?2"#,
+            owner,
             since
         )
         .fetch_one(&self.reader)
         .await
         .map_err(database)?;
-        Ok(u64::try_from(tokens).unwrap_or_default())
+        u64::try_from(tokens).map_err(|_| {
+            StoreError::CorruptHistory(format!(
+                "negative token spend for {owner}"
+            ))
+        })
     }
 }
 

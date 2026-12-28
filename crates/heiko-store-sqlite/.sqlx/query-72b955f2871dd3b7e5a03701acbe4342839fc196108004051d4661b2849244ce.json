@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT COALESCE(sum(tokens), 0) AS \"tokens!: i64\"\n               FROM spend\n               WHERE run_id IN (SELECT value FROM json_each(?1)) AND at >= ?2",
+  "query": "SELECT COALESCE(sum(s.tokens), 0) AS \"tokens!: i64\"\n               FROM runs r JOIN spend s ON r.id = s.run_id\n               WHERE r.owner = ?1 AND s.at >= ?2",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "aaf4adf5808ffa5f108df2bd4e67d96dcbf15c23a31b9a5e9e25b1e758ac44a0"
+  "hash": "72b955f2871dd3b7e5a03701acbe4342839fc196108004051d4661b2849244ce"
 }

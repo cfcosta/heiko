@@ -51,6 +51,7 @@ use serde_json::json;
 
 #[derive(Debug, Clone)]
 struct ModelRun {
+    origin: Option<SessionOrigin>,
     agent: &'static str,
     own: Vec<Entry>,
     input: i64,
@@ -82,6 +83,22 @@ struct View {
     messages: Vec<(MessageId, Message)>,
     revision: Revision,
 }
+fn owners() -> [OwnerId; 3] {
+    [
+        OwnerId::Personal,
+        "agent-0199b283-f06a-722b-8c75-476700ee0000"
+            .parse()
+            .unwrap(),
+        "agent-0199b283-f06a-722b-8c75-476700ee0001"
+            .parse()
+            .unwrap(),
+    ]
+}
+
+fn owner_index() -> impl PrintableGenerator<usize> {
+    gs::integers::<usize>().max_value(owners().len() - 1)
+}
+
 impl Model {
     /// Sessions last written to first,
     /// and by id, highest first, among those written to at once.
@@ -94,11 +111,17 @@ impl Model {
     }
 
     /// The tokens `runs` used at `since` or later.
-    fn tokens_since(&self, runs: &[String], since: u64) -> u64 {
+    fn tokens_since(&self, owner: OwnerId, since: u64) -> u64 {
         let tokens: i64 = self
             .spend
             .iter()
-            .filter(|(run, at, _)| runs.contains(run) && *at >= since)
+            .filter(|(run, at, _)| {
+                *at >= since
+                    && self.runs[run]
+                        .origin
+                        .as_ref()
+                        .is_some_and(|o| o.owner == owner)
+            })
             .map(|(_, _, tokens)| tokens)
             .sum();
         u64::try_from(tokens).unwrap()
@@ -485,9 +508,28 @@ impl StoreMachine {
                 model: "gpt-5.5",
             }))
             .unwrap();
+        let origin =
+            tc.draw(gs::optional(owner_index()))
+                .map(|index| SessionOrigin {
+                    owner: owners()[index],
+                    checkout: tc
+                        .draw(gs::booleans())
+                        .then(|| RepoId(format!("repo-{letter}"))),
+                });
+        if let Some(origin) = &origin {
+            self.runtime
+                .block_on(self.store.append(
+                    Append::Open { run: &id, origin },
+                    &[],
+                    TurnUsage::default(),
+                    &[],
+                ))
+                .unwrap();
+        }
         self.model.runs.insert(
             id,
             ModelRun {
+                origin,
                 agent,
                 own: Vec::new(),
                 input: 0,
@@ -853,15 +895,7 @@ impl StoreMachine {
     /// writes at the time itself count and the ones just before do not.
     #[rule]
     fn spend_since(&mut self, tc: TestCase) {
-        let mut runs: Vec<String> = Vec::new();
-        for id in self.model.runs.keys() {
-            if tc.draw(gs::booleans()) {
-                runs.push(id.clone());
-            }
-        }
-        if tc.draw(gs::booleans()) {
-            runs.push("run_missing".into());
-        }
+        let owner = owners()[tc.draw(owner_index())];
         let mut stamps: Vec<u64> = self
             .model
             .spend
@@ -879,11 +913,11 @@ impl StoreMachine {
             };
         let (used, spend) = self.runtime.block_on(async {
             (
-                self.store.tokens_since(&runs, &stamp(since)).await.unwrap(),
+                self.store.tokens_since(owner, &stamp(since)).await.unwrap(),
                 self.store.plugin_spend(&stamp(since)).await.unwrap(),
             )
         });
-        assert_eq!(used, self.model.tokens_since(&runs, since), "{runs:?}");
+        assert_eq!(used, self.model.tokens_since(owner, since), "{owner}");
         assert_eq!(spend, self.model.plugin_spend(since));
     }
 
@@ -961,6 +995,7 @@ impl StoreMachine {
             assert_eq!(record.cost_usd, m.cost, "{id}");
             assert_eq!(i64::from(record.turns), m.turns, "{id}");
             assert_eq!(record.agent, m.agent);
+            assert_eq!(record.origin, m.origin, "origin of {id}");
             assert_eq!(record.model, m.model, "{id}");
             assert_eq!(record.title, m.title, "title of {id}");
             assert_eq!(record.created_at, stamp(m.created), "made {id}");
@@ -1010,13 +1045,14 @@ impl StoreMachine {
             .collect();
         stamps.sort_unstable();
         stamps.dedup();
-        let every: Vec<String> = model.runs.keys().cloned().collect();
         for since in stamps {
-            assert_eq!(
-                store.tokens_since(&every, &stamp(since)).await.unwrap(),
-                model.tokens_since(&every, since),
-                "tokens from {since}"
-            );
+            for owner in owners() {
+                assert_eq!(
+                    store.tokens_since(owner, &stamp(since)).await.unwrap(),
+                    model.tokens_since(owner, since),
+                    "tokens for {owner} from {since}"
+                );
+            }
             assert_eq!(
                 store.plugin_spend(&stamp(since)).await.unwrap(),
                 model.plugin_spend(since),
@@ -1036,12 +1072,19 @@ impl StoreMachine {
         );
         // Every write's tokens, plugins' charges among them, are used
         // since the epoch; none of them later.
-        let ids: Vec<String> =
-            model.runs.keys().map(|id| (*id).to_owned()).collect();
-        let total: i64 = model.runs.values().map(|m| m.input + m.output).sum();
-        let used = store.tokens_since(&ids, "1970").await.unwrap();
-        assert_eq!(used, u64::try_from(total).unwrap());
-        assert_eq!(store.tokens_since(&ids, "9999").await.unwrap(), 0);
+        for owner in owners() {
+            let total: i64 = model
+                .runs
+                .values()
+                .filter(|m| m.origin.as_ref().is_some_and(|o| o.owner == owner))
+                .map(|m| m.input + m.output)
+                .sum();
+            assert_eq!(
+                store.tokens_since(owner, "1970").await.unwrap(),
+                u64::try_from(total).unwrap()
+            );
+            assert_eq!(store.tokens_since(owner, "9999").await.unwrap(), 0);
+        }
     }
 }
 
@@ -1125,8 +1168,27 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
     block_on_io(async {
         let clock = Arc::new(AtomicU64::new(0));
         let store = clocked(&clock).await;
-        for id in ["main", "chat", "other"] {
-            store.create_run(&new_run(id)).await.unwrap();
+        let [personal, ours, peer] = owners();
+        for (run, owner, checkout) in [
+            ("main", ours, Some(RepoId("lib".into()))),
+            ("chat", ours, None),
+            ("other", peer, Some(RepoId("lib".into()))),
+            ("me", personal, None),
+        ] {
+            store.create_run(&new_run(run)).await.unwrap();
+            let origin = SessionOrigin { owner, checkout };
+            store
+                .append(
+                    Append::Open {
+                        run,
+                        origin: &origin,
+                    },
+                    &[],
+                    TurnUsage::default(),
+                    &[],
+                )
+                .await
+                .unwrap();
         }
         let cost = |tokens: u32| TurnUsage {
             input_tokens: tokens,
@@ -1145,15 +1207,16 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
             .await
             .unwrap();
         store.append_turn("other", &[], cost(8000)).await.unwrap();
-        let ours = ["main".to_owned(), "chat".to_owned()];
+        store.append_turn("me", &[], cost(600)).await.unwrap();
         for (ms, used) in [(0, 1750), (4, 750), (5, 750), (6, 0)] {
             assert_eq!(
-                store.tokens_since(&ours, &stamp(ms)).await.unwrap(),
+                store.tokens_since(ours, &stamp(ms)).await.unwrap(),
                 used,
                 "from {ms}"
             );
         }
-        assert_eq!(store.tokens_since(&[], "1970").await.unwrap(), 0);
+        assert_eq!(store.tokens_since(peer, "1970").await.unwrap(), 8000);
+        assert_eq!(store.tokens_since(personal, "1970").await.unwrap(), 600);
     });
 }
 

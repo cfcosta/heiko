@@ -1,12 +1,9 @@
-//! The host's repositories: importing and opening their checkouts, their
-//! main chats, and tagging each run with how it started.
+//! Import repositories, acquire checkouts and activate sessions.
 
 use super::*;
 
-/// The first accepted input binds a new session. Later inputs can only
-/// record their plan, including a model change on resume.
+/// Each accepted input records its plan, including a model change on resume.
 pub(super) struct RunTag {
-    pub(super) origin: SessionOrigin,
     pub(super) activation: heiko_ui_plugin::HostEntry,
     pub(super) issue: Option<IssueId>,
     pub(super) tracking: super::issues::Tracking,
@@ -24,17 +21,14 @@ impl Plugin for RunTag {
         _ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
         use heiko_ui_plugin::HostEntry;
-        if plan.records().is_empty() {
-            plan.record_with_input(serde_json::to_value(HostEntry::Session(
-                self.origin.clone(),
-            ))?);
-            if let Some(issue) = &self.issue {
-                plan.record_with_input(serde_json::to_value(
-                    HostEntry::Assigned {
-                        issue: issue.clone(),
-                    },
-                )?);
-            }
+        if plan.records().is_empty()
+            && let Some(issue) = &self.issue
+        {
+            plan.record_with_input(serde_json::to_value(
+                HostEntry::Assigned {
+                    issue: issue.clone(),
+                },
+            )?);
         }
         plan.record_with_input(serde_json::to_value(&self.activation)?);
         Ok(Box::new(self.tracking.clone()))
@@ -236,14 +230,16 @@ impl Host {
             })
             .await?;
         // Tagged with its repository, as a run's first turn would.
-        let tag = Entry::Plugin {
-            plugin: HOST_RECORD.to_owned(),
-            body: serde_json::to_string(&heiko_ui_plugin::HostEntry::Session(
-                record,
-            ))?,
-        };
         self.store
-            .append_turn(&id, &[tag], TurnUsage::default())
+            .append(
+                heiko_store::Append::Open {
+                    run: &id,
+                    origin: &record,
+                },
+                &[],
+                TurnUsage::default(),
+                &[],
+            )
             .await?;
         self.store
             .finish_run(

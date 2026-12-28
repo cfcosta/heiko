@@ -758,10 +758,10 @@ impl Backend for Flaky {
     }
     async fn tokens_since(
         &self,
-        runs: &[String],
+        owner: heiko_store::OwnerId,
         since: &str,
     ) -> heiko_store::Result<u64> {
-        self.track(self.inner.tokens_since(runs, since)).await
+        self.track(self.inner.tokens_since(owner, since)).await
     }
 }
 
