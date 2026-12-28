@@ -24,8 +24,6 @@
 )]
 
 mod handoff;
-mod samples;
-
 use std::{
     io,
     sync::{
@@ -45,6 +43,7 @@ use heiko_ai::{
     retry::AttemptBudget,
     ws::{io::connection::Connector, proto::pool::Limits},
 };
+use heiko_testing::inference::samples;
 use serde_json::{Value, json};
 use tokio::{io::DuplexStream, sync::mpsc};
 use tokio_tungstenite::tungstenite::{self, http};

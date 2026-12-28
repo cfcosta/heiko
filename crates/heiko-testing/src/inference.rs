@@ -1,6 +1,8 @@
 //! Real SSE clients with test-only credentials and local endpoints.
 //! Callers own the temporary directory for the duration of the exchange.
 
+pub mod samples;
+
 use std::path::Path;
 
 use heiko_ai::{

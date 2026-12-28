@@ -9,7 +9,7 @@
 
 #[path = "../tests/common/https.rs"]
 mod https;
-mod samples;
+use heiko_testing::inference::samples;
 #[path = "../tests/common/sse.rs"]
 mod sse;
 

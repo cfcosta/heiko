@@ -42,6 +42,10 @@ heiko-testing.workspace = true
 trybuild.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 
+[[bench]]
+name = "calls"
+harness = false
+
 [[test]]
 name = "tests"
 path = "tests/main.rs"

@@ -1,5 +1,5 @@
 //! Nearest-rank percentiles in microseconds, calculated after timing.
-//! Each session contributes one first turn, even if it shared a socket.
+//! Each measured run contributes one first turn, even if it shared a socket.
 
 use std::time::Duration;
 

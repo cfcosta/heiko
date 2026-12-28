@@ -73,7 +73,7 @@ stateful model testing built in.
 
 ## Benchmarks
 
-The three inference benchmarks use synthetic inputs and loopback peers.
+The four inference benchmarks use synthetic inputs and loopback peers.
 The inference workflow checks small workloads for correctness. Use
 repeated, alternating release runs on the same machine to compare
 performance. Pin the commit, worker count, sizes and protocol.
@@ -95,6 +95,12 @@ for mode in once http1 http2; do
     cargo bench --locked -p heiko-ai --bench http
 done
 
+# Compare a live run and a plugin call with one immediately eligible retry
+for mode in agent side; do
+  MODE="$mode" TURNS=200 BLOCKS=8 FAILURES=1 SLO_US=2000 \
+    cargo bench --locked -p heiko-agent --bench calls
+done
+
 # Check append-only input against full conversion before measuring it
 HISTORY=1 VERIFY=1 TURNS=100 cargo bench --locked -p heiko-ai --bench input
 HISTORY=1 TURNS=800 PAYLOAD=16384 cargo bench --locked -p heiko-ai --bench input
@@ -107,6 +113,12 @@ server checks the input and turn sequence. `http` includes TLS,
 serialization, a response streamed as SSE and validation of the decoded
 result. Count successful handshakes separately from POSTs. An extra idle
 dial can complete without carrying an HTTP/1.1 request.
+
+`calls` runs the same scripted replies with zero, one or two transient
+failures per call. It checks each reply, request count, output tokens and
+cost. Agent runs include event delivery and an in-memory SQLite store.
+Side requests collect a reply without streaming text to a subscriber, so
+their first-text time is null. The retry policy has zero base delay here.
 
 For HTTP, serial controls and `JSON=1` WebSocket runs, compare the first
 turn and later turns separately. `ttft_us` measures time to first text.

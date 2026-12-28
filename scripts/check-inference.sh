@@ -51,3 +51,14 @@ for control in cold full delta; do
         .slo_us == 0 and .on_time == 0 and .on_time_per_second == 0)
     '
 done
+
+# Check the agent and plugin paths with two failures before success.
+for mode in agent side; do
+  MODE="$mode" BLOCKS=3 FAILURES=2 cargo bench --locked -p heiko-agent --bench calls |
+    jq -es --arg mode "$mode" --argjson turns "$TURNS" '
+      length == 1 and (.[0] |
+        .mode == $mode and .count == $turns and .attempts == 3 * $turns and
+        .blocks == 3 and .failures == 2 and
+        ((.ttft_us == null) == ($mode == "side")))
+    '
+done
