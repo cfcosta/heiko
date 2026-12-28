@@ -720,8 +720,10 @@ impl<'a> ShippingCoordinator<'a> {
         copy: String,
         forge_repo: &str,
     ) -> anyhow::Result<String> {
-        match vcs.push_branch(remote, branch, expected_head, copy).await {
-            Ok(head) => Ok(head),
+        let push = vcs.prepare_push(branch, expected_head, copy).await?;
+        let head = push.commit.clone();
+        match vcs.push_branch(remote, push).await {
+            Ok(()) => Ok(head),
             Err(error) => Err(self.explain_push(error, forge_repo).await),
         }
     }

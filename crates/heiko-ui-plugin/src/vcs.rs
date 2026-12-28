@@ -107,6 +107,17 @@ pub struct Remote {
     pub token: Option<String>,
 }
 
+/// One immutable ref update, including the exact commit after signing.
+/// Credentials belong to the transport and never enter the journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedPush {
+    pub branch: String,
+    /// None creates a branch. Otherwise the remote must still have this tip.
+    pub expected: Option<String>,
+    pub commit: String,
+}
+
 /// Where a run's later commits replay ([`Repository::replay_run`]): the
 /// remote branch they went to before.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -419,16 +430,20 @@ pub trait ShipVcs: Send + Sync {
         after: Option<After>,
     ) -> HostFuture<'a, anyhow::Result<Replayed>>;
 
-    /// Points the remote's branch `branch` at `head` (a full commit id in
-    /// hex) if the remote has it at `expected` (absent when `None`).
-    /// Returns the commit pushed, which signing on push may have copied.
+    /// Finish signing before the caller records its push intent.
+    fn prepare_push(
+        &self,
+        branch: String,
+        expected: Option<String>,
+        copy: String,
+    ) -> HostFuture<'_, anyhow::Result<PreparedPush>>;
+
+    /// Deliver the exact prepared object under its expected-head lease.
     fn push_branch(
         &self,
         to: Remote,
-        branch: String,
-        expected: Option<String>,
-        head: String,
-    ) -> HostFuture<'_, anyhow::Result<String>>;
+        push: PreparedPush,
+    ) -> HostFuture<'_, anyhow::Result<()>>;
 
     /// `run`'s newest commit, which works in `workspace`: its head's, or
     /// the one its working copy stands on when it has no head.

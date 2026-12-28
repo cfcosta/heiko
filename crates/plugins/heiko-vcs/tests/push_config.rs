@@ -213,15 +213,18 @@ fn a_branch_push_refuses_private_commits_and_signs_the_persons(tc: TestCase) {
         return;
     }
     let copies = replayed.unwrap();
-    let head = origin
+    let push = origin
         .checkout
-        .push_branch(
-            origin.remote(),
-            "heiko/chat",
-            None,
-            copies.last().unwrap(),
-        )
+        .prepare_push("heiko/chat", None, copies.last().unwrap())
         .unwrap();
+    let encoded = serde_json::to_vec(&push).unwrap();
+    origin.checkout.push_branch(origin.remote(), &push).unwrap();
+    let recovered = serde_json::from_slice(&encoded).unwrap();
+    origin
+        .checkout
+        .push_branch(origin.remote(), &recovered)
+        .unwrap();
+    let head = push.commit;
     assert_eq!(origin.origin_ref(branch), Some(head.clone()));
     if !sign {
         assert_eq!(&head, copies.last().unwrap(), "nothing rewritten");
@@ -247,15 +250,20 @@ fn a_branch_push_refuses_private_commits_and_signs_the_persons(tc: TestCase) {
     authors(&mut later);
     let more = commit_all(&origin, &dir, "heiko/chat", "d", &later);
     let copies = origin.checkout.replay(&more, &head).unwrap();
-    let new_head = origin
+    let next = origin
         .checkout
-        .push_branch(
-            origin.remote(),
-            "heiko/chat",
-            Some(&head),
-            copies.last().unwrap(),
-        )
+        .prepare_push("heiko/chat", Some(&head), copies.last().unwrap())
         .unwrap();
+    origin.checkout.push_branch(origin.remote(), &next).unwrap();
+    origin.checkout.push_branch(origin.remote(), &next).unwrap();
+    let new_head = next.commit;
+    assert!(
+        origin
+            .checkout
+            .push_branch(origin.remote(), &recovered)
+            .is_err(),
+        "a past push must never rewind the branch"
+    );
     assert_eq!(origin.origin_ref(branch), Some(new_head.clone()));
     assert_eq!(origin.arrived(&format!("main..{head}")), expected(&first));
     assert_eq!(
@@ -307,12 +315,15 @@ fn a_push_runs_the_configured_git() {
         );
         let onto = origin.checkout.upstream().unwrap().unwrap();
         let copies = origin.checkout.replay(&ids, &onto).unwrap();
-        origin.checkout.push_branch(
-            origin.remote(),
+        let push = origin.checkout.prepare_push(
             "heiko/chat",
             None,
             copies.last().unwrap(),
-        )
+        )?;
+        origin
+            .checkout
+            .push_branch(origin.remote(), &push)
+            .map(|()| push.commit)
     };
     let origin =
         Origin::new(&format!("git.executable-path = {}\n", quoted(&wrapper)));

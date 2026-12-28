@@ -19,6 +19,7 @@ use heiko_ui_plugin::{
         LocalFolder,
         Newest,
         Open,
+        PreparedPush,
         Remote,
         Replayed,
         ReplayedCommit,
@@ -221,18 +222,32 @@ impl vcs::ShipVcs for JjRepository {
         })
     }
 
+    fn prepare_push(
+        &self,
+        branch: String,
+        expected: Option<String>,
+        copy: String,
+    ) -> HostFuture<'_, anyhow::Result<PreparedPush>> {
+        Box::pin(async move {
+            Ok(self
+                .checkout
+                .run(move |checkout| {
+                    checkout.prepare_push(&branch, expected.as_deref(), &copy)
+                })
+                .await?)
+        })
+    }
+
     fn push_branch(
         &self,
         to: Remote,
-        branch: String,
-        expected: Option<String>,
-        head: String,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
+        push: PreparedPush,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
-            let pushed = self.checkout.run(move |checkout| {
-                checkout.push_branch(to, &branch, expected.as_deref(), &head)
-            });
-            Ok(pushed.await?)
+            Ok(self
+                .checkout
+                .run(move |checkout| checkout.push_branch(to, &push))
+                .await?)
         })
     }
 

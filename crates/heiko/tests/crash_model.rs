@@ -49,6 +49,7 @@ use heiko_ui_plugin::{
         After,
         FileDiff,
         Newest,
+        PreparedPush,
         Remote,
         Replayed,
         Repository,
@@ -384,15 +385,22 @@ impl ShipVcs for FusedRepository {
         self.inner.replay_run(run, after)
     }
 
+    fn prepare_push(
+        &self,
+        branch: String,
+        expected: Option<String>,
+        copy: String,
+    ) -> HostFuture<'_, anyhow::Result<PreparedPush>> {
+        self.inner.prepare_push(branch, expected, copy)
+    }
+
     fn push_branch(
         &self,
         to: Remote,
-        branch: String,
-        expected: Option<String>,
-        head: String,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
+        push: PreparedPush,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
         match self.fuse.write("push_branch") {
-            Ok(()) => self.inner.push_branch(to, branch, expected, head),
+            Ok(()) => self.inner.push_branch(to, push),
             Err(error) => closed(error),
         }
     }

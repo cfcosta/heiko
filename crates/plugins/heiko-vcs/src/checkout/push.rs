@@ -22,7 +22,7 @@
 use std::sync::Arc;
 
 use futures_util::StreamExt as _;
-use heiko_ui_plugin::vcs::Remote;
+use heiko_ui_plugin::vcs::{PreparedPush, Remote};
 use jj_lib::{
     backend::CommitId,
     commit::Commit,
@@ -135,30 +135,44 @@ impl CheckoutRepo {
         Ok(copies)
     }
 
-    /// Points the remote's branch `branch` at `head` (a full commit id
-    /// in hex) if the remote has it at `expected` (absent when `None`),
-    /// a pull request's branch. Nothing of the checkout changes: the
-    /// branch is not a bookmark here. With `git.sign-on-push`, the
-    /// copies [`CheckoutRepo::replay`] made that the person wrote are
-    /// signed first, as copies again: returns the head pushed, `head`
-    /// when nothing needed signing.
+    /// Finish every rewrite before sending the branch. Persisting this
+    /// value lets a retry reuse the exact signed object and original lease.
+    pub fn prepare_push(
+        &self,
+        branch: &str,
+        expected: Option<&str>,
+        copy: &str,
+    ) -> Result<PreparedPush, VcsError> {
+        let _lock = self.lock()?;
+        let repo = self.load()?;
+        let base = expected.map(graph::commit_id).transpose()?;
+        let commit =
+            self.sign_copies(&repo, base.as_ref(), &graph::commit_id(copy)?)?;
+        Ok(PreparedPush {
+            branch: branch.to_owned(),
+            expected: expected.map(str::to_owned),
+            commit: commit.hex(),
+        })
+    }
+
+    /// Git accepts an already-current ref even if the original reply was
+    /// lost. A third value fails the lease and must never be overwritten.
     pub fn push_branch(
         &self,
         remote: Remote,
-        branch: &str,
-        expected: Option<&str>,
-        head: &str,
-    ) -> Result<String, VcsError> {
-        let _repo = self.lock()?;
+        push: &PreparedPush,
+    ) -> Result<(), VcsError> {
+        let _lock = self.lock()?;
         let repo = self.load()?;
-        let expected = expected.map(graph::commit_id).transpose()?;
-        let head = self.sign_copies(
+        let expected =
+            push.expected.as_deref().map(graph::commit_id).transpose()?;
+        self.push_ref(
             &repo,
+            &remote,
+            &push.branch,
             expected.as_ref(),
-            &graph::commit_id(head)?,
-        )?;
-        self.push_ref(&repo, &remote, branch, expected.as_ref(), &head)?;
-        Ok(head.hex())
+            &graph::commit_id(&push.commit)?,
+        )
     }
 
     /// The config's revsets, as `jj git push` in the main workspace

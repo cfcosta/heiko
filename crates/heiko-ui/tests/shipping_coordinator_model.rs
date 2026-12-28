@@ -51,6 +51,7 @@ use heiko_ui_plugin::{
         After,
         MissingReplayBase,
         Newest,
+        PreparedPush,
         PublishedHistoryRewritten,
         Remote,
         Replayed,
@@ -318,30 +319,50 @@ impl ShipVcs for FakeShipVcs {
         Box::pin(async move { res })
     }
 
+    fn prepare_push(
+        &self,
+        branch: String,
+        expected: Option<String>,
+        commit: String,
+    ) -> HostFuture<'_, anyhow::Result<PreparedPush>> {
+        Box::pin(async move {
+            Ok(PreparedPush {
+                branch,
+                expected,
+                commit,
+            })
+        })
+    }
+
     fn push_branch(
         &self,
         _to: Remote,
-        branch: String,
-        expected: Option<String>,
-        head: String,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
-        let mut g = self.inner.lock().unwrap();
-        g.push_attempts += 1;
-        let res = (|| -> anyhow::Result<String> {
+        push: PreparedPush,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            let mut g = self.inner.lock().unwrap();
+            g.push_attempts += 1;
             if let Some(err) = g.fail_next_push.take() {
                 anyhow::bail!("{err}");
             }
-            let current = g.remote_branches.get(&branch).cloned();
-            if expected.is_some() && current != expected {
+            let PreparedPush {
+                branch,
+                expected,
+                commit,
+            } = push;
+            let current = g.remote_branches.get(&branch);
+            if current == Some(&commit) {
+                return Ok(());
+            }
+            if current != expected.as_ref() {
                 anyhow::bail!(
                     "non-fast-forward push to {branch}: expected {expected:?}, remote has {current:?}"
                 );
             }
-            g.remote_branches.insert(branch.clone(), head.clone());
+            g.remote_branches.insert(branch.clone(), commit);
             *g.push_counts.entry(branch).or_default() += 1;
-            Ok(head)
-        })();
-        Box::pin(async move { res })
+            Ok(())
+        })
     }
 
     fn keep_local_bookmark_cas<'a>(

@@ -336,14 +336,13 @@ fn a_refused_push_says_why() {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
         .unwrap();
+    let push = origin
+        .checkout
+        .prepare_push("heiko/chat", None, copies.last().unwrap())
+        .unwrap();
     let error = origin
         .checkout
-        .push_branch(
-            origin.remote(),
-            "heiko/chat",
-            None,
-            copies.last().unwrap(),
-        )
+        .push_branch(origin.remote(), &push)
         .unwrap_err();
     assert!(
         matches!(&error, VcsError::PushRefused { branch, .. } if branch == "heiko/chat"),
