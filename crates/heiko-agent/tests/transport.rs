@@ -452,3 +452,22 @@ fn two_inconsistent_tool_envelopes_cannot_dispatch_one_or_two_actions() {
         }
     });
 }
+
+#[test]
+fn websocket_cannot_complete_a_tool_under_a_different_generation() {
+    block_on_io(async {
+        let mut frames = call_frames(json!("{}"));
+        frames[0]["response"]["id"] = json!("first");
+        let trace = drive(vec![envelope(frames), unexpected()], 3).await;
+        assert!(
+            trace.calls.is_empty(),
+            "tool ran for a different generation"
+        );
+        trace.failed_once();
+        assert_eq!(trace.outcome.usage.total_tokens, 7);
+        let Message::Assistant(response) = &trace.messages[1] else {
+            unreachable!()
+        };
+        assert_eq!(response.response_id.as_deref(), Some("first"));
+    });
+}

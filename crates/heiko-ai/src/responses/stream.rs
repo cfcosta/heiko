@@ -268,16 +268,34 @@ impl StreamProcessor {
                     response["id"].is_string() || response["usage"].is_object()
                 }) || frame.get("usage").is_some_and(Value::is_object);
         }
+        // Bind the response before a tool can complete or the lane can
+        // adopt an id for continuation. Progress can carry the first id.
+        if frame_type.starts_with("response.") {
+            let id = frame.get("response").and_then(|r| r.get("id"));
+            let reference = frame.get("response_id");
+            if id.is_some() || reference.is_some() {
+                if let Err(reason) = crate::wire_json::bind_generation(
+                    &mut self.response_id,
+                    id,
+                    reference,
+                ) {
+                    self.emit_error(
+                        reason.to_owned(),
+                        frame_usage(frame).map(parse_usage).unwrap_or_default(),
+                        Class::Fatal,
+                        &mut events,
+                    );
+                    return events;
+                }
+                self.accepted |= self.response_id.is_some();
+            }
+        }
         // A frame heiko-ai does not know (`codex.response.metadata`, which can
         // come before `response.created`) is skipped, and does not start
         // the stream: `Start` waits for a frame that carries the
         // response, so it has the response id.
         if !KNOWN_FRAMES.contains(&frame_type) {
             return events;
-        }
-        if frame_type == "response.created" {
-            self.response_id =
-                response_field_str(frame, "id").map(str::to_owned);
         }
         self.step(Step::Frame, &mut events);
         let check = match frame_type {
@@ -738,9 +756,6 @@ impl StreamProcessor {
         events: &mut Vec<AssistantEvent>,
     ) {
         let response = frame.get("response");
-        if let Some(id) = response_field_str(frame, "id") {
-            self.response_id = Some(id.to_owned());
-        }
         let usage = frame_usage(frame).map(parse_usage).unwrap_or_default();
         let status = response
             .and_then(|r| r.get("status"))
@@ -894,13 +909,6 @@ fn output_delta(frame: &Value) -> Option<(u64, &str)> {
         output_index(frame)?,
         frame.get("delta").and_then(Value::as_str)?,
     ))
-}
-
-fn response_field_str<'a>(frame: &'a Value, field: &str) -> Option<&'a str> {
-    frame
-        .get("response")
-        .and_then(|r| r.get(field))
-        .and_then(Value::as_str)
 }
 
 /// `incomplete_details.reason` → the terminal outcome, per pi's

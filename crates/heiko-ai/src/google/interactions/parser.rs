@@ -38,6 +38,7 @@ pub struct InteractionsParser {
     model: String,
     timestamp: Timestamp,
     started: bool,
+    response_id: Option<String>,
     accepted: bool,
     error_code: Option<String>,
     finished: bool,
@@ -56,6 +57,7 @@ impl InteractionsParser {
             model: model.into(),
             timestamp,
             started: false,
+            response_id: None,
             accepted: false,
             error_code: None,
             finished: false,
@@ -103,7 +105,7 @@ impl InteractionsParser {
         message: impl Into<String>,
         out: &mut Vec<AssistantEvent>,
     ) {
-        self.ensure_started(None, out);
+        self.ensure_started(out);
         // An error can cut the open block. Synthesizing ToolCallEnd here
         // would make an interrupted call look complete to a steering cut.
         self.active = None;
@@ -132,16 +134,12 @@ impl InteractionsParser {
         }
     }
 
-    fn ensure_started(
-        &mut self,
-        response_id: Option<String>,
-        out: &mut Vec<AssistantEvent>,
-    ) {
+    fn ensure_started(&mut self, out: &mut Vec<AssistantEvent>) {
         if !self.started {
             self.started = true;
             out.push(AssistantEvent::Start {
                 model: self.model.clone(),
-                response_id,
+                response_id: self.response_id.clone(),
                 timestamp: self.timestamp,
             });
         }
@@ -281,18 +279,48 @@ impl InteractionsParser {
         else {
             return self.emit_error("Missing Interactions event type", out);
         };
-        let response_id = event
-            .get("interaction")
-            .and_then(|i| i.get("id"))
-            .or_else(|| event.get("id"))
-            .and_then(Value::as_str)
-            .map(ToOwned::to_owned);
-        self.accepted |= response_id.is_some()
+        let interaction = event.get("interaction");
+        if let Some(usage) = interaction
+            .and_then(|i| i.get("usage"))
+            .and_then(Value::as_object)
+            .or_else(|| event.get("usage").and_then(Value::as_object))
+        {
+            self.accepted = true;
+            self.latest_usage = parse_usage(usage);
+        }
+        // Only an interaction envelope can supply a bare id. Individual
+        // steps and transport events have their own independent identities.
+        let id = match interaction {
+            Some(value) => value.get("id"),
+            None if matches!(
+                event_type,
+                "interaction.start"
+                    | "interaction.created"
+                    | "interaction.completed"
+                    | "interaction.complete"
+            ) =>
+            {
+                event.get("id")
+            }
+            None => None,
+        };
+        if let Err(reason) = crate::wire_json::bind_generation(
+            &mut self.response_id,
+            id,
+            event.get("interaction_id"),
+        ) {
+            return self.emit_error(reason, out);
+        }
+        self.accepted |= self.response_id.is_some()
             || matches!(
                 event_type,
-                "interaction.start" | "step.start" | "step.stop"
+                "interaction.created"
+                    | "interaction.start"
+                    | "interaction.status_update"
+                    | "step.start"
+                    | "step.stop"
             );
-        self.ensure_started(response_id.clone(), out);
+        self.ensure_started(out);
 
         // A new step cannot implicitly close a tool call. Incomplete
         // interactions still report Length so the runner can diagnose it.
@@ -342,15 +370,6 @@ impl InteractionsParser {
                     .or_else(|| {
                         error.get("code")?.as_u64().map(|code| code.to_string())
                     });
-                if let Some(usage) = event
-                    .get("interaction")
-                    .and_then(|v| v.get("usage"))
-                    .and_then(Value::as_object)
-                    .or_else(|| event.get("usage").and_then(Value::as_object))
-                {
-                    self.accepted = true;
-                    self.latest_usage = parse_usage(usage);
-                }
                 let msg = error
                     .get("message")
                     .and_then(Value::as_str)
@@ -518,20 +537,10 @@ impl InteractionsParser {
                 }
             }
             "step.stop" => {
-                if let Some(usage) =
-                    event.get("usage").and_then(Value::as_object)
-                {
-                    self.latest_usage = parse_usage(usage);
-                }
                 self.close_active(out);
             }
             "interaction.completed" | "interaction.complete" => {
                 let interaction = event.get("interaction").unwrap_or(event);
-                if let Some(usage) =
-                    interaction.get("usage").and_then(Value::as_object)
-                {
-                    self.latest_usage = parse_usage(usage);
-                }
                 let status = interaction
                     .get("status")
                     .and_then(Value::as_str)
@@ -570,7 +579,7 @@ impl InteractionsParser {
                 out.push(AssistantEvent::Done {
                     reason,
                     usage: self.latest_usage.clone(),
-                    response_id,
+                    response_id: self.response_id.take(),
                 });
             }
             _ => {}

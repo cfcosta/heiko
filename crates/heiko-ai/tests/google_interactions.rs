@@ -721,3 +721,50 @@ async fn interaction_start_without_an_id_still_acknowledges_a_generation() {
     );
     assert_eq!(budget.retry(Class::Retryable, 0.), None);
 }
+
+/// Bind the interaction id across status messages. An individual event
+/// or step may use an unrelated id, even before the first interaction id.
+#[test]
+fn status_updates_and_completions_agree_on_one_google_interaction() {
+    let created = json!({"event_type":"interaction.created","interaction":{}});
+    let status = json!({"event_type":"interaction.status_update","id":"event","interaction_id":"first"});
+    let done = json!({"event_type":"interaction.completed","interaction":{"status":"completed"}});
+    let read = |frames: Vec<Value>| {
+        let mut acc = Accumulator::new();
+        let mut parser = InteractionsParser::new("m", 1);
+        for frame in frames {
+            for event in parser.feed(sse_frame(&frame).as_bytes()) {
+                acc.push(event).unwrap();
+            }
+        }
+        acc.finish().unwrap()
+    };
+    for frames in [
+        vec![created.clone(), status.clone(), done.clone()],
+        vec![status.clone(), created.clone(), done.clone()],
+        vec![
+            created.clone(),
+            json!({"event_type":"interaction.complete","id":"first","status":"completed"}),
+        ],
+        vec![
+            json!({"event_type":"step.start","id":"step","step":{"type":"text","text":"ok"}}),
+            json!({"event_type":"step.stop"}),
+            status.clone(),
+            done.clone(),
+        ],
+    ] {
+        let message = read(frames);
+        assert_eq!(message.stop_reason, StopReason::Stop);
+        assert_eq!(message.response_id.as_deref(), Some("first"));
+    }
+    for conflict in [
+        json!({"event_type":"interaction.status_update","interaction_id":"second"}),
+        json!({"event_type":"interaction.completed","interaction_id":"second","interaction":{"id":"first","status":"completed"}}),
+        json!({"event_type":"interaction.start","interaction":{"id":false}}),
+        json!({"event_type":"interaction.complete","id":" ","status":"completed"}),
+    ] {
+        let message = read(vec![status.clone(), conflict, done.clone()]);
+        assert_eq!(message.stop_reason, StopReason::Error);
+        assert_eq!(message.response_id.as_deref(), Some("first"));
+    }
+}

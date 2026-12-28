@@ -1213,3 +1213,54 @@ fn function_fragments_require_the_open_call_and_its_identity() {
     assert_eq!(message.stop_reason, StopReason::ToolUse);
     assert_eq!(message.tool_calls().count(), 1);
 }
+
+/// A progress update can supply a late response id. Output-item and
+/// per-event ids never substitute for it. Closing a different generation
+/// is fatal even if the provider reports success or a transient error.
+#[test]
+fn progress_and_terminal_frames_agree_on_one_generation() {
+    let started = json!({"type":"response.created","response":{}});
+    let progress =
+        json!({"type":"response.in_progress","response":{"id":"first"}});
+    let done =
+        json!({"type":"response.completed","response":{"status":"completed"}});
+    for frames in [
+        vec![started.clone(), progress.clone(), done.clone()],
+        vec![
+            started.clone(),
+            json!({"type":"response.completed","response":{"status":"completed","id":"first"}}),
+        ],
+        vec![
+            progress.clone(),
+            started.clone(),
+            progress.clone(),
+            done.clone(),
+        ],
+    ] {
+        let message = run("m", 1, &frames).finish().unwrap();
+        assert_eq!(message.stop_reason, StopReason::Stop);
+        assert_eq!(message.response_id.as_deref(), Some("first"));
+    }
+    for conflict in [
+        json!({"type":"response.queued","response":{"id":"second"}}),
+        json!({"type":"response.created","response":{"id":"second"}}),
+        json!({"type":"response.output_text.delta","response_id":"second","delta":"other","output_index":0}),
+        json!({"type":"response.failed","response":{"id":"second","error":{"code":"server_error"}}}),
+        json!({"type":"response.completed","response":{"status":"completed","id":"first"},"response_id":"second"}),
+        json!({"type":"response.completed","response":{"status":"completed","id":true}}),
+        json!({"type":"response.completed","response":{"status":"completed","id":"  "}}),
+    ] {
+        let mut processor = StreamProcessor::new("m".into(), 1);
+        assert!(processor.push(&progress).is_empty());
+        let events = processor.push(&conflict);
+        assert!(
+            matches!(
+                events.as_slice(),
+                [AssistantEvent::Start {response_id:Some(id), ..}, AssistantEvent::Error {class:Class::Fatal,..}] if id=="first"
+            ),
+            "{events:?}"
+        );
+        assert!(processor.push(&done).is_empty());
+        assert_eq!(processor.response_id(), Some("first"));
+    }
+}

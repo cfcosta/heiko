@@ -337,3 +337,28 @@ fn a_stream_error_carries_the_usage_report_on_the_event() {
         }
     });
 }
+
+fn reject_mixed_generations(provider: Provider, id: &str) {
+    block_on_io(async {
+        let field = format!(r#""id":"{id}""#);
+        assert_eq!(provider.tool().matches(&field).count(), 2);
+        let mixed = provider.tool().replacen(&field, r#""id":"first""#, 1);
+        let trace = provider.drive(vec![MockReply::sse(mixed)]).await;
+        trace.failed_once();
+        assert_eq!(trace.outcome.usage.total_tokens, 26);
+        let Message::Assistant(response) = &trace.messages[1] else {
+            unreachable!()
+        };
+        assert_eq!(response.response_id.as_deref(), Some("first"));
+    });
+}
+
+#[test]
+fn google_cannot_complete_a_tool_under_a_different_generation() {
+    reject_mixed_generations(Provider::Google, "i1");
+}
+
+#[test]
+fn openrouter_cannot_complete_a_tool_under_a_different_generation() {
+    reject_mixed_generations(Provider::Router, "r1");
+}

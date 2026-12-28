@@ -21,6 +21,32 @@ pub(crate) fn parse(text: &str) -> serde_json::Result<Value> {
     serde_json::from_str::<Unique>(text).map(|value| value.0)
 }
 
+/// One streamed turn can describe a generation in a nested object or by
+/// its reference. Neither a tool's id nor a transport event id belongs here.
+/// Permit late and omitted ids, but never switch generations.
+pub(crate) fn bind_generation(
+    known: &mut Option<String>,
+    object_id: Option<&Value>,
+    reference: Option<&Value>,
+) -> Result<(), &'static str> {
+    for field in [object_id, reference].into_iter().flatten() {
+        if field.is_null() {
+            continue;
+        }
+        let Some(id) = field.as_str().filter(|id| !id.trim().is_empty()) else {
+            return Err("Invalid generation ID");
+        };
+        match known {
+            Some(bound) if bound != id => {
+                return Err("Generation ID changed mid-stream");
+            }
+            Some(_) => {}
+            None => *known = Some(id.to_owned()),
+        }
+    }
+    Ok(())
+}
+
 /// A tool preview can tolerate a partial escape. Dispatch requires a whole
 /// object. Keep a distinct diagnostic so an optional-argument tool cannot
 /// interpret a parse failure as its valid no-argument invocation.
