@@ -420,6 +420,14 @@ pub enum Request {
         #[cbor(n(1), with = "heiko_cbor_json::option")]
         value: Option<Value>,
     },
+    /// Prefill one plain input in this window, scoped to the caller.
+    #[n(28)]
+    Prefill {
+        #[n(0)]
+        field: String,
+        #[n(1)]
+        text: String,
+    },
     /// Keeps a value in this window only, including drafts with credentials.
     #[n(23)]
     LocalUi {
@@ -490,6 +498,7 @@ impl Request {
                 | Self::Copy(_)
                 | Self::Note(_)
                 | Self::SetupDone
+                | Self::Prefill { .. }
                 | Self::LocalUi { .. }
                 | Self::TransientUi { .. }
                 | Self::PageUi { .. }

@@ -477,8 +477,8 @@ impl ClientActionHost for RuneActionHost<'_> {
         });
     }
 
-    fn set_plugin_input(&mut self, key: String, text: String, multiline: bool) {
-        plugin_input_set(self.state, key, text, multiline);
+    fn set_plugin_input(&mut self, key: String, text: String, secure: bool) {
+        plugin_input_set(self.state, key, text, secure);
     }
 
     fn remove_plugin_input(&mut self, key: &str) {

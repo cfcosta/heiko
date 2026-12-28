@@ -88,16 +88,12 @@ fn the_form_offers_the_person_s_mcp_servers_that_are_on() {
 
 #[test]
 fn a_form_left_unnamed_takes_its_purpose_s_name() {
-    use heiko_agents::{
-        Act,
-        ui::{Form, FormState},
-    };
+    use heiko_agents::{Act, ui::Form};
     let form = Form {
         name: String::new(),
         purpose: "watch the advisories feed".into(),
         settings: heiko_agents::Settings::default(),
         servers: Default::default(),
-        state: FormState::Editing { error: None },
     };
     let suggested = suggest_name(&form.purpose);
     assert_eq!(form.chosen_name(), suggested);

@@ -7,14 +7,19 @@ use heiko_ui_plugin::client_surface::{
     ClientSurface,
     ClientSurfaceHost,
     ClientSurfaceOutput,
+    InputKind,
+    InputSlot,
+    PluginActionFinished,
     SurfaceRoute,
     canonical_digest as digest,
     display_capped as display,
+    plugin_input_key,
     str_field,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::{Form, NAME_INPUT, NEW, OVERVIEW, PURPOSE_INPUT};
 use crate::{Act, AgentId, NAME, Overview, ReasoningEffort, Setting, Settings};
 
 const CAPS: [u64; 5] = [250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
@@ -38,7 +43,83 @@ struct Row {
     choices: Vec<Choice>,
 }
 
+const CREATE: &str = "registration";
+
+#[derive(Default, Serialize, Deserialize)]
+enum Phase {
+    #[default]
+    Editing,
+    Rejected(String),
+    Submitting {
+        request: String,
+        draft: String,
+    },
+}
+
+/// Registration lives in this window. Only the submitted action crosses
+/// the bridge. A reply belongs to its own request even after navigation.
+#[derive(Default, Serialize, Deserialize)]
+struct Registration {
+    settings: Settings,
+    servers: BTreeSet<String>,
+    phase: Phase,
+}
+
+fn input(field: &str) -> String {
+    plugin_input_key(NAME, field, false)
+}
+
+fn text(host: &dyn ClientSurfaceHost) -> (String, String) {
+    (
+        host.plugin_input_text(&input(NAME_INPUT)),
+        host.plugin_input_text(&input(PURPOSE_INPUT)),
+    )
+}
+
+fn servers(host: &dyn ClientSurfaceHost) -> BTreeSet<String> {
+    let mcp = host.catalog_plugin_data("heiko-mcp");
+    super::mcp_servers(mcp.as_ref().map(|data| data.json()))
+        .into_iter()
+        .collect()
+}
+
+fn creating(host: &dyn ClientSurfaceHost) -> bool {
+    matches!(host.route(), SurfaceRoute::Plugin { plugin, page, params }
+        if plugin == NAME && page == NEW && params.is_empty())
+}
+
+impl Registration {
+    fn update(self, host: &mut dyn ClientActionHost) {
+        host.save_local_ui(NAME, CREATE, &self);
+    }
+
+    fn submit(mut self, host: &mut dyn ClientActionHost) {
+        let (name, purpose) = text(host);
+        let form = Form {
+            name,
+            purpose,
+            settings: self.settings.clone(),
+            servers: self.servers.clone(),
+        };
+        let act = match form.act() {
+            Ok(act) => act,
+            Err(error) => {
+                self.phase = Phase::Rejected(error);
+                return self.update(host);
+            }
+        };
+        let request = host.next_request_id();
+        self.phase = Phase::Submitting {
+            request: request.clone(),
+            draft: digest((&form.name, &form.purpose)),
+        };
+        self.update(host);
+        host.emit_plugin_act_with_request(NAME, json!(act), Some(request));
+    }
+}
+
 enum Target {
+    New(Registration),
     Agent(AgentId),
     Defaults(Settings),
 }
@@ -59,7 +140,7 @@ impl Page {
         else {
             return None;
         };
-        if plugin != NAME || page != "settings" {
+        if plugin != NAME || (page != "settings" && !creating(host)) {
             return None;
         }
         let data = host.plugin_data::<Overview>(NAME).unwrap_or_default();
@@ -80,17 +161,33 @@ impl Page {
                     }
                     _ => Settings::default(),
                 };
-                (
-                    Target::Defaults(defaults.clone()),
-                    "New agent defaults".into(),
-                    defaults,
-                )
+                if page == NEW {
+                    let mut registration = host
+                        .local_ui::<Option<Registration>>(NAME, CREATE)
+                        .unwrap_or(Registration {
+                            settings: defaults,
+                            ..Registration::default()
+                        });
+                    let available = servers(host);
+                    registration
+                        .servers
+                        .retain(|name| available.contains(name));
+                    let settings = registration.settings.clone();
+                    (Target::New(registration), "New agent".into(), settings)
+                } else {
+                    (
+                        Target::Defaults(defaults.clone()),
+                        "New agent defaults".into(),
+                        defaults,
+                    )
+                }
             }
             None => return None,
         };
         // Bind the choice to its owner. Global writes replace the entire
         // record, so they must also refer to the same settings revision.
         let scope = match &target {
+            Target::New(_) => NEW.into(),
             Target::Agent(id) => id.to_string(),
             Target::Defaults(defaults) => digest(defaults),
         };
@@ -185,6 +282,10 @@ impl Page {
             return;
         };
         match self.target {
+            Target::New(mut form) => {
+                selected.change.apply(&mut form.settings);
+                form.update(host);
+            }
             Target::Agent(agent) => host.emit_plugin_act(
                 NAME,
                 json!(Act::Configure {
@@ -216,11 +317,49 @@ impl ClientSurface for AgentSettingsSurface {
         host: &dyn ClientSurfaceHost,
     ) -> Option<ClientSurfaceOutput> {
         let page = Page::read(host)?;
-        Some(ClientSurfaceOutput::view_only(json!({
-            "revision":digest((&page.title,&page.rows)),
+        let mut view = json!({
             "title":page.title,
             "rows":page.rows,
-        })))
+        });
+        let mut slots = Vec::new();
+        if let Target::New(form) = page.target {
+            let mut creation = json!({});
+            if matches!(form.phase, Phase::Submitting { .. }) {
+                creation["pending"] = json!(true);
+            } else {
+                if let Phase::Rejected(error) = form.phase {
+                    creation["error"] = json!(error);
+                }
+                creation["servers"] = json!(servers(host).into_iter().map(|name|
+                    json!({"name": name, "granted":form.servers.contains(&name)})
+                ).collect::<Vec<_>>());
+                slots.push(
+                    InputSlot {
+                        field_key: input(NAME_INPUT),
+                        dom_key: NAME_INPUT,
+                        label: "Name",
+                        placeholder: "Optional, e.g. release-bot",
+                        kind: InputKind::Line,
+                        on_change: None,
+                    }
+                    .mount(),
+                );
+                slots.push(
+                    InputSlot {
+                        field_key: input(PURPOSE_INPUT),
+                        dom_key: PURPOSE_INPUT,
+                        label: "What it should do",
+                        placeholder: "Review pull requests",
+                        kind: InputKind::Paragraph,
+                        on_change: None,
+                    }
+                    .mount(),
+                );
+            }
+            view["creation"] = creation;
+        }
+        view["revision"] = json!(digest(&view));
+        Some(ClientSurfaceOutput::with_slots(view, slots))
     }
 
     fn dispatch(
@@ -229,14 +368,69 @@ impl ClientSurface for AgentSettingsSurface {
         payload: &Value,
         host: &mut dyn ClientActionHost,
     ) -> bool {
-        if kind != "agent_settings_select" {
+        if !matches!(
+            kind,
+            "agent_settings_select" | "agent_create" | "agent_server_toggle"
+        ) {
             return false;
         }
-        if let Some(id) = str_field(payload, "choice_id")
-            && let Some(page) = Page::read(host)
+        let Some(page) = Page::read(host) else {
+            return true;
+        };
+        if let Target::New(form) = &page.target
+            && matches!(form.phase, Phase::Submitting { .. })
         {
-            page.apply(id, host);
+            return true;
+        }
+        if kind == "agent_settings_select" {
+            if let Some(id) = str_field(payload, "choice_id") {
+                page.apply(id, host);
+            }
+        } else if let Target::New(mut form) = page.target {
+            if kind == "agent_create" {
+                form.submit(host);
+            } else if let Some(server) = str_field(payload, "name")
+                && servers(host).contains(server)
+            {
+                if !form.servers.remove(server) {
+                    form.servers.insert(server.into());
+                }
+                form.update(host);
+            }
         }
         true
+    }
+
+    fn on_plugin_action_finished(
+        &self,
+        event: &PluginActionFinished,
+        host: &mut dyn ClientActionHost,
+    ) {
+        if event.plugin != NAME {
+            return;
+        }
+        let mut form: Registration = host.local_ui(NAME, CREATE);
+        let Phase::Submitting { request, draft } = &form.phase else {
+            return;
+        };
+        if *request != event.request {
+            return;
+        }
+        if let Some(error) = &event.error {
+            form.phase = Phase::Rejected(error.clone());
+            form.update(host);
+        } else if *draft != digest(text(host)) {
+            // A new /agent command arrived while this registration was pending.
+            form.phase = Phase::Editing;
+            form.update(host);
+        } else {
+            host.local_ui_remove(NAME, CREATE);
+            for field in [NAME_INPUT, PURPOSE_INPUT] {
+                host.remove_plugin_input(&input(field));
+            }
+            if creating(host) {
+                host.navigate_plugin(NAME, OVERVIEW, Default::default());
+            }
+        }
     }
 }

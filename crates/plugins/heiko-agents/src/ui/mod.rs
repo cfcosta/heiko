@@ -6,8 +6,6 @@
 
 pub mod client_surface;
 
-use std::sync::Arc;
-
 use heiko_agent::tool::RunId;
 use heiko_ui_data::{assets::Icon, theme::Tone};
 use heiko_ui_plugin::{
@@ -21,10 +19,9 @@ use heiko_ui_plugin::{
     UiPlugin,
     ViewCx,
     points::{self, AtApp, AtProject, AtRun, InboxItem, InboxMark, InboxOpen},
-    tree::{self, Node, draft_key},
-    view::PageUpdate,
+    tree::{self, Node},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{Act, Agent, COMMAND, NAME, Overview, Settings, Status};
 
@@ -56,69 +53,6 @@ pub struct AgentsUi;
 /// what it should do.
 pub const NAME_INPUT: &str = "new-agent-name";
 pub const PURPOSE_INPUT: &str = "new-agent-purpose";
-/// The fields of a secret to save from an agent's panel.
-pub const SECRET_NAME_INPUT: &str = "agent-secret-name";
-pub const SECRET_VALUE_INPUT: &str = "agent-secret-value";
-
-/// The UI state keys of the form's choices: its model (none for the
-/// default), cap, window and MCP servers; the agent the host made,
-/// until its conversation opens; and why the host could not make it.
-pub const MODEL: &str = "new-agent.model";
-pub const CAP: &str = "new-agent.cap";
-pub const WINDOW: &str = "new-agent.window";
-pub const SERVERS: &str = "new-agent.servers";
-pub const MAKING: &str = "new-agent.making";
-pub const ERROR: &str = "new-agent.error";
-
-/// The trees' actions. [`ACT`] carries out the [`Act`] its arguments
-/// hold.
-pub(crate) const ACT: &str = "act";
-/// Opens the page its arguments name.
-pub(crate) const GO: &str = "go";
-/// Opens the run its arguments name: `{ "run": id }`.
-pub(crate) const OPEN: &str = "open";
-/// Sets a key of the UI state: `{ "key", "value" }`, a null value
-/// forgetting it.
-pub(crate) const SET: &str = "set";
-/// Asks the host to make the agent the form describes.
-pub(crate) const START: &str = "start";
-/// Saves the secret the panel's fields hold: Enter in its value sends
-/// `save-secret:<agent>`, the name coming from its field's draft.
-pub(crate) const SAVE_SECRET: &str = "save-secret";
-/// Answers a question with its field's draft: `{ "agent", "notice",
-/// "answer" }`; Enter in the field sends `answer:<agent>/<notice>`.
-pub(crate) const ANSWER: &str = "answer";
-
-/// The input of the answer to `agent`'s question `notice`.
-pub(crate) fn answer_input(agent: &str, notice: &str) -> String {
-    format!("agent-answer-{agent}-{notice}")
-}
-
-/// Lifecycle state of the New agent form: either being edited (possibly
-/// displaying the last submission error) or waiting for the host to finish
-/// creating `name` and open its conversation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FormState {
-    Editing { error: Option<String> },
-    Submitting { name: String },
-}
-
-/// A [`Form`] witnessed to be in [`FormState::Editing`]: only an editing
-/// form can be submitted to the host.
-#[derive(Debug, Clone, Copy)]
-pub struct EditingForm<'a>(&'a Form);
-
-impl<'a> EditingForm<'a> {
-    /// What Start asks of the host, `taken` when an agent has the name
-    /// already.
-    pub fn start(self, taken: bool) -> Result<Act, String> {
-        if taken {
-            return Err("An agent has this name already.".into());
-        }
-        self.0.act()
-    }
-}
-
 /// The New agent form as the UI state holds it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Form {
@@ -128,76 +62,9 @@ pub struct Form {
     pub settings: Settings,
     /// The person's MCP servers it starts with.
     pub servers: std::collections::BTreeSet<String>,
-    /// Whether the form is being edited or waiting on the host.
-    pub state: FormState,
 }
 
 impl Form {
-    /// The form in `view`'s UI state.
-    pub fn of(view: &ViewCx<'_, AgentsUi>) -> Self {
-        let defaults = view.settings;
-        let text = |key: &str| {
-            view.ui_value(key)
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
-        let state = match view
-            .transient_ui_value(MAKING)
-            .and_then(|pending| pending["data"]["name"].as_str())
-            .map(str::to_owned)
-        {
-            Some(name) => FormState::Submitting { name },
-            None => FormState::Editing {
-                error: view
-                    .transient_ui_value(ERROR)
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            },
-        };
-        Self {
-            name: text(&draft_key(NAME_INPUT)).unwrap_or_default(),
-            purpose: text(&draft_key(PURPOSE_INPUT)).unwrap_or_default(),
-            settings: Settings {
-                model: text(MODEL).or_else(|| defaults.model.clone()),
-                effort: defaults.effort,
-                daily_cap: view
-                    .ui_value(CAP)
-                    .and_then(Value::as_u64)
-                    .unwrap_or(defaults.daily_cap),
-                window_secs: view
-                    .ui_value(WINDOW)
-                    .and_then(Value::as_u64)
-                    .unwrap_or(defaults.window_secs),
-            },
-            servers: view
-                .ui_value(SERVERS)
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(|server| server.as_str().map(str::to_owned))
-                .collect(),
-            state,
-        }
-    }
-
-    /// Returns a handle to submit the form when it is in
-    /// [`FormState::Editing`], or `None` while [`FormState::Submitting`].
-    pub fn editing(&self) -> Option<EditingForm<'_>> {
-        match self.state {
-            FormState::Editing { .. } => Some(EditingForm(self)),
-            FormState::Submitting { .. } => None,
-        }
-    }
-
-    fn draft(&self) -> Value {
-        json!({
-            "name": self.name,
-            "purpose": self.purpose,
-            "settings": self.settings,
-            "servers": self.servers,
-        })
-    }
-
     /// The name the purpose gives, for a form whose name is left empty.
     pub fn suggested(&self) -> String {
         if self.purpose.trim().is_empty() {
@@ -229,135 +96,6 @@ impl Form {
     }
 }
 
-/// Clear a submitted draft after registration.
-pub(crate) fn reset(handle: &Handle) {
-    for key in [
-        draft_key(NAME_INPUT),
-        draft_key(PURPOSE_INPUT),
-        MODEL.into(),
-        CAP.into(),
-        WINDOW.into(),
-        SERVERS.into(),
-    ] {
-        handle.set_ui(key, None);
-    }
-}
-
-/// What the trees' buttons and inputs do: the form and the panel's
-/// secret name are read again from `view`'s UI state.
-pub(crate) fn on_action(
-    action: &str,
-    args: &Value,
-    view: &mut ViewCx<'_, AgentsUi>,
-) {
-    let handle = &view.handle;
-    let text =
-        |key: &str| args.get(key).and_then(Value::as_str).map(str::to_owned);
-    if let Some(at) = action.strip_prefix(&format!("{ANSWER}:")) {
-        // Enter in a question's field: `<agent>/<notice>`, a name having
-        // no slash.
-        let answer = text("text").unwrap_or_default().trim().to_owned();
-        if let Some((agent, notice)) = at.split_once('/')
-            && let Ok(agent) = crate::AgentId::try_from(agent.to_owned())
-            && !answer.is_empty()
-        {
-            handle.act(Act::Answer {
-                agent,
-                notice: notice.to_owned(),
-                answer,
-            });
-        }
-        return;
-    }
-    // Enter in the secret's value: the agent comes with the action, the
-    // name from its field, the value only from the input.
-    if let Some(agent) = action.strip_prefix(&format!("{SAVE_SECRET}:")) {
-        let name = view
-            .ui_value(&draft_key(SECRET_NAME_INPUT))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
-        let Some(value) = text("text") else { return };
-        if name.is_empty() || value.is_empty() {
-            return;
-        }
-        let Ok(agent) = crate::AgentId::try_from(agent.to_owned()) else {
-            return;
-        };
-        handle.act(Act::SetSecret { agent, name, value });
-        handle.set_ui(draft_key(SECRET_NAME_INPUT), None);
-        return;
-    }
-    match action {
-        ACT => {
-            if let Ok(act) = serde_json::from_value::<Act>(args.clone()) {
-                handle.act(act);
-            }
-        }
-        GO => {
-            if let Some(page) = text("page") {
-                handle.navigate(Link::page(page));
-            }
-        }
-        OPEN => {
-            if let Some(run) = text("run") {
-                handle.open_run(&RunId(Arc::from(run.as_str())));
-            }
-        }
-        SET => {
-            if let Some(key) = text("key") {
-                let value = args.get("value").filter(|value| !value.is_null());
-                handle.set_ui(key, value.cloned());
-            }
-        }
-        START => {
-            let form = Form::of(view);
-            let Some(editing) = form.editing() else {
-                return;
-            };
-            let taken = view.data.agent(&form.chosen_name()).is_some();
-            match editing.start(taken) {
-                Ok(act) => {
-                    handle.set_page_ui(ERROR, None);
-                    handle.track_action(
-                        act,
-                        MAKING,
-                        json!({
-                            "name": form.chosen_name(),
-                            "draft": form.draft(),
-                        }),
-                    );
-                }
-                Err(error) => {
-                    handle.set_page_ui(ERROR, Some(Value::String(error)))
-                }
-            }
-        }
-        ANSWER => {
-            let (Some(agent), Some(notice), Some(answer)) =
-                (text("agent"), text("notice"), text("answer"))
-            else {
-                return;
-            };
-            let answer = answer.trim().to_owned();
-            if answer.is_empty() {
-                return;
-            }
-            handle.set_ui(draft_key(&answer_input(&agent, &notice)), None);
-            let Ok(agent) = crate::AgentId::try_from(agent) else {
-                return;
-            };
-            handle.act(Act::Answer {
-                agent,
-                notice,
-                answer,
-            });
-        }
-        _ => {}
-    }
-}
-
 impl UiPlugin for AgentsUi {
     type State = ();
     type Data = Overview;
@@ -368,67 +106,11 @@ impl UiPlugin for AgentsUi {
         NAME
     }
 
-    fn page_updated(
-        &self,
-        page: &str,
-        event: PageUpdate<'_>,
-        view: &mut ViewCx<'_, Self>,
-    ) {
-        if page != NEW {
-            return;
-        }
-        let Some(mut pending) = view.transient_ui_value(MAKING).cloned() else {
-            return;
-        };
-        let handle = &view.handle;
-        if let PageUpdate::ActionFinished { request, error } = event {
-            if pending["request"].as_str() != Some(request)
-                || pending["data"]["accepted"] == true
-            {
-                return;
-            }
-            if let Some(error) = error {
-                handle.set_page_ui(MAKING, None);
-                handle.set_page_ui(ERROR, Some(json!(error)));
-                return;
-            }
-            pending["data"]["accepted"] = Value::Bool(true);
-        } else if !matches!(event, PageUpdate::DataChanged) {
-            return;
-        }
-        if pending["data"]["accepted"] != true {
-            return;
-        }
-        let Some(name) = pending["data"]["name"].as_str() else {
-            return;
-        };
-        if view.data.agent(name).is_none() {
-            handle.set_page_ui(MAKING, Some(pending));
-            return;
-        };
-
-        handle.set_page_ui(MAKING, None);
-        handle.set_page_ui(ERROR, None);
-        if Form::of(view).draft() == pending["data"]["draft"] {
-            reset(handle);
-        }
-        handle.navigate(Link::page(OVERVIEW));
-    }
-
-    /// Every button, switch and input of its trees.
+    /// Only an explicit chat request opens a session.
     fn reply(&self, reply: Value, handle: &Handle) {
         if let Some(run) = reply["run"].as_str() {
             handle.open_run(&RunId(run.into()));
         }
-    }
-
-    fn on_action(
-        &self,
-        action: &str,
-        args: &Value,
-        view: &mut ViewCx<'_, Self>,
-    ) {
-        on_action(action, args, view);
     }
 
     fn declaration(&self) -> heiko_ui_plugin::Declaration {
@@ -622,12 +304,12 @@ pub fn inbox_items(agent: &Agent) -> Vec<InboxItem> {
 
 /// `/agent <purpose>`: the New agent form, filled in from what follows.
 fn new_agent(args: &str, view: &mut ViewCx<'_, AgentsUi>) {
-    let purpose = args.trim().to_owned();
-    view.handle.set_ui(ERROR, None);
-    view.handle.set_ui(
-        draft_key(PURPOSE_INPUT),
-        (!purpose.is_empty()).then(|| json!(purpose)),
-    );
+    if !args.trim().is_empty() {
+        view.handle.request(heiko_ui_plugin::Request::Prefill {
+            field: PURPOSE_INPUT.into(),
+            text: args.trim().to_owned(),
+        });
+    }
     view.handle.navigate(Link::page(NEW));
 }
 

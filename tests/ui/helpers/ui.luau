@@ -172,17 +172,6 @@ function ui.write_composer(app, text)
 	app:type(text)
 end
 
-function ui.focus_agent_field(app, label)
-	local field = app:agent_form("field", { label = label })
-	app:assert_hittable(field)
-	app:click(field)
-end
-
-function ui.type_into_agent_field(app, label, value)
-	ui.focus_agent_field(app, label)
-	app:type(value)
-end
-
 function ui.probed(app, kind, prefix)
 	local out = {}
 	for _, el in ipairs(app:elements()) do

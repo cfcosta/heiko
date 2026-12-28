@@ -24,77 +24,86 @@ local function choose_option(app, label)
 	ui.click_button(app, label)
 end
 
-local function submit_agent_form(app, caption)
-	ui.click_button(app, caption)
-	app:assert_text("Starting it…")
-	t.equal(ui.button_id(app, "Start it"), nil)
-	t.equal(ui.button_id(app, "Try again"), nil)
-	local pending = app:agent_form("review")
-	t.equal(#pending, 1)
-	local req = pending[1].request
-	t.equal(req.method, "create")
-	local control = "effect-confirm-" .. req.id
-	app:assert_hittable(control)
-	app:click(control)
-	local decisions = app:agent_form("decision")
-	t.equal(#decisions, 1)
-	t.equal(decisions[1].id, req.id)
-	t.equal(decisions[1].confirmed, true)
-	return req
+local fixtures = require("fixtures")
+
+local function registration(app)
+	app:open("agents")
+	app:host_update(fixtures.catalog({
+		projects = { { id = "personal", name = "Personal" } },
+		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
+		plugin_data = {
+			["heiko-agents"] = {
+				agents = fixtures.empty,
+				models = { "model-a", "model-b" },
+				default_model = "model-a",
+			},
+			["heiko-mcp"] = { servers = {
+				{ name = "reviews", enabled = true },
+				{ name = "disabled", enabled = false },
+				{ name = "private", enabled = true },
+			} },
+		},
+	}))
+	ui.click_button(app, "New agent")
+	ui.assert_default_root(app)
+	app:take_events()
 end
 
-t.screen_property("agent workflow keeps configuration across create rejection and retry", function(draw, app)
-	local phone = draw(g.booleans())
-	local model = draw(g.sampled_from({ "gpt-6.2-sol", "gpt-6.1-mini", "gpt-5.4", "gpt-5.4-mini" }))
-	local caps = { ["250k"] = "250000", ["500k"] = "500000", ["1M"] = "1000000", ["2M"] = "2000000", ["5M"] = "5000000" }
-	local windows = { ["10 s"] = "10", ["30 s"] = "30", ["1 min"] = "60", ["5 min"] = "300" }
-	local cap = draw(g.sampled_from({ "250k", "500k", "1M", "2M", "5M" }))
-	local window = draw(g.sampled_from({ "10 s", "30 s", "1 min", "5 min" }))
-	if phone then app:phone() else app:desktop() end
-	app:open("agents")
-	click(app, "New agent")
-	app:seed_catalog({
-		projects = { { id = "personal", name = "Heiko" } },
-		models = {
-			{ id = "gpt-6.2-sol" },
-			{ id = "gpt-6.1-mini" },
-			{ id = "gpt-5.4" },
-			{ id = "gpt-5.4-mini" },
-		},
-		default_model = "gpt-6.2-sol",
-	})
-	app:agent_form("reconnect")
-	t.equal(ui.button_id(app, "Start it"), nil)
-	local name_field = app:agent_form("field", { label = "Name" })
-	click(app, name_field)
-	app:type("test-agent")
-	local purpose_field = app:agent_form("field", { label = "What it should do" })
-	click(app, purpose_field)
-	app:type("review my tests")
-	choose_option(app, model)
-	choose_option(app, cap)
-	choose_option(app, window)
-	local first_id = nil
-	for attempt = 1, 2 do
-		local req = submit_agent_form(app, if attempt == 1 then "Start it" else "Try again")
-		t.equal(req.arguments.name, "test-agent")
-		t.equal(req.arguments.purpose, "review my tests")
-		t.equal(req.arguments.model, model)
-		t.equal(req.arguments.daily_cap, caps[cap])
-		t.equal(req.arguments.window_secs, windows[window])
-		if attempt == 1 then
-			first_id = req.id
-			if phone then app:desktop() else app:phone() end
-			app:assert_text("Starting it…")
-			t.equal(ui.button_id(app, "Start it"), nil)
-			t.equal(ui.button_id(app, "Try again"), nil)
-			t.equal(app:agent_form("reply", { id = req.id }), true)
-			app:assert_text("The agent could not be started.")
-		else
-			t.equal(req.id == first_id, false)
-		end
-	end
-end, { cases = 12 })
+local function finish(app, request, error_message)
+	app:host_update({ PluginActionFinished = {
+		plugin = "heiko-agents", request = request, error = error_message,
+	} })
+end
+
+for _, width in { 390, 1440 } do
+	t.screen("create an idle agent and retry its own rejected request at " .. width, function(app)
+		app:resize(width, 940)
+		registration(app)
+		app:assert_layout_clean()
+		click(app, "new-agent-name")
+		app:type("test-agent")
+		click(app, "new-agent-purpose")
+		app:type("review my tests")
+		t.equal(ui.find_button(app, "disabled"), nil)
+		ui.click_button(app, "reviews")
+		choose_option(app, "model-b")
+		choose_option(app, "high")
+		choose_option(app, "2M")
+		choose_option(app, "1 min")
+		actions(app, "heiko-agents", 0)
+
+		ui.click_button(app, "Create agent")
+		local act, request = actions(app, "heiko-agents", 1)
+		t.equal(act.act, "create")
+		t.equal(act.name, "test-agent")
+		t.equal(act.purpose, "review my tests")
+		t.equal(act.settings.model, "model-b")
+		t.equal(act.settings.effort, "high")
+		t.equal(act.settings.daily_cap, 2000000)
+		t.equal(act.settings.window_secs, 60)
+		t.equal(#act.servers, 1)
+		t.equal(act.servers[1], "reviews")
+		t.equal(type(request), "string")
+		app:resize(if width == 390 then 1440 else 390, 940)
+		finish(app, "stale", "Wrong registration")
+		app:assert_text("Creating agent…")
+		t.equal(ui.find_button(app, "Create agent"), nil)
+
+		finish(app, request, "The name is taken.")
+		app:assert_text("The name is taken.")
+		ui.click_button(app, "Try again")
+		local retry, next_request = actions(app, "heiko-agents", 1)
+		t.equal(next_request == request, false)
+		t.equal(retry, act)
+		finish(app, request, nil)
+		app:assert_text("Creating agent…")
+		finish(app, next_request, nil)
+		ui.click_button(app, "New agent")
+		ui.click_button(app, "Create agent")
+		actions(app, "heiko-agents", 0)
+		t.equal(ui.find_button(app, "✓ reviews"), nil)
+	end)
+end
 
 local function open_schedule_inspector(app)
 	if not ui.find_button(app, "Follow-ups") then

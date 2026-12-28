@@ -5,6 +5,7 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use heiko_ui_client::operation::OperationId;
+pub use heiko_ui_plugin::client_surface::plugin_input_key;
 use heiko_ui_plugin::{
     CardInfo,
     Env,
@@ -32,18 +33,6 @@ use serde_json::{Value, json};
 pub(crate) use crate::plugin_draw::{TreeScope, plugin_tree_scoped};
 pub use crate::plugin_draw::{drawn_point, plugin_tree};
 use crate::state::{DesktopAction, RuneShellState};
-
-/// Key of a plugin input's local edit buffer in
-/// [`RuneShellState::plugin_inputs`]. Secret inputs live under a `secret:`
-/// namespace so [`with_plugin`] never projects them into the plugin's
-/// `ui_state`, and remote Class A deltas for the plain key never reach them.
-pub fn plugin_input_key(plugin: &str, key: &str, secret: bool) -> String {
-    if secret {
-        format!("{plugin}:secret:{key}")
-    } else {
-        format!("{plugin}:{key}")
-    }
-}
 
 /// The `ui_state` key a buffered plugin input projects to, if any: only
 /// non-secret `.draft` inputs of `plugin`.
@@ -620,6 +609,10 @@ pub fn apply_plugin_request(
                 },
             );
             queue_plugin_action(state, plugin, action, Some(request));
+        }
+        Request::Prefill { field, text } => {
+            let key = plugin_input_key(plugin, &field, false);
+            state.plugin_inputs.insert(key, rune::TextEdit::new(text));
         }
         Request::LocalUi { key, value } => {
             set_local_ui(state, plugin, key, value);

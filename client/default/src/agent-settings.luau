@@ -53,7 +53,12 @@ local function render_row(row: heiko.AgentSettingsRow, compact: boolean): heiko.
 	}, "small")
 end
 
-local function render(view: heiko.AgentSettings, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
+local function render(
+	view: heiko.AgentSettings,
+	window: heiko.Window,
+	_nav: heiko.Navigation,
+	children: { [string]: heiko.Piece }
+): heiko.Piece
 	local data: any = if window ~= nil
 			and (window :: any).state ~= nil
 			and (window :: any).state.agent_settings ~= nil
@@ -61,6 +66,41 @@ local function render(view: heiko.AgentSettings, window: heiko.Window, _nav: hei
 		else view
 	local compact = window.viewport.width < 720
 	local items: { heiko.Piece } = {}
+	local creation = data.creation
+	if creation then
+		if creation.pending then
+			return ui.with_header(kit.heading(data.title), kit.caption("Creating agent…", "info"))
+		end
+		table.insert(items, kit.body("Name"))
+		table.insert(items, assert(children["native/new-agent-name"]))
+		table.insert(items, kit.body("What it should do"))
+		table.insert(items, assert(children["native/new-agent-purpose"]))
+		if creation.error then
+			table.insert(items, kit.caption(creation.error, "bad"))
+		end
+		table.insert(
+			items,
+			ui.button(if creation.error then "Try again" else "Create agent", { kind = "agent_create" }, "agent-create")
+		)
+		table.insert(items, kit.caption("Creating an agent leaves it idle. Open a chat when you need it.", "neutral"))
+		if #creation.servers > 0 then
+			table.insert(items, kit.body("MCP access"))
+			for _, server in creation.servers do
+				local caption = if server.granted then "✓ " .. server.name else server.name
+				table.insert(
+					items,
+					ui.style(
+						ui.button(
+							caption,
+							{ kind = "agent_server_toggle", name = server.name },
+							"agent-server-" .. server.name
+						),
+						{ selected = server.granted, accessible_name = caption }
+					)
+				)
+			end
+		end
+	end
 	for _, row in data.rows do
 		table.insert(items, render_row(row, compact))
 	end

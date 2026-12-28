@@ -373,8 +373,8 @@ pub trait ClientActionHost: ClientSurfaceHost {
     ) {
         let _ = (plugin, page, params);
     }
-    fn set_plugin_input(&mut self, key: String, text: String, multiline: bool) {
-        let _ = (key, text, multiline);
+    fn set_plugin_input(&mut self, key: String, text: String, secure: bool) {
+        let _ = (key, text, secure);
     }
     fn remove_plugin_input(&mut self, key: &str) {
         let _ = key;
