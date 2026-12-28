@@ -10,7 +10,7 @@ use std::path::Path;
 
 use heiko_luau_plugins::{
     files::Files,
-    runtime::{Context, Hook, Loaded, NoReach, SearchRef, WithFiles, load},
+    runtime::{Context, Hook, Loaded, NoReach, WithFiles, load},
     search::SearchIndex,
 };
 use heiko_testing::block_on_io;
@@ -72,9 +72,9 @@ pub fn read(person: Option<&Path>, package: Option<&Path>) -> Skills {
         store: None,
         app_store: None,
         search: None,
-        app_search: Some(SearchRef(std::sync::Arc::new(
+        app_search: Some(std::sync::Arc::new(
             SearchIndex::in_memory().unwrap(),
-        ))),
+        )),
         job: None,
     };
     let call = |hook: Hook| {

@@ -5,7 +5,7 @@
 use heiko_luau_plugins::{
     agent::Active,
     files::Files,
-    runtime::{Context, SearchRef},
+    runtime::Context,
     search::SearchIndex,
 };
 use heiko_testing::block_on_io;
@@ -40,9 +40,9 @@ fn the_host_draws_its_commands_page_and_folders() {
         store: None,
         app_store: None,
         search: None,
-        app_search: Some(SearchRef(std::sync::Arc::new(
+        app_search: Some(std::sync::Arc::new(
             SearchIndex::in_memory().unwrap(),
-        ))),
+        )),
         job: None,
     };
     let view = block_on_io(heiko_luau_plugins::registry::app_view(

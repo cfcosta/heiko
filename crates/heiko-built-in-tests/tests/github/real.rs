@@ -41,7 +41,7 @@ fn a_device_sign_in_keeps_the_token_past_the_plugin() {
     luau.call(Hook::Job("sign_in".into()), json!(null)).unwrap();
     assert_eq!(luau.kept().as_deref(), Some("gho_secret"));
     // In nothing the plugin keeps.
-    let kept = block_on_io(luau.store.0.everything()).unwrap();
+    let kept = block_on_io(luau.store.everything()).unwrap();
     assert!(!format!("{kept:?}").contains("gho_secret"), "{kept:?}");
     let app = luau.call(Hook::App, json!(null)).unwrap();
     assert_eq!(

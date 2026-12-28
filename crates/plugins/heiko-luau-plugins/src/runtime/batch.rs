@@ -63,10 +63,10 @@ impl<'a> Plan<'a> {
             CommandOp::Store(scope, kind) => {
                 let kv = match scope {
                     DataScope::Current => {
-                        host.store.as_ref().ok_or_else(denied)?.0.clone()
+                        host.store.clone().ok_or_else(denied)?
                     }
                     DataScope::App => {
-                        host.app_store.as_ref().ok_or_else(denied)?.0.clone()
+                        host.app_store.clone().ok_or_else(denied)?
                     }
                     DataScope::Owner => {
                         job()?.stores.of(name, requested_owner(call)?).await?
@@ -79,10 +79,10 @@ impl<'a> Plan<'a> {
             CommandOp::Search(scope, kind) => {
                 let index = match scope {
                     DataScope::Current => {
-                        host.search.as_ref().ok_or_else(denied)?.0.clone()
+                        host.search.clone().ok_or_else(denied)?
                     }
                     DataScope::App => {
-                        host.app_search.as_ref().ok_or_else(denied)?.0.clone()
+                        host.app_search.clone().ok_or_else(denied)?
                     }
                     DataScope::Owner => job()?
                         .searches

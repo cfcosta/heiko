@@ -12,7 +12,7 @@
 use std::sync::{Arc, Mutex};
 
 use heiko_luau_plugins::{
-    runtime::{Context, Hook, JobRef, Loaded, NoReach, StoreRef, load},
+    runtime::{Context, Hook, JobRef, Loaded, NoReach, load},
     store::Stores,
 };
 use heiko_testing::block_on_io;
@@ -54,7 +54,11 @@ fn owner_of(run: &str) -> &'static str {
 
 /// What a chat's hook has in `owner`: its run, its workspace and its
 /// store there.
-fn in_chat(owner: &str, now: &Value, kv: StoreRef) -> Context {
+fn in_chat(
+    owner: &str,
+    now: &Value,
+    kv: Arc<heiko_luau_plugins::store::Kv>,
+) -> Context {
     Context {
         run: json!({
             "id": chat_of(owner), "kind": "chat", "owner": owner,
@@ -139,7 +143,7 @@ fn chats_of_two_owners_are_woken_on_their_own_notes_through_the_host() {
             &loaded,
             Hook::Tool("schedule".into()),
             json!({ "name": "recheck", "note": format!("Did {owner} merge?"), "in": "2h" }),
-            &in_chat(owner, &now, StoreRef(kv.clone())),
+            &in_chat(owner, &now, kv.clone()),
         );
         // What the model reads; the step reads the reply's data.
         assert_eq!(

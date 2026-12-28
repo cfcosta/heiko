@@ -25,7 +25,6 @@ pub use heiko_ui_plugin::luau::{
     Root,
     long_string,
 };
-use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
@@ -822,26 +821,6 @@ impl Hook {
     }
 }
 
-/// A plugin's store, as a hook's context names it.
-#[derive(Debug, Clone)]
-pub struct StoreRef(pub Arc<crate::store::Kv>);
-
-impl PartialEq for StoreRef {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-/// A plugin's full-text search index, as a hook's context names it.
-#[derive(Debug, Clone)]
-pub struct SearchRef(pub Arc<crate::search::SearchIndex>);
-
-impl PartialEq for SearchRef {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
 /// A job can wake chats with `uses.chats`. Access to the plugin's
 /// per-owner databases and indexes also requires `uses.store` or `uses.search`.
 #[derive(Clone)]
@@ -857,14 +836,8 @@ impl std::fmt::Debug for JobRef {
     }
 }
 
-impl PartialEq for JobRef {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.stores, &other.stores)
-    }
-}
-
 /// What a hook's `ctx` holds, besides what it may reach.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default)]
 pub struct Context {
     /// `{ id, kind, owner, repos, model, turn }`: the workspace's id,
     /// and the repositories the hook has there (`{ id, name, path }`
@@ -879,26 +852,20 @@ pub struct Context {
     pub state: Value,
     /// The plugin's own secret store, which its HTTP requests name
     /// secrets from ([`secrets_of`]); none where the host keeps none.
-    #[serde(skip)]
     pub secrets: Option<std::path::PathBuf>,
     /// The plugin's store in the workspace the hook works in, when it
     /// has one and the plugin uses it (`uses.store`).
-    #[serde(skip)]
-    pub store: Option<StoreRef>,
+    pub store: Option<Arc<crate::store::Kv>>,
     /// The plugin's store of the whole app (`Scope::App`), when the plugin
     /// uses one (`uses.store`).
-    #[serde(skip)]
-    pub app_store: Option<StoreRef>,
+    pub app_store: Option<Arc<crate::store::Kv>>,
     /// The plugin's full-text search index in the workspace the hook works in,
     /// when it has one and the plugin uses it (`uses.search`).
-    #[serde(skip)]
-    pub search: Option<SearchRef>,
+    pub search: Option<Arc<crate::search::SearchIndex>>,
     /// The plugin's app-wide full-text search index (`Scope::App`), when the
     /// plugin uses one (`uses.search`).
-    #[serde(skip)]
-    pub app_search: Option<SearchRef>,
+    pub app_search: Option<Arc<crate::search::SearchIndex>>,
     /// What a job reaches beyond that, when the hook is a job.
-    #[serde(skip)]
     pub job: Option<JobRef>,
 }
 
@@ -925,7 +892,6 @@ impl Context {
                         eprintln!("{name} store in {scope}: {why}")
                     })
                     .ok()
-                    .map(StoreRef)
             };
             self.app_store = open(Scope::App).await;
             self.store = match owner {
@@ -943,7 +909,6 @@ impl Context {
                         eprintln!("{name} search in {scope}: {why}")
                     })
                     .ok()
-                    .map(SearchRef)
             };
             self.app_search = open(Scope::App);
             self.search = match owner {
@@ -1902,10 +1867,10 @@ pub struct Executor {
     declaration: Arc<Declaration>,
     reach: Arc<dyn Reach>,
     secrets: Option<heiko_net::secrets::SecretStore>,
-    store: Option<StoreRef>,
-    app_store: Option<StoreRef>,
-    search: Option<SearchRef>,
-    app_search: Option<SearchRef>,
+    store: Option<Arc<crate::store::Kv>>,
+    app_store: Option<Arc<crate::store::Kv>>,
+    search: Option<Arc<crate::search::SearchIndex>>,
+    app_search: Option<Arc<crate::search::SearchIndex>>,
     job: Option<JobRef>,
 }
 
@@ -2043,8 +2008,8 @@ mod tests {
             declaration: Arc::new(declaration),
             reach: Arc::new(EmptyReach),
             secrets: None,
-            store: Some(StoreRef(own.clone())),
-            app_store: Some(StoreRef(own)),
+            store: Some(own.clone()),
+            app_store: Some(own),
             search: None,
             app_search: None,
             job: Some(JobRef {

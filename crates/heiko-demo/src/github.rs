@@ -6,7 +6,7 @@
 use heiko_luau_plugins::{
     agent::Active,
     files::Files,
-    runtime::{self, Context, StoreRef},
+    runtime::{self, Context},
     store::{Fuse, Kv},
 };
 use serde_json::json;
@@ -135,8 +135,8 @@ impl GitHub {
             settings: self.active.settings.clone(),
             state: json!({}),
             secrets: Some(secrets),
-            store: Some(StoreRef(kv.clone())),
-            app_store: Some(StoreRef(kv)),
+            store: Some(kv.clone()),
+            app_store: Some(kv),
             search: None,
             app_search: None,
             job: None,

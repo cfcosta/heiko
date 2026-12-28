@@ -56,7 +56,7 @@ impl Plugin {
         input: Value,
     ) -> Result<Value, String> {
         use heiko_luau_plugins::{
-            runtime::{Context, NoReach, SearchRef, StoreRef},
+            runtime::{Context, NoReach},
             search::SearchIndex,
         };
         let context = Context {
@@ -66,11 +66,9 @@ impl Plugin {
             settings: json!({}),
             state: json!({}),
             secrets: None,
-            store: Some(StoreRef(store.clone())),
+            store: Some(store.clone()),
             app_store: None,
-            search: Some(SearchRef(Arc::new(
-                SearchIndex::in_memory().unwrap(),
-            ))),
+            search: Some(Arc::new(SearchIndex::in_memory().unwrap())),
             app_search: None,
             job: None,
         };

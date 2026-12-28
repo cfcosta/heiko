@@ -294,7 +294,7 @@ mod mailbox {
     use heiko_luau_plugins::{
         actor::{Actor, Ended},
         mailbox::{KeepNothing, Mailbox},
-        runtime::{Context, Executor, Reach, StoreRef, load},
+        runtime::{Context, Executor, Reach, load},
         store::{Fuse, Kv},
     };
     use heiko_testing::block_on_io;
@@ -381,7 +381,7 @@ return heiko.plugin({
         let loaded = load("checks", files).await.unwrap();
         let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
         let context = Context {
-            store: Some(StoreRef(kv.clone())),
+            store: Some(kv.clone()),
             ..Context::default()
         };
         let decide = Arc::new(Held {
@@ -1149,7 +1149,7 @@ return heiko.plugin({{
             // this would deadlock immediately!
             let _held_store_session = kv.session().await;
             let context = Context {
-                store: Some(StoreRef(kv.clone())),
+                store: Some(kv.clone()),
                 ..Context::default()
             };
             let decide = Arc::new(Held {
@@ -1240,7 +1240,7 @@ return heiko.plugin({
             let fuse = Fuse::after(0);
             let kv = Arc::new(Kv::memory(fuse).await.unwrap());
             let context = Context {
-                store: Some(StoreRef(kv)),
+                store: Some(kv),
                 ..Context::default()
             };
             let executor = Executor::new(
@@ -1460,7 +1460,7 @@ return heiko.plugin({{
             session.commit().await.unwrap();
         });
         let ctx = Context {
-            store: Some(heiko_luau_plugins::runtime::StoreRef(store)),
+            store: Some(store),
             ..Context::default()
         };
         let out = block_on_io(loaded.call(
@@ -1650,7 +1650,7 @@ fn step_limit_error_reports_plugin_hook_ops_and_recent_calls() {
     use std::sync::Arc;
 
     use heiko_luau_plugins::{
-        runtime::{Context, Files, Hook, NoReach, StoreRef, load},
+        runtime::{Context, Files, Hook, NoReach, load},
         store::{Fuse, Kv},
     };
     use serde_json::json;
@@ -1679,7 +1679,7 @@ return heiko.plugin({
         let loaded = load("chatty", files).await.unwrap();
         let kv = Arc::new(Kv::memory(Fuse::never()).await.unwrap());
         let cx = Context {
-            store: Some(StoreRef(kv)),
+            store: Some(kv),
             ..Context::default()
         };
         loaded

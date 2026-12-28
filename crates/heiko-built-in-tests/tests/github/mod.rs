@@ -7,15 +7,7 @@ mod real;
 
 use std::path::PathBuf;
 
-use heiko_luau_plugins::runtime::{
-    Context,
-    Files,
-    Hook,
-    Loaded,
-    PLUGIN,
-    StoreRef,
-    load,
-};
+use heiko_luau_plugins::runtime::{Context, Files, Hook, Loaded, PLUGIN, load};
 use heiko_testing::{block_on_io, files::copy_dir_all};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -25,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 pub struct Luau {
     pub loaded: Loaded,
     pub secrets: PathBuf,
-    pub store: StoreRef,
+    pub store: std::sync::Arc<heiko_luau_plugins::store::Kv>,
     pub now: std::cell::Cell<i64>,
     _dir: tempfile::TempDir,
 }
@@ -57,13 +49,13 @@ impl Luau {
         let files = Files::read(&package, PLUGIN).unwrap();
         let loaded = block_on_io(load("heiko-github", files)).unwrap();
         let store = block_on_io(async {
-            StoreRef(std::sync::Arc::new(
+            std::sync::Arc::new(
                 heiko_luau_plugins::store::Kv::memory(
                     heiko_luau_plugins::store::Fuse::never(),
                 )
                 .await
                 .unwrap(),
-            ))
+            )
         });
         Self {
             loaded,
