@@ -87,6 +87,24 @@ fn phone_layout(state: &RuneShellState) -> bool {
         || crate::ShellLayout::from_width(state.window_size.0).is_phone()
 }
 
+pub(super) fn bind_window_paste(state: &RuneShellState, root: El) -> El {
+    if let ActiveRoot::Installed {
+        client: Some(live), ..
+    } = &state.window_root
+    {
+        let live = live.lock().expect("client root");
+        if live.has_native_slot(crate::composer::SLOT)
+            && let Some(slot) = live
+                .input
+                .as_ref()
+                .and_then(|input| input.composer.as_ref())
+        {
+            return slot.bind_paste(live.installation, root);
+        }
+    }
+    root
+}
+
 pub(super) fn dismiss_phone_back(state: &mut RuneShellState) -> bool {
     let ActiveRoot::Installed {
         client: Some(live), ..
@@ -348,6 +366,7 @@ struct Input {
     setup_provider_slot: Option<native_slots::setup::SetupProviderSlot>,
     models: ui_state::models::Panels,
     issue_editor: Option<issue_editor::Editor>,
+    composer: Option<crate::composer::Slot>,
     answers: Vec<heiko_ui_client::bridge::state::agents::NoticeTarget>,
     inbox_slot: Option<inbox::PluginRows>,
     inbox_preview_slot: Option<inbox::InboxPreview>,
@@ -399,11 +418,6 @@ const STATE_FLAG_SLOTS: &[(&str, &str, &str)] = &[
         "review_status",
         "editable",
         native_slots::review_draft::BODY,
-    ),
-    (
-        "new_run",
-        "has_composer_slot",
-        native_slots::widgets::NEW_RUN_COMPOSER_SLOT,
     ),
     (
         "pair_flow",
@@ -534,6 +548,12 @@ impl Input {
             setup_provider_slot,
             models,
             issue_editor,
+            composer: crate::composer::Slot::capture(
+                state,
+                inbox_preview_slot
+                    .as_ref()
+                    .and_then(inbox::InboxPreview::reply_run),
+            ),
             answers,
             inbox_slot,
             inbox_preview_slot,
@@ -580,15 +600,6 @@ impl Input {
         {
             mount(native_slots::widgets::RUN_BANNERS_SLOT);
         }
-        if self.ui_state.contains_key("transcript_page")
-            && self
-                .ui_state
-                .get("run_chrome")
-                .and_then(|s| s.pointer("/control/kind"))
-                .is_some_and(|kind| kind != "ended")
-        {
-            mount(native_slots::widgets::TRANSCRIPT_FOOTER_SLOT);
-        }
         for (needed, slot) in [
             (self.settings_slot.is_some(), native_slots::settings::SLOT),
             (
@@ -605,12 +616,7 @@ impl Input {
             ),
             (self.inbox_preview_slot.is_some(), native_slots::inbox::BODY),
             (self.inbox_slot.is_some(), native_slots::inbox::PLUGIN_ROWS),
-            (
-                self.inbox_preview_slot
-                    .as_ref()
-                    .is_some_and(|s| s.reply_run().is_some()),
-                native_slots::inbox::REPLY,
-            ),
+            (self.composer.is_some(), crate::composer::SLOT),
             (
                 self.inspector_slot
                     .as_ref()
@@ -1247,15 +1253,12 @@ impl Live {
             native_slots::widgets::SIDEBAR_BRAND_SLOT => {
                 Some(super::sidebar_brand(frame.titlebar_inset, frame.theme))
             }
-            native_slots::widgets::TRANSCRIPT_FOOTER_SLOT => {
-                crate::composer::workspace_run_footer(
-                    state,
-                    input?.selected_run_id.as_ref()?,
-                    self.installation,
-                    frame.layout,
-                    frame.theme,
-                )
-            }
+            crate::composer::SLOT => Some(input?.composer.as_ref()?.draw(
+                state,
+                frame.layout,
+                frame.theme,
+                self.installation,
+            )),
             ui_state::models::decide_settings::SLOT => {
                 native_slots::models::draw_decide_key_entry(
                     state,
@@ -1288,29 +1291,11 @@ impl Live {
                     frame.theme,
                 ))
             }
-            native_slots::widgets::NEW_RUN_COMPOSER_SLOT => {
-                crate::composer::draw_new_run_composer(
-                    state,
-                    frame.layout,
-                    frame.theme,
-                    self.installation,
-                )
-            }
             native_slots::widgets::RUN_BANNERS_SLOT => {
                 native_slots::widgets::draw_run_banners(
                     state,
                     input?.selected_run_id.as_ref()?,
                     frame.layout,
-                )
-            }
-            native_slots::inbox::REPLY => {
-                let run = input?.inbox_preview_slot.as_ref()?.reply_run()?;
-                crate::composer::draw_inbox_reply(
-                    state,
-                    frame.layout,
-                    frame.theme,
-                    self.installation,
-                    run,
                 )
             }
             native_slots::inbox::PLUGIN_ROWS => Some(
@@ -2146,7 +2131,7 @@ return ui.root {{ id = "window", render = function(view, nav, body, children)
         end
     end
     local bar = ui.row(controls)
-    local content = children["native/run-footer"] or ui.stack({{}})
+    local content = children.composer or ui.stack({{}})
     return {layout}
 end }}
 "#
@@ -2408,6 +2393,42 @@ end }
         let actual = runner.state_mut().take_workspace_events();
         assert_eq!(actual, state.take_workspace_events());
         actual
+    }
+
+    #[test]
+    fn unfocused_paste_needs_a_visible_editor_even_on_a_writable_route() {
+        let mut roots = Roots::default();
+        package(&mut roots, "hidden", 1, "ui.stack({ bar })");
+        package(&mut roots, "visible", 1, "ui.with_header(bar, content)");
+        for (name, count) in [("hidden", 0), ("visible", 1)] {
+            let mut runner = RuneScreenRunner::with_root(
+                workspace(1280.),
+                (1280., 900.),
+                &roots,
+                &choice(name),
+            )
+            .unwrap();
+            runner.open(Route::NewRun);
+            assert!(
+                runner
+                    .state()
+                    .with_workspace(|ws| ws.composer_target().is_some())
+            );
+            let image = rune::clipboard::ClipboardImage::from_rgba(
+                1,
+                1,
+                &[2, 3, 4, 255],
+            )
+            .unwrap();
+            runner.paste_content(
+                rune::ClipboardContent::new("").with_image(image),
+            );
+            assert_eq!(
+                runner.state().active_composer_image_count(),
+                count,
+                "{name}"
+            );
+        }
     }
 
     #[test]

@@ -41,7 +41,6 @@ use crate::{
 
 pub(crate) const PLUGIN_ROWS: &str = "native/inbox-plugin-rows";
 pub(crate) const BODY: &str = "native/inbox-preview-body";
-pub(crate) const REPLY: &str = "native/inbox-preview-reply";
 pub(crate) const FETCH_PREFIX: &str = "heiko-inbox-preview/";
 
 impl PluginRows {

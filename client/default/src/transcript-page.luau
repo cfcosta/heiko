@@ -186,7 +186,7 @@ local function render(page: any, window: any, nav: heiko.Navigation, children: h
 			table.insert(footer_parts, direnv_composer)
 		end
 	end
-	local footer = children["native/run-footer"]
+	local footer = children.composer
 	if footer ~= nil then
 		table.insert(footer_parts, footer)
 	end

@@ -245,11 +245,7 @@ impl InboxPreview {
                 || state.has_active_composer_images())
     }
 
-    pub(super) fn view(
-        &self,
-        state: &RuneShellState,
-        compact: bool,
-    ) -> InboxPreviewState {
+    pub(super) fn view(&self, compact: bool) -> InboxPreviewState {
         let owner = self.scope.owner;
         let (id, title, caption, answers) = match &self.target {
             Target::Waiting { entry, .. } => {
@@ -282,8 +278,6 @@ impl InboxPreview {
             title: display(title, 156),
             caption: display(caption, 190),
             can_open_run: run.is_some(),
-            has_reply: self.reply_run().is_some(),
-            can_send: self.can_send(state),
             answers,
         }
     }

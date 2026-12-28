@@ -89,7 +89,9 @@ t.screen("client_setup_steps recovers from a removed step and leaves clipboard u
 		app:assert_text("This setup step is unavailable.")
 		quiet(app)
 		click(app, "Continue")
-		assert(not app:route():find("removed-provider", 1, true))
+		owner(app, "NewRun")
+		app:assert_text("Waiting for the workspace…")
+		t.equal(ui.find_by_id(app, "composer-input"), nil)
 		t.equal(#app:take_events(), 0)
 		quiet(app)
 		if app:root().platform == "desktop" then

@@ -9,11 +9,7 @@ use heiko_ui_kit_rune::{
     theme::{Theme, Type, control, radius, size, sp, text_style},
 };
 use heiko_ui_plugin::points::{self, AtProject, AtRun};
-use heiko_ui_state::{
-    route::Route,
-    view::Ending,
-    workspace::headless::ComposerTarget,
-};
+use heiko_ui_state::{route::Route, workspace::headless::ComposerTarget};
 use rune::{
     Cursor,
     El,
@@ -54,44 +50,86 @@ fn composer_model_name(s: &RuneShellState) -> String {
     })
 }
 
-fn render_ended_run_bar(ending: &Ending, is_phone: bool, t: &Theme) -> El {
-    let actions = pieces::btn("New run", BtnKind::Primary, BtnSize::Small, t)
-        .key("run-ended-new-run-btn")
-        .on_press(|state: &mut RuneShellState| {
-            state.navigate_workspace(Route::NewRun);
-        });
+pub(crate) const SLOT: &str = "composer";
 
-    let msg = text(ending.headline())
-        .font(text_style(Type::CONTROL))
-        .color(t.text_soft)
-        .wrap_anywhere()
-        .shrink();
+#[derive(PartialEq)]
+enum Placement {
+    NewRun,
+    Run(Box<AtRun>),
+    Inbox,
+}
 
-    let inner = if is_phone {
-        col()
-            .w_full()
-            .min_w(0.0)
-            .gap(sp(2.5))
-            .child(msg)
-            .child(actions)
-    } else {
-        row()
-            .w_full()
-            .min_w(0.0)
-            .center_y()
-            .justify_between()
-            .gap(sp(3.0))
-            .child(el().grow(1.0).min_w(0.0).child(msg))
-            .child(actions)
-    };
+/// A frame offers a composer only with a concrete submission target.
+/// The root can place that editor once, or omit it.
+#[derive(PartialEq)]
+pub(crate) struct Slot {
+    placement: Placement,
+    screen: ScreenScope,
+    draft: String,
+}
 
-    col()
-        .key("run-ended-bar")
-        .w_full()
-        .min_w(0.0)
-        .pt(sp(3.0))
-        .border_sides([size::LINE, 0.0, 0.0, 0.0], t.hairline)
-        .child(inner)
+impl Slot {
+    pub(crate) fn capture(
+        state: &RuneShellState,
+        preview: Option<&heiko_agent::tool::RunId>,
+    ) -> Option<Self> {
+        state.with_workspace(|ws| {
+            let placement = match ws.composer_target()? {
+                ComposerTarget::NewRun(_) => Placement::NewRun,
+                ComposerTarget::Reply(run)
+                    if matches!(ws.route(), Route::Run(_)) =>
+                {
+                    Placement::Run(Box::new(AtRun { run: run.info() }))
+                }
+                ComposerTarget::Reply(run) if Some(&run.id) == preview => {
+                    Placement::Inbox
+                }
+                ComposerTarget::Reply(_) => return None,
+            };
+            Some(Self {
+                placement,
+                screen: ScreenScope::new(state, ws.route().clone(), ws.project),
+                draft: ws.composer_draft_key()?,
+            })
+        })
+    }
+
+    fn editor(&self, installation: u64) -> Rc<Editor> {
+        Rc::new(Editor {
+            screen: self.screen.clone(),
+            draft: self.draft.clone(),
+            installation,
+        })
+    }
+
+    pub(crate) fn draw(
+        &self,
+        state: &RuneShellState,
+        layout: ShellLayout,
+        theme: &Theme,
+        installation: u64,
+    ) -> El {
+        let editor = self.editor(installation);
+        match &self.placement {
+            Placement::NewRun => {
+                draw_composer(state, layout, theme, Composer::NewRun, &editor)
+            }
+            Placement::Run(run) => {
+                run_footer(state, run, &editor, layout, theme)
+            }
+            Placement::Inbox => {
+                draw_composer(state, layout, theme, Composer::Inbox, &editor)
+            }
+        }
+    }
+
+    /// Rune delivers an unfocused paste to the window instead of the input.
+    pub(crate) fn bind_paste(&self, installation: u64, root: El) -> El {
+        let editor = self.editor(installation);
+        root.on_paste_content(move |state: &mut RuneShellState, content, _| {
+            editor.paste(state, content);
+        })
+    }
 }
 
 /// A native editor may outlive the screen that drew it by one input frame.
@@ -104,22 +142,6 @@ struct Editor {
 }
 
 impl Editor {
-    fn capture(state: &RuneShellState, installation: u64) -> Option<Rc<Self>> {
-        state.with_workspace(|ws| {
-            ws.composer_target()?;
-            if state.is_compact()
-                && matches!(ws.route(), Route::Inbox { item: None, .. })
-            {
-                return None;
-            }
-            Some(Rc::new(Self {
-                screen: ScreenScope::new(state, ws.route().clone(), ws.project),
-                installation,
-                draft: ws.composer_draft_key()?,
-            }))
-        })
-    }
-
     fn active(&self, state: &RuneShellState) -> bool {
         state.window_root.installation() == Some(self.installation)
             && state.overlay == crate::machines::ShellOverlay::None
@@ -151,46 +173,10 @@ impl Editor {
     }
 }
 
-/// Rune delivers an unfocused paste to the window instead of the input.
-pub(crate) fn bind_window_paste(state: &RuneShellState, root: El) -> El {
-    let Some(editor) = state
-        .window_root
-        .installation()
-        .and_then(|id| Editor::capture(state, id))
-    else {
-        return root;
-    };
-    root.on_paste_content(move |state: &mut RuneShellState, content, _| {
-        editor.paste(state, content);
-    })
-}
-
 enum Composer<'a> {
     NewRun,
     Chat(&'a str),
     Inbox,
-}
-
-pub(crate) fn draw_inbox_reply(
-    state: &RuneShellState,
-    layout: ShellLayout,
-    theme: &Theme,
-    installation: u64,
-    run: &heiko_agent::tool::RunId,
-) -> Option<El> {
-    if !state.with_workspace(|ws| {
-        ws.inbox_preview_run().is_some_and(|entry| &entry.id == run)
-    }) {
-        return None;
-    }
-    let editor = Editor::capture(state, installation)?;
-    Some(draw_composer(
-        state,
-        layout,
-        theme,
-        Composer::Inbox,
-        &editor,
-    ))
 }
 
 fn popover_box(key: &'static str, max_h: Option<f32>, t: &Theme) -> El {
@@ -953,39 +939,29 @@ fn draw_composer(
     container.child(shell)
 }
 
-pub(crate) fn workspace_run_footer(
+fn run_footer(
     s: &RuneShellState,
-    run_id: &heiko_agent::tool::RunId,
-    installation: u64,
+    at_run: &AtRun,
+    editor: &Rc<Editor>,
     layout: ShellLayout,
     t: &Theme,
-) -> Option<El> {
-    let run = s.with_workspace(|ws| {
-        ws.selected_client_run()
-            .filter(|r| &r.id == run_id)
-            .cloned()
-    })?;
+) -> El {
     let pad_x = if layout.is_phone() { sp(3.5) } else { sp(6.0) };
     let thread_w = size::THREAD.min(content_width(s, layout));
-    let is_phone = layout.is_phone();
-    let at_run = AtRun { run: run.info() };
     let composer_bands =
-        drawn_point(s, points::COMPOSER_BAND, &at_run, thread_w);
+        drawn_point(s, points::COMPOSER_BAND, at_run, thread_w);
     let answer_placeholder =
-        contributions_by(s, points::COMPOSER_ANSWER, &at_run)
+        contributions_by(s, points::COMPOSER_ANSWER, at_run)
             .into_iter()
             .next()
             .map(|(_, ans)| ans.placeholder);
-    let replaced = drawn_point(s, points::COMPOSER, &at_run, thread_w);
-    let composer_inner = if let Some(ending) = &run.ending {
-        render_ended_run_bar(ending, is_phone, t)
-    } else if !replaced.is_empty() {
+    let replaced = drawn_point(s, points::COMPOSER, at_run, thread_w);
+    let composer_inner = if !replaced.is_empty() {
         col().w_full().min_w(0.0).gap(sp(2.0)).children(replaced)
     } else {
         let placeholder =
             answer_placeholder.as_deref().unwrap_or("Steer the run");
-        let editor = Editor::capture(s, installation)?;
-        draw_composer(s, layout, t, Composer::Chat(placeholder), &editor)
+        draw_composer(s, layout, t, Composer::Chat(placeholder), editor)
     };
 
     let mut composer_stack =
@@ -995,34 +971,11 @@ pub(crate) fn workspace_run_footer(
     }
     composer_stack = composer_stack.child(composer_inner);
 
-    Some(
-        col()
-            .w_full()
-            .min_w(0.0)
-            .items_center()
-            .px(pad_x)
-            .pb(sp(4.0))
-            .child(composer_stack),
-    )
-}
-
-pub(crate) fn draw_new_run_composer(
-    state: &RuneShellState,
-    layout: ShellLayout,
-    theme: &Theme,
-    installation: u64,
-) -> Option<El> {
-    if !state.with_workspace(|ws| {
-        matches!(ws.composer_target(), Some(ComposerTarget::NewRun(_)))
-    }) {
-        return None;
-    }
-    let editor = Editor::capture(state, installation)?;
-    Some(draw_composer(
-        state,
-        layout,
-        theme,
-        Composer::NewRun,
-        &editor,
-    ))
+    col()
+        .w_full()
+        .min_w(0.0)
+        .items_center()
+        .px(pad_x)
+        .pb(sp(4.0))
+        .child(composer_stack)
 }

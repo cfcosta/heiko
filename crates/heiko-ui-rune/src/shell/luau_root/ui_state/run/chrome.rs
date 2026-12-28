@@ -125,7 +125,6 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
         project: project_id,
         revision,
         headline: NEW_RUN_HEADLINE,
-        has_composer_slot: true,
         launches,
         ready_issues,
         recent_runs,

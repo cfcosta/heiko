@@ -43,7 +43,6 @@ pub struct NewRunState {
     pub project: String,
     pub revision: String,
     pub headline: &'static str,
-    pub has_composer_slot: bool,
     pub launches: Vec<NewRunLaunchRow>,
     pub ready_issues: Vec<NewRunReadyIssueRow>,
     pub recent_runs: Vec<NewRunRecentRow>,

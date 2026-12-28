@@ -146,7 +146,7 @@ pub(super) fn render(
 }
 
 fn bind_window_input(state: &RuneShellState, root: El) -> El {
-    let root = crate::composer::bind_window_paste(state, root);
+    let root = super::luau_root::bind_window_paste(state, root);
     if super::shortcuts::has_overlay(state) {
         root.on_escape(|state: &mut RuneShellState, _| {
             state.apply(ShellAction::DismissTopOverlay);
@@ -588,7 +588,7 @@ return ui.root {{
     id = "root",
     render = function(_, nav, _, children)
         local nav = ui.button("Open run", nav.run("r-71"), "alternate-nav")
-        local composer = children["native/run-footer"] or children["native/new-run-composer"] or ui.stack({{}})
+        local composer = children.composer or ui.stack({{}})
         return ui.stack({order})
     end,
 }}

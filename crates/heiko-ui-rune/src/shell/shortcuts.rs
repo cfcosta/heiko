@@ -400,8 +400,8 @@ return h.ui.button("Select Home", nav.owner("agent-0199b283-f06a-722b-8c75-47670
         let mut roots = Catalog::default();
         let src = r#"
 local items = { h.ui.button("Open History", nav.go({route="history"}), "history") }
-if children["native/new-run-composer"] ~= nil then
-    table.insert(items, children["native/new-run-composer"])
+if children.composer ~= nil then
+    table.insert(items, children.composer)
 end
 return h.ui.stack(items)
 "#;
@@ -616,8 +616,8 @@ return h.ui.stack({
             r#"{ { chord = "x", control = "history" } }"#,
             r#"
 local items = { h.ui.button("Open History", nav.go({route="history"}), "history") }
-if children["native/new-run-composer"] ~= nil then
-    table.insert(items, children["native/new-run-composer"])
+if children.composer ~= nil then
+    table.insert(items, children.composer)
 end
 return h.ui.stack(items)
 "#,

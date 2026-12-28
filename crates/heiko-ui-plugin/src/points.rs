@@ -115,7 +115,7 @@ pub enum LinkState {
 }
 
 /// A run.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AtRun {
     pub run: RunInfo,
 }

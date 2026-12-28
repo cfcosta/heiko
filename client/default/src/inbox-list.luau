@@ -52,7 +52,7 @@ local function render_preview(
 		end
 		table.insert(footer_items, ui.row(answer_buttons))
 	end
-	local reply = if preview.has_reply then children["native/inbox-preview-reply"] else nil
+	local reply = children.composer
 	if reply then
 		local send_btn = ui.style(ui.button("Send", kit.dispatch({kind = "inbox_preview_send"}), "send"), {
 			variant = "primary",

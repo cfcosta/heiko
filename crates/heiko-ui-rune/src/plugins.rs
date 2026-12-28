@@ -1104,7 +1104,7 @@ mod tests {
         let root_source = r#"
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(_, _, _, children)
-    return children.composer or children["native/new-run-composer"] or children["native/run-footer"] or ui.stack({})
+    return children.composer or ui.stack({})
 end }
 "#;
         let root = heiko_ui_client_luau::root::Root::load(

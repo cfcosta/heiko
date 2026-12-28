@@ -144,8 +144,6 @@ pub struct InboxPreviewState {
     pub title: String,
     pub caption: String,
     pub can_open_run: bool,
-    pub has_reply: bool,
-    pub can_send: bool,
     pub answers: Vec<InboxPreviewAnswer>,
 }
 
