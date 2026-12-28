@@ -4,7 +4,7 @@ use heiko_ui_client::plan::ButtonVariant;
 use heiko_ui_plugin::{
     Link,
     points::AtCard,
-    tree::{LowerOptions, Node, Tone},
+    tree::{Node, PieceSource, Tone},
 };
 use serde_json::{Value, json};
 
@@ -53,69 +53,48 @@ fn qualify_own_link(
     )
 }
 
-/// A view tree a Luau plugin returned, lowered to sit inside one of
-/// heiko-luau-plugins' own (ADR 0045).
 pub fn embed(piece: &Value, plugin: &str) -> Node {
-    let map_link = |to| qualify_own_link(to, plugin, None);
-    Node::lower(
-        piece,
-        &LowerOptions {
-            plugin: Some(plugin),
-            action_prefix: Some(LUAU),
-            compact: false,
-            map_link: Some(&map_link),
-            submit_action: Some(SUBMIT),
-        },
-    )
+    embed_with(piece, plugin, LUAU, None)
 }
 
-/// `piece`, a Luau plugin's page of the app (ADR 0050, gap L), as a tree
-/// whose actions are the plugin's outside any run and project.
 pub fn embed_app(piece: &Value, plugin: &str) -> Node {
-    let map_link = |to| qualify_own_link(to, plugin, None);
-    Node::lower(
-        piece,
-        &LowerOptions {
-            plugin: Some(plugin),
-            action_prefix: Some(LUAU_APP),
-            compact: false,
-            map_link: Some(&map_link),
-            submit_action: Some(SUBMIT),
-        },
-    )
+    embed_with(piece, plugin, LUAU_APP, None)
 }
 
-/// `piece`, a Luau plugin's page of the project with the id `project`.
 pub fn embed_project(piece: &Value, plugin: &str, project: &str) -> Node {
-    let map_link = |to| qualify_own_link(to, plugin, Some(project));
+    embed_with(piece, plugin, LUAU_PROJECT, Some(project))
+}
+
+fn embed_with(
+    piece: &Value,
+    plugin: &str,
+    mark: &str,
+    project: Option<&str>,
+) -> Node {
+    let map = |to| Some(qualify_own_link(to, plugin, project));
     Node::lower(
         piece,
-        &LowerOptions {
-            plugin: Some(plugin),
-            action_prefix: Some(LUAU_PROJECT),
-            compact: false,
-            map_link: Some(&map_link),
+        Some(&PieceSource {
+            plugin,
+            action_prefix: mark,
+            map_link: Some(&map),
             submit_action: Some(SUBMIT),
-        },
+        }),
     )
 }
 
-/// [`embed`], its actions starting with `mark`.
 pub(super) fn embed_as(piece: &Value, plugin: &str, mark: &str) -> Node {
     Node::lower(
         piece,
-        &LowerOptions {
-            plugin: Some(plugin),
-            action_prefix: Some(mark),
-            compact: false,
+        Some(&PieceSource {
+            plugin,
+            action_prefix: mark,
             map_link: None,
             submit_action: Some(SUBMIT),
-        },
+        }),
     )
 }
 
-/// What a call asked the person to allow: what it would do, and while
-/// it waits and its run goes on, Allow and Deny; then what came of it.
 pub(super) fn allow_card(ask: &crate::Ask, at: &AtCard) -> Node {
     use crate::Outcome;
     let mut children = vec![Node::row([

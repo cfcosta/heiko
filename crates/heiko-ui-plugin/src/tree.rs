@@ -704,11 +704,11 @@ impl Node {
 
     /// Lowers a raw widget without interpreting it as a host plan.
     pub fn piece(value: &Value) -> Self {
-        Self::lower(value, &LowerOptions::default())
+        Self::lower(value, None)
     }
 
-    pub fn lower(value: &Value, opts: &LowerOptions<'_>) -> Self {
-        let mut lowerer = PieceLowerer::new(opts);
+    pub fn lower(value: &Value, source: Option<&PieceSource<'_>>) -> Self {
+        let mut lowerer = PieceLowerer::new(source);
         let root = lowerer.lower(value, 0);
         Self::Plan {
             root,
@@ -719,32 +719,25 @@ impl Node {
     }
 }
 
-/// Configuration for lowering Luau JSON UI pieces into [`Node::Plan`].
-#[derive(Default)]
-pub struct LowerOptions<'a> {
-    /// Plugin name for qualifying action names and input/control ids.
-    pub plugin: Option<&'a str>,
-    /// Prefix for qualified plugin actions (e.g. `"luau/"`, `"luau-app/"`, `"luau-project/"`).
-    pub action_prefix: Option<&'a str>,
-    /// Compact layout mode (collapses horizontal rows into vertical stacks).
-    pub compact: bool,
-    /// Optional link rewriter for plugin-local navigation links.
-    pub map_link: Option<&'a dyn Fn(Link) -> Link>,
-    /// Special `heiko.submit` action name rewritten to `<prefix><plugin>/heiko.submit/<id>`.
+/// A package owns its control IDs and actions as a unit.
+pub struct PieceSource<'a> {
+    pub plugin: &'a str,
+    pub action_prefix: &'a str,
+    pub map_link: Option<&'a dyn Fn(Link) -> Option<Link>>,
     pub submit_action: Option<&'a str>,
 }
 
 struct PieceLowerer<'a> {
-    opts: &'a LowerOptions<'a>,
+    source: Option<&'a PieceSource<'a>>,
     next_id: u64,
     bindings: BTreeMap<u64, Act>,
     inputs: BTreeMap<String, InputMeta>,
 }
 
 impl<'a> PieceLowerer<'a> {
-    fn new(opts: &'a LowerOptions<'a>) -> Self {
+    fn new(source: Option<&'a PieceSource<'a>>) -> Self {
         Self {
-            opts,
+            source,
             next_id: 1,
             bindings: BTreeMap::new(),
             inputs: BTreeMap::new(),
@@ -765,31 +758,34 @@ impl<'a> PieceLowerer<'a> {
     }
 
     fn own_id(&self, id: &str) -> String {
-        match self.opts.plugin {
-            Some(plugin) if !id.starts_with(&format!("{plugin}/")) => {
-                format!("{plugin}/{id}")
-            }
-            _ => id.to_owned(),
+        match self.source {
+            Some(source) => format!("{}/{id}", source.plugin),
+            None => id.to_owned(),
         }
     }
 
     fn qualify_action(&self, action: &str) -> String {
-        match (self.opts.action_prefix, self.opts.plugin) {
-            (Some(prefix), Some(plugin)) => {
-                format!("{prefix}{plugin}/{action}")
+        match self.source {
+            Some(source) => {
+                format!("{}{}/{action}", source.action_prefix, source.plugin)
             }
-            _ => action.to_owned(),
+            None => action.to_owned(),
         }
     }
 
-    fn qualify_link(&self, to: &Value) -> Link {
-        let link =
-            serde_json::from_value::<Link>(to.clone()).unwrap_or_else(|_| {
-                Link::page(to.as_str().unwrap_or_default().to_owned())
-            });
-        match self.opts.map_link {
+    fn qualify_link(&self, to: &Value) -> Option<Link> {
+        let link = match to {
+            Value::String(page) => Link::page(page),
+            _ => serde_json::from_value::<Link>(to.clone()).ok()?,
+        };
+        if link.page.trim().is_empty()
+            || link.plugin.as_ref().is_some_and(|p| p.trim().is_empty())
+        {
+            return None;
+        }
+        match self.source.and_then(|source| source.map_link) {
             Some(map) => map(link),
-            None => link,
+            None => Some(link),
         }
     }
 
@@ -916,16 +912,9 @@ impl<'a> PieceLowerer<'a> {
                     obj.get("children").unwrap_or(&Value::Null),
                     next,
                 );
-                if self.opts.compact {
-                    PlanNode::Stack {
-                        key: None,
-                        children,
-                    }
-                } else {
-                    PlanNode::Row {
-                        key: None,
-                        children,
-                    }
+                PlanNode::Row {
+                    key: None,
+                    children,
                 }
             }
             "text" | "say" | "empty" | "marked" => {
@@ -1055,7 +1044,9 @@ impl<'a> PieceLowerer<'a> {
             "link" => {
                 let label = str_field(obj, "label");
                 let to = obj.get("to").unwrap_or(&Value::Null);
-                let link = self.qualify_link(to);
+                let Some(link) = self.qualify_link(to) else {
+                    return text_node(label);
+                };
                 let key = self.alloc_key("link");
                 let binding = self.bind(Act::Navigate(link));
                 PlanNode::Styled {
@@ -1453,9 +1444,9 @@ impl<'a> PieceLowerer<'a> {
                 let submit =
                     obj.get("submit").and_then(Value::as_str).map(|s| {
                         let qualified = if self
-                            .opts
-                            .submit_action
-                            .is_some_and(|sa| sa == s)
+                            .source
+                            .and_then(|source| source.submit_action)
+                            == Some(s)
                         {
                             self.qualify_action(&format!("{s}/{field}"))
                         } else {
@@ -1522,11 +1513,8 @@ impl<'a> PieceLowerer<'a> {
                                     .clamp(0.0, 1.0);
                                 let binding = n
                                     .get("to")
-                                    .filter(|v| !v.is_null())
-                                    .map(|to| {
-                                        let link = self.qualify_link(to);
-                                        self.bind(Act::Navigate(link))
-                                    });
+                                    .and_then(|to| self.qualify_link(to))
+                                    .map(|link| self.bind(Act::Navigate(link)));
                                 PlanGraphNode {
                                     id: NodeKey(id),
                                     label,
@@ -1625,8 +1613,9 @@ impl<'a> PieceLowerer<'a> {
                         children.push(text_node(s.to_owned()));
                     }
                 }
-                if let Some(to) = obj.get("to").filter(|v| !v.is_null()) {
-                    let link = self.qualify_link(to);
+                if let Some(link) =
+                    obj.get("to").and_then(|to| self.qualify_link(to))
+                {
                     let key = self.alloc_key("link");
                     let binding = self.bind(Act::Navigate(link));
                     let label = obj
@@ -2108,9 +2097,7 @@ mod tests {
     fn graph_heights_reach_the_plan_in_rems() {
         for rems in [4.0, 12.5, 16.0, 40.0] {
             let value = serde_json::json!({"piece":"graph","height":rems,"nodes":[],"edges":[]});
-            let Node::Plan { root, .. } =
-                Node::lower(&value, &LowerOptions::default())
-            else {
+            let Node::Plan { root, .. } = Node::lower(&value, None) else {
                 panic!()
             };
             let PlanNode::Graph { height, .. } = &root else {
@@ -2126,10 +2113,11 @@ mod tests {
 
     #[test]
     fn a_piece_cannot_pick_a_different_plugin_or_submit_a_host_fetch() {
-        let opts = LowerOptions {
-            plugin: Some("demo"),
-            action_prefix: Some("luau/"),
-            ..Default::default()
+        let opts = PieceSource {
+            plugin: "demo",
+            action_prefix: "luau/",
+            map_link: None,
+            submit_action: None,
         };
         for local in [
             "luau/peer/accept",
@@ -2138,7 +2126,7 @@ mod tests {
         ] {
             let button = Node::lower(
                 &json!({"piece": "button", "action": local}),
-                &opts,
+                Some(&opts),
             );
             let (_, bindings, _) = button.plan_parts().expect("button");
             assert!(
@@ -2153,7 +2141,26 @@ mod tests {
             [fetch.clone(), json!({"piece":"stack", "children":[fetch]})]
         {
             assert!(
-                matches!(Node::lower(&piece, &opts), Node::Plan { fetches, .. } if fetches.is_empty())
+                matches!(Node::lower(&piece, Some(&opts)), Node::Plan { fetches, .. } if fetches.is_empty())
+            );
+        }
+    }
+
+    #[test]
+    fn broken_links_have_no_navigation_binding() {
+        for to in [
+            Value::Null,
+            json!(""),
+            json!({"page":"  "}),
+            json!({"plugin":"peer"}),
+            json!({"page":"notes","params":{"x":7}}),
+        ] {
+            let button =
+                Node::piece(&json!({"piece":"link","label":"Title","to":to}));
+            assert!(
+                matches!(button.plan_parts(),
+                Some((PlanNode::Text{text, ..}, bindings, _)) if text == "Title" && bindings.is_empty()),
+                "{button:?}"
             );
         }
     }
@@ -2167,14 +2174,13 @@ mod tests {
                 { "piece": "link", "label": "Open", "to": { "page": "details" } },
             ]
         });
-        let opts = LowerOptions {
-            plugin: Some("demo"),
-            action_prefix: Some("luau/"),
-            compact: false,
+        let opts = PieceSource {
+            plugin: "demo",
+            action_prefix: "luau/",
             map_link: None,
             submit_action: None,
         };
-        let lowered = Node::lower(&piece, &opts);
+        let lowered = Node::lower(&piece, Some(&opts));
         let (_, bindings, _) = lowered.plan_parts().expect("plan");
         assert!(bindings.values().any(|act| matches!(
             act,
@@ -2223,7 +2229,7 @@ mod tests {
     fn lower_rich_to_prose_and_num_to_badge() {
         let rich = Node::lower(
             &json!({ "piece": "rich", "text": "**bold** and `code`" }),
-            &LowerOptions::default(),
+            None,
         );
         let root = assert_valid_plan(&rich);
         assert!(matches!(
@@ -2231,10 +2237,7 @@ mod tests {
             PlanNode::Prose { markdown, .. } if markdown == "**bold** and `code`"
         ));
 
-        let num = Node::lower(
-            &json!({ "piece": "num", "text": "21" }),
-            &LowerOptions::default(),
-        );
+        let num = Node::lower(&json!({ "piece": "num", "text": "21" }), None);
         let root = assert_valid_plan(&num);
         assert!(matches!(
             root,
@@ -2244,10 +2247,7 @@ mod tests {
 
     #[test]
     fn lower_spacer_sets_grow_true() {
-        let spacer = Node::lower(
-            &json!({ "piece": "spacer" }),
-            &LowerOptions::default(),
-        );
+        let spacer = Node::lower(&json!({ "piece": "spacer" }), None);
         let root = assert_valid_plan(&spacer);
         assert!(matches!(
             root,
@@ -2267,7 +2267,7 @@ mod tests {
                 "meta": [{ "piece": "num", "text": "2" }],
                 "actions": [{ "piece": "button", "label": "Refresh", "action": "refresh" }]
             }),
-            &LowerOptions::default(),
+            None,
         );
         let root = assert_valid_plan(&header);
         let PlanNode::Styled { style, content } = root else {
@@ -2313,7 +2313,7 @@ mod tests {
                     { "label": "All memories", "badge": "10", "children": [{ "piece": "text", "text": "all-item" }] }
                 ]
             }),
-            &LowerOptions::default(),
+            None,
         );
         let root = assert_valid_plan(&tabs);
         let PlanNode::Stack { children, .. } = root else {
@@ -2377,7 +2377,7 @@ mod tests {
                     ]
                 ]
             }),
-            &LowerOptions::default(),
+            None,
         );
         let root = assert_valid_plan(&table);
         let PlanNode::Stack { children, .. } = root else {
@@ -2446,7 +2446,7 @@ mod tests {
     fn lower_bars_lit_total_and_section_and_status_and_button_icon() {
         let bars = Node::lower(
             &json!({ "piece": "bars", "lit": 2, "total": 5 }),
-            &LowerOptions::default(),
+            None,
         );
         let root = assert_valid_plan(&bars);
         assert!(matches!(
@@ -2463,7 +2463,7 @@ mod tests {
 
         let status = Node::lower(
             &json!({ "piece": "status", "state": "working", "count": null, "label": null }),
-            &LowerOptions::default(),
+            None,
         );
         let root = assert_valid_plan(&status);
         assert!(matches!(
@@ -2488,7 +2488,7 @@ mod tests {
                     { "piece": "text", "text": "Step 1" }
                 ]
             }),
-            &LowerOptions::default(),
+            None,
         );
         let root = assert_valid_plan(&section);
         let PlanNode::Stack { children, .. } = root else {
@@ -2511,7 +2511,7 @@ mod tests {
                 "action": "heiko.open",
                 "icon": "back"
             }),
-            &LowerOptions::default(),
+            None,
         );
         let root = assert_valid_plan(&btn);
         assert!(matches!(

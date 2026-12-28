@@ -9,7 +9,7 @@ use heiko_ui_client::{
     binding::Owner,
     plan::Node as PlanNode,
 };
-use heiko_ui_plugin::tree::{Act, LowerOptions, Node as PluginNode};
+use heiko_ui_plugin::tree::{Act, Node as PluginNode, PieceSource};
 use rune::{Cx, El, ScrollSpec, col, el, text};
 use serde_json::{Value, json};
 
@@ -64,14 +64,13 @@ impl TreeSandboxState {
 
 /// Compute the frame while the caller can still report a failing test.
 fn render(piece: &Value, width: f32) -> Result<El, String> {
-    let opts = LowerOptions {
-        plugin: Some("plugin"),
-        action_prefix: Some("luau/"),
-        compact: false,
+    let opts = PieceSource {
+        plugin: "plugin",
+        action_prefix: "luau/",
         map_link: None,
         submit_action: None,
     };
-    let lowered = PluginNode::lower(piece, &opts);
+    let lowered = PluginNode::lower(piece, Some(&opts));
     let (root, act_bindings) = match lowered {
         PluginNode::Plan { root, bindings, .. } => (root, bindings),
         PluginNode::Fetched { key, .. } => (
