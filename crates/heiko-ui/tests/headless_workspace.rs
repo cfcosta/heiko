@@ -479,7 +479,7 @@ fn extract_delta(event: Option<WorkspaceEvent>) -> Option<ClassAState> {
         Some(WorkspaceEvent::Ui {
             class_a: Some(stamp),
             ..
-        }) => stamp.delta.map(|boxed| *boxed),
+        }) => Some(*stamp.delta),
         None => None,
         other => panic!("unexpected composer event: {other:?}"),
     }

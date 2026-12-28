@@ -755,15 +755,22 @@ mod tests {
             request,
             error: None,
         });
-        assert_eq!(decode::<PhoneEvent>(&encode(&act).unwrap()).unwrap(), act);
+        let mut payload = encode(&act).unwrap();
+        assert_eq!(decode::<PhoneEvent>(&payload).unwrap(), act);
+        // A nil UUID has the correct byte width but cannot identify an operation.
+        let id = encode(&request).unwrap();
+        let start = payload
+            .windows(id.len())
+            .position(|part| part == id)
+            .unwrap();
+        let end = start + id.len();
+        payload[end - 16..end].fill(0);
+        assert!(decode::<PhoneEvent>(&payload).is_err());
         assert_eq!(
             decode::<HostUpdate>(&encode(&reply).unwrap()).unwrap(),
             reply
         );
         for invalid in ["", "edit#1", "00000000-0000-0000-0000-000000000000"] {
-            let mut event = serde_json::to_value(&act).unwrap();
-            event["PluginAct"]["request"] = json!(invalid);
-            assert!(serde_json::from_value::<PhoneEvent>(event).is_err());
             let mut receipt = serde_json::to_value(&reply).unwrap();
             receipt["PluginActionFinished"]["request"] = json!(invalid);
             assert!(serde_json::from_value::<HostUpdate>(receipt).is_err());

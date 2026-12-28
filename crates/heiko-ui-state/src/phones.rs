@@ -4,20 +4,11 @@
 
 use heiko_agent::tool::RunId;
 use heiko_crdt::{Hash, merkle::NibblePrefix, sync::Domain};
-use serde::{Deserialize, Serialize};
 
 pub use crate::workspace::PhoneEvent;
 
 /// What a phone sends up, inside the wire's frames.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
+#[derive(Debug, Clone, PartialEq, minicbor::Encode, minicbor::Decode)]
 pub enum PhoneUp {
     /// Something the person did on the phone, for the host.
     #[n(0)]
@@ -27,12 +18,10 @@ pub enum PhoneUp {
     #[n(1)]
     MerkleProbe {
         #[n(0)]
-        #[serde(default)]
         generation: u64,
         #[n(1)]
         domain: Domain,
         #[cbor(n(2), with = "minicbor::bytes")]
-        #[serde(default)]
         target_root: Hash,
         #[n(3)]
         prefixes: Vec<NibblePrefix>,
@@ -42,12 +31,10 @@ pub enum PhoneUp {
     #[n(2)]
     MerkleFetch {
         #[n(0)]
-        #[serde(default)]
         generation: u64,
         #[n(1)]
         domain: Domain,
         #[cbor(n(2), with = "minicbor::bytes")]
-        #[serde(default)]
         target_root: Hash,
         #[cbor(n(3), with = "heiko_crdt::canonical::cbor::vec_of_vecs")]
         keys: Vec<Vec<u8>>,

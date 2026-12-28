@@ -11,8 +11,8 @@ use heiko_crdt::{
 };
 use heiko_ui_plugin::UiEvent;
 use heiko_ui_state::{
-    WorkspaceEvent,
     class_a::{ClassAState, is_draft_key},
+    workspace::ClassAEdit,
 };
 use serde_json::Value;
 
@@ -40,30 +40,26 @@ pub(super) struct Replica {
 /// delta via `fallback` when no causal delta accompanied the event.
 fn merge_incoming(
     persisted: &mut Replica,
-    incoming: Option<(Hlc, Option<ClassAState>)>,
+    incoming: Option<ClassAEdit>,
     fallback: impl FnOnce(&mut ClassAState, ReplicaId, Hlc) -> ClassAState,
 ) -> ClassAState {
     match incoming {
-        Some((stamp, Some(delta))) => {
-            let now = WallNanos::now();
-            persisted.hlc.receive(stamp, now);
-            if let Some(max) = delta.max_hlc() {
-                persisted.hlc.receive(max, now);
-            }
-            persisted.state.join(delta.clone());
-            delta
-        }
-        Some((stamp, None)) => {
-            persisted.hlc.receive(stamp, WallNanos::now());
-            let replica = persisted.hlc.replica();
-            fallback(&mut persisted.state, replica, stamp)
+        Some(ClassAEdit { stamp, delta }) => {
+            let latest = delta.max_hlc().map_or(stamp, |time| time.max(stamp));
+            persisted.hlc.receive(latest, WallNanos::now());
+            persisted.state.join((*delta).clone());
+            *delta
         }
         None => {
             let stamp = persisted.hlc.tick(WallNanos::now());
-            let replica = persisted.hlc.replica();
-            fallback(&mut persisted.state, replica, stamp)
+            fallback(&mut persisted.state, stamp.replica, stamp)
         }
     }
+}
+
+pub(super) enum ModelEdit {
+    Default { agent: String, choice: ModelChoice },
+    Visibility { id: String, hidden: bool },
 }
 
 impl Host {
@@ -121,7 +117,7 @@ impl Host {
     pub fn apply_ui_crdt(
         &self,
         event: &UiEvent,
-        incoming: Option<(Hlc, Option<ClassAState>)>,
+        incoming: Option<ClassAEdit>,
     ) -> ClassAState {
         let key = (event.plugin.clone(), event.key.clone());
         let is_draft = is_draft_key(&event.plugin, &event.key)
@@ -220,7 +216,7 @@ impl Host {
         &self,
         run: &RunId,
         closed: bool,
-        incoming: Option<(Hlc, Option<ClassAState>)>,
+        incoming: Option<ClassAEdit>,
     ) -> ClassAState {
         let mut guard = self.crdt.lock().expect("not poisoned");
         let mut delta = merge_incoming(&mut guard, incoming, |s, r, t| {
@@ -239,36 +235,34 @@ impl Host {
     /// Merges a `SetDefaultModel` or `HideModel` edit into `Host.crdt`,
     /// projects winning model settings into `Host.settings`, and returns the
     /// minimal [`ClassAState`] delta to broadcast.
-    pub fn apply_model_crdt(
+    pub(super) fn apply_model_crdt(
         &self,
-        event: &WorkspaceEvent,
-        incoming: Option<(Hlc, Option<ClassAState>)>,
+        event: ModelEdit,
+        incoming: Option<ClassAEdit>,
     ) -> ClassAState {
         let mut guard = self.crdt.lock().expect("not poisoned");
         let mut delta =
-            merge_incoming(&mut guard, incoming, |s, r, t| match event {
-                WorkspaceEvent::SetDefaultModel { agent, choice, .. } => {
+            merge_incoming(&mut guard, incoming, |s, r, t| match &event {
+                ModelEdit::Default { agent, choice, .. } => {
                     s.set_model_default(agent, choice.clone(), r, t)
                 }
-                WorkspaceEvent::HideModel { id, hidden, .. } => {
+                ModelEdit::Visibility { id, hidden, .. } => {
                     s.set_model_hidden(id, *hidden, r, t)
                 }
-                _ => ClassAState::default(),
             });
-        let winner = match event {
-            WorkspaceEvent::SetDefaultModel { agent, .. } => ClassAState {
+        let winner = match &event {
+            ModelEdit::Default { agent, .. } => ClassAState {
                 model_defaults: CausalLwwMap::from_delta(
                     guard.state.model_defaults.entry_delta(agent),
                 ),
                 ..ClassAState::default()
             },
-            WorkspaceEvent::HideModel { id, .. } => ClassAState {
+            ModelEdit::Visibility { id, .. } => ClassAState {
                 model_hidden: CausalLwwMap::from_delta(
                     guard.state.model_hidden.entry_delta(id),
                 ),
                 ..ClassAState::default()
             },
-            _ => ClassAState::default(),
         };
         delta.join(winner);
         let mut settings = self.settings.lock().expect("not poisoned");

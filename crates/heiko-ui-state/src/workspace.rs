@@ -45,23 +45,23 @@ pub fn replies(run: &RunView) -> usize {
     Clone,
     PartialEq,
     serde::Serialize,
-    serde::Deserialize,
     minicbor::Encode,
     minicbor::Decode,
 )]
-pub struct ClassAStamp {
+pub struct ClassAEdit {
     #[n(0)]
     pub stamp: Hlc,
     #[n(1)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delta: Option<Box<ClassAState>>,
+    // Screen test event summaries only expose the stamp. CBOR carries both.
+    #[serde(skip_serializing)]
+    pub delta: Box<ClassAState>,
 }
 
-impl ClassAStamp {
-    pub fn new(stamp: Hlc, delta: Option<ClassAState>) -> Self {
+impl ClassAEdit {
+    pub fn new(stamp: Hlc, delta: ClassAState) -> Self {
         Self {
             stamp,
-            delta: delta.map(Box::new),
+            delta: Box::new(delta),
         }
     }
 }
@@ -228,8 +228,7 @@ macro_rules! define_workspace_events {
             Clone,
             PartialEq,
             serde::Serialize,
-            serde::Deserialize,
-        )]
+                )]
         pub enum WorkspaceEvent {
             $($ws)*
             $($local)*
@@ -244,8 +243,7 @@ macro_rules! define_workspace_events {
             Clone,
             PartialEq,
             serde::Serialize,
-            serde::Deserialize,
-            minicbor::Encode,
+                    minicbor::Encode,
             minicbor::Decode,
         )]
         pub enum PhoneEvent {
@@ -279,8 +277,8 @@ define_workspace_events! {
         /// interface shows it (ADR 0045).
         0 => Ui {
             0 => event: heiko_ui_plugin::UiEvent,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            1 => class_a: Option<ClassAStamp>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            1 => class_a: Option<ClassAEdit>,
         },
         /// Remote peer's full Class A CRDT state received for heartbeat
         /// anti-entropy reconciliation (ADR 0072).
@@ -292,17 +290,15 @@ define_workspace_events! {
             1 => model: ModelChoice,
             2 => project: heiko_ui_plugin::OwnerId,
             /// Images that go with the prompt.
-            #[serde(default)]
             3 => images: Vec<heiko_ai::message::ImageContent>,
             /// The id of the issue the run works on (ADR 0075); none starts
             /// it on none.
-            #[serde(default)]
             4 => issue: Option<String>,
             /// The asking interface's launch ([`crate::launch::Launch`]),
             /// which the host echoes on the run it starts
             /// ([`crate::update::HostUpdate::Launched`]). The same request
             /// sent again starts no second run.
-            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[serde(skip_serializing_if = "Option::is_none")]
             5 => request: Option<String>,
             6 => checkout: Option<heiko_ui_plugin::RepoId>,
         },
@@ -313,10 +309,10 @@ define_workspace_events! {
             0 => plugin: String,
             1 [with = "heiko_cbor_json"] => action: serde_json::Value,
             /// The native setup contribution that may receive this action's reply.
-            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[serde(skip_serializing_if = "Option::is_none")]
             3 => setup_scope: Option<String>,
             /// An interface waiting for the action to finish, even without a reply.
-            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[serde(skip_serializing_if = "Option::is_none")]
             4 => request: Option<heiko_ui_client::operation::OperationId>,
         },
         /// A tree's image asks its plugin's host half for the picture `key`
@@ -332,8 +328,8 @@ define_workspace_events! {
         },
         17 => CloseRun {
             0 => run: RunId,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            1 => class_a: Option<ClassAStamp>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            1 => class_a: Option<ClassAEdit>,
         },
         /// The person's message to a run. The host decides what it does,
         /// as the run is when it arrives: a run that is going reads it
@@ -346,10 +342,9 @@ define_workspace_events! {
             2 => request: crate::RequestId,
             3 => model: ModelChoice,
             /// Images that go with the text.
-            #[serde(default)]
             4 => images: Vec<heiko_ai::message::ImageContent>,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            5 => class_a: Option<ClassAStamp>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            5 => class_a: Option<ClassAEdit>,
         },
         /// The bytes of an image the person sent `run`, which an interface
         /// draws. The host answers with [`crate::update::HostUpdate::Picture`].
@@ -365,17 +360,17 @@ define_workspace_events! {
             0 => agent: String,
             1 => choice: ModelChoice,
             /// If selected from the live Models page, require this provider at dispatch.
-            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[serde(skip_serializing_if = "Option::is_none")]
             2 => catalog_provider: Option<String>,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            3 => class_a: Option<ClassAStamp>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            3 => class_a: Option<ClassAEdit>,
         },
         /// Leave the model out of the picker, or show it again.
         23 => HideModel {
             0 => id: String,
             1 => hidden: bool,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            2 => class_a: Option<ClassAStamp>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            2 => class_a: Option<ClassAEdit>,
         },
         /// Run a query against the store.
         31 => Query {
@@ -418,7 +413,6 @@ define_workspace_events! {
         #[serde(skip)]
         Pair(PairRequest),
         /// Native editor only. Observers can see which key changed.
-        #[serde(skip_deserializing)]
         EditKey {
             change: heiko_ui_plugin::credentials::Edit,
             request: heiko_ui_client::operation::OperationId,
@@ -431,23 +425,19 @@ define_workspace_events! {
     }
 }
 
-impl WorkspaceEvent {
-    /// Returns the causal Class A `(stamp, delta)` carried on this event, if
-    /// any.
-    pub fn class_a_stamp(&self) -> Option<(Hlc, Option<ClassAState>)> {
-        let stamp = match self {
+impl PhoneEvent {
+    pub fn edit_mut(&mut self) -> Option<&mut ClassAEdit> {
+        match self {
             Self::Ui { class_a, .. }
             | Self::CloseRun { class_a, .. }
             | Self::Say { class_a, .. }
             | Self::SetDefaultModel { class_a, .. }
-            | Self::HideModel { class_a, .. } => class_a.as_ref()?,
-            _ => return None,
-        };
-        Some((stamp.stamp, stamp.delta.as_deref().cloned()))
+            | Self::HideModel { class_a, .. } => class_a.as_mut(),
+            _ => None,
+        }
     }
 }
 
-/// Determines where to return after the last setup step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupGoal {
     Onboarding,

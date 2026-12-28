@@ -72,7 +72,7 @@ fn extract_class_a_deltas(events: &[WorkspaceEvent]) -> Vec<ClassAState> {
             WorkspaceEvent::Ui {
                 class_a: Some(stamp),
                 ..
-            } => stamp.delta.as_deref().cloned(),
+            } => Some((*stamp.delta).clone()),
             _ => None,
         })
         .collect()

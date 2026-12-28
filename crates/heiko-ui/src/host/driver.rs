@@ -1159,9 +1159,8 @@ mod tests {
                 key: "filter".into(),
                 value: Some(json!(value)),
             },
-            class_a: Some(heiko_ui_state::workspace::ClassAStamp::new(
-                stamp,
-                Some(delta),
+            class_a: Some(heiko_ui_state::workspace::ClassAEdit::new(
+                stamp, delta,
             )),
         }
     }

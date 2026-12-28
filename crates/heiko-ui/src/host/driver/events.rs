@@ -1,6 +1,5 @@
 //! Domain-grouped [`WorkspaceEvent`] dispatch for [`super::Host::drive`].
 
-use heiko_crdt::dot::Hlc;
 use heiko_ui_plugin::{app::Commit, forge::RepositoryName};
 use heiko_ui_state::{RequestId, class_a::ClassAState, setup::ImportOutcome};
 
@@ -11,14 +10,11 @@ enum Import {
 
 use super::*;
 
-type IncomingClassA = Option<(Hlc, Option<ClassAState>)>;
-
 /// Shared request, commit, and job-spawning context for one incoming
 /// [`WorkspaceEvent`].
 struct EventCtx<'a> {
     host: &'a Arc<Host>,
     out: &'a OutTx,
-    incoming: IncomingClassA,
     commit: Option<Commit>,
 }
 
@@ -26,15 +22,19 @@ impl<'a> EventCtx<'a> {
     fn new(
         host: &'a Arc<Host>,
         out: &'a OutTx,
-        incoming: IncomingClassA,
         commit: Option<Commit>,
     ) -> Self {
-        Self {
-            host,
-            out,
-            incoming,
-            commit,
-        }
+        Self { host, out, commit }
+    }
+
+    fn model(
+        &mut self,
+        edit: crdt::ModelEdit,
+        incoming: Option<heiko_ui_state::workspace::ClassAEdit>,
+    ) {
+        let delta = self.host.apply_model_crdt(edit, incoming);
+        self.send(HostUpdate::ClassADelta(Box::new(delta)));
+        self.save_settings(true);
     }
 
     fn try_claim(&mut self, request: Option<&str>) -> bool {
@@ -253,8 +253,7 @@ pub(super) fn handle_workspace_event(
     out: &OutTx,
     commit: Option<Commit>,
 ) {
-    let incoming = event.class_a_stamp();
-    let mut ctx = EventCtx::new(handler, out, incoming, commit);
+    let mut ctx = EventCtx::new(handler, out, commit);
     match event {
         // Repositories, setup & projects
         WorkspaceEvent::Repository { scope } => {
@@ -334,9 +333,8 @@ pub(super) fn handle_workspace_event(
                 ctx.take_commit(),
             );
         }
-        WorkspaceEvent::CloseRun { run, .. } => {
-            let delta =
-                ctx.host.mark_closed_crdt(&run, true, ctx.incoming.clone());
+        WorkspaceEvent::CloseRun { run, class_a } => {
+            let delta = ctx.host.mark_closed_crdt(&run, true, class_a);
             ctx.send_crdt_and_save(delta, false);
         }
         WorkspaceEvent::Say {
@@ -345,13 +343,12 @@ pub(super) fn handle_workspace_event(
             request,
             model,
             images,
-            ..
+            class_a,
         } => {
             if !ctx.try_claim(Some(&request.to_string())) {
                 return;
             }
-            let delta =
-                ctx.host.mark_closed_crdt(&run, false, ctx.incoming.clone());
+            let delta = ctx.host.mark_closed_crdt(&run, false, class_a);
             ctx.send_crdt_and_save(delta, false);
             let mut prompt = Prompt::new(text).images(images);
             prompt.request = Some(request);
@@ -503,11 +500,20 @@ pub(super) fn handle_workspace_event(
             // if the provider comes back after this selection was rejected.
             ctx.confirm_now();
         }
-        event @ (WorkspaceEvent::SetDefaultModel { .. }
-        | WorkspaceEvent::HideModel { .. }) => {
-            let delta = ctx.host.apply_model_crdt(&event, ctx.incoming.clone());
-            ctx.send(HostUpdate::ClassADelta(Box::new(delta)));
-            ctx.save_settings(true);
+        WorkspaceEvent::SetDefaultModel {
+            agent,
+            choice,
+            class_a,
+            ..
+        } => {
+            ctx.model(crdt::ModelEdit::Default { agent, choice }, class_a);
+        }
+        WorkspaceEvent::HideModel {
+            id,
+            hidden,
+            class_a,
+        } => {
+            ctx.model(crdt::ModelEdit::Visibility { id, hidden }, class_a);
         }
         WorkspaceEvent::SetAppModel { choice } => {
             ctx.host.change_settings_now(|settings| {
@@ -521,7 +527,7 @@ pub(super) fn handle_workspace_event(
             });
             ctx.save_settings(false);
         }
-        WorkspaceEvent::Ui { event, .. } => {
+        WorkspaceEvent::Ui { event, class_a } => {
             if heiko_ui_state::update::computer_only(&event.plugin) {
                 ctx.host.apply_ui(&event);
                 ctx.spawn_bg_save(
@@ -531,8 +537,7 @@ pub(super) fn handle_workspace_event(
                 );
                 ctx.send(HostUpdate::Ui(event));
             } else {
-                let delta =
-                    ctx.host.apply_ui_crdt(&event, ctx.incoming.clone());
+                let delta = ctx.host.apply_ui_crdt(&event, class_a);
                 ctx.send_crdt_and_save(delta, true);
             }
         }

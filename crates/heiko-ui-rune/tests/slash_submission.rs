@@ -121,7 +121,12 @@ fn drain(
                 event,
                 class_a: Some(stamp),
             } if event.plugin == "heiko-composer" && event.value.is_none() => {
-                assert!(stamp.delta.is_some());
+                assert!(
+                    stamp
+                        .delta
+                        .drafts
+                        .contains_key(&(event.plugin, event.key.clone()))
+                );
                 cleared.push(event.key);
             }
             _ => {}

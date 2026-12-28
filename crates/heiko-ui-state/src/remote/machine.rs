@@ -1723,11 +1723,10 @@ impl RemoteMachine {
                 }
             }
             MachineEvent::Workspace(ws_event) => {
-                let has_class_a = ws_event.class_a_stamp().is_some();
-                let Ok(phone_event) = PhoneEvent::try_from(ws_event) else {
+                let Ok(mut phone_event) = PhoneEvent::try_from(ws_event) else {
                     return step;
                 };
-                if has_class_a {
+                if phone_event.edit_mut().is_some() {
                     step.outs.push(RemoteOut::PersistReplica);
                 }
                 self.queue_up(PhoneUp::Event(phone_event), true, &mut step);

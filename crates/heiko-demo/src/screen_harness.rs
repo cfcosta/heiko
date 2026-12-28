@@ -38,7 +38,7 @@ use self::tree_sandbox::{SandboxAction, TreeSandboxState, tree_sandbox_view};
 
 /// Observe the test queue independently of the transport's CBOR schema.
 fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
-    let mut event = match event {
+    match event {
         WorkspaceEvent::Pair(pair) => {
             let request = match pair {
                 PairRequest::Scan => json!("Scan"),
@@ -51,27 +51,13 @@ fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
                 PairRequest::Discard(id) => json!({"Discard": id}),
                 PairRequest::Cancel => json!("Cancel"),
             };
-            return Ok(json!({"Pair": request}));
+            Ok(json!({"Pair": request}))
         }
         WorkspaceEvent::SyncClassA(state) => {
-            return Ok(json!({"SyncClassA": {"empty": state.is_empty()}}));
+            Ok(json!({"SyncClassA": {"empty": state.is_empty()}}))
         }
-        event => event.clone(),
-    };
-    // Scalar stamps describe causality. The binary delta may have non-string
-    // map keys. Tests read the actual edit from the containing Ui command.
-    let class_a = match &mut event {
-        WorkspaceEvent::Ui { class_a, .. }
-        | WorkspaceEvent::CloseRun { class_a, .. }
-        | WorkspaceEvent::Say { class_a, .. }
-        | WorkspaceEvent::SetDefaultModel { class_a, .. }
-        | WorkspaceEvent::HideModel { class_a, .. } => class_a.as_mut(),
-        _ => None,
-    };
-    if let Some(class_a) = class_a {
-        class_a.delta = None;
+        event => serde_json::to_value(event),
     }
-    serde_json::to_value(event)
 }
 
 fn project_events(events: &[WorkspaceEvent]) -> Result<Value, String> {

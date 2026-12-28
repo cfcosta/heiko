@@ -1345,7 +1345,7 @@ end }
         use heiko_ui_state::{
             catalog::{Catalog, SlotInfo},
             update::HostUpdate,
-            workspace::{ClassAStamp, headless::HeadlessWorkspace},
+            workspace::{ClassAEdit, headless::HeadlessWorkspace},
         };
 
         const SLOT: Slot<()> = Slot::new("heiko.provider");
@@ -1399,10 +1399,7 @@ end }
         assert_eq!(output.is_some(), approved);
         if let Some(WorkspaceEvent::Ui {
             event,
-            class_a:
-                Some(ClassAStamp {
-                    delta: Some(delta), ..
-                }),
+            class_a: Some(ClassAEdit { delta, .. }),
         }) = output
         {
             assert_eq!(event.plugin, PICKS);

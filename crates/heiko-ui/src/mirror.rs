@@ -777,6 +777,12 @@ pub fn from_phone(body: Vec<u8>) -> Option<PhoneUp> {
             state.strip_for_phones(computer_only);
             Some(PhoneUp::Event(PhoneEvent::SyncClassA(state)))
         }
+        Ok(PhoneUp::Event(mut event)) => {
+            if let Some(edit) = event.edit_mut() {
+                edit.delta.strip_for_phones(computer_only);
+            }
+            Some(PhoneUp::Event(event))
+        }
         Ok(up) => Some(up),
         Err(error) => {
             eprintln!("heiko-ui: a phone sent what heiko cannot read: {error}");

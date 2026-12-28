@@ -72,7 +72,7 @@ use heiko_ui_state::{
     update::HostUpdate,
     view::RunView,
     workspace::{
-        ClassAStamp,
+        ClassAEdit,
         Synced,
         WorkspaceEvent,
         headless::HeadlessWorkspace,
@@ -752,10 +752,7 @@ impl SyncSeamHarness {
             ..
         } = event
         {
-            let delta = stamp
-                .delta
-                .clone()
-                .expect("phone close carries its mutation");
+            let delta = stamp.delta.clone();
             self.apply_host_update(now, &HostUpdate::ClassADelta(delta));
         }
     }
@@ -798,7 +795,7 @@ impl SyncSeamHarness {
         let step = self.phone_machine.handle(MachineEvent::Workspace(
             WorkspaceEvent::CloseRun {
                 run: run.clone(),
-                class_a: Some(ClassAStamp::new(stamp, Some(delta))),
+                class_a: Some(ClassAEdit::new(stamp, delta)),
             },
         ));
         if let Some(assigned_id) = self

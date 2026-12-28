@@ -23,7 +23,7 @@ use heiko_ui_plugin::{OwnerId, RepoId, UiEvent, points::SetupAt};
 
 use super::{
     AppliedUpdate,
-    ClassAStamp,
+    ClassAEdit,
     SetupGoal,
     Synced,
     WorkspaceEvent,
@@ -1136,7 +1136,7 @@ impl HeadlessWorkspace {
                 .set_closed(run, true, self.hlc.replica(), stamp);
         WorkspaceEvent::CloseRun {
             run: run.clone(),
-            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
+            class_a: Some(ClassAEdit::new(stamp, delta)),
         }
     }
 
@@ -1543,9 +1543,9 @@ impl HeadlessWorkspace {
                 key,
                 value: None,
             },
-            class_a: Some(ClassAStamp::new(
+            class_a: Some(ClassAEdit::new(
                 self.hlc.tick(heiko_crdt::WallNanos::from_nanos(now)),
-                Some(delta),
+                delta,
             )),
         })
     }
@@ -1602,7 +1602,7 @@ impl HeadlessWorkspace {
         synced.crdt.project_ui(&mut synced.ui_state);
         WorkspaceEvent::Ui {
             event,
-            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
+            class_a: Some(ClassAEdit::new(stamp, delta)),
         }
     }
 
@@ -1668,7 +1668,7 @@ impl HeadlessWorkspace {
         synced.crdt.project_ui(&mut synced.ui_state);
         (!delta.is_empty()).then(|| WorkspaceEvent::Ui {
             event,
-            class_a: Some(ClassAStamp::new(stamp, Some(delta))),
+            class_a: Some(ClassAEdit::new(stamp, delta)),
         })
     }
 }

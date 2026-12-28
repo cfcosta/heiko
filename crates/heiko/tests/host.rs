@@ -1743,7 +1743,6 @@ fn edit_local_key(
     let metadata = serde_json::to_value(&event).unwrap();
     assert!(!metadata.to_string().contains(canary));
     assert!(!format!("{event:?}").contains(canary));
-    assert!(serde_json::from_value::<WorkspaceEvent>(metadata).is_err());
     assert!(PhoneEvent::try_from(event.clone()).is_err());
     channels.events_tx.send(event);
     host.block_on(async {
@@ -3219,6 +3218,52 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
         "new"
     );
     assert_eq!(outputs(owner)[0]["state"], "saved");
+}
+
+#[test]
+fn phone_edits_cannot_import_desktop_settings_in_their_deltas() {
+    use heiko_crdt::{HlcClock, ReplicaId, WallNanos, canonical};
+    use heiko_ui_state::{
+        class_a::ClassAState,
+        phones::{PhoneEvent, PhoneUp},
+        update::computer_only,
+        workspace::ClassAEdit,
+    };
+    heiko::install();
+    let private = heiko_phones::NAME;
+    assert!(computer_only(private));
+    let replica = ReplicaId::random();
+    let mut clock = HlcClock::new(replica);
+    let mut state = ClassAState::new();
+    for key in ["visible", "title.draft"] {
+        state.set_ui(
+            private,
+            key,
+            Some(serde_json::json!("private")),
+            replica,
+            clock.tick(WallNanos::ZERO),
+        );
+    }
+    let run = heiko_agent::tool::RunId("shared".into());
+    let stamp = clock.tick(WallNanos::ZERO);
+    let expected = state.set_closed(&run, true, replica, stamp);
+    let event = PhoneUp::Event(PhoneEvent::CloseRun {
+        run,
+        class_a: Some(ClassAEdit::new(stamp, state.clone())),
+    });
+    let wire = |up| {
+        heiko_ui::mirror::from_phone(canonical::encode(&up).unwrap()).unwrap()
+    };
+    let sync = wire(PhoneUp::SyncClassA(Box::new(state)));
+    assert_eq!(sync, PhoneUp::SyncClassA(Box::new(expected.clone())));
+    let PhoneUp::Event(PhoneEvent::CloseRun {
+        class_a: Some(edit),
+        ..
+    }) = wire(event)
+    else {
+        panic!("a shared close must still be delivered");
+    };
+    assert_eq!(*edit.delta, expected);
 }
 
 #[test]
