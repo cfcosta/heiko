@@ -333,6 +333,7 @@ impl ProjectList {
 
     /// The repositories of `project` the person has not removed, in the
     /// project's order.
+    #[cfg(test)]
     pub(super) fn repos_of(&self, project: &ProjectId) -> Vec<&Listed> {
         self.project(project)
             .into_iter()

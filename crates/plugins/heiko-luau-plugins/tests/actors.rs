@@ -1574,7 +1574,6 @@ return heiko.plugin({{
         registry.knows_project(&heiko_ui_plugin::ProjectCtx {
             id: "r1".into(),
             name: "r1".into(),
-            repos: Vec::new(),
         });
 
         let expected = json!({

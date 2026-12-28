@@ -544,14 +544,14 @@ pub async fn action_target<'a>(
     plugin: &'a str,
     run: &str,
     scope: &str,
-    checkout: Option<&str>,
     state: &Value,
 ) -> heiko_luau_plugins::registry::ActionTarget<'a> {
     registry
         .target(
             plugin,
             RunId(run.into()),
-            action_origin(scope, checkout),
+            action_origin(scope, None),
+            &[],
             async { Ok(state.clone()) },
         )
         .await

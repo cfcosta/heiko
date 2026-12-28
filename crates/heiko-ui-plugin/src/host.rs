@@ -103,40 +103,12 @@ impl From<&str> for ProjectId {
     }
 }
 
-/// A project: what the sidebar's switcher selects, the scope of every
-/// plugin's data and pages, and what a run belongs to (ADR 0075). It
-/// holds one or more repositories, the first its home.
+/// The identity and display label for a plugin's data and pages.
+/// Merely selecting an owner never grants access to checkout files.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProjectCtx {
     pub id: ProjectId,
-    /// The name the switcher lists it under; it can change.
     pub name: String,
-    /// Its repositories, in the project's order.
-    pub repos: Vec<RepoCtx>,
-}
-
-impl ProjectCtx {
-    /// A project of the one repository `repo`, under its name and the
-    /// project id it carries: heiko's own repositories of a kind are
-    /// each one.
-    pub fn of_one(repo: RepoCtx) -> Self {
-        Self {
-            id: repo.project.clone(),
-            name: repo.name.clone(),
-            repos: vec![repo],
-        }
-    }
-
-    /// The repository listed as `name` in the project.
-    pub fn repo(&self, name: &str) -> Option<&RepoCtx> {
-        self.repos.iter().find(|repo| repo.name == name)
-    }
-
-    /// The project's first repository: where a hook with no run works
-    /// when it needs one place.
-    pub fn first(&self) -> Option<&RepoCtx> {
-        self.repos.first()
-    }
 }
 
 /// A repository's role comes from the registration that created it.
@@ -150,7 +122,6 @@ pub enum RepoPurpose {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoCtx {
     pub id: RepoId,
-    pub project: ProjectId,
     pub name: String,
     pub purpose: RepoPurpose,
     /// Main jj workspace, including for a local checkout.
@@ -303,7 +274,7 @@ impl std::fmt::Debug for RepoLauncher {
 /// The run a plugin is built for.
 #[derive(Debug, Clone)]
 pub struct RunCtx {
-    /// The project the run belongs to, with all its repositories.
+    /// The owner of this session and its plugin data.
     pub project: ProjectCtx,
     /// The only checkout this session can write. A session without one
     /// gets its own private directory through `WorkspaceDir`.
@@ -973,9 +944,7 @@ pub struct HostCore {
     pub services: Services,
     /// heiko's directory for data shared by every repository.
     pub dir: PathBuf,
-    /// The repositories the host lists, of every project.
-    pub repos: Vec<RepoCtx>,
-    /// The projects the host lists, each with its repositories.
+    pub repos: Arc<[RepoCtx]>,
     pub projects: Vec<ProjectCtx>,
     push: Arc<dyn Fn(Push) + Send + Sync>,
 }
@@ -990,11 +959,6 @@ impl HostCore {
     /// The project with the id `id`.
     pub fn project(&self, id: &str) -> Option<&ProjectCtx> {
         self.projects.iter().find(|project| project.id.0 == id)
-    }
-
-    /// The repository listed as `name`.
-    pub fn repo(&self, name: &str) -> Option<&RepoCtx> {
-        self.repos.iter().find(|repo| repo.name == name)
     }
 
     /// The host's conversations, when it lets a host half drive them
@@ -1031,13 +995,15 @@ impl UnscopedHostCx {
             runtime,
             services,
             dir,
-            repos: projects
-                .iter()
-                .flat_map(|project| project.repos.iter().cloned())
-                .collect(),
+            repos: Arc::default(),
             projects,
             push,
         })
+    }
+
+    pub fn with_repos(mut self, repos: Vec<RepoCtx>) -> Self {
+        self.0.repos = repos.into();
+        self
     }
 
     /// Scopes this host context to `plugin`, exposing only the services

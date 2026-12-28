@@ -91,10 +91,9 @@ fn registry_of(home: &Path, source: &str) -> Registry {
     crate::common::registry_with_built_ins(home, &[("probe", source)])
 }
 
-fn repo(home: &Path, project: &str, name: &str) -> RepoCtx {
+fn repo(home: &Path, name: &str) -> RepoCtx {
     RepoCtx {
         id: RepoId(format!("id-{name}")),
-        project: project.into(),
         name: name.to_owned(),
         purpose: heiko_ui_plugin::RepoPurpose::Code,
         checkout: home.join("checkouts").join(name),
@@ -102,11 +101,10 @@ fn repo(home: &Path, project: &str, name: &str) -> RepoCtx {
     }
 }
 
-fn project(home: &Path, id: &str, name: &str, repos: &[&str]) -> ProjectCtx {
+fn project(id: &str, name: &str) -> ProjectCtx {
     ProjectCtx {
         id: id.into(),
-        name: name.to_owned(),
-        repos: repos.iter().map(|name| repo(home, id, name)).collect(),
+        name: name.into(),
     }
 }
 
@@ -127,25 +125,7 @@ fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
     let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
     let mut projects = Vec::new();
     for at in 0..count {
-        let repos = tc.draw(gs::integers::<usize>().min_value(0).max_value(3));
-        // A repository's name may be another project's id or name: a
-        // name keys nothing.
-        let names: Vec<String> = (0..repos)
-            .map(|nth| {
-                if tc.draw(gs::booleans()) {
-                    format!("p-{}-{nth}", (at + 1) % count)
-                } else {
-                    format!("repo-{at}-{nth}")
-                }
-            })
-            .collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        projects.push(project(
-            home.path(),
-            &format!("p-{at}"),
-            &format!("Project {at}"),
-            &names,
-        ));
+        projects.push(project(&format!("p-{at}"), &format!("Project {at}")));
     }
     let registry = registry_of(home.path(), PROBE);
     registry.lists_projects(&projects);
@@ -169,7 +149,7 @@ fn a_page_never_borrows_a_checkout_from_its_owner(tc: TestCase) {
 #[test]
 fn an_unlisted_owner_still_has_an_isolated_store() {
     let home = tempfile::tempdir().unwrap();
-    let known = project(home.path(), "p-9", "Early", &["one", "two"]);
+    let known = project("p-9", "Early");
     let registry = registry_of(home.path(), PROBE);
     registry.knows_project(&known);
     let kept = block_on_io(registry.project_data("p-9"));
@@ -213,10 +193,7 @@ fn a_plugins_store_is_one_per_project_by_id() {
     let home = tempfile::tempdir().unwrap();
     // Two projects whose repositories have each other's names: a
     // repository's name keys no store.
-    let projects = [
-        project(home.path(), "p-1", "One", &["shared", "p-2"]),
-        project(home.path(), "p-2", "Two", &["p-1"]),
-    ];
+    let projects = [project("p-1", "One"), project("p-2", "Two")];
     let registry = registry_of(home.path(), PROBE)
         .with_stores(Arc::new(Stores::at(home.path().join("stores"))));
     block_on_io(registry.load_built_in());
@@ -306,10 +283,7 @@ fn a_plugins_store_is_one_per_project_by_id() {
 #[test]
 fn recover_runs_in_each_project_by_id() {
     let home = tempfile::tempdir().unwrap();
-    let projects = [
-        project(home.path(), "p-1", "One", &["a", "b"]),
-        project(home.path(), "p-2", "Two", &["c"]),
-    ];
+    let projects = [project("p-1", "One"), project("p-2", "Two")];
     let registry = registry_of(home.path(), PROBE);
     registry.lists_projects(&projects);
     block_on_io(registry.project_action(
@@ -351,10 +325,7 @@ fn only_the_host_selects_the_owner_for_a_chat() {
     let home = tempfile::tempdir().unwrap();
     let registry = registry_of(home.path(), PROBE);
     let chats = Arc::new(Chats::default());
-    let projects = [
-        project(home.path(), "p-1", "One", &["shop", "docs"]),
-        project(home.path(), "p-2", "Two", &[]),
-    ];
+    let projects = [project("p-1", "One"), project("p-2", "Two")];
     registry.lists_projects(&projects);
     let start = |owner: &str, args: Value| {
         block_on_io(registry.project_action(
@@ -512,29 +483,40 @@ return heiko.plugin({
 #[test]
 fn an_action_uses_only_the_attached_checkout() {
     let home = tempfile::tempdir().unwrap();
-    let projects = [project(home.path(), "p-1", "One", &["shop", "docs"])];
+    let projects = [project("p-1", "One")];
+    let repos = [repo(home.path(), "shop"), repo(home.path(), "docs")];
     let registry = registry_of(home.path(), PROBE);
+    let missing = block_on_io(registry.target(
+        "probe",
+        heiko_agent::tool::RunId("r1".into()),
+        crate::common::action_origin("p-1", Some("id-docs")),
+        &repos[..1],
+        async {
+            panic!("a missing checkout must fail before plugin state is read")
+        },
+    ));
+    assert!(missing.is_err());
     registry.lists_projects(&projects);
     let chats = Arc::new(Chats::default());
     let act = |action: &'static str| {
-        let done = block_on_io(registry.action(
-            heiko_luau_plugins::registry::ActionCall {
-                target: &block_on_io(crate::common::action_target(
-                    &registry,
+        let done = block_on_io(
+            registry.action(heiko_luau_plugins::registry::ActionCall {
+                target: &block_on_io(registry.target(
                     "probe",
-                    "r1",
-                    "p-1",
-                    Some("id-docs"),
-                    &json!({}),
-                )),
+                    heiko_agent::tool::RunId("r1".into()),
+                    crate::common::action_origin("p-1", Some("id-docs")),
+                    &repos,
+                    async { Ok(json!({})) },
+                ))
+                .unwrap(),
                 action,
                 args: &json!({}),
 
                 settings: None,
                 chats: Some(chats.clone()),
                 decide: None,
-            },
-        ));
+            }),
+        );
         assert_eq!(done.error, None);
         done
     };
@@ -547,7 +529,7 @@ fn an_action_uses_only_the_attached_checkout() {
     act("put_seen");
     let kv = block_on_io(registry.stores().of("probe", "p-1")).unwrap();
     let seen = block_on_io(kv.everything()).unwrap()["seen"].clone();
-    let docs = &projects[0].repos[1];
+    let docs = &repos[1];
     assert_eq!(seen["run"]["id"], "r1", "{seen}");
     assert_eq!(seen["run"]["project"], "p-1", "{seen}");
     assert_eq!(
@@ -587,9 +569,8 @@ return heiko.plugin({
 #[test]
 fn a_run_sees_its_owner_and_optional_checkout() {
     let home = tempfile::tempdir().unwrap();
-    let project = project(home.path(), "p-1", "Acme", &["shop", "docs"]);
-    // The run works in `docs`, which is not the project's first.
-    let checkout = &project.repos[1];
+    let project = project("p-1", "Acme");
+    let checkout = &repo(home.path(), "docs");
     let loaded = load_described_plugin("probe", "Probe.", RUNS);
     let settings = loaded.declaration.default_settings();
     let stores = Arc::new(Stores::memory());

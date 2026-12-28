@@ -738,13 +738,21 @@ impl HostHalf for LuauPluginsHost {
                             record.origin.owner.scope().as_str(),
                         );
                         let target = host
-                            .target(&plugin, id.clone(), record.origin, async {
-                                let records =
-                                    cx.records(id, crate::NAME).await?;
-                                Ok(crate::last_states(&records)
-                                    .remove(&plugin)
-                                    .unwrap_or_else(|| serde_json::json!({})))
-                            })
+                            .target(
+                                &plugin,
+                                id.clone(),
+                                record.origin,
+                                &cx.repos,
+                                async {
+                                    let records =
+                                        cx.records(id, crate::NAME).await?;
+                                    Ok(crate::last_states(&records)
+                                        .remove(&plugin)
+                                        .unwrap_or_else(|| {
+                                            serde_json::json!({})
+                                        }))
+                                },
+                            )
                             .await?;
                         (target, settings)
                     }

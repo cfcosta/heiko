@@ -262,7 +262,6 @@ impl Identity {
         crate::ProjectCtx {
             id: self.id.scope(),
             name: self.name.as_str().to_owned(),
-            repos: Vec::new(),
         }
     }
 }

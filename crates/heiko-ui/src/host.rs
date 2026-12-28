@@ -1214,13 +1214,14 @@ impl Host {
             .listed(repo)
             .filter(|listed| !listed.hidden)
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
-        self.start_session(
-            prompt,
-            choice,
-            entering::Target::personal(self.project_ctx_of(&repo), Some(repo)),
-            issue,
-        )
-        .await
+        let owner = self
+            .catalog_state()
+            .list
+            .project_of(&repo.id)
+            .map(|owner| owner.id.clone())
+            .ok_or_else(|| anyhow::anyhow!("no owner for {}", repo.id))?;
+        self.start_scoped(prompt, choice, &owner, Some(&repo.id), issue)
+            .await
     }
 
     async fn start_session(

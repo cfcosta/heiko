@@ -190,7 +190,8 @@ pub struct ActionTarget<'a> {
 }
 struct ActionSession {
     id: heiko_agent::tool::RunId,
-    origin: heiko_ui_plugin::SessionOrigin,
+    owner: heiko_ui_plugin::SessionOwner,
+    checkout: Option<heiko_ui_plugin::RepoCtx>,
     state: serde_json::Value,
     delivery: Delivery,
 }
@@ -1803,8 +1804,21 @@ impl Registry {
         plugin: &'a str,
         id: heiko_agent::tool::RunId,
         origin: heiko_ui_plugin::SessionOrigin,
+        repos: &[heiko_ui_plugin::RepoCtx],
         stored: impl Future<Output = anyhow::Result<serde_json::Value>>,
     ) -> anyhow::Result<ActionTarget<'a>> {
+        let checkout = match origin.checkout {
+            Some(id) => Some(
+                repos
+                    .iter()
+                    .find(|repo| repo.id == id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("checkout {id} is no longer listed")
+                    })?,
+            ),
+            None => None,
+        };
         let slot = self.slot(&id, plugin).await;
         let (delivery, state) = match slot.upgrade() {
             Some(live) => {
@@ -1818,7 +1832,8 @@ impl Registry {
             plugin,
             session: Some(ActionSession {
                 id,
-                origin,
+                owner: origin.owner,
+                checkout,
                 state,
                 delivery,
             }),
@@ -1842,22 +1857,9 @@ impl Registry {
         let plugin = target.plugin;
         let session = &target.session;
         let run = session.as_ref().map(|session| &session.id);
-        let owner =
-            session.as_ref().map(|session| session.origin.owner.scope());
+        let owner = session.as_ref().map(|session| session.owner.scope());
         let project = owner.as_ref().map(|id| id.as_str());
-        let checkout = session
-            .as_ref()
-            .and_then(|session| session.origin.checkout.as_ref())
-            .and_then(|id| {
-                self.0
-                    .projects
-                    .read()
-                    .expect("not poisoned")
-                    .values()
-                    .flat_map(|owner| &owner.repos)
-                    .find(|repo| repo.id == *id)
-                    .cloned()
-            });
+        let checkout = session.as_ref().and_then(|s| s.checkout.as_ref());
         let empty = serde_json::json!({});
         let state = session.as_ref().map_or(&empty, |session| &session.state);
 
@@ -1872,7 +1874,7 @@ impl Registry {
             interface: None,
         };
         let agent = session.as_ref().is_some_and(|s| {
-            matches!(s.origin.owner, heiko_ui_plugin::SessionOwner::Agent(_))
+            matches!(s.owner, heiko_ui_plugin::SessionOwner::Agent(_))
         });
         let loaded = {
             let state = self.0.state.read().expect("not poisoned");
@@ -1911,7 +1913,7 @@ impl Registry {
         if let Some(at) = &at {
             info["project"] = serde_json::json!(at.id);
         }
-        if let Some(repo) = &checkout {
+        if let Some(repo) = checkout {
             info["checkout"] = crate::place::checkout_info(repo);
         }
         let context = self
@@ -1932,7 +1934,7 @@ impl Registry {
         let reach = self.action_reach(
             &active_for_reach,
             project,
-            checkout.as_ref(),
+            checkout,
             decide.clone(),
             None,
             chats,
@@ -2426,6 +2428,7 @@ mod tests {
                     owner: SessionOwner::Local(ProjectId("local".to_owned())),
                     checkout: None,
                 },
+                &[],
                 async { Ok(serde_json::json!({})) },
             )
             .await

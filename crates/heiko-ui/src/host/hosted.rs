@@ -209,6 +209,14 @@ impl Host {
                 .offer(names::APP, app),
         );
         let projects = self.project_ctxs();
+        let repos = self
+            .catalog_state()
+            .list
+            .repos
+            .iter()
+            .filter(|r| !r.hidden)
+            .map(|repo| self.repo_ctx(repo))
+            .collect();
         let pushes = self.pushes.clone();
         UnscopedHostCx::new(
             self.store.clone(),
@@ -220,19 +228,10 @@ impl Host {
                 let _ = pushes.send(push);
             }),
         )
+        .with_repos(repos)
     }
 
     pub(super) fn repo_ctx(&self, slot: &Listed) -> RepoCtx {
-        let project = self
-            .catalog_state()
-            .list
-            .project_of(&slot.id)
-            .map(|project| project.id.clone())
-            .unwrap_or_default();
-        self.repo_details(slot, project)
-    }
-
-    fn repo_details(&self, slot: &Listed, project: ProjectId) -> RepoCtx {
         let local = slot.source.local().is_some();
         let dir = if local {
             self.config.local_dir(&slot.id)
@@ -241,7 +240,6 @@ impl Host {
         };
         RepoCtx {
             id: slot.id.clone(),
-            project,
             name: slot.name.clone(),
             purpose: match slot.source {
                 config::RepoSource::Plugins => {
@@ -280,9 +278,6 @@ impl Host {
             .ok_or_else(|| anyhow::anyhow!("No registered agent {id}"))
     }
 
-    /// Every project the host lists, each with its repositories that are
-    /// open here, as plugins see them: a removed project is left out,
-    /// while a 0-repository project stays listed (ADR 0076).
     pub(super) fn project_ctxs(&self) -> Vec<heiko_ui_plugin::ProjectCtx> {
         let profiles = self.identities();
         let cat = self.catalog_state();
@@ -293,43 +288,9 @@ impl Host {
             .map(|project| heiko_ui_plugin::ProjectCtx {
                 id: project.id.clone(),
                 name: project.name.clone(),
-                repos: cat
-                    .list
-                    .repos_of(&project.id)
-                    .into_iter()
-                    .map(|slot| self.repo_details(slot, project.id.clone()))
-                    .collect(),
             })
             .chain(profiles.iter().map(|profile| profile.context()))
             .collect()
-    }
-
-    /// The project the repository in `slot` belongs to, with all its
-    /// repositories, as plugins see it. A repository whose project is
-    /// not listed (removed) is a project of its own for its runs.
-    pub(super) fn project_ctx_of(
-        &self,
-        slot: &Listed,
-    ) -> heiko_ui_plugin::ProjectCtx {
-        let repo = self.repo_ctx(slot);
-        self.project_ctxs()
-            .into_iter()
-            .find(|project| project.id == repo.project)
-            .unwrap_or_else(|| {
-                let name = self
-                    .catalog_state()
-                    .list
-                    .project(&repo.project)
-                    .map_or_else(
-                        || repo.name.clone(),
-                        |project| project.name.clone(),
-                    );
-                heiko_ui_plugin::ProjectCtx {
-                    id: repo.project.clone(),
-                    name,
-                    repos: vec![repo],
-                }
-            })
     }
 
     /// The project with the id `id`, as plugins see it.
@@ -407,8 +368,7 @@ impl Host {
         let mut launchers: Vec<Arc<dyn heiko_agent::launch::Launcher>> =
             Vec::new();
         for hosted in &self.hosted {
-            let settings = self
-                .plugin_settings(hosted.plugin.as_ref(), Some(&ctx.project.0));
+            let settings = self.plugin_settings(hosted.plugin.as_ref(), None);
             launchers.extend(
                 hosted.plugin.launcher(&hosted.state, &ctx, &settings).await,
             );

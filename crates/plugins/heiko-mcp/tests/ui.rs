@@ -26,7 +26,6 @@ use heiko_ui_plugin::{
     ConfigDir,
     Handle,
     HostHalf as _,
-    ProjectCtx,
     RepoCtx,
     Request,
     SavedSettings,
@@ -280,7 +279,6 @@ impl Fixture {
         let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
         let repo = RepoCtx {
             id: heiko_ui_plugin::RepoId("repo".into()),
-            project: heiko_ui_plugin::ProjectId("r".into()),
             purpose: heiko_ui_plugin::RepoPurpose::Code,
             name: "r".into(),
             checkout: repo_dir.path().to_owned(),
@@ -297,7 +295,7 @@ impl Fixture {
                 .with(SavedSettings::in_memory())
                 .with(ConfigDir(user_dir.path().to_owned())),
             user_dir.path().join("data"),
-            vec![ProjectCtx::of_one(repo.clone())],
+            vec![],
             Arc::new(move |push| pushed.lock().unwrap().push(push)),
         )
         .scoped(heiko_mcp::NAME, &[]);
@@ -555,7 +553,7 @@ fn a_checkout_shares_unchanged_connections_with_new_sessions() {
     let empty = Fixture::new(None);
     let run = heiko_ui_plugin::RunCtx {
         checkout: None,
-        project: ProjectCtx::of_one(empty.repo.clone()),
+        project: heiko_ui_plugin::testing::project_ctx("personal"),
         model: "m".into(),
         tier: None,
         effort: None,
@@ -597,7 +595,6 @@ fn an_agent_session_needs_only_its_grants_to_discover_servers() {
         project: heiko_ui_plugin::ProjectCtx {
             id: agent.scope(),
             name: "agent".to_owned(),
-            repos: vec![],
         },
         checkout: None,
         model: "m".into(),

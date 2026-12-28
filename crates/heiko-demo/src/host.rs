@@ -123,7 +123,6 @@ impl DemoHost {
                 let project_dir = dir.path().join("projects").join(&repo.name);
                 Ok(RepoCtx {
                     id: repo.id.clone(),
-                    project: repo.project.clone(),
                     purpose: heiko_ui_plugin::RepoPurpose::Code,
                     name: repo.name.clone(),
                     checkout,
@@ -137,12 +136,6 @@ impl DemoHost {
             .map(|project| heiko_ui_plugin::ProjectCtx {
                 id: project.id.clone(),
                 name: project.name.clone(),
-                repos: project
-                    .repos
-                    .iter()
-                    .filter_map(|id| repos.iter().find(|r| &r.id == id))
-                    .cloned()
-                    .collect(),
             })
             .collect();
         let settings: Arc<Mutex<SettingsStore>> = Arc::default();
@@ -185,7 +178,8 @@ impl DemoHost {
             Arc::new(move |push| {
                 let _ = pushes.send(push);
             }),
-        );
+        )
+        .with_repos(repos);
         // The demo showcases all built-in plugins, including those shipped
         // disabled by default for fresh installs.
         let disabled = cx
@@ -402,11 +396,6 @@ impl DemoHost {
         let app = self.runtime.block_on(self.github.app_view(state))?;
         *self.github_now.lock().expect("not poisoned") = (state, app.clone());
         Ok(self.github.entry(app))
-    }
-
-    /// The repository listed as `name`, as its host halves see it.
-    pub fn repo(&self, name: &str) -> Option<&RepoCtx> {
-        self.cx.repo(name)
     }
 
     /// Carries out what `plugin`'s UI asked, as a host would.

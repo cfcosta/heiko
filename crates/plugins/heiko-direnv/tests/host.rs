@@ -24,13 +24,7 @@ use heiko_direnv::{
     host::Host,
     launch::{Direnv, Status},
 };
-use heiko_ui_plugin::{
-    ProjectCtx,
-    RepoCtx,
-    SavedSettings,
-    Services,
-    UnscopedHostCx,
-};
+use heiko_ui_plugin::{RepoCtx, SavedSettings, Services, UnscopedHostCx};
 use serde_json::json;
 
 use crate::common::run;
@@ -56,7 +50,6 @@ impl Fixture {
         std::fs::create_dir_all(root.join("checkout")).unwrap();
         let repo = RepoCtx {
             id: heiko_ui_plugin::RepoId("r-a".into()),
-            project: heiko_ui_plugin::ProjectId("project".into()),
             purpose: heiko_ui_plugin::RepoPurpose::Code,
             name: "repo".into(),
             checkout: root.join("checkout"),
@@ -104,16 +97,12 @@ impl Fixture {
             self.runtime.handle().clone(),
             Services::default().with(self.saved.clone()),
             self.dir.path().join("heiko"),
-            vec![self.project()],
+            vec![],
             Arc::new(|_| {}),
         )
+        .with_repos(vec![self.repo.clone()])
         .scoped(heiko_direnv::NAME, &[]);
         self.runtime.block_on(Host::with_direnv(&cx, direnv))
-    }
-
-    /// The project of the fixture's one repository.
-    fn project(&self) -> ProjectCtx {
-        ProjectCtx::of_one(self.repo.clone())
     }
 
     /// A workspace of the repository, with `envrc` as its `.envrc`.
@@ -887,7 +876,6 @@ fn direnv_workspaces_settle_where_the_model_says(tc: hegel::TestCase) {
 fn granting_and_revoking_a_repository_stays_inside_its_checkout_prefix() {
     let fixture = Fixture::new();
     let shared = fixture.dir.path().join("heiko");
-    let project_id = heiko_ui_plugin::ProjectId("proj-multi".into());
     let app_root = fixture.dir.path().join("repos/app");
     let admin_root = fixture.dir.path().join("repos/app-admin");
     std::fs::create_dir_all(app_root.join("checkout")).unwrap();
@@ -895,7 +883,6 @@ fn granting_and_revoking_a_repository_stays_inside_its_checkout_prefix() {
 
     let app = RepoCtx {
         id: heiko_ui_plugin::RepoId("r-app".into()),
-        project: project_id.clone(),
         purpose: heiko_ui_plugin::RepoPurpose::Code,
         name: "app".into(),
         checkout: app_root.join("checkout"),
@@ -903,18 +890,11 @@ fn granting_and_revoking_a_repository_stays_inside_its_checkout_prefix() {
     };
     let app_admin = RepoCtx {
         id: heiko_ui_plugin::RepoId("r-admin".into()),
-        project: project_id.clone(),
         purpose: heiko_ui_plugin::RepoPurpose::Code,
         name: "app-admin".into(),
         checkout: admin_root.join("checkout"),
         dir: admin_root,
     };
-    let project = ProjectCtx {
-        id: project_id,
-        name: "multi".into(),
-        repos: vec![app.clone(), app_admin.clone()],
-    };
-
     let direnv = fixture.direnv(&[]);
     let store = fixture
         .runtime
@@ -925,9 +905,10 @@ fn granting_and_revoking_a_repository_stays_inside_its_checkout_prefix() {
         fixture.runtime.handle().clone(),
         Services::default().with(fixture.saved.clone()),
         shared,
-        vec![project],
+        vec![],
         Arc::new(|_| {}),
     )
+    .with_repos(vec![app.clone(), app_admin.clone()])
     .scoped(NAME, &[]);
     let host = fixture
         .runtime

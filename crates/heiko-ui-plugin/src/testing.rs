@@ -93,11 +93,10 @@ impl RunCx for FakeRun {
     }
 }
 
-/// The repository `name` at `/tmp/<name>`, in the project `project`.
-pub fn repo_ctx(project: &str, name: &str) -> RepoCtx {
+/// The repository `name` at `/tmp/<name>`.
+pub fn repo_ctx(name: &str) -> RepoCtx {
     RepoCtx {
         id: crate::RepoId(name.into()),
-        project: crate::ProjectId(project.into()),
         purpose: crate::RepoPurpose::Code,
         name: name.into(),
         checkout: format!("/tmp/{name}").into(),
@@ -105,22 +104,17 @@ pub fn repo_ctx(project: &str, name: &str) -> RepoCtx {
     }
 }
 
-/// The project `id`, named the same, of the repositories `repos`.
-pub fn project_ctx(id: &str, repos: &[&str]) -> crate::ProjectCtx {
+pub fn project_ctx(id: &str) -> crate::ProjectCtx {
     crate::ProjectCtx {
         id: crate::ProjectId(id.into()),
         name: id.into(),
-        repos: repos.iter().map(|name| repo_ctx(id, name)).collect(),
     }
 }
 
-/// A run of `kind` in the repository `repo` at `/tmp/repo`, the one
-/// repository of the project `repo`, on `gpt-5.5`, with no services.
 pub fn run_ctx() -> RunCtx {
-    let project = project_ctx("repo", &["repo"]);
     RunCtx {
-        checkout: project.first().cloned(),
-        project,
+        checkout: Some(repo_ctx("repo")),
+        project: project_ctx("personal"),
         model: "gpt-5.5".into(),
         tier: None,
         effort: None,

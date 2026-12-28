@@ -316,7 +316,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
     let act = |action: &str, state: serde_json::Value| {
         block_on_io(registry.action(heiko_luau_plugins::registry::ActionCall {
             target: &block_on_io(crate::common::action_target(
-                &registry, "greet", "r1", "scope", None, &state,
+                &registry, "greet", "r1", "scope", &state,
             )),
             action,
             args: &serde_json::json!({ "times": 2 }),
@@ -1267,12 +1267,10 @@ fn a_page_reads_its_drafts_and_links_without_a_checkout() {
         heiko_ui_plugin::ProjectCtx {
             id: "p-1".into(),
             name: "Acme".into(),
-            repos: vec![],
         },
         heiko_ui_plugin::ProjectCtx {
             id: "p-2".into(),
             name: "Web".into(),
-            repos: vec![],
         },
     ]);
     let params = std::collections::BTreeMap::from([
@@ -2009,6 +2007,7 @@ return heiko.plugin {
         "private",
         heiko_agent::tool::RunId("s".into()),
         origin,
+        &[],
         async { Ok(serde_json::json!({})) },
     ))
     .unwrap();
