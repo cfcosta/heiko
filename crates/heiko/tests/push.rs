@@ -143,7 +143,8 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     assert_eq!(run.project, owner.scope());
     finish_run(&host, &mut events, &run.id);
 
-    let issue_before = host.block_on(host.issue_head_of(&run.id)).unwrap();
+    let issue_before =
+        host.block_on(host.issue_head_of(&run.id)).unwrap().unwrap();
     // A change acquired by an agent contributes to the agent's
     // tracker. A personal session in the same clone cannot claim it.
     assert!(
@@ -211,7 +212,8 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     assert!(!pulls[1].body.contains("cfcosta/api"));
     assert_eq!(listed(&host, &api_repo.name).open_prs, 1);
     assert_eq!(listed(&host, &web_repo.name).open_prs, 1);
-    let issue_in_review = host.block_on(host.issue_head_of(&run.id)).unwrap();
+    let issue_in_review =
+        host.block_on(host.issue_head_of(&run.id)).unwrap().unwrap();
     assert_eq!(issue_in_review.column, "in_review");
     assert_eq!(issue_in_review.prs.len(), 1);
 
@@ -243,7 +245,8 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
         api_checkout.blocking().trunk().unwrap(),
         git(&api_bare, &["rev-parse", "refs/heads/main"])
     );
-    let issue_done = host.block_on(host.issue_head_of(&run.id)).unwrap();
+    let issue_done =
+        host.block_on(host.issue_head_of(&run.id)).unwrap().unwrap();
     assert_eq!(issue_done.column, "done");
     assert_eq!(issue_done.prs.len(), 1);
     assert!(issue_done.prs.iter().all(|pr| pr.state == "merged"));

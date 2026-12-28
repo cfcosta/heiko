@@ -75,25 +75,7 @@ impl PluginRun for Tracking {
     }
 }
 
-pub(super) async fn stored_issue(store: &Store, run: &str) -> Option<IssueId> {
-    stored_start(store, run).await?.issue
-}
-
 impl Host {
-    /// The id of the issue `run` works on, if it has one: as this
-    /// session knows it, else as the run recorded it.
-    pub async fn issue_of(&self, run: &RunId) -> Option<IssueId> {
-        if let Some(issue) = self.session_of(run).issue {
-            return Some(issue);
-        }
-        let issue = stored_issue(&self.store, &run.0).await?;
-        let mut rt = self.run_table();
-        if let Some(entry) = rt.get_mut(run) {
-            entry.session.issue = Some(issue.clone());
-        }
-        Some(issue)
-    }
-
     pub(super) fn tracking(
         &self,
         run: &mut heiko_ui_plugin::RunCtx,
@@ -144,12 +126,15 @@ impl Host {
     pub async fn issue_head_of(
         &self,
         run: &RunId,
-    ) -> Option<heiko_ui_plugin::points::IssueHead> {
-        let record = stored_start(&self.store, &run.0).await?;
-        self.tracker()?
-            .lookup(&record.origin.owner.scope(), record.issue.as_ref()?)
+    ) -> anyhow::Result<Option<heiko_ui_plugin::points::IssueHead>> {
+        let record = HostRecord::load(&self.store, &run.0).await?;
+        let Some(issue) = record.issue else {
+            return Ok(None);
+        };
+        self.tracker()
+            .ok_or_else(|| anyhow::anyhow!("Local tracker is unavailable"))?
+            .lookup(&record.origin.owner.scope(), &issue)
             .await
-            .ok()?
     }
 
     /// Only the session owner can record this change in a local issue.
@@ -160,8 +145,14 @@ impl Host {
         prs: Vec<heiko_ui_plugin::points::IssuePr>,
         stage: Stage,
     ) {
-        let Some(record) = stored_start(&self.store, &run.0).await else {
-            return;
+        let record = match HostRecord::load(&self.store, &run.0).await {
+            Ok(record) => record,
+            Err(error) => {
+                eprintln!(
+                    "Cannot load the tracker assignment for {run}: {error:#}"
+                );
+                return;
+            }
         };
         if record.issue.is_none() {
             return;

@@ -22,9 +22,9 @@ impl Host {
         if !matches!(record.completion, Some(Completion::Interrupted {})) {
             anyhow::bail!("{} was not cut off by heiko closing", run.0);
         }
-        let choice = stored_start(&self.store, &run.0)
-            .await
-            .and_then(|start| start.plan)
+        let choice = HostRecord::load(&self.store, &run.0)
+            .await?
+            .plan
             .ok_or_else(|| anyhow::anyhow!("No saved plan for {run}"))?
             .choice;
         self.resume_by_heiko(run, CUT_OFF, &choice).await

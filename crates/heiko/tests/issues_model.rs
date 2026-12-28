@@ -414,8 +414,6 @@ impl Hosts {
         .unwrap();
         self.wait(&main);
         assert_eq!(book().started.len(), heard, "no plugin hears it");
-        let host = self.host();
-        assert_eq!(host.block_on(host.issue_of(&main)), None);
     }
 
     /// The person writes to the main chat.
@@ -545,12 +543,6 @@ impl Hosts {
         let book = book();
         for known in std::iter::once(&self.main).chain(&self.chats) {
             let id = &known.id;
-            assert_eq!(
-                host.block_on(host.issue_of(id)).map(String::from),
-                known.issue,
-                "{}'s issue, as the host has it",
-                id.0
-            );
             let view = history
                 .iter()
                 .find(|view| &view.id == id)

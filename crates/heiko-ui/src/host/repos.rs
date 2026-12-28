@@ -43,14 +43,6 @@ impl Plugin for RunTag {
     }
 }
 
-/// The origin and current plan of a persisted session.
-pub(super) async fn stored_start(
-    store: &Store,
-    run: &str,
-) -> Option<HostRecord> {
-    HostRecord::load(store, run).await.ok()
-}
-
 type Checkout = Arc<tokio::sync::OnceCell<Arc<dyn Repository>>>;
 
 /// A saved listing outlives its in-memory checkout. A failed open may be
@@ -200,10 +192,10 @@ impl Host {
         if let Some(run) = run.map(|run| RunId(run.into()))
             && self.wakeable(&run).await?
         {
-            let record = stored_start(&self.store, &run.0).await;
+            let record = HostRecord::load(&self.store, &run.0).await?;
             anyhow::ensure!(
-                record.is_some_and(|record| record.origin.owner == owner
-                    && record.origin.checkout.is_none()),
+                record.origin.owner == owner
+                    && record.origin.checkout.is_none(),
                 "{run} is not an inbox conversation of {agent}"
             );
             return Ok((run, None));
@@ -285,13 +277,13 @@ impl Host {
         &self,
         run: &RunId,
     ) -> anyhow::Result<Listed> {
-        let id = match self.session_of(run).checkout {
-            Some(id) => id,
-            None => stored_start(&self.store, &run.0)
-                .await
-                .and_then(|start| start.origin.checkout)
-                .ok_or_else(|| anyhow::anyhow!("{run} has no checkout"))?,
-        };
+        let id = match self.session(run, |local| local.checkout.clone()) {
+            Some(checkout) => checkout,
+            None => {
+                HostRecord::load(&self.store, &run.0).await?.origin.checkout
+            }
+        }
+        .ok_or_else(|| anyhow::anyhow!("{run} has no checkout"))?;
         self.checkout_by_id(&id)
     }
 

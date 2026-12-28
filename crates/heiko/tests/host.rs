@@ -1644,7 +1644,10 @@ fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
             .unwrap();
         finish_run(&host, &mut events, &mine.id);
         assert_eq!(mine.project, heiko_ui_plugin::ProjectId::personal());
-        let issue = host.block_on(host.issue_head_of(&mine.id)).unwrap();
+        let issue = host
+            .block_on(host.issue_head_of(&mine.id))
+            .unwrap()
+            .unwrap();
         assert_eq!(issue.title, "Private checklist");
         host.block_on(host.plugin_act(
             heiko_agents::NAME,
@@ -1672,7 +1675,10 @@ fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
         .unwrap();
     finish_run(&host, &mut events, &next.id);
     assert_eq!(
-        host.block_on(host.issue_head_of(&next.id)).unwrap().id,
+        host.block_on(host.issue_head_of(&next.id))
+            .unwrap()
+            .unwrap()
+            .id,
         issue.id
     );
     llm.assert_exhausted();

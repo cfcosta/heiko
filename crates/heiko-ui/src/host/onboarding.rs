@@ -79,9 +79,7 @@ impl Host {
         run: &RunId,
     ) -> Option<heiko_ui_plugin::provider::Stopped> {
         let model = self
-            .session_of(run)
-            .choice
-            .map(|choice| choice.model)
+            .session(run, |local| local.choice.model.clone())
             .filter(|model| !model.is_empty());
         match model {
             Some(model) => self

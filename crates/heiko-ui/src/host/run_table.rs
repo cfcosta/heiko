@@ -29,14 +29,12 @@ use super::{
 /// prepared, used to reject stale drafts before shipping (issue #37).
 pub(super) type DraftSnapshot = BTreeMap<String, Option<String>>;
 
-/// The active session and its local resources.
-#[derive(Debug, Clone, Default)]
-pub(super) struct SessionRun {
+/// Installed when a turn has stored its input. Releasing the workspace
+/// also releases the session. An idle session can reopen from its origin.
+pub(super) struct LocalSession {
     pub(super) checkout: Option<heiko_ui_plugin::RepoId>,
-    pub(super) workspace: Option<std::path::PathBuf>,
-    pub(super) choice: Option<ModelChoice>,
-    /// The id of the issue it works on (ADR 0075), once known.
-    pub(super) issue: Option<heiko_ui_plugin::agents::work::IssueId>,
+    pub(super) workspace: std::path::PathBuf,
+    pub(super) choice: ModelChoice,
 }
 
 /// Inputs to [`RunShipping`].
@@ -431,7 +429,7 @@ pub enum Unshown {
 /// All in-memory host state belonging to a single run.
 #[derive(Default)]
 pub(super) struct RunEntry {
-    pub(super) session: SessionRun,
+    pub(super) session: Option<LocalSession>,
     /// The active turn,
     /// or the resume about to start one.
     pub(super) turn: Turn,

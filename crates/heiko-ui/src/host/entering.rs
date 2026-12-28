@@ -30,6 +30,27 @@ pub(super) struct Built {
     pub(super) plan: SessionPlan,
 }
 
+impl Built {
+    pub(super) fn view(self, id: RunId, prompt: &Prompt) -> RunView {
+        let mut view = RunView::new(
+            id,
+            crate::titles::placeholder(&prompt.text),
+            "coder",
+            &self.plan.choice.model,
+        )
+        .started("just now");
+        view.project = self.run.project.id;
+        view.checkout = self.run.checkout.map(|repo| repo.id);
+        view.issue = self.issue.map(Into::into);
+        if !prompt.text.trim().is_empty() {
+            view.push_user(prompt.text.clone());
+        }
+        view.push_pictures(prompt.images.iter().map(Picture::of).collect());
+        view.set_base_plan(&self.plan);
+        view
+    }
+}
+
 /// Resources granted to this session. A directory has no VCS hooks or
 /// repository launcher. Its files and artifacts are still persistent.
 pub(super) struct Resources {

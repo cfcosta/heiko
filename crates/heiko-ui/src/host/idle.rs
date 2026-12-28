@@ -502,7 +502,8 @@ impl Host {
         request: Settings,
         cancel: CancellationToken,
     ) -> anyhow::Result<Option<Compacted>> {
-        let target = self.target_of(run).await?;
+        let record = HostRecord::load(&self.store, &run.0).await?;
+        let target = self.reopen(&record.origin)?;
         let choice =
             ModelChoice::new(request.model.clone(), self.choice_of(run).effort);
         let registered = self.registered(&target);

@@ -325,7 +325,7 @@ impl Host {
     ) -> anyhow::Result<PullRequest> {
         let slot = self.checkout_for(run).await?;
 
-        let issue_head = self.issue_head_of(run).await;
+        let issue_head = self.issue_head_of(run).await?;
         let issue_id = issue_head.as_ref().map(|h| h.id.clone());
         let issue_title = issue_head
             .as_ref()
@@ -996,7 +996,9 @@ impl Host {
         self.workspace_closed(run, &repository.workspace_dir(&workspace))
             .await;
         if repository.forget_workspaces(vec![workspace]).await.is_ok() {
-            self.session(run, |s| s.workspace = None);
+            if let Some(entry) = self.run_table().get_mut(run) {
+                entry.session = None;
+            }
             let _ = repository.forget_run(run).await;
         }
     }

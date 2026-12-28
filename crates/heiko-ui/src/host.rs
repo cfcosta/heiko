@@ -312,7 +312,7 @@ use self::{
     history::*,
     pull_request::*,
     repos::*,
-    run_table::{RunTable, SessionRun},
+    run_table::{LocalSession, RunTable},
 };
 
 /// How many past runs history shows.
@@ -360,19 +360,12 @@ impl Host {
         self.run_table.lock().expect("not poisoned")
     }
 
-    /// What the host knows of `run` this session.
-    fn session_of(&self, run: &RunId) -> SessionRun {
-        let rt = self.run_table();
-        rt.get(run).map(|e| e.session.clone()).unwrap_or_default()
-    }
-
-    /// Changes what the host knows of `run` this session.
-    fn session<R>(
+    fn session<T>(
         &self,
         run: &RunId,
-        f: impl FnOnce(&mut SessionRun) -> R,
-    ) -> R {
-        f(&mut self.run_table().entry(run).session)
+        get: impl FnOnce(&LocalSession) -> T,
+    ) -> Option<T> {
+        self.run_table().get(run)?.session.as_ref().map(get)
     }
 
     /// Opens the store and the checkout and builds the agent. Returns the
@@ -830,7 +823,7 @@ impl Host {
 
     /// The workspace `run` works in, if it started in this session.
     pub async fn workspace(&self, run: &RunId) -> Option<PathBuf> {
-        self.session_of(run).workspace
+        self.session(run, |local| local.workspace.clone())
     }
 
     /// What the workspace shows beyond runs: the agent's plugins and the
@@ -1103,18 +1096,17 @@ impl Host {
 
     /// Reopen the exact resources recorded for this session. A missing
     /// checkout must never turn a checkout session into a directory.
-    async fn target_of(&self, run: &RunId) -> anyhow::Result<entering::Target> {
-        let start = stored_start(&self.store, &run.0)
-            .await
-            .ok_or_else(|| anyhow::anyhow!("No valid owner for {run}"))?;
+    fn reopen(
+        &self,
+        origin: &SessionOrigin,
+    ) -> anyhow::Result<entering::Target> {
         use heiko_ui_plugin::SessionOwner;
-        let checkout = start
-            .origin
+        let checkout = origin
             .checkout
             .as_ref()
             .map(|id| self.checkout_by_id(id))
             .transpose()?;
-        Ok(match start.origin.owner {
+        Ok(match origin.owner {
             SessionOwner::Agent(id) => {
                 entering::Target::agent(self.identity(id)?, checkout)
             }
@@ -1174,7 +1166,7 @@ impl Host {
             self.take_unshown(&id);
             return Err(error);
         }
-        Ok(self.view(id, &prompt, &built.run, &built.plan))
+        Ok(built.view(id, &prompt))
     }
 
     /// Goes on with `run`, a finished chat, on `prompt`: the same run,
@@ -1251,14 +1243,16 @@ impl Host {
         // in the meantime, is refused rather than starting a second.
         let _claim = self.claim(run)?;
         self.refuse_ended(run).await?;
-        let mut target = self.target_of(run).await?;
+        let record = HostRecord::load(&self.store, &run.0).await?;
+        let mut target = self.reopen(&record.origin)?;
         if let Resumer::Delivery(actor) = &resumer {
             target.deliver(*actor)?;
         }
         self.stop_compacting(run).await;
         let choice = &self.models().fit(choice.clone());
-        let issue = self.issue_of(run).await;
-        let built = self.agent_for_run(choice, &target, run, issue).await?;
+        let built = self
+            .agent_for_run(choice, &target, run, record.issue)
+            .await?;
         if matches!(resumer, Resumer::Heiko | Resumer::Delivery(..)) {
             self.record_heiko_message(run, Some(&prompt.text), None)
                 .await?;
@@ -1417,11 +1411,10 @@ impl Host {
         let id = run.id();
         let turn = going::number();
         self.run_table().entry(&id).turn.start(turn, run.control());
-        let session = SessionRun {
+        let session = LocalSession {
             checkout: built.run.checkout.as_ref().map(|repo| repo.id.clone()),
-            workspace: Some(built.workspace.clone()),
-            choice: Some(choice.clone()),
-            issue: built.issue.clone(),
+            workspace: built.workspace.clone(),
+            choice: choice.clone(),
         };
         let resume = resume.map(|input| {
             Box::new(Resumption {
@@ -1442,7 +1435,7 @@ impl Host {
                 {
                     let mut table = run_table.lock().expect("not poisoned");
                     let entry = table.entry(&id);
-                    entry.session = session;
+                    entry.session = Some(session);
                     entry.follow_up.finish_starting();
                 }
                 // One FIFO orders the previous end, the accepted input and
@@ -1533,31 +1526,6 @@ impl Host {
         (id, Started(on_stored))
     }
 
-    fn view(
-        &self,
-        id: RunId,
-        prompt: &Prompt,
-        run: &heiko_ui_plugin::RunCtx,
-        plan: &SessionPlan,
-    ) -> RunView {
-        let mut view = RunView::new(
-            id,
-            crate::titles::placeholder(&prompt.text),
-            "coder",
-            &plan.choice.model,
-        )
-        .started("just now");
-        view.project = run.project.id.clone();
-        view.checkout = run.checkout.as_ref().map(|repo| repo.id.clone());
-        view.issue = self.session_of(&view.id).issue.map(Into::into);
-        if !prompt.text.trim().is_empty() {
-            view.push_user(prompt.text.clone());
-        }
-        view.push_pictures(prompt.images.iter().map(Picture::of).collect());
-        view.set_base_plan(plan);
-        view
-    }
-
     /// Deliver to a live turn or tell the caller to resume the session.
     pub async fn steer(
         &self,
@@ -1610,9 +1578,10 @@ impl Host {
 
     /// The model `run` last ran on.
     pub fn choice_of(&self, run: &RunId) -> ModelChoice {
-        self.session_of(run).choice.unwrap_or_else(|| {
-            ModelChoice::new(self.default_model(), Effort::default())
-        })
+        self.session(run, |local| local.choice.clone())
+            .unwrap_or_else(|| {
+                ModelChoice::new(self.default_model(), Effort::default())
+            })
     }
 
     pub async fn wakeable(&self, run: &RunId) -> anyhow::Result<bool> {
