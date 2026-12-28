@@ -1717,18 +1717,19 @@ mod inbox_scope_tests {
     }
 
     fn catalog_two_projects() -> Catalog {
-        let mut catalog = Catalog::default();
-        catalog.owners = Some(OwnerCatalog::new([
-            (OwnerId::Personal, "Heiko"),
-            (docbert(), "Docbert"),
-        ]));
-        catalog.repos.push(Repo {
-            id: RepoId("repo-heiko".into()),
-            name: "heiko".into(),
-            trunk: Some("main".into()),
-            ..Repo::default()
-        });
-        catalog
+        Catalog {
+            owners: Some(OwnerCatalog::new([
+                (OwnerId::Personal, "Heiko"),
+                (docbert(), "Docbert"),
+            ])),
+            repos: vec![Repo {
+                id: RepoId("repo-heiko".into()),
+                name: "heiko".into(),
+                trunk: Some("main".into()),
+                ..Repo::default()
+            }],
+            ..Catalog::default()
+        }
     }
 
     fn waiting_run(id: &str, project: OwnerId, repo: Option<&str>) -> RunView {

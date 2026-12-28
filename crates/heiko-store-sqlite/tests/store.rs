@@ -1268,7 +1268,7 @@ fn session_ownership_commits_once_with_the_first_input() {
         assert_eq!(store.run(run).await.unwrap().unwrap(), before);
         assert!(store.transcript(run).await.unwrap().is_empty());
         store
-            .append(open, &[prompt.clone()], charge, &[])
+            .append(open, std::slice::from_ref(&prompt), charge, &[])
             .await
             .unwrap();
         drop(store);

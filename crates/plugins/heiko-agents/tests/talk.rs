@@ -163,7 +163,7 @@ fn notes_and_questions_wait_on_the_person_until_dealt_with() {
     assert!(
         f.act(Act::Answer {
             agent: f.id("triage"),
-            notice: question.clone(),
+            notice: question,
             answer: "Other".into()
         })
         .is_err(),
@@ -267,7 +267,7 @@ fn only_an_agents_runs_have_its_tools() {
         luau_dir.path().join("allowed"),
         || {},
         heiko_luau_plugins::registry::Setup {
-            built_in: built_in,
+            built_in,
             ..Default::default()
         },
     );

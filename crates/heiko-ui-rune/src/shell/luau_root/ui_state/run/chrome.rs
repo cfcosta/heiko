@@ -8,6 +8,7 @@ use heiko_ui_client::bridge::state::run::{
     NewRunState,
     PendingSteerRow,
     RunAlertView,
+    RunChromeReady,
     RunChromeState,
     SteerDeliveryView,
 };
@@ -192,7 +193,7 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
                 }
             })
             .collect();
-        Some(RunChromeState::Ready {
+        Some(RunChromeState::Ready(Box::new(RunChromeReady {
             run: run.id.0.to_string(),
             owner,
             title: capped(&run.title, MAX_TITLE_BYTES),
@@ -201,7 +202,7 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
             pending,
             review,
             alert,
-        })
+        })))
     })
 }
 

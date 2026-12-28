@@ -211,6 +211,10 @@ async fn personal(store: &Store, run: &str) {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
 #[tokio::test]
 async fn only_sessions_with_an_origin_appear_in_history() {
     let store = heiko_store_sqlite::memory().await.unwrap();
@@ -237,6 +241,10 @@ async fn only_sessions_with_an_origin_appear_in_history() {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
 #[tokio::test]
 async fn host_records_cannot_change_the_owner() {
     let store = heiko_store_sqlite::memory().await.unwrap();
@@ -254,6 +262,10 @@ async fn host_records_cannot_change_the_owner() {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
 #[tokio::test]
 async fn history_preserves_which_limit_stopped_a_session() {
     use heiko_agent::event::LimitKind;
@@ -283,6 +295,10 @@ async fn history_preserves_which_limit_stopped_a_session() {
 }
 
 #[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
 #[tokio::test]
 async fn an_unknown_publication_cannot_reopen_a_session() {
     let store = heiko_store_sqlite::memory().await.unwrap();

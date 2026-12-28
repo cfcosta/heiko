@@ -66,21 +66,24 @@ pub enum RunControls {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RunChromeReady {
+    pub run: String,
+    pub owner: String,
+    pub branch: Option<String>,
+    pub title: String,
+    pub control: RunControls,
+    pub pending: Vec<PendingSteerRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewChromeBadge>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alert: Option<RunAlertView>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RunChromeState {
     Unavailable,
-    Ready {
-        run: String,
-        owner: String,
-        branch: Option<String>,
-        title: String,
-        control: RunControls,
-        pending: Vec<PendingSteerRow>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        review: Option<ReviewChromeBadge>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        alert: Option<RunAlertView>,
-    },
+    Ready(Box<RunChromeReady>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -313,4 +316,36 @@ pub struct InspectorState {
     pub event_count: usize,
     pub events: Vec<InspectorEventRow>,
     pub has_panel_body: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_chrome_ready_serializes_with_flat_kind_tag() {
+        let state = RunChromeState::Ready(Box::new(RunChromeReady {
+            run: "r1".into(),
+            owner: "heiko".into(),
+            branch: Some("main".into()),
+            title: "Fix lints".into(),
+            control: RunControls::Idle,
+            pending: Vec::new(),
+            review: None,
+            alert: None,
+        }));
+        let value = serde_json::to_value(&state).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!({
+                "kind": "ready",
+                "run": "r1",
+                "owner": "heiko",
+                "branch": "main",
+                "title": "Fix lints",
+                "control": { "kind": "idle" },
+                "pending": [],
+            })
+        );
+    }
 }

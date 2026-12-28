@@ -516,12 +516,10 @@ impl Hosts {
             book().started.len(),
             heard + usize::from(known.issue.is_some())
         );
-        if known.issue.is_none() {
-            if opens.is_some() {
-                let opened = book().issues.get(&known.id).cloned();
-                assert!(opened.is_some(), "its agent opened its issue");
-                self.chats[at].issue = opened;
-            }
+        if known.issue.is_none() && opens.is_some() {
+            let opened = book().issues.get(&known.id).cloned();
+            assert!(opened.is_some(), "its agent opened its issue");
+            self.chats[at].issue = opened;
         }
     }
 
@@ -783,7 +781,7 @@ fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
         heiko_ui_rune::plugins::contributions_by(
             screen.state(),
             ISSUES,
-            &AtProject { project: project },
+            &AtProject { project },
         )
         .into_iter()
         .flat_map(|(_, book)| book.issues)

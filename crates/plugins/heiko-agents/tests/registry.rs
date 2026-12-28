@@ -1,6 +1,11 @@
 //! Only an explicitly installed and tested package can drive an agent.
 //! Publication and a rejection report survive a host restart together.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a test is a synchronous entry point (ADR 0028)"
+)]
+
 use std::{path::Path, sync::Arc};
 
 use heiko_agents::{
@@ -39,9 +44,6 @@ local heiko = require("heiko")
 local t = heiko.test
 t.case("it has none", function() t.equal(#t.agent({}):describe().triggers, 0) end)
 "#;
-
-/// A repository for the agent `greet` whose trunk holds `agent` and,
-/// when given, a test.
 
 struct Fixture {
     registry: Registry,
