@@ -1,8 +1,6 @@
 //! What the `claude` CLI is started with and what its lines mean:
 //! [`ClaudeCode`] as the [`CliBackend`] the shared runner drives.
 
-use std::collections::HashSet;
-
 use heiko_agent::{external::ExternalRunSession, tool::ToolOutput};
 use heiko_cli_agent::{
     config::effort_flag,
@@ -24,7 +22,6 @@ use crate::{
 pub struct Turn {
     streamed_text_in_msg: bool,
     streamed_thinking_in_msg: bool,
-    seen_tool_ids: HashSet<String>,
     final_result_text: Option<String>,
 }
 
@@ -110,9 +107,7 @@ impl CliBackend for ClaudeCode {
                     turn.streamed_thinking_in_msg = false;
                 }
                 ClaudeEvent::ToolUse { id, name, input } => {
-                    if turn.seen_tool_ids.insert(id.clone()) {
-                        session.tool_start(&id, &name, input).await;
-                    }
+                    session.tool_start(&id, &name, input).await;
                 }
                 ClaudeEvent::ToolResult {
                     tool_use_id,
@@ -227,7 +222,10 @@ if [ "$RESUMED" = "1" ]; then
   printf '{"type":"result","session_id":"sid-xyz","is_error":false,"result":"Resumed OK","total_cost_usd":0.02,"usage":{"input_tokens":5,"output_tokens":3}}\n'
 else
   printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_1","name":"Read","input":{"file_path":"hello.txt"}}]}}\n'
+  printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_1","name":"Read","input":{"file_path":"hello.txt"}}]}}\n'
   printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_1","content":"hello"}]},"tool_use_result":{"file":{"numLines":1}}}\n'
+  printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_1","name":"Read","input":{"file_path":"later.txt"}}]}}\n'
+  printf '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_1","content":"later"}]},"tool_use_result":{"file":{"numLines":1}}}\n'
   printf '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done!"}}}\n'
   printf '{"type":"result","session_id":"sid-xyz","is_error":false,"result":"Done!","total_cost_usd":0.05,"usage":{"input_tokens":12,"output_tokens":4}}\n'
 fi
@@ -253,6 +251,26 @@ fi
             .expect("first run succeeds");
         assert_eq!(first.text, "Done!");
         assert_eq!(first.stop, StopReason::Stop);
+        // One repeated notification within the first batch, then a new
+        // call with the same provider ID after that batch closed.
+        let history = store.transcript(&first.run.0).await.unwrap();
+        let pairs = history
+            .exchanges()
+            .flat_map(|e| e.calls())
+            .map(|pair| {
+                (
+                    pair.call.arguments["file_path"].as_str().unwrap(),
+                    heiko_ai::message::text_of(&pair.result.content),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            pairs,
+            [
+                ("hello.txt", "hello".to_string()),
+                ("later.txt", "later".to_string())
+            ]
+        );
 
         let second = agent
             .resume(&first.run)

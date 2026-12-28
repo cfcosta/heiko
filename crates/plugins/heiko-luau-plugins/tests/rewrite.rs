@@ -313,6 +313,31 @@ fn the_last_message_and_its_call_are_never_dropped_or_rewritten() {
     assert_eq!(rebuild(&transcript, &cut, "p", 0).unwrap(), None);
 }
 
+#[test]
+fn only_the_exchange_of_the_last_result_is_protected_on_id_reuse() {
+    let transcript = history(vec![
+        user("go"),
+        assistant("earlier", &["c1".into()]),
+        result("c1"),
+        assistant("later", &["c1".into()]),
+        result("c1"),
+    ]);
+    let drop = json!({ "keep": [1,2,3,4,5], "drop_calls": ["c1"] });
+    let rewrite = rebuild(&transcript, &drop, "p", 0).unwrap().unwrap();
+    let next = rewrite.apply_to(&transcript).unwrap();
+    let Message::Assistant(earlier) = &next[1] else {
+        panic!("the earlier assistant text should remain");
+    };
+    assert_eq!(earlier.text(), "earlier");
+    assert_eq!(earlier.tool_calls().count(), 0);
+    assert_eq!(earlier.stop_reason, StopReason::ToolUse);
+    assert_eq!(next[2..], transcript[3..]);
+    assert_eq!(
+        next.positions().ids()[2..],
+        transcript.positions().ids()[3..]
+    );
+}
+
 /// `transcript_slice` returns the exact 1-based slice of `summary`,
 /// preserving each message's original 1-based `index`.
 #[test]

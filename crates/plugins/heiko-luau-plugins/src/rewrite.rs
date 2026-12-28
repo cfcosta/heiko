@@ -236,33 +236,37 @@ pub fn rebuild(
         }
         replacements.insert(at, Slot::insert(message));
     }
-    let mut drop_calls = proposal.drop_calls.unwrap_or_default();
-    if let Message::ToolResult(result) = &transcript[last] {
-        drop_calls.remove(&result.tool_call_id);
-    }
+    let drop_calls = proposal.drop_calls.unwrap_or_default();
     let mut slots = Vec::new();
     for exchange in transcript.exchanges() {
         let group = exchange.rows();
         if let Some(notes) = inserts.remove(&group.start) {
             slots.extend(notes);
         }
+        // Protect the final pair in its own exchange. An earlier turn
+        // can legitimately have used the same provider ID.
+        let protected = match &transcript[last] {
+            Message::ToolResult(result) if group.contains(&last) => {
+                Some(result.tool_call_id.as_str())
+            }
+            _ => None,
+        };
+        let drops = |id: &str| protected != Some(id) && drop_calls.contains(id);
         let mut remaining = group.clone().filter(|&i| {
             !matches!(&transcript[i], Message::ToolResult(result)
-                if drop_calls.contains(&result.tool_call_id))
+                if drops(&result.tool_call_id))
         });
         if !remaining.clone().any(|i| keep.contains(&i)) {
             continue;
         }
         if let Message::Assistant(assistant) = exchange.head()
-            && exchange
-                .calls()
-                .any(|pair| drop_calls.contains(&pair.call.id))
+            && exchange.calls().any(|pair| drops(&pair.call.id))
         {
             remaining.next();
             let mut answer = assistant.clone();
             answer.content.retain(|block| {
                 !matches!(block, AssistantBlock::ToolCall(call)
-                    if drop_calls.contains(&call.id))
+                    if drops(&call.id))
             });
             if answer.content.iter().any(|block| {
                 matches!(
