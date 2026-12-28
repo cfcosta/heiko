@@ -1355,3 +1355,40 @@ fn last_usage_snapshot_after_progress_is_counted_once() {
         assert_eq!(message.usage.total_tokens, expected);
     }
 }
+
+/// A batched SSE read and individual socket frames must give the same
+/// validated fragments. Wire indices need not be local block numbers.
+#[hegel::test(test_cases = 180)]
+fn sparse_wire_indices_survive_both_transports(tc: TestCase) {
+    use heiko_ai::openrouter::SseResponsesParser;
+    let message = tc.draw(wire_assistant_message());
+    let mut frames = draw_response_frames(&tc, &message);
+    let offset = tc.draw(gs::integers::<u64>().min_value(1).max_value(500));
+    for frame in &mut frames {
+        if let Some(i) = frame["output_index"].as_u64() {
+            frame["output_index"] = json!(offset + i * 2);
+        }
+    }
+    let mut processor =
+        StreamProcessor::new(message.model.clone(), message.timestamp);
+    let individual: Vec<_> = frames
+        .iter()
+        .flat_map(|frame| processor.push(frame))
+        .collect();
+    let mut sse =
+        SseResponsesParser::new(message.model.clone(), message.timestamp);
+    let body: String = frames
+        .iter()
+        .map(|frame| format!("data: {frame}\n\n"))
+        .collect();
+    let cut = tc.draw(gs::integers::<usize>().max_value(body.len()));
+    let mut batched = sse.push(&body.as_bytes()[..cut]);
+    batched.extend(sse.push(&body.as_bytes()[cut..]));
+    batched.extend(sse.finish());
+    assert_eq!(batched, individual);
+    let mut answer = Accumulator::new();
+    for event in individual {
+        answer.push(event).unwrap();
+    }
+    assert_eq!(answer.finish().unwrap(), message);
+}

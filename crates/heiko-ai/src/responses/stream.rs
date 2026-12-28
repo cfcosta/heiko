@@ -145,8 +145,6 @@
 
 mod calls;
 
-use std::collections::HashMap;
-
 use serde_json::{Map, Value};
 
 use crate::{
@@ -171,14 +169,12 @@ use crate::{
 pub struct StreamProcessor {
     response: Response,
     pub(crate) error_status: Option<u16>,
-    slots: HashMap<u64, Slot>,
+    active: Option<(u64, Slot)>,
     calls: calls::Calls,
 }
 
-/// The state of one still-open `output_index`, keyed by that index (not
-/// by our own content index, which is only assigned once the slot
-/// opens — see "Deviations from pi" for why at most one of these is ever
-/// open at a time in practice).
+/// The active item has a provider index and a contiguous local block
+/// index. Only one block may be open at any point in the event grammar.
 #[derive(Debug)]
 enum Slot {
     Thinking {
@@ -206,24 +202,6 @@ enum TerminalOutcome {
     Error(String),
 }
 
-/// The frames [`StreamProcessor::push`] acts on; any other is skipped.
-const KNOWN_FRAMES: &[&str] = &[
-    "response.created",
-    "response.output_item.added",
-    "response.reasoning_summary_text.delta",
-    "response.reasoning_text.delta",
-    "response.reasoning_summary_part.done",
-    "response.output_text.delta",
-    "response.refusal.delta",
-    "response.function_call_arguments.delta",
-    "response.function_call_arguments.done",
-    "response.output_item.done",
-    "response.completed",
-    "response.incomplete",
-    "response.failed",
-    "error",
-];
-
 impl StreamProcessor {
     /// Creates a processor for one response. `model` and `timestamp` seed
     /// the `Start` event; heiko-ai has no clock of its own, so the caller
@@ -232,7 +210,7 @@ impl StreamProcessor {
         Self {
             response: Response::new(model, timestamp),
             error_status: None,
-            slots: HashMap::new(),
+            active: None,
             calls: calls::Calls::default(),
         }
     }
@@ -281,67 +259,45 @@ impl StreamProcessor {
         {
             return self.response.fail(reason, Class::Fatal, events);
         }
-        // A frame heiko-ai does not know (`codex.response.metadata`, which can
-        // come before `response.created`) is skipped, and does not start
-        // the stream: `Start` waits for a frame that carries the
-        // response, so it has the response id.
-        if !KNOWN_FRAMES.contains(&frame_type) {
-            return;
-        }
-        self.response.start(events);
-        let check = match frame_type {
-            "response.output_item.added" | "response.output_item.done"
-                if frame["item"]["type"] == "function_call" =>
-            {
-                self.validate_call(
-                    frame,
-                    frame_type == "response.output_item.done",
-                )
-            }
-            "response.function_call_arguments.delta" => {
-                self.validate_fragment(frame, "delta")
-            }
-            "response.function_call_arguments.done" => {
-                self.validate_fragment(frame, "arguments")
-            }
-            _ => Ok(()),
-        };
-        if let Err(reason) = check {
-            self.response.fail(reason, Class::Fatal, events);
-            return;
-        }
-        if matches!(frame_type, "error" | "response.failed") {
-            self.error_status =
-                frame["status"].as_u64().and_then(|n| n.try_into().ok());
-        }
         match frame_type {
-            "response.output_item.added" => {
-                self.handle_output_item_added(frame, events)
+            "response.created" => self.response.start(events),
+            "response.output_item.added" | "response.output_item.done" => {
+                self.response.start(events);
+                let closing = frame_type == "response.output_item.done";
+                if let Err(reason) = self.item(frame, closing, events) {
+                    self.response.fail(reason, Class::Fatal, events);
+                }
             }
             "response.reasoning_summary_text.delta"
-            | "response.reasoning_text.delta" => {
-                self.handle_thinking_delta(frame, events)
+            | "response.reasoning_text.delta"
+            | "response.reasoning_summary_part.done"
+            | "response.output_text.delta"
+            | "response.refusal.delta" => {
+                self.content(frame_type, frame, events)
             }
-            "response.reasoning_summary_part.done" => {
-                self.handle_thinking_part_done(frame, events)
-            }
-            "response.output_text.delta" | "response.refusal.delta" => {
-                self.handle_text_delta(frame, events)
-            }
-            "response.function_call_arguments.delta" => {
-                self.handle_tool_call_delta(frame, events)
-            }
-            "response.function_call_arguments.done" => {
-                self.handle_tool_call_args_done(frame, events)
-            }
-            "response.output_item.done" => {
-                self.handle_output_item_done(frame, events)
+            "response.function_call_arguments.delta"
+            | "response.function_call_arguments.done" => {
+                self.response.start(events);
+                let closing =
+                    frame_type == "response.function_call_arguments.done";
+                if let Err(reason) = self.arguments(frame, closing, events) {
+                    self.response.fail(reason, Class::Fatal, events);
+                }
             }
             "response.completed" | "response.incomplete" => {
                 self.handle_terminal(frame, events)
             }
-            "response.failed" => self.handle_failed(frame, events),
-            "error" => self.handle_error(frame, events),
+            "response.failed" | "error" => {
+                self.error_status =
+                    frame["status"].as_u64().and_then(|n| n.try_into().ok());
+                if frame_type == "error" {
+                    self.handle_error(frame, events);
+                } else {
+                    self.handle_failed(frame, events);
+                }
+            }
+            // Unknown metadata may acknowledge a request without
+            // producing any public events.
             _ => {}
         }
     }
@@ -391,231 +347,134 @@ impl StreamProcessor {
         self.response.error_code.as_deref()
     }
 
-    /// Opens a slot for `output_index` from an `added`/`done` item, if it
-    /// does not already have one and its type is one this module
-    /// supports. A no-op otherwise (matching pi's `getOrCreateSlot`
-    /// skipping unsupported item types).
-    fn create_slot(
+    /// Each item may arrive as added followed by done, or as done alone.
+    fn item(
         &mut self,
-        output_index: u64,
-        item: &Value,
+        frame: &Value,
+        closing: bool,
         events: &mut Vec<AssistantEvent>,
-    ) {
-        if self.slots.contains_key(&output_index) {
-            return;
-        }
-        let Some(item_type) = item.get("type").and_then(Value::as_str) else {
-            return;
+    ) -> Result<(), &'static str> {
+        let item = &frame["item"];
+        let Some(item_type @ ("function_call" | "message" | "reasoning")) =
+            item["type"].as_str()
+        else {
+            return Ok(());
         };
-        // Blocks do not overlap ("Deviations from pi"): an item opened
-        // while another is open ends the response, as one left open at
-        // its end does, where its start broke the event grammar.
-        if matches!(item_type, "reasoning" | "message" | "function_call")
-            && !self.slots.is_empty()
-        {
-            self.response.fail(
-                "The response opened an output item while another \
-                 was still open",
-                Class::Fatal,
-                events,
-            );
-            return;
+        if item_type == "function_call" {
+            self.validate_call(frame, closing)?;
         }
-        match item_type {
-            "reasoning" => {
-                let index = self.response.block();
-                events.push(AssistantEvent::ThinkingStart { index });
-                self.slots.insert(
-                    output_index,
+        let Some(output_index) = output_index(frame) else {
+            return Ok(());
+        };
+        if let Some((active, _)) = &self.active {
+            if *active != output_index {
+                return Err(
+                    "The response opened an output item while another was still open",
+                );
+            }
+        } else {
+            let index = self.response.block();
+            let slot = match item_type {
+                "reasoning" => {
+                    events.push(AssistantEvent::ThinkingStart { index });
                     Slot::Thinking {
                         index,
                         accumulated: String::new(),
-                    },
-                );
-            }
-            "message" => {
-                let index = self.response.block();
-                events.push(AssistantEvent::TextStart { index });
-                self.slots.insert(output_index, Slot::Text { index });
-            }
-            "function_call" => {
-                let index = self.response.block();
-                let call_id =
-                    item.get("call_id").and_then(Value::as_str).unwrap_or("");
-                let item_id = item.get("id").and_then(Value::as_str);
-                let name = item
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                let id = match item_id {
-                    Some(item_id) => format!("{call_id}|{item_id}"),
-                    None => call_id.to_owned(),
-                };
-                events.push(AssistantEvent::ToolCallStart {
-                    index,
-                    id: id.clone(),
-                    name: name.clone(),
-                });
-                let initial_args = item
-                    .get("arguments")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_owned();
-                if !initial_args.is_empty() {
-                    events.push(AssistantEvent::ToolCallDelta {
-                        index,
-                        delta: initial_args.clone(),
-                    });
+                    }
                 }
-                self.slots.insert(
-                    output_index,
+                "message" => {
+                    events.push(AssistantEvent::TextStart { index });
+                    Slot::Text { index }
+                }
+                _ => {
+                    // validate_call has bound both IDs and the name.
+                    let call_id = item["call_id"].as_str().expect("validated");
+                    let id = match item["id"].as_str() {
+                        Some(item_id) => format!("{call_id}|{item_id}"),
+                        None => call_id.to_owned(),
+                    };
+                    let name =
+                        item["name"].as_str().expect("validated").to_owned();
+                    events.push(AssistantEvent::ToolCallStart {
+                        index,
+                        id: id.clone(),
+                        name: name.clone(),
+                    });
+                    let raw_args = item["arguments"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
+                    if !raw_args.is_empty() {
+                        events.push(AssistantEvent::ToolCallDelta {
+                            index,
+                            delta: raw_args.clone(),
+                        });
+                    }
                     Slot::ToolCall {
                         index,
                         id,
                         name,
-                        raw_args: initial_args,
-                    },
-                );
+                        raw_args,
+                    }
+                }
+            };
+            self.active = Some((output_index, slot));
+        }
+        if closing {
+            self.close_item(item_type, item, events);
+        }
+        Ok(())
+    }
+
+    fn content(
+        &mut self,
+        kind: &str,
+        frame: &Value,
+        events: &mut Vec<AssistantEvent>,
+    ) {
+        self.response.start(events);
+        let Some((wire, slot)) = &mut self.active else {
+            return;
+        };
+        if output_index(frame) != Some(*wire) {
+            return;
+        }
+        let text = match kind {
+            "response.reasoning_summary_part.done" => "\n\n",
+            _ => match frame["delta"].as_str() {
+                Some(delta) => delta,
+                None => return,
+            },
+        };
+        let thinking = !matches!(
+            kind,
+            "response.output_text.delta" | "response.refusal.delta"
+        );
+        match slot {
+            Slot::Thinking { index, accumulated } if thinking => {
+                accumulated.push_str(text);
+                events.push(AssistantEvent::ThinkingDelta {
+                    index: *index,
+                    delta: text.to_owned(),
+                });
+            }
+            Slot::Text { index } if !thinking => {
+                events.push(AssistantEvent::TextDelta {
+                    index: *index,
+                    delta: text.to_owned(),
+                });
             }
             _ => {}
         }
     }
 
-    fn handle_output_item_added(
+    fn close_item(
         &mut self,
-        frame: &Value,
+        item_type: &str,
+        item: &Value,
         events: &mut Vec<AssistantEvent>,
     ) {
-        let (Some(output_index), Some(item)) =
-            (output_index(frame), frame.get("item"))
-        else {
-            return;
-        };
-        self.create_slot(output_index, item, events);
-    }
-
-    fn push_thinking_delta(
-        &mut self,
-        output_index: u64,
-        delta: &str,
-        events: &mut Vec<AssistantEvent>,
-    ) {
-        if let Some(Slot::Thinking { index, accumulated }) =
-            self.slots.get_mut(&output_index)
-        {
-            accumulated.push_str(delta);
-            events.push(AssistantEvent::ThinkingDelta {
-                index: *index,
-                delta: delta.to_owned(),
-            });
-        }
-    }
-
-    fn handle_thinking_delta(
-        &mut self,
-        frame: &Value,
-        events: &mut Vec<AssistantEvent>,
-    ) {
-        if let Some((output_index, delta)) = output_delta(frame) {
-            self.push_thinking_delta(output_index, delta, events);
-        }
-    }
-
-    fn handle_thinking_part_done(
-        &mut self,
-        frame: &Value,
-        events: &mut Vec<AssistantEvent>,
-    ) {
-        if let Some(output_index) = output_index(frame) {
-            self.push_thinking_delta(output_index, "\n\n", events);
-        }
-    }
-
-    fn handle_text_delta(
-        &mut self,
-        frame: &Value,
-        events: &mut Vec<AssistantEvent>,
-    ) {
-        let Some((output_index, delta)) = output_delta(frame) else {
-            return;
-        };
-        if let Some(Slot::Text { index }) = self.slots.get(&output_index) {
-            events.push(AssistantEvent::TextDelta {
-                index: *index,
-                delta: delta.to_owned(),
-            });
-        }
-    }
-
-    fn handle_tool_call_delta(
-        &mut self,
-        frame: &Value,
-        events: &mut Vec<AssistantEvent>,
-    ) {
-        let Some((output_index, delta)) = output_delta(frame) else {
-            return;
-        };
-        if let Some(Slot::ToolCall {
-            index, raw_args, ..
-        }) = self.slots.get_mut(&output_index)
-        {
-            raw_args.push_str(delta);
-            events.push(AssistantEvent::ToolCallDelta {
-                index: *index,
-                delta: delta.to_owned(),
-            });
-        }
-    }
-
-    /// `response.function_call_arguments.done` carries the complete
-    /// arguments string. Like pi, this only ever emits the *unsent
-    /// suffix* as a delta (when the full string extends what was already
-    /// streamed) — never a correction — so a live view built purely from
-    /// deltas only ever grows. The authoritative value is computed
-    /// separately, at `response.output_item.done`.
-    fn handle_tool_call_args_done(
-        &mut self,
-        frame: &Value,
-        events: &mut Vec<AssistantEvent>,
-    ) {
-        let (Some(output_index), Some(full)) = (
-            output_index(frame),
-            frame.get("arguments").and_then(Value::as_str),
-        ) else {
-            return;
-        };
-        if let Some(Slot::ToolCall {
-            index, raw_args, ..
-        }) = self.slots.get_mut(&output_index)
-        {
-            if let Some(suffix) = full.strip_prefix(raw_args.as_str())
-                && !suffix.is_empty()
-            {
-                events.push(AssistantEvent::ToolCallDelta {
-                    index: *index,
-                    delta: suffix.to_owned(),
-                });
-            }
-            *raw_args = full.to_owned();
-        }
-    }
-
-    fn handle_output_item_done(
-        &mut self,
-        frame: &Value,
-        events: &mut Vec<AssistantEvent>,
-    ) {
-        let (Some(output_index), Some(item)) =
-            (output_index(frame), frame.get("item"))
-        else {
-            return;
-        };
-        self.create_slot(output_index, item, events);
-        let Some(slot) = self.slots.remove(&output_index) else {
-            return;
-        };
-        let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
+        let (output_index, slot) = self.active.take().expect("open item");
         match (item_type, slot) {
             ("reasoning", Slot::Thinking { index, accumulated }) => {
                 let summary_text = join_texts(item.get("summary"));
@@ -686,7 +545,7 @@ impl StreamProcessor {
             // to close it with, so it stays open, and the response ends
             // in an error. Should not happen with real server data.
             (_, slot) => {
-                self.slots.insert(output_index, slot);
+                self.active = Some((output_index, slot));
             }
         }
     }
@@ -709,7 +568,7 @@ impl StreamProcessor {
         let outcome = match status {
             // A block the stream opened and never closed would leave the
             // message unfinished: the response cannot be `Done`.
-            _ if !self.slots.is_empty() => TerminalOutcome::Error(
+            _ if self.active.is_some() => TerminalOutcome::Error(
                 "The response ended with an output item still open".to_owned(),
             ),
             _ if !incomplete
@@ -847,13 +706,6 @@ impl StreamProcessor {
 
 fn output_index(frame: &Value) -> Option<u64> {
     frame.get("output_index").and_then(Value::as_u64)
-}
-
-fn output_delta(frame: &Value) -> Option<(u64, &str)> {
-    Some((
-        output_index(frame)?,
-        frame.get("delta").and_then(Value::as_str)?,
-    ))
 }
 
 /// `incomplete_details.reason` → the terminal outcome, per pi's

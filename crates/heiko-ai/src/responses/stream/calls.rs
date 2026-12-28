@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::{Slot, StreamProcessor, output_index};
 use crate::{
+    event::AssistantEvent,
     message::ToolCall,
     responses::input::split_tool_call_id,
     wire_json,
@@ -133,7 +134,9 @@ impl StreamProcessor {
             return Err("Invalid initial function arguments");
         }
 
-        if let Some(slot) = self.slots.get(&index) {
+        if let Some((wire, slot)) = &self.active
+            && *wire == index
+        {
             let Slot::ToolCall {
                 id, name: opened, ..
             } = slot
@@ -161,26 +164,61 @@ impl StreamProcessor {
         Ok(())
     }
 
-    pub(super) fn validate_fragment(
-        &self,
+    /// A final argument string can replace the preview. Only an unsent
+    /// suffix is a new delta, so live previews never repeat a prefix.
+    pub(super) fn arguments(
+        &mut self,
         frame: &Value,
-        field: &str,
+        closing: bool,
+        out: &mut Vec<AssistantEvent>,
     ) -> Result<(), &'static str> {
-        let Some(Slot::ToolCall { id, name, .. }) =
-            output_index(frame).and_then(|index| self.slots.get(&index))
+        let Some((
+            wire,
+            Slot::ToolCall {
+                id,
+                name,
+                index,
+                raw_args,
+            },
+        )) = &mut self.active
         else {
             return Err("Function arguments without a matching call");
         };
+        if output_index(frame) != Some(*wire) {
+            return Err("Function arguments without a matching call");
+        }
+        let field = if closing { "arguments" } else { "delta" };
+        let text = frame[field]
+            .as_str()
+            .ok_or("Invalid or misdirected function arguments")?;
         let (call, item) = split_tool_call_id(id);
-        if !frame[field].is_string()
-            || frame.get("call_id").is_some_and(|value| value != call)
-            || frame.get("name").is_some_and(|value| value != name)
+        if frame.get("call_id").is_some_and(|value| value != call)
+            || frame
+                .get("name")
+                .is_some_and(|value| value != name.as_str())
             || frame.get("item_id").is_some_and(|value| {
                 !value.is_string() || value.as_str() != item
             })
         {
             return Err("Invalid or misdirected function arguments");
         }
+        let fragment = if closing {
+            let Some(suffix) = text.strip_prefix(raw_args.as_str()) else {
+                text.clone_into(raw_args);
+                return Ok(());
+            };
+            if suffix.is_empty() {
+                return Ok(());
+            }
+            suffix
+        } else {
+            text
+        };
+        raw_args.push_str(fragment);
+        out.push(AssistantEvent::ToolCallDelta {
+            index: *index,
+            delta: fragment.to_owned(),
+        });
         Ok(())
     }
 }
