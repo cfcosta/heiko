@@ -2222,7 +2222,7 @@ mod tests {
             .unwrap()
             .iter()
             .filter(|entry| entry["kind"] == "saved")
-            .map(|entry| entry["calls"].as_array().unwrap().len())
+            .map(|entry| entry["notes"].as_array().unwrap().len())
             .collect();
         assert_eq!(saved, [2]);
     }

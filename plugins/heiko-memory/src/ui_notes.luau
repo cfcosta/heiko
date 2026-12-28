@@ -53,13 +53,10 @@ export type PageParams = {
 	drafts: { [string]: string }?,
 }
 
-export type MarkEntry = {
-	kind: string,
-	memories: number?,
-	notes: { { id: any, title: string? } }?,
-	calls: { { details: { id: any?, text: string?, title: string? }? } }?,
-	message: string?,
-}
+export type Saved = { id: string, text: string? }
+export type MarkEntry = { kind: "saved", notes: { Saved } }
+	| { kind: "recalled", memories: number }
+	| { kind: "error", message: string }
 
 export type MarkPiece = {
 	text: string?,
@@ -465,58 +462,34 @@ function M.page(scope: any, budget: number, now: number, params: PageParams?, to
 	return M.list_tree(wake, entries, now, top, query, button)
 end
 
-local function note_link_of(label: string, id: unknown, owner: string?): any
-	local raw: string = tree.strip_hash(tostring(id or ""))
-	local to: { page: string, params: { [string]: string } }? = nil
-	if heiko.text.starts_with(raw, USER) then
-		to = { page = "notes", params = { note = string.sub(raw, #USER + 1) } }
-	elseif raw ~= "" and owner ~= nil then
-		to = { page = "notes", params = { note = raw, owner = owner } }
-	end
-	if to ~= nil then
-		return ui.link(label, to.page, { params = to.params })
+local function saved_link(note: Saved, owner: string?): any
+	local id = note.id
+	local label = if note.text then `#{id} · {note.text}` else `#{id}`
+	if heiko.text.starts_with(id, USER) then
+		return ui.link(label, "notes", { params = { note = string.sub(id, #USER + 1) } })
+	elseif owner then
+		return ui.link(label, "notes", { params = { note = id, owner = owner } })
 	end
 	return ui.text(label)
 end
 
-function M.mark(entry: MarkEntry, owner: string?): MarkPiece?
-	local title: string
-	local links: { any } = {}
+local function mark(entry: MarkEntry, owner: string?): MarkPiece
 	if entry.kind == "recalled" then
-		local count = tonumber(entry.memories) or #(entry.notes or {})
-		title = `Woke with {heiko.count.plural(count, "memory", "memories")}`
-		for _, recalled in entry.notes or {} do
-			local label = recalled.title or `#{recalled.id}`
-			table.insert(links, note_link_of(label, recalled.id, owner) :: any)
-		end
-	elseif entry.kind == "saved" then
-		title = `Saved {heiko.count.plural(#(entry.calls or {}), "memory", "memories")}`
-		for _, call in entry.calls or {} do
-			local saved = call.details
-			if saved ~= nil and (saved.text ~= nil or saved.title ~= nil or saved.id ~= nil) then
-				local id_str = tostring(saved.id or "")
-				local text = saved.text or saved.title or id_str
-				local label = if id_str ~= "" then `#{id_str} · {text}` else text
-				table.insert(links, note_link_of(label, id_str, owner) :: any)
-			end
-		end
+		return { text = `Woke with {heiko.count.plural(entry.memories, "memory", "memories")}` }
 	elseif entry.kind == "error" then
 		return { text = entry.message, tone = "bad" }
-	else
-		return nil
 	end
-	return { text = title, body = if #links > 0 then ui.stack(links) else nil }
+	local links = {}
+	for _, note in entry.notes do
+		table.insert(links, saved_link(note, owner))
+	end
+	return { text = `Saved {heiko.count.plural(#links, "memory", "memories")}`, body = ui.stack(links) }
 end
 
-function M.marks(log: { MarkEntry }?, owner: string?): { [string]: MarkPiece }
+function M.marks(log: { MarkEntry }, owner: string?): { [string]: MarkPiece }
 	local out: { [string]: MarkPiece } = {}
-	local n = 0
-	for _, entry in log or {} do
-		local piece = M.mark(entry, owner)
-		if piece ~= nil then
-			out[`m{n}`] = piece
-			n += 1
-		end
+	for i, entry in log do
+		out[`m{i - 1}`] = mark(entry, owner)
 	end
 	return out
 end

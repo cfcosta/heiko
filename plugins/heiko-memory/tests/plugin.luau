@@ -296,3 +296,26 @@ t.case("non-ChatGPT runs keep memory distillation on their own provider", functi
 	run:run_end({ stop = "Stop", turns = 2 })
 	t.equal(requested_models, { "chat" })
 end)
+
+t.case("the saved mark only counts notes written during distillation", function()
+	local run = t.run({
+		owner = "alpha",
+		models = MODELS,
+		transcript = {
+			{ role = "user", text = "Remember to check the build." },
+			{ role = "assistant", text = "I will." },
+		},
+		infer = {
+			{ calls = {
+				{ name = "memory_note", args = { text = "  " } },
+				{ name = "memory_note", args = { text = "Check the build first.", detail = "The full command goes only in the note." } },
+			} },
+		},
+	})
+	run:run_end({ turns = 2, stop = "EndTurn" })
+	t.equal(run.state.log, { { kind = "saved", notes = { { id = "0", text = "Check the build first." } } } })
+	local mark = run:view().notes.m0
+	t.equal(mark.text, "Saved 1 memory")
+	t.equal(#t.ui.find(mark.body, "link"), 1)
+	t.contains(run:tool("memory_zoom", { id = "0" }), "Check the build first.")
+end)

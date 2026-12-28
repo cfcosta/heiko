@@ -1684,23 +1684,17 @@
             "memories": 8
           },
           {
-            "calls": [
+            "kind": "saved",
+            "notes": [
               {
-                "details": {
-                  "id": "8",
-                  "text": "Malformed retry-after headers fall back to policy backoff"
-                },
-                "tool": "memory_note"
+                "id": "8",
+                "text": "Malformed retry-after headers fall back to policy backoff"
               },
               {
-                "details": {
-                  "id": "9",
-                  "text": "max_delay cap applies to server retry-after hints too"
-                },
-                "tool": "memory_note"
+                "id": "9",
+                "text": "max_delay cap applies to server retry-after hints too"
               }
-            ],
-            "kind": "saved"
+            ]
           }
         ],
         "notes": 8

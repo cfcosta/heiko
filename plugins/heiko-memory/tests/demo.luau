@@ -164,21 +164,9 @@ local RECALLED = {
 
 local SAVED = {
 	kind = "saved",
-	calls = {
-		{
-			tool = "memory_note",
-			details = {
-				id = "8",
-				text = "Malformed retry-after headers fall back to policy backoff",
-			},
-		},
-		{
-			tool = "memory_note",
-			details = {
-				id = "9",
-				text = "max_delay cap applies to server retry-after hints too",
-			},
-		},
+	notes = {
+		{ id = "8", text = "Malformed retry-after headers fall back to policy backoff" },
+		{ id = "9", text = "max_delay cap applies to server retry-after hints too" },
 	},
 }
 

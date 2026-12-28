@@ -49,7 +49,7 @@ type GivenState = {
 }
 
 type PluginModel = {
-	log: { any }?,
+	log: { ui_notes.MarkEntry }?,
 	effort: string?,
 	own_from: number?,
 	own_head: string?,
@@ -59,7 +59,7 @@ type PluginModel = {
 }
 
 type DistillRequest = {
-	saved: { { tool: string, details: any?, error: string? } },
+	saved: { ui_notes.Saved },
 	by: string,
 }
 
@@ -119,8 +119,8 @@ local DISTILL_TOOLS: { string } = { "memory_recall", "memory_zoom", "memory_note
 local now_ms = heiko.now_ms
 local without_nulls = heiko.values.strip_nulls
 
-local function log(model: PluginModel, entry: { [string]: any }): ()
-	local entries: { any } = model.log or {}
+local function log(model: PluginModel, entry: ui_notes.MarkEntry): ()
+	local entries: { ui_notes.MarkEntry } = model.log or {}
 	model.log = entries
 	table.insert(entries, entry)
 end
@@ -168,28 +168,17 @@ end
 -- `rewritten` and `run_end` can record transcript `"Saved"` marks.
 local requests: { [thread]: DistillRequest } = setmetatable({}, { __mode = "k" }) :: any
 
-local function saving(
-	name: string,
-	call: (args: { [string]: any }, env: MemoryEnv, request: DistillRequest?) -> (string, { [string]: any }?)
+local function tool(
+	call: (args: { [string]: any }, env: MemoryEnv) -> (string, { [string]: any })
 ): (args: { [string]: any }?, _model: PluginModel, env: MemoryEnv) -> any
 	return function(args: { [string]: any }?, _model: PluginModel, env: MemoryEnv): any
-		local request = requests[coroutine.running()]
-		local ok, answer, details = pcall(call, without_nulls(args or {}), env, request)
-		if request ~= nil and name == "memory_note" then
-			table.insert(request.saved, {
-				tool = name,
-				details = if ok then details else nil,
-				error = if not ok then tostring(answer) else nil,
-			})
-		end
-		if not ok then
-			error(answer, 0)
-		end
-		return heiko.reply(answer, details or {})
+		local answer, details = call(without_nulls(args or {}), env)
+		return heiko.reply(answer, details)
 	end
 end
 
-local function note_call(args: { [string]: any }, env: MemoryEnv, request: DistillRequest?): (string, { [string]: any })
+local function note_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
+	local request = requests[coroutine.running()]
 	local text = need_string(args, "text")
 	local scopes = memory.scopes(env)
 	local scope, _, scope_err = memory.resolve(scopes, "", args.scope)
@@ -214,13 +203,16 @@ local function note_call(args: { [string]: any }, env: MemoryEnv, request: Disti
 	if written == nil then
 		error(why, 0)
 	end
-	local clean = (written.redacted or 0) == 0
+	local headline = if written.redacted == 0 then written.text else nil
+	if request then
+		table.insert(request.saved, { id = written.qualified_id, text = headline })
+	end
 	return render.render_noted(written),
 		{
 			id = written.qualified_id,
 			prefix = written.prefix,
-			text = if clean then written.text else nil,
-			detail = if clean then written.detail else nil,
+			text = headline,
+			detail = if written.redacted == 0 then written.detail else nil,
 			files = written.files,
 			supersedes = written.supersedes,
 			redacted = written.redacted,
@@ -374,7 +366,7 @@ local function distill(model: PluginModel, _env: MemoryEnv, messages: { any }, p
 	requests[coroutine.running()] = nil
 	local saved = request.saved
 	if #saved > 0 then
-		log(model, { kind = "saved", calls = saved })
+		log(model, { kind = "saved", notes = saved })
 	end
 	if not answer.ok then
 		local message = tostring(answer.error)
@@ -386,24 +378,14 @@ end
 
 local function mark_stale(model: PluginModel, env: MemoryEnv, paths: { string }, why: string, written_by: number): ()
 	local scopes = memory.scopes(env)
-	local marked: { any } = {}
-	local now: number = now_ms(env)
+	local now = now_ms(env)
 	for _, scope in { scopes.owner, scopes.user } do
-		if scope ~= nil then
-			local ok, ids = pcall(function()
-				return scope:mark_stale(paths, why, written_by, now)
-			end)
+		if scope then
+			local ok, result = pcall(scope.mark_stale, scope, paths, why, written_by, now)
 			if not ok then
-				log(model, { kind = "error", message = tostring(ids) })
-			else
-				for _, id in ids or {} do
-					table.insert(marked, id)
-				end
+				log(model, { kind = "error", message = tostring(result) })
 			end
 		end
-	end
-	if #marked > 0 then
-		log(model, { kind = "marked", notes = marked, why = why })
 	end
 end
 
@@ -494,7 +476,7 @@ local plugin = heiko.plugin({
 				},
 				required = { "text" },
 			},
-			call = saving("memory_note", note_call),
+			call = tool(note_call),
 			subject = "text",
 			step = steps.memory_note,
 		},
@@ -515,7 +497,7 @@ local plugin = heiko.plugin({
 				},
 				required = { "id" },
 			},
-			call = saving("memory_zoom", zoom_call),
+			call = tool(zoom_call),
 			subject = "id",
 			step = steps.memory_zoom,
 		},
@@ -546,7 +528,7 @@ local plugin = heiko.plugin({
 				},
 				required = { "query" },
 			},
-			call = saving("memory_recall", recall_call),
+			call = tool(recall_call),
 			subject = "query",
 			step = steps.memory_recall,
 		},
@@ -567,7 +549,7 @@ local plugin = heiko.plugin({
 				},
 				required = { "id" },
 			},
-			call = saving("memory_forget", forget_call),
+			call = tool(forget_call),
 			subject = "id",
 			step = steps.memory_forget,
 		},
@@ -709,7 +691,7 @@ local plugin = heiko.plugin({
 			else nil
 		return {
 			status = if status then ui.status_line(status) else nil,
-			notes = ui_notes.marks(state.log, owner_id),
+			notes = ui_notes.marks(state.log or {}, owner_id),
 		}
 	end,
 

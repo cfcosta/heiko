@@ -153,7 +153,7 @@ t.machine("each workspace's SQLite store holds only its own memories plus shared
 			t.assume(item.bucket ~= "you")
 			local headline = w.notes[item.bucket][item.id]
 			local run = run_in(w, item.bucket, {
-				log = { { kind = "saved", calls = { { tool = "memory_note", details = { id = item.id, text = headline } } } } },
+				log = { { kind = "saved", notes = { { id = item.id, text = headline } } } },
 			})
 			local to = t.ui.find(run:view().notes.m0.body, "link")[1].to
 			t.equal(to.params.owner, item.bucket)

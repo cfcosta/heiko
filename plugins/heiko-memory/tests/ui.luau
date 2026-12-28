@@ -107,7 +107,7 @@ t.case("Your notes page, transcript marks, and settings pane render cleanly from
 			notes = 4,
 			log = {
 				{ kind = "recalled", memories = 4 },
-				{ kind = "saved", calls = { { tool = "memory_note", details = { id = "4", text = "New finding" } } } },
+				{ kind = "saved", notes = { { id = "4", text = "New finding" } } },
 			},
 		},
 	})
