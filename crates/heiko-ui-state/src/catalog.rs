@@ -41,10 +41,6 @@ pub struct Catalog {
     /// person's.
     #[n(4)]
     pub repos: Vec<Repo>,
-    /// Conversations the user closed: History lists them, the sidebar
-    /// does not.
-    #[n(6)]
-    pub closed_runs: Vec<heiko_agent::tool::RunId>,
     #[n(7)]
     pub store: StoreInfo,
     /// Whether the host can open pull requests from runs: the forge is

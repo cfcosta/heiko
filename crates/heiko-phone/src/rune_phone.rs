@@ -1424,9 +1424,6 @@ mod tests {
                             host_synced
                                 .crdt
                                 .project_ui(&mut host_synced.ui_state);
-                            host_synced
-                                .crdt
-                                .project_closed(&mut host_synced.closed);
                             host_synced.crdt.project_model_settings(
                                 &mut host_synced.catalog.models.settings,
                             );

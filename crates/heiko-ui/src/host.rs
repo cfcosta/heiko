@@ -488,8 +488,8 @@ impl Host {
                 Vec::new()
             }
         };
-        let (mut settings, mut list, mut ui_state, (crdt, effect_host)) =
-            runtime.block_on(async {
+        let (mut settings, list, mut ui_state, (crdt, effect_host)) = runtime
+            .block_on(async {
                 (
                     load_settings(&config.settings, &config.default_model())
                         .await,
@@ -501,15 +501,6 @@ impl Host {
         // Project winning Class A CRDT state over legacy JSON files on boot.
         crdt.state.project_ui(&mut ui_state);
         crdt.state.project_model_settings(&mut settings);
-        let mut closed_set: HashSet<RunId> = list
-            .closed
-            .iter()
-            .map(|id| RunId(id.as_str().into()))
-            .collect();
-        crdt.state.project_closed(&mut closed_set);
-        list.closed =
-            closed_set.into_iter().map(|id| id.0.to_string()).collect();
-        list.closed.sort();
         let replica_id = crdt.hlc.replica();
         let catalog_state =
             Arc::new(Mutex::new(repos::CatalogState::new(list)));
@@ -755,35 +746,6 @@ impl Host {
             .collect()
     }
 
-    /// Closes a conversation, or opens it again, for the sidebar.
-    pub async fn set_closed(
-        &self,
-        run: &RunId,
-        closed: bool,
-    ) -> anyhow::Result<()> {
-        self.mark_closed(run, closed)?;
-        self.save_list().await
-    }
-
-    /// Keeps `run` closed or open, at once; [`Host::set_closed`] saves
-    /// it too.
-    pub fn mark_closed(&self, run: &RunId, closed: bool) -> anyhow::Result<()> {
-        let mut cat = self.catalog_state();
-        let list = &mut cat.list;
-        list.closed.retain(|id| **id != *run.0);
-        if closed {
-            list.closed.push(run.0.to_string());
-        }
-        drop(cat);
-        if closed {
-            let mut rt = self.run_table();
-            rt.close_ui(run);
-            self.unshown_count
-                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
-        }
-        Ok(())
-    }
-
     /// Writes `projects.json` as the list is kept now (ADR 0028).
     pub(super) async fn save_list(&self) -> anyhow::Result<()> {
         let path = self.config.project_list.clone();
@@ -965,11 +927,6 @@ impl Host {
             plugins,
             projects,
             repos,
-            closed_runs: list
-                .closed
-                .iter()
-                .map(|id| RunId(id.as_str().into()))
-                .collect(),
             store: StoreInfo {
                 path: self.config.store.display().to_string(),
                 size: tokio::fs::metadata(&self.config.store)
@@ -2036,11 +1993,7 @@ mod tests {
                 });
             }
         }
-        ProjectList {
-            projects,
-            repos,
-            closed: tc.draw(gs::vecs(gs::text().max_size(6)).max_size(3)),
-        }
+        ProjectList { projects, repos }
     }
 
     /// What the list's own operations may do to it, in any order.

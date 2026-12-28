@@ -958,7 +958,7 @@ mod tests {
         }
 
         fn is_closed(&self, id: &RunId) -> bool {
-            self.headless.synced().closed.contains(id)
+            self.headless.synced().is_closed(id)
         }
 
         fn end_run(
@@ -1135,7 +1135,7 @@ mod tests {
                         },
                     );
                 }
-                // 3: Steered (including reopening non-CRDT-closed runs).
+                // 3: Steered.
                 3 => {
                     h.apply_update(
                         "steered",
@@ -1531,26 +1531,11 @@ mod tests {
         let r1 = RunId("r1".into());
         let r2 = RunId("r2".into());
 
-        let mut cat = Catalog::default();
-        cat.closed_runs.push(r1.clone());
         h.add_run("r1", RunView::new(r1.clone(), "first", "coder", "gpt-5"));
         h.end_run("r1 end", &r1, StopReason::Stop, 0.0);
         h.add_run("r2", RunView::new(r2.clone(), "second", "coder", "gpt-5"));
-        h.apply_update("catalog closes r1", HostUpdate::catalog(cat));
-        assert!(h.is_closed(&r1));
-        assert_eq!(h.headless.synced().runs[0].id, r2);
-
-        // Steered reopens a non-CRDT-closed run.
-        h.apply_update(
-            "steer r1",
-            HostUpdate::Steered {
-                run: r1.clone(),
-                text: "queued steer".into(),
-                request: None,
-            },
-        );
         assert!(!h.is_closed(&r1));
-
+        assert_eq!(h.headless.synced().runs[0].id, r2);
         h.apply_update(
             "resume r1",
             HostUpdate::Resumed(Box::new(Resumption {

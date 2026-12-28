@@ -273,16 +273,13 @@ impl Host {
         broadcast
     }
 
-    /// Merges a `CloseRun` (`closed = true`) or `Say` (`closed = false`)
-    /// toggle into `Host.crdt`, updates `Host.list.closed` with the winning
-    /// boolean, and returns `(winning_closed, broadcast_delta)`.
+    /// The winning toggle is the only persisted record of sidebar visibility.
     pub fn mark_closed_crdt(
         &self,
         run: &RunId,
         closed: bool,
         incoming: Option<(Hlc, Option<ClassAState>)>,
-    ) -> anyhow::Result<(bool, ClassAState)> {
-        let key = run.0.to_string();
+    ) -> ClassAState {
         let (winning_closed, broadcast) = {
             let mut guard = self.crdt.lock().expect("not poisoned");
             let mut delta = merge_incoming(&mut guard, incoming, |s, r, t| {
@@ -290,7 +287,7 @@ impl Host {
             });
             let winner = ClassAState {
                 closed: CausalLwwMap::from_delta(
-                    guard.state.closed.entry_delta(&key),
+                    guard.state.closed.entry_delta(run),
                 ),
                 ..ClassAState::default()
             };
@@ -298,8 +295,13 @@ impl Host {
             let now_closed = guard.state.is_closed(run).unwrap_or(closed);
             (now_closed, delta)
         };
-        self.mark_closed(run, winning_closed)?;
-        Ok((winning_closed, broadcast))
+        if winning_closed {
+            let mut rt = self.run_table();
+            rt.close_ui(run);
+            self.unshown_count
+                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
+        }
+        broadcast
     }
 
     /// Merges a `SetDefaultModel` or `HideModel` edit into `Host.crdt`,
@@ -377,20 +379,6 @@ impl Host {
             {
                 let mut settings = self.settings.lock().expect("not poisoned");
                 joined.project_model_settings(&mut settings);
-            }
-            {
-                let mut cat = self.catalog_state();
-                let list = &mut cat.list;
-                let mut closed: std::collections::HashSet<RunId> = list
-                    .closed
-                    .iter()
-                    .map(|id| RunId(id.clone().into()))
-                    .collect();
-                joined.project_closed(&mut closed);
-                let mut ids: Vec<String> =
-                    closed.into_iter().map(|id| id.0.to_string()).collect();
-                ids.sort();
-                list.closed = ids;
             }
             self.catalog_changed();
         }

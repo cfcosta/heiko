@@ -60,7 +60,7 @@ fn has_active_work(
         matches!(ws.route(), Route::Active)
             && ws.synced.runs.iter().any(|r| {
                 r.id.0.as_ref() == run
-                    && !ws.synced.closed.contains(&r.id)
+                    && !ws.synced.is_closed(&r.id)
                     && r.ending.is_none()
                     && want_live.is_none_or(|live| r.status.is_live() == live)
             })

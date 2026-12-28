@@ -15,10 +15,7 @@
 //!   `(run_id, plugin, subkey) -> Value` so stale offline edits never
 //!   overwrite newer ones.
 
-use std::{
-    collections::{BTreeMap, HashSet},
-    time::SystemTime,
-};
+use std::{collections::BTreeMap, time::SystemTime};
 
 use heiko_agent::tool::RunId;
 use heiko_crdt::{
@@ -125,7 +122,7 @@ pub struct ClassAState {
     #[serde(default)]
     pub drafts: BTreeMap<(String, String), DraftSlot>,
     #[n(2)]
-    pub closed: CausalLwwMap<String, bool>,
+    pub closed: CausalLwwMap<RunId, bool>,
     #[n(3)]
     pub model_defaults: CausalLwwMap<String, ModelChoice>,
     #[n(4)]
@@ -241,7 +238,7 @@ impl ClassAState {
         replica: ReplicaId,
         stamp: Hlc,
     ) -> Self {
-        let delta = self.closed.set(run.0.to_string(), closed, replica, stamp);
+        let delta = self.closed.set(run.clone(), closed, replica, stamp);
         Self {
             closed: CausalLwwMap::from_delta(delta),
             ..Self::default()
@@ -297,7 +294,7 @@ impl ClassAState {
 
     /// Returns the winning closed flag for `run`, if any.
     pub fn is_closed(&self, run: &RunId) -> Option<bool> {
-        self.closed.get(&run.0.to_string()).copied()
+        self.closed.get(run).copied()
     }
 
     /// Projects all CRDT UI and collaborative draft entries into `target`
@@ -316,18 +313,6 @@ impl ClassAState {
                 key: key.clone(),
                 value: slot.as_str().map(|s| Value::String(s.to_owned())),
             });
-        }
-    }
-
-    /// Projects all CRDT closed-run entries into `target`.
-    pub fn project_closed(&self, target: &mut HashSet<RunId>) {
-        for (run, &closed) in self.closed.iter() {
-            let id = RunId(run.clone().into());
-            if closed {
-                target.insert(id);
-            } else {
-                target.remove(&id);
-            }
         }
     }
 

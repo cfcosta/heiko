@@ -16,7 +16,6 @@ local function make_catalog(models, default_model, global_settings, person)
 			{ id = "heiko", name = "heiko", repos = empty, hidden = false },
 		},
 		repos = empty,
-		closed_runs = empty,
 		store = { path = "", size = "", sample_query = "" },
 		pull_requests = false,
 		plugin_data = {

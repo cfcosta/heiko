@@ -84,7 +84,7 @@ fn assert_workspace_matches_oracle(
     ws: &HeadlessWorkspace,
     oracle: &OracleView,
 ) {
-    // Check projected `ui_state` under plugin "p".
+    // Check winning `ui_state` under plugin "p".
     for (k, v) in &oracle.ui {
         assert_eq!(
             ws.synced.ui_state.get("p", k),
@@ -102,17 +102,16 @@ fn assert_workspace_matches_oracle(
         }
     }
 
-    // Check projected `closed` runs.
+    // Check winning `closed` runs.
     let actual_closed: BTreeSet<String> = ws
         .synced
+        .crdt
         .closed
         .iter()
-        .map(|r| r.0.as_ref().to_owned())
+        .filter(|(_, closed)| **closed)
+        .map(|(r, _)| r.0.to_string())
         .collect();
-    assert_eq!(
-        actual_closed, oracle.closed,
-        "projected closed runs mismatch"
-    );
+    assert_eq!(actual_closed, oracle.closed, "winning closed runs mismatch");
 }
 
 fn is_causally_closed(
@@ -174,12 +173,7 @@ fn class_a_x_then_y_causal_visibility_and_partial_delivery_recovery() {
     );
     assert_eq!(ordered_phone.synced.ui_state.get("p", "x"), Some(&json!(1)));
     assert_eq!(ordered_phone.synced.ui_state.get("p", "y"), Some(&json!(1)));
-    assert!(
-        ordered_phone
-            .synced
-            .closed
-            .contains(&RunId(Arc::from("r1")))
-    );
+    assert!(ordered_phone.synced.is_closed(&RunId(Arc::from("r1"))));
 
     // 2. Partial delivery gap: single-op `delta_y` arrives without `delta_x`.
     //    Documented SEC-only intermediate observation: `y` is visible without `x`.
@@ -187,7 +181,7 @@ fn class_a_x_then_y_causal_visibility_and_partial_delivery_recovery() {
     gapped_phone.apply(&HostUpdate::ClassADelta(Box::new(delta_y)), 2_000_000);
     assert_eq!(gapped_phone.synced.ui_state.get("p", "x"), None);
     assert_eq!(gapped_phone.synced.ui_state.get("p", "y"), Some(&json!(1)));
-    assert!(gapped_phone.synced.closed.contains(&RunId(Arc::from("r1"))));
+    assert!(gapped_phone.synced.is_closed(&RunId(Arc::from("r1"))));
 
     // 3. Reconnect / RootHeartbeat detects drift and triggers full-state
     //    `PhoneUp::SyncClassA`, whose covering `ClassADelta` reply restores `x`.
@@ -206,7 +200,7 @@ fn class_a_x_then_y_causal_visibility_and_partial_delivery_recovery() {
 
     assert_eq!(gapped_phone.synced.ui_state.get("p", "x"), Some(&json!(1)));
     assert_eq!(gapped_phone.synced.ui_state.get("p", "y"), Some(&json!(1)));
-    assert!(gapped_phone.synced.closed.contains(&RunId(Arc::from("r1"))));
+    assert!(gapped_phone.synced.is_closed(&RunId(Arc::from("r1"))));
     assert_eq!(gapped_phone.synced.crdt, host_ws.synced.crdt);
 }
 

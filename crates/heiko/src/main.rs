@@ -775,7 +775,7 @@ fn apply_host_out(
         HostOut::Streamed(event) => {
             notifier.event(&event, |run| {
                 state.with_workspace(|ws| {
-                    if ws.synced.closed.contains(run) {
+                    if ws.synced.is_closed(run) {
                         return None;
                     }
                     ws.synced

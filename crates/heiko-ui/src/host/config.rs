@@ -108,9 +108,6 @@ pub(super) struct ProjectList {
     /// In the switcher's order.
     pub(super) projects: Vec<ListedProject>,
     pub(super) repos: Vec<Listed>,
-    /// Conversations closed: History lists them, the sidebar does not.
-    #[serde(default)]
-    pub(super) closed: Vec<String>,
 }
 
 /// A listed project: its own id, which a new name keeps, its name, and

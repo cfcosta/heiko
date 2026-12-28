@@ -964,6 +964,17 @@ impl RuneSession {
             }
             "seed_catalog" => {
                 let catalog = build_seeded_catalog(&args["spec"])?;
+                if let Some(closed) = args["spec"]["closed_runs"].as_array() {
+                    self.runner.state_mut().update_workspace(|ws| {
+                        for name in closed.iter().filter_map(Value::as_str) {
+                            let _ = ws.close_run(
+                                &heiko_agent::tool::RunId(name.into()),
+                                0,
+                            );
+                        }
+                        ((), Vec::new())
+                    });
+                }
                 self.runner.state_mut().apply_host_update(
                     &HostUpdate::Catalog(Box::new(catalog)),
                     0,
@@ -1273,13 +1284,6 @@ fn build_seeded_catalog(
     };
     catalog.models.access.signed_in =
         spec["signed_in"].as_bool().unwrap_or(false);
-    if let Some(closed) = spec["closed_runs"].as_array() {
-        catalog.closed_runs = closed
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|id| heiko_agent::tool::RunId(id.into()))
-            .collect();
-    }
     if let Some(providers) = spec["providers"].as_array() {
         catalog.models.access.providers =
             serde_json::from_value(Value::Array(providers.clone()))

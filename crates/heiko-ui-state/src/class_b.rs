@@ -7,7 +7,7 @@
 //! canonical RFC 8949 §4.2.1 CBOR payloads.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     path::Path,
     sync::Arc,
 };
@@ -122,7 +122,6 @@ fn encode_run_item_leaf(item: &Item) -> Vec<u8> {
 
 const KEY_CATALOG: &[u8] = b"catalog";
 const KEY_RUN_ORDER: &[u8] = b"run_order";
-const KEY_CLOSED: &[u8] = b"closed";
 const KEY_PULL_REQUESTS: &[u8] = b"pull_requests";
 const KEY_QUERY_RESULT: &[u8] = b"query_result";
 const KEY_UI_STATE: &[u8] = b"ui_state";
@@ -219,8 +218,6 @@ impl ClassBMerkle {
         let run_order: Vec<&RunId> =
             phone_synced.runs.iter().map(|r| &r.id).collect();
         insert_cbor(&mut catalog, KEY_RUN_ORDER, &run_order);
-        let closed: BTreeSet<&RunId> = phone_synced.closed.iter().collect();
-        insert_cbor(&mut catalog, KEY_CLOSED, &closed);
         let pull_requests: BTreeMap<&RunId, &PullRequest> =
             phone_synced.pull_requests.iter().collect();
         insert_cbor(&mut catalog, KEY_PULL_REQUESTS, &pull_requests);
@@ -254,8 +251,6 @@ impl ClassBMerkle {
         let catalog: Catalog = decode_or_default(&self.catalog, KEY_CATALOG)?;
         let run_order: Vec<RunId> =
             decode_or_default(&self.catalog, KEY_RUN_ORDER)?;
-        let closed: BTreeSet<RunId> =
-            decode_or_default(&self.catalog, KEY_CLOSED)?;
         let pull_requests: BTreeMap<RunId, PullRequest> =
             decode_or_default(&self.catalog, KEY_PULL_REQUESTS)?;
         let query_result: Option<Result<heiko_store::Table, String>> =
@@ -336,7 +331,6 @@ impl ClassBMerkle {
         Ok(Synced {
             runs,
             catalog,
-            closed: closed.into_iter().collect::<HashSet<_>>(),
             pull_requests: pull_requests.into_iter().collect::<HashMap<_, _>>(),
             query_result,
             ui_state,
@@ -543,7 +537,6 @@ struct RetainedGeneration {
 struct CachedCatalogFields {
     raw_catalog: Catalog,
     run_order: Vec<RunId>,
-    closed: BTreeSet<RunId>,
     pull_requests: BTreeMap<RunId, PullRequest>,
     query_result: Option<Result<heiko_store::Table, String>>,
     raw_ui_state: UiState,
@@ -613,7 +606,6 @@ impl ClassBMerkleIndex {
         // 1. Incremental `catalog` domain update.
         let run_order: Vec<RunId> =
             synced.runs.iter().map(|r| r.id.clone()).collect();
-        let closed: BTreeSet<RunId> = synced.closed.iter().cloned().collect();
         let pull_requests: BTreeMap<RunId, PullRequest> = synced
             .pull_requests
             .iter()
@@ -633,12 +625,6 @@ impl ClassBMerkleIndex {
                 insert_cbor(&mut self.catalog, KEY_RUN_ORDER, &run_order);
                 self.metrics.catalog_fields_encoded += 1;
                 prev.run_order = run_order;
-                changed = true;
-            }
-            if prev.closed != closed {
-                insert_cbor(&mut self.catalog, KEY_CLOSED, &closed);
-                self.metrics.catalog_fields_encoded += 1;
-                prev.closed = closed;
                 changed = true;
             }
             if prev.pull_requests != pull_requests {
@@ -674,7 +660,6 @@ impl ClassBMerkleIndex {
             stripped_catalog.strip_for_phones();
             insert_cbor(&mut self.catalog, KEY_CATALOG, &stripped_catalog);
             insert_cbor(&mut self.catalog, KEY_RUN_ORDER, &run_order);
-            insert_cbor(&mut self.catalog, KEY_CLOSED, &closed);
             insert_cbor(&mut self.catalog, KEY_PULL_REQUESTS, &pull_requests);
             insert_cbor(
                 &mut self.catalog,
@@ -688,7 +673,6 @@ impl ClassBMerkleIndex {
             self.cached_catalog = Some(CachedCatalogFields {
                 raw_catalog: synced.catalog.clone(),
                 run_order,
-                closed,
                 pull_requests,
                 query_result: synced.query_result.clone(),
                 raw_ui_state: synced.ui_state.clone(),
@@ -1176,8 +1160,6 @@ mod tests {
         let mut synced = Synced::default();
         synced.runs.push(sample_run("r1", "hello"));
         synced.runs.push(sample_run("r2", "world"));
-        synced.closed.insert(run_id("r2"));
-        synced.closed.insert(run_id("r1"));
         synced.ui_state.apply(&heiko_ui_plugin::UiEvent {
             plugin: "plugin-a".into(),
             key: "draft".into(),
@@ -1208,18 +1190,17 @@ mod tests {
         assert_eq!(restored, synced);
         assert_eq!(m1.views_map().unwrap(), views);
 
-        // Reversing HashSet insertion order produces the exact same root hash.
-        let mut synced2 = synced.clone();
-        synced2.closed = [RunId("r1".into()), RunId("r2".into())]
-            .into_iter()
-            .collect();
-        let m2 = ClassBMerkle::from_synced(&synced2, &views);
-        assert_eq!(
-            m1.root_digest(&ClassAState::new(), &DotContext::new())
-                .root_hash(),
-            m2.root_digest(&ClassAState::new(), &DotContext::new())
-                .root_hash(),
-        );
+        // Closing a run changes only the causal state. A delayed host
+        // snapshot cannot override the phone's own winning toggle.
+        let mut clock = HlcClock::new(ReplicaId::from_bytes([1; 16]));
+        let run = run_id("r1");
+        synced
+            .crdt
+            .set_closed(&run, true, clock.replica(), clock.tick(123));
+        let after = ClassBMerkle::from_synced(&synced, &views);
+        assert_eq!(after.catalog.root(), m1.catalog.root());
+        let restored = m1.to_synced(synced.crdt).unwrap();
+        assert!(restored.is_closed(&run));
     }
 
     #[test]
@@ -1611,19 +1592,7 @@ mod tests {
                     }
                 }
                 3 => {
-                    // Catalog / closed mutation.
-                    let rid = RunId(
-                        format!(
-                            "r-{}",
-                            tc.draw(gs::integers::<u8>().max_value(5))
-                        )
-                        .into(),
-                    );
-                    if tc.draw(gs::booleans()) {
-                        synced.closed.insert(rid);
-                    } else {
-                        synced.closed.remove(&rid);
-                    }
+                    synced.catalog.person = format!("person-{step}");
                 }
                 4 => {
                     // Device A view scope change.

@@ -381,9 +381,6 @@ fn deliver(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
             }
             Delivery::GoOn => {
                 host.resume(&job_run, prompt, &model).await?;
-                if host.crdt_state().is_closed(&job_run) != Some(true) {
-                    let _ = host.set_closed(&job_run, false).await;
-                }
                 for (plugin, body) in host.starting_of(&job_run, &model).await {
                     send_update(
                         &sender,
@@ -671,24 +668,15 @@ fn wake_chat(
 }
 
 /// Persists `crdt.cbor` in a tracked host job, optionally followed by saving
-/// closed runs (`projects.json`) or interface state (`ui.json`). Confirms
+/// interface state (`ui.json`). Confirms
 /// `commit` only if every requested save succeeds.
-fn save_crdt_bg(
-    host: &Arc<Host>,
-    save_list: bool,
-    save_ui: bool,
-    commit: Option<Commit>,
-) {
+fn save_crdt_bg(host: &Arc<Host>, save_ui: bool, commit: Option<Commit>) {
     let counted = host.job();
     host.spawn(async move |host| {
         let _counted = counted;
         let mut ok = true;
         if let Err(error) = host.save_crdt().await {
             eprintln!("heiko-ui: cannot save CRDT state: {error:#}");
-            ok = false;
-        }
-        if save_list && let Err(error) = host.save_list().await {
-            eprintln!("heiko-ui: cannot save closed runs: {error:#}");
             ok = false;
         }
         if save_ui && let Err(error) = host.save_ui().await {

@@ -678,7 +678,7 @@ impl HeadlessWorkspace {
 
     /// Whether `run` currently appears in the active project's Waiting inbox.
     pub fn run_in_inbox(&self, run: &RunView) -> bool {
-        if self.synced.closed.contains(&run.id) {
+        if self.synced.is_closed(&run.id) {
             return false;
         }
         if !self.run_in_active_project(run) {
@@ -1252,17 +1252,14 @@ impl HeadlessWorkspace {
         self.navigate(Route::Run(run.clone()))
     }
 
-    /// Closes `run`: it leaves the sidebar and Active work (History keeps
-    /// it), and stops if it is going. The event carries the close's
-    /// Class A delta, so every device closes it.
+    /// Hide a conversation on all devices. The session continues and
+    /// remains available in History.
     pub fn close_run(&mut self, run: &RunId, now: u64) -> WorkspaceEvent {
         let stamp = self.hlc.tick(now);
         let delta =
             self.synced
                 .crdt
                 .set_closed(run, true, self.hlc.replica(), stamp);
-        let synced = &mut self.synced;
-        synced.crdt.project_closed(&mut synced.closed);
         WorkspaceEvent::CloseRun {
             run: run.clone(),
             class_a: Some(ClassAStamp::new(stamp, Some(delta))),

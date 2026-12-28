@@ -176,7 +176,7 @@ pub(crate) fn live_chat_run(
 ) -> Option<String> {
     let chat = chat.map(str::trim).filter(|id| !id.is_empty())?;
     let run_id = RunId(chat.into());
-    if ws.synced.closed.contains(&run_id)
+    if ws.synced.is_closed(&run_id)
         || ws
             .synced
             .runs
@@ -518,7 +518,7 @@ pub(crate) fn live_panel_run_and_agent(
     let Route::Run(run_id) = ws.route() else {
         return None;
     };
-    if ws.synced.closed.contains(run_id) {
+    if ws.synced.is_closed(run_id) {
         return None;
     }
     let live_run = ws.synced.runs.iter().find(|r| r.id == *run_id)?;

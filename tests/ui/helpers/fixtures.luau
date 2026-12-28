@@ -42,7 +42,6 @@ function fixtures.catalog(fields)
 			agent = "coder",
 			plugins = empty,
 			repos = empty,
-			closed_runs = empty,
 			store = { path = "", size = "", sample_query = "" },
 			pull_requests = false,
 			models = {

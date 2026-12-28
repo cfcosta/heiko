@@ -56,8 +56,6 @@ pub struct Synced {
     pub runs: Vec<RunView>,
     #[n(1)]
     pub catalog: Catalog,
-    #[n(4)]
-    pub closed: HashSet<RunId>,
     #[n(7)]
     pub pull_requests: HashMap<RunId, PullRequest>,
     #[n(9)]
@@ -71,6 +69,10 @@ pub struct Synced {
 }
 
 impl Synced {
+    pub fn is_closed(&self, run: &RunId) -> bool {
+        self.crdt.is_closed(run) == Some(true)
+    }
+
     pub fn apply_update(
         &mut self,
         hlc: &mut HlcClock,
@@ -82,7 +84,6 @@ impl Synced {
 
     fn project_class_a(&mut self) {
         self.crdt.project_ui(&mut self.ui_state);
-        self.crdt.project_closed(&mut self.closed);
         self.crdt
             .project_model_settings(&mut self.catalog.models.settings);
     }
@@ -101,7 +102,6 @@ impl Synced {
     }
 
     fn set_catalog(&mut self, catalog: Catalog) {
-        self.closed.extend(catalog.closed_runs.iter().cloned());
         crate::plugins::know(&catalog.plugins);
         self.catalog = catalog;
         self.catalog.settle_projects();
@@ -119,7 +119,6 @@ impl Synced {
         let Synced {
             runs,
             catalog,
-            closed,
             pull_requests,
             query_result,
             ui_state,
@@ -132,7 +131,6 @@ impl Synced {
         crate::plugins::know(&catalog.plugins);
         self.catalog = catalog;
         self.catalog.settle_projects();
-        self.closed = closed;
         self.pull_requests = pull_requests;
         self.query_result = query_result;
         self.ui_state = ui_state;
@@ -162,9 +160,6 @@ impl Synced {
         };
         let mut view = self.runs.remove(at);
         view.set_base_plan(&resume.plan);
-        if self.crdt.is_closed(run) != Some(true) {
-            self.closed.remove(run);
-        }
         match &resume.input {
             Input::Person { prompt, pictures } => {
                 view.push_user(prompt.clone());
@@ -285,10 +280,7 @@ impl Synced {
                     view.call_ended(ended, text.clone());
                 }
             }
-            HostUpdate::Steered { run, .. } => {
-                out.runs_shape_changed = self.crdt.is_closed(run) != Some(true)
-                    && self.closed.remove(run);
-            }
+            HostUpdate::Steered { .. } => {}
             HostUpdate::Pictures { run, pictures } => {
                 if let Some(view) =
                     self.runs.iter_mut().find(|view| &view.id == run)

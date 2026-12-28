@@ -428,7 +428,7 @@ fn repo_runs(
         .runs
         .iter()
         .filter(|run| {
-            !workspace.synced.closed.contains(&run.id)
+            !workspace.synced.is_closed(&run.id)
                 && run.ending.is_none()
                 && run.checkout.as_ref() == Some(&repo.id)
         })

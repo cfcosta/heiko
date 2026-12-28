@@ -118,12 +118,6 @@ impl<'a> EventCtx<'a> {
         }
     }
 
-    fn reject_now(&mut self) {
-        if let Some(commit) = self.commit.take() {
-            commit.reject();
-        }
-    }
-
     fn send(&self, update: HostUpdate) {
         send_update(self.out, update);
     }
@@ -132,13 +126,8 @@ impl<'a> EventCtx<'a> {
         send_alert(self.out, title, error);
     }
 
-    fn send_crdt_and_save(
-        &mut self,
-        delta: ClassAState,
-        save_list: bool,
-        save_ui: bool,
-    ) {
-        save_crdt_bg(self.host, save_list, save_ui, self.take_commit());
+    fn send_crdt_and_save(&mut self, delta: ClassAState, save_ui: bool) {
+        save_crdt_bg(self.host, save_ui, self.take_commit());
         self.send(HostUpdate::ClassADelta(Box::new(delta)));
     }
 
@@ -333,13 +322,9 @@ pub(super) fn handle_workspace_event(
             );
         }
         WorkspaceEvent::CloseRun { run, .. } => {
-            if let Ok((_, delta)) =
-                ctx.host.mark_closed_crdt(&run, true, ctx.incoming.clone())
-            {
-                ctx.send_crdt_and_save(delta, true, false);
-            } else {
-                ctx.reject_now();
-            }
+            let delta =
+                ctx.host.mark_closed_crdt(&run, true, ctx.incoming.clone());
+            ctx.send_crdt_and_save(delta, false);
         }
         WorkspaceEvent::Say {
             run,
@@ -352,11 +337,9 @@ pub(super) fn handle_workspace_event(
             if !ctx.try_claim(request.as_deref()) {
                 return;
             }
-            if let Ok((_, delta)) =
-                ctx.host.mark_closed_crdt(&run, false, ctx.incoming.clone())
-            {
-                ctx.send_crdt_and_save(delta, true, false);
-            }
+            let delta =
+                ctx.host.mark_closed_crdt(&run, false, ctx.incoming.clone());
+            ctx.send_crdt_and_save(delta, false);
             let mut prompt = Prompt::new(text).images(images);
             prompt.request = request;
             submit(ctx.host, run, Say::client(prompt, model), ctx.out);
@@ -670,13 +653,13 @@ pub(super) fn handle_workspace_event(
             } else {
                 let delta =
                     ctx.host.apply_ui_crdt(&event, ctx.incoming.clone());
-                ctx.send_crdt_and_save(delta, false, true);
+                ctx.send_crdt_and_save(delta, true);
             }
         }
         WorkspaceEvent::SyncClassA(remote) => {
             let (changed, joined) = ctx.host.merge_class_a_crdt(*remote);
             if changed {
-                ctx.send_crdt_and_save(joined, true, true);
+                ctx.send_crdt_and_save(joined, true);
             }
         }
 

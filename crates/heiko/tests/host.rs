@@ -660,16 +660,21 @@ fn repositories_are_listed_and_remembered() {
         heiko_agent::tool::RunId("a".into()),
         heiko_agent::tool::RunId("b".into()),
     );
-    host.block_on(host.set_closed(&first, true)).unwrap();
-    host.block_on(host.set_closed(&second, true)).unwrap();
-    host.block_on(host.set_closed(&second, false)).unwrap();
+    let path = config_on(data.path()).project_list;
+    let before = std::fs::read(&path).unwrap();
+    host.mark_closed_crdt(&first, true, None);
+    host.mark_closed_crdt(&second, true, None);
+    host.mark_closed_crdt(&second, false, None);
+    host.block_on(host.save_crdt()).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), before);
     drop(host);
 
     let (host, _events) = Host::new(config_on(data.path())).unwrap();
     let host = on_github(host, remote.path());
     assert_eq!(shown(&host), ["proj-2"]);
-    let catalog = host.block_on(host.catalog());
-    assert_eq!(catalog.closed_runs, std::slice::from_ref(&first));
+    let crdt = host.crdt_state();
+    assert_eq!(crdt.is_closed(&first), Some(true));
+    assert_eq!(crdt.is_closed(&second), Some(false));
     assert_eq!(
         host.block_on(host.clone_from_forge("a/proj")).unwrap().name,
         "proj"

@@ -194,9 +194,7 @@ pub(in crate::shell::luau_root) fn active_work_runs(
         .runs
         .iter()
         .enumerate()
-        .filter(|(_, run)| {
-            !synced.closed.contains(&run.id) && run.ending.is_none()
-        })
+        .filter(|(_, run)| !synced.is_closed(&run.id) && run.ending.is_none())
         .filter_map(|(at, run)| {
             let project = workspace.project_of(run);
             let place = order.iter().position(|id| **id == project)?;
