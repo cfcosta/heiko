@@ -35,7 +35,10 @@ fn always_workspace_keeps_empty_and_restored_targets_authoritative() {
             state.with_workspace(|ws| ws.synced.catalog.projects.is_empty())
         );
         assert!(state.with_workspace(|ws| ws.synced.runs.is_empty()));
-        assert!(state.active_workspace_project_id().is_none());
+        assert_eq!(
+            state.selected_project(),
+            heiko_ui_plugin::ProjectId::personal()
+        );
         assert!(state.active_model_choice().model.is_empty());
 
         state.navigate_workspace(Route::NewRun);

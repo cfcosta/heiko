@@ -83,8 +83,13 @@ fn extract_class_a_deltas(events: &[WorkspaceEvent]) -> Vec<ClassAState> {
 #[test]
 fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
     let catalog = make_catalog(&[("alpha", "Alpha")]);
-    let mut runner =
-        make_workspace_runner(1, (1440.0, 900.0), &catalog, Route::NewRun);
+    let mut runner = make_workspace_runner(
+        1,
+        (1440.0, 900.0),
+        &catalog,
+        "alpha",
+        Route::NewRun,
+    );
 
     runner
         .click("composer-input")
@@ -146,10 +151,20 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
 #[test]
 fn issue_54_desktop_and_phone_converge_without_echo_or_caret_jump() {
     let catalog = make_catalog(&[("alpha", "Alpha")]);
-    let mut desktop =
-        make_workspace_runner(10, (1440.0, 900.0), &catalog, Route::NewRun);
-    let mut phone =
-        make_workspace_runner(20, (390.0, 844.0), &catalog, Route::NewRun);
+    let mut desktop = make_workspace_runner(
+        10,
+        (1440.0, 900.0),
+        &catalog,
+        "alpha",
+        Route::NewRun,
+    );
+    let mut phone = make_workspace_runner(
+        20,
+        (390.0, 844.0),
+        &catalog,
+        "alpha",
+        Route::NewRun,
+    );
 
     // Desktop seeds "hello" via real Rune input.
     desktop.click("composer-input").expect("focus desktop");
@@ -232,10 +247,20 @@ fn issue_54_desktop_and_phone_converge_without_echo_or_caret_jump() {
 #[test]
 fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
     let catalog = make_catalog(&[("alpha", "Alpha")]);
-    let mut desktop =
-        make_workspace_runner(11, (1440.0, 900.0), &catalog, Route::NewRun);
-    let mut phone =
-        make_workspace_runner(21, (390.0, 844.0), &catalog, Route::NewRun);
+    let mut desktop = make_workspace_runner(
+        11,
+        (1440.0, 900.0),
+        &catalog,
+        "alpha",
+        Route::NewRun,
+    );
+    let mut phone = make_workspace_runner(
+        21,
+        (390.0, 844.0),
+        &catalog,
+        "alpha",
+        Route::NewRun,
+    );
 
     // 1. Seed shared draft, then submit from desktop's live editor.
     desktop.click("composer-input").expect("focus desktop");
@@ -338,8 +363,13 @@ fn issue_55_submit_and_slash_clear_shared_draft_across_peers() {
 #[test]
 fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
     let catalog = make_catalog(&[("alpha", "Alpha")]);
-    let mut runner =
-        make_workspace_runner(30, (1440.0, 900.0), &catalog, Route::inbox());
+    let mut runner = make_workspace_runner(
+        30,
+        (1440.0, 900.0),
+        &catalog,
+        "alpha",
+        Route::inbox(),
+    );
 
     // Empty inbox: composer_draft_key is None, and SubmitPrompt never creates NewRun.
     assert_eq!(
@@ -456,10 +486,20 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
 fn issue_57_new_run_drafts_are_scoped_by_project_and_isolate_legacy_key() {
     let catalog =
         make_catalog(&[("proj-a", "Project A"), ("proj-b", "Project B")]);
-    let mut desktop =
-        make_workspace_runner(40, (1440.0, 900.0), &catalog, Route::NewRun);
-    let mut phone =
-        make_workspace_runner(41, (390.0, 844.0), &catalog, Route::NewRun);
+    let mut desktop = make_workspace_runner(
+        40,
+        (1440.0, 900.0),
+        &catalog,
+        "proj-a",
+        Route::NewRun,
+    );
+    let mut phone = make_workspace_runner(
+        41,
+        (390.0, 844.0),
+        &catalog,
+        "proj-a",
+        Route::NewRun,
+    );
 
     // Seed a legacy unscoped `draft.new` in CRDT: project-scoped New Run must
     // NOT copy or display it.
@@ -1057,6 +1097,7 @@ impl LiveDraftSyncModel {
                 &HostUpdate::Catalog(Box::new(catalog.clone())),
                 1,
             );
+            peer.select_workspace_project(&ProjectId::from("proj-a"));
             peer.apply_host_update(&HostUpdate::Run(Box::new(run1.clone())), 2);
             peer.apply_host_update(&HostUpdate::Run(Box::new(run2.clone())), 3);
             peer.navigate_workspace(Route::NewRun);
@@ -1349,10 +1390,20 @@ fn live_rune_draft_sync_state_machine_invariants(tc: hegel::TestCase) {
 /// Two composers on one draft, desktop and phone, both on New Run.
 fn two_composers() -> (RuneScreenRunner, RuneScreenRunner) {
     let catalog = make_catalog(&[("alpha", "Alpha")]);
-    let mut desktop =
-        make_workspace_runner(60, (1440.0, 900.0), &catalog, Route::NewRun);
-    let mut phone =
-        make_workspace_runner(61, (390.0, 844.0), &catalog, Route::NewRun);
+    let mut desktop = make_workspace_runner(
+        60,
+        (1440.0, 900.0),
+        &catalog,
+        "alpha",
+        Route::NewRun,
+    );
+    let mut phone = make_workspace_runner(
+        61,
+        (390.0, 844.0),
+        &catalog,
+        "alpha",
+        Route::NewRun,
+    );
     desktop
         .click("composer-input")
         .expect("focus desktop composer");
@@ -1592,10 +1643,20 @@ fn dismissing_the_slash_toolbar_leaves_the_peer_draft_untouched() {
 fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
     for command in ["clear", "models"] {
         let catalog = make_catalog(&[("alpha", "Alpha"), ("beta", "Beta")]);
-        let mut desktop =
-            make_workspace_runner(70, (1440.0, 900.0), &catalog, Route::NewRun);
-        let mut phone =
-            make_workspace_runner(71, (390.0, 844.0), &catalog, Route::NewRun);
+        let mut desktop = make_workspace_runner(
+            70,
+            (1440.0, 900.0),
+            &catalog,
+            "alpha",
+            Route::NewRun,
+        );
+        let mut phone = make_workspace_runner(
+            71,
+            (390.0, 844.0),
+            &catalog,
+            "alpha",
+            Route::NewRun,
+        );
 
         desktop
             .state_mut()

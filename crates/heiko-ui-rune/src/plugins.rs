@@ -627,7 +627,7 @@ pub fn apply_plugin_request(
         Request::PageUi { key, value } => {
             if let Some(value) = value {
                 let scope = state.with_workspace(|ws| {
-                    (ws.route().clone(), ws.active_project_id())
+                    (ws.route().clone(), ws.project.clone())
                 });
                 state.transient_plugin_scope = Some(scope);
                 state
@@ -646,7 +646,7 @@ pub fn apply_plugin_request(
             if let Some(value) = value {
                 let (scope, settings) = state.with_workspace(|ws| {
                     (
-                        (ws.route().clone(), ws.active_project_id()),
+                        (ws.route().clone(), ws.project.clone()),
                         ws.synced.catalog.settings_in(plugin, None).cloned(),
                     )
                 });
@@ -737,12 +737,9 @@ pub fn apply_plugin_request(
                 let model = default_model_for_ws(ws);
                 let ev = match run {
                     Some(run) => say_event(run, text, model),
-                    None => new_run_event(
-                        text,
-                        model,
-                        ws.active_project_id().unwrap_or_default(),
-                        None,
-                    ),
+                    None => {
+                        new_run_event(text, model, ws.project.clone(), None)
+                    }
                 };
                 ((), vec![ev])
             });
@@ -754,9 +751,7 @@ pub fn apply_plugin_request(
                 {
                     return ((), Vec::new());
                 }
-                let Some(project) = ws.active_project_id() else {
-                    return ((), Vec::new());
-                };
+                let project = ws.project.clone();
                 let model = default_model_for_ws(ws);
                 (
                     (),
@@ -854,9 +849,8 @@ pub fn link_to_route(
     let plugin = intern(&plugin).to_owned();
     if let Some(proj) = link.params.get_mut("project")
         && proj.is_empty()
-        && let Some(active) = state.with_workspace(|ws| ws.project.clone())
     {
-        *proj = active.0;
+        *proj = state.selected_project().0;
     }
     if let Some(run_p) = link.params.get_mut("run")
         && run_p.is_empty()
@@ -1429,7 +1423,7 @@ end }
             Route::NewRun
         };
         assert_eq!(runner.state().route(), destination);
-        assert_eq!(runner.state().selected_project().as_deref(), Some(project));
+        assert_eq!(runner.state().selected_project(), project);
         assert_eq!(runner.state().composer_text(), expected);
         if !in_chat {
             runner.state_mut().navigate_workspace(plugin_route);

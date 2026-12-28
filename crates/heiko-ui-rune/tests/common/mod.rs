@@ -240,10 +240,12 @@ pub fn make_workspace_runner(
     replica_byte: u8,
     viewport: (f32, f32),
     catalog: &Catalog,
+    owner: &str,
     route: Route,
 ) -> RuneScreenRunner {
     let mut state = new_workspace_state(viewport.0, replica_byte);
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog.clone())), 1);
+    state.select_workspace_project(&ProjectId::from(owner));
     state.navigate_workspace(route);
     state.take_workspace_events();
     install_default_root(&mut state);

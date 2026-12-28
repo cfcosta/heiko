@@ -44,10 +44,7 @@ impl Scope {
             && self.peer == state.client_scope
             && state.with_workspace(|workspace| {
                 workspace.route() == &self.route
-                    && workspace
-                        .active_project_id()
-                        .as_ref()
-                        .map(|id| id.as_str())
+                    && Some(workspace.project.as_str())
                         == self.project.as_deref()
             })
             && (self.setup_revision.is_none()

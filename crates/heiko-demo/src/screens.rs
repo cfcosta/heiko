@@ -401,7 +401,6 @@ fn open_run(ws: &mut HeadlessWorkspace, _: &DemoHost) {
 }
 
 fn open_repositories(ws: &mut HeadlessWorkspace, _: &DemoHost) {
-    ws.project = Some("heiko-agent".into());
     nav(ws, Route::Repositories);
 }
 
@@ -419,10 +418,7 @@ fn open_welcome(ws: &mut HeadlessWorkspace, _: &DemoHost) {
 
 fn open_mcp_add(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     plugin_page(ws, heiko_mcp::NAME, "servers", "project");
-    let editor_key = ws
-        .project
-        .as_ref()
-        .map_or_else(|| "editor".to_owned(), |p| format!("editor.{}", p.0));
+    let editor_key = "editor".to_owned();
     set_ui_state(
         ws,
         heiko_mcp::NAME,
@@ -770,9 +766,7 @@ fn plugin_page(
 ) {
     let mut params =
         BTreeMap::from([(heiko_ui_plugin::SCOPE.to_owned(), scope.to_owned())]);
-    if let Some(proj) = ws.project.clone() {
-        params.insert("project".to_owned(), proj.0);
-    }
+    params.insert("project".to_owned(), ws.project.0.clone());
     nav(
         ws,
         Route::Plugin {
@@ -932,6 +926,14 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             .collect(),
         ..Overview::default()
     };
+    let owner = overview.agents[0].id.scope();
+    ws.synced
+        .catalog
+        .projects
+        .push(heiko_ui_state::catalog::Project::new(
+            owner.clone(),
+            "pr-triage",
+        ));
     pin_plugin_data(ws, host, heiko_agents::NAME, PluginValue::typed(overview));
 
     let batch = Batch {
@@ -955,17 +957,14 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             "#412 is small and UI only: labelled area/ui.",
         ),
     ];
-    let project = ws
-        .active_project_id()
-        .map_or_else(|| "heiko-agent".to_owned(), |id| id.as_str().to_owned());
     let mut conversation = RunView::from_messages(
         main.clone(),
         "pr-triage",
         "coder",
         heiko_agents::default_model(),
         &messages,
-    )
-    .in_repo(project);
+    );
+    conversation.project = owner;
     conversation.status = RunStatus::Running;
     let _ = ws.apply(&HostUpdate::Run(Box::new(conversation)), 0);
 

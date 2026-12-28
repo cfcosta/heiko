@@ -315,19 +315,17 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         ("Phones", phones_target),
     ];
     let selected_project = s.selected_project();
-    if selected_project.is_some() {
-        routes.insert(
-            2,
-            (
-                "Issues",
-                SearchTarget::Route(Route::Issues {
-                    view: IssuesView::Board,
-                    column: None,
-                    filters: Default::default(),
-                }),
-            ),
-        );
-    }
+    routes.insert(
+        2,
+        (
+            "Issues",
+            SearchTarget::Route(Route::Issues {
+                view: IssuesView::Board,
+                column: None,
+                filters: Default::default(),
+            }),
+        ),
+    );
 
     for (title, target) in routes {
         if matches(title) {
@@ -336,22 +334,19 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     }
 
     // 2. Project plugin pages (Memory, Constitution, Suggestions, MCP servers, etc.).
-    if let Some(proj_id) = selected_project.clone() {
-        let at = AtProject {
-            project: proj_id.into(),
-        };
-        for (plugin, entry) in contributions_by(s, points::SIDEBAR_PROJECT, &at)
-        {
-            if entry.label.eq_ignore_ascii_case("Issues") {
-                continue;
-            }
-            if matches(&entry.label) || matches(plugin) {
-                push_result(
-                    entry.label.clone(),
-                    "project",
-                    SearchTarget::Route(link_to_route(s, plugin, entry.to)),
-                );
-            }
+    let at = AtProject {
+        project: selected_project.clone(),
+    };
+    for (plugin, entry) in contributions_by(s, points::SIDEBAR_PROJECT, &at) {
+        if entry.label.eq_ignore_ascii_case("Issues") {
+            continue;
+        }
+        if matches(&entry.label) || matches(plugin) {
+            push_result(
+                entry.label.clone(),
+                "project",
+                SearchTarget::Route(link_to_route(s, plugin, entry.to)),
+            );
         }
     }
 
@@ -370,19 +365,17 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     });
 
     // 4. Project issues (match by title or id).
-    if let Some(proj_id) = selected_project {
-        let at = AtProject {
-            project: proj_id.into(),
-        };
-        for (_plugin, book) in contributions_by(s, points::ISSUES, &at) {
-            for issue in &book.issues {
-                if matches(&issue.title) || matches(&issue.id) {
-                    push_result(
-                        issue.title.clone(),
-                        &issue.id,
-                        SearchTarget::Route(Route::issue(issue.id.clone())),
-                    );
-                }
+    let at = AtProject {
+        project: selected_project.clone(),
+    };
+    for (_plugin, book) in contributions_by(s, points::ISSUES, &at) {
+        for issue in &book.issues {
+            if matches(&issue.title) || matches(&issue.id) {
+                push_result(
+                    issue.title.clone(),
+                    &issue.id,
+                    SearchTarget::Route(Route::issue(issue.id.clone())),
+                );
             }
         }
     }

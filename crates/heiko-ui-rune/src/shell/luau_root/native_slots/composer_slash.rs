@@ -210,9 +210,7 @@ fn verify_live_plugin_command(
 ) -> bool {
     let canonical = canonical_command_name(raw_name);
     state.with_workspace(|workspace| {
-        let active_project = workspace
-            .active_project_id()
-            .map(|id| id.as_str().to_owned());
+        let active_project = Some(workspace.project.0.clone());
         if active_project.as_deref() != expected_project {
             return false;
         }
@@ -240,9 +238,7 @@ impl ComposerSlash {
         compact: bool,
         cursor: &SlashCursor,
     ) -> Self {
-        let project = workspace
-            .active_project_id()
-            .map(|id| id.as_str().to_owned());
+        let project = Some(workspace.project.0.clone());
         let draft_key = state.composer_draft_key.clone();
 
         let mut all_items: Vec<String> = Vec::new();

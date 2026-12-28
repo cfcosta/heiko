@@ -278,7 +278,7 @@ pub struct HeadlessWorkspace {
     /// Replies of each run the person has seen on this device.
     seen_replies: HashMap<RunId, usize>,
     /// The active workspace.
-    pub project: Option<ProjectId>,
+    pub project: ProjectId,
     pub fields: WorkspaceFields,
     /// The text last loaded into or read from the composer for the
     /// loaded draft key: what tells a local edit from a remote one.
@@ -320,7 +320,7 @@ impl HeadlessWorkspace {
             setup_goal: SetupGoal::Onboarding,
             pairing: Pairing::default(),
             seen_replies: HashMap::new(),
-            project: None,
+            project: ProjectId::personal(),
             fields: WorkspaceFields::default(),
             composer_draft_shown: String::new(),
             composer_draft_key_loaded: None,
@@ -391,7 +391,7 @@ impl HeadlessWorkspace {
         self.synced = Synced::default();
         self.views = views;
         self.seen_replies.clear();
-        self.project = None;
+        self.project = ProjectId::personal();
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
@@ -425,7 +425,7 @@ impl HeadlessWorkspace {
         self.hlc = HlcClock::new(ReplicaId::random());
         self.views.clear();
         self.seen_replies.clear();
-        self.project = None;
+        self.project = ProjectId::personal();
         self.fields.composer.clear();
         self.composer_draft_shown.clear();
         self.composer_draft_key_loaded = None;
@@ -646,34 +646,13 @@ impl HeadlessWorkspace {
         replies(run).saturating_sub(seen)
     }
 
-    /// The active project id for project-scoped surfaces (New Run drafts,
-    /// Workspace, etc.): the explicitly selected project if listed (or before
-    /// the catalog loads), else the first listed project, else the first
-    /// known project workspace.
-    pub fn active_project_id(&self) -> Option<ProjectId> {
-        self.project
-            .clone()
-            .filter(|id| {
-                !id.0.is_empty()
-                    && (self.synced.catalog.projects.is_empty()
-                        || self.synced.catalog.is_listed_project(id))
-            })
-            .or_else(|| {
-                self.synced
-                    .catalog
-                    .listed_projects()
-                    .next()
-                    .map(|project| project.id.clone())
-            })
+    /// A fresh client has a personal draft before it has a host.
+    pub fn can_launch(&self) -> bool {
+        self.synced.catalog.project(&self.project).is_some()
     }
 
-    /// Whether `run` belongs to the currently active project (or any project
-    /// when no project is configured yet).
     pub fn run_in_active_project(&self, run: &RunView) -> bool {
-        let Some(active) = self.active_project_id() else {
-            return true;
-        };
-        run.project == active
+        run.project == self.project
     }
 
     /// Whether `run` currently appears in the active project's Waiting inbox.
@@ -801,10 +780,6 @@ impl HeadlessWorkspace {
             HostUpdate::Snapshot(_) => {
                 self.inbox_history_loaded = true;
                 self.restore_projects();
-                self.sync_composer_draft();
-            }
-            HostUpdate::ClassADelta(_) => {
-                self.sync_composer_draft();
             }
             HostUpdate::Launched { request, view } => {
                 if let Some(launch) = self.launches.started(request)
@@ -847,7 +822,7 @@ impl HeadlessWorkspace {
         model: crate::models::ModelChoice,
         now: u64,
     ) -> Vec<WorkspaceEvent> {
-        let project = self.active_project_id().unwrap_or_default();
+        let project = self.project.clone();
         let NewWork { issue, checkout } =
             self.new_work.remove(&project).unwrap_or_default();
         let mut events: Vec<WorkspaceEvent> =
@@ -866,7 +841,7 @@ impl HeadlessWorkspace {
     /// The launch from the active project's issue detail, if awaiting an answer
     /// or available to retry. Composer launches have their own intent.
     pub fn issue_launch(&self, issue: &str) -> Option<&Launch> {
-        let project = self.active_project_id().unwrap_or_default();
+        let project = self.project.clone();
         self.launches.all().iter().find(|launch| {
             launch.ask.project == project
                 && matches!(&launch.ask.source,Source::Issue(id) if id==issue)
@@ -887,7 +862,7 @@ impl HeadlessWorkspace {
             return self.retry_launch(&request);
         }
         let ask = LaunchAsk {
-            project: self.active_project_id().unwrap_or_default(),
+            project: self.project.clone(),
             checkout: None,
             prompt,
             model,
@@ -897,8 +872,7 @@ impl HeadlessWorkspace {
     }
 
     fn new_work(&self) -> Option<&NewWork> {
-        self.new_work
-            .get(&self.active_project_id().unwrap_or_default())
+        self.new_work.get(&self.project)
     }
 
     pub fn new_run_issue(&self) -> Option<&str> {
@@ -911,7 +885,7 @@ impl HeadlessWorkspace {
 
     fn edit_target(&mut self) -> &mut NewWork {
         self.keep_composing();
-        let project = self.active_project_id().unwrap_or_default();
+        let project = self.project.clone();
         self.new_work.entry(project).or_default()
     }
 
@@ -955,8 +929,7 @@ impl HeadlessWorkspace {
             && self.new_run_checkout().is_none()
             && self.launches.get(request).is_some_and(|launch| {
                 matches!(launch.ask.source, Source::Composer { .. })
-                    && self.active_project_id().as_ref()
-                        == Some(&launch.ask.project)
+                    && self.project == launch.ask.project
             })
         {
             self.composer_launch_to_open = Some(request.to_owned());
@@ -976,9 +949,7 @@ impl HeadlessWorkspace {
     ) -> Option<(Launch, Option<WorkspaceEvent>)> {
         // Only into the composer of the launch's own New run screen.
         let project = &self.launches.get(request)?.ask.project;
-        if !matches!(self.route, Route::NewRun)
-            || &self.active_project_id().unwrap_or_default() != project
-        {
+        if !matches!(self.route, Route::NewRun) || &self.project != project {
             return None;
         }
         let launch = self.launches.take_failed(request)?;
@@ -1021,9 +992,7 @@ impl HeadlessWorkspace {
             (Route::Issue { issue }, Source::Issue(id)) => issue == id,
             _ => false,
         };
-        same_screen
-            && self.active_project_id().unwrap_or_default()
-                == launch.ask.project
+        same_screen && self.project == launch.ask.project
     }
 
     /// Applies a run's event streamed on the computer that runs it.
@@ -1068,7 +1037,7 @@ impl HeadlessWorkspace {
         let issues_project = if matches!(self.route, Route::Issues { .. })
             || self.route.issues_graph().is_some()
         {
-            self.active_project_id()
+            Some(self.project.clone())
         } else {
             None
         };
@@ -1105,7 +1074,7 @@ impl HeadlessWorkspace {
         {
             self.back_stack.pop();
         }
-        let project = self.active_project_id();
+        let project = Some(self.project.clone());
         let origin = self
             .back_stack
             .pop_if(|entry| {
@@ -1141,7 +1110,7 @@ impl HeadlessWorkspace {
             .screen_project()
             .filter(|id| self.synced.catalog.is_listed_project(id))
         {
-            self.project = Some(project);
+            self.project = project;
         }
         if !matches!(self.route, Route::Setup(_)) {
             self.setup_goal = SetupGoal::Onboarding;
@@ -1193,35 +1162,22 @@ impl HeadlessWorkspace {
     }
 
     fn restore_projects(&mut self) {
-        if self
-            .project
-            .as_ref()
-            .is_none_or(|id| !self.synced.catalog.is_listed_project(id))
+        if let Some(id) = self
+            .screen_project()
+            .filter(|id| self.synced.catalog.is_listed_project(id))
         {
-            self.project = self
-                .screen_project()
-                .filter(|id| self.synced.catalog.is_listed_project(id))
-                .or_else(|| {
-                    self.synced
-                        .catalog
-                        .listed_projects()
-                        .next()
-                        .map(|project| project.id.clone())
-                });
+            self.project = id;
+        } else if !self.synced.catalog.is_listed_project(&self.project) {
+            self.project = ProjectId::personal();
         }
     }
 
-    /// The currently selected run borrowed from the canonical replica.
+    /// A stale route cannot direct actions to another owner.
     pub fn selected_client_run(&self) -> SelectedRun<'_> {
         let id = self.route().run();
-        let project = self.active_project_id();
         let run = id
-            .and_then(|id| self.synced.runs.iter().find(|r| &r.id == id))
-            .filter(|run| {
-                project
-                    .as_ref()
-                    .is_none_or(|project| run.project == *project)
-            });
+            .and_then(|id| self.run(id))
+            .filter(|run| self.run_in_active_project(run));
         SelectedRun { run }
     }
 
@@ -1230,7 +1186,7 @@ impl HeadlessWorkspace {
         else {
             return Vec::new();
         };
-        self.project = Some(project);
+        self.project = project;
         self.navigate(Route::Run(run.clone()))
     }
 
@@ -1249,7 +1205,7 @@ impl HeadlessWorkspace {
     }
 
     pub fn select_project(&mut self, id: &ProjectId) -> Vec<WorkspaceEvent> {
-        self.project = Some(id.clone());
+        self.project = id.clone();
         if self.screen_project().as_ref() != Some(id) {
             if matches!(self.route, Route::Inbox { .. }) {
                 self.route = Route::inbox();
@@ -1539,10 +1495,7 @@ impl HeadlessWorkspace {
     ///
     /// - `Route::Run(run)` and `Route::Inbox` (for its previewed run) share
     ///   `draft.run.<run>`.
-    /// - `Route::NewRun` scopes drafts per active project as
-    ///   `draft.new.<project>`, falling back to unscoped `draft.new` only
-    ///   when no project is selected or listed (legacy `draft.new` is never
-    ///   copied into project-scoped slots).
+    /// - `Route::NewRun` uses `draft.new.<owner>`.
     /// - `Route::Issue { issue }` uses `draft.issue.<owner>.<issue>`.
     pub fn composer_draft_key(&self) -> Option<String> {
         match &self.route {
@@ -1550,16 +1503,10 @@ impl HeadlessWorkspace {
             Route::Inbox { .. } => self
                 .inbox_preview_run()
                 .map(|run| format!("draft.run.{run}")),
-            Route::NewRun => match self.active_project_id() {
-                Some(project) if !project.0.is_empty() => {
-                    Some(format!("draft.new.{}", project.0))
-                }
-                _ => Some("draft.new".to_owned()),
-            },
-            Route::Issue { issue } => Some(format!(
-                "draft.issue.{}.{issue}",
-                self.active_project_id().unwrap_or_else(ProjectId::personal)
-            )),
+            Route::NewRun => Some(format!("draft.new.{}", self.project)),
+            Route::Issue { issue } => {
+                Some(format!("draft.issue.{}.{issue}", self.project))
+            }
             _ => None,
         }
     }
@@ -1871,6 +1818,27 @@ mod inbox_scope_tests {
     }
 
     #[test]
+    fn receiving_a_run_before_the_catalog_never_selects_a_peer() {
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(
+            &HostUpdate::Run(Box::new(waiting_run(
+                "peer-run", "docbert", None,
+            ))),
+            1,
+        );
+        assert_eq!(ws.inbox_preview_run(), None);
+        assert_eq!(ws.composer_target_run(), None);
+        let mut catalog = catalog_two_projects();
+        catalog
+            .projects
+            .push(Project::new(ProjectId::personal(), "Personal"));
+        ws.apply(&HostUpdate::Catalog(Box::new(catalog)), 2);
+        assert_eq!(ws.project, ProjectId::personal());
+        ws.select_project(&ProjectId::from("docbert"));
+        assert_eq!(ws.inbox_preview_run(), Some(run_id("peer-run")));
+    }
+
+    #[test]
     fn sharing_a_repository_does_not_share_an_inbox() {
         let mut ws = HeadlessWorkspace::new(replica(1));
         ws.apply(&HostUpdate::Catalog(Box::new(catalog_two_projects())), 1);
@@ -1975,7 +1943,7 @@ mod inbox_scope_tests {
                 }
             }
 
-            let active = ws.active_project_id().expect("active project");
+            let active = ws.project.clone();
             for run in &ws.synced.runs {
                 if ws.run_in_inbox(run) {
                     assert_eq!(run.project, active);

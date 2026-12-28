@@ -34,6 +34,7 @@ fn catalog() -> Catalog {
 fn interface(byte: u8) -> HeadlessWorkspace {
     let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([byte; 16]));
     ws.apply(&HostUpdate::Catalog(Box::new(catalog())), 1);
+    ws.select_project(&ProjectId::from("alpha"));
     ws
 }
 
@@ -121,7 +122,7 @@ impl LaunchModel {
         let now = self.tick();
         for (n, ws) in self.interfaces.iter_mut().enumerate() {
             let before = ws.route().clone();
-            let active = ws.active_project_id().unwrap_or_default();
+            let active = ws.project.clone();
             let own = request.and_then(|req| self.asked[n].pending.remove(req));
             ws.apply(update, now);
             let opens = own.as_deref().is_some_and(|project| {
@@ -149,7 +150,7 @@ impl LaunchModel {
         if ws.route() != &Route::NewRun {
             ws.navigate(Route::NewRun);
         }
-        let project = ws.active_project_id().unwrap_or_default();
+        let project = ws.project.clone();
         let request = launch(ws, "do the work", now);
         assert!(self.issued.insert(request.clone()), "request reused");
         let launch = ws.launches.get(&request).expect("kept until answered");
@@ -276,7 +277,7 @@ impl LaunchModel {
         let ws = &mut self.interfaces[n];
         let project = &self.asked[n].pending[&request];
         if ws.route() == &Route::NewRun
-            && ws.active_project_id().unwrap_or_default().as_str() == project
+            && ws.project.clone().as_str() == project
             && ws.fields.composer.text().is_empty()
             && !self.asked[n].issues.contains_key(project)
         {
@@ -341,7 +342,7 @@ impl LaunchModel {
         let issue =
             tc.draw(gs::sampled_from(vec![None, Some("is-1"), Some("is-2")]));
         let ws = &mut self.interfaces[n];
-        let project = ws.active_project_id().unwrap_or_default();
+        let project = ws.project.clone();
         if self.asked[n]
             .issues
             .get(project.as_str())
@@ -417,7 +418,7 @@ impl LaunchModel {
             let mut kept_sorted = kept.clone();
             kept_sorted.sort_unstable();
             assert_eq!(kept_sorted, pending);
-            let project = ws.active_project_id().unwrap_or_default();
+            let project = ws.project.clone();
             assert_eq!(
                 ws.new_run_issue(),
                 asked.issues.get(project.as_str()).map(String::as_str),

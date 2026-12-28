@@ -295,8 +295,8 @@ fn validate_history_fields(
         if workspace.route() != &Route::History {
             return None;
         }
-        let active = workspace.active_project_id();
-        let active_str = active.as_ref().map(|id| id.as_str());
+        let active = workspace.project.clone();
+        let active_str = Some(active.as_str());
         if project.is_some() && project != active_str {
             return None;
         }
@@ -304,11 +304,8 @@ fn validate_history_fields(
             .synced
             .runs
             .iter()
-            .any(|r| {
-                r.id.0.as_ref() == run
-                    && active_str.is_none_or(|p| r.project.0 == p)
-            })
-            .then(|| (active.map(|p| p.0), run.to_owned()))
+            .any(|r| r.id.0.as_ref() == run && r.project == active)
+            .then(|| (Some(active.0), run.to_owned()))
     })
 }
 
@@ -334,13 +331,10 @@ enum SidebarTarget {
 
 fn apply_sidebar(state: &mut RuneShellState, row_id: &str) {
     let compact = phone_layout(state);
-    let project = state.with_workspace(|ws| ws.active_project_id());
-    let Some(target) = resolve_sidebar_target(
-        state,
-        project.as_ref().map(|p| p.as_str()),
-        compact,
-        row_id,
-    ) else {
+    let project = state.with_workspace(|ws| ws.project.clone());
+    let Some(target) =
+        resolve_sidebar_target(state, Some(project.as_str()), compact, row_id)
+    else {
         return;
     };
     match target {
@@ -502,10 +496,7 @@ fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
         let Route::Inbox { done, .. } = ws.route() else {
             return None;
         };
-        Some((
-            *done,
-            ws.active_project_id().map(|id| id.0).unwrap_or_default(),
-        ))
+        Some((*done, ws.project.0.clone()))
     }) else {
         return;
     };

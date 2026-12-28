@@ -36,7 +36,7 @@ impl RunView {
             title: title.into(),
             agent: agent.into(),
             model: model.into(),
-            project: Default::default(),
+            project: heiko_ui_plugin::ProjectId::personal(),
             checkout: None,
             issue: None,
             status: RunStatus::Planning,

@@ -165,7 +165,7 @@ impl NavigationModel {
         if !screen_matches {
             self.model_navigate(Route::inbox());
         }
-        assert_eq!(self.ws.project.as_ref(), Some(&id));
+        assert_eq!(self.ws.project, id);
     }
 
     #[rule(weight = 2)]
@@ -445,8 +445,11 @@ fn onboarding_flow_respects_gates_and_disabled_steps(tc: TestCase) {
 // (c) 2-replica collaborative composer draft convergence over ClassAState
 // ============================================================================
 
-const DRAFT_KEYS: [&str; 3] =
-    ["draft.new", "draft.run.r-1", "draft.issue.personal.iss-1"];
+const DRAFT_KEYS: [&str; 3] = [
+    "draft.new.personal",
+    "draft.run.r-1",
+    "draft.issue.personal.iss-1",
+];
 
 fn draft_routes() -> [Route; 4] {
     [
@@ -746,7 +749,7 @@ fn concurrent_composer_edits_merge_via_egwalker_and_never_echo() {
         desktop
             .synced
             .crdt
-            .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new"),
+            .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
         Some(Some("well, hello world!"))
     );
     assert_eq!(
@@ -765,7 +768,7 @@ fn concurrent_composer_edits_merge_via_egwalker_and_never_echo() {
         desktop
             .synced
             .crdt
-            .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new"),
+            .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
         Some(None)
     );
     assert_eq!(desktop.composer_changed(320), None);

@@ -333,9 +333,8 @@ pub(crate) fn notice_surface_and_filter(
     }
     match ws.route() {
         Route::Inbox { done: false, .. } => {
-            let filter = ws
-                .active_project_id()
-                .and_then(|id| overview.owner(id.as_str()))
+            let filter = overview
+                .owner(ws.project.as_str())
                 .map(|a| a.id.to_string());
             Some(("inbox", filter))
         }

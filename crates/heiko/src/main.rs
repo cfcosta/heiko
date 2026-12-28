@@ -2044,7 +2044,7 @@ mod tests {
             state.with_workspace(|ws| ws.synced.catalog.projects.len()),
             1
         );
-        assert_eq!(state.selected_project().as_deref(), Some("heiko"));
+        assert_eq!(state.selected_project(), "heiko");
 
         let view = heiko_ui_state::view::RunView::new(
             AgentRunId("run-live".into()),

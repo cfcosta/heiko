@@ -49,57 +49,47 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
         if !matches!(workspace.route(), Route::NewRun) {
             return None;
         }
-        let project = workspace.active_project_id();
-        let launches: Vec<NewRunLaunchRow> = project
-            .as_ref()
-            .map(|project| {
-                workspace
-                    .launches
-                    .of_project(project)
-                    .take(MAX_LAUNCHES)
-                    .map(|launch| {
-                        let status = match &launch.state {
-                            LaunchState::Pending => LaunchStatusView::Pending,
-                            LaunchState::Failed(reason) => {
-                                LaunchStatusView::Failed {
-                                    reason: capped(reason, 320),
-                                }
-                            }
-                        };
-                        NewRunLaunchRow {
-                            request: launch.request.clone(),
-                            project: launch.ask.project.0.clone(),
-                            headline: capped(&launch.headline(), 200),
-                            model: capped(&launch.ask.model.model, 120),
-                            status,
-                        }
-                    })
-                    .collect()
+        let project = workspace.project.clone();
+        let launches: Vec<NewRunLaunchRow> = workspace
+            .launches
+            .of_project(&project)
+            .take(MAX_LAUNCHES)
+            .map(|launch| {
+                let status = match &launch.state {
+                    LaunchState::Pending => LaunchStatusView::Pending,
+                    LaunchState::Failed(reason) => LaunchStatusView::Failed {
+                        reason: capped(reason, 320),
+                    },
+                };
+                NewRunLaunchRow {
+                    request: launch.request.clone(),
+                    project: launch.ask.project.0.clone(),
+                    headline: capped(&launch.headline(), 200),
+                    model: capped(&launch.ask.model.model, 120),
+                    status,
+                }
             })
-            .unwrap_or_default();
+            .collect();
         Some((project, launches))
     })?;
 
-    let recent_runs: Vec<NewRunRecentRow> = if project.is_some() {
-        state.with_workspace(|ws| {
-            ws.synced
-                .runs
-                .iter()
-                .take(MAX_RECENT_RUNS)
-                .map(|run| NewRunRecentRow {
-                    run: run.id.0.to_string(),
-                    title: capped(&run.title, 200),
-                    status: RunDisplay::of(run).word(),
-                })
-                .collect()
-        })
-    } else {
-        Vec::new()
-    };
+    let recent_runs: Vec<NewRunRecentRow> = state.with_workspace(|ws| {
+        ws.synced
+            .runs
+            .iter()
+            .filter(|run| run.project == project)
+            .take(MAX_RECENT_RUNS)
+            .map(|run| NewRunRecentRow {
+                run: run.id.0.to_string(),
+                title: capped(&run.title, 200),
+                status: RunDisplay::of(run).word(),
+            })
+            .collect()
+    });
 
-    let project_id = project.as_ref().map_or("", |id| id.0.as_str());
-    let ready_issues: Vec<NewRunReadyIssueRow> = if !project_id.is_empty() {
-        let at = heiko_ui_plugin::points::AtProject::new(project_id.to_owned());
+    let project_id = project.as_str();
+    let at = heiko_ui_plugin::points::AtProject::new(project.clone());
+    let ready_issues: Vec<NewRunReadyIssueRow> =
         crate::plugins::contributions_by(
             state,
             heiko_ui_plugin::points::ISSUES,
@@ -125,10 +115,7 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
                 })
                 .collect()
         })
-        .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+        .unwrap_or_default();
 
     let revision = digest((
         project_id,
@@ -154,8 +141,8 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState> {
             return None;
         };
         let selected = workspace.selected_client_run();
-        let project = workspace.active_project_id();
-        let project_id = project.as_ref().map(|id| id.as_str());
+        let project = workspace.project.clone();
+        let project_id = Some(project.as_str());
         let Some(run) = selected
             .run()
             .filter(|run| run.title.len() <= MAX_TITLE_BYTES)
@@ -236,10 +223,8 @@ fn capture_run_steer(state: &RuneShellState) -> Option<RunSteerState> {
         if run.id != *route_id {
             return None;
         }
-        let active_project = workspace
-            .active_project_id()
-            .map(|id| id.as_str().to_owned())
-            .unwrap_or_default();
+        let active_project =
+            Some(workspace.project.0.clone()).unwrap_or_default();
         let project = run.project.0.clone();
         let offline = state.remote_connection() == Some(false);
         let ended = run.ending.as_ref().map(|ending| ending.headline());
@@ -313,4 +298,53 @@ fn capture_run_steer(state: &RuneShellState) -> Option<RunSteerState> {
             ended,
         })
     })
+}
+
+#[test]
+fn recent_sessions_are_limited_after_filtering_by_owner() {
+    use heiko_ui_plugin::ProjectId;
+    use heiko_ui_state::{
+        catalog::{Catalog, Project},
+        update::HostUpdate,
+        view::RunView,
+    };
+    let mut state = RuneShellState::new_workspace(1440.);
+    let peer = heiko_ui_plugin::agents::AgentId::allocate().scope();
+    let owners = vec![
+        Project::new(peer.clone(), "Reviewer"),
+        Project::new(ProjectId::personal(), "Personal"),
+    ];
+    state.apply_host_update(
+        &HostUpdate::catalog(Catalog {
+            projects: owners,
+            ..Catalog::default()
+        }),
+        1,
+    );
+    state.navigate_workspace(Route::NewRun);
+    let mine = RunView::new(
+        heiko_agent::tool::RunId("mine".into()),
+        "Mine",
+        "coder",
+        "model",
+    );
+    state.apply_host_update(&HostUpdate::Run(Box::new(mine)), 2);
+    for n in 0..MAX_RECENT_RUNS + 1 {
+        let mut run = RunView::new(
+            heiko_agent::tool::RunId(format!("peer-{n}").into()),
+            "Agent",
+            "coder",
+            "model",
+        );
+        run.project = peer.clone();
+        state.apply_host_update(&HostUpdate::Run(Box::new(run)), 3 + n as u64);
+    }
+    let recent = capture_new_run(&state).unwrap().recent_runs;
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].run, "mine");
+    state.select_workspace_project(&peer);
+    state.navigate_workspace(Route::NewRun);
+    let recent = capture_new_run(&state).unwrap().recent_runs;
+    assert_eq!(recent.len(), MAX_RECENT_RUNS);
+    assert!(recent.iter().all(|row| row.run.starts_with("peer-")));
 }

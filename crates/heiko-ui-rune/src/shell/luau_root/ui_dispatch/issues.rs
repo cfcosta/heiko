@@ -173,7 +173,7 @@ fn update_board_route(
 fn active_board_project(state: &RuneShellState) -> Option<String> {
     state.with_workspace(|ws| {
         matches!(ws.route(), Route::Issues { .. })
-            .then(|| ws.active_project_id().map(|id| id.0))
+            .then(|| Some(ws.project.0.clone()))
             .flatten()
             .filter(|id| !id.is_empty())
     })
@@ -216,7 +216,7 @@ fn resolve_live_issue(
 ) -> Option<(&'static str, IssueBook, IssueHead)> {
     let on_route = state.with_workspace(|ws| {
         matches!(ws.route(), Route::Issue { issue } if issue == issue_id)
-            && ws.active_project_id().is_some_and(|id| id.0 == project)
+            && ws.project.0 == project
     });
     if !on_route || project.is_empty() {
         return None;

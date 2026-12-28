@@ -54,10 +54,7 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
             };
             Some((
                 issue.clone(),
-                workspace
-                    .active_project_id()
-                    .map(|id| id.0)
-                    .unwrap_or_default(),
+                Some(workspace.project.0.clone()).unwrap_or_default(),
                 workspace
                     .issue_launch(issue)
                     .map(|launch| launch.state.clone()),
@@ -131,10 +128,7 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
                 *view,
                 column.clone(),
                 filters.clone(),
-                workspace
-                    .active_project_id()
-                    .map(|id| id.0)
-                    .unwrap_or_default(),
+                Some(workspace.project.0.clone()).unwrap_or_default(),
                 ws_runs,
             ))
         })?;

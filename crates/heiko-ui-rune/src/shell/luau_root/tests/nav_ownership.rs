@@ -45,7 +45,7 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
             runner.state().with_workspace(|ws| {
                 (
                     ws.route().clone(),
-                    ws.active_project_id().map(|id| id.0),
+                    Some(ws.project.0.clone()),
                     match ws.route() {
                         Route::Run(id) => Some(id.0.to_string()),
                         _ => None,

@@ -346,15 +346,12 @@ return h.ui.button("Select Home", nav.project("home"), "switch-home")
                 }
                 let selected = runner.state().with_workspace(|workspace| {
                     (
-                        workspace.active_project_id(),
+                        workspace.project.clone(),
                         workspace.route().clone(),
                         workspace.back_stack().cloned().collect::<Vec<_>>(),
                     )
                 });
-                assert_eq!(
-                    selected.0.as_ref().map(|project| project.as_str()),
-                    Some("home")
-                );
+                assert_eq!(selected.0.as_str(), "home");
                 assert!(runner.state_mut().take_workspace_events().is_empty());
                 results.push(selected);
             }
@@ -438,7 +435,7 @@ return h.ui.stack(items)
         run.choose_root(&roots, &disabled).unwrap();
         run.send_key(key_event(8));
         assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
-        assert_eq!(run.state().selected_project().as_deref(), Some("work"));
+        assert_eq!(run.state().selected_project(), "work");
 
         run.choose_root(&roots, &second).unwrap();
         run.click("composer-input").unwrap();

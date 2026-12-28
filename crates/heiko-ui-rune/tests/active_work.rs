@@ -104,7 +104,7 @@ fn a_row_opens_its_run_in_its_own_project() {
         assert_eq!(route(&runner), Route::Run(RunId("failed".into())));
         assert_eq!(
             runner.state().with_workspace(|ws| ws.project.clone()),
-            Some(ProjectId::from("docbert"))
+            ProjectId::from("docbert")
         );
     }
 }

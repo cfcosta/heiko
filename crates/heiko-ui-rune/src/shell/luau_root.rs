@@ -61,7 +61,7 @@ fn client_run_header(
     };
     use heiko_ui_state::view::RunStatus;
 
-    let project = workspace.active_project_id()?;
+    let project = &workspace.project;
     let project = project.as_str();
     if workspace.route().run().is_none() || project.is_empty() {
         return None;
@@ -2354,10 +2354,7 @@ impl Live {
                 state.with_workspace(|workspace| {
                     heiko_ui_client::route::Route::from(workspace.route())
                         == input.ui_state.route
-                        && workspace
-                            .active_project_id()
-                            .as_ref()
-                            .map(|id| id.as_str())
+                        && Some(workspace.project.as_str())
                             == input.ui_state.project.as_deref()
                 })
             })
@@ -2875,10 +2872,10 @@ end }
                 click(&mut runner, "Home layout");
                 native.apply(ShellAction::SelectProject("home".to_owned()));
                 assert_eq!(
-                    runner.state().with_workspace(
-                        |workspace| workspace.active_project_id()
-                    ),
-                    Some("home".into())
+                    runner
+                        .state()
+                        .with_workspace(|workspace| workspace.project.clone()),
+                    "home"
                 );
                 let project = events(&mut runner, &mut native).len();
                 runner.choose_root(&roots, &choice(second)).unwrap();

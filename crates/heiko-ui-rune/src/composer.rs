@@ -123,9 +123,7 @@ pub(crate) fn composer_mode(
     run: Option<&RunView>,
 ) -> Option<Mode> {
     match workspace.route() {
-        Route::NewRun if workspace.active_project_id().is_some() => {
-            Some(Mode::NewRun)
-        }
+        Route::NewRun if workspace.can_launch() => Some(Mode::NewRun),
         Route::Run(_) if run.is_some_and(|run| run.ending.is_none()) => {
             Some(Mode::Run)
         }
@@ -279,10 +277,7 @@ fn new_work_picker(s: &RuneShellState, t: &Theme) -> Option<El> {
         })),
         ComposerPopover::Issue => {
             let (picked, project) = s.with_workspace(|ws| {
-                (
-                    ws.new_run_issue().map(str::to_owned),
-                    ws.active_project_id(),
-                )
+                (ws.new_run_issue().map(str::to_owned), ws.project.clone())
             });
             let mut picker =
                 popover_box("issue-picker-popover", Some(240.0), t).child(
@@ -294,24 +289,20 @@ fn new_work_picker(s: &RuneShellState, t: &Theme) -> Option<El> {
                         t,
                     ),
                 );
-            if let Some(project) = project {
-                for (_, book) in
-                    contributions_by(s, points::ISSUES, &AtProject { project })
-                {
-                    for issue in &book.issues {
-                        picker = picker.child(
-                            work_option(
-                                format!("pick-issue-{}", issue.id),
-                                &issue.title,
-                                picked.as_ref() == Some(&issue.id),
-                                ShellAction::SelectIssue(Some(
-                                    issue.id.clone(),
-                                )),
-                                t,
-                            )
-                            .child(pieces::mono_pill(&issue.id, t)),
-                        );
-                    }
+            for (_, book) in
+                contributions_by(s, points::ISSUES, &AtProject { project })
+            {
+                for issue in &book.issues {
+                    picker = picker.child(
+                        work_option(
+                            format!("pick-issue-{}", issue.id),
+                            &issue.title,
+                            picked.as_ref() == Some(&issue.id),
+                            ShellAction::SelectIssue(Some(issue.id.clone())),
+                            t,
+                        )
+                        .child(pieces::mono_pill(&issue.id, t)),
+                    );
                 }
             }
             Some(picker)
@@ -1006,7 +997,7 @@ pub(crate) fn draw_new_run_composer(
     theme: &Theme,
     installation: u64,
 ) -> Option<El> {
-    let project = state.with_workspace(|ws| ws.active_project_id());
+    let project = state.with_workspace(|ws| ws.project.clone());
     let permits: ComposerAuthority = Rc::new(move |s| {
         matches!(
             &s.window_root,
@@ -1016,7 +1007,7 @@ pub(crate) fn draw_new_run_composer(
             } if *active == installation
         ) && s.with_workspace(|workspace| {
             workspace.route() == &Route::NewRun
-                && workspace.active_project_id() == project
+                && workspace.project.clone() == project
         })
     });
     draw_scoped_composer(state, layout, theme, permits)

@@ -999,7 +999,10 @@ mod tests {
                 .with_workspace(|ws| ws.synced.catalog.projects.len()),
             1
         );
-        assert_eq!(phone.shell.selected_project().as_deref(), Some("heiko"));
+        assert_eq!(
+            phone.shell.selected_project(),
+            heiko_ui_plugin::ProjectId::personal()
+        );
 
         assert!(phone.apply_remote_out(RemoteOut::Alert {
             title: "Sync".to_owned(),
@@ -1491,7 +1494,7 @@ mod tests {
         let mut crdt_a = ClassAState::new();
         crdt_a.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new",
+            "draft.new.personal",
             Some(serde_json::json!("Draft from ClassA")),
             id_a,
             stamp_a,
@@ -1513,7 +1516,7 @@ mod tests {
             assert_eq!(
                 ws.synced
                     .crdt
-                    .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new"),
+                    .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
                 Some(Some("Draft from ClassA"))
             );
         });
@@ -1529,7 +1532,7 @@ mod tests {
             .push(test_run("r-restored", "Restored", "offline body"));
         synced.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new",
+            "draft.new.personal",
             Some(serde_json::json!("Draft from Replica")),
             id_b,
             stamp_b,
@@ -1585,7 +1588,7 @@ mod tests {
             .push(test_run("r-offline", "Offline Run", "hello offline"));
         synced.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new",
+            "draft.new.personal",
             Some(serde_json::json!("Persisted offline draft")),
             host_replica,
             stamp,
@@ -1613,7 +1616,7 @@ mod tests {
             on_disk
                 .synced
                 .crdt
-                .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new"),
+                .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
             Some(Some("Persisted offline draft"))
         );
         assert_eq!(on_disk.views.get(&view_key), Some(&built));
@@ -1633,7 +1636,7 @@ mod tests {
             assert_eq!(
                 ws.synced
                     .crdt
-                    .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new"),
+                    .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
                 Some(Some("Persisted offline draft"))
             );
             assert_eq!(ws.views.get(&view_key), Some(&built));
@@ -1673,7 +1676,7 @@ mod tests {
             .push(test_run("run-A", "Host A Run", "from host A"));
         synced_a.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new",
+            "draft.new.personal",
             Some(serde_json::json!("Host A secret draft")),
             id_a,
             stamp_a,
@@ -1755,7 +1758,7 @@ mod tests {
             .push(test_run("run-B", "Host B Run", "from host B"));
         synced_b.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new",
+            "draft.new.personal",
             Some(serde_json::json!("Host B clean draft")),
             id_b,
             stamp_b,
@@ -1808,7 +1811,7 @@ mod tests {
             })
             .expect("heartbeat mismatch must emit SyncClassA");
         assert_eq!(
-            sync_crdt.draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new"),
+            sync_crdt.draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
             Some(Some("Host B clean draft"))
         );
         assert!(
@@ -1846,7 +1849,7 @@ mod tests {
             .push(test_run("run-forget", "Before Forget", "secret"));
         synced.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new",
+            "draft.new.personal",
             Some(serde_json::json!("Secret draft before forget")),
             id_a,
             stamp,
@@ -1896,10 +1899,12 @@ mod tests {
         let host_id = test_replica_id(1);
         let mut host_hlc = HlcClock::new(host_id);
         let mut host_synced = Synced::default();
-        host_synced
-            .catalog
-            .projects
-            .push(heiko_ui_state::catalog::Project::new("proj-1", "Project 1"));
+        host_synced.catalog.projects.push(
+            heiko_ui_state::catalog::Project::new(
+                heiko_ui_plugin::ProjectId::personal(),
+                "Personal",
+            ),
+        );
         host_synced
             .runs
             .push(test_run("r-keep", "Original Title", "v1"));
@@ -1936,7 +1941,7 @@ mod tests {
         let s1 = host_hlc.tick(10_000);
         host_synced.crdt.set_ui(
             COMPOSER_DRAFT_PLUGIN,
-            "draft.new.proj-1",
+            "draft.new.personal",
             Some(serde_json::json!("Host drifted draft")),
             host_id,
             s1,
@@ -2107,7 +2112,7 @@ mod tests {
                     let draft = format!("draft-{}-{step_idx}", host.tag);
                     host.synced.crdt.set_ui(
                         COMPOSER_DRAFT_PLUGIN,
-                        "draft.new",
+                        "draft.new.personal",
                         Some(serde_json::json!(draft)),
                         host.id,
                         stamp,

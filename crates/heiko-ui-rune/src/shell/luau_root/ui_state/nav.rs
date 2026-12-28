@@ -304,18 +304,14 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<HistoryState> {
         return None;
     }
     let catalog = &workspace.synced.catalog;
-    let active = workspace.active_project_id();
-    let active_str = active.as_ref().map(|id| id.as_str());
+    let active = workspace.project.clone();
+    let active_str = active.as_str();
     let scoped: Vec<(&RunView, String)> = workspace
         .synced
         .runs
         .iter()
-        .filter_map(|run| {
-            let project_id = run.project.0.clone();
-            active_str
-                .is_none_or(|p| project_id == p)
-                .then_some((run, project_id))
-        })
+        .filter(|run| run.project == active)
+        .map(|run| (run, run.project.0.clone()))
         .collect();
     let rows: Vec<HistoryRow> = scoped
         .iter()
@@ -353,7 +349,7 @@ fn capture_history(workspace: &HeadlessWorkspace) -> Option<HistoryState> {
         .collect();
     Some(HistoryState {
         revision: digest((active_str, identity)),
-        project: active.map(|id| id.0),
+        project: Some(active.0),
         count: scoped.len(),
         start: 0,
         rows,
@@ -687,15 +683,12 @@ fn phone_tab_for_route(route: &Route) -> &'static str {
 fn capture_phone_navigation(state: &RuneShellState) -> PhoneNavigationState {
     let (ws_route, back, project_name, unsent, active, route) = state
         .with_workspace(|ws| {
-            let active = ws.active_project_id();
-            let name = active.as_ref().and_then(|project| {
-                ws.synced
-                    .catalog
-                    .projects
-                    .iter()
-                    .find(|e| e.id == *project)
-                    .map(|e| e.name.clone())
-            });
+            let active = ws.project.clone();
+            let name = ws
+                .synced
+                .catalog
+                .project(&active)
+                .map(|project| project.name.clone());
             (
                 ws.route().clone(),
                 ws.can_go_back(),
@@ -721,7 +714,7 @@ fn capture_phone_navigation(state: &RuneShellState) -> PhoneNavigationState {
             params,
         } => phone_plugin_title(
             state,
-            active.as_ref().map(|p| p.as_str()),
+            Some(active.as_str()),
             plugin,
             page,
             params,
@@ -800,12 +793,12 @@ fn capture_inbox_list(
             Some((
                 *done,
                 item.clone(),
-                workspace.active_project_id(),
+                workspace.project.clone(),
                 workspace.inbox_history_available(),
                 started,
             ))
         })?;
-    let project = project.map(|id| id.0).unwrap_or_default();
+    let project = project.0;
     let plugins = state.plugin_inbox_items();
     let (mut seen, mut ambiguous) = (BTreeSet::new(), BTreeSet::new());
     for (owner, entry) in &plugins {
@@ -929,9 +922,8 @@ pub(in crate::shell::luau_root) fn resolve_inbox_preview(
     state: &RuneShellState,
     compact: bool,
 ) -> Option<(bool, Option<String>, Option<String>, InboxPreviewTarget)> {
-    let (route, project) = state.with_workspace(|ws| {
-        (ws.route().clone(), ws.active_project_id().map(|id| id.0))
-    });
+    let (route, project) = state
+        .with_workspace(|ws| (ws.route().clone(), Some(ws.project.0.clone())));
     let Route::Inbox { done, item } = route else {
         return None;
     };

@@ -206,6 +206,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     seed(&mut shell, 0);
     seed(&mut shell, 1);
     let mut project = 0;
+    shell.select_workspace_project(&ProjectId::from(PROJECTS[project]));
     let mut surface = Surface::Preview(0);
     let mut present = [true; 2];
     let mut unread = [[true; 2]; 2];

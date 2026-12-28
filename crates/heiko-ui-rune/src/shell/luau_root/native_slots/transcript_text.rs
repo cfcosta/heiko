@@ -262,9 +262,7 @@ impl TranscriptText {
                 return None;
             }
             let run = run.clone();
-            let project_id = workspace
-                .active_project_id()
-                .map(|id| id.as_str().to_owned());
+            let project_id = Some(workspace.project.0.clone());
             Some((workspace.route().clone(), project_id, run))
         })?;
         let scope =

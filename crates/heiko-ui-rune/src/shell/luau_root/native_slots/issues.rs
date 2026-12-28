@@ -45,12 +45,7 @@ impl IssuesBoard {
             let Route::Issues { .. } = workspace.route() else {
                 return None;
             };
-            Some(
-                workspace
-                    .active_project_id()
-                    .map(|id| id.0)
-                    .unwrap_or_default(),
-            )
+            Some(Some(workspace.project.0.clone()).unwrap_or_default())
         })?;
 
         let book_entry = (!project.is_empty()).then(|| {
@@ -93,10 +88,7 @@ impl IssueDetail {
             };
             Some((
                 issue.clone(),
-                workspace
-                    .active_project_id()
-                    .map(|id| id.0)
-                    .unwrap_or_default(),
+                Some(workspace.project.0.clone()).unwrap_or_default(),
             ))
         })?;
 

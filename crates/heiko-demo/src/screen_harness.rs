@@ -1068,12 +1068,9 @@ impl RuneSession {
                     .map_err(|e| format!("answering file dialog: {e:?}"))?;
                 Ok(Value::Null)
             }
-            "active_project" => Ok(json!(
-                self.runner
-                    .state()
-                    .active_workspace_project_id()
-                    .map(|id| id.0)
-            )),
+            "active_project" => {
+                Ok(json!(self.runner.state().selected_project()))
+            }
             "take_open_urls" => {
                 let urls: Vec<String> = self
                     .runner

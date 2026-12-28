@@ -45,12 +45,6 @@ use crate::machines::{ComposerPopover, ShellOverlay, SyncedEdit};
 
 pub(crate) type PrInput = heiko_ui_shell::PrInput<crate::text_buffer::RuneEdit>;
 
-pub(crate) fn resolve_workspace_project_id(
-    ws: &HeadlessWorkspace,
-) -> Option<ProjectId> {
-    ws.active_project_id()
-}
-
 #[derive(Default)]
 struct ShellObservation(Option<Vec<ShellEvent>>);
 
@@ -167,7 +161,7 @@ pub struct RuneShellState {
     >,
     pub(crate) transient_plugin_settings:
         HashMap<&'static str, Option<heiko_ui_plugin::PluginValue>>,
-    pub(crate) transient_plugin_scope: Option<(Route, Option<ProjectId>)>,
+    pub(crate) transient_plugin_scope: Option<(Route, ProjectId)>,
     pub(crate) page_plugin_ui: HashMap<
         &'static str,
         std::collections::BTreeMap<String, serde_json::Value>,
@@ -337,8 +331,8 @@ impl RuneShellState {
     }
 
     /// Active project id from [`HeadlessWorkspace`].
-    pub fn selected_project(&self) -> Option<String> {
-        self.with_workspace(|ws| ws.project.as_ref().map(|p| p.0.clone()))
+    pub fn selected_project(&self) -> ProjectId {
+        self.with_workspace(|ws| ws.project.clone())
     }
 
     /// Effective viewport width in logical pixels.
@@ -784,9 +778,7 @@ impl RuneShellState {
             self.models_page_error = None;
         }
         if self.transient_plugin_scope.as_ref().is_some_and(
-            |(route, project)| {
-                route != ws.route() || *project != ws.active_project_id()
-            },
+            |(route, project)| route != ws.route() || *project != ws.project,
         ) {
             self.clear_transient_plugin_ui();
             self.page_plugin_ui.clear();
@@ -1221,11 +1213,6 @@ impl RuneShellState {
         });
     }
 
-    /// Active project ID for project-scoped surfaces such as Workspace.
-    pub fn active_workspace_project_id(&self) -> Option<ProjectId> {
-        self.with_workspace(resolve_workspace_project_id)
-    }
-
     /// Speeds for the composer's model, in picker order.
     pub fn composer_speeds(&self) -> impl Iterator<Item = Speed> {
         let offered: Vec<Speed> = self.with_workspace(|ws| {
@@ -1551,7 +1538,7 @@ impl RuneShellState {
                             }),
                             None => {
                                 matches!(ws.route(), Route::NewRun)
-                                    && ws.active_project_id().is_some()
+                                    && ws.can_launch()
                             }
                         };
                         (target, available)
@@ -1877,10 +1864,8 @@ impl RuneShellState {
     pub fn plugin_inbox_items(
         &self,
     ) -> Vec<(&'static str, heiko_ui_plugin::points::InboxItem)> {
-        let Some(proj_id) = self.active_workspace_project_id() else {
-            return Vec::new();
-        };
-        let at = heiko_ui_plugin::points::AtProject { project: proj_id };
+        let at =
+            heiko_ui_plugin::points::AtProject::new(self.selected_project());
         use heiko_ui_plugin::points::{INBOX, ISSUES};
         let mut items = crate::plugins::contributions_by(self, INBOX, &at);
         if let Some((plugin, book)) =
@@ -1914,21 +1899,13 @@ impl RuneShellState {
         &self,
         plugin_items: &[(&'static str, heiko_ui_plugin::points::InboxItem)],
     ) -> Vec<ResolvedInboxItem> {
-        let active_proj = self
-            .active_workspace_project_id()
-            .map(|p| p.0)
-            .or_else(|| self.selected_project());
+        let active_proj = self.selected_project();
         let active_plugin_ids: HashSet<String> = plugin_items
             .iter()
             .map(|(plugin, item)| inbox_plugin_resolution_id(plugin, &item.id))
             .collect();
 
-        let matches_project = |project_id: &str| {
-            active_proj
-                .as_deref()
-                .is_none_or(|proj| project_id.is_empty() || project_id == proj)
-        };
-
+        let matches_project = |project_id: &str| active_proj == project_id;
         let mut entries = Vec::new();
         let mut seen_ids = HashSet::new();
 
@@ -2397,9 +2374,7 @@ impl RuneShellState {
             return;
         };
         let Some(project) = self.with_workspace(|ws| {
-            matches!(ws.route(), Route::NewRun)
-                .then(|| ws.active_project_id())
-                .flatten()
+            matches!(ws.route(), Route::NewRun).then(|| ws.project.clone())
         }) else {
             return;
         };

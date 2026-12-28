@@ -95,7 +95,7 @@ pub(super) fn capture(
         }
         settings_store = ws.synced.catalog.models.settings.settings_snapshot();
         let route = heiko_ui_client::route::Route::from(ws.route());
-        let project = ws.active_project_id().map(|id| id.0);
+        let project = Some(ws.project.0.clone());
         let projects = ws
             .synced
             .catalog

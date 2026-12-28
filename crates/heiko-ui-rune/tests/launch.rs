@@ -39,7 +39,7 @@ pub(crate) fn catalog() -> Catalog {
 }
 
 pub(crate) fn client(byte: u8) -> RuneScreenRunner {
-    make_workspace_runner(byte, DESKTOP, &catalog(), Route::NewRun)
+    make_workspace_runner(byte, DESKTOP, &catalog(), "heiko", Route::NewRun)
 }
 
 /// Submits `prompt` from the composer and answers the launch's request.
@@ -322,7 +322,7 @@ fn onboarding_returns_to_the_regular_composer_and_late_clones_never_launch() {
 fn a_checkout_is_explicit_on_desktop_and_phone_and_used_only_once() {
     for size in [DESKTOP, (390.0, 844.0)] {
         let mut runner =
-            make_workspace_runner(1, size, &catalog(), Route::NewRun);
+            make_workspace_runner(1, size, &catalog(), "heiko", Route::NewRun);
         runner.click("composer-checkout-picker").unwrap();
         runner.click("pick-checkout-org/docbert").unwrap();
         runner.set_composer("one change");
