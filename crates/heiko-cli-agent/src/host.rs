@@ -89,11 +89,9 @@ impl<P: CliBackend> Host<P> {
         let CliSettings { binary, .. } = self.provider.settings();
         let probe =
             probe_binary(P::BINARY, binary.as_deref(), search(&self.cx)).await;
-        let discovered = match &probe.path {
-            Some(path) if probe.error.is_none() => {
-                P::discover_models(path).await.unwrap_or_default()
-            }
-            _ => Vec::new(),
+        let discovered = match probe.ready_path() {
+            Some(path) => P::discover_models(path).await.unwrap_or_default(),
+            None => Vec::new(),
         };
         self.provider.core.update_probe(probe, binary, discovered);
     }

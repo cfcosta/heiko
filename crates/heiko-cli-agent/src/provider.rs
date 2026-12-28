@@ -9,23 +9,85 @@ use crate::{
     process::BinaryProbe,
 };
 
+/// Outcome of the last probe for a configured `target` (`CliSettings::binary`,
+/// or `None` for lookup by default CLI name).
 #[derive(Debug, Clone)]
-struct CliProviderState {
-    probe: BinaryProbe,
-    /// The configured binary (`CliSettings::binary`) `probe` was made
-    /// for: none for the CLI looked for by its name.
-    probed_binary: Option<String>,
-    discovered_models: Vec<ModelOption>,
+enum ProbeState {
+    /// Executable was resolved and answered `--version`.
+    Ready {
+        target: Option<String>,
+        path: PathBuf,
+        version: Option<String>,
+        models: Vec<ModelOption>,
+    },
+    /// Executable was resolved on disk, but failed to answer `--version`.
+    Unhealthy {
+        target: Option<String>,
+        path: PathBuf,
+        error: String,
+        models: Vec<ModelOption>,
+    },
+    /// Executable could not be resolved (missing on `PATH` or not executable).
+    Missing {
+        target: Option<String>,
+        error: String,
+    },
 }
 
-impl CliProviderState {
-    /// Whether the CLI the person's `settings` ask for was found and
-    /// runs. A probe made for another binary than the one they name
-    /// says nothing of theirs.
-    fn available(&self, settings: &CliSettings) -> bool {
-        self.probed_binary == settings.binary
-            && self.probe.path.is_some()
-            && self.probe.error.is_none()
+impl ProbeState {
+    fn from_probe(
+        target: Option<String>,
+        probe: BinaryProbe,
+        models: Vec<ModelOption>,
+    ) -> Self {
+        match probe {
+            BinaryProbe::Ready { path, version } => Self::Ready {
+                target,
+                path,
+                version,
+                models,
+            },
+            BinaryProbe::Unhealthy { path, error } => Self::Unhealthy {
+                target,
+                path,
+                error,
+                models,
+            },
+            BinaryProbe::Missing { error } => Self::Missing { target, error },
+        }
+    }
+
+    fn target(&self) -> Option<&str> {
+        match self {
+            Self::Ready { target, .. }
+            | Self::Unhealthy { target, .. }
+            | Self::Missing { target, .. } => target.as_deref(),
+        }
+    }
+
+    fn matches_target(&self, settings: &CliSettings) -> bool {
+        self.target() == settings.binary.as_deref()
+    }
+
+    fn discovered_models(&self) -> &[ModelOption] {
+        match self {
+            Self::Ready { models, .. } | Self::Unhealthy { models, .. } => {
+                models
+            }
+            Self::Missing { .. } => &[],
+        }
+    }
+
+    fn resolved_models(
+        &self,
+        fallback: fn() -> Vec<ModelOption>,
+    ) -> Vec<ModelOption> {
+        let discovered = self.discovered_models();
+        if discovered.is_empty() {
+            fallback()
+        } else {
+            discovered.to_vec()
+        }
     }
 }
 
@@ -38,34 +100,43 @@ pub const NOT_PROBED: &str = "Checking the configured binary";
 /// binary it runs, are the person's saved [`CliSettings`], which every
 /// question is asked with.
 pub struct CliProviderCore {
-    state: RwLock<CliProviderState>,
+    state: RwLock<ProbeState>,
 }
 
 impl CliProviderCore {
     /// A provider whose `probe` was made for the configured `binary`.
     pub fn new(probe: BinaryProbe, binary: Option<String>) -> Self {
         Self {
-            state: RwLock::new(CliProviderState {
+            state: RwLock::new(ProbeState::from_probe(
+                binary,
                 probe,
-                probed_binary: binary,
-                discovered_models: Vec::new(),
-            }),
+                Vec::new(),
+            )),
         }
     }
 
     /// Whether the last probe was made for the binary `settings` name.
     pub fn probed_for(&self, settings: &CliSettings) -> bool {
-        self.state.read().expect("not poisoned").probed_binary
-            == settings.binary
+        self.state
+            .read()
+            .expect("not poisoned")
+            .matches_target(settings)
     }
 
     /// Returns the resolved executable path when enabled and healthy.
     pub fn active_binary(&self, settings: &CliSettings) -> Option<PathBuf> {
-        let guard = self.state.read().expect("not poisoned");
-        if !settings.enabled || !guard.available(settings) {
+        if !settings.enabled {
             return None;
         }
-        guard.probe.path.clone()
+        let guard = self.state.read().expect("not poisoned");
+        match &*guard {
+            ProbeState::Ready { target, path, .. }
+                if *target == settings.binary =>
+            {
+                Some(path.clone())
+            }
+            _ => None,
+        }
     }
 
     /// Keeps `probe`, made for the configured `binary`, and the models
@@ -78,11 +149,14 @@ impl CliProviderCore {
         discovered: Vec<ModelOption>,
     ) {
         let mut guard = self.state.write().expect("not poisoned");
-        if !discovered.is_empty() || guard.probed_binary != binary {
-            guard.discovered_models = discovered;
-        }
-        guard.probe = probe;
-        guard.probed_binary = binary;
+        let models = if !discovered.is_empty() {
+            discovered
+        } else if guard.target() == binary.as_deref() {
+            guard.discovered_models().to_vec()
+        } else {
+            Vec::new()
+        };
+        *guard = ProbeState::from_probe(binary, probe, models);
     }
 
     /// Replaces the live-discovered model list if non-empty, returning
@@ -92,9 +166,15 @@ impl CliProviderCore {
             return false;
         }
         let mut guard = self.state.write().expect("not poisoned");
-        let changed = guard.discovered_models != parsed;
-        guard.discovered_models = parsed;
-        changed
+        match &mut *guard {
+            ProbeState::Ready { models, .. }
+            | ProbeState::Unhealthy { models, .. } => {
+                let changed = *models != parsed;
+                *models = parsed;
+                changed
+            }
+            ProbeState::Missing { .. } => false,
+        }
     }
 
     /// Returns the active model list (live-discovered if present, else
@@ -104,14 +184,15 @@ impl CliProviderCore {
         settings: &CliSettings,
         fallback: fn() -> Vec<ModelOption>,
     ) -> Vec<ModelOption> {
-        let guard = self.state.read().expect("not poisoned");
-        if !settings.enabled || !guard.available(settings) {
+        if !settings.enabled {
             return Vec::new();
         }
-        if !guard.discovered_models.is_empty() {
-            guard.discovered_models.clone()
-        } else {
-            fallback()
+        let guard = self.state.read().expect("not poisoned");
+        match &*guard {
+            ProbeState::Ready { target, .. } if *target == settings.binary => {
+                guard.resolved_models(fallback)
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -130,24 +211,38 @@ impl CliProviderCore {
         fallback: fn() -> Vec<ModelOption>,
     ) -> Option<(String, Vec<ModelOption>)> {
         let guard = self.state.read().expect("not poisoned");
-        let probed = guard.probed_binary == settings.binary;
-        let found = probed && guard.probe.path.is_some();
-        if settings.binary.is_none() && !found {
-            return None;
+        if !guard.matches_target(settings) {
+            settings.binary.as_ref()?;
+            let reason = if settings.enabled {
+                NOT_PROBED
+            } else {
+                DISABLED
+            };
+            return Some((reason.to_owned(), fallback()));
         }
-        let reason = if !settings.enabled {
-            DISABLED.to_owned()
-        } else if !probed {
-            NOT_PROBED.to_owned()
-        } else {
-            guard.probe.error.clone()?
-        };
-        let models = if guard.discovered_models.is_empty() {
-            fallback()
-        } else {
-            guard.discovered_models.clone()
-        };
-        Some((reason, models))
+        match &*guard {
+            ProbeState::Ready { .. } if settings.enabled => None,
+            ProbeState::Ready { .. } => {
+                Some((DISABLED.to_owned(), guard.resolved_models(fallback)))
+            }
+            ProbeState::Unhealthy { error, .. } => {
+                let reason = if settings.enabled {
+                    error.clone()
+                } else {
+                    DISABLED.to_owned()
+                };
+                Some((reason, guard.resolved_models(fallback)))
+            }
+            ProbeState::Missing { error, .. } => {
+                settings.binary.as_ref()?;
+                let reason = if settings.enabled {
+                    error.clone()
+                } else {
+                    DISABLED.to_owned()
+                };
+                Some((reason, fallback()))
+            }
+        }
     }
 
     /// Snapshot of UI data for the Models and Setup screens.
@@ -157,25 +252,47 @@ impl CliProviderCore {
         fallback_count: usize,
     ) -> CliData {
         let guard = self.state.read().expect("not poisoned");
-        let available = guard.available(settings);
-        let model_count = if !available || !settings.enabled {
-            0
-        } else if !guard.discovered_models.is_empty() {
-            guard.discovered_models.len()
-        } else {
-            fallback_count
-        };
-        CliData {
-            available,
-            binary_path: guard
-                .probe
-                .path
-                .as_ref()
-                .map(|p| p.display().to_string()),
-            version: guard.probe.version.clone(),
-            model_count,
-            error: guard.probe.error.clone(),
-            enabled: settings.enabled,
+        let probed = guard.matches_target(settings);
+        match &*guard {
+            ProbeState::Ready {
+                path,
+                version,
+                models,
+                ..
+            } => {
+                let available = probed;
+                let model_count = if !available || !settings.enabled {
+                    0
+                } else if models.is_empty() {
+                    fallback_count
+                } else {
+                    models.len()
+                };
+                CliData {
+                    available,
+                    binary_path: Some(path.display().to_string()),
+                    version: version.clone(),
+                    model_count,
+                    error: None,
+                    enabled: settings.enabled,
+                }
+            }
+            ProbeState::Unhealthy { path, error, .. } => CliData {
+                available: false,
+                binary_path: Some(path.display().to_string()),
+                version: None,
+                model_count: 0,
+                error: Some(error.clone()),
+                enabled: settings.enabled,
+            },
+            ProbeState::Missing { error, .. } => CliData {
+                available: false,
+                binary_path: None,
+                version: None,
+                model_count: 0,
+                error: Some(error.clone()),
+                enabled: settings.enabled,
+            },
         }
     }
 }
@@ -209,25 +326,25 @@ mod tests {
 
     /// What probing finds for `binary` on the test's machine: the CLI by
     /// its name when `named` and none is configured, the file at
-    /// `/bin/good`, and nothing at any other path.
+    /// `/bin/good`, an unhealthy executable at `/bin/broken`, and nothing
+    /// at any other path.
     fn probe(binary: Option<&str>, named: bool) -> BinaryProbe {
-        let found = |path: &str| BinaryProbe {
-            path: Some(PathBuf::from(path)),
+        let ready = |path: &str| BinaryProbe::Ready {
+            path: PathBuf::from(path),
             version: Some("1.2.3".to_owned()),
-            error: None,
         };
         match binary {
-            None if named => found("/usr/bin/cli"),
-            None => BinaryProbe {
-                error: Some("`cli` was not found on PATH".to_owned()),
-                ..Default::default()
+            None if named => ready("/usr/bin/cli"),
+            None => BinaryProbe::Missing {
+                error: "`cli` was not found on PATH".to_owned(),
             },
-            Some("/bin/good") => found("/bin/good"),
-            Some(other) => BinaryProbe {
-                error: Some(format!(
-                    "Configured binary `{other}` was not found"
-                )),
-                ..Default::default()
+            Some("/bin/good") => ready("/bin/good"),
+            Some("/bin/broken") => BinaryProbe::Unhealthy {
+                path: PathBuf::from("/bin/broken"),
+                error: "`/bin/broken` failed: bad exit".to_owned(),
+            },
+            Some(other) => BinaryProbe::Missing {
+                error: format!("Configured binary `{other}` was not found"),
             },
         }
     }
@@ -357,12 +474,9 @@ mod tests {
     #[test]
     fn a_configured_binary_that_cannot_be_run_says_so() {
         let plain = settings(true, Some("/bin/plain"));
-        let found = BinaryProbe {
-            path: None,
-            version: None,
-            error: Some(
-                "Configured binary `/bin/plain` is not executable".to_owned(),
-            ),
+        let found = BinaryProbe::Missing {
+            error: "Configured binary `/bin/plain` is not executable"
+                .to_owned(),
         };
         let core = CliProviderCore::new(found, plain.binary.clone());
         assert_eq!(
@@ -390,11 +504,68 @@ mod tests {
         assert_eq!(core.not_ready(&settings(false, None), fallback), None);
     }
 
+    #[test]
+    fn an_unhealthy_cli_found_by_name_reports_its_error_and_keeps_path() {
+        let broken = BinaryProbe::Unhealthy {
+            path: PathBuf::from("/usr/bin/cli"),
+            error: "`/usr/bin/cli` failed: exit 1".to_owned(),
+        };
+        let core = CliProviderCore::new(broken, None);
+        let on = settings(true, None);
+        assert_eq!(core.active_binary(&on), None);
+        assert_eq!(core.models(&on, fallback), Vec::new());
+
+        let data = core.data(&on, FALLBACK);
+        assert!(!data.available);
+        assert_eq!(data.binary_path.as_deref(), Some("/usr/bin/cli"));
+        assert_eq!(data.version, None);
+        assert_eq!(data.model_count, 0);
+        assert_eq!(
+            data.error.as_deref(),
+            Some("`/usr/bin/cli` failed: exit 1")
+        );
+
+        assert_eq!(
+            core.not_ready(&on, fallback),
+            Some(("`/usr/bin/cli` failed: exit 1".to_owned(), fallback()))
+        );
+        assert_eq!(
+            core.not_ready(&settings(false, None), fallback),
+            Some((DISABLED.to_owned(), fallback()))
+        );
+    }
+
+    #[test]
+    fn updating_discovered_models_tracks_changes_and_ignores_empty_or_missing()
+    {
+        let core = CliProviderCore::new(probe(None, true), None);
+        let on = settings(true, None);
+        let m1 = vec![model("cli/live-1")];
+        let m2 = vec![model("cli/live-2"), model("cli/live-3")];
+
+        assert!(!core.update_discovered_models(Vec::new()));
+        assert_eq!(core.models(&on, fallback), fallback());
+
+        assert!(core.update_discovered_models(m1.clone()));
+        assert_eq!(core.models(&on, fallback), m1);
+        assert_eq!(core.data(&on, FALLBACK).model_count, 1);
+
+        assert!(!core.update_discovered_models(m1));
+        assert!(core.update_discovered_models(m2.clone()));
+        assert_eq!(core.models(&on, fallback), m2);
+        assert_eq!(core.data(&on, FALLBACK).model_count, 2);
+
+        // A missing binary cannot hold live-discovered models.
+        let missing = CliProviderCore::new(probe(None, false), None);
+        assert!(!missing.update_discovered_models(m2));
+    }
+
     #[derive(Debug, Clone, hegel::PrettyPrintable)]
     enum Op {
         Enable(bool),
         Binary(Option<&'static str>),
         Probe,
+        DiscoverModels(bool),
     }
 
     /// Whatever the person saves and whenever the host probes, the
@@ -406,19 +577,28 @@ mod tests {
         use hegel::generators::{self as gs, Generator as _};
 
         let named = tc.draw(gs::booleans());
-        let binaries = vec![None, Some("/bin/good"), Some("/bin/gone")];
+        let binaries = vec![
+            None,
+            Some("/bin/good"),
+            Some("/bin/broken"),
+            Some("/bin/gone"),
+        ];
         let ops: Vec<Op> = tc.draw(
             gs::vecs(hegel::one_of!(
                 gs::booleans().map(Op::Enable),
                 gs::sampled_from(binaries).map(Op::Binary),
                 gs::just(Op::Probe),
+                gs::booleans().map(Op::DiscoverModels),
             ))
-            .max_size(12),
+            .max_size(14),
         );
 
+        let discovered = vec![model("cli/live-a")];
         let mut saved = CliSettings::default();
         let mut probed: Option<String> = None;
-        let core = CliProviderCore::new(probe(None, named), None);
+        let mut last_probe = probe(None, named);
+        let mut live_models: Vec<ModelOption> = Vec::new();
+        let core = CliProviderCore::new(last_probe.clone(), None);
         for op in ops {
             match op {
                 Op::Enable(enabled) => saved.enabled = enabled,
@@ -426,45 +606,94 @@ mod tests {
                     saved.binary = binary.map(str::to_owned);
                 }
                 Op::Probe => {
+                    let next_probe = probe(saved.binary.as_deref(), named);
+                    let same_target = probed == saved.binary;
                     probed = saved.binary.clone();
-                    core.update_probe(
-                        probe(saved.binary.as_deref(), named),
-                        saved.binary.clone(),
-                        Vec::new(),
-                    );
+                    if matches!(next_probe, BinaryProbe::Missing { .. })
+                        || !same_target
+                    {
+                        live_models.clear();
+                    }
+                    last_probe = next_probe.clone();
+                    core.update_probe(next_probe, saved.binary.clone(), vec![]);
+                }
+                Op::DiscoverModels(non_empty) => {
+                    let input = if non_empty {
+                        discovered.clone()
+                    } else {
+                        Vec::new()
+                    };
+                    let changed = core.update_discovered_models(input.clone());
+                    if non_empty
+                        && !matches!(last_probe, BinaryProbe::Missing { .. })
+                    {
+                        assert_eq!(changed, live_models != input);
+                        live_models = input;
+                    } else {
+                        assert!(!changed);
+                    }
                 }
             }
-            let runs = probe(saved.binary.as_deref(), named).path;
-            let ready =
-                saved.enabled && probed == saved.binary && runs.is_some();
+
+            let probed_matches = probed == saved.binary;
+            let ready_path = last_probe.ready_path().map(PathBuf::from);
+            let ready = saved.enabled && probed_matches && ready_path.is_some();
+            let expected_models = if live_models.is_empty() {
+                fallback()
+            } else {
+                live_models.clone()
+            };
+
             let active = core.active_binary(&saved);
-            assert_eq!(active, runs.filter(|_| ready));
+            assert_eq!(active, ready_path.filter(|_| ready));
+
             let models = core.models(&saved, fallback);
-            assert_eq!(!models.is_empty(), ready);
+            if ready {
+                assert_eq!(models, expected_models);
+            } else {
+                assert!(models.is_empty());
+            }
+
             let data = core.data(&saved, FALLBACK);
             assert_eq!(data.enabled, saved.enabled);
             assert_eq!(data.model_count, models.len());
-            assert_eq!(core.probed_for(&saved), probed == saved.binary);
+            assert_eq!(
+                data.available,
+                probed_matches && last_probe.ready_path().is_some()
+            );
+            assert_eq!(
+                data.binary_path,
+                last_probe.path().map(|p| p.display().to_string())
+            );
+            assert_eq!(data.version.as_deref(), last_probe.version());
+            assert_eq!(data.error.as_deref(), last_probe.error());
+            assert_eq!(core.probed_for(&saved), probed_matches);
+
             // It says why it cannot run exactly when it is set up (its
             // binary named, or its CLI found by name) and not ready, and
             // then it lists the models it would offer.
-            let found = probed == saved.binary
-                && probe(saved.binary.as_deref(), named).path.is_some();
+            let found = probed_matches && last_probe.path().is_some();
             let set_up = saved.binary.is_some() || found;
             let not_ready = core.not_ready(&saved, fallback);
             assert_eq!(not_ready.is_some(), set_up && !ready);
             if let Some((reason, listed)) = not_ready {
-                assert_eq!(listed, fallback());
-                let expected = if !saved.enabled {
+                let expected_listed = if probed_matches {
+                    expected_models
+                } else {
+                    fallback()
+                };
+                assert_eq!(listed, expected_listed);
+                let expected_reason = if !saved.enabled {
                     DISABLED.to_owned()
-                } else if probed != saved.binary {
+                } else if !probed_matches {
                     NOT_PROBED.to_owned()
                 } else {
-                    probe(saved.binary.as_deref(), named)
-                        .error
-                        .expect("a probe that found nothing says why")
+                    last_probe
+                        .error()
+                        .expect("a probe that is not ready says why")
+                        .to_owned()
                 };
-                assert_eq!(reason, expected);
+                assert_eq!(reason, expected_reason);
             }
         }
     }
