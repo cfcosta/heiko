@@ -877,7 +877,7 @@ async fn run_connection_reader(
 /// Starts the pure-Tokio phone remote channel driver with zero UI-toolkit
 /// dependency, symmetric to `Host::drive`.
 ///
-/// Cold-start restoration outputs (`RestoreReplica` or `RestoreClassA`,
+/// Cold-start outputs (any restored replica or workspace reset,
 /// `PhoneName`, and `StartPairing(Welcome)` or `Pairing(Reaching)`) are
 /// pre-enqueued on [`RemoteChannels::updates_rx`] before [`drive`] returns.
 pub fn drive(platform: Platform) -> std::io::Result<RemoteChannels> {

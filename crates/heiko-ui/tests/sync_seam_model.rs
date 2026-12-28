@@ -64,7 +64,6 @@ use heiko_ui_state::{
         MachineEvent,
         PairedSession,
         RemoteMachine,
-        RemoteOut,
         SaveId,
         SessionFailure,
         SessionState,
@@ -232,9 +231,7 @@ impl SyncSeamHarness {
             RemoteMachine::boot("Pixel".into(), None, outbox, None);
         let mut phone_ws = HeadlessWorkspace::new(phone_replica);
         for out in boot_step.outs {
-            if let RemoteOut::RestoreClassA(ca) = out {
-                phone_ws.restore_class_a(*ca, 1_000);
-            }
+            phone_ws.apply_remote(out, 1_000);
         }
 
         let persisted_host_synced = host_synced.clone();

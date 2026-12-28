@@ -1583,6 +1583,10 @@ mod outbox_view_tests {
             None,
         );
         assert!(machine.waiting().is_empty());
+        assert!(
+            matches!(step.outs.first(), Some(RemoteOut::ResetWorkspace)),
+            "reset must precede the discarded work alert"
+        );
         assert!(step.outs.iter().any(|out| matches!(
             out,
             RemoteOut::Alert { title, .. } if title == "2 requests were not sent"

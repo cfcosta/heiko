@@ -51,7 +51,6 @@ pub use self::{
     session_flow::{SessionFlow, SessionState},
 };
 use crate::{
-    class_a::PersistedClassA,
     class_b::PersistedReplica,
     pairing::{Computer, PairRequest, PairStep, PairingUpdate, Waiting},
     phones::{PhoneEvent, PhoneUp},
@@ -354,9 +353,6 @@ pub enum RemoteOut {
     /// Cold-start offline replica restored from `replica.cbor` when still
     /// bound to the same computer.
     RestoreReplica(Box<PersistedReplica>),
-    /// Cold-start fresh Class A CRDT state when no replica matches the current
-    /// computer.
-    RestoreClassA(Box<PersistedClassA>),
     /// Forget or switch computers. No draft, operation, session or replica
     /// identity may cross this boundary.
     ResetWorkspace,
@@ -1492,17 +1488,13 @@ impl RemoteMachine {
         let switched = credentials
             .as_ref()
             .is_some_and(|creds| outbox.bind_host(creds.host_id));
-        if switched && waiting > 0 {
-            step.outs.push(dropped_alert(waiting));
-        }
-        let replica_to_restore =
-            (!switched).then_some(persisted_replica).flatten();
-        if let Some(replica) = replica_to_restore {
+        if switched {
+            step.outs.push(RemoteOut::ResetWorkspace);
+            if waiting > 0 {
+                step.outs.push(dropped_alert(waiting));
+            }
+        } else if let Some(replica) = persisted_replica {
             step.outs.push(RemoteOut::RestoreReplica(Box::new(replica)));
-        } else {
-            step.outs.push(RemoteOut::RestoreClassA(Box::new(
-                PersistedClassA::new(ReplicaId::random()),
-            )));
         }
 
         let unsent = outbox.len();

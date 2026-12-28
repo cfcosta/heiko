@@ -98,10 +98,6 @@ impl HeadlessWorkspace {
                 events: self.restore_replica(*replica, now),
                 ..RemoteApplied::of(ReplicaOutcome::Applied)
             },
-            RemoteOut::RestoreClassA(class_a) => RemoteApplied {
-                events: self.restore_class_a(*class_a, now),
-                ..RemoteApplied::of(ReplicaOutcome::Applied)
-            },
             RemoteOut::ResetWorkspace => {
                 self.reset_for_host();
                 RemoteApplied::of(ReplicaOutcome::Reset)

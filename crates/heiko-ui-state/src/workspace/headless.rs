@@ -36,7 +36,7 @@ use super::{
     replies,
 };
 use crate::{
-    class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState, PersistedClassA},
+    class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState},
     class_b::{ClassBMerkle, PersistedReplica},
     launch::{Launch, LaunchAsk, Launches, Source},
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
@@ -388,22 +388,6 @@ impl HeadlessWorkspace {
         self.merkle_session = None;
         self.confirmed_generation = 0;
         self.apply(&HostUpdate::Snapshot(Box::new(synced)), now)
-            .events
-    }
-
-    /// Restores persisted Class A CRDT state and HLC clock (cold start without
-    /// `replica.cbor`), replacing `hlc` and `synced.crdt`.
-    pub fn restore_class_a(
-        &mut self,
-        class_a: PersistedClassA,
-        now: u64,
-    ) -> Vec<WorkspaceEvent> {
-        let PersistedClassA { state, hlc, .. } = class_a;
-        self.hlc = hlc;
-        self.synced.crdt = ClassAState::new();
-        self.composer_draft_shown.clear();
-        self.composer_draft_key_loaded = None;
-        self.apply(&HostUpdate::ClassADelta(Box::new(state)), now)
             .events
     }
 

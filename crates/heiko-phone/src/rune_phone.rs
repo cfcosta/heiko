@@ -1578,52 +1578,18 @@ mod tests {
     }
 
     #[test]
-    fn restore_replica_and_restore_class_a_preserve_identity_clock_and_content()
-    {
+    fn restore_replica_preserves_identity_clock_and_content() {
         use heiko_crdt::dot::HlcClock;
         use heiko_ui_state::{
-            class_a::{COMPOSER_DRAFT_PLUGIN, ClassAState, PersistedClassA},
+            class_a::COMPOSER_DRAFT_PLUGIN,
             class_b::PersistedReplica,
             workspace::Synced,
         };
 
-        // 1. RestoreClassA restores replica identity, HLC clock, and Class A state.
         let mut phone = PhoneRuneState::new("Pixel 9");
-        let id_a = test_replica_id(11);
-        let mut hlc_a = HlcClock::new(id_a);
-        let stamp_a = hlc_a.tick(50_000);
-        let mut crdt_a = ClassAState::new();
-        crdt_a.set_ui(
-            COMPOSER_DRAFT_PLUGIN,
-            "draft.new.personal",
-            Some(serde_json::json!("Draft from ClassA")),
-            id_a,
-            stamp_a,
-        );
-        let persisted_a = PersistedClassA {
-            version: heiko_ui_state::class_a::FORMAT_VERSION,
-            state: crdt_a,
-            hlc: hlc_a,
-        };
-        assert!(
-            phone.apply_remote_out(RemoteOut::RestoreClassA(Box::new(
-                persisted_a
-            )))
-        );
         phone.shell.navigate_workspace(Route::NewRun);
-        phone.shell.with_workspace(|ws| {
-            assert_eq!(ws.replica(), id_a);
-            assert!(ws.hlc().last() >= hlc_a.last());
-            assert_eq!(
-                ws.synced
-                    .crdt
-                    .draft_value(COMPOSER_DRAFT_PLUGIN, "draft.new.personal"),
-                Some(Some("Draft from ClassA"))
-            );
-        });
-        assert_eq!(phone.shell.composer_text(), "Draft from ClassA");
+        phone.shell.set_composer_text("draft before restore");
 
-        // 2. RestoreReplica replaces identity, HLC, synced runs/drafts, and views.
         let id_b = test_replica_id(22);
         let mut hlc_b = HlcClock::new(id_b);
         let stamp_b = hlc_b.tick(90_000);
