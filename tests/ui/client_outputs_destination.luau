@@ -68,7 +68,7 @@ t.screen(
 		require_client_root(app)
 		app:assert_layout_clean()
 		t.equal(
-			has_text(app, "Saves to ~/Downloads on cfcosta-desk (not this phone)", 244),
+			has_text(app, "Saves to ~/Downloads on cfcosta-desk", 244),
 			true,
 			"explicit host destination notice renders on desktop"
 		)
@@ -95,6 +95,7 @@ t.screen(
 		-- Resize to phone viewport (390x844), confirm via trusted native slot -> emits exactly 1 save.
 		app:resize(390, 844)
 		app:assert_layout_clean()
+		t.equal(has_text(app,"Saves to ~/Downloads on cfcosta-desk (not this phone)"),true,"phone identifies the destination computer")
 		local phone_save = find_button(app, "Save on cfcosta-desk")
 		assert(phone_save ~= nil, "phone: Save on cfcosta-desk button visible")
 		app:click(phone_save.id)
