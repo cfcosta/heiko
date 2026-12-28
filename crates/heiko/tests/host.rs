@@ -2904,3 +2904,68 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
     );
     assert_eq!(outputs(owner)[0]["state"], "saved");
 }
+
+#[test]
+fn the_phone_catalog_has_no_second_copy_of_computer_only_settings() {
+    use heiko_ui_state::update::{HostUpdate, computer_only};
+    const PRIVATE: &str = "private-desktop-marker";
+    const SHARED: &str = "shared-marker";
+    let dir = tempfile::tempdir().unwrap();
+    let (host, _events) =
+        common::host::host_in_memory(dir.path(), ScriptedModel::new());
+    assert!(computer_only(heiko_phones::NAME));
+    assert!(!computer_only(heiko_direnv::NAME));
+    let host = host
+        .with_plugin_settings(
+            heiko_phones::NAME,
+            serde_json::json!({"marker":PRIVATE}),
+        )
+        .with_plugin_settings(
+            heiko_direnv::NAME,
+            serde_json::json!({"marker":SHARED}),
+        );
+    let catalog = host.block_on(host.catalog());
+    assert_eq!(
+        catalog.plugin_settings[heiko_phones::NAME].json()["marker"],
+        PRIVATE
+    );
+    let bytes = heiko_crdt::canonical::encode(
+        &HostUpdate::catalog(catalog).for_phones(),
+    )
+    .unwrap();
+    let sent = String::from_utf8_lossy(&bytes);
+    assert!(sent.contains(SHARED));
+    assert!(!sent.contains(PRIVATE));
+}
+
+#[test]
+fn saving_model_choices_preserves_plugin_changes_made_since_the_form_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let open =
+        || common::host::host_in_memory(dir.path(), ScriptedModel::new());
+    let plugin = heiko_direnv::NAME;
+    let config = serde_json::json!({"repos":{"docs":false}});
+    {
+        let (host, _events) = open();
+        let mut choices = host.models().settings;
+        host.block_on(host.save_plugin_settings(
+            plugin,
+            None,
+            Some(config.clone()),
+        ))
+        .unwrap();
+        choices.set_hidden("gpt-6-luna", true);
+        host.block_on(host.save_settings(choices)).unwrap();
+    }
+    let (host, _events) = open();
+    let catalog = host.block_on(host.catalog());
+    assert!(
+        catalog
+            .models
+            .settings
+            .hidden
+            .iter()
+            .any(|m| m == "gpt-6-luna")
+    );
+    assert_eq!(catalog.plugin_settings[plugin].json(), &config);
+}

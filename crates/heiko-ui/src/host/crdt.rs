@@ -330,7 +330,7 @@ impl Host {
         };
         delta.join(winner);
         let mut settings = self.settings.lock().expect("not poisoned");
-        guard.state.project_model_settings(&mut settings);
+        guard.state.project_model_settings(&mut settings.models);
         delta
     }
 
@@ -368,7 +368,7 @@ impl Host {
             }
             {
                 let mut settings = self.settings.lock().expect("not poisoned");
-                joined.project_model_settings(&mut settings);
+                joined.project_model_settings(&mut settings.models);
             }
             self.catalog_changed();
         }

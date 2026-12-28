@@ -158,10 +158,12 @@ fn exercise(dir: &Path) {
     assert!(stale.to_string().contains("is unavailable"), "{stale:#}");
     assert_eq!(title(&host).as_deref(), Some(default.as_str()));
     assert!(
-        !host
-            .model_settings()
-            .plugins
-            .contains_key(LUAU_TITLE_POLICY)
+        host.host_cx()
+            .services
+            .get::<heiko_ui_plugin::SavedSettings>()
+            .unwrap()
+            .read(LUAU_TITLE_POLICY, None)
+            .is_none()
     );
 
     act(

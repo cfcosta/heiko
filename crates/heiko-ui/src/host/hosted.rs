@@ -119,6 +119,7 @@ impl Host {
             policy_settings
                 .lock()
                 .expect("not poisoned")
+                .models
                 .resolve_plugin_model(plugin)
         })
     }
@@ -146,7 +147,7 @@ impl Host {
                 let (settings, path, saving) =
                     (settings.clone(), path.clone(), saving.clone());
                 Box::pin(async move {
-                    let change = |settings: &mut ModelSettings| {
+                    let change = |settings: &mut StoredSettings| {
                         let plugins = match &repo {
                             Some(repo) => settings
                                 .project_plugins

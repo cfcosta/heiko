@@ -69,9 +69,9 @@ pub(crate) async fn write_atomic(
 }
 
 /// Writes `settings` to `path`, making its directory.
-pub(crate) async fn write_settings(
+async fn write_settings(
     path: &Path,
-    settings: &ModelSettings,
+    settings: &StoredSettings,
 ) -> anyhow::Result<()> {
     let json = serde_json::to_string_pretty(settings)?;
     write_atomic(path, json.as_bytes()).await
@@ -161,7 +161,7 @@ pub struct Host {
     /// references are dropped cleanly.
     detach_token: tokio_util::sync::CancellationToken,
     /// The user's model choices, as loaded and last saved.
-    settings: Arc<Mutex<ModelSettings>>,
+    settings: Arc<Mutex<StoredSettings>>,
     events: mpsc::UnboundedSender<SessionEvent>,
     /// The plugins with their UI, each with its state on this host (ADR
     /// 0017).
@@ -416,12 +416,6 @@ impl Host {
         Ok((host, events))
     }
 
-    /// The host's current saved model settings, read directly from memory
-    /// without rebuilding plugin catalogs or invoking Luau hooks.
-    pub fn model_settings(&self) -> ModelSettings {
-        self.settings.lock().expect("not poisoned").clone()
-    }
-
     /// Cancels attached workspace background loops so their `Arc<Host>`
     /// references are dropped when a window or test harness tears down.
     pub fn detach(&self) {
@@ -479,7 +473,7 @@ impl Host {
             });
         // Project winning Class A CRDT state over legacy JSON files on boot.
         crdt.state.project_ui(&mut ui_state);
-        crdt.state.project_model_settings(&mut settings);
+        crdt.state.project_model_settings(&mut settings.models);
         let replica_id = crdt.hlc.replica();
         let catalog_state =
             Arc::new(Mutex::new(repos::CatalogState::new(list)));

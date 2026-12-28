@@ -26,12 +26,13 @@ impl Host {
         let saved_ids: Vec<String> = {
             let settings = self.settings.lock().expect("not poisoned");
             let mut ids: Vec<String> = settings
+                .models
                 .defaults
                 .iter()
                 .map(|(_, choice)| choice.model.clone())
                 .filter(|id| !id.is_empty())
                 .collect();
-            for hidden in &settings.hidden {
+            for hidden in &settings.models.hidden {
                 if !hidden.is_empty() && !ids.contains(hidden) {
                     ids.push(hidden.clone());
                 }
@@ -160,7 +161,12 @@ impl Host {
         Models {
             options,
             unready,
-            settings: self.settings.lock().expect("not poisoned").clone(),
+            settings: self
+                .settings
+                .lock()
+                .expect("not poisoned")
+                .models
+                .clone(),
             access: AccessInfo {
                 label,
                 signed_in: any_signed_in,
@@ -179,15 +185,15 @@ impl Host {
         &self,
         settings: ModelSettings,
     ) -> anyhow::Result<()> {
-        self.change_settings(|saved| *saved = settings).await
+        self.change_settings(|saved| saved.models = settings).await
     }
 
     /// Changes the user's model choices as kept now, and saves them.
-    pub async fn change_settings(
+    pub(super) async fn change_settings(
         &self,
-        change: impl FnOnce(&mut ModelSettings),
+        change: impl FnOnce(&mut StoredSettings),
     ) -> anyhow::Result<()> {
-        self.change_settings_now(change);
+        change(&mut self.settings.lock().expect("not poisoned"));
         self.persist_settings().await
     }
 
@@ -195,7 +201,7 @@ impl Host {
     /// made in the order the window made them end as the window does.
     /// Saving them is [`Host::save_kept_settings`].
     pub fn change_settings_now(&self, change: impl FnOnce(&mut ModelSettings)) {
-        change(&mut self.settings.lock().expect("not poisoned"));
+        change(&mut self.settings.lock().expect("not poisoned").models);
     }
 
     /// Saves the user's model choices as kept now.

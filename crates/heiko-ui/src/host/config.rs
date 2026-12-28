@@ -340,19 +340,33 @@ pub(super) fn new_id() -> RepoId {
     RepoId(uuid::Uuid::now_v7().to_string())
 }
 
+/// Only model preferences travel with the picker. Plugin configuration
+/// enters a catalog through its filtered plugin settings map.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct StoredSettings {
+    #[serde(flatten)]
+    pub(super) models: ModelSettings,
+    pub(super) plugins: std::collections::BTreeMap<String, serde_json::Value>,
+    pub(super) project_plugins: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, serde_json::Value>,
+    >,
+}
+
 /// The saved model choices at `path`, or the defaults with `model` for
 /// coder when there are none (or the file does not read).
 pub(super) async fn load_settings(
     path: &std::path::Path,
     model: &str,
-) -> ModelSettings {
+) -> StoredSettings {
     tokio::fs::read_to_string(path)
         .await
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_else(|| {
-            let mut settings = ModelSettings::default();
-            settings.set_default(
+            let mut settings = StoredSettings::default();
+            settings.models.set_default(
                 "coder",
                 ModelChoice::new(model, Effort::default()),
             );
