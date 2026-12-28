@@ -78,19 +78,6 @@ impl Inner {
             return None;
         }
         // The project's repositories: all the host listed of it.
-        let repos = self
-            .project
-            .as_ref()
-            .map_or(&[][..], |project| project.repos.as_slice());
-        let repo_refs: Vec<&heiko_ui_plugin::RepoCtx> = repos.iter().collect();
-        let (repository, siblings, repositories) =
-            crate::files::repo_dirs(&repo_refs, self.repository.as_deref());
-        let listed = self
-            .dispatch
-            .as_ref()
-            .map(|dispatch| dispatch.registry.listed())
-            .filter(|listed| !listed.is_empty())
-            .unwrap_or_else(|| repos.to_vec());
         crate::files::Files::for_declaration(
             &active.loaded.declaration,
             crate::files::FilesContext {
@@ -100,10 +87,7 @@ impl Inner {
                 skills: self.skills.clone(),
                 home: self.home.clone(),
                 data: self.data.clone(),
-                repository,
-                siblings,
-                repositories,
-                listed: &listed,
+                repository: self.repository.clone(),
                 changed: self.files_changed.clone(),
             },
         )

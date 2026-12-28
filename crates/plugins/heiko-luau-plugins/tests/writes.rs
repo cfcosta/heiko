@@ -179,17 +179,36 @@ fn nothing_past_its_written_folders_is_written() {
     assert!(error.contains("does not write"), "{error}");
 }
 
-/// `repository` is heiko's folder for the hook's repository (a run's
-/// home, or its project's first), and a hook finds each repository's by
-/// name.
+#[test]
+fn repository_folders_never_span_checkouts() {
+    let f = Fixture::new();
+    let first = f.dir.path().join("repos/first");
+    let other = f.dir.path().join("repos/other");
+    let path = other.join("p/note");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "untouched").unwrap();
+    let declared = ["repository/p".to_owned()];
+    for dir in [None, Some(first)] {
+        let files = Files::new(&declared, None, None)
+            .writing(&declared)
+            .with_repository(dir);
+        assert!(call(&files, "files_read", json!({"path":path})).is_err());
+        assert!(
+            call(&files, "files_write", json!({"path":path,"text":"wrong"}))
+                .is_err()
+        );
+        assert!(call(&files, "files_remove", json!({"path":path})).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "untouched");
+    }
+}
+
 #[test]
 fn the_repository_is_heikos_folder_for_it() {
     let f = Fixture::new();
     let repo = f.dir.path().join("repos/a");
     let files = Files::new(&["repository/p".to_owned()], None, None)
         .writing(&["repository/p".to_owned()])
-        .with_repository(Some(repo.clone()))
-        .with_repositories(vec![("a".into(), repo.clone())]);
+        .with_repository(Some(repo.clone()));
     let note = repo.join("p/note.md").display().to_string();
     assert_eq!(
         call(&files, "files_write", json!({ "path": note, "text": "n" })),
@@ -203,14 +222,6 @@ fn the_repository_is_heikos_folder_for_it() {
         call(&files, "files_roots", json!({})),
         Ok(json!({ "repository/p": repo.join("p").display().to_string() }))
     );
-    assert_eq!(
-        call(&files, "files_repository", json!({ "name": "a" })),
-        Ok(json!(repo.display().to_string()))
-    );
-    assert_eq!(
-        call(&files, "files_repository", json!({ "name": "b" })),
-        Ok(Value::Null)
-    );
     // Beside its own folder, nothing.
     let error = call(
         &files,
@@ -219,133 +230,6 @@ fn the_repository_is_heikos_folder_for_it() {
     )
     .unwrap_err();
     assert!(error.contains("does not write"), "{error}");
-}
-
-/// ADR 0075: a hook with a project reaches a `repository/...` folder in
-/// each of the project's repositories. Named as a folder, it is its own
-/// repository's (a run's home, or the project's first); in the project's
-/// others it is reached by the path `files_repository(name)` gives; and
-/// in a repository of another project, never.
-#[test]
-fn a_repository_folder_is_reached_in_each_of_the_projects() {
-    let f = Fixture::new();
-    let home = f.dir.path().join("repos/home");
-    let docs = f.dir.path().join("repos/docs");
-    let other = f.dir.path().join("repos/other");
-    let files = Files::new(&["repository/p".to_owned()], None, None)
-        .writing(&["repository/p".to_owned()])
-        .with_repository(Some(home.clone()))
-        .with_siblings(vec![docs.clone()])
-        .with_repositories(vec![
-            ("home".into(), home.clone()),
-            ("docs".into(), docs.clone()),
-            ("other".into(), other.clone()),
-        ]);
-    // Named as a folder, it is the hook's own repository's.
-    assert_eq!(
-        call(&files, "files_roots", json!({})),
-        Ok(json!({ "repository/p": home.join("p").display().to_string() }))
-    );
-    for dir in [&home, &docs] {
-        let note = dir.join("p/note.md").display().to_string();
-        assert_eq!(
-            call(&files, "files_write", json!({ "path": note, "text": "n" })),
-            Ok(Value::Null)
-        );
-        assert_eq!(
-            call(&files, "files_read", json!({ "path": note })),
-            Ok(json!("n"))
-        );
-    }
-    // Beside the folder in a sibling, nothing; and nothing of another
-    // project's repository, though its directory is known by name.
-    let beside = docs.join("rules.md").display().to_string();
-    let error = call(
-        &files,
-        "files_write",
-        json!({ "path": beside, "text": "x" }),
-    )
-    .unwrap_err();
-    assert!(error.contains("does not write"), "{error}");
-    std::fs::create_dir_all(other.join("p")).unwrap();
-    std::fs::write(other.join("p/note.md"), "theirs").unwrap();
-    let theirs = other.join("p/note.md").display().to_string();
-    assert!(
-        call(&files, "files_read", json!({ "path": theirs })).is_err(),
-        "another project's repository is not reached"
-    );
-    let error = call(
-        &files,
-        "files_write",
-        json!({ "path": theirs, "text": "x" }),
-    )
-    .unwrap_err();
-    assert!(error.contains("does not write"), "{error}");
-    assert_eq!(
-        std::fs::read_to_string(other.join("p/note.md")).unwrap(),
-        "theirs"
-    );
-}
-
-/// Outside any repository, a `repository/...` folder is that folder of
-/// each repository heiko has, written as its own; and the repositories heiko
-/// lists are there for a plugin that keeps per repository (ADR 0050, gap
-/// L), each with the id of the project it is in (ADR 0075).
-#[test]
-fn outside_a_repository_its_folder_is_each_repositorys() {
-    let f = Fixture::new();
-    let a = f.dir.path().join("repos/a");
-    let b = f.dir.path().join("repos/b");
-    let files = Files::new(&["repository/p".to_owned()], None, None)
-        .writing(&["repository/p".to_owned()])
-        .with_repositories(vec![
-            ("a".into(), a.clone()),
-            ("b".into(), b.clone()),
-        ]);
-    for dir in [&a, &b] {
-        let note = dir.join("p/note.md").display().to_string();
-        assert_eq!(
-            call(&files, "files_write", json!({ "path": note, "text": "n" })),
-            Ok(Value::Null)
-        );
-    }
-    assert_eq!(std::fs::read_to_string(b.join("p/note.md")).unwrap(), "n");
-    // Beside each one's own folder, nothing.
-    let error = call(
-        &files,
-        "files_write",
-        json!({ "path": a.join("rules.md").display().to_string(), "text": "x" }),
-    )
-    .unwrap_err();
-    assert!(error.contains("does not write"), "{error}");
-    // No one repository is its `repository` there.
-    assert_eq!(call(&files, "files_roots", json!({})), Ok(json!({})));
-
-    let listed = files.with_listed(&[heiko_ui_plugin::RepoCtx {
-        id: heiko_ui_plugin::RepoId("id-a".into()),
-        project: "p-1".into(),
-        name: "a".into(),
-        remote: Some("https://github.com/Acme/A.git".into()),
-        folder: Some(f.dir.path().join("work/a")),
-        checkout: a.clone(),
-        dir: a.clone(),
-        workspaces: a.clone(),
-    }]);
-    assert_eq!(
-        call(&listed, "files_repositories", json!({})),
-        Ok(json!([{
-            "id": "id-a",
-            "project": "p-1",
-            "name": "a",
-            "folder": f.path("work/a"),
-            "remote": "https://github.com/Acme/A.git",
-            "normalized": "github.com/Acme/A",
-        }]))
-    );
-    // A plugin that keeps nothing per repository lists none.
-    let other = Files::new(&["data/p".to_owned()], None, None);
-    let error = call(&other, "files_repositories", json!({})).unwrap_err();
-    assert!(error.contains("needs `repository`"), "{error}");
 }
 
 /// Writing its own folders in heiko's is omitted from `Uses::describe`; any
@@ -686,8 +570,7 @@ async fn infer_calls_the_plugins_own_tools_and_turn_end_hears_the_commit() {
 }
 
 /// A plugin's own tests fake all of it: `spec.infer`'s answers, round by
-/// round, what the plugin writes back in `run.files`, `spec.remotes` and
-/// `spec.repositories`; writing needs a folder it writes.
+/// round, what the plugin writes in `run.files` and its remote lookups.
 #[test]
 fn the_harness_fakes_writes_remotes_and_rounds() {
     let tests = r#"

@@ -90,10 +90,8 @@ struct Shared {
     /// Heiko's shared data directory, as the host has it (`HostCx::dir`):
     /// a tempdir in tests so plugins never write into `~/.local/share/heiko/v2`.
     data: Option<PathBuf>,
-    /// Known repository directories (`uses.files`' `repository`, ADR 0050
-    /// gap L), the repositories heiko currently lists and the projects
-    /// they are in (ADR 0075), updated together.
-    repos: RwLock<RepoSnapshot>,
+    projects:
+        RwLock<std::collections::BTreeMap<String, heiko_ui_plugin::ProjectCtx>>,
     /// What runs' tools ask the person to allow, waiting for an answer.
     allows: crate::chats::Allows,
     /// The forms runs' tools ask the person, waiting for the answers.
@@ -108,17 +106,6 @@ struct Shared {
     /// Monotonic counter bumped whenever any plugin's SQLite store commits a
     /// write or plugin state changes, invalidating cached `project_data` views.
     project_data_gen: Arc<std::sync::atomic::AtomicU64>,
-}
-
-#[derive(Default)]
-struct RepoSnapshot {
-    /// heiko's directory for each repository it was told of, by name.
-    known: Vec<(String, PathBuf)>,
-    /// The repositories heiko lists, of every project.
-    listed: Vec<heiko_ui_plugin::RepoCtx>,
-    /// The projects it was told of, each with its repositories: what a
-    /// project's id is resolved to.
-    projects: Vec<heiko_ui_plugin::ProjectCtx>,
 }
 
 /// A weak handle to a [`Registry`] for background tasks that should stop
@@ -338,7 +325,7 @@ impl Registry {
             skills: None,
             home: None,
             data: None,
-            repos: RwLock::default(),
+            projects: RwLock::default(),
             allows: crate::chats::Allows::default(),
             forms: crate::forms::Forms::default(),
             chats: None,
@@ -374,65 +361,30 @@ impl Registry {
         self.0.data.clone()
     }
 
-    fn record_known_repositories(
-        known: &mut Vec<(String, PathBuf)>,
-        repos: &[heiko_ui_plugin::RepoCtx],
-    ) {
-        for repo in repos {
-            match known.iter_mut().find(|(name, _)| name == &repo.name) {
-                Some(found) => found.1 = repo.dir.clone(),
-                None => known.push((repo.name.clone(), repo.dir.clone())),
-            }
-        }
-    }
-
-    /// Takes `project` as it is now, with its repositories and heiko's
-    /// directory for each: what a hook of the project reads as
-    /// `env.project` and `env.run.repos`, and reaches as its `repository`
-    /// folders. A run's host and a project's `project_data` tell it of
-    /// theirs before the host lists them all.
     pub fn knows_project(&self, project: &heiko_ui_plugin::ProjectCtx) {
-        let mut snapshot = self.0.repos.write().expect("not poisoned");
-        Self::record_known_repositories(&mut snapshot.known, &project.repos);
-        match snapshot
+        self.0
             .projects
-            .iter_mut()
-            .find(|known| known.id == project.id)
-        {
-            Some(known) => *known = project.clone(),
-            None => snapshot.projects.push(project.clone()),
-        }
+            .write()
+            .expect("not poisoned")
+            .insert(project.id.0.clone(), project.clone());
     }
 
-    /// Takes `projects` as the projects heiko lists, each with its
-    /// repositories: what a project's id is resolved to, what
-    /// `ctx.files.repositories` gives (every repository, with its
-    /// project's id), and heiko's directory for each.
     pub fn lists_projects(&self, projects: &[heiko_ui_plugin::ProjectCtx]) {
-        let mut snapshot = self.0.repos.write().expect("not poisoned");
-        let listed: Vec<heiko_ui_plugin::RepoCtx> = projects
+        *self.0.projects.write().expect("not poisoned") = projects
             .iter()
-            .flat_map(|project| project.repos.iter().cloned())
+            .map(|p| (p.id.0.clone(), p.clone()))
             .collect();
-        Self::record_known_repositories(&mut snapshot.known, &listed);
-        snapshot.listed = listed;
-        snapshot.projects = projects.to_vec();
     }
 
-    /// The project with the id `id`, as the registry was last told of it.
     pub fn project_ctx(&self, id: &str) -> Option<heiko_ui_plugin::ProjectCtx> {
         self.0
-            .repos
+            .projects
             .read()
             .expect("not poisoned")
-            .projects
-            .iter()
-            .find(|project| project.id.0 == id)
+            .get(id)
             .cloned()
     }
 
-    /// The project with the id `id` as a hook reads it: as the registry
-    /// was told of it, else under its id with no repositories.
     pub(crate) fn project_at(&self, id: &str) -> crate::place::ProjectAt {
         self.project_ctx(id).map_or_else(
             || crate::place::ProjectAt::unlisted(id),
@@ -440,16 +392,7 @@ impl Registry {
         )
     }
 
-    /// The repositories heiko lists, of every project.
-    pub fn listed(&self) -> Vec<heiko_ui_plugin::RepoCtx> {
-        self.0.repos.read().expect("not poisoned").listed.clone()
-    }
-
-    /// What `ctx.files` reaches of `declaration`'s folders in a hook
-    /// outside a run, in the project with the id `project` when it is in
-    /// one: none when `uses.files` names none. Its `repository` folders
-    /// are the project's first repository's, and reached in its others
-    /// too.
+    /// A page or a job has no checkout, even if it names a store.
     pub fn files_for(
         &self,
         declaration: &crate::Declaration,
@@ -458,9 +401,6 @@ impl Registry {
         self.files_at(declaration, project, None)
     }
 
-    /// [`Self::files_for`], its `repository` folders those of the
-    /// project's repository with the id `home` when it has one: the home
-    /// of the run an action is carried out on.
     fn files_at(
         &self,
         declaration: &crate::Declaration,
@@ -470,25 +410,17 @@ impl Registry {
         if declaration.uses.files.is_empty() {
             return None;
         }
-        let snapshot = self.0.repos.read().expect("not poisoned");
-        let repos: Vec<&heiko_ui_plugin::RepoCtx> = project
-            .and_then(|id| {
-                snapshot.projects.iter().find(|known| known.id.0 == id)
-            })
-            .map(|project| project.repos.iter().collect())
-            .unwrap_or_default();
-        let primary = home.and_then(|id| {
-            repos
+        let repository = project.zip(home).and_then(|(project, id)| {
+            self.0
+                .projects
+                .read()
+                .expect("not poisoned")
+                .get(project)?
+                .repos
                 .iter()
-                .find(|repo| &*repo.id.0 == id)
-                .map(|repo| repo.dir.as_path())
+                .find(|r| r.id.0 == id)
+                .map(|repo| repo.dir.clone())
         });
-        let (repository, siblings, project_repos) =
-            crate::files::repo_dirs(&repos, primary);
-        let repositories = match project {
-            Some(_) => project_repos,
-            None => snapshot.known.clone(),
-        };
         crate::files::Files::for_declaration(
             declaration,
             crate::files::FilesContext {
@@ -499,9 +431,6 @@ impl Registry {
                 home: self.0.home.clone(),
                 data: self.0.data.clone(),
                 repository,
-                siblings,
-                repositories,
-                listed: &snapshot.listed,
                 changed: Some(self.files_changed()),
             },
         )

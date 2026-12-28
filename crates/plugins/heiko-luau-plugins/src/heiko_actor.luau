@@ -248,12 +248,6 @@ cmd.files = {
 	remote = function(path)
 		return command("files_remote", { path = tostring(path) })
 	end,
-	repositories = function()
-		return command("files_repositories")
-	end,
-	repository = function(name)
-		return command("files_repository", { name = tostring(name) })
-	end,
 	write = function(path, text)
 		return command("files_write", { path = tostring(path), text = tostring(text) })
 	end,

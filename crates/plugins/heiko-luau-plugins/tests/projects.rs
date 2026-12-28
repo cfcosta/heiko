@@ -41,7 +41,6 @@ local function seen(env)
   return {
     run = env.run,
     project = env.project or json.null,
-    listed = heiko.await(cmd.files.repositories()),
     roots = heiko.await(cmd.files.roots()),
   }
 end
@@ -132,11 +131,8 @@ fn repos_json(repos: &[RepoCtx]) -> Value {
     )
 }
 
-/// What a hook of `project` outside a run must read, in what `seen`
-/// answered: `env.run.repos` exactly the project's repositories in its
-/// order, `env.project` its id, name and the same repositories, and of
-/// the repositories heiko lists, those of the project exactly its own.
-fn assert_hook_is_in(seen: &Value, project: &ProjectCtx, all: &[ProjectCtx]) {
+/// The project metadata is visible. No checkout folder was granted.
+fn assert_hook_is_in(seen: &Value, project: &ProjectCtx) {
     let repos = repos_json(&project.repos);
     assert_eq!(seen["run"]["project"], json!(project.id.0), "{seen}");
     assert_eq!(seen["run"]["repos"], repos, "{seen}");
@@ -146,36 +142,9 @@ fn assert_hook_is_in(seen: &Value, project: &ProjectCtx, all: &[ProjectCtx]) {
         json!({ "id": project.id.0, "name": project.name, "repos": repos }),
         "{seen}"
     );
-    let listed = seen["listed"].as_array().expect("the repositories listed");
-    let names = |of: &str| -> Vec<&str> {
-        listed
-            .iter()
-            .filter(|repo| repo["project"] == of)
-            .map(|repo| repo["name"].as_str().unwrap())
-            .collect()
-    };
-    for known in all {
-        let want: Vec<&str> =
-            known.repos.iter().map(|repo| repo.name.as_str()).collect();
-        assert_eq!(names(known.id.as_str()), want, "{seen}");
-    }
-    let total: usize = all.iter().map(|known| known.repos.len()).sum();
-    assert_eq!(listed.len(), total, "{seen}");
-    // Its `repository` folder is the project's first repository's.
-    assert_eq!(
-        seen["roots"]["repository/probe"],
-        json!(project.repos[0].dir.join("probe").display().to_string()),
-        "{seen}"
-    );
+    assert!(seen["roots"].get("repository/probe").is_none(), "{seen}");
 }
 
-/// ADR 0075, a hook outside a run that has a project: for any projects of
-/// one to three repositories each, `env.run` of a project's
-/// `project_data` and of an action from its pages is `{ project, repos }`
-/// with exactly that project's repositories, in the project's order;
-/// `env.project` is `{ id, name, repos }`; and `files.repositories()`
-/// filtered by the project's id gives exactly its repositories, each
-/// repository heiko lists being in exactly one project.
 #[hegel::test(test_cases = 20)]
 fn a_project_hook_works_in_exactly_its_projects_repositories(tc: TestCase) {
     let home = tempfile::tempdir().unwrap();
@@ -206,7 +175,7 @@ fn a_project_hook_works_in_exactly_its_projects_repositories(tc: TestCase) {
     registry.lists_projects(&projects);
     for project in &projects {
         let kept = block_on_io(registry.project_data(project.id.as_str()));
-        assert_hook_is_in(&kept.0["probe"], project, &projects);
+        assert_hook_is_in(&kept.0["probe"], project);
         assert_eq!(
             kept.0["probe"]["run"],
             json!({
@@ -224,7 +193,7 @@ fn a_project_hook_works_in_exactly_its_projects_repositories(tc: TestCase) {
             None,
         ))
         .unwrap();
-        assert_hook_is_in(&acted, project, &projects);
+        assert_hook_is_in(&acted, project);
     }
 }
 
@@ -242,7 +211,7 @@ fn a_project_of_three_repositories_gives_its_hooks_all_three_in_order() {
     registry.lists_projects(&projects);
     let kept = block_on_io(registry.project_data("p-1"));
     let seen = &kept.0["probe"];
-    assert_hook_is_in(seen, &projects[0], &projects);
+    assert_hook_is_in(seen, &projects[0]);
     let names: Vec<&str> = seen["run"]["repos"]
         .as_array()
         .unwrap()
@@ -252,7 +221,7 @@ fn a_project_of_three_repositories_gives_its_hooks_all_three_in_order() {
     assert_eq!(names, ["shop", "api", "docs"]);
     assert_eq!(seen["project"]["name"], "Acme");
     let site = block_on_io(registry.project_data("p-2"));
-    assert_hook_is_in(&site.0["probe"], &projects[1], &projects);
+    assert_hook_is_in(&site.0["probe"], &projects[1]);
 }
 
 /// Pin: a project the host told the registry of but does not list yet
@@ -290,20 +259,9 @@ fn a_project_known_before_it_is_listed_has_its_repositories() {
         .files_for(&probe.loaded.declaration, Some("p-9"))
         .unwrap();
     let path = json!({ "path": theirs.display().to_string() });
-    assert_eq!(
-        block_on_io(own.call("files_read", &path)).unwrap().value,
-        json!("theirs"),
-        "its own project's folder is reached"
-    );
-    let read = block_on_io(files.call(
-        "files_read",
-        &json!({ "path": theirs.display().to_string() }),
-    ));
-    assert!(read.is_err(), "another project's folder is not reached");
-    let named =
-        block_on_io(files.call("files_repository", &json!({ "name": "one" })))
-            .unwrap();
-    assert_eq!(named.value, Value::Null);
+    for scope in [files, own] {
+        assert!(block_on_io(scope.call("files_read", &path)).is_err());
+    }
 }
 
 /// ADR 0075, the store's scope: a plugin's store is one per project, by
@@ -811,9 +769,7 @@ return heiko.plugin({
         model.seen = {
           run = env.run,
           project = env.project,
-          listed = heiko.await(cmd.files.repositories()),
           roots = heiko.await(cmd.files.roots()),
-          docs = heiko.await(cmd.files.repository("docs")),
         }
         return "ok"
       end,
@@ -822,13 +778,6 @@ return heiko.plugin({
 })
 "#;
 
-/// ADR 0075, a run's context: `env.run` is `{ id, kind, project, repos,
-/// agent, model, turn }`, `project` its project's id and `repos` the
-/// repositories it works in, its home first; `env.project` is the whole
-/// project, with the repositories the run does not work in too. Its
-/// store is its project's, by id, and never one named by its home; its
-/// `repository` folder is its home's, with the project's other
-/// repositories reached by name.
 #[test]
 fn a_runs_env_names_its_project_and_the_repositories_it_works_in() {
     let home = tempfile::tempdir().unwrap();
@@ -888,25 +837,10 @@ fn a_runs_env_names_its_project_and_the_repositories_it_works_in() {
         }),
         "{seen}"
     );
-    // Its `repository` folder is its home's; the project's other
-    // repositories are found by name, and listed with their project.
     assert_eq!(
         seen["roots"]["repository/probe"],
         json!(works_in[0].dir.join("probe").display().to_string())
     );
-    assert_eq!(seen["docs"], json!(works_in[0].dir.display().to_string()));
-    let listed: Vec<(&str, &str)> = seen["listed"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|repo| {
-            (
-                repo["name"].as_str().unwrap(),
-                repo["project"].as_str().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(listed, [("shop", "p-1"), ("docs", "p-1")]);
 
     // Its store is its project's, by id.
     let of = |project: &str| {
@@ -939,7 +873,6 @@ return heiko.plugin({
     seen = function(args, model, env) return { run = env.run, project = env.project } end,
     put = function(args) heiko.give(cmd.store.put(args.key, args.value)) end,
     start = function(args) return heiko.await(cmd.chats.start(args)) end,
-    listed = function() return heiko.await(cmd.files.repositories()) end,
   },
   jobs = {
     sweep = {
@@ -964,9 +897,6 @@ return heiko.plugin({
 /// run's unless given). Its own store is under its project's id among
 /// `run.stores`; a job's fakes are `cmd.projects()` and
 /// `cmd.stores(project)`; a fake chat starts in the run's project and
-/// first repository and answers `{ run, project, repo }`; and each
-/// repository `spec.repos` lists is in the run's project unless it says
-/// another.
 #[test]
 fn the_fake_run_of_a_test_is_in_a_project() {
     let results = run_luau_tests(
@@ -999,7 +929,6 @@ t.case("a fake run takes its project and repositories", function()
     project_repos = { { name = "shop" }, { id = "r-docs", name = "docs", path = "/w/docs" } },
     stores = { other = { k = "theirs" } },
     store = { k = "mine" },
-    repos = { { name = "shop" }, { name = "web", project = "p-2" } },
   })
   local seen = run:action("seen")
   t.equal(seen.run.project, "p-1")
@@ -1029,9 +958,6 @@ t.case("a fake run takes its project and repositories", function()
   -- A chat started on an issue says which.
   run:action("start", { text = "go", issue = "is-7a20" })
   t.equal(run.chats[3], { kind = "start", project = "p-1", repo = "docs", text = "go", issue = "is-7a20" })
-  -- Each repository listed says its project: the run's unless given.
-  local listed = run:action("listed")
-  t.equal({ listed[1].project, listed[2].project }, { "p-1", "p-2" })
 end)
 t.case("a fake run tells the plugin of runs that start and land", function()
   local run = t.run({ project = "p-1", run_repos = { { name = "docs" } } })

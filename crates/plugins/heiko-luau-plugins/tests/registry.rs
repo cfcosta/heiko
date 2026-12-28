@@ -1216,10 +1216,6 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
   nav = { label = "Greet", page = "notes" },
   pages = {
     notes = function(params, model, env)
-      local names = {}
-      for _, repo in ipairs(heiko.await(heiko.cmd.files.repositories())) do
-        table.insert(names, repo.name .. "@" .. repo.project .. "=" .. (repo.normalized ~= json.null and repo.normalized or "none"))
-      end
       local repos = {}
       for _, repo in ipairs(env.run.repos or {}) do
         table.insert(repos, repo.id .. ":" .. repo.name .. ":" .. repo.path)
@@ -1232,9 +1228,7 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
         ui.text("project " .. tostring(params.project) .. "/" .. tostring(env.run.project)),
         ui.text("named " .. tostring(env.project and env.project.name) .. " of " .. table.concat(of, "+")),
         ui.text("repos " .. table.concat(repos, ",")),
-        ui.text("other " .. tostring(heiko.await(heiko.cmd.files.repository("docs")))),
         ui.text("search " .. tostring((params.drafts or {}).search)),
-        ui.text("listed " .. table.concat(names, ",")),
         ui.text("here " .. tostring(heiko.await(heiko.cmd.files.roots())["repository/greet"])),
         ui.link("Open", "notes", { params = { note = "a" } }),
         ui.switch("Tick", nil, true, "tick", { id = 1 }),
@@ -1250,16 +1244,8 @@ return heiko.plugin { uses = { files = { "repository/greet" } },
 }
 "#;
 
-/// A plugin's page of the app (ADR 0050, gap L): drawn with no
-/// project, what its `drafts` hold as `params.drafts`, the
-/// repositories heiko lists, each with its project's id, its links
-/// opening its pages of the app; and its setup step drawn of the
-/// repositories picked. Its page of a project (ADR 0075) has
-/// `env.run = { project, repos }` with all the project's repositories in
-/// order, `env.project` with its name, and as its `repository` folder
-/// the project's first repository's.
 #[test]
-fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
+fn a_page_reads_its_drafts_and_links_without_a_checkout() {
     let home = tempfile::tempdir().unwrap();
     let registry = greet_registry(home.path(), APP_PAGES, None);
     let repo = |project: &str, name: &str, remote: Option<&str>| {
@@ -1303,13 +1289,6 @@ fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
     assert!(tree.contains("project nil/nil"), "{tree}");
     assert!(tree.contains("named nil of "), "{tree}");
     assert!(tree.contains("search milk"), "{tree}");
-    assert!(
-        tree.contains(
-            "listed shop@p-1=github.com/Acme/Shop,docs@p-1=none,web@p-2=none"
-        ),
-        "{tree}"
-    );
-    // No repository's own folder: outside one, the plugin reaches each's.
     assert!(tree.contains("here nil"), "{tree}");
     // Its links open its pages of the app, its switches its actions.
     assert!(tree.contains(r#""page":"notes""#), "{tree}");
@@ -1337,12 +1316,7 @@ fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
         )),
         "{tree}"
     );
-    // Its `repository` folder is the project's first repository's; the
-    // others' are reached by name.
-    let folder = home.path().join("heiko/shop/greet").display().to_string();
-    assert!(tree.contains(&format!("here {folder}")), "{tree}");
-    let docs = home.path().join("heiko/docs").display().to_string();
-    assert!(tree.contains(&format!("other {docs}")), "{tree}");
+    assert!(tree.contains("here nil"), "{tree}");
     assert!(tree.contains("luau-project/greet/tick"), "{tree}");
     // Its links open its pages of that project.
     assert!(tree.contains(r#""project":"p-1""#), "{tree}");

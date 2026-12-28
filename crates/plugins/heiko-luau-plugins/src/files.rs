@@ -41,21 +41,7 @@ pub struct Files {
     declared: Vec<String>,
     /// The declared folders it writes too.
     writes: Vec<String>,
-    /// heiko's directory for the repository the hook has (`uses.files`'
-    /// `repository`): a run's home, or its project's first outside one.
     repository: Option<PathBuf>,
-    /// heiko's directory for each other repository of the hook's
-    /// project: a `repository` folder is reached in each of them too, by
-    /// its path there (ADR 0075).
-    siblings: Vec<PathBuf>,
-    /// heiko's directory for each repository a hook finds by name
-    /// (`ctx.files.repository`): its project's, or outside any project
-    /// every one heiko knows.
-    repositories: Vec<(String, PathBuf)>,
-    /// The repositories heiko lists, `{ id, project, name, folder,
-    /// remote, normalized }` each, for a plugin whose `uses.files` names
-    /// `repository` (`ctx.files.repositories`, ADR 0050, gap L).
-    listed: Vec<Value>,
     workspace: Option<PathBuf>,
     home: Option<PathBuf>,
     blobs: Option<PathBuf>,
@@ -79,31 +65,7 @@ pub(crate) struct FilesContext<'a> {
     pub home: Option<PathBuf>,
     pub data: Option<PathBuf>,
     pub repository: Option<PathBuf>,
-    pub siblings: Vec<PathBuf>,
-    pub repositories: Vec<(String, PathBuf)>,
-    pub listed: &'a [heiko_ui_plugin::RepoCtx],
     pub changed: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
-}
-
-/// Derives `(repository, siblings, repositories)` from a project's ordered
-/// repositories, optionally pinning `primary` as the home repository.
-pub(crate) fn repo_dirs(
-    repos: &[&heiko_ui_plugin::RepoCtx],
-    primary: Option<&Path>,
-) -> (Option<PathBuf>, Vec<PathBuf>, Vec<(String, PathBuf)>) {
-    let repository = primary
-        .map(Path::to_path_buf)
-        .or_else(|| repos.first().map(|repo| repo.dir.clone()));
-    let siblings = repos
-        .iter()
-        .map(|repo| repo.dir.clone())
-        .filter(|dir| Some(dir) != repository.as_ref())
-        .collect();
-    let repositories = repos
-        .iter()
-        .map(|repo| (repo.name.clone(), repo.dir.clone()))
-        .collect();
-    (repository, siblings, repositories)
 }
 
 impl Files {
@@ -126,10 +88,7 @@ impl Files {
                 .with_package(crate::runtime::package_dir(&declaration.name))
                 .with_skills(ctx.skills)
                 .with_home(ctx.home)
-                .with_repository(ctx.repository)
-                .with_siblings(ctx.siblings)
-                .with_repositories(ctx.repositories)
-                .with_listed(ctx.listed);
+                .with_repository(ctx.repository);
         if let Some(data) = ctx.data {
             files = files.with_data(data);
         }
@@ -150,9 +109,6 @@ impl Files {
             declared: declared.to_vec(),
             writes: Vec::new(),
             repository: None,
-            siblings: Vec::new(),
-            repositories: Vec::new(),
-            listed: Vec::new(),
             workspace,
             home: std::env::var_os("HOME").map(PathBuf::from),
             blobs,
@@ -206,45 +162,9 @@ impl Files {
         self
     }
 
-    /// With heiko's directory for the hook's repository at `dir`
-    /// (`uses.files`' `repository`): a run's home, or its project's
-    /// first outside one.
+    /// Metadata directory for the one checkout attached to this session.
     pub fn with_repository(mut self, dir: Option<PathBuf>) -> Self {
         self.repository = dir;
-        self
-    }
-
-    /// With heiko's directory for each other repository of the hook's
-    /// project: what `uses.files` names under `repository` is reached in
-    /// each, by the path `ctx.files.repository(name)` gives.
-    pub fn with_siblings(mut self, dirs: Vec<PathBuf>) -> Self {
-        self.siblings = dirs;
-        self
-    }
-
-    /// With heiko's directory for each repository, by name
-    /// (`ctx.files.repository`).
-    pub fn with_repositories(mut self, dirs: Vec<(String, PathBuf)>) -> Self {
-        self.repositories = dirs;
-        self
-    }
-
-    /// With the repositories heiko lists (`ctx.files.repositories`): their
-    /// folders and remotes, as the host has them.
-    pub fn with_listed(mut self, repos: &[heiko_ui_plugin::RepoCtx]) -> Self {
-        self.listed = repos
-            .iter()
-            .map(|repo| {
-                json!({
-                    "id": repo.id.0.to_string(),
-                    "project": repo.project.0,
-                    "name": repo.name,
-                    "folder": repo.folder.as_ref().map(|f| f.display().to_string()),
-                    "remote": repo.remote,
-                    "normalized": repo.remote.as_deref().and_then(crate::remote::normalize),
-                })
-            })
-            .collect();
         self
     }
 
@@ -252,14 +172,6 @@ impl Files {
     pub fn with_data(mut self, dir: PathBuf) -> Self {
         self.data = Some(dir);
         self
-    }
-
-    /// Whether `uses.files` declares `repository` (or a folder under it).
-    fn declares_repository(&self) -> bool {
-        self.declared.iter().any(|folder| {
-            folder == crate::REPOSITORY
-                || folder.starts_with(&format!("{}/", crate::REPOSITORY))
-        })
     }
 
     /// Whether `name` is one of `ctx.files` / `ctx.blobs`'s host ops.
@@ -277,8 +189,6 @@ impl Files {
                 | "files_rename"
                 | "files_mkdir"
                 | "files_remote"
-                | "files_repository"
-                | "files_repositories"
                 | "blobs_put"
                 | "blobs_save"
         )
@@ -292,28 +202,6 @@ impl Files {
     ) -> Result<ToolReply, String> {
         if name == "files_roots" {
             return Ok(ToolReply::success(self.named_roots()));
-        }
-        if name == "files_repositories" {
-            // Where each is and what it pushes to: a plugin that keeps
-            // what it knows per repository reads them.
-            if !self.declares_repository() {
-                return Err("`cmd.files.repositories` needs `repository` among uses.files".into());
-            }
-            return Ok(ToolReply::success(json!(self.listed)));
-        }
-        if name == "files_repository" {
-            if !self.declares_repository() {
-                return Err("`cmd.files.repository` needs `repository` among uses.files".into());
-            }
-            let wanted = args["name"].as_str().unwrap_or_default();
-            return Ok(ToolReply::success(
-                self.repositories
-                    .iter()
-                    .find(|(name, _)| name == wanted)
-                    .map_or(Value::Null, |(_, dir)| {
-                        json!(dir.display().to_string())
-                    }),
-            ));
         }
         let input = args["path"]
             .as_str()
@@ -462,7 +350,7 @@ impl Files {
         self.writes
             .iter()
             .filter(|folder| self.declared.contains(folder))
-            .flat_map(|folder| self.roots_of(folder))
+            .filter_map(|folder| self.root(folder))
             .collect()
     }
 
@@ -492,52 +380,8 @@ impl Files {
     fn roots(&self) -> Vec<PathBuf> {
         self.declared
             .iter()
-            .flat_map(|folder| self.roots_of(folder))
+            .filter_map(|folder| self.root(folder))
             .collect()
-    }
-
-    /// Where the folder `folder` of `uses.files` is: [`Self::root`]; for
-    /// a `repository` folder, that folder of each other repository of
-    /// the hook's project too (ADR 0075), or, in a hook outside any
-    /// project, of each repository heiko has (ADR 0050, gap L).
-    fn roots_of(&self, folder: &str) -> Vec<PathBuf> {
-        let rest = if folder == crate::REPOSITORY {
-            Some("")
-        } else {
-            folder
-                .strip_prefix(crate::REPOSITORY)
-                .and_then(|rest| rest.strip_prefix('/'))
-        };
-        let in_dir = |dir: &PathBuf, rest: &str| {
-            if rest.is_empty() {
-                dir.clone()
-            } else {
-                dir.join(rest)
-            }
-        };
-        if let Some(root) = self.root(folder) {
-            let mut roots = vec![root.clone()];
-            if folder == crate::WORKSPACE {
-                for (name, _) in &self.repositories {
-                    let mounted = root.join(name);
-                    if mounted.exists() {
-                        roots.push(mounted);
-                    }
-                }
-            }
-            if let (Some(rest), Some(_)) = (rest, &self.repository) {
-                roots.extend(self.siblings.iter().map(|dir| in_dir(dir, rest)));
-            }
-            return roots;
-        }
-        match (rest, &self.repository) {
-            (Some(rest), None) => self
-                .repositories
-                .iter()
-                .map(|(_, dir)| in_dir(dir, rest))
-                .collect(),
-            _ => Vec::new(),
-        }
     }
 
     /// Where the folder `folder` of `uses.files` is, if it is anywhere.

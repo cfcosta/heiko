@@ -170,8 +170,7 @@ impl CommandOp {
             "allow" | "ask" | "answer" | "interface" => Some(Self::BuiltIn),
             n if n == crate::desktop::NOTICE => Some(Self::BuiltIn),
             "files_read" | "files_list" | "files_count" | "files_image"
-            | "files_frontmatter" | "files_roots" | "files_remote"
-            | "files_repository" | "files_repositories" => {
+            | "files_frontmatter" | "files_roots" | "files_remote" => {
                 Some(Self::FilesRead)
             }
             "files_write" | "files_remove" | "files_rename" | "files_mkdir" => {

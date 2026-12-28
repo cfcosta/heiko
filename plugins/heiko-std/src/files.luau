@@ -14,8 +14,6 @@ for _, name in ipairs({
 	"frontmatter",
 	"roots",
 	"remote",
-	"repositories",
-	"repository",
 	"write",
 	"remove",
 	"rename",

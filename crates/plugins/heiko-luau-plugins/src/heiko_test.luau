@@ -747,20 +747,6 @@ local function install_files_fakes(fakes, files, folders_made, spec, plugin, pro
 		local url = (spec.remotes or {})[args.path]
 		return if url == nil then json.null else { url = url, normalized = test.normalize_remote(url) }
 	end
-	fakes.files_repository = function(args)
-		return (spec.repositories or {})[args.name] or json.null
-	end
-	fakes.files_repositories = function()
-		local out = array({})
-		for _, repo in ipairs(spec.repos or {}) do
-			local listed = table.clone(repo)
-			listed.id = listed.id or listed.name
-			listed.project = listed.project or project
-			listed.normalized = if listed.remote then test.normalize_remote(listed.remote) else json.null
-			table.insert(out, listed)
-		end
-		return out
-	end
 end
 
 local AGENT_DEFAULTS = {

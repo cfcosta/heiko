@@ -387,7 +387,7 @@ The commands, in `heiko.cmd`:
 | `cmd.search.upsert(id, fields, opts?)`, `delete(id, opts?)`, `clear(opts?)`, `reindex(docs, opts?)`, `query(text, opts?)`      | with `uses.search`: the plugin's Tantivy BM25 full-text search index in the project; writes are given and committed together at step end, `query` is awaited                                                                        |
 | `cmd.app_search.*`                                                                                                             | with `uses.search`: the plugin's app-wide full-text search index across projects, with the same commands as `cmd.search`                                                                                                            |
 | `cmd.transcript()`                                                                                                             | with `uses.transcript`, in `before_request`, `after_tool_result` and `rewrite_context`: the run's conversation, whole (below); in `rewritten`, what the rewrite replaced; in `run_end`, the run's conversation as it ended; awaited |
-| `cmd.files.*`                                                                                                                  | with `uses.files`: `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `repositories`, `repository`, `write`, `remove`, `rename`, `mkdir` (below)                                                                            |
+| `cmd.files.*`                                                                                                                  | with `uses.files`: `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `write`, `remove`, `rename`, `mkdir` (below)                                                                                                          |
 | `cmd.blobs.put_file(path)`                                                                                                     | with `uses.files`: keeps a file's bytes in the run's project, for `ui.image` (below); awaited                                                                                                                                       |
 | `cmd.time.format(at)` (`cmd.time["local"]`), `parse(text)`, `duration(text)`                                                   | the host's local time: formats `at` (Unix seconds) as `YYYY-MM-DD HH:MM`, parses one back, and parses `90m`, `2h` or `3d`; `nil` when invalid; awaited                                                                              |
 | `cmd.secrets.has(name)`; `cmd.secrets.forget(name)`                                                                            | whether a secret is set, awaited; emptying it, given (below)                                                                                                                                                                        |
@@ -595,7 +595,7 @@ What most plugins need and should not write again. It is part of
 | `heiko.search.upsert(id, fields, opts?)`, `delete(id, opts?)`, `clear(opts?)`, `reindex(docs, opts?)` | with `uses.search`: Tantivy full-text BM25 index writes, given and committed together at step end (`opts = { namespace? }`)                                            |
 | `heiko.search.query(text, opts?)`                                                                     | with `uses.search`: awaited BM25 full-text query returning `{ { id, score, snippet? }, ... }` (`opts = { limit?, fields?, namespace?, filter? }`)                      |
 | `heiko.search.namespace(name)`, `app`, `of(project)`                                                  | scoped namespace handle, app-wide index, and per-project index in a job (`uses.chats`)                                                                                 |
-| `heiko.files.*`                                                                                       | with `uses.files`: awaited wrappers for `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `repositories`, `repository`, `write`, `remove`, `rename`, `mkdir`  |
+| `heiko.files.*`                                                                                       | with `uses.files`: awaited wrappers for `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `write`, `remove`, `rename`, `mkdir`                                |
 | `heiko.files.normalize_remote(url)`                                                                   | pure canonicalization of a Git remote URL or path (`github.com/o/n`, `[::1]/o/n`, `/srv/r`) matching `remote`                                                          |
 | `heiko.http.request(request)`                                                                         | with `uses.network`: awaited HTTP request returning `(response, nil)` or `(nil, error)`; never raises                                                                  |
 | `heiko.time.format(at)`, `parse`, `duration`                                                          | awaited host local-time formatting (`YYYY-MM-DD HH:MM`), parsing, and duration parsing                                                                                 |
@@ -1029,16 +1029,9 @@ beside its rules: in a run, the run's home repository's; in a hook of a
 project outside a run, the project's first repository's. A plugin's own
 folders, `"data/<name>"` and `"repository/<name>"`, are written with no
 Allow, and any other it writes waits for an Allow of its own.
-`cmd.files.repository(name)` is that folder of the repository `name`, or
-`nil`: in a hook with a project, of each of the project's repositories;
-outside one (a job, an action of the app), of each repository heiko
-has. A `"repository/..."` folder is reached in each of them by that
-path: in the other repositories of the hook's project, and outside a
-project in every repository. `cmd.files.repositories()` lists every
-repository heiko lists, `{ id, project, name, folder, remote,
-normalized }` each, `project` the id of the project it is in, for a
-plugin whose `uses.files` names `repository`: those whose `project` is
-`env.run.project` are the project's own. `cmd.files.remote(path)` is the
+The `repository` folder belongs to the checkout attached to this session.
+A session without a checkout, a job or a page has no such folder.
+`cmd.files.remote(path)` is the
 Git remote of the repository a folder it reads is in (a checkout, a
 worktree or a jj repository), `origin` first: `{ url, normalized }`,
 `normalized` its host lowercased and its path, with no scheme, user,
@@ -1237,9 +1230,6 @@ t.case("what it checks", function()
               ["notes.md"] = "text" },  -- what cmd.files reads, by path; a blob is its path
     roots = { data = "d" },        -- what cmd.files.roots() answers
     remotes = { ["."] = "git@host:o/n.git" },  -- cmd.files.remote, by path
-    repositories = { heiko = "r" },  -- cmd.files.repository, by name
-    repos = { { name = "heiko", folder = "/f", remote = "..." } },
-                                   -- cmd.files.repositories(); `project` is the run's unless given
     -- For `infer{ tools }`, pass a list of rounds in `infer` instead:
     -- infer = { { calls = { { name = "note_search", args = {} } } }, { text = "done" } },
   }
