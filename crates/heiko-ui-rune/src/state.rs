@@ -185,7 +185,7 @@ pub struct RuneShellState {
     /// Mutually exclusive full-shell overlay (`Search`, `PhoneDrawer`, or `Inspector`).
     pub overlay: ShellOverlay,
     pub inspector_open: bool,
-    pub resolved_inbox: Vec<ResolvedInboxItem>,
+    resolved_inbox: HashMap<OwnerId, Vec<ResolvedInboxItem>>,
     pub composer: TextEdit,
     /// Draft-keyed composer media store backing `Point::Composer` attachments.
     pub(crate) draft_media:
@@ -298,7 +298,7 @@ impl RuneShellState {
             focus_plugin_composer: false,
             overlay: ShellOverlay::None,
             inspector_open: true,
-            resolved_inbox: Vec::new(),
+            resolved_inbox: HashMap::new(),
             composer: TextEdit::default(),
             draft_media:
                 crate::composer::media::DraftMediaStore::default(),
@@ -870,6 +870,7 @@ impl RuneShellState {
             return;
         }
         self.client_scope = scope;
+        self.resolved_inbox.clear();
         self.plugin_inputs.clear();
         self.synced_plugin_inputs.clear();
         self.local_plugin_ui.clear();
@@ -1595,10 +1596,11 @@ impl RuneShellState {
 
     /// Records a resolved Inbox item (e.g. after clicking a plugin approval)
     /// so it appears under Done once it leaves Waiting.
-    pub fn record_resolved_inbox(&mut self, item: ResolvedInboxItem) {
-        self.resolved_inbox
-            .retain(|existing| existing.id != item.id);
-        self.resolved_inbox.insert(0, item);
+    pub(crate) fn record_resolved_inbox(&mut self, item: ResolvedInboxItem) {
+        let owner = self.active_owner();
+        let history = self.resolved_inbox.entry(owner).or_default();
+        history.retain(|existing| existing.id != item.id);
+        history.insert(0, item);
     }
 
     /// Resolved items shown on the Inbox Done tab for the active project.
@@ -1610,58 +1612,35 @@ impl RuneShellState {
         &self,
         plugin_items: &[(&'static str, heiko_ui_plugin::points::InboxItem)],
     ) -> Vec<ResolvedInboxItem> {
-        let active_proj = self.active_owner();
-        let active_plugin_ids: HashSet<String> = plugin_items
+        let pending: HashSet<_> = plugin_items
             .iter()
             .map(|(plugin, item)| inbox_plugin_resolution_id(plugin, &item.id))
             .collect();
-
-        let matches_project =
-            |project_id: &str| active_proj.to_string() == project_id;
-        let mut entries = Vec::new();
-        let mut seen_ids = HashSet::new();
-
-        for item in &self.resolved_inbox {
-            if active_plugin_ids.contains(item.id.as_str())
-                || !matches_project(&item.project_id)
-            {
-                continue;
-            }
-            if seen_ids.insert(item.id.clone()) {
-                entries.push(item.clone());
-            }
-        }
-
-        let done_runs: Vec<ResolvedInboxItem> = self.with_workspace(|ws| {
-            ws.synced
+        self.with_workspace(|ws| {
+            let answers = self
+                .resolved_inbox
+                .get(&ws.project)
+                .into_iter()
+                .flatten()
+                .filter(|answer| !pending.contains(&answer.id))
+                .cloned();
+            let sessions = ws
+                .synced
                 .runs
                 .iter()
-                .filter(|run| {
-                    !ws.run_in_inbox(run) && ws.run_in_inbox_done(run)
-                })
+                .filter(|run| ws.run_in_inbox_done(run))
                 .map(|run| {
                     let display = RunDisplay::of(run);
                     ResolvedInboxItem {
                         id: format!("inbox-done-{}", run.id.0),
-                        project_id: run.project.to_string(),
                         run_id: Some(run.id.0.to_string()),
                         title: run.title.clone(),
                         summary: display.summary(0),
                         resolution: display.word().to_owned(),
                     }
-                })
-                .collect()
-        });
-        for item in done_runs {
-            if !matches_project(&item.project_id) {
-                continue;
-            }
-            if seen_ids.insert(item.id.clone()) {
-                entries.push(item);
-            }
-        }
-
-        entries
+                });
+            answers.chain(sessions).collect()
+        })
     }
 
     /// Number of items currently requiring attention in the active project's
@@ -2177,4 +2156,65 @@ fn plugin_fetch_event(
 pub(crate) fn merge_remote_text(edit: &mut TextEdit, text: String) {
     edit.amend_text(text);
     edit.clear_history();
+}
+
+#[cfg(test)]
+mod resolution_tests {
+    use heiko_ui_state::pairing::ClientScope;
+
+    use super::*;
+
+    fn record(state: &mut RuneShellState, text: &str) {
+        state.record_resolved_inbox(ResolvedInboxItem {
+            id: inbox_plugin_resolution_id("issues", "is-1"),
+            run_id: None,
+            title: "A local issue".to_owned(),
+            summary: String::new(),
+            resolution: text.to_owned(),
+        });
+    }
+
+    fn answers(state: &RuneShellState) -> Vec<String> {
+        state
+            .done_inbox_entries_with(&[])
+            .into_iter()
+            .filter(|entry| {
+                entry.id == inbox_plugin_resolution_id("issues", "is-1")
+            })
+            .map(|item| item.resolution)
+            .collect()
+    }
+
+    #[test]
+    fn identical_inbox_item_ids_have_separate_answers_per_owner() {
+        let mut state = RuneShellState::sample();
+        let peer = state
+            .with_workspace(|ws| ws.synced.catalog.owners().nth(1).unwrap().0);
+        state.select_owner(OwnerId::Personal);
+        record(&mut state, "private");
+        state.select_owner(peer);
+        assert!(answers(&state).is_empty());
+        record(&mut state, "agent");
+        record(&mut state, "revised");
+        assert_eq!(answers(&state), ["revised"]);
+        state.select_owner(OwnerId::Personal);
+        assert_eq!(answers(&state), ["private"]);
+    }
+
+    #[test]
+    fn a_phone_never_replays_another_computers_personal_answers() {
+        let mut state = RuneShellState::sample();
+        let scope = |key| {
+            Some(ClientScope {
+                host: ReplicaId::from_bytes([key; 16]),
+                pairing: "device".to_owned(),
+            })
+        };
+        state.bind_client(scope(1));
+        record(&mut state, "private");
+        state.bind_client(scope(1));
+        assert_eq!(answers(&state), ["private"]);
+        state.bind_client(scope(2));
+        assert!(answers(&state).is_empty());
+    }
 }

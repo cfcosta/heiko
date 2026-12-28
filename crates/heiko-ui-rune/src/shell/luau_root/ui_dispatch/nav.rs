@@ -550,7 +550,6 @@ pub(crate) fn apply_inbox_plugin_answer(
 ) {
     state.record_resolved_inbox(crate::state::ResolvedInboxItem {
         id: crate::state::inbox_plugin_resolution_id(plugin, &item.id),
-        project_id: project.to_owned(),
         run_id: item.run.as_ref().map(|run| run.0.to_string()),
         title: item.title.clone(),
         summary: item.line.clone(),

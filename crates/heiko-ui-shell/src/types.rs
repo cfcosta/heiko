@@ -91,12 +91,9 @@ pub struct WaitingInboxRun {
 }
 
 /// Resolved attention item shown on the Inbox Done tab.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedInboxItem {
     pub id: String,
-    #[serde(default)]
-    pub project_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_id: Option<RunId>,
     pub title: String,
     pub summary: String,
