@@ -58,6 +58,38 @@ impl CatalogState {
         }
     }
 
+    pub(super) fn list_managed(
+        &mut self,
+        config: &HostConfig,
+    ) -> anyhow::Result<()> {
+        self.edit(&config.repository_list, |catalog| {
+            for repo in crate::hosted::managed_repos() {
+                catalog.list.named(
+                    repo.name.to_owned(),
+                    config.managed_dir(repo),
+                    RepoSource::Plugins,
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Publish the change only after the replacement is durable.
+    fn edit<T>(
+        &mut self,
+        path: &Path,
+        edit: impl FnOnce(&mut Self) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        let mut next = self.clone();
+        let result = edit(&mut next)?;
+        if next.list != self.list {
+            let data = serde_json::to_vec_pretty(&next.list)?;
+            heiko_ai::files::write_private(path, &data)?;
+        }
+        *self = next;
+        Ok(result)
+    }
+
     // Keep the gate while any caller holds it or is waiting for it. An
     // idle gate can be discarded on the next acquisition, even after a
     // cancelled or failed import. Other paths never wait for this one.
@@ -485,20 +517,6 @@ impl Host {
         self.repository(slot).await?.update(remote).await
     }
 
-    /// Register each plugin's managed repository once at startup.
-    pub(super) async fn list_managed_repos(&self) -> anyhow::Result<()> {
-        let managed: Vec<_> = crate::hosted::managed_repos()
-            .map(|repo| (repo.name.to_owned(), self.config.managed_dir(repo)))
-            .collect();
-        self.edit_catalog(move |catalog| {
-            for (name, path) in managed {
-                catalog.list.named(name, path, RepoSource::Plugins)?;
-            }
-            Ok(())
-        })
-        .await
-    }
-
     /// Whether the listed repository `name` is a local one, worked in
     /// the person's folder (ADR 0043), and where its pushes go.
     pub(super) fn local_push_of(&self, name: &str) -> Option<PushTo> {
@@ -537,17 +555,7 @@ impl Host {
         let catalog = Arc::clone(&self.catalog_state);
         let path = self.config.repository_list.clone();
         tokio::task::spawn_blocking(move || {
-            // Persist the edit before publishing it. A failed write
-            // leaves the catalog in the state other clients last saw.
-            let mut catalog = catalog.lock().expect("not poisoned");
-            let mut next = catalog.clone();
-            let result = edit(&mut next)?;
-            if next.list != catalog.list {
-                let data = serde_json::to_vec_pretty(&next.list)?;
-                heiko_ai::files::write_private(&path, &data)?;
-            }
-            *catalog = next;
-            Ok(result)
+            catalog.lock().expect("not poisoned").edit(&path, edit)
         })
         .await?
     }

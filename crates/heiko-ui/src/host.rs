@@ -111,12 +111,16 @@ fn for_model(base: Agent, choice: &ModelChoice, window: Option<u64>) -> Agent {
     agent
 }
 
+/// Supply both session dependencies together, without opening desktop storage.
+struct Provided {
+    agent: Agent,
+    store: Store,
+    background: bool,
+}
+
 pub struct Host {
-    /// The agent every run starts from; each run adds its own tools.
-    base: Agent,
-    /// Whether `base` was given ([`Host::with_agent`], as in tests): its
-    /// client is its own, so runs start whatever fills `heiko.provider`.
-    given_llm: bool,
+    /// An embedded host can supply an agent with its own model client.
+    supplied: Option<Agent>,
     /// A provider in place of the slot's: for tests. Shared, so what
     /// plugins were given before it was set reads it too.
     provider_override:
@@ -150,12 +154,7 @@ pub struct Host {
     jobs: Arc<std::sync::atomic::AtomicUsize>,
     /// The jobs plugins started, which the host keeps past any window
     /// (ADR 0044).
-    plugin_jobs: heiko_ui_plugin::Jobs,
-    /// Whether `HostCx` exposes `plugin_jobs` so plugins start background
-    /// periodic jobs on `HostHalf::resume`. Always `true` in production;
-    /// tests that do not exercise background plugin jobs may opt out via
-    /// [`Host::with_agent_no_jobs`].
-    background_jobs: bool,
+    plugin_jobs: Option<heiko_ui_plugin::Jobs>,
     /// Cancelled when the attached workspace is released or [`Host::detach`]
     /// is called, waking attached channel receivers so their `Arc<Host>`
     /// references are dropped cleanly.
@@ -303,15 +302,11 @@ const HISTORY: u32 = 50;
 
 /// The agent runs start from, reaching models through whatever fills
 /// `slots`' `heiko.provider` as each run opens.
-fn coder(
-    slots: &Arc<Mutex<heiko_ui_plugin::slots::Fills>>,
-    model: &str,
-) -> Agent {
+fn coder(slots: &Arc<Mutex<heiko_ui_plugin::slots::Fills>>) -> Agent {
     let provider_llm =
         heiko_ui_plugin::provider::ProviderLlm::new(slots.clone());
     Agent::new(provider_llm.clone())
         .name("coder")
-        .model(model)
         // No cap on turns, as in Codex and pi: compaction keeps a long
         // run going, and the person stops it. Plugins that hold a stop
         // cap themselves: the constitution by its holds, a goal by its
@@ -333,7 +328,11 @@ const LEAD: &str = "You are heiko, a coding agent working in the user's \
 const CLOSING: &str = "Be concise, and say which tests you ran.";
 
 impl Host {
-    /// Locks the host's repository/project catalog state.
+    fn base_agent(&self) -> Agent {
+        self.supplied.clone().unwrap_or_else(|| coder(&self.slots))
+    }
+
+    /// Locks the host's repository catalog state.
     fn catalog_state(&self) -> std::sync::MutexGuard<'_, repos::CatalogState> {
         self.catalog_state.lock().expect("not poisoned")
     }
@@ -351,34 +350,13 @@ impl Host {
         self.run_table().get(run)?.session.as_ref().map(get)
     }
 
-    /// Opens the store and the checkout and builds the agent. Returns the
-    /// receiving end of the event channel for [`Host::attach`].
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "builds the runtime, then waits on it before anything runs on it (ADR 0028)"
-    )]
+    /// Load the desktop or server host. Checkouts are acquired on demand.
     pub fn new(config: HostConfig) -> anyhow::Result<(Self, SessionEvents)> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .thread_name("heiko-host")
             .build()?;
-        if let Some(parent) = config.store.parent() {
-            heiko_ai::files::create_private_dir(parent)?;
-        }
-        // What fills `heiko.store` opens it, as the person picked.
-        let store = runtime.block_on(async {
-            let ui = Self::load_ui_state(&config).await;
-            crate::hosted::open_store(&config.store, &ui).await
-        })?;
-        let slots = Arc::default();
-        let agent = coder(&slots, &config.default_model());
-        let (mut host, events) =
-            Self::without_plugins(runtime, agent, store, config)?;
-        host.slots = slots;
-        host.given_llm = false;
-        host.host_plugins();
-        host.runtime.block_on(host.list_managed_repos())?;
-        Ok((host, events))
+        Self::open(runtime, config, None)
     }
 
     /// A host over an agent built elsewhere: another model, other
@@ -390,10 +368,15 @@ impl Host {
         store: Store,
         config: HostConfig,
     ) -> anyhow::Result<(Self, SessionEvents)> {
-        let (mut host, events) =
-            Self::without_plugins(runtime, agent, store, config)?;
-        host.host_plugins();
-        Ok((host, events))
+        Self::open(
+            runtime,
+            config,
+            Some(Provided {
+                agent,
+                store,
+                background: true,
+            }),
+        )
     }
 
     /// Like [`Self::with_agent`], but omits periodic background plugin jobs
@@ -405,11 +388,15 @@ impl Host {
         store: Store,
         config: HostConfig,
     ) -> anyhow::Result<(Self, SessionEvents)> {
-        let (mut host, events) =
-            Self::without_plugins(runtime, agent, store, config)?;
-        host.background_jobs = false;
-        host.host_plugins();
-        Ok((host, events))
+        Self::open(
+            runtime,
+            config,
+            Some(Provided {
+                agent,
+                store,
+                background: false,
+            }),
+        )
     }
 
     /// Cancels attached workspace background loops so their `Arc<Host>`
@@ -432,48 +419,61 @@ impl Host {
         }
     }
 
-    /// [`Self::with_agent`] before any plugin's host state is made.
     #[allow(
         clippy::disallowed_methods,
-        reason = "builds the host on its runtime before anything runs on it (ADR 0028)"
+        reason = "construct the host before its event loop starts (ADR 0028)"
     )]
-    fn without_plugins(
+    fn open(
         runtime: Runtime,
-        agent: Agent,
-        store: Store,
         config: HostConfig,
+        provided: Option<Provided>,
     ) -> anyhow::Result<(Self, SessionEvents)> {
-        let (list, mut settings, crdt) = runtime.block_on(async {
-            tokio::try_join!(
-                Repositories::load(&config.repository_list),
-                StoredSettings::load(&config),
-                Self::load_crdt(&config)
-            )
-        })?;
+        use anyhow::Context;
+        let (list, mut settings, crdt, mut ui_state) =
+            runtime.block_on(async {
+                tokio::try_join!(
+                    Repositories::load(&config.repository_list),
+                    StoredSettings::load(&config),
+                    Self::load_crdt(&config),
+                    Self::load_ui_state(&config)
+                )
+            })?;
+        // Apply saved device edits before selecting a store or any other slot.
+        crdt.state.project_ui(&mut ui_state);
+        crdt.state.project_model_settings(&mut settings.models);
+        let mut catalog = repos::CatalogState::new(list);
+        let (supplied, store, background) = match provided {
+            Some(Provided {
+                agent,
+                store,
+                background,
+            }) => (Some(agent), store, background),
+            None => {
+                catalog.list_managed(&config)?;
+                if let Some(parent) = config.store.parent() {
+                    heiko_ai::files::create_private_dir(parent)?;
+                }
+                let store = runtime.block_on(crate::hosted::open_store(
+                    &config.store,
+                    &ui_state,
+                ))?;
+                (None, store, true)
+            }
+        };
+        let interrupted = runtime
+            .block_on(store.interrupt_running())
+            .context("Cannot recover interrupted sessions")?;
         let (events, receiver) = mpsc::unbounded_channel();
         let (pushes, pushed) = mpsc::unbounded_channel();
         let (asks, asked) = mpsc::unbounded_channel();
         let (mirror, mirrored) = crate::mirror::Mirror::new();
         // Runs the last heiko left running were cut off as it closed: this
         // one runs none of them.
-        let interrupted = match runtime.block_on(store.interrupt_running()) {
-            Ok(runs) => runs,
-            Err(error) => {
-                eprintln!("heiko-ui: cannot mark interrupted runs: {error:#}");
-                Vec::new()
-            }
-        };
-        let mut ui_state = runtime.block_on(Self::load_ui_state(&config));
-        // Project winning Class A CRDT state over legacy JSON files on boot.
-        crdt.state.project_ui(&mut ui_state);
-        crdt.state.project_model_settings(&mut settings.models);
-        let catalog_state =
-            Arc::new(Mutex::new(repos::CatalogState::new(list)));
-        let plugin_jobs = Self::plugin_jobs(&runtime, &config, &pushes);
-        let host = Self {
+        let plugin_jobs =
+            background.then(|| Self::plugin_jobs(&runtime, &config, &pushes));
+        let mut host = Self {
             runtime: OwnedRuntime::new(runtime),
-            base: agent,
-            given_llm: true,
+            supplied,
             provider_override: Arc::default(),
             given: Services::default(),
             outside_tools: heiko_ui_plugin::OutsideTools::default(),
@@ -481,12 +481,11 @@ impl Host {
             store,
             settings: Arc::new(Mutex::new(settings)),
             config,
-            catalog_state,
+            catalog_state: Arc::new(Mutex::new(catalog)),
             run_table: Arc::default(),
             unshown_count: std::sync::atomic::AtomicUsize::new(0),
             jobs: Arc::default(),
             plugin_jobs,
-            background_jobs: true,
             detach_token: tokio_util::sync::CancellationToken::new(),
             settled: Arc::default(),
             events,
@@ -515,6 +514,7 @@ impl Host {
             interrupted,
             request_ids: Mutex::default(),
         };
+        host.host_plugins();
         Ok((host, receiver))
     }
 
@@ -891,7 +891,11 @@ impl Host {
             slots: self.slot_infos(),
             maintenance,
             models: self.models(),
-            jobs: self.plugin_jobs.running(),
+            jobs: self
+                .plugin_jobs
+                .as_ref()
+                .map(|jobs| jobs.running())
+                .unwrap_or_default(),
         }
     }
 
@@ -904,7 +908,7 @@ impl Host {
         id: &RunId,
         issue: Option<IssueId>,
     ) -> anyhow::Result<entering::Built> {
-        if !self.given_llm && !self.signed_in() {
+        if self.supplied.is_none() && !self.signed_in() {
             anyhow::bail!(
                 "heiko has no model plan to run on. Sign in to a provider on \
                  the Models screen and try again."
@@ -986,7 +990,7 @@ impl Host {
             tracking,
         };
         let agent = for_model(
-            self.base.clone().instructions(instructions),
+            self.base_agent().instructions(instructions),
             choice,
             window,
         )

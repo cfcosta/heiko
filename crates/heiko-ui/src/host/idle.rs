@@ -515,7 +515,7 @@ impl Host {
         // The run's own instructions, so it reads the run's prompt cache.
         let agent = {
             let base =
-                self.base.clone().instructions(registered.instructions());
+                self.base_agent().instructions(registered.instructions());
             for_model(base, &choice, window)
         };
         let ctx = registered.run(&choice, Services::default());

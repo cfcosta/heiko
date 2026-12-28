@@ -624,7 +624,9 @@ fn invalid_settings_and_catalogs_do_not_reopen_as_editable_defaults() {
     let data = tempfile::tempdir().unwrap();
     let config = config_on(data.path());
     let crdt = data.path().join("crdt.cbor");
+    let ui = data.path().join("ui.json");
     for (path, malformed) in [
+        (&ui, "malformed UI preferences"),
         (&crdt, "unsupported sync state"),
         (&config.repository_list, r#"[{"id":"not a checkout"}]"#),
         (
@@ -639,6 +641,10 @@ fn invalid_settings_and_catalogs_do_not_reopen_as_editable_defaults() {
             assert!(
                 error.to_string().contains(path.to_str().unwrap()),
                 "{error:#}"
+            );
+            assert!(
+                !config.store.exists(),
+                "opening a store before configuration was accepted"
             );
         };
         std::fs::write(path, malformed).unwrap();

@@ -2057,3 +2057,22 @@ fn another_folder_can_finish_while_a_local_import_is_paused() {
         .unwrap();
     assert_ne!(one.unwrap().id, two.id);
 }
+
+#[test]
+fn a_failed_interruption_pass_cannot_start_a_second_set_of_workers() {
+    heiko::install();
+    let root = tempfile::tempdir().unwrap();
+    let runtime = crate::common::host::runtime();
+    let fuse = Arc::new(Fuse::default());
+    fuse.arm_at("interrupt_running", 0);
+    let store = Arc::new(FusedStore {
+        inner: runtime.block_on(heiko_store_sqlite::memory()).unwrap(),
+        fuse: fuse.clone(),
+    });
+    let agent = Agent::new(Coder::default()).name("coder");
+    let failed =
+        Host::with_agent(runtime, agent, store, host_config(root.path()));
+    let error = failed.err().expect("unfinished recovery must stop startup");
+    assert_eq!(fuse.blown().as_deref(), Some("interrupt_running"));
+    assert!(format!("{error:#}").contains(CLOSED), "{error:#}");
+}
