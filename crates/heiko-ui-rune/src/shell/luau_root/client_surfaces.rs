@@ -203,7 +203,7 @@ impl ClientSurfaceHost for RuneShellState {
 
     fn catalog_plugin_settings(&self, plugin: &str) -> Option<PluginValue> {
         self.with_workspace(|ws| {
-            ws.synced.catalog.plugin_settings.get(plugin).cloned()
+            ws.synced.catalog.settings.plugins.get(plugin).cloned()
         })
     }
 
@@ -289,8 +289,7 @@ impl ClientActionHost for RuneShellState {
         self.pending_workspace_events
             .push(WorkspaceEvent::PluginSettings {
                 plugin: plugin.to_owned(),
-                project: None,
-                settings: Some(settings),
+                edit: heiko_ui_plugin::SettingsEdit::Defaults(settings),
             });
     }
 

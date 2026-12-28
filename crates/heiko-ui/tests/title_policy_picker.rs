@@ -162,7 +162,7 @@ fn exercise(dir: &Path) {
             .services
             .get::<heiko_ui_plugin::SavedSettings>()
             .unwrap()
-            .read(LUAU_TITLE_POLICY, None)
+            .read(LUAU_TITLE_POLICY, heiko_ui_plugin::Scope::App)
             .is_none()
     );
 
@@ -183,8 +183,7 @@ fn exercise(dir: &Path) {
             &host,
             host.save_plugin_settings(
                 LUAU_TITLE_POLICY,
-                None,
-                Some(json!("beta"))
+                heiko_ui_plugin::SettingsEdit::Defaults(json!("beta"))
             )
         )
         .is_err()

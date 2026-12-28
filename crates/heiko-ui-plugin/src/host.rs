@@ -18,7 +18,7 @@ use heiko_store::{Entry, Store, TurnUsage};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use crate::{agents::work::IssueId, services::Services};
+use crate::{SavedSettings, Scope, agents::work::IssueId, services::Services};
 
 /// A repository's role comes from the registration that created it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -246,100 +246,6 @@ pub struct Interrupted(pub Vec<String>);
 /// ([`ScopedHostCx::config_dir`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigDir(pub PathBuf);
-
-type ReadSettings =
-    Arc<dyn Fn(&str, Option<&str>) -> Option<Value> + Send + Sync>;
-type SaveSettings = Arc<
-    dyn Fn(
-            &str,
-            Option<&str>,
-            Value,
-        ) -> crate::registry::HostFuture<'static, anyhow::Result<()>>
-        + Send
-        + Sync,
->;
-
-/// The plugins' saved settings, as the host keeps them: what a plugin's
-/// host half reads and saves its own settings through, when an action
-/// changes them ([`ScopedHostCx::settings`], [`ScopedHostCx::save_settings`]). A
-/// host service.
-#[derive(Clone)]
-pub struct SavedSettings {
-    read: ReadSettings,
-    save: SaveSettings,
-}
-
-impl SavedSettings {
-    /// `read` gives a plugin's saved settings, if it has any; `save`
-    /// replaces them, by plugin name. With a repository, they are that
-    /// repository's copy (ADR 0029): `read` falls back to the plugin's
-    /// own when the repository keeps none.
-    pub fn new(
-        read: impl Fn(&str, Option<&str>) -> Option<Value> + Send + Sync + 'static,
-        save: impl Fn(
-            &str,
-            Option<&str>,
-            Value,
-        )
-            -> crate::registry::HostFuture<'static, anyhow::Result<()>>
-        + Send
-        + Sync
-        + 'static,
-    ) -> Self {
-        Self {
-            read: Arc::new(read),
-            save: Arc::new(save),
-        }
-    }
-
-    /// Settings kept in memory only: for tests, and hosts that save
-    /// nothing.
-    pub fn in_memory() -> Self {
-        type Kept = std::collections::BTreeMap<(String, Option<String>), Value>;
-        let saved: Arc<std::sync::Mutex<Kept>> = Arc::default();
-        let read = saved.clone();
-        Self::new(
-            move |plugin, repo| {
-                let kept = read.lock().expect("not poisoned");
-                repo.and_then(|repo| {
-                    kept.get(&(plugin.to_owned(), Some(repo.to_owned())))
-                })
-                .or_else(|| kept.get(&(plugin.to_owned(), None)))
-                .cloned()
-            },
-            move |plugin, repo, value| {
-                saved.lock().expect("not poisoned").insert(
-                    (plugin.to_owned(), repo.map(str::to_owned)),
-                    value,
-                );
-                Box::pin(std::future::ready(Ok(())))
-            },
-        )
-    }
-
-    /// `plugin`'s saved settings: `repo`'s copy when given and it keeps
-    /// one, else the plugin's own.
-    pub fn read(&self, plugin: &str, repo: Option<&str>) -> Option<Value> {
-        (self.read)(plugin, repo)
-    }
-
-    /// Saves `plugin`'s settings, as `repo`'s copy when given; the host
-    /// writes them on its runtime.
-    pub async fn save(
-        &self,
-        plugin: &str,
-        repo: Option<&str>,
-        value: Value,
-    ) -> anyhow::Result<()> {
-        (self.save)(plugin, repo, value).await
-    }
-}
-
-impl std::fmt::Debug for SavedSettings {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("SavedSettings")
-    }
-}
 
 /// What the host tells the interface after a plugin acted.
 #[derive(Debug, Clone, PartialEq)]
@@ -1031,27 +937,17 @@ impl ScopedHostCx {
     /// `plugin`'s saved settings, or their default when it has none, or
     /// they no longer read as `T`.
     pub fn settings<T: DeserializeOwned + Default>(&self, plugin: &str) -> T {
-        self.read_settings(plugin, None)
+        self.settings_in(plugin, Scope::App)
     }
 
-    /// `plugin`'s settings for the repository `repo`: its copy when it
-    /// keeps one (ADR 0029), else the plugin's own, else their default.
     pub fn settings_in<T: DeserializeOwned + Default>(
         &self,
         plugin: &str,
-        repo: &str,
-    ) -> T {
-        self.read_settings(plugin, Some(repo))
-    }
-
-    fn read_settings<T: DeserializeOwned + Default>(
-        &self,
-        plugin: &str,
-        repo: Option<&str>,
+        scope: Scope,
     ) -> T {
         self.services
             .get::<SavedSettings>()
-            .and_then(|saved| saved.read(plugin, repo))
+            .and_then(|saved| saved.read(plugin, scope))
             .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default()
     }
@@ -1063,23 +959,12 @@ impl ScopedHostCx {
         &self,
         settings: &impl Serialize,
     ) -> anyhow::Result<()> {
-        self.write_settings(None, settings).await
+        self.save_settings_in(Scope::App, settings).await
     }
 
-    /// Saves `settings` as the repository `repo`'s copy of this plugin's
-    /// settings (ADR 0029), and asks the interface to draw the catalog
-    /// again.
     pub async fn save_settings_in(
         &self,
-        repo: &str,
-        settings: &impl Serialize,
-    ) -> anyhow::Result<()> {
-        self.write_settings(Some(repo), settings).await
-    }
-
-    async fn write_settings(
-        &self,
-        repo: Option<&str>,
+        scope: Scope,
         settings: &impl Serialize,
     ) -> anyhow::Result<()> {
         let saved = self
@@ -1087,7 +972,7 @@ impl ScopedHostCx {
             .get::<SavedSettings>()
             .ok_or_else(|| anyhow::anyhow!("This host saves no settings"))?;
         saved
-            .save(self.plugin, repo, serde_json::to_value(settings)?)
+            .save(self.plugin, scope.set(serde_json::to_value(settings)?))
             .await?;
         self.refresh();
         Ok(())
@@ -1321,16 +1206,32 @@ mod tests {
     /// A repository's copy of a plugin's settings is its own; one that
     /// keeps none reads the plugin's.
     #[test]
-    fn a_repositorys_settings_fall_back_to_the_plugins() {
+    fn owner_settings_fall_back_to_the_plugin_defaults() {
         let (runtime, _, base, _) =
             test_host(Services::default().with(SavedSettings::in_memory()));
         let cx = base.scoped("a", &[]);
         runtime.block_on(cx.save_settings(&1u32)).unwrap();
-        runtime.block_on(cx.save_settings_in("x", &2u32)).unwrap();
+        runtime
+            .block_on(
+                cx.save_settings_in(Scope::Owner(OwnerId::Personal), &2u32),
+            )
+            .unwrap();
         assert_eq!(cx.settings::<u32>("a"), 1);
-        assert_eq!(cx.settings_in::<u32>("a", "x"), 2);
-        assert_eq!(cx.settings_in::<u32>("a", "y"), 1);
-        assert_eq!(cx.settings_in::<u32>("b", "x"), 0);
+        assert_eq!(
+            cx.settings_in::<u32>("a", Scope::Owner(OwnerId::Personal)),
+            2
+        );
+        assert_eq!(
+            cx.settings_in::<u32>(
+                "a",
+                Scope::Owner(crate::agents::AgentId::allocate().scope())
+            ),
+            1
+        );
+        assert_eq!(
+            cx.settings_in::<u32>("b", Scope::Owner(OwnerId::Personal)),
+            0
+        );
         assert!(cx.conversations().is_none());
     }
 }

@@ -347,11 +347,8 @@ pub(super) fn new_id() -> RepoId {
 pub(super) struct StoredSettings {
     #[serde(flatten)]
     pub(super) models: ModelSettings,
-    pub(super) plugins: std::collections::BTreeMap<String, serde_json::Value>,
-    pub(super) project_plugins: std::collections::BTreeMap<
-        String,
-        std::collections::BTreeMap<String, serde_json::Value>,
-    >,
+    #[serde(flatten)]
+    pub(super) plugins: heiko_ui_plugin::PluginSettings,
 }
 
 /// The saved model choices at `path`, or the defaults with `model` for

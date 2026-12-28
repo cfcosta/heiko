@@ -107,7 +107,7 @@ pub async fn resume(hosted: &[Hosted], cx: &UnscopedHostCx) {
 pub type Catalogued = (
     Vec<PluginInfo>,
     BTreeMap<String, PluginValue>,
-    BTreeMap<String, PluginValue>,
+    heiko_ui_plugin::PluginSettings,
 );
 
 /// Each plugin's catalog entry, its data, and its settings, which
@@ -115,20 +115,21 @@ pub type Catalogued = (
 pub async fn catalog(
     hosted: &[Hosted],
     cx: &UnscopedHostCx,
-    settings: impl Fn(&dyn ErasedPlugin) -> PluginValue,
+    mut settings: heiko_ui_plugin::PluginSettings,
 ) -> Catalogued {
     let mut plugins = Vec::new();
     let mut data = BTreeMap::new();
-    let mut saved = BTreeMap::new();
     for hosted in hosted {
         let name = hosted.plugin.name().to_owned();
-        let settings = settings(hosted.plugin.as_ref());
-        let info = hosted.plugin.catalog(&hosted.state, cx, &settings).await;
-        plugins.push(info);
-        data.insert(name.clone(), hosted.plugin.data(&hosted.state, cx).await);
-        saved.insert(name, settings);
+        let value = settings
+            .plugins
+            .entry(name.clone())
+            .or_insert_with(|| hosted.plugin.default_settings());
+        plugins.push(hosted.plugin.catalog(&hosted.state, cx, value).await);
+        data.insert(name, hosted.plugin.data(&hosted.state, cx).await);
     }
-    (plugins, data, saved)
+    settings.retain(|plugin| data.contains_key(plugin));
+    (plugins, data, settings)
 }
 
 /// Each plugin's data for the project `project`.

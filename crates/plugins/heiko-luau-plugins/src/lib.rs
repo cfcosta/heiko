@@ -1234,38 +1234,7 @@ impl Overview {
     }
 }
 
-/// Application data has its own namespace. Even an unlisted workspace
-/// must have a real owner, and no owner can address the application DB.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Scope {
-    App,
-    Owner(heiko_ui_plugin::OwnerId),
-}
-
-impl From<heiko_ui_plugin::OwnerId> for Scope {
-    fn from(owner: heiko_ui_plugin::OwnerId) -> Self {
-        Self::Owner(owner)
-    }
-}
-
-impl std::fmt::Display for Scope {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::App => f.write_str(".app"),
-            Self::Owner(owner) => owner.fmt(f),
-        }
-    }
-}
-
-impl Scope {
-    pub fn owner(self) -> Option<heiko_ui_plugin::OwnerId> {
-        match self {
-            Self::App => None,
-            Self::Owner(id) => Some(id),
-        }
-    }
-}
+pub use heiko_ui_plugin::Scope;
 
 /// What the plugins page asks the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

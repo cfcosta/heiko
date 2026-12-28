@@ -106,7 +106,10 @@ async fn act(host: &Host<ClaudeCode>, cx: &ScopedHostCx, action: Value) {
 
 /// The settings as the host keeps them, in their stored form.
 fn stored(cx: &ScopedHostCx) -> Option<Value> {
-    cx.services.get::<SavedSettings>().unwrap().read(NAME, None)
+    cx.services
+        .get::<SavedSettings>()
+        .unwrap()
+        .read(NAME, heiko_ui_plugin::Scope::App)
 }
 
 struct UnusedLlm;

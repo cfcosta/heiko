@@ -70,39 +70,12 @@ pub struct Catalog {
     #[n(15)]
     #[serde(default)]
     pub plugin_data: std::collections::BTreeMap<String, PluginValue>,
-    /// Each plugin's settings, as JSON, by plugin.
     #[n(16)]
     #[serde(default)]
-    pub plugin_settings: std::collections::BTreeMap<String, PluginValue>,
-    /// The projects' own copies of plugins' settings, by project id,
-    /// then plugin (ADR 0029).
-    #[n(17)]
-    #[serde(default)]
-    pub project_plugin_settings: std::collections::BTreeMap<
-        String,
-        std::collections::BTreeMap<String, PluginValue>,
-    >,
-    /// The jobs the host keeps for plugins, going on now (ADR 0044): by
-    /// plugin, then name, each with its progress.
+    pub settings: heiko_ui_plugin::PluginSettings,
     #[n(18)]
     #[serde(default)]
     pub jobs: Vec<heiko_ui_plugin::JobInfo>,
-}
-
-impl Catalog {
-    /// `plugin`'s settings in `scope`, a project's id: the project's own
-    /// copy when it has one, else the value everywhere.
-    pub fn settings_in(
-        &self,
-        plugin: &str,
-        scope: Option<&str>,
-    ) -> Option<&PluginValue> {
-        scope
-            .and_then(|project| {
-                self.project_plugin_settings.get(project)?.get(plugin)
-            })
-            .or_else(|| self.plugin_settings.get(plugin))
-    }
 }
 
 impl Catalog {

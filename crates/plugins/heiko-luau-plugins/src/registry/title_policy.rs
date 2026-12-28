@@ -39,7 +39,12 @@ impl Registry {
             TitlePolicyChoice::Reset => None,
         };
         saved
-            .save(LUAU_TITLE_POLICY, None, serde_json::to_value(preferred)?)
+            .save(
+                LUAU_TITLE_POLICY,
+                heiko_ui_plugin::SettingsEdit::Defaults(serde_json::to_value(
+                    preferred,
+                )?),
+            )
             .await?;
         (self.0.refresh)();
         Ok(())
@@ -78,7 +83,7 @@ impl Registry {
     fn select_title(&self) -> (TitlePolicy, Option<Active>) {
         let preferred = match &self.0.setup.saved {
             Some(settings) => settings
-                .read(LUAU_TITLE_POLICY, None)
+                .read(LUAU_TITLE_POLICY, crate::Scope::App)
                 .and_then(|value| value.as_str().map(str::to_owned)),
             None => self.0.title_policy.read().expect("not poisoned").clone(),
         };

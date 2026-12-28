@@ -861,11 +861,10 @@ impl Host {
                 crate::hosted::project_data(&self.hosted, id, &cx).await;
             projects.push(crate::catalog::Project { id, name, plugins });
         }
-        let (registered, plugin_data, plugin_settings) =
-            crate::hosted::catalog(&self.hosted, &cx, |plugin| {
-                self.plugin_settings(plugin, None)
-            })
-            .await;
+        let stored =
+            self.settings.lock().expect("not poisoned").plugins.clone();
+        let (registered, plugin_data, settings) =
+            crate::hosted::catalog(&self.hosted, &cx, stored).await;
         plugins.extend(registered);
         // The person: their account on the forge, else their user on
         // this machine.
@@ -881,8 +880,7 @@ impl Host {
         Catalog {
             person,
             plugin_data,
-            plugin_settings,
-            project_plugin_settings: self.project_plugin_settings(),
+            settings,
             agent: "coder".into(),
             agent_source: Some(source.to_owned()),
             plugins,

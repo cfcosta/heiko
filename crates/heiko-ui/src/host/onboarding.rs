@@ -185,15 +185,7 @@ impl Host {
         &self,
         settings: ModelSettings,
     ) -> anyhow::Result<()> {
-        self.change_settings(|saved| saved.models = settings).await
-    }
-
-    /// Changes the user's model choices as kept now, and saves them.
-    pub(super) async fn change_settings(
-        &self,
-        change: impl FnOnce(&mut StoredSettings),
-    ) -> anyhow::Result<()> {
-        change(&mut self.settings.lock().expect("not poisoned"));
+        self.change_settings_now(|saved| *saved = settings);
         self.persist_settings().await
     }
 

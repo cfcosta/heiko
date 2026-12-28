@@ -1,17 +1,16 @@
 //! The host's half of the plugins with their UI (ADR 0017): each one's
 //! state on this host, the context it gets, and what it is asked.
 
-use std::collections::BTreeMap;
-
 use heiko_ui_plugin::{
     ConfigDir,
-    ErasedPlugin,
     PluginValue,
     Push,
     RepoCtx,
     RunCtx,
     SavedSettings,
+    Scope,
     Services,
+    SettingsEdit,
     UnscopedHostCx,
     services::names,
 };
@@ -124,61 +123,45 @@ impl Host {
         })
     }
 
-    /// What every plugin reaches of this host now.
-    pub fn host_cx(&self) -> UnscopedHostCx {
+    /// Apply a plugin edit only after the disk write succeeds.
+    fn saved_settings(&self) -> SavedSettings {
+        let read = self.settings.clone();
         let (settings, path, saving) = (
             self.settings.clone(),
             self.config.settings.clone(),
             self.settings_saving.clone(),
         );
-        let read = settings.clone();
-        let saved = SavedSettings::new(
-            move |plugin, repo| {
-                let settings = read.lock().expect("not poisoned");
-                repo.and_then(|repo| {
-                    settings.project_plugins.get(repo)?.get(plugin)
-                })
-                .or_else(|| settings.plugins.get(plugin))
-                .cloned()
+        SavedSettings::new(
+            move |plugin, scope| {
+                read.lock()
+                    .expect("not poisoned")
+                    .plugins
+                    .read(plugin, scope)
             },
-            move |plugin, repo, value| {
+            move |plugin, edit| {
                 let plugin = plugin.to_owned();
-                let repo = repo.map(str::to_owned);
                 let (settings, path, saving) =
                     (settings.clone(), path.clone(), saving.clone());
                 Box::pin(async move {
-                    let change = |settings: &mut StoredSettings| {
-                        let plugins = match &repo {
-                            Some(repo) => settings
-                                .project_plugins
-                                .entry(repo.clone())
-                                .or_default(),
-                            None => &mut settings.plugins,
-                        };
-                        plugins.insert(plugin.clone(), value.clone());
-                    };
-                    let kept = settings.clone();
-                    let write = change;
-                    saving
-                        .save(
-                            || {
-                                let mut next = settings
-                                    .lock()
-                                    .expect("not poisoned")
-                                    .clone();
-                                change(&mut next);
-                                next
-                            },
-                            |next| async move {
-                                write_settings(&path, &next).await?;
-                                write(&mut kept.lock().expect("not poisoned"));
-                                Ok(())
-                            },
-                        )
-                        .await
+                    let _turn = saving.0.lock().await;
+                    let mut next =
+                        settings.lock().expect("not poisoned").clone();
+                    next.plugins.apply(&plugin, edit.clone());
+                    write_settings(&path, &next).await?;
+                    // Other model choices can change during I/O. Publish only this edit.
+                    settings
+                        .lock()
+                        .expect("not poisoned")
+                        .plugins
+                        .apply(&plugin, edit);
+                    Ok(())
                 })
             },
-        );
+        )
+    }
+
+    pub fn host_cx(&self) -> UnscopedHostCx {
+        let saved = self.saved_settings();
         // What the app gives (`HostConfig::services`), then the host's
         // own.
         let mut services = self
@@ -286,44 +269,6 @@ impl Host {
         self.host_cx().plugin_dir(plugin)
     }
 
-    /// The saved settings of `plugin`, or its defaults.
-    pub(super) fn plugin_settings(
-        &self,
-        plugin: &dyn ErasedPlugin,
-        repo: Option<&str>,
-    ) -> PluginValue {
-        let settings = self.settings.lock().expect("not poisoned");
-        repo.and_then(|repo| {
-            settings.project_plugins.get(repo)?.get(plugin.name())
-        })
-        .or_else(|| settings.plugins.get(plugin.name()))
-        .cloned()
-        .map(PluginValue::from_json)
-        .unwrap_or_else(|| plugin.default_settings())
-    }
-
-    /// The projects' own copies of plugins' settings, by project id,
-    /// then plugin.
-    pub(super) fn project_plugin_settings(
-        &self,
-    ) -> BTreeMap<String, BTreeMap<String, PluginValue>> {
-        self.settings
-            .lock()
-            .expect("not poisoned")
-            .project_plugins
-            .iter()
-            .map(|(repo, plugins)| {
-                let plugins = plugins
-                    .iter()
-                    .map(|(plugin, value)| {
-                        (plugin.clone(), PluginValue::from_json(value.clone()))
-                    })
-                    .collect();
-                (repo.clone(), plugins)
-            })
-            .collect()
-    }
-
     /// Combine the personal checkout's launchers in registration order.
     pub(super) async fn launcher_of(
         &self,
@@ -333,7 +278,12 @@ impl Host {
         let mut launchers: Vec<Arc<dyn heiko_agent::launch::Launcher>> =
             Vec::new();
         for hosted in &self.hosted {
-            let settings = self.plugin_settings(hosted.plugin.as_ref(), None);
+            let settings = self
+                .settings
+                .lock()
+                .expect("not poisoned")
+                .plugins
+                .effective(hosted.plugin.as_ref(), Scope::App);
             launchers.extend(
                 hosted.plugin.launcher(&hosted.state, &ctx, &settings).await,
             );
@@ -351,18 +301,12 @@ impl Host {
         let checkout = target.checkout().map(|slot| self.repo_ctx(slot));
         let hosted: Vec<(Hosted, PluginValue)> = {
             let settings = self.settings.lock().expect("not poisoned");
-            let project_plugins =
-                settings.project_plugins.get(&owner.id().to_string());
             self.hosted
                 .iter()
                 .map(|hosted| {
-                    let name = hosted.plugin.name();
-                    let value = project_plugins
-                        .and_then(|map| map.get(name))
-                        .or_else(|| settings.plugins.get(name))
-                        .cloned()
-                        .map(PluginValue::from_json)
-                        .unwrap_or_else(|| hosted.plugin.default_settings());
+                    let value = settings
+                        .plugins
+                        .effective(hosted.plugin.as_ref(), owner.id().into());
                     (hosted.clone(), value)
                 })
                 .collect()
@@ -424,7 +368,7 @@ impl Host {
             .lock()
             .expect("not poisoned")
             .plugins
-            .insert(plugin.to_owned(), value);
+            .apply(plugin, SettingsEdit::Defaults(value));
         self
     }
 
@@ -433,36 +377,13 @@ impl Host {
     pub async fn save_plugin_settings(
         &self,
         plugin: &str,
-        repo: Option<String>,
-        value: Option<Value>,
+        edit: SettingsEdit,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
             plugin != heiko_ui_plugin::title::LUAU_TITLE_POLICY,
             "Use the Plugins directory to select an approved title policy"
         );
-        let plugin = plugin.to_owned();
-        self.change_settings(move |settings| match (repo, value) {
-            (None, Some(value)) => {
-                settings.plugins.insert(plugin, value);
-            }
-            (Some(repo), Some(value)) => {
-                settings
-                    .project_plugins
-                    .entry(repo)
-                    .or_default()
-                    .insert(plugin, value);
-            }
-            (Some(repo), None) => {
-                if let Some(plugins) = settings.project_plugins.get_mut(&repo) {
-                    plugins.remove(&plugin);
-                    if plugins.is_empty() {
-                        settings.project_plugins.remove(&repo);
-                    }
-                }
-            }
-            (None, None) => {}
-        })
-        .await
+        self.saved_settings().save(plugin, edit).await
     }
 }
 

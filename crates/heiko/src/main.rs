@@ -437,16 +437,8 @@ impl RichDemoBridge {
                     }
                     changed = true;
                 }
-                WorkspaceEvent::PluginSettings {
-                    plugin,
-                    project,
-                    settings,
-                } => {
-                    self.host.save_settings(
-                        &plugin,
-                        project.as_deref(),
-                        settings,
-                    );
+                WorkspaceEvent::PluginSettings { plugin, edit } => {
+                    self.host.save_settings(&plugin, edit);
                     let catalog = self.host.catalog(heiko_demo::catalog());
                     state.apply_host_update(
                         &HostUpdate::Catalog(Box::new(catalog)),

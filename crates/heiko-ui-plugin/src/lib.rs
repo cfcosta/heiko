@@ -49,6 +49,7 @@ pub mod run;
 pub mod services;
 #[cfg(test)]
 mod session_tests;
+mod settings;
 pub mod slots;
 pub mod step;
 pub mod store;
@@ -56,6 +57,7 @@ pub mod store;
 pub mod testing;
 pub mod title;
 pub mod tree;
+pub use settings::{PluginSettings, SavedSettings, Scope, SettingsEdit};
 pub mod ui_state;
 pub mod value;
 pub mod vcs;
@@ -92,7 +94,6 @@ pub use host::{
     RunCtx,
     RunWake,
     SHIPPED_SKILLS,
-    SavedSettings,
     ScopedHostCx,
     SessionOrigin,
     SessionPlan,

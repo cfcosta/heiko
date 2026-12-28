@@ -481,15 +481,10 @@ pub(super) fn handle_workspace_event(
                 },
             );
         }
-        WorkspaceEvent::PluginSettings {
-            plugin,
-            project,
-            settings,
-        } => {
+        WorkspaceEvent::PluginSettings { plugin, edit } => {
             let title = format!("Could not save {plugin}'s settings");
             ctx.confirm_job(title, async move |host| {
-                let saved =
-                    host.save_plugin_settings(&plugin, project, settings).await;
+                let saved = host.save_plugin_settings(&plugin, edit).await;
                 host.catalog_changed();
                 saved
             });

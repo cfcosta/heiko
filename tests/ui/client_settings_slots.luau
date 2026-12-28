@@ -54,8 +54,14 @@ local function save(app, label, project)
 	t.equal(#writes, 1)
 	local request = writes[1]
 	t.equal(request.plugin, "heiko-luau-plugins")
-	if project then t.equal(request.project, project) else assert(request.project == nil or request.project == json.decode("null")) end
-	t.equal(request.settings.plugins["heiko-compaction"].idle, false)
+	local edit = request.edit
+	local settings = edit.defaults
+	if project then
+		t.equal(edit.override.owner, project)
+		t.equal(settings, nil)
+		settings = edit.override.value
+	end
+	t.equal(settings.plugins["heiko-compaction"].idle, false)
 end
 
 t.screen("client_settings_slots correlates compaction settings and preserves the exact Back route", function(app)

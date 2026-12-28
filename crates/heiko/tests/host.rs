@@ -1361,8 +1361,7 @@ fn a_cli_provider_turned_off_in_its_settings_fits_no_run() {
     let save = |settings: serde_json::Value| {
         host.block_on(host.save_plugin_settings(
             heiko_claude_code::NAME,
-            None,
-            Some(settings),
+            heiko_ui_plugin::SettingsEdit::Defaults(settings),
         ))
         .unwrap();
         host.block_on(host.catalog())
@@ -1402,8 +1401,9 @@ fn a_cli_provider_runs_the_binary_its_settings_name() {
     let save = |binary: &Path| {
         host.block_on(host.save_plugin_settings(
             heiko_claude_code::NAME,
-            None,
-            Some(serde_json::json!({ "binary": binary })),
+            heiko_ui_plugin::SettingsEdit::Defaults(
+                serde_json::json!({ "binary": binary }),
+            ),
         ))
         .unwrap();
         host.block_on(host.catalog())
@@ -2926,7 +2926,7 @@ fn the_phone_catalog_has_no_second_copy_of_computer_only_settings() {
         );
     let catalog = host.block_on(host.catalog());
     assert_eq!(
-        catalog.plugin_settings[heiko_phones::NAME].json()["marker"],
+        catalog.settings.plugins[heiko_phones::NAME].json()["marker"],
         PRIVATE
     );
     let bytes = heiko_crdt::canonical::encode(
@@ -2950,8 +2950,7 @@ fn saving_model_choices_preserves_plugin_changes_made_since_the_form_opened() {
         let mut choices = host.models().settings;
         host.block_on(host.save_plugin_settings(
             plugin,
-            None,
-            Some(config.clone()),
+            heiko_ui_plugin::SettingsEdit::Defaults(config.clone()),
         ))
         .unwrap();
         choices.set_hidden("gpt-6-luna", true);
@@ -2967,5 +2966,65 @@ fn saving_model_choices_preserves_plugin_changes_made_since_the_form_opened() {
             .iter()
             .any(|m| m == "gpt-6-luna")
     );
-    assert_eq!(catalog.plugin_settings[plugin].json(), &config);
+    assert_eq!(catalog.settings.plugins[plugin].json(), &config);
+}
+
+#[test]
+fn an_owner_override_is_visible_only_after_save_and_can_return_to_defaults() {
+    use heiko_ui_plugin::{OwnerId, Scope, SettingsEdit};
+    let data = tempfile::tempdir().unwrap();
+    heiko::install();
+    let open = || {
+        let runtime = runtime();
+        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        Host::with_agent(
+            runtime,
+            Agent::new(ScriptedModel::new()).name("coder"),
+            store,
+            host_config(data.path()),
+        )
+        .unwrap()
+    };
+    let path = host_config(data.path()).settings;
+    let name = heiko_luau_plugins::NAME;
+    let defaults = serde_json::json!({"plugins":{"report":{"format":"long"}}});
+    let custom = serde_json::json!({"plugins":{"report":{"format":"brief"}}});
+    let read = |host: &Host, owner| {
+        host.block_on(host.catalog())
+            .settings
+            .read(name, Scope::Owner(owner))
+            .unwrap()
+    };
+    let agent = {
+        let (host, _events) = open();
+        let host = host.with_plugin_settings(name, defaults.clone());
+        let agent = register(&host, "reporter").scope();
+        let edit = || Scope::Owner(agent).set(custom.clone());
+
+        // A directory at the file path forces a real write error.
+        std::fs::create_dir(&path).unwrap();
+        assert!(
+            host.block_on(host.save_plugin_settings(name, edit()))
+                .is_err()
+        );
+        assert_eq!(read(&host, agent), defaults);
+        std::fs::remove_dir(&path).unwrap();
+
+        host.block_on(host.save_plugin_settings(name, edit()))
+            .unwrap();
+        assert_eq!(read(&host, OwnerId::Personal), defaults);
+        assert_eq!(read(&host, agent), custom);
+        agent
+    };
+    {
+        let (host, _events) = open();
+        assert_eq!(read(&host, agent), custom);
+        assert_eq!(read(&host, OwnerId::Personal), defaults);
+        host.block_on(
+            host.save_plugin_settings(name, SettingsEdit::Inherit(agent)),
+        )
+        .unwrap();
+    }
+    let (host, _events) = open();
+    assert_eq!(read(&host, agent), defaults);
 }

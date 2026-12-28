@@ -25,9 +25,9 @@ local function make_catalog(models, default_model, global_settings, person)
 				default_model = default_model,
 			},
 		},
-		plugin_settings = {
+		settings = { plugins = {
 			["heiko-agents"] = global_settings,
-		},
+		} },
 		models = {
 			options = empty,
 			settings = { hidden = empty },
@@ -111,18 +111,15 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				local writes = ui.events(app, "PluginSettings")
 				t.equal(#writes, 1, "one PluginSettings event for " .. step.field)
 				t.equal(writes[1].plugin, "heiko-agents")
-				assert(
-					writes[1].project == nil or writes[1].project == json.decode("null"),
-					"global scope emits null project"
-				)
-				t.equal(writes[1].settings[step.field], step.expected, "updated " .. step.field)
+				t.equal(writes[1].edit.override, nil)
+				t.equal(writes[1].edit.defaults[step.field], step.expected, "updated " .. step.field)
 				for _, neighbor in ipairs({ "model", "effort", "daily_cap", "window_secs" }) do
 					if neighbor ~= step.field then
-						t.equal(writes[1].settings[neighbor], stored[neighbor], neighbor .. " preserved")
+						t.equal(writes[1].edit.defaults[neighbor], stored[neighbor], neighbor .. " preserved")
 					end
 				end
 
-				stored = writes[1].settings
+				stored = writes[1].edit.defaults
 				app:host_update(make_catalog(models, "gpt-6-luna", stored, nil))
 				app:assert_layout_clean()
 				t.equal(has_text(app, "✓ " .. step.label, min_x), true, "active marker moved to " .. step.label)

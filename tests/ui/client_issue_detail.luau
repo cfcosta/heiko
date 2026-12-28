@@ -53,7 +53,6 @@ local function make_issues_catalog(projects)
 			},
 		},
 		projects = projects,
-		plugin_settings = {},
 	})
 end
 

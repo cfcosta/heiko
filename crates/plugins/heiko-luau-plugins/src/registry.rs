@@ -321,7 +321,7 @@ impl Registry {
             .setup
             .saved
             .as_ref()
-            .and_then(|saved| saved.read(crate::NAME, None))
+            .and_then(|saved| saved.read(crate::NAME, crate::Scope::App))
             .and_then(|value| serde_json::from_value(value).ok())
             .unwrap_or_default()
     }

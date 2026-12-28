@@ -341,15 +341,10 @@ define_workspace_events! {
             1 => key: String,
             2 [with = "heiko_cbor_json"] => action: serde_json::Value,
         },
-        /// Save a plugin's settings: everywhere, or as `project`'s own copy.
-        /// No settings drops the project's copy (ADR 0029).
         15 => PluginSettings {
             0 => plugin: String,
-            1 => project: Option<String>,
-            2 [with = "heiko_cbor_json::option"] => settings: Option<serde_json::Value>,
+            1 => edit: heiko_ui_plugin::SettingsEdit,
         },
-        /// Close the conversation: it leaves the sidebar (History keeps it),
-        /// and stops if it is going. A message to it opens it again.
         17 => CloseRun {
             0 => run: RunId,
             #[serde(default, skip_serializing_if = "Option::is_none")]

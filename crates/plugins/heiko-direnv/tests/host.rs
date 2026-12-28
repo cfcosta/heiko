@@ -126,7 +126,7 @@ fn failed_settings_write_does_not_grant_permission() {
     let mut fixture = Fixture::new();
     fixture.saved = SavedSettings::new(
         |_, _| None,
-        |_, _, _| Box::pin(async { anyhow::bail!("cannot save settings") }),
+        |_, _| Box::pin(async { anyhow::bail!("cannot save settings") }),
     );
     let host = fixture.host(Some(fixture.direnv(&[])));
     assert!(
@@ -172,7 +172,7 @@ fn a_review_cannot_replace_a_newer_answer() {
     );
     assert_eq!(host.status(&dir), Status::Off);
     assert_eq!(
-        fixture.saved.read(NAME, None),
+        fixture.saved.read(NAME, heiko_ui_plugin::Scope::App),
         Some(json!({"repos":{"r-a":false}}))
     );
 }
@@ -293,7 +293,7 @@ fn the_person_is_asked_once_then_commands_run_in_the_environment() {
     assert_eq!(run(&launch, &first, "echo $HEIKO_PROBE"), "1");
     assert_eq!(host.status(&first), Status::Ready);
     assert_eq!(
-        fixture.saved.read(NAME, None),
+        fixture.saved.read(NAME, heiko_ui_plugin::Scope::App),
         Some(json!({ "repos": { "r-a": true } }))
     );
 
@@ -559,7 +559,7 @@ fn a_grant_does_not_follow_a_reused_name() {
     assert_eq!(host.status(&dir), Status::Ready);
     assert_eq!(host.status(&asked), Status::Asking);
     assert_eq!(
-        fixture.saved.read(NAME, None),
+        fixture.saved.read(NAME, heiko_ui_plugin::Scope::App),
         Some(json!({ "repos": { "r-a": true } }))
     );
     waiting.abort();

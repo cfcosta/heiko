@@ -326,15 +326,8 @@ pub enum Request {
         #[n(1)]
         message: String,
     },
-    /// Saves the plugin's settings: everywhere, or `project`'s own copy.
-    /// No value drops a project's copy (ADR 0029).
     #[n(4)]
-    Settings {
-        #[n(0)]
-        project: Option<String>,
-        #[cbor(n(1), with = "heiko_cbor_json::option")]
-        value: Option<Value>,
-    },
+    Settings(#[n(0)] crate::SettingsEdit),
     /// Sends `text` to a run going on.
     #[n(6)]
     Steer {
@@ -586,21 +579,20 @@ impl Handle {
 
     /// Saves the plugin's settings everywhere.
     pub fn save_settings(&self, settings: &impl Serialize) {
-        self.save_settings_in(None, settings);
+        self.save_settings_in(crate::Scope::App, settings);
     }
 
-    /// Saves the plugin's settings everywhere, or as `project`'s own
-    /// copy.
     pub fn save_settings_in(
         &self,
-        project: Option<&str>,
+        scope: crate::Scope,
         settings: &impl Serialize,
     ) {
-        let value = serde_json::to_value(settings).unwrap_or_default();
-        self.request(Request::Settings {
-            project: project.map(str::to_owned),
-            value: Some(value),
-        });
+        match serde_json::to_value(settings) {
+            Ok(value) => self.request(Request::Settings(scope.set(value))),
+            Err(error) => {
+                self.alert("Could not encode settings", error.to_string())
+            }
+        }
     }
 
     pub fn steer(&self, run: &RunId, text: impl Into<String>) {
@@ -786,10 +778,9 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
         self.others.get(plugin).map(crate::PluginValue::json)
     }
 
-    /// The scope a settings pane shows: a project's id, or none
-    /// for everywhere.
-    pub fn scope(&self) -> Option<&str> {
-        self.params.get(SCOPE).map(String::as_str)
+    /// Reject an invalid owner before opening or saving the form.
+    pub fn scope(&self) -> Result<crate::Scope, &'static str> {
+        crate::Scope::settings(self.params)
     }
 
     /// The entry a settings pane is of, for a plugin that lists its own
@@ -800,7 +791,10 @@ impl<'a, P: UiPlugin> ViewCx<'a, P> {
 
     /// Saves `settings` in the scope the settings pane shows.
     pub fn save_settings(&self, settings: &P::Settings) {
-        self.handle.save_settings_in(self.scope(), settings);
+        match self.scope() {
+            Ok(scope) => self.handle.save_settings_in(scope, settings),
+            Err(error) => self.handle.alert("Invalid settings owner", error),
+        }
     }
 
     /// The tool calls of `run`, in order.

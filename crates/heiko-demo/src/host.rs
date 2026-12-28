@@ -22,12 +22,13 @@ use heiko_decide::{Decider, fake::FakeDecider};
 use heiko_ui::hosted::{self, Hosted};
 use heiko_ui_plugin::{
     ConfigDir,
-    ErasedPlugin,
+    PluginSettings,
     PluginValue,
     Push,
     RepoCtx,
     SavedSettings,
     Services,
+    SettingsEdit,
     UnscopedHostCx,
 };
 use heiko_ui_state::catalog::{Catalog, PluginInfo};
@@ -38,51 +39,12 @@ use tokio::{runtime::Runtime, sync::mpsc};
 /// order they come.
 const SCORES: [f64; 6] = [0.94, 0.41, 0.06, 0.12, 0.33, 0.71];
 
-#[derive(Default)]
-struct SettingsStore {
-    global: BTreeMap<String, Value>,
-    per_repo: BTreeMap<String, BTreeMap<String, Value>>,
-}
-
-impl SettingsStore {
-    fn read(&self, plugin: &str, repo: Option<&str>) -> Option<Value> {
-        repo.and_then(|r| self.per_repo.get(r)?.get(plugin))
-            .or_else(|| self.global.get(plugin))
-            .cloned()
-    }
-
-    fn write(
-        &mut self,
-        plugin: &str,
-        repo: Option<&str>,
-        value: Option<Value>,
-    ) {
-        match (repo, value) {
-            (None, Some(v)) => {
-                self.global.insert(plugin.to_owned(), v);
-            }
-            (Some(r), Some(v)) => {
-                self.per_repo
-                    .entry(r.to_owned())
-                    .or_default()
-                    .insert(plugin.to_owned(), v);
-            }
-            (Some(r), None) => {
-                if let Some(map) = self.per_repo.get_mut(r) {
-                    map.remove(plugin);
-                }
-            }
-            (None, None) => {}
-        }
-    }
-}
-
 /// The plugins' host halves for the demo.
 pub struct DemoHost {
     cx: UnscopedHostCx,
     hosted: Vec<Hosted>,
     built_in: Vec<heiko_luau_plugins::runtime::Loaded>,
-    settings: Arc<Mutex<SettingsStore>>,
+    settings: Arc<Mutex<PluginSettings>>,
     pushed: Mutex<Option<mpsc::UnboundedReceiver<Push>>>,
     /// Show a pending tracker proposal on the board and in the inbox.
     proposed: AtomicBool,
@@ -130,21 +92,8 @@ impl DemoHost {
                 })
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let settings: Arc<Mutex<SettingsStore>> = Arc::default();
-        let (read_s, write_s) = (settings.clone(), settings.clone());
-        let saved = SavedSettings::new(
-            move |plugin, repo| {
-                read_s.lock().expect("not poisoned").read(plugin, repo)
-            },
-            move |plugin, repo, value| {
-                write_s.lock().expect("not poisoned").write(
-                    plugin,
-                    repo,
-                    Some(value),
-                );
-                Box::pin(std::future::ready(Ok(())))
-            },
-        );
+        let settings: Arc<Mutex<PluginSettings>> = Arc::default();
+        let saved = SavedSettings::memory(settings.clone());
         let decide: Arc<dyn Decider> = Arc::new(scripted_decide());
         let skills = dir.path().join("person-skills");
         crate::skills::seed(&skills)?;
@@ -252,9 +201,11 @@ impl DemoHost {
             rewrites_keep_transcript: false,
             accent: None,
         }];
-        let (registered, data, settings) = self.runtime.block_on(
-            hosted::catalog(&self.hosted, &self.cx, |p| self.settings_of(p)),
-        );
+        // Hooks may read the settings service again while drawing.
+        let stored = self.settings.lock().expect("not poisoned").clone();
+        let (registered, data, settings) = self
+            .runtime
+            .block_on(hosted::catalog(&self.hosted, &self.cx, stored));
         plugins.extend(registered);
         if let Some(plugin) =
             plugins.iter_mut().find(|p| p.name == heiko_mcp::NAME)
@@ -309,25 +260,7 @@ impl DemoHost {
             catalog.plugin_data.insert(info.name.clone(), data);
             catalog.plugins.push(info);
         }
-        catalog.plugin_settings = settings;
-        catalog.project_plugin_settings = self
-            .settings
-            .lock()
-            .expect("not poisoned")
-            .per_repo
-            .iter()
-            .map(|(repo, plugins)| {
-                (
-                    repo.clone(),
-                    plugins
-                        .iter()
-                        .map(|(p, v)| {
-                            (p.clone(), PluginValue::from_json(v.clone()))
-                        })
-                        .collect(),
-                )
-            })
-            .collect();
+        catalog.settings = settings;
         let proposed = self.proposed.load(Ordering::Relaxed);
         for repo in &mut catalog.projects {
             repo.plugins = self.runtime.block_on(hosted::project_data(
@@ -408,34 +341,16 @@ impl DemoHost {
         ))
     }
 
-    /// Saves `plugin`'s settings everywhere, or as `repo`'s own copy;
-    /// no value drops the copy.
-    pub fn save_settings(
-        &self,
-        plugin: &str,
-        repo: Option<&str>,
-        value: Option<Value>,
-    ) {
+    pub fn save_settings(&self, plugin: &str, edit: SettingsEdit) {
         self.settings
             .lock()
             .expect("not poisoned")
-            .write(plugin, repo, value);
+            .apply(plugin, edit)
     }
 
     /// What the plugins push as their work finishes, once.
     pub fn pushed(&self) -> Option<mpsc::UnboundedReceiver<Push>> {
         self.pushed.lock().expect("not poisoned").take()
-    }
-
-    fn settings_of(&self, plugin: &dyn ErasedPlugin) -> PluginValue {
-        self.settings
-            .lock()
-            .expect("not poisoned")
-            .global
-            .get(plugin.name())
-            .cloned()
-            .map(PluginValue::from_json)
-            .unwrap_or_else(|| plugin.default_settings())
     }
 }
 
@@ -625,41 +540,49 @@ mod tests {
             .get::<SavedSettings>()
             .expect("SavedSettings service");
 
-        host.save_settings("heiko-direnv", None, Some(json!({ "global": 1 })));
+        use heiko_ui_plugin::{OwnerId, Scope};
+        let mine = Scope::Owner(OwnerId::Personal);
+        let peer =
+            Scope::Owner(heiko_ui_plugin::agents::AgentId::allocate().scope());
+        host.save_settings(
+            "heiko-direnv",
+            SettingsEdit::Defaults(json!({ "global": 1 })),
+        );
         assert_eq!(
-            saved.read("heiko-direnv", None),
+            saved.read("heiko-direnv", Scope::App),
             Some(json!({ "global": 1 }))
         );
         assert_eq!(
-            saved.read("heiko-direnv", Some("proj-a")),
+            saved.read("heiko-direnv", mine),
             Some(json!({ "global": 1 })),
             "project without its own copy falls back to global settings"
         );
 
         let scoped = host.cx.scoped("heiko-direnv", &[]);
         host.runtime
-            .block_on(
-                scoped.save_settings_in("proj-a", &json!({ "project": "a" })),
-            )
+            .block_on(scoped.save_settings_in(mine, &json!({ "project": "a" })))
             .unwrap();
         assert_eq!(
-            saved.read("heiko-direnv", Some("proj-a")),
+            saved.read("heiko-direnv", mine),
             Some(json!({ "project": "a" }))
         );
         assert_eq!(
-            saved.read("heiko-direnv", Some("proj-b")),
+            saved.read("heiko-direnv", peer),
             Some(json!({ "global": 1 })),
-            "another project does not inherit proj-a's override"
+            "each owner inherits the application defaults"
         );
         assert_eq!(
-            saved.read("heiko-direnv", None),
+            saved.read("heiko-direnv", Scope::App),
             Some(json!({ "global": 1 })),
             "global settings remain untouched by project save"
         );
 
-        host.save_settings("heiko-direnv", Some("proj-a"), None);
+        host.save_settings(
+            "heiko-direnv",
+            SettingsEdit::Inherit(OwnerId::Personal),
+        );
         assert_eq!(
-            saved.read("heiko-direnv", Some("proj-a")),
+            saved.read("heiko-direnv", mine),
             Some(json!({ "global": 1 })),
             "clearing project copy falls back to global again"
         );

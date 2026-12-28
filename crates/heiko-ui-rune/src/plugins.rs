@@ -89,11 +89,10 @@ fn with_plugin_handle<R>(
         ) = Default::default();
         let run_state = run.and_then(|r| r.plugin_states.get(name));
         let data = ws.synced.catalog.plugin_data.get(name).unwrap_or(&no_data);
-        let scope = params.get(heiko_ui_plugin::SCOPE).map(String::as_str);
-        let settings = ws
-            .synced
-            .catalog
-            .settings_in(name, scope)
+        let scope = heiko_ui_plugin::Scope::settings(params);
+        let settings = scope
+            .ok()
+            .and_then(|scope| ws.synced.catalog.settings.get(name, scope))
             .unwrap_or(&no_settings);
         let projects: BTreeMap<String, &PluginValue> = ws
             .synced
@@ -597,12 +596,11 @@ pub fn apply_plugin_request(
                 ((), vec![ws.set_plugin_ui(plugin, key, value, now)])
             });
         }
-        Request::Settings { project, value } => {
+        Request::Settings(edit) => {
             state.pending_workspace_events.push(
                 WorkspaceEvent::PluginSettings {
                     plugin: plugin.to_owned(),
-                    project,
-                    settings: value,
+                    edit,
                 },
             );
         }

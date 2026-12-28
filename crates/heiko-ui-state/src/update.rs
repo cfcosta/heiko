@@ -563,10 +563,7 @@ impl Catalog {
     pub fn strip_for_phones(&mut self) {
         let kept = |plugin: &String, _: &mut _| !computer_only(plugin);
         self.plugin_data.retain(kept);
-        self.plugin_settings.retain(kept);
-        for settings in self.project_plugin_settings.values_mut() {
-            settings.retain(kept);
-        }
+        self.settings.retain(|plugin| !computer_only(plugin));
         for project in &mut self.projects {
             project.plugins.retain(kept);
         }
@@ -786,10 +783,11 @@ mod tests {
             }
             20 => {
                 let mut catalog = Catalog::default();
-                catalog.plugin_settings.insert(plugin.clone(), value());
+                catalog.settings.plugins.insert(plugin.clone(), value());
                 catalog
-                    .project_plugin_settings
-                    .entry("r".into())
+                    .settings
+                    .owner_plugins
+                    .entry(heiko_ui_plugin::OwnerId::Personal)
                     .or_default()
                     .insert(plugin, value());
                 HostUpdate::catalog(catalog)

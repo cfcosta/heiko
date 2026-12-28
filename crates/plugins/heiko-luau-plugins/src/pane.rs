@@ -41,7 +41,7 @@ const NUMBER: &str = "setting/number:";
 pub struct Saver {
     handle: Handle,
     entry: String,
-    scope: Option<String>,
+    scope: crate::Scope,
     current: Value,
     all: LuauSettings,
     schema: Value,
@@ -80,7 +80,7 @@ impl Saver {
                 all.plugins.insert(self.entry.clone(), next);
                 let rejected = format!("{REJECTED}{}", self.entry);
                 self.handle.set_ui(rejected, None);
-                self.handle.save_settings_in(self.scope.as_deref(), &all);
+                self.handle.save_settings_in(self.scope, &all);
             }
             Err(why) => self.reject(why),
         }
@@ -91,12 +91,6 @@ impl Saver {
         let rejected = format!("{REJECTED}{}", self.entry);
         self.handle.set_ui(rejected, Some(Value::String(why)));
     }
-}
-
-/// The draft key's id of a field: its plugin, the scope shown and its
-/// key.
-fn field_id(plugin: &str, scope: Option<&str>, key: &str) -> String {
-    format!("luau-settings/{plugin}/{}/{key}", scope.unwrap_or_default())
 }
 
 /// Rewrites bound settings pieces (`toggle`, `choice`, `field`) in a JSON tree
@@ -276,14 +270,20 @@ pub fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
         });
         return (card, None);
     }
-    let scope = view.scope().map(str::to_owned);
+    let Ok(scope) = view.scope() else {
+        return (Node::text("Invalid settings owner."), None);
+    };
     let all: LuauSettings = view.settings.clone();
     let (current, fallback) =
         settings::effective(&declaration, all.plugins.get(&entry));
 
     // The tree: the plugin's own page, which the host draws of the
     // settings shown, else the form.
-    let fields = field_id(&entry, scope.as_deref(), "");
+    let suffix = scope
+        .owner()
+        .map(|owner| owner.to_string())
+        .unwrap_or_default();
+    let fields = format!("luau-settings/{entry}/{suffix}/");
     let body = if declaration.hooks.settings_view {
         Node::Fetched {
             key: format!("settings-view/{fields}/{current}"),

@@ -843,7 +843,7 @@ impl Outside {
     fn settings(&self) -> Settings {
         self.saved
             .as_ref()
-            .and_then(|s| s.read(NAME, None))
+            .and_then(|s| s.read(NAME, heiko_ui_plugin::Scope::App))
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default()
     }
