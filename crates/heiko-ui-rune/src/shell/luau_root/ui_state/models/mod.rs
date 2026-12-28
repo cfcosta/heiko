@@ -39,31 +39,44 @@ oauth_provider_module!(openrouter_account, OpenRouter, OPENROUTER_CONFIG);
 oauth_provider_module!(google_account, Google, GOOGLE_CONFIG);
 oauth_provider_module!(chatgpt_account, ChatGpt, CHATGPT_CONFIG);
 
+#[derive(PartialEq)]
+pub(crate) struct Panels {
+    pub accounts: Option<models_page::Accounts>,
+    pub openrouter: Option<openrouter_account::Index>,
+    pub google: Option<google_account::Index>,
+    pub chatgpt: Option<chatgpt_account::Index>,
+}
+
 fn populate_oauth<P: OAuthProvider>(
     map: &mut Map<String, Value>,
     state: &RuneShellState,
-    tracker_arc: &Mutex<ProviderTracker<P>>,
+    tracker: &Mutex<ProviderTracker<P>>,
     key: &str,
-) {
-    let mut tracker = tracker_arc.lock().expect("oauth signin tracker");
-    let first = ProviderIndex::<P>::capture(state, &tracker);
-    tracker.sync_without_clearing(first.as_ref());
-    if let Some(index) = ProviderIndex::<P>::capture(state, &tracker) {
-        insert_view(map, key, index.view);
+) -> Option<ProviderIndex<P>> {
+    let mut tracker = tracker.lock().expect("oauth signin tracker");
+    let before = tracker.inner.clone();
+    let mut index = ProviderIndex::<P>::capture(state, &tracker);
+    tracker.sync_without_clearing(index.as_ref());
+    if tracker.inner != before {
+        index = ProviderIndex::<P>::capture(state, &tracker);
     }
+    let index = index?;
+    insert_view(map, key, &index.view);
+    Some(index)
 }
 
-/// Populates `window.state` entries for the Models, Accounts, Decide, and
-/// Agent Keys screens.
+/// Use the same account anchors and attempts for the visible controls and
+/// their native input slots.
 pub(super) fn populate(
     map: &mut Map<String, Value>,
     state: &RuneShellState,
     owner: heiko_ui_plugin::OwnerId,
-) {
-    let route = state.with_workspace(|ws| ws.route().clone());
-    let accounts = models_page::Accounts::capture(state, &route, owner)
-        .map_or(0, |accounts| accounts.count());
-
+) -> Panels {
+    let route = state.route();
+    let account_rows = models_page::Accounts::capture(state, &route, owner);
+    let accounts = account_rows
+        .as_ref()
+        .map_or(0, models_page::Accounts::count);
     let phone = super::super::phone_layout(state);
     if let Some(view) = state.with_workspace(|ws| {
         models_page::Index::capture(
@@ -89,10 +102,6 @@ pub(super) fn populate(
         insert_view(map, "model_accounts", view);
     }
 
-    populate_oauth(map, state, &state.openrouter_signin, "openrouter_account");
-    populate_oauth(map, state, &state.google_signin, "google_account");
-    populate_oauth(map, state, &state.chatgpt_signin, "chatgpt_account");
-
     if let Some(index) = state.with_workspace(|ws| {
         decide_settings::Index::capture(
             state,
@@ -101,5 +110,26 @@ pub(super) fn populate(
         )
     }) {
         insert_view(map, "decide_settings", index.view);
+    }
+    Panels {
+        accounts: account_rows,
+        openrouter: populate_oauth(
+            map,
+            state,
+            &state.openrouter_signin,
+            "openrouter_account",
+        ),
+        google: populate_oauth(
+            map,
+            state,
+            &state.google_signin,
+            "google_account",
+        ),
+        chatgpt: populate_oauth(
+            map,
+            state,
+            &state.chatgpt_signin,
+            "chatgpt_account",
+        ),
     }
 }

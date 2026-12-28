@@ -43,17 +43,19 @@ pub(super) fn insert_opt(
     }
 }
 
-/// Captures the typed direct-bridge state snapshot exposed to Luau as `window.state`.
+pub(super) struct Captured {
+    pub snapshot: UiStateSnapshot,
+    pub models: models::Panels,
+    pub inbox: Option<super::inbox::InboxPage>,
+    pub editor: Option<super::issue_editor::Editor>,
+    pub answers: Vec<heiko_ui_client::bridge::state::agents::NoticeTarget>,
+}
+
 pub(super) fn capture(
     state: &RuneShellState,
     viewport: (f32, f32),
     inspector_drawer_open: bool,
-) -> (
-    UiStateSnapshot,
-    Option<super::inbox::InboxPage>,
-    Option<super::issue_editor::Editor>,
-    Vec<heiko_ui_client::bridge::state::agents::NoticeTarget>,
-) {
+) -> Captured {
     let (width, height) = viewport;
     let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
@@ -120,7 +122,7 @@ pub(super) fn capture(
     });
     let mut map = Map::new();
     review::insert(&mut map, state);
-    models::populate(&mut map, state, owner.id);
+    let models = models::populate(&mut map, state, owner.id);
     let editor = issues::insert(state, &mut map);
     if let Some(editor) = &editor {
         insert_view(&mut map, "issue_editor", editor.view(state));
@@ -145,8 +147,9 @@ pub(super) fn capture(
     let answers = agents::insert(state, &mut map);
     plugin_details::insert(state, &mut map);
     let domains: BTreeMap<String, Value> = map.into_iter().collect();
-    (
-        UiStateSnapshot {
+    Captured {
+        models,
+        snapshot: UiStateSnapshot {
             route,
             owner,
             owners,
@@ -165,7 +168,7 @@ pub(super) fn capture(
         inbox,
         editor,
         answers,
-    )
+    }
 }
 
 #[cfg(test)]
@@ -183,7 +186,7 @@ mod tests {
     #[test]
     fn capture_omits_enabled_plugins_when_catalog_empty() {
         let state = RuneShellState::default();
-        let (captured, ..) = capture(&state, (1280.0, 800.0), false);
+        let captured = capture(&state, (1280.0, 800.0), false).snapshot;
         assert!(
             captured.enabled_plugins.is_none(),
             "empty catalog plugins should omit enabled_plugins so built-ins remain enabled"
@@ -221,7 +224,7 @@ mod tests {
             })),
         );
         state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
-        let (captured, ..) = capture(&state, (1280.0, 800.0), false);
+        let captured = capture(&state, (1280.0, 800.0), false).snapshot;
         assert_eq!(
             captured.enabled_plugins,
             Some(vec![

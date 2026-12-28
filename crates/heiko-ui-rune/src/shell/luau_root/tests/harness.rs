@@ -155,7 +155,7 @@ pub(super) fn keypress(runner: &mut RuneScreenRunner, key: Key) {
 
 /// Asserts that `canary` does not appear in Luau props, accessibility JSON, or rendered elements.
 pub(super) fn assert_canary_absent(runner: &RuneScreenRunner, canary: &str) {
-    let input = Input::capture(runner.state(), runner.viewport(), None);
+    let input = Input::capture(runner.state(), runner.viewport(), false);
     let props = input.props().to_string();
     assert!(!props.contains(canary), "canary leaked into Luau props");
     let a11y = runner.accessibility_json().to_string();

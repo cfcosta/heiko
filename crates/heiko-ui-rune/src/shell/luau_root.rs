@@ -236,9 +236,31 @@ pub(crate) fn reconcile_account_slices(state: &mut RuneShellState) {
         return;
     };
     let live = Arc::clone(live);
-    if let Ok(live) = live.try_lock() {
-        live.sync_account_trackers(state);
+    if let Ok(_guard) = live.try_lock() {
+        sync_account_trackers(state);
     }
+}
+
+fn sync_account_trackers(state: &mut RuneShellState) {
+    fn sync<P: oauth_adapter::OAuthProvider>(
+        tracker: Arc<Mutex<oauth_adapter::ProviderTracker<P>>>,
+        state: &mut RuneShellState,
+    ) {
+        let mut tracker = tracker.lock().expect("oauth signin tracker");
+        let index = oauth_adapter::ProviderIndex::<P>::capture(state, &tracker);
+        tracker.sync(state, index.as_ref());
+    }
+    sync(Arc::clone(&state.openrouter_signin), state);
+    sync(Arc::clone(&state.google_signin), state);
+    sync(Arc::clone(&state.chatgpt_signin), state);
+    Arc::clone(&state.decide_key_entry)
+        .lock()
+        .expect("decide key editor")
+        .reconcile(state);
+    Arc::clone(&state.agent_keys_entry)
+        .lock()
+        .expect("agent key editor")
+        .reconcile(state);
 }
 
 pub(super) fn prepare(
@@ -247,8 +269,7 @@ pub(super) fn prepare(
     installation: u64,
 ) -> Result<Prepared, String> {
     let mut live = Live::new(root, installation);
-    live.attach_account_trackers(state);
-    let input = Input::capture(state, state.window_size, None);
+    let input = Input::capture(state, state.window_size, false);
     live.refresh(state, input)?;
     Ok(live.into_prepared())
 }
@@ -327,14 +348,6 @@ impl SliceMounts {
     }
 }
 
-struct CaptureContext<'a> {
-    inspector_drawer_open: bool,
-    openrouter_signin:
-        &'a Arc<Mutex<ui_state::models::openrouter_account::Tracker>>,
-    google_signin: &'a Arc<Mutex<ui_state::models::google_account::Tracker>>,
-    chatgpt_signin: &'a Arc<Mutex<ui_state::models::chatgpt_account::Tracker>>,
-}
-
 #[derive(Default)]
 struct NativeMounts {
     slots: BTreeMap<&'static str, MountId>,
@@ -378,10 +391,7 @@ struct Input {
     selected_run_id: Option<heiko_agent::tool::RunId>,
     settings_slot: Option<native_slots::settings::Page>,
     setup_provider_slot: Option<native_slots::setup::SetupProviderSlot>,
-    model_accounts: Option<ui_state::models::models_page::Accounts>,
-    openrouter_slot: Option<ui_state::models::openrouter_account::Index>,
-    google_slot: Option<ui_state::models::google_account::Index>,
-    chatgpt_slot: Option<ui_state::models::chatgpt_account::Index>,
+    models: ui_state::models::Panels,
     issue_editor: Option<issue_editor::Editor>,
     answers: Vec<heiko_ui_client::bridge::state::agents::NoticeTarget>,
     inbox_slot: Option<inbox::PluginRows>,
@@ -395,33 +405,6 @@ struct Input {
     client_surfaces: client_surfaces::CapturedClientSurfaces,
     viewport: (f32, f32),
     ui_state: heiko_ui_client::bridge::UiStateSnapshot,
-}
-
-macro_rules! capture_slices {
-($state:expr;
-        state: [$($sf:ident = $st:ty),* $(,)?],
-        ws: [$($wf:ident = $wt:ty),* $(,)?],
-        oauth: [$($of:ident = ($ot:ty, $otr:expr, $ol:literal)),* $(,)?],
-    ) => {
-        $(let $sf = <$st>::capture($state);)*
-        $(let $wf = $state.with_workspace(|ws| <$wt>::capture($state, ws));)*
-        $(let $of = {
-            let mut tracker = $otr.lock().expect($ol);
-            let first = <$ot>::capture($state, &tracker);
-            tracker.sync_without_clearing(first.as_ref());
-            <$ot>::capture($state, &tracker)
-        };)*
-    };
-}
-
-macro_rules! mount_if {
-    ($mount:ident, $self:expr;
-        some: [$($sf:ident => $ss:expr),* $(,)?],
-        cond: [$($pf:ident => $pp:expr => $ps:expr),* $(,)?],
-    ) => {
-        $(if $self.$sf.is_some() { $mount($ss); })*
-        $(if $self.$pf.as_ref().is_some_and($pp) { $mount($ps); })*
-    };
 }
 
 macro_rules! impl_typed_window_props {
@@ -551,20 +534,29 @@ const STATE_FLAG_SLOTS: &[(&str, &str, &str)] = &[
         ui_state::models::decide_settings::SLOT,
     ),
     ("agent_keys", "has_entry_slot", agent_keys::SLOT),
+    (
+        "openrouter_account",
+        "has_signin_slot",
+        ui_state::models::openrouter_account::SIGNIN_SLOT,
+    ),
+    (
+        "google_account",
+        "has_signin_slot",
+        ui_state::models::google_account::SIGNIN_SLOT,
+    ),
+    (
+        "chatgpt_account",
+        "has_signin_slot",
+        ui_state::models::chatgpt_account::SIGNIN_SLOT,
+    ),
 ];
 
 impl Input {
     fn capture(
         state: &RuneShellState,
         viewport: (f32, f32),
-        ctx: Option<CaptureContext<'_>>,
+        inspector_drawer_open: bool,
     ) -> Self {
-        let ctx = ctx.unwrap_or(CaptureContext {
-            inspector_drawer_open: false,
-            openrouter_signin: &state.openrouter_signin,
-            google_signin: &state.google_signin,
-            chatgpt_signin: &state.chatgpt_signin,
-        });
         let viewport = if state.phone_preview {
             (390.0, 844.0)
         } else {
@@ -584,21 +576,17 @@ impl Input {
                 let selected_run_id = selected_run.map(|run| run.id.clone());
                 (workspace.route().clone(), run_header, selected_run_id)
             });
-        capture_slices!(state;
-            state: [
-                transcript_text_slot = native_slots::transcript_text::TranscriptText,
-                transcript_tools_slot = native_slots::transcript_tools::TranscriptTools,
-                plugin_details_settings = native_slots::agents::PluginDetailsSettingsSlot,
-            ],
-            ws: [
-                phones_pairing_slot = native_slots::phones_management::PhonesManagement,
-            ],
-            oauth: [
-                openrouter_slot = (ui_state::models::openrouter_account::Index, ctx.openrouter_signin, "openrouter signin tracker"),
-                google_slot = (ui_state::models::google_account::Index, ctx.google_signin, "google signin tracker"),
-                chatgpt_slot = (ui_state::models::chatgpt_account::Index, ctx.chatgpt_signin, "chatgpt signin tracker"),
-            ],
-        );
+        let transcript_text_slot =
+            native_slots::transcript_text::TranscriptText::capture(state);
+        let transcript_tools_slot =
+            native_slots::transcript_tools::TranscriptTools::capture(state);
+        let plugin_details_settings =
+            native_slots::agents::PluginDetailsSettingsSlot::capture(state);
+        let phones_pairing_slot = state.with_workspace(|ws| {
+            native_slots::phones_management::PhonesManagement::capture(
+                state, ws,
+            )
+        });
         let selected_inspector_section = state
             .inspector_selected
             .as_ref()
@@ -607,13 +595,18 @@ impl Input {
         let inspector_slot = native_slots::inspector::Inspector::capture(
             state,
             allows_inspector,
-            ctx.inspector_drawer_open,
+            inspector_drawer_open,
             selected_inspector_section,
         );
         let client_surfaces =
             client_surfaces::CapturedClientSurfaces::capture(state);
-        let (mut ui_state, inbox, issue_editor, answers) =
-            ui_state::capture(state, viewport, ctx.inspector_drawer_open);
+        let ui_state::Captured {
+            snapshot: mut ui_state,
+            models,
+            inbox,
+            editor: issue_editor,
+            answers,
+        } = ui_state::capture(state, viewport, inspector_drawer_open);
         let (inbox_slot, inbox_preview_slot) = inbox
             .map(|page| (page.notices, page.preview))
             .unwrap_or_default();
@@ -645,9 +638,6 @@ impl Input {
                 native_slots::settings::Page::capture(state, &route, owner)
             })
             .flatten();
-        let model_accounts = ui_state::models::models_page::Accounts::capture(
-            state, &route, owner,
-        );
         let setup_provider_slot =
             native_slots::setup::SetupProviderSlot::capture(
                 state, &route, owner,
@@ -659,10 +649,7 @@ impl Input {
             selected_run_id,
             settings_slot,
             setup_provider_slot,
-            model_accounts,
-            openrouter_slot,
-            google_slot,
-            chatgpt_slot,
+            models,
             issue_editor,
             answers,
             inbox_slot,
@@ -715,24 +702,45 @@ impl Input {
         {
             mount(native_slots::widgets::TRANSCRIPT_FOOTER_SLOT);
         }
-        mount_if!(mount, self;
-                            some: [
-                                settings_slot => native_slots::settings::SLOT,
-                                model_accounts => ui_state::models::models_page::ACCOUNTS,
-                                setup_provider_slot => native_slots::setup::SLOT,
-                                plugin_details_settings => native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
-        inbox_preview_slot => native_slots::inbox::BODY,
-        inbox_slot => native_slots::inbox::PLUGIN_ROWS,
-                            ],
-                            cond: [
-                inbox_preview_slot => |s| s.reply_run().is_some() => native_slots::inbox::REPLY,
-                                inspector_slot => |s| s.has_panel_body() => native_slots::inspector::PANEL_SLOT,
-                                phones_pairing_slot => |s| s.has_pairing_slot() => native_slots::phones_management::PAIRING_SLOT,
-                                openrouter_slot => |s| s.view.has_signin_slot => ui_state::models::openrouter_account::SIGNIN_SLOT,
-                                google_slot => |s| s.view.has_signin_slot => ui_state::models::google_account::SIGNIN_SLOT,
-                                chatgpt_slot => |s| s.view.has_signin_slot => ui_state::models::chatgpt_account::SIGNIN_SLOT,
-                            ],
-                        );
+        for (needed, slot) in [
+            (self.settings_slot.is_some(), native_slots::settings::SLOT),
+            (
+                self.models.accounts.is_some(),
+                ui_state::models::models_page::ACCOUNTS,
+            ),
+            (
+                self.setup_provider_slot.is_some(),
+                native_slots::setup::SLOT,
+            ),
+            (
+                self.plugin_details_settings.is_some(),
+                native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
+            ),
+            (self.inbox_preview_slot.is_some(), native_slots::inbox::BODY),
+            (self.inbox_slot.is_some(), native_slots::inbox::PLUGIN_ROWS),
+            (
+                self.inbox_preview_slot
+                    .as_ref()
+                    .is_some_and(|s| s.reply_run().is_some()),
+                native_slots::inbox::REPLY,
+            ),
+            (
+                self.inspector_slot
+                    .as_ref()
+                    .is_some_and(|s| s.has_panel_body()),
+                native_slots::inspector::PANEL_SLOT,
+            ),
+            (
+                self.phones_pairing_slot
+                    .as_ref()
+                    .is_some_and(|s| s.has_pairing_slot()),
+                native_slots::phones_management::PAIRING_SLOT,
+            ),
+        ] {
+            if needed {
+                mount(slot);
+            }
+        }
         slot_mounts.collect_dynamic_mounts(self, &mut mounts);
         mounts
     }
@@ -770,13 +778,6 @@ pub(crate) struct Live {
     installation: u64,
     input: Option<Input>,
     mounts: SliceMounts,
-    openrouter_signin:
-        Arc<Mutex<ui_state::models::openrouter_account::Tracker>>,
-    google_signin: Arc<Mutex<ui_state::models::google_account::Tracker>>,
-    chatgpt_signin: Arc<Mutex<ui_state::models::chatgpt_account::Tracker>>,
-    decide_key_entry:
-        Arc<Mutex<ui_state::models::decide_settings::KeyEntryState>>,
-    agent_keys_entry: Arc<Mutex<agent_keys::KeyEntryState>>,
     navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
     transcript_scroll: Arc<Mutex<native_slots::widgets::TranscriptScrollState>>,
     history_selected: Option<(Option<String>, String)>,
@@ -821,11 +822,6 @@ impl Live {
             installation,
             input: None,
             mounts: SliceMounts::default(),
-            openrouter_signin: Default::default(),
-            google_signin: Default::default(),
-            chatgpt_signin: Default::default(),
-            decide_key_entry: Default::default(),
-            agent_keys_entry: Default::default(),
             navigation_scroll: NAVIGATION_LISTS
                 .into_iter()
                 .map(|key| (key, Arc::new(Mutex::new(0.0))))
@@ -845,14 +841,6 @@ impl Live {
             scoped_mounts: BTreeMap::new(),
             model_accounts: BTreeMap::new(),
         }
-    }
-
-    fn attach_account_trackers(&mut self, state: &RuneShellState) {
-        self.openrouter_signin = Arc::clone(&state.openrouter_signin);
-        self.google_signin = Arc::clone(&state.google_signin);
-        self.chatgpt_signin = Arc::clone(&state.chatgpt_signin);
-        self.decide_key_entry = Arc::clone(&state.decide_key_entry);
-        self.agent_keys_entry = Arc::clone(&state.agent_keys_entry);
     }
 
     fn into_prepared(self) -> Prepared {
@@ -896,15 +884,9 @@ impl Live {
                     !matches!(k, ScopedMountKey::InspectorPanel(_))
                 });
             }
-            let ctx = CaptureContext {
-                inspector_drawer_open: current
-                    .overlays
-                    .contains(native_slots::inspector::DRAWER),
-                openrouter_signin: &current.openrouter_signin,
-                google_signin: &current.google_signin,
-                chatgpt_signin: &current.chatgpt_signin,
-            };
-            let input = Input::capture(state, frame.viewport, Some(ctx));
+            let drawer =
+                current.overlays.contains(native_slots::inspector::DRAWER);
+            let input = Input::capture(state, frame.viewport, drawer);
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live)
         })
@@ -996,7 +978,7 @@ impl Live {
         );
         if self.has_native_slot(ui_state::models::models_page::ACCOUNTS)
             && let Some(accounts) =
-                input.and_then(|i| i.model_accounts.as_ref())
+                input.and_then(|i| i.models.accounts.as_ref())
         {
             accounts.reconcile(state, inst, &mut self.model_accounts);
         } else {
@@ -1421,11 +1403,11 @@ impl Live {
                 native_slots::models::draw_decide_key_entry(
                     state,
                     child_frame,
-                    &self.decide_key_entry,
+                    &state.decide_key_entry,
                 )
             }
             agent_keys::SLOT => {
-                agent_keys::draw(state, child_frame, &self.agent_keys_entry)
+                agent_keys::draw(state, child_frame, &state.agent_keys_entry)
             }
             native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT => {
                 let heiko_ui_state::route::Route::Issue { issue: id } =
@@ -1482,7 +1464,7 @@ impl Live {
             ),
             ui_state::models::models_page::ACCOUNTS => {
                 Some(native_slots::models::draw_accounts(
-                    input?.model_accounts.as_ref()?,
+                    input?.models.accounts.as_ref()?,
                     state,
                     child_frame,
                     &self.model_accounts,
@@ -1496,26 +1478,26 @@ impl Live {
             }
             ui_state::models::openrouter_account::SIGNIN_SLOT => {
                 native_slots::models::draw_oauth_signin_slot(
-                    input?.openrouter_slot.as_ref()?,
+                    input?.models.openrouter.as_ref()?,
                     state,
                     child_frame,
-                    &self.openrouter_signin,
+                    &state.openrouter_signin,
                 )
             }
             ui_state::models::google_account::SIGNIN_SLOT => {
                 native_slots::models::draw_oauth_signin_slot(
-                    input?.google_slot.as_ref()?,
+                    input?.models.google.as_ref()?,
                     state,
                     child_frame,
-                    &self.google_signin,
+                    &state.google_signin,
                 )
             }
             ui_state::models::chatgpt_account::SIGNIN_SLOT => {
                 native_slots::models::draw_oauth_signin_slot(
-                    input?.chatgpt_slot.as_ref()?,
+                    input?.models.chatgpt.as_ref()?,
                     state,
                     child_frame,
-                    &self.chatgpt_signin,
+                    &state.chatgpt_signin,
                 )
             }
             _ => draw_input_slot!(
@@ -2163,7 +2145,7 @@ impl Live {
                     if let Some(tx) = tx {
                         crate::effect::apply_rune_effects(effects, tx);
                     }
-                    self.sync_account_trackers(state);
+                    sync_account_trackers(state);
                     if state.transcript_jump_to_latest {
                         let mut scroll = self
                             .transcript_scroll
@@ -2193,32 +2175,7 @@ impl Live {
                 apply_navigation_effect(state, &effect);
             }
         }
-        self.sync_account_trackers(state);
-    }
-
-    fn sync_account_trackers(&self, state: &mut RuneShellState) {
-        macro_rules! sync_oauth {
-            ($($field:ident => ($index:ty, $label:literal)),* $(,)?) => {
-                $({
-                    let mut tracker = self.$field.lock().expect($label);
-                    let index = <$index>::capture(state, &tracker);
-                    tracker.sync(state, index.as_ref());
-                })*
-            };
-        }
-        sync_oauth!(
-            openrouter_signin => (ui_state::models::openrouter_account::Index, "openrouter signin tracker"),
-            google_signin => (ui_state::models::google_account::Index, "google signin tracker"),
-            chatgpt_signin => (ui_state::models::chatgpt_account::Index, "chatgpt signin tracker"),
-        );
-        self.decide_key_entry
-            .lock()
-            .expect("decide key entry state")
-            .reconcile(state);
-        self.agent_keys_entry
-            .lock()
-            .expect("agent keys entry state")
-            .reconcile(state);
+        sync_account_trackers(state);
     }
 
     fn activation_allowed(&self, state: &RuneShellState) -> bool {
@@ -2860,7 +2817,7 @@ end }
         );
         let mut old =
             Live::new(Root::load(program, "client".into()).unwrap(), 9001);
-        old.refresh(&state, Input::capture(&state, (390.0, 844.0), None))
+        old.refresh(&state, Input::capture(&state, (390.0, 844.0), false))
             .unwrap();
         let rendered = old.rendered.as_ref().unwrap();
         assert_eq!(rendered.frame.bindings.len(), 1);
