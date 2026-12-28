@@ -713,3 +713,65 @@ fn failed_resume_input_never_starts_or_replaces_the_prior_answer() {
         assert_eq!(store.timeline(&done.run.0).await.unwrap(), timeline);
     });
 }
+
+/// Once the driver has a receipt, even an error returned instead of that
+/// receipt must leave the successful write alone.
+#[test]
+fn a_late_driver_error_cannot_replace_the_committed_answer() {
+    use heiko_agent::{
+        agent::Compacted,
+        runner::{
+            RunResult,
+            driver::{IdleRun, Kernel, Loop, LoopRun},
+        },
+    };
+    use heiko_store::StoreError;
+
+    struct FailAfterFinish;
+
+    #[async_trait]
+    impl Loop for FailAfterFinish {
+        async fn run<'run>(
+            &self,
+            run: LoopRun<'run>,
+        ) -> Result<RunResult<'run>, StoreError> {
+            let finished = Kernel.run(run).await?;
+            assert_eq!(finished.outcome().text, "committed");
+            Err(StoreError::Database(
+                std::io::Error::other("late error").into(),
+            ))
+        }
+
+        async fn compact_idle(
+            &self,
+            run: IdleRun,
+        ) -> Result<Option<Compacted>, StoreError> {
+            run.compact_idle().await
+        }
+    }
+
+    block_on_io(async {
+        let store = FaultyStore::wrap(memory_store().await);
+        let agent =
+            Agent::new(ScriptedModel::new().turn(|t| t.text("committed")))
+                .with_loop(std::sync::Arc::new(FailAfterFinish));
+        let run = agent.start("ask", &store.as_store());
+        let id = run.id();
+        let error = run.outcome().await.unwrap_err();
+        assert!(error.to_string().contains("late error"));
+        assert_eq!(
+            store
+                .calls()
+                .into_iter()
+                .filter(|op| *op == StoreOp::FinishRun)
+                .count(),
+            1
+        );
+        assert_eq!(
+            store.inner().run(&id.0).await.unwrap().unwrap().completion,
+            Some(Completion::Done {
+                text: "committed".into()
+            })
+        );
+    });
+}

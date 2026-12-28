@@ -53,7 +53,7 @@ impl CliBackend for Antigravity {
     /// `agy` takes the prompt as an argument and has no flag for a system
     /// prompt: a new conversation's first prompt carries it.
     fn invocation(
-        session: &ExternalRunSession,
+        session: &ExternalRunSession<'_>,
         conversation_id: Option<&str>,
         prompt: &str,
         first: bool,
@@ -88,7 +88,7 @@ impl CliBackend for Antigravity {
     async fn on_line(
         turn: &mut Turn,
         line: &str,
-        session: &mut ExternalRunSession,
+        session: &mut ExternalRunSession<'_>,
         reported: &mut Reported,
     ) -> Result<(), StoreError> {
         let Some(event) = parse_line(line) else {
@@ -167,7 +167,7 @@ impl CliBackend for Antigravity {
 
     fn unstreamed_text(
         turn: Turn,
-        _session: &ExternalRunSession,
+        _session: &ExternalRunSession<'_>,
     ) -> Option<String> {
         turn.final_response.filter(|_| !turn.streamed_any_text)
     }

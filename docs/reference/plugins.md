@@ -377,9 +377,9 @@ start run
        ├─ before_request (each)          → the turn's effort
        ├─ respond                        (overflow → rewrite_context(Overflow), retry once)
        ├─ tool calls: before_tool → run → after_tool_result
-       ├─ store the turn
-       ├─ no calls? before_stop (each) → Continue(text) adds a user message
-       ├─ limits / cancel / steering
+       ├─ store the closed turn, then check limits and cancellation
+       ├─ TurnEnd → accept one steer if the run continues
+       ├─ plain reply without a steer? before_stop → Continue(text) adds a user message
        └─ rewrite_context(TurnEnd)       → store, rewritten (each), next request goes in full
   ├─ store the outcome
   └─ PluginRun::finish (each)

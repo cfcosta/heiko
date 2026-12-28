@@ -778,7 +778,7 @@ async fn run_task(
     }
     let resumed = matches!(launch, Launch::Resume(_));
     let id = launch.id().clone();
-    let (record, turns_before, text_format) = match launch {
+    let (mut record, turns_before, text_format) = match launch {
         Launch::New { format, .. } => {
             store
                 .create_run(&NewRun {
@@ -841,7 +841,7 @@ async fn run_task(
             Ok(records) => records,
             Err(error) => {
                 return Err(
-                    fail_start(&record, &mut plugins, &history, error).await
+                    fail_start(record, &mut plugins, &history, error).await
                 );
             }
         };
@@ -860,7 +860,7 @@ async fn run_task(
                     message: crate::error::describe(&error),
                 };
                 return Err(
-                    fail_start(&record, &mut plugins, &history, error).await
+                    fail_start(record, &mut plugins, &history, error).await
                 );
             }
         }
@@ -892,7 +892,7 @@ async fn run_task(
         idle: false,
     };
     let start = |input, history| Start {
-        record: record.clone(),
+        record: &mut record,
         agent: agent.0.name.clone(),
         input,
         with_input,
@@ -932,7 +932,7 @@ async fn run_task(
             Ok(result) => result,
             Err(error) => return Err(record.fail(error.into()).await),
         };
-        return Ok(result.0);
+        return Ok(result.outcome);
     }
 
     let mut tools = Vec::new();
@@ -943,7 +943,7 @@ async fn run_task(
                 Ok(schema) => Arc::new(schema),
                 Err(error) => {
                     return Err(fail_start(
-                        &record,
+                        record,
                         &mut sink.plugins,
                         &history,
                         error,
@@ -964,13 +964,9 @@ async fn run_task(
         Ok(session) => session,
         Err(error) => {
             let error = AgentError::Llm(error);
-            return Err(fail_start(
-                &record,
-                &mut sink.plugins,
-                &history,
-                error,
-            )
-            .await);
+            return Err(
+                fail_start(record, &mut sink.plugins, &history, error).await
+            );
         }
     };
     let context_blocks = plan.context.len();
@@ -1001,13 +997,13 @@ async fn run_task(
         // ending was stored before.
         Err(error) => return Err(record.fail(error.into()).await),
     };
-    Ok(result.0)
+    Ok(result.outcome)
 }
 
 /// Fails a run that could not start: its record, then the `finish` of
 /// each plugin that started, with the failure as the run's stop.
 async fn fail_start(
-    record: &RunRecord,
+    record: RunRecord,
     plugins: &mut [ActivePlugin],
     transcript: &[Message],
     error: AgentError,

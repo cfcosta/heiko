@@ -1,29 +1,41 @@
-//! The runner and its supervisor share one successful terminal write.
-//! A failed write leaves the cell open so the supervisor can record the
-//! failure. A later error never overwrites an answer that reached disk.
+//! The supervisor owns the run's single terminal write. A driver borrows
+//! it exclusively until it returns, so a failed write can be retried by the
+//! supervisor and a successful write can never be overwritten.
 
-use std::sync::{Arc, Mutex};
+use std::marker::PhantomData;
 
 use heiko_store::{Completion, ResumePoint, Store, StoreError};
-use tokio::sync::OnceCell;
 
 use crate::{agent::AgentError, tool::RunId};
 
-#[derive(Clone)]
-pub(crate) struct RunRecord(Arc<Turn>);
-
-struct Turn {
+pub(crate) struct RunRecord {
     store: Store,
     run: RunId,
     model: String,
-    /// Rollback belongs to a claimed resume only until its input is durable.
-    rollback: Mutex<Option<ResumePoint>>,
-    stored: OnceCell<()>,
+    phase: Phase,
 }
+
+enum Phase {
+    /// A claimed resume can roll back until the first input commits.
+    Reopening(ResumePoint),
+    Running,
+    Finished,
+}
+
+/// Proof that this particular borrow wrote its completion. The lifetime
+/// is invariant so a driver cannot substitute another run's receipt, even
+/// one that lives longer. Only a successful terminal write creates one.
+#[derive(Debug)]
+pub(crate) struct Committed<'run>(PhantomData<fn(&'run ()) -> &'run ()>);
 
 impl RunRecord {
     pub(crate) fn running(store: Store, run: RunId, model: &str) -> Self {
-        Self::new(store, run, model, None)
+        Self {
+            store,
+            run,
+            model: model.into(),
+            phase: Phase::Running,
+        }
     }
 
     pub(crate) fn reopened(
@@ -32,61 +44,43 @@ impl RunRecord {
         model: &str,
         before: ResumePoint,
     ) -> Self {
-        Self::new(store, run, model, Some(before))
+        Self {
+            phase: Phase::Reopening(before),
+            ..Self::running(store, run, model)
+        }
     }
 
-    fn new(
-        store: Store,
-        run: RunId,
-        model: &str,
-        rollback: Option<ResumePoint>,
-    ) -> Self {
-        Self(Arc::new(Turn {
-            store,
-            run,
-            model: model.into(),
-            rollback: Mutex::new(rollback),
-            stored: OnceCell::new(),
-        }))
-    }
-
-    pub(super) fn input_stored(&self) {
-        self.0.rollback.lock().expect("not poisoned").take();
-    }
-
-    async fn write(
-        &self,
-        model: &str,
-        completion: &Completion,
-    ) -> Result<(), StoreError> {
-        self.0
-            .stored
-            .get_or_try_init(|| {
-                self.0.store.finish_run(&self.0.run.0, model, completion)
-            })
-            .await
-            .map(|_| ())
+    pub(super) fn input_stored(&mut self) {
+        self.phase = Phase::Running;
     }
 
     pub(crate) async fn end(
-        &self,
+        &mut self,
         completion: Completion,
-    ) -> Result<(), StoreError> {
-        self.write(&self.0.model, &completion).await
+    ) -> Result<Committed<'_>, StoreError> {
+        self.store
+            .finish_run(&self.run.0, &self.model, &completion)
+            .await?;
+        self.phase = Phase::Finished;
+        Ok(Committed(PhantomData))
     }
 
-    pub(crate) async fn fail(&self, error: AgentError) -> AgentError {
-        let prior = self.0.rollback.lock().expect("not poisoned").take();
-        let write = match prior {
-            Some(prior) => self.write(&prior.model, &prior.completion).await,
-            None => {
-                self.end(Completion::Failed {
+    pub(crate) async fn fail(self, error: AgentError) -> AgentError {
+        let (model, completion) = match self.phase {
+            Phase::Finished => return error,
+            Phase::Reopening(prior) => (prior.model, prior.completion),
+            Phase::Running => (
+                self.model,
+                Completion::Failed {
                     error: error.to_string(),
                     partial: None,
-                })
-                .await
-            }
+                },
+            ),
         };
-        write.err().map_or(error, AgentError::Store)
+        self.store
+            .finish_run(&self.run.0, &model, &completion)
+            .await
+            .err()
+            .map_or(error, AgentError::Store)
     }
 }

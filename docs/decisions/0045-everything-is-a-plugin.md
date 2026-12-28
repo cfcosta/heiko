@@ -498,8 +498,10 @@ Each step lands on main by itself and leaves heiko working.
     `RunningSession`. Each `advance` consumes that session and returns
     either the next live session or its stored result. Drivers can observe
     the history between steps. Only the session can commit a turn or
-    choose its final stop reason. `Kernel`
-    is heiko-agent's runner; an `Agent` drives with it unless given
+    choose its final stop reason. The driver must return the
+    `RunResult<'run>` of its own `LoopRun<'run>`. An idle compaction
+    receives a separate `IdleRun`. `Kernel` is heiko-agent's runner.
+    An `Agent` drives with it unless given
     another (`Agent::with_loop`), and a run's sub-agents with its
     agent's. `heiko_ui_plugin::loop_::LOOP` is the slot, and the host
     builds its agent over `SlotLoop`, which asks the slot as each run

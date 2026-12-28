@@ -14,7 +14,7 @@ use super::{History, RunResult, Runner, sink::Start};
 use crate::agent::Compacted;
 
 /// A run with its prepared initial input. A loop takes ownership once.
-pub struct LoopRun(pub(crate) Runner, pub(crate) Start);
+pub struct LoopRun<'run>(pub(crate) Runner, pub(crate) Start<'run>);
 
 /// An idle run has no input, model turn or completion to drive.
 pub struct IdleRun(pub(crate) Runner, pub(crate) History, pub(crate) u32);
@@ -22,14 +22,14 @@ pub struct IdleRun(pub(crate) Runner, pub(crate) History, pub(crate) u32);
 /// A turn either yields the same session for the next turn or commits its
 /// terminal result. Only the first case can be advanced again.
 #[must_use]
-pub enum Step {
-    Continue(RunningSession),
-    Finished(RunResult),
+pub enum Step<'run> {
+    Continue(RunningSession<'run>),
+    Finished(RunResult<'run>),
 }
 
-impl LoopRun {
+impl<'run> LoopRun<'run> {
     /// Commit the initial input and offer inherited history for a rewrite.
-    pub async fn begin(self) -> Result<RunningSession, StoreError> {
+    pub async fn begin(self) -> Result<RunningSession<'run>, StoreError> {
         self.0.begin(self.1).await
     }
 }
@@ -41,14 +41,16 @@ impl IdleRun {
     }
 }
 
-/// Drives runs. A filler must keep the runner's invariants: one stored
-/// write per turn, every tool call answered, nothing asked after a
-/// cancel, the run's events in their grammar. `heiko_agent::testing`
-/// checks a filler against them.
+/// A driver chooses when to advance. The session owns persistence,
+/// cancellation, tool pairing and event ordering. A successful driver
+/// must return the result of the run it received.
 #[async_trait]
 pub trait Loop: Send + Sync {
     /// Drives `run` from its initial input to completion.
-    async fn run(&self, run: LoopRun) -> Result<RunResult, StoreError>;
+    async fn run<'run>(
+        &self,
+        run: LoopRun<'run>,
+    ) -> Result<RunResult<'run>, StoreError>;
 
     /// Offers an idle run's transcript for a rewrite, and stops.
     async fn compact_idle(
@@ -63,7 +65,10 @@ pub struct Kernel;
 
 #[async_trait]
 impl Loop for Kernel {
-    async fn run(&self, run: LoopRun) -> Result<RunResult, StoreError> {
+    async fn run<'run>(
+        &self,
+        run: LoopRun<'run>,
+    ) -> Result<RunResult<'run>, StoreError> {
         let mut session = run.begin().await?;
         loop {
             match session.advance().await? {

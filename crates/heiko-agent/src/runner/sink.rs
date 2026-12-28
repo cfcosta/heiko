@@ -53,8 +53,8 @@ pub(crate) struct RunSink {
 }
 
 /// A prepared input and all rows that must commit with it.
-pub(crate) struct Start {
-    pub record: RunRecord,
+pub(crate) struct Start<'run> {
+    pub record: &'run mut RunRecord,
     pub agent: Arc<str>,
     pub input: UserContent,
     pub with_input: Vec<Entry>,
@@ -64,28 +64,28 @@ pub(crate) struct Start {
 
 /// Created by a successful input write and consumed by completion. Counts
 /// apply to this start alone. Events continue the run's original numbering.
-pub(crate) struct Session {
-    record: RunRecord,
+pub(crate) struct Session<'run> {
+    record: &'run mut RunRecord,
     pub history: History,
     pub own: Usage,
     turns_before: u32,
     pub taken: u32,
 }
 
-impl Session {
+impl Session<'_> {
     pub fn turn(&self) -> u32 {
         self.turns_before + self.taken
     }
 }
 
 impl RunSink {
-    pub(crate) async fn begin(
+    pub(crate) async fn begin<'run>(
         &mut self,
-        start: Start,
+        start: Start<'run>,
         timestamp: u64,
         own: Usage,
         handles: &[crate::symbolic_io::ExternalizedHandle],
-    ) -> Result<Session, StoreError> {
+    ) -> Result<Session<'run>, StoreError> {
         let Start {
             record,
             agent,
@@ -137,7 +137,10 @@ impl RunSink {
         self.persist_entries(entries, usage, 0).await
     }
 
-    pub(crate) async fn start_turn(&mut self, session: &mut Session) -> u32 {
+    pub(crate) async fn start_turn(
+        &mut self,
+        session: &mut Session<'_>,
+    ) -> u32 {
         session.taken += 1;
         let turn = session.turn();
         self.emit(RunEvent::TurnStart {
@@ -197,7 +200,7 @@ impl RunSink {
     /// empty cut still costs a turn, but contributes no assistant row.
     pub(crate) async fn commit_turn(
         &mut self,
-        session: &mut Session,
+        session: &mut Session<'_>,
         turn: Option<ClosedTurn>,
         usage: &Usage,
         handles: &[crate::symbolic_io::ExternalizedHandle],
@@ -221,7 +224,11 @@ impl RunSink {
         Ok(())
     }
 
-    pub(crate) async fn end_turn(&mut self, session: &Session, usage: Usage) {
+    pub(crate) async fn end_turn(
+        &mut self,
+        session: &Session<'_>,
+        usage: Usage,
+    ) {
         self.emit(RunEvent::TurnEnd {
             run: self.run.clone(),
             turn: session.turn(),
@@ -360,12 +367,12 @@ impl RunSink {
     /// Ends the run with `stop`: persists any pending plugin charges, records
     /// the ending in `record`, emits `RunEnd`, runs every plugin's `finish`,
     /// flushes post-finish charges/reports, and constructs [`RunResult`].
-    pub(crate) async fn finish_run(
+    pub(crate) async fn finish_run<'run>(
         mut self,
-        session: Session,
+        session: Session<'run>,
         stop: StopReason,
         request: Settings,
-    ) -> Result<RunResult, StoreError> {
+    ) -> Result<RunResult<'run>, StoreError> {
         let Session {
             record,
             history,
@@ -389,7 +396,7 @@ impl RunSink {
                 partial: Some(text.clone()),
             },
         };
-        record.end(completion).await?;
+        let receipt = record.end(completion).await?;
         self.emit(RunEvent::RunEnd {
             run: self.run.clone(),
             stop: stop.clone(),
@@ -409,14 +416,17 @@ impl RunSink {
         let finish_reports =
             std::mem::take(&mut *self.reports.lock().expect("not poisoned"));
         let usage = self.total_usage(&own);
-        Ok(RunResult(crate::agent::Outcome {
-            run: self.run.clone(),
-            stop,
-            usage,
-            text,
-            request,
-            finish_reports,
-        }))
+        Ok(RunResult {
+            _receipt: receipt,
+            outcome: crate::agent::Outcome {
+                run: self.run.clone(),
+                stop,
+                usage,
+                text,
+                request,
+                finish_reports,
+            },
+        })
     }
 
     pub(super) fn total_usage(&self, own: &Usage) -> Usage {

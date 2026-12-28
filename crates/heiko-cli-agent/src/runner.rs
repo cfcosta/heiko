@@ -69,7 +69,7 @@ pub trait CliBackend: CliPlugin {
     /// continue, when it has one; `first` is true for the first prompt of
     /// a run that continues no other.
     fn invocation(
-        session: &ExternalRunSession,
+        session: &ExternalRunSession<'_>,
         cli_session: Option<&str>,
         prompt: &str,
         first: bool,
@@ -79,7 +79,7 @@ pub trait CliBackend: CliPlugin {
     fn on_line(
         turn: &mut Self::Turn,
         line: &str,
-        session: &mut ExternalRunSession,
+        session: &mut ExternalRunSession<'_>,
         reported: &mut Reported,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
 
@@ -87,7 +87,7 @@ pub trait CliBackend: CliPlugin {
     /// before did not stream it.
     fn unstreamed_text(
         turn: Self::Turn,
-        session: &ExternalRunSession,
+        session: &ExternalRunSession<'_>,
     ) -> Option<String>;
 }
 
@@ -108,10 +108,10 @@ impl<P> CliAgent<P> {
 
 #[async_trait]
 impl<P: CliBackend> ExternalAgent for CliAgent<P> {
-    async fn run(
+    async fn run<'run>(
         &self,
-        mut session: ExternalRunSession,
-    ) -> Result<RunResult, StoreError> {
+        mut session: ExternalRunSession<'run>,
+    ) -> Result<RunResult<'run>, StoreError> {
         let prior_records = session.load_plugin_records(P::NAME).await?;
         let mut cli_session = saved_record_str(&prior_records, P::SESSION_KEY);
         let mut next_prompt = session.input_text();
@@ -154,7 +154,7 @@ impl<P: CliBackend> ExternalAgent for CliAgent<P> {
 impl<P: CliBackend> CliAgent<P> {
     async fn run_one_invocation(
         &self,
-        session: &mut ExternalRunSession,
+        session: &mut ExternalRunSession<'_>,
         invocation: Invocation,
         cli_session: &mut Option<String>,
     ) -> Result<(Usage, StopReason), StoreError> {

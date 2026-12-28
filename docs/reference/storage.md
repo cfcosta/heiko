@@ -30,7 +30,16 @@ than its records keeps it in a SQLite file of its own, under
 repository is one, as `heiko-issues` and `heiko-memory` use
 ([plugins.md](plugins.md)).
 
-- **A run** is a flat list of messages.
+- **A run** has an append-only log of messages and records. Replaying
+  the log builds a `heiko_store::Transcript` with stable message IDs and
+  an index of exchanges. Its flat rows retain the existing wire format.
+  A user prompt and a plain assistant reply each occupy one row. An
+  assistant with tools owns exactly one result per call, in any arrival
+  order. `Exchange::calls()` yields those pairs in call order.
+- **An interruption** can retain undispatched provider fragments with
+  no results, or an external tool batch with every outcome recorded.
+  The log keeps these rows for inspection. OpenAI and Google omit the
+  entire interrupted exchange from the next provider request.
 - **A fork** is a run whose `parent_run_id` points at another run. It
   inherits the parent's messages with `seq <= fork_seq`, by reference,
   without copying them.
@@ -48,9 +57,13 @@ repository is one, as `heiko-issues` and `heiko-memory` use
   reference. `null` takes the next message stored after the row: one
   the rewrite made or changed. Only those are stored again, so a
   rewrite costs what it changed, not a copy of the whole transcript.
-  `Store::transcript` replays the rewrites and starts with the latest
-  one. `Store::timeline` keeps everything as it happened, with each
-  rewrite in place and without the messages it made.
+  `Store::transcript` parses the log at each edit boundary and at its
+  end. A retained result must still belong to its original call, even if
+  a later turn reused its ID and tool name. Replacing an assistant to
+  prune a batch preserves the original arguments of each retained call.
+  A malformed exchange or edit returns `StoreError::CorruptHistory`.
+  `Store::timeline` keeps everything as it happened, with each rewrite in
+  place and without the messages it made.
 - **A plugin record** is a row with `kind = 'plugin'`, naming its
   plugin. It is never part of the transcript. `Store::records` reads a
   plugin's records along a run's fork chain.

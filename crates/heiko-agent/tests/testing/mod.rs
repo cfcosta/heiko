@@ -42,7 +42,10 @@ pub struct Stepwise;
 
 #[async_trait]
 impl Loop for Stepwise {
-    async fn run(&self, run: LoopRun) -> Result<RunResult, StoreError> {
+    async fn run<'run>(
+        &self,
+        run: LoopRun<'run>,
+    ) -> Result<RunResult<'run>, StoreError> {
         let mut session = run.begin().await?;
         let mut turn = session.turn();
         loop {

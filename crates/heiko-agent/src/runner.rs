@@ -173,26 +173,29 @@ pub(crate) struct Runner {
 /// An outcome already committed by this run. A driver can inspect it and
 /// hand it back, but cannot construct a completion or change its session.
 #[derive(Debug)]
-pub struct RunResult(pub(crate) crate::agent::Outcome);
+pub struct RunResult<'run> {
+    pub(crate) outcome: crate::agent::Outcome,
+    _receipt: crate::record::Committed<'run>,
+}
 
-impl RunResult {
+impl RunResult<'_> {
     pub fn outcome(&self) -> &crate::agent::Outcome {
-        &self.0
+        &self.outcome
     }
 }
 
 /// A live session owns its driver, history, accounting and remaining budget.
 /// [`Self::advance`] consumes the only right to perform another turn.
 #[must_use]
-pub struct RunningSession {
+pub struct RunningSession<'run> {
     runner: Box<Runner>,
     started: Instant,
     started_at: Timestamp,
-    state: Session,
+    state: Session<'run>,
     continuations: u32,
 }
 
-impl RunningSession {
+impl<'run> RunningSession<'run> {
     /// The last turn taken, counting the turns before this start.
     pub fn turn(&self) -> u32 {
         self.state.turn()
@@ -207,10 +210,10 @@ impl RunningSession {
 impl Runner {
     /// Commits the input before announcing the session. A resumed
     /// transcript can then be shortened before the first model turn.
-    async fn begin(
+    async fn begin<'run>(
         mut self,
-        mut start: Start,
-    ) -> Result<RunningSession, StoreError> {
+        mut start: Start<'run>,
+    ) -> Result<RunningSession<'run>, StoreError> {
         let started = Instant::now();
         let mut own = Usage::default();
         if let Some(budget) =
@@ -270,10 +273,10 @@ impl Runner {
     }
 }
 
-impl RunningSession {
+impl<'run> RunningSession<'run> {
     /// Take one turn. A terminal decision commits its own history and stop
     /// reason before the driver observes the result.
-    pub async fn advance(mut self) -> Result<driver::Step, StoreError> {
+    pub async fn advance(mut self) -> Result<driver::Step<'run>, StoreError> {
         let Some(stop) = self.perform_turn().await? else {
             return Ok(driver::Step::Continue(self));
         };

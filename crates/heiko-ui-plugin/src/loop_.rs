@@ -47,7 +47,10 @@ impl SlotLoop {
 
 #[async_trait]
 impl Loop for SlotLoop {
-    async fn run(&self, run: LoopRun) -> Result<RunResult, StoreError> {
+    async fn run<'run>(
+        &self,
+        run: LoopRun<'run>,
+    ) -> Result<RunResult<'run>, StoreError> {
         self.now().run(run).await
     }
 
@@ -79,7 +82,10 @@ mod tests {
 
     #[async_trait]
     impl Loop for Counting {
-        async fn run(&self, run: LoopRun) -> Result<RunResult, StoreError> {
+        async fn run<'run>(
+            &self,
+            run: LoopRun<'run>,
+        ) -> Result<RunResult<'run>, StoreError> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Kernel.run(run).await
         }

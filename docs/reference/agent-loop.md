@@ -7,12 +7,28 @@ pi, a note says so.
 
 ## One run
 
-What follows, from step 1 to the end, is what heiko-agent's own loop
-does (`runner::driver::Kernel`). An agent can be given another
-(`Agent::with_loop`; heiko's host takes whatever fills `heiko.loop`): it
-drives the same steps, `begin` (1), `turn` (each pass of 2) and `end`
-(3 on), in its own order, and checks itself against the runner's model
-(`heiko_agent::testing::loop_model`).
+The default driver is `runner::driver::Kernel`. A host can install a
+driver with `Agent::with_loop`, including a plugin that fills `heiko.loop`.
+Every driver receives one `LoopRun<'run>` with the prepared prompt and
+history. Its `begin()` commits the prompt and returns a `RunningSession`.
+The driver can inspect `turn()` and `transcript()` between steps.
+
+```rust
+let mut session = run.begin().await?;
+loop {
+    match session.advance().await? {
+        Step::Continue(next) => session = next,
+        Step::Finished(result) => return Ok(result),
+    }
+}
+```
+
+Each step consumes the session. A finished step carries a
+`RunResult<'run>` tied to the same run record by a successful terminal
+write. A driver cannot advance that session again, choose a different
+stop reason, or substitute a result from another run. An `IdleRun` can
+only compact the stored context. The same generated model checks the
+default and stepwise drivers in `heiko_agent::testing::loop_model`.
 
 0. Before the run: store it as `running`, start each plugin in
    registration order (`Plugin::start` may change the input, the
@@ -20,8 +36,9 @@ drives the same steps, `begin` (1), `turn` (each pass of 2) and `end`
    open the session with the resulting settings. A plugin that fails to
    start fails the run, which is stored as `failed`
    ([plugins.md](plugins.md)).
-1. Emit `RunStart`. Append the input as a user message, after any
-   context the plugins added.
+1. Store the input and its plugin records atomically. Include any context
+   the plugins added before the user's words. Then emit `RunStart`. A
+   failed resume before this write restores the prior completion.
 2. **Turn loop:**
    1. Emit `TurnStart`.
    2. Build the request from the run's fixed instructions and tools, the
@@ -30,17 +47,18 @@ drives the same steps, `begin` (1), `turn` (each pass of 2) and `end`
    3. Stream the response. Each `AssistantEvent` is wrapped as a
       `RunEvent::Message*` and delivered to plugins and subscribers, in
       order and awaited.
-   4. Stop reason `error` or `aborted`: emit `TurnEnd` and `RunEnd`,
-      then finish the run with that stop reason. Retryable errors are
-      retried first (see Retries).
-   5. Stop reason `length` while tool calls are pending: fail every
-      pending tool call with an error result asking the model to issue
-      it again with smaller arguments. Then continue.
-   6. Run the tool calls (see Tool execution).
-   7. Persist the turn's messages and usage in one transaction.
+   4. After retries, parse the response. A failed or aborted response
+      becomes an interrupted exchange. Duplicate call IDs within a
+      response also interrupt it before any tool starts.
+   5. If a response hit the output limit with calls pending, give each
+      an error result asking the model to reissue smaller arguments.
+   6. Run the remaining executable calls (see Tool execution).
+   7. Persist the closed turn and its usage in one transaction. A steer
+      that cuts the response before any block finishes still costs a
+      turn. It contributes no empty assistant row.
    8. Check limits and cancellation.
    9. Emit `TurnEnd`.
-   10. Drain the steering queue into the transcript: store the
+   10. If the run is continuing, accept at most one steer. Store the
        message, then emit `Steered`. A steer the run could not store
        stays unread.
    11. No tool calls and no steering: ask each plugin's `before_stop`,
@@ -55,8 +73,20 @@ drives the same steps, `begin` (1), `turn` (each pass of 2) and `end`
        the next request goes in full.
    13. Loop while the model called tools, steering added messages, or a
        plugin continued the run.
-3. Emit `RunEnd`. Set the run's status and result. Then call each
-   plugin's `finish`, before the outcome is returned.
+3. Store the run's completion before emitting `RunEnd`. Call each
+   plugin's `finish` and return the outcome. If the driver subsequently
+   fails, the supervisor preserves the stored completion.
+
+## External agents
+
+The kernel commits the input before handing an `ExternalRunSession` to
+a CLI adapter. Both drivers share the turn counter, history, charge
+ledger, persistence, continuation hooks and completion path. A CLI can
+report results in any order. The session records each started ID once
+per batch and derives the tool name from the start. The last result
+closes the batch. On cancellation, only outstanding calls get an error
+result. Usage reported after the final result is charged without
+advancing the counter again.
 
 ## Tool execution
 

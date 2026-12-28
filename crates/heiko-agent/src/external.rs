@@ -52,10 +52,10 @@ use crate::{
 #[async_trait]
 pub trait ExternalAgent: Send + Sync + 'static {
     /// Drives `session` from its initial input to completion.
-    async fn run(
+    async fn run<'run>(
         &self,
-        session: ExternalRunSession,
-    ) -> Result<RunResult, StoreError>;
+        session: ExternalRunSession<'run>,
+    ) -> Result<RunResult<'run>, StoreError>;
 }
 
 /// Resolves whether a given model ID should run through an [`ExternalAgent`]
@@ -81,9 +81,9 @@ enum CallState {
 }
 
 /// A managed session handed to an external agent after the input commits.
-pub struct ExternalRunSession {
+pub struct ExternalRunSession<'run> {
     sink: RunSink,
-    state: Session,
+    state: Session<'run>,
     settings: Settings,
     input: UserContent,
     working_dir: Option<PathBuf>,
@@ -91,10 +91,10 @@ pub struct ExternalRunSession {
     active: Option<ActiveTurn>,
 }
 
-impl ExternalRunSession {
+impl<'run> ExternalRunSession<'run> {
     pub(crate) async fn begin(
         mut sink: RunSink,
-        start: Start,
+        start: Start<'run>,
         settings: Settings,
         working_dir: Option<PathBuf>,
         resumed: bool,
@@ -489,7 +489,7 @@ impl ExternalRunSession {
     pub async fn finish(
         mut self,
         stop: StopReason,
-    ) -> Result<RunResult, StoreError> {
+    ) -> Result<RunResult<'run>, StoreError> {
         if self.active.is_some() {
             self.end_turn(Usage::default(), &stop).await?;
         }
@@ -570,10 +570,10 @@ mod tests {
 
     #[async_trait]
     impl ExternalAgent for ScriptedExternal {
-        async fn run(
+        async fn run<'run>(
             &self,
-            mut session: ExternalRunSession,
-        ) -> Result<RunResult, StoreError> {
+            mut session: ExternalRunSession<'run>,
+        ) -> Result<RunResult<'run>, StoreError> {
             let prior = session.load_plugin_records("fake-cli").await?;
             let was_resumed = !prior.is_empty();
             session
@@ -759,10 +759,10 @@ mod tests {
         }
         #[async_trait]
         impl ExternalAgent for Parallel {
-            async fn run(
+            async fn run<'run>(
                 &self,
-                mut session: ExternalRunSession,
-            ) -> Result<RunResult, StoreError> {
+                mut session: ExternalRunSession<'run>,
+            ) -> Result<RunResult<'run>, StoreError> {
                 for id in ["a", "b", "a"] {
                     session.tool_start(id, "Read", json!({"path":id})).await;
                 }

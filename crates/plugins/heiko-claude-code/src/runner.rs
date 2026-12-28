@@ -43,7 +43,7 @@ impl CliBackend for ClaudeCode {
     /// `claude` reads the prompt from stdin, and a new session takes the
     /// system prompt as a flag.
     fn invocation(
-        session: &ExternalRunSession,
+        session: &ExternalRunSession<'_>,
         cli_session_id: Option<&str>,
         prompt: &str,
         first: bool,
@@ -81,7 +81,7 @@ impl CliBackend for ClaudeCode {
     async fn on_line(
         turn: &mut Turn,
         line: &str,
-        session: &mut ExternalRunSession,
+        session: &mut ExternalRunSession<'_>,
         reported: &mut Reported,
     ) -> Result<(), StoreError> {
         for event in parse_line(line) {
@@ -154,7 +154,7 @@ impl CliBackend for ClaudeCode {
     /// The final result text, when the last turn streamed no text delta.
     fn unstreamed_text(
         turn: Turn,
-        session: &ExternalRunSession,
+        session: &ExternalRunSession<'_>,
     ) -> Option<String> {
         turn.final_result_text
             .filter(|_| !session.has_active_turn())

@@ -1,5 +1,5 @@
-error[E0599]: no method named `end` found for struct `RunningSession` in the current scope
+error[E0599]: no method named `end` found for struct `RunningSession<'run>` in the current scope
  --> tests/ui/session_owns_history.rs:5:15
   |
 5 |     let _ = a.end(b, StopReason::Stop).await;
-  |               ^^^ method not found in `RunningSession`
+  |               ^^^ method not found in `RunningSession<'_>`

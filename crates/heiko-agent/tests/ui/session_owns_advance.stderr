@@ -1,15 +1,15 @@
 error[E0382]: use of moved value: `session`
  --> tests/ui/session_owns_advance.rs:6:13
   |
-4 | async fn advance_twice(session: RunningSession) {
-  |                        ------- move occurs because `session` has type `RunningSession`, which does not implement the `Copy` trait
+4 | async fn advance_twice(session: RunningSession<'_>) {
+  |                        ------- move occurs because `session` has type `RunningSession<'_>`, which does not implement the `Copy` trait
 5 |     let _ = session.advance().await;
   |                     --------- `session` moved due to this method call
 6 |     let _ = session.advance().await;
   |             ^^^^^^^ value used here after move
   |
-note: `heiko_agent::runner::RunningSession::advance` takes ownership of the receiver `self`, which moves `session`
+note: `heiko_agent::runner::RunningSession::<'run>::advance` takes ownership of the receiver `self`, which moves `session`
  --> src/runner.rs
   |
-  |     pub async fn advance(mut self) -> Result<driver::Step, StoreError> {
+  |     pub async fn advance(mut self) -> Result<driver::Step<'run>, StoreError> {
   |                              ^^^^
