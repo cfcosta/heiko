@@ -234,17 +234,37 @@ impl Host {
                 Ok((RunId(id.into()), record))
             })
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let mut table = self.run_table();
-        Ok(latest
-            .into_iter()
-            .map(|(run, state)| {
-                let publication = table
-                    .entry(&run)
-                    .publication
-                    .get_or_insert_with(|| Arc::new(state));
-                (run, publication.view())
-            })
-            .collect())
+        let restored = {
+            let mut table = self.run_table();
+            latest
+                .into_iter()
+                .map(|(run, state)| {
+                    let publication = table
+                        .entry(&run)
+                        .publication
+                        .get_or_insert_with(|| Arc::new(state));
+                    (run, publication.view())
+                })
+                .collect::<Vec<_>>()
+        };
+        // A crash can separate the session write from its tracker receipt.
+        // Restore outstanding work before interpreting any completion. A live
+        // edit owns the same lock and its newer snapshot always wins.
+        for (run, review) in restored
+            .iter()
+            .filter(|(_, v)| v.ending().is_none())
+            .chain(restored.iter().filter(|(_, v)| v.ending().is_some()))
+        {
+            let Some(change) = published_change(review) else {
+                continue;
+            };
+            let lock = self.shipping_lock(run);
+            let _guard = lock.lock().await;
+            if self.review(run).as_ref() == Some(review) {
+                self.record_publication(run, change).await;
+            }
+        }
+        Ok(restored)
     }
 
     async fn source_for(

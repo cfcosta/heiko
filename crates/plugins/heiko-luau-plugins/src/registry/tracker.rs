@@ -43,7 +43,12 @@ impl WeakRegistry {
         let result = host
             .call_project_hook(&tracker, *owner, &hook, input)
             .await?;
-        if !matches!(hook, Hook::ProjectData) {
+        if !matches!(hook, Hook::ProjectData)
+            && !matches!(
+                (&hook, &result),
+                (Hook::RunPublished, Value::Bool(false))
+            )
+        {
             host.project_changed(*owner);
         }
         Ok(result)
@@ -55,15 +60,21 @@ impl Tracker for WeakRegistry {
         &'a self,
         owner: &'a OwnerId,
         update: Update,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
         Box::pin(async move {
-            let hook = match update {
-                Update::Assigned { .. } => Hook::RunStarted,
-                Update::Published { .. } => Hook::RunPublished,
-            };
-            self.issue_hook(owner, hook, serde_json::json!(update))
-                .await?;
-            Ok(())
+            let input = serde_json::json!(update);
+            match update {
+                Update::Assigned { .. } => {
+                    self.issue_hook(owner, Hook::RunStarted, input).await?;
+                    Ok(true)
+                }
+                Update::Published { .. } => {
+                    let changed = self
+                        .issue_hook(owner, Hook::RunPublished, input)
+                        .await?;
+                    Ok(serde_json::from_value(changed)?)
+                }
+            }
         })
     }
 

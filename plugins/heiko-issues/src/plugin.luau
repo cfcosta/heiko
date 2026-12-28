@@ -1112,10 +1112,11 @@ return heiko.plugin({
 	end),
 	-- The host resolves the session owner before invoking this tracker.
 	run_published = refreshing(function(input, model, env, store)
-		if issues.published(store, heiko.now(env), input) then
+		local changed = issues.published(store, heiko.now(env), input)
+		if changed then
 			store.bump()
 		end
-		return nil
+		return changed
 	end),
 	-- A run that ended by itself with its issue In progress proposes In
 	-- review, with its last words; one with no issue proposes nothing. It

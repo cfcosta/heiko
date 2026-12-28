@@ -170,7 +170,7 @@ impl IssueTracker for TrackerHost {
         &'a self,
         owner: &'a OwnerId,
         update: Update,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
         Box::pin(async move {
             let Update::Assigned { run, issue } = update else {
                 unreachable!("no publications in this model")
@@ -189,7 +189,7 @@ impl IssueTracker for TrackerHost {
                 project: *owner,
                 run,
             });
-            Ok(())
+            Ok(true)
         })
     }
 
@@ -761,7 +761,7 @@ fn only_explicit_assignments_notify_the_tracker() {
 }
 
 #[test]
-fn save_for_later_retries_a_rejected_project_action_into_one_ready_issue() {
+fn save_for_later_retries_a_rejected_action_on_the_personal_tracker() {
     use heiko_ui::host::HostOut;
     use heiko_ui_plugin::points::{AtProject, ISSUES};
     use heiko_ui_state::{WorkspaceEvent, route::Route, update::HostUpdate};
@@ -827,11 +827,11 @@ fn save_for_later_retries_a_rejected_project_action_into_one_ready_issue() {
     };
     assert_eq!(plugin, heiko_luau_plugins::NAME);
     assert_eq!(action["plugin"], heiko_luau_plugins::names::ISSUES);
-    assert_eq!(action["project"], project.to_string());
+    assert_eq!(action["scope"], json!({"owner":project}));
     assert_eq!(action["args"]["text"], DRAFT);
     let request = request.clone();
     // Simulate the contributed plugin going inactive between the click and
-    // host dispatch, using the same project-action handler and request ID.
+    // host dispatch, using the same owner and handler and request ID.
     action["plugin"] = json!("inactive-issue-plugin");
     ui.send(outgoing);
     ui.wait_for(|screen, out| match out {

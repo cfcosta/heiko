@@ -915,6 +915,8 @@ one `repo`, `number`, `url` and `state`. Open and draft pulls also
 carry `checks` and `review`. A `follow_up` means that the forge merged
 while the session still has unpublished work. Apply repeated updates
 to the same pull by repository and number within the owning tracker.
+Return `true` when the tracker changed and `false` for a duplicate.
+Heiko replays saved publications when it starts.
 
 The plugin's `project_data.issues` is
 the project's issues as heiko shows them: `{ columns = { { id, title }

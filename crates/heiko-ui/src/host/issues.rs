@@ -162,9 +162,12 @@ impl Host {
             run: run.clone(),
             change,
         };
-        if let Err(error) = tracker.record(&record.origin.owner, update).await {
-            eprintln!("Could not record publication for {run}: {error}");
+        match tracker.record(&record.origin.owner, update).await {
+            Ok(true) => self.catalog_changed(),
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("Could not record publication for {run}: {error}")
+            }
         }
-        self.catalog_changed();
     }
 }

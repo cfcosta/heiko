@@ -141,11 +141,12 @@ pub enum PublishedChange {
 
 /// The host resolves one authoritative local issue tracker.
 pub trait Tracker: Send + Sync {
+    /// A repeated publication reports false so it leaves cached boards intact.
     fn record<'a>(
         &'a self,
         owner: &'a crate::OwnerId,
         update: Update,
-    ) -> HostFuture<'a, anyhow::Result<()>>;
+    ) -> HostFuture<'a, anyhow::Result<bool>>;
 
     /// Read the authoritative local issue, independent of any checkout.
     fn lookup<'a>(

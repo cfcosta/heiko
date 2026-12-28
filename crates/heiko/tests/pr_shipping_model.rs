@@ -1526,3 +1526,78 @@ fn preparing_a_restored_checkout_publishes_its_revision_without_a_new_turn() {
     channels.closed.cancel();
     host.detach();
 }
+
+#[test]
+fn restart_delivers_a_saved_bookmark_once_after_a_crash_before_tracker_update()
+{
+    use heiko_ui_plugin::points::{AtProject, ISSUES};
+    use heiko_ui_state::update::HostUpdate;
+    let mut m = PrShippingMachine::fixture(Destination::Local);
+    let run = m.run.clone();
+    let _ = m
+        .llm
+        .clone()
+        .turn(|t| {
+            t.tool_call(
+                "codemode",
+                common::script_call(
+                    "issue_open",
+                    &serde_json::json!({"title":"Capture the local change"}),
+                ),
+            )
+        })
+        .turn(|t| t.text("Issue recorded."));
+    m.resume(&run, "record an issue");
+    commit_file(&mut m, "notes.txt", "saved\n");
+    let issue = m
+        .host()
+        .block_on(m.host().issue_head_of(&run))
+        .unwrap()
+        .unwrap();
+    let moves = |host: &Host| {
+        let mut state = heiko_ui_rune::RuneShellState::new(1440.);
+        state.apply_host_update(
+            &HostUpdate::Catalog(Box::new(host.block_on(host.catalog()))),
+            0,
+        );
+        heiko_ui_rune::plugins::contributions_by(
+            &state,
+            ISSUES,
+            &AtProject {
+                project: heiko_ui_plugin::OwnerId::Personal,
+            },
+        )
+        .into_iter()
+        .flat_map(|(_, book)| book.moves)
+        .filter(|mv| mv.issue == issue.id && mv.to == "done")
+        .collect::<Vec<_>>()
+    };
+    let ChangeReview::Local(local) = m.prepare(&run) else {
+        panic!("expected a local review")
+    };
+    assert!(moves(m.host()).is_empty());
+    // Stop exactly after the bookmark and publication are durable. No
+    // tracker hook has run for this result.
+    m.checkout()
+        .blocking()
+        .record_bookmark(&run, &local.revision)
+        .unwrap();
+    m.host.take();
+    runtime().block_on(async {
+        let store = heiko_store_sqlite::open(m.data.path().join("runs.db"))
+            .await
+            .unwrap();
+        let saved = serde_json::json!({"phase":"bookmarked","data":local});
+        store
+            .set_publication(&run.0, &saved.to_string())
+            .await
+            .unwrap();
+    });
+    let restored = m.restart_and_restore();
+    assert_eq!(restored[0].1.ending(), Some(Ending::Bookmarked));
+    let once = moves(m.host());
+    assert_eq!(once.len(), 1);
+    assert_eq!(once[0].title, "Bookmark saved in notes");
+    m.restart_and_restore();
+    assert_eq!(moves(m.host()), once);
+}

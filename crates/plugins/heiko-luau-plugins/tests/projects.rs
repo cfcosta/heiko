@@ -414,7 +414,7 @@ end
 return heiko.plugin({
   uses = { store = true },
   run_started = keep,
-  run_published = keep,
+  run_published = function(input) keep(input) return true end,
   project_data = function()
     return { event = heiko.await(cmd.store.get("event")) or json.null }
   end,
