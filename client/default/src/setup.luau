@@ -84,7 +84,7 @@ local function render(window: heiko.Window, view: heiko.SetupView, nav: heiko.Na
 		return ui.with_header(header, ready.render(setup_ready, window.virtual_lists["setup-clones"]))
 	end
 	if setup_repos then
-		return ui.with_header(header, repositories.render(setup_repos, window.virtual_lists["setup-repositories"], nav, children))
+		return ui.with_header(header, repositories.render(setup_repos, window.virtual_lists["setup-repositories"], compact, children))
 	end
 	if setup_view.current.kind == "welcome" then
 		local welcome_column = ui.style(

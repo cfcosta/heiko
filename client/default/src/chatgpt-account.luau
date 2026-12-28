@@ -89,11 +89,8 @@ local function build_head(view: heiko.ChatGptAccount): { heiko.Piece }
 	return head
 end
 
-local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local state: any = if window then (window :: any).state else nil
-	local view: heiko.ChatGptAccount = if state and state.chatgpt_account then state.chatgpt_account else view_arg
+local function render(view: heiko.ChatGptAccount, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local actions: { heiko.Piece } = {}
-	local footer: { heiko.Piece } = {}
 
 	local setup = view.placement == "setup"
 	if setup and view.can_continue then
@@ -123,10 +120,9 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 		if view.can_sign_out then
 			table.insert(footer_actions, ui.button("Sign out", kit.dispatch({ kind = "chatgpt_sign_out" }), "chatgpt-sign-out"))
 		end
-		card.add_actions(footer, footer_actions)
 	end
 
-	return card.render_provider({
+	return card.render_provider(window, {
 		name = "ChatGPT",
 		placement = view.placement,
 		phase = view.phase,
@@ -139,7 +135,7 @@ local function render(view_arg: heiko.ChatGptAccount, window: heiko.Window, _nav
 		children = children,
 		accounts = if view.placement == "models" then view.accounts else nil,
 		account_row = account_row,
-		footer = footer,
+		footer = footer_actions,
 	})
 end
 

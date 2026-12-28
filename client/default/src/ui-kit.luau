@@ -289,6 +289,11 @@ local function stack(items: { heiko.Piece }, spacing: Spacing?): heiko.Piece
 	return ui.stack(items)
 end
 
+local function actions(items: { heiko.Piece }, compact: boolean, max_width: number?): heiko.Piece
+	local content = if compact then ui.stack(items) else ui.row(items)
+	return ui.style(content, { spacing = "small", max_width = max_width })
+end
+
 local function between(items: { heiko.Piece }, spacing: Spacing?, align: Align?): heiko.Piece
 	local style: heiko.Style = {
 		justify = "between",
@@ -802,6 +807,7 @@ return table.freeze({
 	status_tone = status_tone,
 	row = row,
 	stack = stack,
+	actions = actions,
 	between = between,
 	card = card,
 	button = button,

@@ -28,9 +28,7 @@ local function account_row(account: heiko.GoogleAccountRow): heiko.Piece
 	})
 end
 
-local function render(view_arg: heiko.GoogleAccount, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local state: any = if window then (window :: any).state else nil
-	local view: heiko.GoogleAccount = if state and state.google_account then state.google_account else view_arg
+local function render(view: heiko.GoogleAccount, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local actions: { heiko.Piece } = {}
 	if view.can_sign_in then
 		local label = if view.placement == "models" and view.can_sign_out
@@ -48,7 +46,7 @@ local function render(view_arg: heiko.GoogleAccount, window: heiko.Window, _nav:
 	if view.placement == "models" and view.can_sign_out then
 		table.insert(footer, ui.button("Sign out", kit.dispatch({ kind = "google_sign_out" }), "google-sign-out"))
 	end
-	return card.render_provider({
+	return card.render_provider(window, {
 		name = "Google AI Ultra",
 		placement = view.placement,
 		phase = view.phase,

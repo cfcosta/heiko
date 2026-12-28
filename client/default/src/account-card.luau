@@ -85,13 +85,6 @@ local function add_error(pieces: { heiko.Piece }, err: any)
 	end
 end
 
---- Adds `actions` as a row, when there are any.
-local function add_actions(pieces: { heiko.Piece }, actions: { heiko.Piece })
-	if #actions > 0 then
-		table.insert(pieces, kit.row(actions, "normal"))
-	end
-end
-
 --- Adds the host's sign-in piece, the child `name`, when the view has
 --- one and the host gave it.
 local function add_signin_slot(pieces: { heiko.Piece }, has_slot: boolean, children: heiko.RootChildren, name: string)
@@ -133,7 +126,8 @@ export type ProviderCardSpec = {
 
 --- Renders a complete provider account card (head, error, actions, native
 --- sign-in slot, saved accounts list, and optional footer actions).
-local function render_provider(spec: ProviderCardSpec): heiko.Piece
+local function render_provider(window: heiko.Window, spec: ProviderCardSpec): heiko.Piece
+	local compact = window.viewport.width < 720
 	local pieces: { heiko.Piece } = {}
 	if spec.head ~= nil then
 		for _, piece in spec.head do
@@ -149,15 +143,15 @@ local function render_provider(spec: ProviderCardSpec): heiko.Piece
 		)
 	end
 	add_error(pieces, spec.error)
-	add_actions(pieces, spec.actions)
+	if #spec.actions > 0 then
+		table.insert(pieces, kit.actions(spec.actions, compact))
+	end
 	add_signin_slot(pieces, spec.has_signin_slot, spec.children, spec.signin_slot)
 	if spec.accounts ~= nil and spec.account_row ~= nil then
 		add_accounts(pieces, spec.accounts, spec.account_row)
 	end
-	if spec.footer ~= nil then
-		for _, piece in spec.footer do
-			table.insert(pieces, piece)
-		end
+	if spec.footer ~= nil and #spec.footer > 0 then
+		table.insert(pieces, kit.actions(spec.footer, compact))
 	end
 	return kit.stack(pieces, "normal")
 end
@@ -166,10 +160,5 @@ return table.freeze({
 	switch_button = switch_button,
 	setup_heading = setup_heading,
 	account_row = account_row,
-	add_head = add_head,
-	add_error = add_error,
-	add_actions = add_actions,
-	add_signin_slot = add_signin_slot,
-	add_accounts = add_accounts,
 	render_provider = render_provider,
 })

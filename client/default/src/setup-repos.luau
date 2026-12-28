@@ -3,7 +3,7 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 local KEY = "setup-repositories"
 
-local function render(repos: any, viewport: heiko.VirtualViewport?, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function render(repos: any, viewport: heiko.VirtualViewport?, compact: boolean, children: heiko.RootChildren): heiko.Piece
 	local header: { heiko.Piece } = { kit.heading(repos.title) }
 	local filter = children["native/setup-repository-filter"]
 	if filter then table.insert(header, filter) end
@@ -67,7 +67,7 @@ local function render(repos: any, viewport: heiko.VirtualViewport?, _nav: heiko.
 	end
 	return ui.with_header(
 		ui.style(ui.stack(header), { spacing = "small", max_width = 640 }),
-		ui.with_footer(list, ui.style(ui.row(footer), { spacing = "small", max_width = 640 }))
+		ui.with_footer(list, kit.actions(footer, compact, 640))
 	)
 end
 

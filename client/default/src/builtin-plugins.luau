@@ -177,9 +177,9 @@ local draw_google_account = page(function()
 	return require("./google-account")
 end)
 
-local function draw_openrouter_account(view: any, _window: heiko.Window, ctx: any): heiko.Piece?
-	return require("./openrouter-account").render(view, ctx.navigation, ctx.children)
-end
+local draw_openrouter_account = page(function()
+	return require("./openrouter-account")
+end)
 
 local function draw_decide_card(view: any, _window: heiko.Window, ctx: any): heiko.Piece?
 	return require("./decide-settings").render_card(view, ctx.navigation, ctx.children)

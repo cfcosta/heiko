@@ -15,7 +15,7 @@ local function account_row(account: heiko.OpenRouterAccountRow): heiko.Piece
 	})
 end
 
-local function render(view: heiko.OpenRouterAccountView, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function render(view: heiko.OpenRouterAccountView, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local actions: { heiko.Piece } = {}
 	if view.can_sign_in then
 		local label = if view.phase == "failed"
@@ -31,7 +31,7 @@ local function render(view: heiko.OpenRouterAccountView, _nav: heiko.Navigation,
 	if view.placement == "models" and view.can_sign_out then
 		table.insert(footer, ui.button("Sign out", kit.dispatch({ kind = "openrouter_sign_out" }), "openrouter-sign-out"))
 	end
-	return card.render_provider({
+	return card.render_provider(window, {
 		name = "OpenRouter",
 		placement = view.placement,
 		phase = view.phase,
