@@ -125,6 +125,7 @@ pub struct FakeForge {
     /// Optional pause gate for the next `pull_status` call (post-read).
     status_gate: Gate,
     merge_gate: Gate,
+    drop_reply: std::sync::atomic::AtomicBool,
 }
 
 impl FakeForge {
@@ -142,6 +143,7 @@ impl FakeForge {
             fail_status: Mutex::default(),
             status_gate: Gate::default(),
             merge_gate: Gate::default(),
+            drop_reply: Default::default(),
         }
     }
 
@@ -251,6 +253,11 @@ impl FakeForge {
     #[allow(dead_code)]
     pub fn hold_next_pull_status(&self) -> Pause {
         self.status_gate.hold()
+    }
+
+    pub fn lose_next_open_reply(&self) {
+        self.drop_reply
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     pub fn hold_next_merge(&self) -> Pause {
@@ -403,6 +410,34 @@ impl Forge for FakeForge {
         })
     }
 
+    fn find_pull<'a>(
+        &'a self,
+        pull: &'a OpenPull,
+    ) -> HostFuture<'a, anyhow::Result<Option<Opened>>> {
+        Box::pin(async move {
+            self.token()?;
+            self.ask(format!("find_pull {}", pull.repo));
+            let head = self.head_sha_on_disk(&pull.repo, &pull.head);
+            anyhow::ensure!(head == pull.expected_head, "Branch moved");
+            let pulls = self.pulls.lock().unwrap();
+            let found = pulls.iter().find(|entry| {
+                entry.pull.repo == pull.repo
+                    && entry.pull.head == pull.head
+                    && entry.pull.base == pull.base
+            });
+            found
+                .map(|entry| {
+                    Ok(Opened {
+                        number: entry.number.try_into()?,
+                        url: format!(
+                            "https://github.com/{}/pull/{}",
+                            pull.repo, entry.number
+                        ),
+                    })
+                })
+                .transpose()
+        })
+    }
     fn open_pull(
         &self,
         pull: OpenPull,
@@ -434,6 +469,12 @@ impl Forge for FakeForge {
                 checks: Checks::Passed,
                 mergeable: Some(true),
             });
+            if self
+                .drop_reply
+                .swap(false, std::sync::atomic::Ordering::SeqCst)
+            {
+                anyhow::bail!("lost creation reply");
+            }
             Ok(Opened {
                 number: number.try_into()?,
                 url: format!("https://github.com/{}/pull/{number}", pull.repo),

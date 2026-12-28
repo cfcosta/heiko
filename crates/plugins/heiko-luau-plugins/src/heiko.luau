@@ -303,6 +303,7 @@ local FORGE_HOOKS: { string } = table.freeze({
 	"account",
 	"repos",
 	"can_push",
+	"find_pull",
 	"open_pull",
 	"checks",
 	"refused",

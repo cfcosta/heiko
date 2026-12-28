@@ -619,6 +619,20 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         Box::pin(async move { self.ask("repos", json!({})).await })
     }
 
+    fn find_pull<'a>(
+        &'a self,
+        pull: &'a heiko_ui_plugin::forge::OpenPull,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        'a,
+        anyhow::Result<Option<heiko_ui_plugin::forge::Opened>>,
+    > {
+        Box::pin(async move {
+            self.ask("find_pull", json!({
+                "repo": pull.repo, "head":pull.head, "base":pull.base, "expected_head":pull.expected_head,
+            })).await
+        })
+    }
+
     fn open_pull(
         &self,
         pull: heiko_ui_plugin::forge::OpenPull,

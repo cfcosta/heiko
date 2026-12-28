@@ -406,7 +406,7 @@ pub(super) fn handle_workspace_event(
                     .await
                 },
                 move |shipped, out| {
-                    let watch = shipped.state.is_live();
+                    let watch = !shipped.repo.is_empty();
                     let local_count = shipped.local_bookmarks.len();
                     send_update(
                         out,

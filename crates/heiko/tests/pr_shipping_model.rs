@@ -419,6 +419,56 @@ fn push_external_commit(
 }
 
 #[test]
+fn lost_creation_reply_recovers_the_original_pr_after_restart() {
+    let mut m = PrShippingMachine::new();
+    commit_file(&mut m, "file.txt", "checked in\n");
+    let run = m.run.clone();
+    let draft = m.prepare(&run);
+    m.forge.lose_next_open_reply();
+    let error = m.try_ship(&run, &draft, false, true).unwrap_err();
+    assert!(error.to_string().contains("lost creation reply"));
+    assert_eq!(m.forge.pulls().len(), 1);
+    let restored = m.restart_and_restore();
+    let (_, pending) = restored.into_iter().find(|(id, _)| id == &run).unwrap();
+    let recovered = m.try_ship(&run, &pending, false, true).unwrap();
+    assert_eq!(recovered.head, draft.head);
+    m.check_open();
+    assert_eq!(
+        m.forge
+            .asked()
+            .iter()
+            .filter(|s| s.starts_with("open_pull "))
+            .count(),
+        1
+    );
+    let (number, _) = recovered.state.number_and_url().unwrap();
+    let restored = m.restart_and_restore();
+    assert_eq!(restored[0].1.state.number_and_url().unwrap().0, number);
+}
+
+#[test]
+fn a_moved_branch_cannot_be_claimed_after_a_lost_reply() {
+    let mut m = PrShippingMachine::new();
+    commit_file(&mut m, "a.txt", "original\n");
+    let run = m.run.clone();
+    let draft = m.prepare(&run);
+    m.forge.lose_next_open_reply();
+    assert!(m.try_ship(&run, &draft, false, false).is_err());
+    let changed = push_external_commit(
+        &m.upstream,
+        &draft.head,
+        "review.txt",
+        "unreviewed\n",
+    );
+    m.restart_and_restore();
+    let error = m.try_ship(&run, &draft, false, false).unwrap_err();
+    assert!(error.to_string().contains("moved"), "{error:#}");
+    assert_eq!(bare_branch(&m.upstream, &draft.head), changed);
+    assert_eq!(m.forge.pulls().len(), 1);
+    assert_eq!(m.host().block_on(m.host().ending_of(&run)).unwrap(), None);
+}
+
+#[test]
 fn issue_01_resume_after_push_and_failed_creation_across_restart() {
     let mut m = PrShippingMachine::new();
     commit_file(&mut m, "first.txt", "v1\n");

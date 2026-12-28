@@ -83,6 +83,38 @@ impl OpenPr {
         }
     }
 
+    fn observe(&mut self, status: heiko_ui_plugin::forge::PullStatus) {
+        self.state = match status.state {
+            PullState::Merged => {
+                self.draft = false;
+                self.push_error = None;
+                PrState::Merged {
+                    number: self.number,
+                    url: self.url.clone(),
+                }
+            }
+            PullState::Closed => {
+                self.draft = false;
+                PrState::Closed {
+                    number: self.number,
+                    url: self.url.clone(),
+                }
+            }
+            PullState::Open | PullState::Draft => {
+                self.draft = status.state == PullState::Draft;
+                self.head = status.head_sha;
+                self.checks_on = Some(self.head.clone());
+                PrState::Opened {
+                    number: self.number,
+                    url: self.url.clone(),
+                    checks: status.checks,
+                    review: status.review,
+                    mergeable: status.mergeable == Some(true),
+                }
+            }
+        };
+    }
+
     pub fn mark_merged(&mut self) {
         self.state = PrState::Merged {
             number: self.number,
@@ -1006,18 +1038,35 @@ impl<'a> ShippingCoordinator<'a> {
             } = progress[idx].state.clone()
             {
                 let item = &progress[idx];
-                let opened = forge
-                    .open_pull(OpenPull {
-                        repo: item.forge_repo.clone(),
-                        title: item.title.clone(),
-                        body: item.body.clone(),
-                        head: item.branch.clone(),
-                        base: item.base.clone(),
-                        draft: item.draft,
-                        reviewers: req.reviewers.to_vec(),
-                    })
-                    .await?;
-                let open_pr = OpenPr {
+                let pull = OpenPull {
+                    expected_head: head.clone(),
+                    repo: item.forge_repo.clone(),
+                    title: item.title.clone(),
+                    body: item.body.clone(),
+                    head: item.branch.clone(),
+                    base: item.base.clone(),
+                    draft: item.draft,
+                    reviewers: req.reviewers.to_vec(),
+                };
+                let existing = if resume.resuming {
+                    forge.find_pull(&pull).await?
+                } else {
+                    None
+                };
+                let (opened, observation) = match existing {
+                    Some(pr) => {
+                        let status = forge
+                            .pull_status(&pull.repo, pr.number.get())
+                            .await?;
+                        anyhow::ensure!(
+                            status.head_sha == head,
+                            "Branch moved after the push. Review the pull request before continuing."
+                        );
+                        (pr, Some(status))
+                    }
+                    None => (forge.open_pull(pull).await?, None),
+                };
+                let mut open_pr = OpenPr {
                     repo_name: item.repo_name.clone(),
                     forge_repo: item.forge_repo.clone(),
                     branch: item.branch.clone(),
@@ -1049,6 +1098,9 @@ impl<'a> ShippingCoordinator<'a> {
                         mergeable: true,
                     },
                 };
+                if let Some(status) = observation {
+                    open_pr.observe(status);
+                }
                 progress[idx].state = RepoShipState::Opened(Box::new(open_pr));
                 self.checkpoint_ship_progress(
                     run,
@@ -1255,37 +1307,7 @@ impl<'a> ShippingCoordinator<'a> {
             }
             let before = pr.clone();
             let status = forge.pull_status(&pr.forge_repo, pr.number).await?;
-            pr.state = match status.state {
-                PullState::Merged => {
-                    pr.draft = false;
-                    pr.push_error = None;
-                    PrState::Merged {
-                        number: pr.number,
-                        url: pr.url.clone(),
-                    }
-                }
-                PullState::Closed => {
-                    pr.draft = false;
-                    PrState::Closed {
-                        number: pr.number,
-                        url: pr.url.clone(),
-                    }
-                }
-                PullState::Open | PullState::Draft => {
-                    pr.draft = status.state == PullState::Draft;
-                    if !status.head_sha.is_empty() {
-                        pr.head = status.head_sha;
-                    }
-                    pr.checks_on = Some(pr.head.clone());
-                    PrState::Opened {
-                        number: pr.number,
-                        url: pr.url.clone(),
-                        checks: status.checks,
-                        review: status.review,
-                        mergeable: status.mergeable == Some(true),
-                    }
-                }
-            };
+            pr.observe(status);
             // Issue #2: compare full OpenPr (draft, head, state, etc.).
             if *pr != before {
                 changed = true;

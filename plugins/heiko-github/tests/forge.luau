@@ -109,7 +109,7 @@ t.case("publication needs a PR number, a URL and a confirmed merge", function()
 		local r, asked = h.authed({ ["POST /repos/o/r/pulls"] = { status = 201, json = value } })
 		t.errors(function()
 			r:forge("open_pull", {
-				repo = "o/r", title = "T", head = "h", base = "main", reviewers = { "ann" },
+				repo = "o/r", title = "T", body = "B", head = "h", base = "main", expected_head = "abc", reviewers = { "ann" },
 			})
 		end, reason)
 		t.equal(#asked, 1)
@@ -137,30 +137,69 @@ t.case("publication needs a PR number, a URL and a confirmed merge", function()
 	t.equal(#asked, 3)
 end)
 
+local function pull_response(number)
+	return {
+		number = number,
+		html_url = "https://github.com/o/r/pull/" .. tostring(number),
+		head = { ref = "h", sha = "abc", repo = { full_name = "o/r" } },
+		base = { ref = "main", repo = { full_name = "o/r" } },
+	}
+end
+
+t.case("a lost response resolves only to the same pushed target, even after closing", function()
+	local query = "GET /repos/o/r/pulls?state=all&head=o%3Aheiko%2Fh&base=main&per_page=2"
+	local pull = { repo = "o/r", head = "heiko/h", expected_head = "abc", base = "main" }
+	local pr = pull_response(42)
+	pr.head.ref = pull.head
+	pr.state = "closed"
+	local function lookup(rows)
+		local r = h.authed({ [query] = { json = rows } })
+		return r:forge("find_pull", pull)
+	end
+	t.errors(function() lookup({ pr }) end, "The existing pull request lacks this publication's marker")
+	pr.body = "Reviewed description\n\n<!-- heiko:publication heiko/h@abc -->"
+	t.equal(lookup({ pr }), { number = 42, url = pr.html_url })
+	t.errors(function() lookup({ pr, pr }) end, "Cannot identify a unique pull request for the pushed branch")
+	pr.head.repo.full_name = "fork/r"
+	t.errors(function() lookup({ pr }) end, "GitHub returned a different pull request target")
+	pr.head.repo.full_name = "o/r"
+	pr.head.sha = "different"
+	t.errors(function() lookup({ pr }) end, "The pull request branch moved after the push")
+	local function missing(sha)
+		local r = h.authed({
+			[query] = { json = json.decode("[]") },
+			["GET /repos/o/r/git/ref/heads/heiko/h"] = { json = { ref = "refs/heads/heiko/h", object = { sha = sha } } },
+		})
+		return r:forge("find_pull", pull)
+	end
+	t.equal(missing("abc"), nil)
+	t.errors(function() missing("def") end, "The branch moved after the push")
+end)
+
 t.case("a pull request opens and asks its reviewers", function()
 	local r, asked = h.authed({
-		["POST /repos/o/r/pulls"] = { status = 201, json = { number = 42, html_url = "https://github.com/o/r/pull/42" } },
+		["POST /repos/o/r/pulls"] = { status = 201, json = pull_response(42) },
 		["POST /repos/o/r/pulls/42/requested_reviewers"] = { status = 201, json = {} },
 	})
 	t.equal(
-		r:forge("open_pull", { repo = "o/r", title = "T", body = "B", head = "h", base = "main", draft = false, reviewers = { "ann" } }),
+		r:forge("open_pull", { repo = "o/r", title = "T", body = "B", head = "h", expected_head = "abc", base = "main", draft = false, reviewers = { "ann" } }),
 		{ number = 42, url = "https://github.com/o/r/pull/42" }
 	)
-	t.equal(json.decode(asked[1].body), { title = "T", body = "B", head = "h", base = "main", draft = false })
+	t.equal(json.decode(asked[1].body), { title = "T", body = "B\n\n<!-- heiko:publication h@abc -->", head = "h", base = "main", draft = false })
 	t.equal(json.decode(asked[2].body), { reviewers = { "ann" } })
 	local refused = h.authed({ ["POST /repos/o/r/pulls"] = { status = 403, json = { message = "Resource not accessible" } } })
 	t.errors(function()
-		refused:forge("open_pull", { repo = "o/r", title = "T", body = "", head = "h", base = "main" })
+		refused:forge("open_pull", { repo = "o/r", title = "T", body = "", head = "h", expected_head = "abc", base = "main" })
 	end, "GitHub refused to open the pull request (403: Resource not accessible). heiko's app needs contents and pull requests write access to the repository.")
 end)
 
 t.case("open_pull keeps an opened pull request when requesting reviewers fails", function()
 	local r, asked = h.authed({
-		["POST /repos/o/r/pulls"] = { status = 201, json = { number = 77, html_url = "https://github.com/o/r/pull/77" } },
+		["POST /repos/o/r/pulls"] = { status = 201, json = pull_response(77) },
 		["POST /repos/o/r/pulls/77/requested_reviewers"] = { status = 422, json = { message = "Reviews may only be requested from collaborators." } },
 	})
 	t.equal(
-		r:forge("open_pull", { repo = "o/r", title = "T", body = "B", head = "h", base = "main", draft = false, reviewers = { "outsider" } }),
+		r:forge("open_pull", { repo = "o/r", title = "T", body = "B", head = "h", expected_head = "abc", base = "main", draft = false, reviewers = { "outsider" } }),
 		{ number = 77, url = "https://github.com/o/r/pull/77" }
 	)
 	t.equal(#asked, 2)

@@ -487,6 +487,29 @@ impl Forge for FakeShipForge {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    fn find_pull<'a>(
+        &'a self,
+        pull: &'a OpenPull,
+    ) -> HostFuture<'a, anyhow::Result<Option<Opened>>> {
+        Box::pin(async move {
+            let inner = self.inner.lock().unwrap();
+            let found = inner
+                .prs
+                .iter()
+                .find(|pr| pr.repo == pull.repo && pr.branch == pull.head);
+            found
+                .map(|pr| {
+                    Ok(Opened {
+                        number: pr.number.try_into()?,
+                        url: format!(
+                            "https://fake.example/{}/pull/{}",
+                            pull.repo, pr.number
+                        ),
+                    })
+                })
+                .transpose()
+        })
+    }
     fn open_pull(
         &self,
         pull: OpenPull,

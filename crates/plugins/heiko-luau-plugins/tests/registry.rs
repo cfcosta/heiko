@@ -700,6 +700,7 @@ fn a_plugin_fills_the_forge_slot() {
         title: "t".into(),
         body: String::new(),
         head: "h".into(),
+        expected_head: "abc".into(),
         base: "trunk".into(),
         draft: false,
         reviewers: Vec::new(),

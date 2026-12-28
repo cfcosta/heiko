@@ -213,6 +213,9 @@ return heiko.plugin({
 		can_push = function(input)
 			return github.can_push(input.repo)
 		end,
+		find_pull = function(input)
+			return github.find_pull(input)
+		end,
 		open_pull = function(input)
 			return github.open_pull(input)
 		end,

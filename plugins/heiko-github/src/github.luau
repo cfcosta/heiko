@@ -366,18 +366,65 @@ local function expect(method, path, body, what)
 	error("GitHub could not " .. what .. " (" .. tostring(status) .. ": " .. message .. ")", 0)
 end
 
+-- The host assigns a different branch to each change. Keep a marker in
+-- the submitted body even if the reviewer edits the visible description.
+local function marker(pull)
+	return "<!-- heiko:publication " .. pull.head .. "@" .. required(pull.expected_head, "pushed commit") .. " -->"
+end
+
+-- Accept only the target this session pushed. An identically named
+-- branch in a fork can never stand in for that target.
+local function receipt(pull, value)
+	local number = item_number(value.number)
+	local url = required(value.html_url, "pull request URL")
+	local head, base = value.head, value.base
+	local repo = string.lower(pull.repo)
+	if type(head) ~= "table" or type(base) ~= "table"
+		or head.ref ~= pull.head or base.ref ~= pull.base
+		or string.lower(str_field(head.repo, "full_name", "")) ~= repo
+		or string.lower(str_field(base.repo, "full_name", "")) ~= repo then
+		error("GitHub returned a different pull request target", 0)
+	end
+	if head.sha ~= required(pull.expected_head, "pushed commit") then
+		error("The pull request branch moved after the push", 0)
+	end
+	return { number = number, url = url }
+end
+
+-- Recovery runs after the push has been recorded. Include closed and
+-- merged PRs so a lost response cannot cause a second creation.
+function github.find_pull(pull)
+	local owner = string.match(pull.repo, "^([^/]+)/")
+	local path = "/repos/" .. pull.repo
+	local query = form({ { "state", "all" }, { "head", owner .. ":" .. pull.head }, { "base", pull.base } })
+	local results = expect("GET", path .. "/pulls?" .. query .. "&per_page=2", nil, "look up the pull request")
+	if not heiko.values.is_array(results) or #results > 1 then
+		error("Cannot identify a unique pull request for the pushed branch", 0)
+	end
+	if #results == 1 then
+		if not string.find(str_field(results[1], "body", ""), marker(pull), 1, true) then
+			error("The existing pull request lacks this publication's marker", 0)
+		end
+		return receipt(pull, results[1])
+	end
+	local ref = expect("GET", path .. "/git/ref/heads/" .. pull.head, nil, "check the pushed branch")
+	if ref.ref ~= "refs/heads/" .. pull.head or str_field(ref.object, "sha", nil) ~= required(pull.expected_head, "pushed commit") then
+		error("The branch moved after the push", 0)
+	end
+	return json.null
+end
+
 -- Opens a pull request, and asks its reviewers for reviews: its number and
 -- page.
 function github.open_pull(pull)
 	local value = expect("POST", "/repos/" .. pull.repo .. "/pulls", {
 		title = pull.title,
-		body = pull.body,
+		body = pull.body .. "\n\n" .. marker(pull),
 		head = pull.head,
 		base = pull.base,
 		draft = pull.draft == true,
 	}, "open the pull request")
-	local number = item_number(value.number)
-	local url = required(value.html_url, "pull request URL")
+	local opened = receipt(pull, value)
 	local reviewers = pull.reviewers or {}
 	if #reviewers > 0 then
 		-- Requesting reviewers is best-effort once POST /pulls has created the PR:
@@ -385,12 +432,12 @@ function github.open_pull(pull)
 		pcall(
 			expect,
 			"POST",
-			pull_path(pull.repo, number, "/requested_reviewers"),
+			pull_path(pull.repo, opened.number, "/requested_reviewers"),
 			{ reviewers = reviewers },
 			"ask for reviews"
 		)
 	end
-	return { number = number, url = url }
+	return opened
 end
 
 -- How the check runs on `commit` stand: "none", "failed", "passed" or

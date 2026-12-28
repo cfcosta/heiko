@@ -135,6 +135,8 @@ pub struct OpenPull {
     pub title: String,
     pub body: String,
     pub head: String,
+    /// Commit already pushed to `head` and recorded before the HTTP request.
+    pub expected_head: String,
     pub base: String,
     pub draft: bool,
     pub reviewers: Vec<String>,
@@ -398,6 +400,13 @@ pub trait Forge: Send + Sync {
     /// The repositories the sign-in reaches, the most recently pushed
     /// first.
     fn repos(&self) -> HostFuture<'_, anyhow::Result<Vec<ForgeRepo>>>;
+
+    /// Reconcile an interrupted creation. Only a verified, unchanged branch
+    /// with no matching PR permits a second creation attempt.
+    fn find_pull<'a>(
+        &'a self,
+        pull: &'a OpenPull,
+    ) -> HostFuture<'a, anyhow::Result<Option<Opened>>>;
 
     /// Opens `pull`, and asks its reviewers for reviews.
     fn open_pull(
