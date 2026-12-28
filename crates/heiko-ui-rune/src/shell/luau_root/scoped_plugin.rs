@@ -37,6 +37,16 @@ impl Scope {
         self
     }
 
+    pub(super) fn accepts(
+        &self,
+        state: &RuneShellState,
+        installation: u64,
+    ) -> bool {
+        state.window_root.installation() == Some(installation)
+            && !super::super::shortcuts::has_overlay(state)
+            && self.active(state)
+    }
+
     pub(crate) fn active(&self, state: &RuneShellState) -> bool {
         self.setup_revision
             .is_none_or(|revision| revision == state.setup_revision)
@@ -160,8 +170,5 @@ fn permitted(
     installation: u64,
     token: &Weak<()>,
 ) -> bool {
-    token.strong_count() > 0
-        && state.window_root.installation() == Some(installation)
-        && !super::super::shortcuts::has_overlay(state)
-        && scope.active(state)
+    token.strong_count() > 0 && scope.accepts(state, installation)
 }

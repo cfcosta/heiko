@@ -16,19 +16,23 @@ use heiko_ui_kit_rune::{
     },
 };
 use heiko_ui_plugin::points::InboxItem as PluginItem;
-use heiko_ui_state::{
-    route::Route,
-    view::{Item, ToolCard, ToolState},
-};
+use heiko_ui_state::view::{Item, ToolCard, ToolState};
 use rune::{El, ScrollSpec, col, el, row, text};
 
 use crate::{
     RuneShellState,
     format::{format_retry_label, format_stop_notice},
     shell::luau_root::{
-        ActiveRoot,
         ContentFrame,
-        inbox::{InboxPreview, PluginRows, Target, apply_answer, origin},
+        ScreenScope,
+        inbox::{
+            InboxPreview,
+            PluginRows,
+            Target,
+            apply_answer,
+            choices,
+            origin,
+        },
         plugin_helpers::{ScopedSlotSpec, draw_scoped_plugin_node},
         scoped_plugin,
     },
@@ -53,13 +57,7 @@ impl PluginRows {
             .clip_rounded(radius::BOX)
             .scroll(Default::default())
             .children(self.plugin_rows.iter().map(|(owner, item)| {
-                inbox_plugin_row(
-                    owner,
-                    item,
-                    &self.scope.owner.to_string(),
-                    Some(installation),
-                    theme,
-                )
+                inbox_plugin_row(owner, item, &self.scope, installation, theme)
             }));
         if self.has_run_rows {
             group = group.max_h(if self.compact { 192.0 } else { 260.0 });
@@ -124,40 +122,37 @@ impl InboxPreview {
 fn inbox_plugin_row(
     plugin: &'static str,
     pitem: &PluginItem,
-    project: &str,
-    installation: Option<u64>,
+    scope: &ScreenScope,
+    installation: u64,
     t: &Theme,
 ) -> El {
-    let key = if installation.is_some() {
-        format!("inbox-plugin-{plugin}-{}", pitem.id)
-    } else {
-        format!("inbox-plugin-{}", pitem.id)
-    };
-    let label = if let Some(installation) = installation {
-        let bound_project = project.to_owned();
+    let key = format!("inbox-plugin-{plugin}-{}", pitem.id);
+    let current = {
+        let scope = scope.clone();
         let id = pitem.id.clone();
-        let selected = inbox_plugin_resolution_id(plugin, &id);
-        pieces::btn(&pitem.title, BtnKind::Ghost, BtnSize::Small, t)
-            .key(format!("inbox-plugin-preview-{plugin}-{id}"))
-            .on_press(move |state: &mut RuneShellState| {
-                if inbox_plugin_row_current(
-                    state,
-                    &bound_project,
-                    Some(installation),
-                ) && state
-                    .plugin_inbox_items()
-                    .iter()
-                    .any(|(owner, item)| *owner == plugin && item.id == id)
-                {
-                    state.apply(ShellAction::SelectInboxItem(selected.clone()));
-                }
-            })
-    } else {
-        text(&pitem.title)
-            .font(text_style_weighted(Type::ENTRY, Weight::SEMIBOLD))
-            .color(t.text)
-            .truncate()
+        let run = pitem.run.clone();
+        move |state: &RuneShellState| {
+            if !scope.accepts(state, installation) {
+                return None;
+            }
+            state
+                .plugin_inbox_items()
+                .into_iter()
+                .find_map(|(by, item)| {
+                    (by == plugin && item.id == id && item.run == run)
+                        .then_some(item)
+                })
+        }
     };
+    let resolve = current.clone();
+    let selected = inbox_plugin_resolution_id(plugin, &pitem.id);
+    let label = pieces::btn(&pitem.title, BtnKind::Ghost, BtnSize::Small, t)
+        .key(format!("inbox-plugin-preview-{plugin}-{}", pitem.id))
+        .on_press(move |state: &mut RuneShellState| {
+            if resolve(state).is_some() {
+                state.apply(ShellAction::SelectInboxItem(selected.clone()));
+            }
+        });
     let mut card = col()
         .key(key)
         .w_full()
@@ -177,11 +172,8 @@ fn inbox_plugin_row(
     }
     if !pitem.actions.is_empty() {
         let mut btns = row().w_full().min_w(0.0).gap(sp(1.5)).flex_wrap();
-        for (aidx, act) in pitem.actions.iter().enumerate() {
-            let expected_action = act.clone();
-            let expected_id = pitem.id.clone();
-            let proj_param = project.to_owned();
-            let run_param = pitem.run.clone();
+        for (id, act) in choices(scope.owner, plugin, pitem) {
+            let resolve = current.clone();
             btns = btns.child(
                 pieces::btn(
                     &act.label,
@@ -193,27 +185,11 @@ fn inbox_plugin_row(
                     BtnSize::Small,
                     t,
                 )
-                .key(format!("inbox-plugin-act-{}-{aidx}", pitem.id))
+                .key(format!("inbox-plugin-act-{id}"))
                 .focusable(true)
                 .on_press(move |state: &mut RuneShellState| {
-                    if !inbox_plugin_row_current(
-                        state,
-                        &proj_param,
-                        installation,
-                    ) {
-                        return;
-                    }
-                    let current = state.plugin_inbox_items().into_iter().find(
-                        |(owner, item)| {
-                            *owner == plugin
-                                && item.id == expected_id
-                                && item.run == run_param
-                                && item.actions.get(aidx)
-                                    == Some(&expected_action)
-                        },
-                    );
-                    if let Some((owner, item)) = current {
-                        apply_answer(state, owner, &item, &expected_action);
+                    if let Some(item) = resolve(state) {
+                        apply_answer(state, plugin, &item, &id);
                     }
                 }),
             );
@@ -221,18 +197,6 @@ fn inbox_plugin_row(
         card = card.child(btns);
     }
     card
-}
-
-fn inbox_plugin_row_current(
-    state: &RuneShellState,
-    project: &str,
-    installation: Option<u64>,
-) -> bool {
-    installation.is_none_or(|expected| matches!(
-        &state.window_root,
-        ActiveRoot::Installed { installation, .. } if *installation == expected
-    )) && state.with_workspace(|workspace| matches!(workspace.route(), Route::Inbox { done: false, .. }))
-&& state.active_owner().to_string() == project
 }
 
 impl InboxPreview {

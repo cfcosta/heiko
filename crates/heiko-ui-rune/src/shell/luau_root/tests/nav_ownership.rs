@@ -228,10 +228,10 @@ fn a_finished_run_is_the_same_word_on_every_list() {
     assert_eq!(row_statuses(&ui["phone_list"]["page"]["rows"]), expected);
 }
 
-#[test]
-fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+static READS: AtomicUsize = AtomicUsize::new(0);
+fn inbox_with_notices() -> RuneShellState {
     use heiko_ui_plugin::{
         Declaration,
         Manifest,
@@ -240,7 +240,6 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
         points::{AtProject, INBOX},
     };
     use serde_json::json;
-    static READS: AtomicUsize = AtomicUsize::new(0);
     struct Notices(&'static str);
     impl UiPlugin for Notices {
         type State = ();
@@ -253,12 +252,20 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
         fn declaration(&self) -> Declaration {
             Declaration::default()
         }
+        fn on_action(
+            &self,
+            action: &str,
+            _: &serde_json::Value,
+            view: &mut heiko_ui_plugin::ViewCx<'_, Self>,
+        ) {
+            view.handle.act(json!({"by":self.0,"action":action}));
+        }
         fn manifest(&self) -> Manifest<Self> {
             let by = self.0;
             Manifest::new().contribute_many(INBOX, move |_: &AtProject, _| {
-                READS.fetch_add(1,Ordering::Relaxed);
-            let mut notices =
-                    vec![json!({"id":"local","title":by,"run":(by=="a").then_some("run-a"), "actions":[{"label":"Yes","action":"accept"}]})];
+                READS.fetch_add(1, Ordering::Relaxed);
+                let mut notices =
+                    vec![json!({"id":"local","title":by,"run":(by=="a").then_some("run-a"), "actions":[{"label":format!("Yes {by}"),"action":"accept"}]})];
                 if by == "a" {
                     notices.extend([
                         json!({"id":"duplicate","title":"one"}),
@@ -277,7 +284,12 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
     heiko_ui_state::plugins::install_if_unset(|| {
         Registry::new().with(Notices("a")).with(Notices("b"))
     });
-    let mut state = workspace(1280.);
+    workspace(1280.)
+}
+
+#[test]
+fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
+    let mut state = inbox_with_notices();
     let items = state.plugin_inbox_items();
     assert_eq!(
         items
@@ -333,5 +345,57 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
         personal,
         answer_id(&mut state),
         "a retained button cannot answer a peer's item"
+    );
+}
+
+#[test]
+fn inbox_rows_bind_the_provider_and_ignore_a_click_after_navigation() {
+    let mut roots = Roots::default();
+    let root = Choice::Installed(register_default_root(&mut roots));
+    let mut runner = RuneScreenRunner::with_root(
+        inbox_with_notices(),
+        (1280., 840.),
+        &roots,
+        &root,
+    )
+    .unwrap();
+    runner.settle();
+    let key = |label| button_by_label(&runner, label).unwrap().key.unwrap();
+    let a = key("Yes a");
+    let b = key("Yes b");
+    assert_ne!(a, b);
+    let [x, y, w, h] = button_by_label(&runner, "Yes b").unwrap().rect;
+    runner.state_mut().navigate_workspace(Route::Inbox {
+        done: false,
+        item: Some(crate::state::inbox_plugin_resolution_id("a", "local")),
+    });
+    runner.state_mut().take_workspace_events();
+    // Deliver the pointer before redraw. A key lookup would render first.
+    runner.click_xy(x + w / 2., y + h / 2.);
+    let actions = |runner: &mut RuneScreenRunner| {
+        runner
+            .state_mut()
+            .take_workspace_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                heiko_ui_state::workspace::WorkspaceEvent::PluginAct {
+                    plugin,
+                    action,
+                    ..
+                } => Some((plugin, action)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let stale = actions(&mut runner);
+    assert!(stale.is_empty(), "{stale:?}");
+    runner.settle();
+    runner.click(&b).unwrap();
+    assert_eq!(
+        actions(&mut runner),
+        [(
+            "b".to_string(),
+            serde_json::json!({"by":"b","action":"accept"})
+        )]
     );
 }

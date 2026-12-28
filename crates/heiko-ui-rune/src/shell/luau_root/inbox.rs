@@ -289,16 +289,13 @@ impl InboxPreview {
     }
 
     pub(super) fn answer(&self, state: &mut RuneShellState, id: &str) {
-        if let Target::Plugin { provider, item } = &self.target
-            && let Some((_, answer)) = choices(self.scope.owner, provider, item)
-                .find(|(key, _)| key == id)
-        {
-            apply_answer(state, provider, item, answer);
+        if let Target::Plugin { provider, item } = &self.target {
+            apply_answer(state, provider, item, id);
         }
     }
 }
 
-fn choices<'a>(
+pub(super) fn choices<'a>(
     owner: OwnerId,
     provider: &'static str,
     item: &'a InboxItem,
@@ -319,8 +316,14 @@ pub(super) fn apply_answer(
     state: &mut RuneShellState,
     plugin: &'static str,
     item: &InboxItem,
-    action: &InboxAction,
+    id: &str,
 ) {
+    let owner = state.active_owner();
+    let Some((_, action)) =
+        choices(owner, plugin, item).find(|(key, _)| key == id)
+    else {
+        return;
+    };
     state.record_resolved_inbox(ResolvedInboxItem {
         id: inbox_plugin_resolution_id(plugin, &item.id),
         run_id: item.run.clone(),
@@ -332,7 +335,7 @@ pub(super) fn apply_answer(
             action.said.clone()
         },
     });
-    let origin = origin(state.active_owner(), item);
+    let origin = origin(owner, item);
     crate::plugins::dispatch_plugin_action(
         state,
         plugin,
