@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS runs (
   id            TEXT PRIMARY KEY,           -- uuidv7
   owner         TEXT,                       -- assigned once when the host accepts the session
   checkout      TEXT CHECK (checkout IS NULL OR owner IS NOT NULL),
+  launch        BLOB UNIQUE CHECK ((launch IS NULL) = (owner IS NULL) AND length(launch) = 16),
   agent         TEXT NOT NULL,              -- Agent::name
   model         TEXT NOT NULL,
   completion    TEXT CHECK (completion IS NULL OR json_valid(completion)), -- NULL while running

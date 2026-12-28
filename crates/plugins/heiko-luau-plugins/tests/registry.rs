@@ -1420,6 +1420,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
         store
             .append(
                 heiko_store::Append::Open {
+                    request: heiko_store::RequestId::fresh(),
                     run: &id.0,
                     origin: &origin,
                 },

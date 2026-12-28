@@ -199,6 +199,7 @@ async fn personal(store: &Store, run: &str) {
     store
         .append(
             heiko_store::Append::Open {
+                request: heiko_store::RequestId::fresh(),
                 run,
                 origin: &origin,
             },

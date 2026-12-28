@@ -21,7 +21,7 @@ pub use exchange::{
     ToolOutcome,
     Turn,
 };
-pub use heiko_identity::{OwnerId, RepoId, SessionOrigin};
+pub use heiko_identity::{OwnerId, RepoId, RequestId, SessionOrigin};
 pub use heiko_messages::{Message, UserMessage};
 use serde::{Deserialize, Serialize};
 pub use transcript::{
@@ -77,6 +77,7 @@ pub enum Append<'a> {
     Open {
         run: &'a str,
         origin: &'a SessionOrigin,
+        request: RequestId,
     },
     Turn(&'a str),
     Idle(&'a str),
@@ -419,6 +420,9 @@ pub trait Backend: Debug + Send + Sync {
 
     /// The run `run`, if the store has it.
     async fn run(&self, run: &str) -> Result<Option<RunRecord>>;
+
+    /// Only a committed opening batch makes a launch discoverable.
+    async fn launched(&self, request: RequestId) -> Result<Option<RunRecord>>;
 
     /// The latest `limit` host sessions in descending activity order.
     /// Standalone runs and unopened reservations never use a history slot.

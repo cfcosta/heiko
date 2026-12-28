@@ -23,6 +23,10 @@ use serde::{Deserialize, Serialize};
 pub struct RequestId(#[cbor(n(0), with = "minicbor::bytes")] [u8; 16]);
 
 impl RequestId {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
     pub fn fresh() -> Self {
         uuid::Uuid::new_v4().into()
     }

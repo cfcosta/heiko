@@ -52,7 +52,10 @@ use crate::{
 /// Only an accepted first input advances an owned session to ordinary
 /// turns. Idle compaction always retains its separate write condition.
 pub(crate) enum Writes {
-    Open(SessionOrigin),
+    Open {
+        origin: SessionOrigin,
+        request: heiko_store::RequestId,
+    },
     Turn,
     Idle,
 }
@@ -462,7 +465,11 @@ impl RunSink {
         let tu = turn_usage(&combined, turns);
         let run = &self.run.0;
         let target = match &self.writes {
-            Writes::Open(origin) => Append::Open { run, origin },
+            Writes::Open { origin, request } => Append::Open {
+                run,
+                origin,
+                request: *request,
+            },
             Writes::Turn => Append::Turn(run),
             Writes::Idle => Append::Idle(run),
         };
@@ -475,7 +482,7 @@ impl RunSink {
                 .untake(&unsaved, by);
             return Err(error);
         }
-        if matches!(self.writes, Writes::Open(_)) {
+        if matches!(self.writes, Writes::Open { .. }) {
             self.writes = Writes::Turn;
         }
         Ok(())

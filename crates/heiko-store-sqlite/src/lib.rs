@@ -422,18 +422,23 @@ impl Backend for SqliteStore {
             return Err(StoreError::UnknownRun(run.to_owned()));
         }
 
-        if let heiko_store::Append::Open { origin, .. } = target {
+        if let heiko_store::Append::Open {
+            origin, request, ..
+        } = target
+        {
+            let launch = request.as_bytes();
             let owner = origin.owner.to_string();
             let checkout = origin.checkout.as_ref().map(|id| &id.0);
             // A plugin can write setup records before the first prompt.
             let claim = sqlx::query!(
-                "UPDATE runs SET owner = ?2, checkout = ?3
+                "UPDATE runs SET owner = ?2, checkout = ?3, launch = ?4
                  WHERE id = ?1 AND owner IS NULL AND completion IS NULL
                    AND NOT EXISTS (SELECT 1 FROM messages
                                    WHERE run_id = ?1 AND kind != 'plugin')",
                 run,
                 owner,
                 checkout,
+                launch,
             )
             .execute(&mut *tx)
             .await
@@ -781,6 +786,24 @@ impl Backend for SqliteStore {
         .map_err(database)?;
         row.map(|row| row.into_record(StoreError::CorruptRun))
             .transpose()
+    }
+
+    async fn launched(
+        &self,
+        request: heiko_store::RequestId,
+    ) -> Result<Option<RunRecord>> {
+        let launch = request.as_bytes();
+        let id = sqlx::query_scalar!(
+            r#"SELECT id AS "id!: String" FROM runs WHERE launch = ?1"#,
+            launch
+        )
+        .fetch_optional(&self.reader)
+        .await
+        .map_err(database)?;
+        match id {
+            Some(id) => self.run(&id).await,
+            None => Ok(None),
+        }
     }
 
     async fn recent_sessions(&self, limit: u32) -> Result<Vec<RunRecord>> {

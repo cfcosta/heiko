@@ -829,7 +829,12 @@ async fn run_task(
                 RunRecord::running(store.clone(), id.clone(), &agent.0.model),
                 0,
                 format,
-                session.origin.map_or(Writes::Turn, Writes::Open),
+                session.origin.map_or(Writes::Turn, |origin| Writes::Open {
+                    origin,
+                    request: input
+                        .request
+                        .unwrap_or_else(crate::event::RequestId::fresh),
+                }),
             )
         }
         Launch::Resume(_) => {

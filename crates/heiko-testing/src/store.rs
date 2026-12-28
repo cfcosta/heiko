@@ -338,6 +338,14 @@ impl Backend for FaultyStore {
         self.inner.run(run).await
     }
 
+    async fn launched(
+        &self,
+        request: heiko_store::RequestId,
+    ) -> Result<Option<RunRecord>> {
+        self.check(StoreOp::Run)?;
+        self.inner.launched(request).await
+    }
+
     async fn recent_sessions(&self, limit: u32) -> Result<Vec<RunRecord>> {
         self.check(StoreOp::RecentSessions)?;
         self.inner.recent_sessions(limit).await
