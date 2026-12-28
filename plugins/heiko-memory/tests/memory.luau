@@ -120,7 +120,6 @@ t.case("nap_batch builds RAW_MAX=16 blocks from raw entries, >=32 from child hal
 		local pre_wake = owner:wake(16)
 		t.equal(pre_wake.count, 34)
 		t.equal(#pre_wake.lines, 34)
-		t.equal(pre_wake.pending > 0, true)
 
 		-- Drain all pending tree levels up to size 32.
 		local settled_total = 0
@@ -133,7 +132,6 @@ t.case("nap_batch builds RAW_MAX=16 blocks from raw entries, >=32 from child hal
 		end
 		-- 34 entries -> floor(34/2)=17 + 8 + 4 + 2 + 1 = 32 blocks!
 		t.equal(settled_total, 32)
-		t.equal(owner:meta().levels["32"], 1)
 		t.equal((owner:tree_get(0, 2)), "retried compact summary for #0-1")
 		t.equal((owner:tree_get(0, 32)), "summary of #0-31")
 
@@ -158,7 +156,6 @@ t.case("nap_batch builds RAW_MAX=16 blocks from raw entries, >=32 from child hal
 		-- Now wake with budget=4 shows `#0-31` summary + `#32` + `#33` (3 lines <= 4, or split to 4 lines).
 		local post_wake = owner:wake(4)
 		t.equal(#post_wake.lines, 4)
-		t.equal(post_wake.pending, 0)
 		t.contains(post_wake.lines[1], "#0-15 summary of #0-15")
 		t.contains(post_wake.lines[2], "#16-31 summary of #16-31")
 		t.contains(post_wake.lines[3], "#32 2026-12-11 Fact 32")
@@ -221,16 +218,12 @@ t.case("forget invalidates only the target block and its ancestors while preserv
 		end
 		while owner:nap_batch(fast_infer_all, { model = "luna" }, 16, 5000) > 0 do
 		end
-		t.equal(owner:meta().levels["16"], 2)
-		t.equal(owner:meta().levels["32"], 1)
 
 		-- Forgetting #16-31 drops #16-31 (at size 16) and #0-31 (at size 32),
 		-- keeping #0-15 and all smaller levels + all 32 raw entries untouched!
 		local dropped, err = owner:forget("16-31")
 		t.equal(err, nil)
 		t.equal(dropped, { { 16, 32 }, { 0, 32 } })
-		t.equal(owner:meta().levels["16"], 1)
-		t.equal(owner:meta().levels["32"], nil)
 		t.equal((owner:tree_get(0, 16)), "built #0-15")
 		t.equal((owner:tree_get(16, 32)), nil)
 		t.equal(owner:count(), 32)
@@ -421,7 +414,6 @@ t.case("nap_batch recovers from poison blocks via anti-echo retry and redacted e
 		-- All 4 size-2 blocks settle in one batch despite block 0 being permanently poisoned!
 		local settled = owner:nap_batch(fake_infer_all, { model = "luna" }, 8, 5000)
 		t.equal(settled, 4)
-		t.equal(owner:meta().levels["2"], 4)
 
 		-- Block #0-1 got retried once with anti-echo instruction, then committed safe extractive fallback.
 		t.equal(calls_for_01, 2)
@@ -545,5 +537,66 @@ t.case("a full search window reports a lower bound for the match count", functio
 		t.equal(page.hits[1].id, "50")
 		t.equal(page.exact, false)
 		t.contains(render.render_hits(page), "Showing 1 of 50+ matches")
+	end)
+end)
+
+t.case("forgetting the first summary preserves later siblings and rebuilds only its path", function()
+	local build = support.range_infer_all("built ")
+	with_scope(function(scope)
+		for i = 0, 31 do scope:note({ text = "Line " .. i }, i, "2026-12-11") end
+		while scope:nap_batch(build, nil, 8, 100) > 0 do end
+		local dropped = scope:forget("0-1")
+		t.equal(dropped, { { 0, 2 }, { 0, 4 }, { 0, 8 }, { 0, 16 }, { 0, 32 } })
+		t.equal(scope:tree_get(0, 2), nil)
+		t.equal(scope:tree_get(2, 4), "built #2-3")
+		t.equal(scope:tree_get(16, 32), "built #16-31")
+		for _ = 1, 5 do t.equal(scope:nap_batch(build, nil, 8, 200), 1) end
+		t.equal(scope:nap_batch(build, nil, 8, 200), 0)
+		t.equal(scope:tree_get(0, 32), "built #0-31")
+	end)
+end)
+
+t.case("an older batch cannot overwrite a winner or rebuild a parent of a forgotten summary", function()
+	local build = support.range_infer_all("winner ")
+	local stale = support.range_infer_all("stale ")
+	with_scope(function(scope)
+		for i = 1, 32 do scope:note({ text = "Line " .. i }, i, "2026-12-11") end
+		local function competing(reqs)
+			t.equal(scope:nap_batch(build, nil, 16, 201), 16)
+			return stale(reqs)
+		end
+		t.equal(scope:nap_batch(competing, nil, 16, 200), 0)
+		t.equal(scope:tree_get(0, 2), "winner #0-1")
+		for _, n in { 8, 4, 2 } do t.equal(scope:nap_batch(build, nil, 16, 202), n) end
+		local function forget_child(reqs)
+			t.equal(scope:forget("16-31"), { { 16, 32 } })
+			return stale(reqs)
+		end
+		t.equal(scope:nap_batch(forget_child, nil, 16, 203), 0)
+		t.equal(scope:tree_get(0, 32), nil)
+		t.equal(scope:nap_batch(build, nil, 16, 204), 1)
+		t.equal(scope:tree_get(16, 32), "winner #16-31")
+	end)
+end)
+
+t.case("a failed inference leaves only that block for retry", function()
+	local build = support.range_infer_all("built ")
+	with_scope(function(scope)
+		for i = 0, 7 do scope:note({ text = "Fact " .. i }, i, "2026-12-11") end
+		local function fail_one(reqs)
+			local replies = build(reqs)
+			replies[2] = { ok = false, error = "cancelled" }
+			return replies
+		end
+		t.equal(scope:nap_batch(fail_one, nil, 8, 100), 3)
+		t.equal(scope:tree_get(2, 4), nil)
+		t.equal(scope:tree_get(4, 6), "built #4-5")
+		local function retry(reqs)
+			t.equal(#reqs, 1)
+			t.equal(support.compress_range(reqs[1]), "#2-3")
+			return build(reqs)
+		end
+		t.equal(scope:nap_batch(retry, nil, 8, 101), 1)
+		t.equal(scope:nap_batch(build, nil, 8, 102), 2)
 	end)
 end)

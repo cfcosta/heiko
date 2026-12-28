@@ -648,17 +648,12 @@ local plugin = heiko.plugin({
 				end
 				local with = { effort = "low" }
 				local at_ms: number = now_ms(env)
-				local function nap_if_pending(scope: any): ()
-					if scope ~= nil then
-						local meta = scope:meta()
-						if tree.pending_count(meta.count, meta.levels) > 0 then
-							scope:nap_batch(heiko.infer_all, with, tree.NAP_BATCH, at_ms)
-						end
-					end
+				local function nap(scope: memory.Scope)
+					scope:nap_batch(heiko.infer_all, with, tree.NAP_BATCH, at_ms)
 				end
-				nap_if_pending(memory.user_scope())
+				nap(memory.user_scope())
 				for _, owner in heiko.store.owners() do
-					nap_if_pending(memory.owner_scope(owner))
+					nap(memory.owner_scope(owner))
 				end
 			end,
 		},

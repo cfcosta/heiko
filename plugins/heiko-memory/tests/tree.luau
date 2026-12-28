@@ -1,5 +1,5 @@
 -- Pure OptMem block math, age-decayed `cover`, non-blocking `resolved_cover`,
--- and bottom-up `pending_level` batch scheduling (`src/tree.luau`).
+-- and bottom-up `pending` batch scheduling (`src/tree.luau`).
 local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
@@ -99,7 +99,7 @@ t.property("resolved_cover never fails when background merges lag behind", funct
 	local levels = {}
 	local size = 2
 	while size <= settled_up_to do
-		levels[tostring(size)] = settled_up_to // size
+		levels[tostring(size)] = { next = settled_up_to // size, missing = {} }
 		size *= 2
 	end
 	local cap = budget * 2
@@ -123,49 +123,38 @@ t.property("resolved_cover never fails when background merges lag behind", funct
 	end
 end, { cases = 200 })
 
-t.property("pending_count equals #pending and total tree blocks never exceed T - 1", function(draw)
-	local T = draw(g.integers({ min = 0, max = 400 }))
-	local levels = {}
-	local size = 2
-	while size <= T do
-		local max_k = T // size
-		local have = draw(g.integers({ min = 0, max = max_k }))
-		if have > 0 then
-			levels[tostring(size)] = have
+t.property("scheduling all widths settles exactly one summary for each aligned block", function(draw)
+	local T = draw(g.integers({ min = 0, max = 512 }))
+	local cap = draw(g.integers({ min = 1, max = 16 }))
+	local levels, built = {}, 0
+	while true do
+		local batch = tree.pending(T, levels, cap)
+		if #batch == 0 then break end
+		t.equal(#batch <= cap, true)
+		for _, b in batch do
+			local lo, hi = b[1], b[2]
+			local mid = (lo + hi) // 2
+			t.equal(tree.is_settled(levels, lo, hi), false)
+			t.equal(tree.is_settled(levels, lo, mid), true)
+			t.equal(tree.is_settled(levels, mid, hi), true)
+			tree.finish(levels, lo, hi, true)
+			built += 1
 		end
-		size *= 2
 	end
-	local list = tree.pending(T, levels)
-	t.equal(tree.pending_count(T, levels), #list)
-	t.equal(#tree.pending(T, {}), math.max(0, T - math.max(1, popcount(T))))
-end, { cases = 150 })
+	t.equal(built, T - popcount(T))
+end, { cases = 100 })
 
-t.case("appending 512 memories builds at most 10 blocks on any single step and drains via pending_level", function()
+t.case("one append creates exactly the aligned parents ending at the new count", function()
 	local levels = {}
-	local total_built = 0
-	for T = 1, 512 do
-		local step_built = 0
-		while true do
-			local size, batch = tree.pending_level(T, levels, tree.NAP_BATCH)
-			if size == nil then
-				break
-			end
-			-- Every block in `batch` has its children already settled.
-			if size > tree.RAW_MAX then
-				for _, b in ipairs(batch) do
-					local mid = (b[1] + b[2]) // 2
-					t.equal(tree.is_settled(levels, b[1], mid), true)
-					t.equal(tree.is_settled(levels, mid, b[2]), true)
-				end
-			end
-			levels[tostring(size)] = (levels[tostring(size)] or 0) + #batch
-			step_built += #batch
-			total_built += #batch
+	for count = 1, 512 do
+		local width = 2
+		while count % width == 0 do
+			t.equal(tree.pending(count, levels, tree.NAP_BATCH), { { count - width, count } })
+			tree.finish(levels, count - width, count, true)
+			width *= 2
 		end
-		t.equal(step_built <= 9, true, "at most log2(512)=9 blocks settle on one append")
-		t.equal(tree.pending_count(T, levels), 0)
+		t.equal(tree.pending(count, levels, tree.NAP_BATCH), {})
 	end
-	t.equal(total_built, 511)
 end)
 
 t.case("parse_target validates single memories and aligned power-of-two ranges", function()

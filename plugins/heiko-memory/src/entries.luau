@@ -65,7 +65,7 @@ export type WakeBlock = {
 	at: number?,
 }
 export type WakeItem = { kind: "entry", entry: MemoryEntry } | WakeBlock
-export type Wake = WakeView & { items: { WakeItem }, pending: number }
+export type Wake = WakeView & { items: { WakeItem } }
 
 export type RecallHit = {
 	id: string,

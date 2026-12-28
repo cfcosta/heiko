@@ -11,7 +11,9 @@
 local heiko = require("@heiko")
 
 export type Block = { number }
-export type Levels = { [string]: number }
+-- Each width has a high water mark and the exact gaps to recompute.
+type Level = { next: number, missing: { [string]: number } }
+export type Levels = { [string]: Level }
 
 local M = {}
 
@@ -184,21 +186,31 @@ function M.cover(T: number, budget: number): { Block }
 	return out
 end
 
--- Whether block `[lo, hi)` (`hi - lo >= 2`) is marked settled in `levels`
--- (`levels[tostring(size)] > lo // size`).
-function M.is_settled(levels: Levels?, lo: number, hi: number): boolean
+function M.is_settled(levels: Levels, lo: number, hi: number): boolean
 	local size = hi - lo
-	if size <= 1 then
-		return true
+	if size == 1 then return true end
+	local level = levels[tostring(size)]
+	local k = lo // size
+	return level ~= nil and k < level.next and not level.missing[tostring(k)]
+end
+
+-- Forget exactly one path. Other summaries at the same width remain valid.
+function M.invalidate(levels: Levels, lo: number, size: number): { Block }
+	local removed: { Block } = {}
+	while true do
+		local k = lo // size
+		local start = k * size
+		if not M.is_settled(levels, start, start + size) then break end
+		levels[tostring(size)].missing[tostring(k)] = k
+		table.insert(removed, { start, start + size })
+		size *= 2
 	end
-	local lvl: Levels = levels or {}
-	local have = tonumber(lvl[tostring(size)]) or 0
-	return have > (lo // size)
+	return removed
 end
 
 -- Walk the cover newest first. Unsettled blocks expand into halves
 -- only until the visible suffix is full, even if compression never ran.
-function M.resolved_cover(T: number, budget: number, levels: Levels?, max_lines: number?): ({ Block }, number)
+function M.resolved_cover(T: number, budget: number, levels: Levels, max_lines: number?): ({ Block }, number)
 	local cap = max_lines or math.max(budget * 2, 128)
 	local out: { Block } = {}
 	local function expand(lo: number, hi: number)
@@ -223,58 +235,43 @@ function M.resolved_cover(T: number, budget: number, levels: Levels?, max_lines:
 	return out, if #out > 0 then out[1][1] else 0
 end
 
--- How many blocks can be built for `T` memories that `levels` does not yet hold.
-function M.pending_count(T: number, levels: Levels?): number
-	local n, size = 0, 2
-	local lvl: Levels = levels or {}
-	while size <= T do
-		local have = tonumber(lvl[tostring(size)]) or 0
-		n += math.max(0, (T // size) - have)
-		size *= 2
-	end
-	return n
-end
-
--- Lists pending buildable blocks `[lo, hi)`, smallest level first, up to `limit`.
-function M.pending(T: number, levels: Levels?, limit: number?): { Block }
-	local todo: { Block } = {}
+-- Work at the first incomplete width so all child summaries exist.
+-- Fill holes before starting new blocks.
+function M.pending(T: number, levels: Levels, cap: number): { Block }
 	local size = 2
-	local lvl: Levels = levels or {}
+	local pending: { Block } = {}
 	while size <= T do
-		local have = tonumber(lvl[tostring(size)]) or 0
-		for k = have, (T // size) - 1 do
-			table.insert(todo, { k * size, (k + 1) * size })
-			if limit ~= nil and #todo >= limit then
-				return todo
+		local level = levels[tostring(size)]
+		local first = if level then level.next else 0
+		if level then
+			for _, k in level.missing do
+				table.insert(pending, { k * size, (k + 1) * size })
+				if #pending == cap then break end
 			end
 		end
+		for k = first, math.min(T // size, first + cap - #pending) - 1 do
+			table.insert(pending, { k * size, (k + 1) * size })
+		end
+		if #pending > 0 then return pending end
 		size *= 2
 	end
-	return todo
+	return pending
 end
 
--- Returns `(size, blocks)` for the smallest unfinished tree level `size >= 2`,
--- with up to `max_batch` contiguous blocks ready to merge in parallel. Because
--- every smaller level is already complete, all blocks returned have their inputs
--- (raw log lines for `size <= RAW_MAX`, or two child summaries at `size / 2`)
--- ready immediately.
-function M.pending_level(T: number, levels: Levels?, max_batch: number?): (number?, { Block })
-	local cap = max_batch or M.NAP_BATCH
-	local size = 2
-	local lvl: Levels = levels or {}
-	while size <= T do
-		local have = tonumber(lvl[tostring(size)]) or 0
-		local want = T // size
-		if have < want then
-			local blocks: { Block } = {}
-			for k = have, math.min(want - 1, have + cap - 1) do
-				table.insert(blocks, { k * size, (k + 1) * size })
-			end
-			return size, blocks
-		end
-		size *= 2
+-- Record all attempts in order, including failures, so a missing answer
+-- cannot discard a successful sibling or prematurely unlock a parent.
+function M.finish(levels: Levels, lo: number, hi: number, built: boolean)
+	local size = hi - lo
+	local key = tostring(size)
+	local level: Level = levels[key] or { next = 0, missing = {} }
+	local k = lo // size
+	level.next = math.max(level.next, k + 1)
+	if built then
+		level.missing[tostring(k)] = nil
+	else
+		level.missing[tostring(k)] = k
 	end
-	return nil, {}
+	levels[key] = level
 end
 
 return M

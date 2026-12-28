@@ -3,7 +3,7 @@
 -- for shared user memories).
 --
 -- Key layout inside each SQLite store:
---   `"meta"`                    -> `{ count = T, revision = R, levels = { ["2"] = n2, ... }, updated = ms }`
+--   `"meta"`                    -> `{ count = T, revision = R, levels, generation, updated = ms }`
 --   `"log:<10-digit id>"`       -> `{ id, date, at, text, detail?, files?, stale?, supersedes?, superseded_by?, source, search }`
 --   `"tree:<10-digit size>:<k>"`-> `{ lo, hi, text, at, model? }`
 --   `"about:<repo path>"`       -> `{ id1, id2, ... }`
@@ -15,7 +15,8 @@ local tree = require("./tree")
 export type Meta = {
 	count: number,
 	revision: number,
-	levels: { [string]: number },
+	levels: tree.Levels,
+	generation: number,
 	updated: number?,
 }
 
@@ -75,7 +76,7 @@ export type Scopes = {
 }
 
 local function read_meta(store: any): Meta
-	return store.get("meta") or { count = 0, revision = 0, levels = {} }
+	return store.get("meta") or { count = 0, revision = 0, levels = {}, generation = 0 }
 end
 
 -- Only mutations to searchable entries change this generation. Updating
@@ -369,7 +370,6 @@ local function load_cover(self: Scope, meta: Meta, blocks: { tree.Block }, omitt
 	return {
 		count = T,
 		omitted_before = omitted_before,
-		pending = tree.pending_count(T, meta.levels),
 		items = items,
 		lines = lines,
 	}
@@ -599,28 +599,10 @@ function Scope.forget(self: Scope, target_str: unknown): ({ { number } }?, strin
 	local hi: number = hi_or_err
 	local dropped: { { number } } = self.store.transact(function(tx: any)
 		local meta = read_meta(tx)
-		local T = meta.count
-		local gone: { { number } } = {}
-		local size = hi - lo
-		while size <= T do
-			local k = lo // size
-			local key_level = tostring(size)
-			local have = tonumber(meta.levels[key_level]) or 0
-			if have > k then
-				for idx = k, have - 1 do
-					local b_lo, b_hi = idx * size, (idx + 1) * size
-					table.insert(gone, { b_lo, b_hi })
-					tx.delete(tree.tree_key(b_lo, b_hi))
-				end
-				if k == 0 then
-					meta.levels[key_level] = nil
-				else
-					meta.levels[key_level] = k
-				end
-			end
-			size *= 2
-		end
+		local gone = tree.invalidate(meta.levels, lo, hi - lo)
 		if #gone > 0 then
+			for _, block in gone do tx.delete(tree.tree_key(block[1], block[2])) end
+			meta.generation += 1
 			tx.put("meta", meta)
 		end
 		return gone
@@ -836,85 +818,44 @@ function Scope.nap_batch(
 	self: Scope,
 	infer_all_fn: (requests: { { [string]: any } }) -> { any },
 	writer: NapWriter?,
-	max_batch: number?,
-	now_ms: number?
+	max_batch: number,
+	now_ms: number
 ): number
 	local meta = self:meta()
-	local size: number?, blocks: { { number } } = tree.pending_level(meta.count, meta.levels, max_batch or tree.NAP_BATCH)
-	if size == nil or #blocks == 0 then
-		return 0
-	end
+	local blocks = tree.pending(meta.count, meta.levels, max_batch)
+	if #blocks == 0 then return 0 end
 
+	-- A batch can include non-adjacent rebuilds. Fetch the exact raw
+	-- entries or child summaries needed for the whole level in one read.
+	local width = blocks[1][2] - blocks[1][1]
+	local stride = if width <= tree.RAW_MAX then 1 else width // 2
+	local keys: { string } = {}
+	for _, b in blocks do
+		for i = b[1], b[2] - 1, stride do
+			table.insert(keys, tree.block_key(i, i + stride))
+		end
+	end
+	local rows = self.store.get_many(keys)
 	local prepared: { PreparedItem } = {}
-	if size <= tree.RAW_MAX then
-		local first_lo = blocks[1][1]
-		local last_hi = blocks[#blocks][2]
-		local rows: { { value: any } } = self.store.list("log:", {
-			from = tree.log_key(first_lo),
-			to = tree.log_key(last_hi),
-			limit = (last_hi - first_lo) + 4,
-		}) or {}
-		local by_id: { [number]: MemoryEntry } = {}
-		for _, row in rows do
-			if type(row.value) == "table" and type(row.value.id) == "number" then
-				by_id[row.value.id] = row.value
+	for _, b in blocks do
+		local lines: { string } = {}
+		for i = b[1], b[2] - 1, stride do
+			local key = tree.block_key(i, i + stride)
+			local row = rows[key]
+			if not row then
+				if self:meta().generation ~= meta.generation then return 0 end
+				error(`missing summary input {key}`)
+			end
+			if stride == 1 then
+				local entry: MemoryEntry = row
+				local sup = if entry.superseded_by then ` (superseded by #{entry.superseded_by})` else ""
+				local stale = if entry.stale then ` (stale: {entry.stale})` else ""
+				table.insert(lines, `  #{i} {entry.date} {entry.text}{sup}{stale}`)
+			else
+				table.insert(lines, `  #{i}-{i + stride - 1} {row.text}`)
 			end
 		end
-		for _, b in blocks do
-			local lo, hi = b[1], b[2]
-			local lines: { string } = {}
-			local complete = true
-			for id = lo, hi - 1 do
-				local e = by_id[id]
-				if e == nil then
-					complete = false
-					break
-				end
-				local sup = if e.superseded_by ~= nil then ` (superseded by #{e.superseded_by})` else ""
-				local stale = if e.stale ~= nil and e.stale ~= "" then ` (stale: {e.stale})` else ""
-				table.insert(lines, string.format("  #%d %s %s%s%s", id, e.date or "", e.text or "", sup, stale))
-			end
-			if not complete then
-				break
-			end
-			table.insert(prepared, { lo = lo, hi = hi, lines = lines })
-		end
-	else
-		local child_keys: { string } = {}
-		for _, b in blocks do
-			local lo, hi = b[1], b[2]
-			local mid = (lo + hi) // 2
-			table.insert(child_keys, tree.tree_key(lo, mid) :: any)
-			table.insert(child_keys, tree.tree_key(mid, hi) :: any)
-		end
-		local children = self.store.get_many(child_keys)
-		for _, b in blocks do
-			local lo, hi = b[1], b[2]
-			local mid = (lo + hi) // 2
-			local left = children[tree.tree_key(lo, mid)]
-			local right = children[tree.tree_key(mid, hi)]
-			if type(left) ~= "table" or type(left.text) ~= "string" or left.text == "" then
-				-- Corrupt/missing child summary: drop from `left` up so next tick rebuilds it.
-				self:forget(tree.format_id(lo, mid))
-				break
-			end
-			if type(right) ~= "table" or type(right.text) ~= "string" or right.text == "" then
-				self:forget(tree.format_id(mid, hi))
-				break
-			end
-			table.insert(prepared, {
-				lo = lo,
-				hi = hi,
-				lines = {
-					`  #{lo}-{mid - 1} {left.text}`,
-					`  #{mid}-{hi - 1} {right.text}`,
-				},
-			})
-		end
-	end
-
-	if #prepared == 0 then
-		return 0
+		table.insert(prepared, { lo = b[1], hi = b[2], lines = lines })
 	end
 
 	local model_id = if writer ~= nil then writer.model else nil
@@ -1037,57 +978,31 @@ function Scope.nap_batch(
 		end
 	end
 
-	-- Commit the contiguous prefix of succeeded blocks so level files/keys remain dense.
-	local contiguous: { { lo: number, hi: number, text: string, truncated: boolean?, fallback: boolean? } } = {}
-	for i, item in prepared do
-		local sum = summaries[i]
-		if sum == nil then
-			break
-		end
-		table.insert(contiguous, {
-			lo = item.lo,
-			hi = item.hi,
-			text = sum.text,
-			truncated = sum.truncated,
-			fallback = sum.fallback,
-		})
-	end
-	if #contiguous == 0 then
-		return 0
-	end
-
-	local expected_have = contiguous[1].lo // size
+	-- Inference yields. A different worker may have completed this batch
+	-- or a user may have invalidated a child while the model was busy.
 	return self.store.transact(function(tx: any): number
-		local fresh_meta = read_meta(tx)
-		local key_level = tostring(size)
-		local current_have = tonumber(fresh_meta.levels[key_level]) or 0
+		local fresh = read_meta(tx)
+		if fresh.generation ~= meta.generation then return 0 end
 		local saved = 0
-		for _, item in contiguous do
-			local k = item.lo // size
-			if k == current_have and k >= expected_have then
-				local row: { [string]: any } = {
+		for i, item in prepared do
+			local result = summaries[i]
+			tree.finish(fresh.levels, item.lo, item.hi, result ~= nil)
+			if result then
+				tx.put(tree.tree_key(item.lo, item.hi), {
 					lo = item.lo,
 					hi = item.hi,
-					text = item.text,
+					text = result.text,
 					at = now_ms,
 					model = model_id,
-				}
-				if item.truncated then
-					row.truncated = true
-				end
-				if item.fallback then
-					row.fallback = true
-				end
-				tx.put(tree.tree_key(item.lo, item.hi), row)
-				current_have += 1
+					truncated = result.truncated,
+					fallback = result.fallback,
+				})
 				saved += 1
-			elseif k >= current_have then
-				break
 			end
 		end
 		if saved > 0 then
-			fresh_meta.levels[key_level] = current_have
-			tx.put("meta", fresh_meta)
+			fresh.generation += 1
+			tx.put("meta", fresh)
 		end
 		return saved
 	end)
