@@ -513,10 +513,8 @@ impl Host {
             closed_set.into_iter().map(|id| id.0.to_string()).collect();
         list.closed.sort();
         let replica_id = crdt.hlc.replica();
-        let catalog_state = Arc::new(Mutex::new(repos::CatalogState {
-            list,
-            ..repos::CatalogState::default()
-        }));
+        let catalog_state =
+            Arc::new(Mutex::new(repos::CatalogState::new(list)));
         let plugin_jobs = Self::plugin_jobs(&runtime, &config, &pushes);
         let (pr_update_tx, _) = tokio::sync::broadcast::channel(128);
         let host = Self {

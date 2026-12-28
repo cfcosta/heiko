@@ -543,6 +543,59 @@ fn on_github(host: Host, remote: &Path) -> Host {
 }
 
 #[test]
+fn a_failed_catalog_save_never_lists_a_clone_and_a_retry_keeps_the_checkout() {
+    let data = tempfile::tempdir().unwrap();
+    let remote = tempfile::tempdir().unwrap();
+    served(remote.path(), "example/lib");
+    let config = config_on(data.path());
+    let path = config.project_list.clone();
+    let (host, _events) = Host::new(config).unwrap();
+    let host = on_github(host, remote.path());
+    // Deny the atomic write by obstructing the catalog path inside the fixture.
+    if path.is_file() {
+        std::fs::rename(&path, data.path().join("initial.json")).unwrap();
+    }
+    std::fs::create_dir(&path).unwrap();
+    let error = host
+        .block_on(host.clone_from_forge("example/lib"))
+        .unwrap_err();
+    let catalog = host.block_on(host.catalog());
+    assert!(
+        !catalog.listed().any(|repo| repo.name == "lib"),
+        "failed import was visible after {error:#}"
+    );
+    std::fs::remove_dir(&path).unwrap();
+    drop(remote);
+    let added = host.block_on(host.clone_from_forge("example/lib")).unwrap();
+    drop(host);
+    let (host, _events) = Host::new(config_on(data.path())).unwrap();
+    let catalog = host.block_on(host.catalog());
+    assert_eq!(
+        catalog.listed().map(|r| &r.id).collect::<Vec<_>>(),
+        [&added.id]
+    );
+}
+
+#[test]
+fn concurrent_acquisitions_of_one_clone_share_one_listing() {
+    let data = tempfile::tempdir().unwrap();
+    let remote = tempfile::tempdir().unwrap();
+    served(remote.path(), "example/lib");
+    let (host, _events) = Host::new(config_on(data.path())).unwrap();
+    let host = on_github(host, remote.path());
+    let (one, two) = host.block_on(async {
+        tokio::join!(
+            host.clone_from_forge("example/lib"),
+            host.clone_from_forge("example/lib")
+        )
+    });
+    let id = one.unwrap().id;
+    assert_eq!(two.unwrap().id, id);
+    let catalog = host.block_on(host.catalog());
+    assert_eq!(catalog.listed().map(|r| &r.id).collect::<Vec<_>>(), [&id]);
+}
+
+#[test]
 fn repositories_are_listed_and_remembered() {
     let data = tempfile::tempdir().unwrap();
     let remote = tempfile::tempdir().unwrap();

@@ -59,6 +59,7 @@ type Checkout = Arc<tokio::sync::OnceCell<Arc<dyn Repository>>>;
 pub(super) struct CatalogState {
     pub(super) checkouts: std::collections::BTreeMap<RepoId, Checkout>,
     pub(super) list: ProjectList,
+    imports: std::collections::BTreeMap<PathBuf, Arc<tokio::sync::Mutex<()>>>,
     pub(super) maintenance: std::collections::BTreeMap<
         RepoId,
         heiko_ui_state::workspace::RepoAction,
@@ -66,6 +67,21 @@ pub(super) struct CatalogState {
 }
 
 impl CatalogState {
+    pub(super) fn new(list: ProjectList) -> Self {
+        Self {
+            list,
+            ..Self::default()
+        }
+    }
+
+    // Keep the gate while any caller holds it or is waiting for it. An
+    // idle gate can be discarded on the next acquisition, even after a
+    // cancelled or failed import. Other paths never wait for this one.
+    fn importing(&mut self, path: &Path) -> Arc<tokio::sync::Mutex<()>> {
+        self.imports.retain(|_, gate| Arc::strong_count(gate) > 1);
+        self.imports.entry(path.to_owned()).or_default().clone()
+    }
+
     fn ready(&mut self, id: RepoId, repo: Arc<dyn Repository>) {
         self.checkouts
             .insert(id, Arc::new(tokio::sync::OnceCell::new_with(Some(repo))));
@@ -336,33 +352,6 @@ impl Host {
         })
     }
 
-    /// Lists the clone of `full_name` at `dir`, in the project `into`
-    /// says, and starts importing it. Returns it as the sidebar shows it.
-    pub(super) async fn list_clone(
-        &self,
-        dir: &Path,
-        full_name: heiko_ui_plugin::forge::RepositoryName,
-        into: &AddTo,
-    ) -> anyhow::Result<Repo> {
-        let dir = tokio::fs::canonicalize(dir)
-            .await
-            .unwrap_or_else(|_| dir.to_owned());
-        let listed = {
-            let mut cat = self.catalog_state();
-            let list = &mut cat.list;
-            if let AddTo::Project(project) = into {
-                anyhow::ensure!(
-                    list.lists(project),
-                    "The destination project is no longer listed"
-                );
-            }
-            list.register(&dir, RepoSource::Clone { remote: full_name }, into)?
-        };
-        self.save_list().await?;
-        let name = listed.name.clone();
-        self.repo_entry(&name)
-    }
-
     /// The repository listed as `name`, as the catalog has it, without
     /// what is read from its checkout (its main chat, trunk, and what is
     /// not pushed).
@@ -455,12 +444,30 @@ impl Host {
     ) -> anyhow::Result<Repo> {
         let forge = self.forge().ok_or_else(no_forge)?;
         let dir = self.config.forge_dir(&forge.id()?).join(full_name.as_str());
+        let gate = self.catalog_state().importing(&dir);
+        let _turn = gate.lock().await;
         let remote = forge.remote(&full_name).await?;
         let vcs = self.vcs().ok_or_else(no_vcs)?;
         if !vcs.is_checkout(&dir) {
             vcs.clone_repository(remote, &dir).await?;
         }
-        self.list_clone(&dir, full_name, into).await
+        let dir = tokio::fs::canonicalize(dir).await?;
+        let into = into.clone();
+        self.edit_project_list(move |list| {
+            if let AddTo::Project(project) = &into {
+                anyhow::ensure!(
+                    list.lists(project),
+                    "The destination project is no longer listed"
+                );
+            }
+            let listed = list.register(
+                &dir,
+                RepoSource::Clone { remote: full_name },
+                &into,
+            )?;
+            Ok(list.describe(&listed))
+        })
+        .await
     }
 
     /// Adds the folder `folder` on this computer as a local repository,
