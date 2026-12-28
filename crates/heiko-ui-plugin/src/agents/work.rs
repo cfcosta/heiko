@@ -116,9 +116,39 @@ impl From<IssueId> for String {
     }
 }
 
-/// File or return an existing issue. Reusing a key for a different brief
-/// must fail. Only the host can acquire this service.
+/// The host has already saved an assignment or a change of PR state.
+/// These updates are delivered to the same tracker that owns the issue.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum Update {
+    Assigned {
+        run: heiko_agent::tool::RunId,
+        issue: IssueId,
+    },
+    Published {
+        run: heiko_agent::tool::RunId,
+        stage: Stage,
+        repos: Vec<String>,
+        prs: Vec<crate::points::IssuePr>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Shipped,
+    Updated,
+    Merged,
+}
+
+/// The host resolves one authoritative local issue tracker.
 pub trait Tracker: Send + Sync {
+    fn record<'a>(
+        &'a self,
+        owner: &'a crate::ProjectId,
+        update: Update,
+    ) -> HostFuture<'a, anyhow::Result<()>>;
+
     /// Read the authoritative local issue, independent of any checkout.
     fn lookup<'a>(
         &'a self,
@@ -126,6 +156,7 @@ pub trait Tracker: Send + Sync {
         issue: &'a IssueId,
     ) -> HostFuture<'a, anyhow::Result<Option<crate::points::IssueHead>>>;
 
+    /// Repeating the same request and brief returns the same issue.
     fn file<'a>(
         &'a self,
         recipient: AgentId,

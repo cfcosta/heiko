@@ -659,13 +659,6 @@ impl HostRecord {
     }
 }
 
-/// The first message of a session on an explicit issue is durable.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct RunStarted {
-    pub run: RunId,
-    pub issue: IssueId,
-}
-
 /// Only a session that started unassigned gives its tracker this
 /// capability. The tracker can announce one committed assignment.
 #[derive(Clone, Debug, Default)]
@@ -683,36 +676,6 @@ impl IssueLink {
     pub fn assignment(&self) -> Option<&IssueId> {
         self.0.get()
     }
-}
-
-/// A run whose work landed or whose PR set changed stage, as the host
-/// tells the plugins ([`crate::HostHalf::run_landed`], ADR 0077).
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    serde::Serialize,
-    serde::Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct RunLanded {
-    #[n(0)]
-    pub run: RunId,
-    /// The repositories it touched or landed in, by name.
-    #[n(1)]
-    #[serde(default)]
-    pub repos: Vec<String>,
-    /// Multi-repo PR standing for `shipped`, `updated`, or `merged`.
-    #[n(2)]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub prs: Vec<crate::points::IssuePr>,
-    /// Optional PR lifecycle stage (`"shipped"`, `"updated"`, `"merged"`).
-    /// `None` denotes a direct/stacked landing with no PR stage.
-    #[n(3)]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stage: Option<String>,
 }
 
 /// A turn a host half starts on the chat `run`

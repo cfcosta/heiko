@@ -592,32 +592,6 @@ impl HostHalf for LuauPluginsHost {
         host.project_data(project.id.as_str()).await
     }
 
-    async fn run_started(
-        &self,
-        host: &Self::Host,
-        project: &ProjectCtx,
-        started: &heiko_ui_plugin::RunStarted,
-        _cx: &ScopedHostCx,
-    ) {
-        host.knows_project(project);
-        host.run_started(project.id.as_str(), serde_json::json!(started))
-            .await;
-    }
-
-    async fn run_landed(
-        &self,
-        host: &Self::Host,
-        project: &ProjectCtx,
-        landed: &heiko_ui_plugin::RunLanded,
-        _cx: &ScopedHostCx,
-    ) {
-        host.knows_project(project);
-        let Ok(landed) = serde_json::to_value(landed) else {
-            return;
-        };
-        host.run_landed(project.id.as_str(), landed).await;
-    }
-
     async fn act(
         &self,
         host: &Self::Host,

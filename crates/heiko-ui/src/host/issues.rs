@@ -1,7 +1,7 @@
 //! Record the local issue a session starts on or chooses while working.
 //! Hosts forward changes in pull request status to the tracking plugin.
 
-use heiko_ui_plugin::{RunLanded, RunStarted};
+use heiko_ui_plugin::agents::work::{Stage, Tracker, Update};
 
 use super::*;
 
@@ -9,40 +9,39 @@ use super::*;
 /// is already part of the host record when the first input is stored.
 #[derive(Clone)]
 pub(super) enum Tracking {
-    Notify(Box<Assignment>),
+    Notify {
+        tracker: Arc<dyn Tracker>,
+        owner: ProjectId,
+        issue: IssueId,
+    },
     Open(heiko_ui_plugin::IssueLink),
     Linked,
-}
-
-#[derive(Clone)]
-pub(super) struct Assignment {
-    hosted: Vec<crate::hosted::Hosted>,
-    project: heiko_ui_plugin::ProjectCtx,
-    cx: heiko_ui_plugin::UnscopedHostCx,
-    issue: IssueId,
 }
 
 #[async_trait]
 impl PluginRun for Tracking {
     async fn on_event(&mut self, event: &RunEvent, ctx: &PluginCtx) {
         match self {
-            Self::Notify(assignment)
-                if matches!(event, RunEvent::TurnStart { .. }) =>
-            {
-                let started = RunStarted {
-                    run: ctx.run.clone(),
-                    issue: assignment.issue.clone(),
-                };
-                for hosted in &assignment.hosted {
-                    hosted
-                        .plugin
-                        .run_started(
-                            &hosted.state,
-                            &assignment.project,
-                            &started,
-                            &assignment.cx,
-                        )
-                        .await;
+            Self::Notify {
+                tracker,
+                owner,
+                issue,
+            } if matches!(event, RunEvent::TurnStart { .. }) => {
+                if let Err(error) = tracker
+                    .record(
+                        owner,
+                        Update::Assigned {
+                            run: ctx.run.clone(),
+                            issue: issue.clone(),
+                        },
+                    )
+                    .await
+                {
+                    eprintln!(
+                        "{}'s tracker could not record its assignment: {error}",
+                        ctx.run.0
+                    );
+                    return;
                 }
             }
             Self::Open(link)
@@ -101,12 +100,14 @@ impl Host {
         issue: Option<&IssueId>,
     ) -> Tracking {
         match issue {
-            Some(issue) => Tracking::Notify(Box::new(Assignment {
-                hosted: self.hosted.clone(),
-                project: run.project.clone(),
-                cx: self.host_cx(),
-                issue: issue.to_owned(),
-            })),
+            Some(issue) => match self.tracker() {
+                Some(tracker) => Tracking::Notify {
+                    tracker,
+                    owner: run.project.id.clone(),
+                    issue: issue.clone(),
+                },
+                None => Tracking::Linked,
+            },
             None => {
                 let link = heiko_ui_plugin::IssueLink::default();
                 run.services = std::mem::take(&mut run.services)
@@ -116,18 +117,10 @@ impl Host {
         }
     }
 
-    async fn local_issue(
-        &self,
-        owner: &ProjectId,
-        issue: &IssueId,
-    ) -> anyhow::Result<Option<heiko_ui_plugin::points::IssueHead>> {
-        let services = self.provided(Services::default());
-        let tracker = services
-            .get::<Arc<dyn heiko_ui_plugin::agents::work::Tracker>>()
-            .ok_or_else(|| {
-                anyhow::anyhow!("Local issue tracker is unavailable")
-            })?;
-        tracker.lookup(owner, issue).await
+    fn tracker(&self) -> Option<Arc<dyn Tracker>> {
+        self.provided(Services::default())
+            .get::<Arc<dyn Tracker>>()
+            .cloned()
     }
 
     pub(super) async fn ensure_issue_in(
@@ -136,7 +129,11 @@ impl Host {
         issue: &IssueId,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.local_issue(owner, issue).await?.is_some(),
+            self.tracker()
+                .ok_or_else(|| anyhow::anyhow!("Local tracker is unavailable"))?
+                .lookup(owner, issue)
+                .await?
+                .is_some(),
             "{} is not an issue of this tracker",
             issue.as_str()
         );
@@ -149,40 +146,40 @@ impl Host {
         run: &RunId,
     ) -> Option<heiko_ui_plugin::points::IssueHead> {
         let record = stored_start(&self.store, &run.0).await?;
-        self.local_issue(&record.origin.owner.scope(), record.issue.as_ref()?)
+        self.tracker()?
+            .lookup(&record.origin.owner.scope(), record.issue.as_ref()?)
             .await
             .ok()?
     }
 
-    /// Notifies project plugins of a PR lifecycle stage (`"shipped"`,
-    /// `"updated"`, `"merged"`) on `run` (ADR 0077).
+    /// Only the session owner can record this change in a local issue.
     pub(super) async fn notify_pr_stage(
         &self,
         run: &RunId,
         repos: Vec<String>,
         prs: Vec<heiko_ui_plugin::points::IssuePr>,
-        stage: &str,
+        stage: Stage,
     ) {
         let Some(record) = stored_start(&self.store, &run.0).await else {
             return;
         };
-        let Some(project) = self.project_ctx(&record.origin.owner.scope())
-        else {
+        if record.issue.is_none() {
+            return;
+        }
+        let Some(tracker) = self.tracker() else {
             return;
         };
-        let landed = RunLanded {
+        let update = Update::Published {
             run: run.clone(),
             repos,
             prs,
-            stage: Some(stage.to_owned()),
+            stage,
         };
-        crate::hosted::run_landed(
-            &self.hosted,
-            &project,
-            &landed,
-            &self.host_cx(),
-        )
-        .await;
+        if let Err(error) =
+            tracker.record(&record.origin.owner.scope(), update).await
+        {
+            eprintln!("Could not record publication for {run}: {error}");
+        }
         self.catalog_changed();
     }
 }

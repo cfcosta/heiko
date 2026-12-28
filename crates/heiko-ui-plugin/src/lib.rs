@@ -91,8 +91,6 @@ pub use host::{
     ResourceWatch,
     RunCommands,
     RunCtx,
-    RunLanded,
-    RunStarted,
     RunWake,
     SHIPPED_SKILLS,
     SavedSettings,
@@ -690,29 +688,6 @@ pub trait HostHalf: Send + Sync + 'static {
     ) -> impl Future<Output = <Self::Plugin as UiPlugin>::ProjectData> + Send
     {
         std::future::ready(Default::default())
-    }
-
-    /// Record an explicit assignment before the first model call.
-    fn run_started(
-        &self,
-        _host: &Self::Host,
-        _project: &ProjectCtx,
-        _started: &RunStarted,
-        _cx: &ScopedHostCx,
-    ) -> impl Future<Output = ()> + Send {
-        std::future::ready(())
-    }
-
-    /// A run of `project` landed its work in `landed.repos`: every
-    /// plugin hears it, as the one that proposes its issue's next move.
-    fn run_landed(
-        &self,
-        _host: &Self::Host,
-        _project: &ProjectCtx,
-        _landed: &RunLanded,
-        _cx: &ScopedHostCx,
-    ) -> impl Future<Output = ()> + Send {
-        std::future::ready(())
     }
 
     /// Called once as the host starts, after it made every plugin's host

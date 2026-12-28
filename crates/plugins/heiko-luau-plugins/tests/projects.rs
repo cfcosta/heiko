@@ -392,106 +392,68 @@ fn only_the_host_selects_the_owner_for_a_chat() {
     );
 }
 
-/// A plugin that keeps issues: `run_started` adds the run to the issue it
-/// was started on, or makes one, and answers its id; `run_landed` keeps
-/// what landed.
-const TRACKER: &str = r#"
+#[test]
+fn a_tracker_update_is_private_to_the_tracker_of_the_given_owner() {
+    use heiko_luau_plugins::names::ISSUES;
+    use heiko_ui_plugin::agents::work::{Stage, Update};
+    const WATCH: &str = r#"
 local heiko = require("heiko")
 local cmd = heiko.cmd
+local function keep(update)
+  heiko.give(cmd.store.put("event", update))
+  return "cannot-reassign"
+end
 return heiko.plugin({
   uses = { store = true },
+  run_started = keep,
+  run_landed = keep,
   project_data = function()
-    return { started = heiko.await(cmd.store.get("started")) or json.null }
-  end,
-  run_started = function(input, model, env)
-    local id = input.issue or ("is-" .. input.run)
-    heiko.give(cmd.store.put("started", { input = input, project = env.project.id, run = env.run }))
-    if input.text == "nothing" then return nil end
-    return id
-  end,
-  run_landed = function(input, model, env)
-    heiko.give(cmd.store.put("landed", { input = input, project = env.project.id }))
+    return { event = heiko.await(cmd.store.get("event")) or json.null }
   end,
 })
 "#;
-
-use crate::common::registry_with_built_ins as registry_of_all;
-
-/// ADR 0075, `run_started` and `run_landed`: as a run of a project
-/// starts, the first plugin with a `run_started` that answers an id
-/// names the run's issue, in the project's context and on its store
-/// there; a plugin without the hook is skipped, and so is one that
-/// answers nothing. `run_landed` hears what landed the same way. What
-/// the plugin keeps of the project is read again after each.
-#[test]
-fn run_started_names_the_runs_issue_and_run_landed_hears_the_landing() {
     let home = tempfile::tempdir().unwrap();
-    let projects = [project(home.path(), "p-1", "One", &["shop", "docs"])];
-    // `probe` has neither hook; `quiet` answers nothing.
-    let quiet = TRACKER.replace("return id", "return nil");
-    let registry = registry_of_all(
+    let registry = crate::common::registry_with_built_ins(
         home.path(),
-        &[("probe", PROBE), ("quiet", &quiet), ("tracker", TRACKER)],
+        &[("a-watcher", WATCH), (ISSUES, WATCH)],
     );
-    registry.lists_projects(&projects);
-    let kept = |plugin: &str| {
-        let kv = block_on_io(registry.stores().of(plugin, "p-1")).unwrap();
-        block_on_io(kv.everything()).unwrap()
+    let owner = "p-1".into();
+    let read = |owner: &str, plugin: &str| {
+        block_on_io(registry.project_data(owner)).0[plugin]["event"].clone()
     };
-    let data = || {
-        block_on_io(registry.project_data("p-1")).0["tracker"]["started"]
-            ["input"]["run"]
-            .clone()
-    };
-    assert_eq!(data(), Value::Null);
-
-    // A new issue: the plugin makes one, and answers its id.
-    let new = json!({
-        "run": "r-1", "issue": null, "parent": null,
-        "text": "Log once", "repo": "shop",
-    });
-    assert_eq!(
-        block_on_io(registry.run_started("p-1", new)),
-        Some("is-r-1".to_owned())
-    );
-    let started = kept("tracker")["started"].clone();
-    assert_eq!(
-        started["input"],
-        json!({ "run": "r-1", "text": "Log once", "repo": "shop" }),
-        "a nil issue and parent are left out"
-    );
-    assert_eq!(started["project"], "p-1");
-    assert_eq!(started["run"], json!({ "project": "p-1" }));
-    // The one before it heard it too, and answered nothing.
-    assert_eq!(kept("quiet")["started"]["input"]["run"], "r-1");
-    assert!(kept("probe").is_empty());
-    // Its `project_data` is read again, not kept from before.
-    assert_eq!(data(), "r-1");
-
-    // A fork, on its parent's issue.
-    let fork = json!({
-        "run": "r-2", "issue": "is-7a20", "parent": "r-1",
-        "text": "Again", "repo": "docs",
-    });
-    assert_eq!(
-        block_on_io(registry.run_started("p-1", fork.clone())),
-        Some("is-7a20".to_owned())
-    );
-    assert_eq!(kept("tracker")["started"]["input"], fork);
-    assert_eq!(data(), "r-2");
-
-    // None answers: the run has no issue from the plugins.
-    let nothing = json!({ "run": "r-3", "text": "nothing", "repo": "shop" });
-    assert_eq!(block_on_io(registry.run_started("p-1", nothing)), None);
-
-    // A landing reaches every plugin with the hook.
-    let landed = json!({ "run": "r-2", "repos": ["shop", "docs"] });
-    block_on_io(registry.run_landed("p-1", landed.clone()));
-    for plugin in ["quiet", "tracker"] {
-        let kept = kept(plugin);
-        assert_eq!(kept["landed"]["input"], landed, "{plugin}");
-        assert_eq!(kept["landed"]["project"], "p-1");
-    }
+    let tracker = registry.tracker();
+    assert_eq!(read("p-1", ISSUES), Value::Null);
+    let run = heiko_agent::tool::RunId("r-1".into());
+    block_on_io(tracker.record(
+        &owner,
+        Update::Assigned {
+            run: run.clone(),
+            issue: "is-7a20".to_owned().try_into().unwrap(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(read("p-1", ISSUES), json!({"run":"r-1","issue":"is-7a20"}));
+    assert_eq!(read("p-1", "a-watcher"), Value::Null);
+    assert_eq!(read("p-2", ISSUES), Value::Null);
+    block_on_io(tracker.record(
+        &owner,
+        Update::Published {
+            run,
+            stage: Stage::Shipped,
+            repos: vec!["shop".into()],
+            prs: vec![heiko_ui_plugin::points::IssuePr {
+                repo: "shop".into(),
+                number: 17,
+                ..Default::default()
+            }],
+        },
+    ))
+    .unwrap();
+    let published = read("p-1", ISSUES);
+    assert_eq!(published["stage"], "shipped");
+    assert_eq!(published["prs"][0]["number"], 17);
+    assert_eq!(read("p-1", "a-watcher"), Value::Null);
+    assert_eq!(read("p-2", ISSUES), Value::Null);
 }
 
 /// ADR 0075, a package's declaration: `project_nav`, `project_menu` and

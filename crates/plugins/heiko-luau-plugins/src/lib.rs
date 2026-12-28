@@ -409,11 +409,10 @@ pub struct Hooks {
     /// Accept a peer request into this agent's local issue tracker.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub receive_work: bool,
-    /// `run_started`: the issue it gives a run of a project that started
-    /// (ADR 0075), on its store there.
+    /// The local tracker records a durable assignment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub run_started: bool,
-    /// `run_landed`: what it does as a run of a project lands.
+    /// The local tracker receives a pull request update.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub run_landed: bool,
     #[serde(default)]

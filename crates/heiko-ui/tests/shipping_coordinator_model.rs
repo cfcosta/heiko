@@ -909,7 +909,7 @@ impl ShippingPort for FakeShippingPort {
         _run: &'a RunId,
         record: &'a ShippedRecord,
         _wake_watcher: bool,
-        _notify_stage: Option<&'a str>,
+        _notify_stage: Option<heiko_ui_plugin::agents::work::Stage>,
     ) -> HostFuture<'a, anyhow::Result<()>> {
         let mut st = self.state.lock().unwrap();
         st.durable_log.push(record.clone());

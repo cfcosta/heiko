@@ -606,7 +606,7 @@ pub trait ShippingPort: Send + Sync {
         run: &'a RunId,
         record: &'a ShippedRecord,
         wake_watcher: bool,
-        notify_stage: Option<&'a str>,
+        notify_stage: Option<heiko_ui_plugin::agents::work::Stage>,
     ) -> HostFuture<'a, anyhow::Result<()>>;
 
     /// Persists a finalized merged [`ShippedRecord`] (including local-only
@@ -762,7 +762,7 @@ impl<'a> ShippingCoordinator<'a> {
         prs: &[OpenPr],
         local_bookmarks: &[LocalBookmark],
         wake_watcher: bool,
-        notify_stage: Option<&str>,
+        notify_stage: Option<heiko_ui_plugin::agents::work::Stage>,
     ) -> anyhow::Result<()> {
         let record =
             ShippedRecord::open(prs.to_vec(), local_bookmarks.to_vec());
@@ -1480,7 +1480,7 @@ impl<'a> ShippingCoordinator<'a> {
                 &list,
                 &local_bookmarks,
                 false,
-                Some("updated"),
+                Some(heiko_ui_plugin::agents::work::Stage::Updated),
             )
             .await?;
         }
@@ -1523,7 +1523,12 @@ impl<'a> ShippingCoordinator<'a> {
         {
             let record = ShippedRecord::open(list, local_bookmarks);
             self.port
-                .persist_open_record(run, &record, false, Some("merged"))
+                .persist_open_record(
+                    run,
+                    &record,
+                    false,
+                    Some(heiko_ui_plugin::agents::work::Stage::Merged),
+                )
                 .await?;
             return Ok(FinalizeOutcome::DeferredUnshipped(record));
         }

@@ -159,22 +159,6 @@ pub async fn project_data(
     data
 }
 
-/// Tells each plugin that a run of `project` landed, in the registry's
-/// order (`HostHalf::run_landed`).
-pub async fn run_landed(
-    hosted: &[Hosted],
-    project: &heiko_ui_plugin::ProjectCtx,
-    landed: &heiko_ui_plugin::RunLanded,
-    cx: &UnscopedHostCx,
-) {
-    for hosted in hosted {
-        hosted
-            .plugin
-            .run_landed(&hosted.state, project, landed, cx)
-            .await;
-    }
-}
-
 /// Carries out what `plugin`'s UI asked; its answer, if any, goes back
 /// to the UI.
 pub async fn act(

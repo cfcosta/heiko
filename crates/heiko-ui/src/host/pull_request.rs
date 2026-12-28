@@ -184,7 +184,7 @@ impl ShippingPort for HostShippingPort<'_> {
         run: &'a RunId,
         record: &'a ShippedRecord,
         wake_watcher: bool,
-        notify_stage: Option<&'a str>,
+        notify_stage: Option<heiko_ui_plugin::agents::work::Stage>,
     ) -> HostFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             {
@@ -241,7 +241,7 @@ impl ShippingPort for HostShippingPort<'_> {
                     run,
                     touched_repos,
                     record.to_issue_prs(),
-                    "merged",
+                    heiko_ui_plugin::agents::work::Stage::Merged,
                 )
                 .await;
             Ok(())
@@ -706,8 +706,13 @@ impl Host {
                 }
                 self.emit_pr_update(run, &record);
                 let issue_prs = record.to_issue_prs();
-                self.notify_pr_stage(run, touched_repos, issue_prs, "shipped")
-                    .await;
+                self.notify_pr_stage(
+                    run,
+                    touched_repos,
+                    issue_prs,
+                    heiko_ui_plugin::agents::work::Stage::Shipped,
+                )
+                .await;
                 let shipped =
                     record.to_pull_request().expect("opened_prs is non-empty");
                 Ok((shipped, first_opened))
@@ -918,7 +923,7 @@ impl Host {
                 run,
                 repo_names,
                 record.to_issue_prs(),
-                "updated",
+                heiko_ui_plugin::agents::work::Stage::Updated,
             )
             .await;
             return Ok((record.to_pull_request(), None));

@@ -94,8 +94,8 @@ return heiko.plugin {
   drafts = { "search" },           -- inputs its pages read as typed: params.drafts
   project_data = function(_, model, env) end,   -- what its entry under a project shows
   recover = function(input, model, env) end,  -- as heiko starts: the runs cut off
-  run_started = function(input, model, env) end,  -- a run of the project started: return its issue's id
-  run_landed = function(input, model, env) end,   -- a run of the project landed
+  run_started = function(input, model, env) end,  -- local tracker assignment
+  run_landed = function(input, model, env) end,   -- publication update for the tracker
   commands = { name = { description, args, icon, popover, run = function(text, model, env) end } },
   jobs = { name = { every = 3600, label = "...", run = function(_, model, env) end } },
   fills = { "heiko.title" },  -- the slots it fills
@@ -905,16 +905,15 @@ params })`) open them of that project.
 project, with `input.runs`, the runs heiko found cut off when it last
 closed: what the plugin keeps for them it lets go of there.
 
-A plugin that keeps a project's issues has two more hooks of a project,
-each on its store there. `run_started(input, model, env)` is called as
-each run of the project starts, with `input = { run, issue?, parent?,
-text, repo }`: `issue` is the id the run was started on (nil for a new
-issue), `parent` the run it is a fork of, `repo` its home by name. It
-adds the run to that issue, or makes one, and returns the issue's id as
-a string; nil leaves the run to the next plugin. A fork works on its
-parent's issue whatever the hook returns. `run_landed(input, model,
-env)` is called as a run lands, with `input = { run, repos }`, the names
-of the repositories it landed in. The plugin's `project_data.issues` is
+The local tracker receives `run_started(input, model, env)` when a
+session starts or resumes on an assigned issue. Its input is
+`{ run, issue }`. Handle repeated delivery of the same assignment.
+The host stores the link and ignores hook return values.
+The tracker receives `run_landed` for publication changes with
+`{ run, stage, repos, prs }`, where `stage` is `shipped`, `updated` or
+`merged`. These updates stay within the owning tracker.
+
+The plugin's `project_data.issues` is
 the project's issues as heiko shows them: `{ columns = { { id, title }
 }, issues = { { id, title, description, column, priority, maker
 ("person" or "agent"), made_in?, created?, runs, waits_on, blocks, tags,
@@ -1234,10 +1233,8 @@ end)
 - `run:page(name, params)` draws a page of the run's project
   (`params.project` is its id unless given), `run:project_data()` what
   the plugin keeps of it and `run:recover(input)` its `recover`: each
-  with the run's `env.run` and `env.project`. `run:started{ run, issue?,
-  parent?, text, repo? }` calls `run_started` and returns the id it
-  answers (`repo` is the run's home unless given), and `run:landed{ run,
-  repos }` calls `run_landed`. `run.chats` is each chat
+  with the run's `env.run` and `env.project`. `run:started{ run, issue }`
+  calls `run_started` and `run:landed` calls `run_landed`. `run.chats` is each chat
   asked for, `{ kind = "start", project, text, issue? }` or
   `{ kind = "steer", run, text }`. A new chat starts with the caller's
   owner. `run.stores` includes the run's own store (`run.store`).

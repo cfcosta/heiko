@@ -28,15 +28,13 @@ use heiko_ui_plugin::{
     IssueLink,
     Manifest,
     PluginInfo,
-    ProjectCtx,
     ProjectId,
     RunCtx,
-    RunStarted,
     ScopedHostCx,
     UiPlugin,
     agents::{
         AgentId,
-        work::{Brief, IssueId, Request, Tracker as IssueTracker},
+        work::{Brief, IssueId, Request, Tracker as IssueTracker, Update},
     },
     points::IssueHead,
     registry::HostFuture,
@@ -61,7 +59,7 @@ const NAME: &str = "tracker";
 #[derive(Debug, Clone)]
 struct Heard {
     project: ProjectId,
-    started: RunStarted,
+    run: RunId,
 }
 
 #[derive(Debug, Default)]
@@ -169,6 +167,33 @@ impl UiPlugin for Tracker {
 struct TrackerHost;
 
 impl IssueTracker for TrackerHost {
+    fn record<'a>(
+        &'a self,
+        owner: &'a ProjectId,
+        update: Update,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            let Update::Assigned { run, issue } = update else {
+                unreachable!("no publications in this model")
+            };
+            let mut book = book();
+            if let Some(before) =
+                book.issues.insert(run.clone(), issue.clone().into())
+            {
+                assert_eq!(
+                    before,
+                    issue.as_str(),
+                    "a replay keeps its original assignment"
+                );
+            }
+            book.started.push(Heard {
+                project: owner.clone(),
+                run,
+            });
+            Ok(())
+        })
+    }
+
     fn lookup<'a>(
         &'a self,
         _: &'a ProjectId,
@@ -217,30 +242,6 @@ impl HostHalf for TrackerHost {
 
     async fn catalog(&self, _: &(), _: &ScopedHostCx, _: &()) -> PluginInfo {
         PluginInfo::default()
-    }
-
-    async fn run_started(
-        &self,
-        _: &(),
-        project: &ProjectCtx,
-        started: &RunStarted,
-        _: &ScopedHostCx,
-    ) {
-        let mut book = book();
-        if let Some(before) = book
-            .issues
-            .insert(started.run.clone(), started.issue.clone().into())
-        {
-            assert_eq!(
-                before,
-                started.issue.as_str(),
-                "a replay keeps its original assignment"
-            );
-        }
-        book.started.push(Heard {
-            project: project.id.clone(),
-            started: started.clone(),
-        });
     }
 }
 
@@ -567,7 +568,7 @@ impl Hosts {
             let heard: Vec<&Heard> = book
                 .started
                 .iter()
-                .filter(|heard| &heard.started.run == id)
+                .filter(|heard| &heard.run == id)
                 .collect();
             assert_eq!(heard.len(), known.heard, "{}: {heard:?}", id.0);
             for heard in heard {
