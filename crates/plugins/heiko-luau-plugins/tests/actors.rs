@@ -1567,9 +1567,14 @@ return heiko.plugin({{
         let home = tempfile::tempdir().unwrap();
         let loaded =
             crate::common::load_described_plugin("probe", "Probe.", &source);
-        let registry = crate::common::open_registry(home.path())
-            .with_built_in(vec![loaded])
-            .with_decide(Arc::new(ConstantDecider));
+        let registry = crate::common::open_with(
+            home.path(),
+            heiko_luau_plugins::registry::Setup {
+                built_in: vec![loaded],
+                decide: Some(Arc::new(ConstantDecider)),
+                ..Default::default()
+            },
+        );
         block_on_io(registry.load_built_in());
         registry.knows_project(&heiko_ui_plugin::ProjectCtx {
             id: heiko_ui_plugin::OwnerId::Personal,

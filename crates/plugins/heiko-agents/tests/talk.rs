@@ -246,8 +246,11 @@ fn only_an_agents_runs_have_its_tools() {
         luau_dir.path().to_path_buf(),
         luau_dir.path().join("allowed"),
         || {},
-    )
-    .with_built_in(built_in);
+        heiko_luau_plugins::registry::Setup {
+            built_in: built_in,
+            ..Default::default()
+        },
+    );
     block_on_io(registry.load_built_in());
     let tools = |named: bool| -> Vec<String> {
         let mut names: Vec<String> =
@@ -721,8 +724,11 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
         f.home.path().join("plugins"),
         f.home.path().join("disabled"),
         || {},
-    )
-    .with_built_in(vec![loaded]);
+        heiko_luau_plugins::registry::Setup {
+            built_in: vec![loaded],
+            ..Default::default()
+        },
+    );
     block_on_io(registry.load_built_in());
     assert!(f.host.tracker.set(registry.tracker()).is_ok());
     f.act(Act::Pause { agent: to }).unwrap();

@@ -216,7 +216,19 @@ pub fn plugin_records(store: &Store, run: &RunId) -> Vec<Record> {
 
 /// Open a `Registry` under `home/plugins` with `home/disabled.json` and a no-op callback.
 pub fn open_registry(home: &Path) -> Registry {
-    Registry::at(home.join("plugins"), home.join("disabled.json"), || {})
+    open_with(home, Default::default())
+}
+
+pub fn open_with(
+    home: &Path,
+    setup: heiko_luau_plugins::registry::Setup,
+) -> Registry {
+    Registry::at(
+        home.join("plugins"),
+        home.join("disabled.json"),
+        || {},
+        setup,
+    )
 }
 
 /// Open a `Registry` loaded with the given built-in `(name, source)` plugins.
@@ -228,7 +240,13 @@ pub fn registry_with_built_ins(
         .iter()
         .map(|(name, source)| load_described_plugin(name, "A plugin.", source))
         .collect();
-    let registry = open_registry(home).with_built_in(loaded);
+    let registry = crate::common::open_with(
+        home,
+        heiko_luau_plugins::registry::Setup {
+            built_in: loaded,
+            ..Default::default()
+        },
+    );
     block_on_io(registry.load_built_in());
     registry
 }

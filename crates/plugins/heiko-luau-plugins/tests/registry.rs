@@ -15,7 +15,7 @@ use std::sync::{
 
 use heiko_luau_plugins::{
     Standing,
-    registry::Registry,
+    registry::{Registry, Setup},
     runtime::{Files, Loaded, Manifest, load},
 };
 use heiko_testing::block_on_io;
@@ -29,6 +29,7 @@ use crate::common::{
     load_described_plugin,
     load_plugin,
     open_registry,
+    open_with,
     single_plugin_checkout,
     write_plugin_folder,
 };
@@ -131,6 +132,7 @@ fn versions_activate_or_keep_the_one_before() {
         move || {
             seen.fetch_add(1, Ordering::SeqCst);
         },
+        Default::default(),
     );
 
     // A tool: it activates immediately.
@@ -595,8 +597,13 @@ return heiko.plugin {{
         .build()
         .unwrap();
     let home = tempfile::tempdir().unwrap();
-    let registry =
-        open_registry(home.path()).with_runtime(runtime.handle().clone());
+    let registry = open_with(
+        home.path(),
+        Setup {
+            runtime: Some(runtime.handle().clone()),
+            ..Default::default()
+        },
+    );
     let (v1, trunk) = checkout(home.path(), 1, &source, None);
     block_on_io(registry.reload(&v1, &trunk));
     LuauNotify(registry).show(
@@ -641,8 +648,13 @@ fn a_plugin_fills_the_forge_slot() {
     use heiko_luau_plugins::slots::LuauForge;
     use heiko_ui_plugin::forge::{Checks, Forge};
     let home = tempfile::tempdir().unwrap();
-    let registry =
-        open_registry(home.path()).with_config(home.path().join("config"));
+    let registry = open_with(
+        home.path(),
+        Setup {
+            config: Some(home.path().join("config")),
+            ..Default::default()
+        },
+    );
     let (v1, trunk) = checkout(home.path(), 1, FORGE, None);
     block_on_io(registry.reload(&v1, &trunk));
     let forge = LuauForge(registry.clone());
@@ -757,7 +769,13 @@ fn a_title_hook_asks_the_persons_model() {
         move || Some(std::sync::Arc::new(reached.clone()) as _),
         store,
     );
-    let registry = open_registry(home.path()).with_model(model);
+    let registry = open_with(
+        home.path(),
+        Setup {
+            model: Some(model),
+            ..Default::default()
+        },
+    );
     let (v1, trunk) = checkout(home.path(), 1, ASKS_THE_MODEL, None);
     block_on_io(registry.reload(&v1, &trunk));
     let title =
@@ -1028,7 +1046,13 @@ fn shipped() -> Loaded {
 #[test]
 fn a_built_in_override_activates_and_keeps_slot_order() {
     let home = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path()).with_built_in(vec![shipped()]);
+    let registry = open_with(
+        home.path(),
+        Setup {
+            built_in: vec![shipped()],
+            ..Default::default()
+        },
+    );
     block_on_io(registry.load_built_in());
     assert_eq!(active_names(&registry), ["shipped"]);
     // The repository's `greet` loads beside it; a folder named `shipped`
@@ -1461,20 +1485,28 @@ impl OverrideRegistryMachine {
         ))
         .unwrap();
         let jj = JjRepository::new(checkout.clone(), Identity::default());
-        let registry = open_registry(home.path())
-            .with_vcs(jj_vcs())
-            .with_built_in(vec![
-                load_described_plugin(
-                    OVERRIDE_NAMES[0],
-                    OVERRIDE_SHIPPED[0],
-                    TOOL_ONLY,
-                ),
-                load_described_plugin(
-                    OVERRIDE_NAMES[1],
-                    OVERRIDE_SHIPPED[1],
-                    TOOL_ONLY,
-                ),
-            ]);
+        let registry = {
+            let reg = open_with(
+                home.path(),
+                Setup {
+                    built_in: vec![
+                        load_described_plugin(
+                            OVERRIDE_NAMES[0],
+                            OVERRIDE_SHIPPED[0],
+                            TOOL_ONLY,
+                        ),
+                        load_described_plugin(
+                            OVERRIDE_NAMES[1],
+                            OVERRIDE_SHIPPED[1],
+                            TOOL_ONLY,
+                        ),
+                    ],
+                    ..Default::default()
+                },
+            );
+            reg.bind_vcs(jj_vcs());
+            reg
+        };
         block_on_io(registry.load_built_in());
 
         Self {
@@ -1693,10 +1725,17 @@ fn set_enabled_fails_when_disabled_json_is_a_directory_and_cold_load_fails_close
     let sample = block_on_io(load("sample", files)).unwrap();
     let refreshes = Arc::new(AtomicUsize::new(0));
     let r = refreshes.clone();
-    let registry = Registry::at(root, disabled_path, move || {
-        r.fetch_add(1, Ordering::SeqCst);
-    })
-    .with_built_in(vec![sample]);
+    let registry = Registry::at(
+        root,
+        disabled_path,
+        move || {
+            r.fetch_add(1, Ordering::SeqCst);
+        },
+        Setup {
+            built_in: vec![sample],
+            ..Default::default()
+        },
+    );
 
     block_on_io(registry.load_built_in());
     assert!(
@@ -1753,15 +1792,22 @@ fn corrupted_preferences_and_failed_saves_preserve_confirmed_state() {
             .collect()
     };
     let make_registry = |refreshes: Arc<AtomicUsize>| {
-        Registry::at(root.clone(), disabled_path.clone(), move || {
-            refreshes.fetch_add(1, Ordering::SeqCst);
-        })
-        .with_built_in(vec![
-            make_plugin("core"),
-            make_plugin("opt_a"),
-            make_plugin("opt_b"),
-        ])
-        .with_default_disabled(defaults.clone())
+        Registry::at(
+            root.clone(),
+            disabled_path.clone(),
+            move || {
+                refreshes.fetch_add(1, Ordering::SeqCst);
+            },
+            Setup {
+                built_in: vec![
+                    make_plugin("core"),
+                    make_plugin("opt_a"),
+                    make_plugin("opt_b"),
+                ],
+                default_disabled: defaults.clone(),
+                ..Default::default()
+            },
+        )
     };
 
     // 1. Fresh install: missing disabled.json uses defaults with no error.
@@ -1839,13 +1885,21 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
     let defaults: std::collections::BTreeSet<String> =
         ["gamma".to_owned()].into_iter().collect();
 
+    let setup = || Setup {
+        built_in: built_in.clone(),
+        default_disabled: defaults.clone(),
+        ..Default::default()
+    };
     let refreshes = Arc::new(AtomicUsize::new(0));
     let r = refreshes.clone();
-    let reg = Registry::at(root.clone(), disabled_path.clone(), move || {
-        r.fetch_add(1, Ordering::SeqCst);
-    })
-    .with_built_in(built_in.clone())
-    .with_default_disabled(defaults.clone());
+    let reg = Registry::at(
+        root.clone(),
+        disabled_path.clone(),
+        move || {
+            r.fetch_add(1, Ordering::SeqCst);
+        },
+        setup(),
+    );
 
     block_on_io(reg.load_built_in());
     let mut model_disabled = defaults.clone();
@@ -1910,10 +1964,12 @@ fn plugin_preferences_io_lifecycle_preserves_confirmed_state(
             }
             // Verify cold restart behavior
             _ => {
-                let cold =
-                    Registry::at(root.clone(), disabled_path.clone(), || {})
-                        .with_built_in(built_in.clone())
-                        .with_default_disabled(defaults.clone());
+                let cold = Registry::at(
+                    root.clone(),
+                    disabled_path.clone(),
+                    || {},
+                    setup(),
+                );
                 block_on_io(cold.load_built_in());
                 let cold_active: Vec<String> = block_on_io(cold.active())
                     .into_iter()

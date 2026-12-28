@@ -1,13 +1,12 @@
 //! Host receipts and the actual on-disk Luau transaction.
 
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 use heiko_luau_plugins::{
     built_in,
     names::ISSUES,
     registry::Registry,
     runtime::load,
-    store::Stores,
 };
 use heiko_ui_plugin::agents::{
     AgentId,
@@ -19,10 +18,16 @@ async fn open(home: &Path) -> Registry {
     let loaded = load(ISSUES, built_in::files(ISSUES).unwrap())
         .await
         .unwrap();
-    let registry =
-        Registry::at(home.join("plugins"), home.join("disabled"), || {})
-            .with_built_in(vec![loaded])
-            .with_stores(Arc::new(Stores::at(home.join("data"))));
+    let registry = Registry::at(
+        home.join("plugins"),
+        home.join("disabled"),
+        || {},
+        heiko_luau_plugins::registry::Setup {
+            built_in: vec![loaded],
+            storage: Some(home.join("data")),
+            ..Default::default()
+        },
+    );
     registry.load_built_in().await;
     registry
 }
@@ -67,7 +72,7 @@ async fn concurrent_retries_and_lost_receipts_create_one_local_issue() {
 
     let store = host
         .stores()
-        .of(ISSUES, recipient.scope().as_str())
+        .of(ISSUES, &recipient.scope().to_string())
         .await
         .unwrap();
     let session = store.session().await;
@@ -81,7 +86,7 @@ async fn concurrent_retries_and_lost_receipts_create_one_local_issue() {
     assert_eq!(session.get("rev").await.unwrap(), Some(json!(1)));
     let other = host
         .stores()
-        .of(ISSUES, sender.scope().as_str())
+        .of(ISSUES, &sender.scope().to_string())
         .await
         .unwrap();
     assert!(

@@ -1460,6 +1460,7 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
         dir.path().to_path_buf(),
         dir.path().join("allowed"),
         || {},
+        Default::default(),
     );
     registry.bind_agents(Arc::new(f.agents.downgrade()));
     let active = Active {

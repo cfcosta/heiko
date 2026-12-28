@@ -43,6 +43,24 @@ const POLL: Duration = Duration::from_secs(2);
 #[derive(Clone)]
 pub struct Registry(Arc<Shared>);
 
+/// Immutable inputs for one registry. Leaving storage unset creates isolated
+/// in-memory stores and indexes, with blobs beside this registry's preferences.
+#[derive(Default)]
+pub struct Setup {
+    pub built_in: Vec<Loaded>,
+    pub default_disabled: BTreeSet<String>,
+    pub storage: Option<PathBuf>,
+    pub config: Option<PathBuf>,
+    pub runtime: Option<tokio::runtime::Handle>,
+    pub model: Option<heiko_ui_plugin::Model>,
+    pub decide: Option<Arc<dyn heiko_decide::Decider>>,
+    pub skills: Option<PathBuf>,
+    pub home: Option<PathBuf>,
+    pub data: Option<PathBuf>,
+    pub chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
+    pub saved: Option<heiko_ui_plugin::SavedSettings>,
+}
+
 struct Shared {
     root: PathBuf,
     /// Repository operations provided via `heiko.vcs` (ADR 0069).
@@ -58,46 +76,19 @@ struct Shared {
     >,
     state: RwLock<State>,
     title_policy: RwLock<Option<String>>,
-    title_policy_settings: Option<heiko_ui_plugin::SavedSettings>,
-    /// Asks the interface to draw the catalog again.
-    refresh: Box<dyn Fn() + Send + Sync>,
-    /// The person's settings, as they are now.
-    settings: Box<dyn Fn() -> crate::LuauSettings + Send + Sync>,
-    /// The Luau plugins heiko comes with, loaded.
-    built_in: Vec<Loaded>,
-    /// Built-in plugins shipped disabled by default before `disabled.json`
-    /// is written.
-    default_disabled: BTreeSet<String>,
-    /// heiko's configuration directory, where each plugin's secrets are.
-    config: Option<PathBuf>,
-    /// The host's runtime, for hooks called from outside it.
-    runtime: Option<tokio::runtime::Handle>,
-    /// The person's model, for `infer` in hooks outside any run.
-    model: Option<heiko_ui_plugin::Model>,
-    /// The host's decider, for `decide` in hooks outside any run (ADR 0067).
-    decide: Option<Arc<dyn heiko_decide::Decider>>,
+    setup: Setup,
+    refresh: Arc<dyn Fn() + Send + Sync>,
     /// Each plugin's store in each project.
     stores: Arc<crate::store::Stores>,
     /// Each plugin's full-text search index in each project.
     searches: Arc<crate::search::SearchIndexes>,
     /// Where each plugin's blobs are kept (`ctx.blobs`).
     blobs: PathBuf,
-    /// The person's skills folder, as the host has it (`uses.files`'
-    /// `skills`, ADR 0050 gap K).
-    skills: Option<PathBuf>,
-    /// Override for the person's home folder (`~/` paths in `uses.files`),
-    /// when configured on the host (e.g. `HostConfig.home`).
-    home: Option<PathBuf>,
-    /// Heiko's shared data directory, as the host has it (`HostCx::dir`):
-    /// a tempdir in tests so plugins never write into `~/.local/share/heiko/v2`.
-    data: Option<PathBuf>,
     projects: RwLock<BTreeMap<OwnerId, heiko_ui_plugin::ProjectCtx>>,
     /// What runs' tools ask the person to allow, waiting for an answer.
     allows: crate::chats::Allows,
     /// The forms runs' tools ask the person, waiting for the answers.
     forms: crate::forms::Forms,
-    /// The host's chats, which what the person allows starts or steers.
-    chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
     /// Autonomous-agent runtime control bridge (`heiko.agents`, ADR 0071).
     agents:
         std::sync::OnceLock<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
@@ -222,62 +213,43 @@ impl PluginHost for Registry {
         let skills = cx.dir.join(heiko_ui_plugin::SHIPPED_SKILLS);
         tokio::task::spawn_blocking(move || crate::skill::install(&skills))
             .await??;
-        let refresher = cx.refresher();
-        let saved =
-            cx.services.get::<heiko_ui_plugin::SavedSettings>().cloned();
-        let mut registry = Self::at(
+        let refresh = cx.refresher();
+        let dir = cx.plugin_dir(crate::NAME);
+        let registry = Self::at(
             cx.dir.join(ROOT),
-            cx.plugin_dir(crate::NAME).join("disabled.json"),
-            move || refresher(),
+            dir.join("disabled.json"),
+            move || refresh(),
+            Setup {
+                built_in: crate::built_in::loaded()
+                    .await
+                    .map_err(anyhow::Error::msg)?,
+                default_disabled: crate::built_in::default_disabled()
+                    .await
+                    .map_err(anyhow::Error::msg)?,
+                storage: Some(dir),
+                config: cx.config_dir().map(Path::to_owned),
+                runtime: Some(cx.runtime.clone()),
+                model: cx.services.get::<heiko_ui_plugin::Model>().cloned(),
+                decide: cx
+                    .services
+                    .get::<Arc<dyn heiko_decide::Decider>>()
+                    .cloned(),
+                skills: cx
+                    .services
+                    .get::<heiko_ui_plugin::SkillsDir>()
+                    .map(|dir| dir.0.clone()),
+                home: cx.home().map(Path::to_path_buf),
+                data: Some(cx.dir.clone()),
+                chats: cx.conversations(),
+                saved: cx
+                    .services
+                    .get::<heiko_ui_plugin::SavedSettings>()
+                    .cloned(),
+            },
         );
-        let built_in = crate::built_in::loaded()
-            .await
-            .map_err(anyhow::Error::msg)?;
-        let default_disabled = crate::built_in::default_disabled()
-            .await
-            .map_err(anyhow::Error::msg)?;
-        let changer = cx.refresher();
-        let project_data_gen = registry.0.project_data_gen.clone();
-        let plugin_dir = cx.plugin_dir(crate::NAME);
-        registry = registry.configure(|s| {
-            s.title_policy_settings = saved.clone();
-            s.settings = Box::new(move || {
-                saved
-                    .as_ref()
-                    .and_then(|saved| saved.read(crate::NAME, None))
-                    .and_then(|value| serde_json::from_value(value).ok())
-                    .unwrap_or_default()
-            });
-            s.chats = cx.conversations();
-            s.blobs = plugin_dir.join("blobs");
-            s.built_in = built_in;
-            s.default_disabled = default_disabled;
-            s.config = cx.config_dir().map(Path::to_owned);
-            s.runtime = Some(cx.runtime.clone());
-            s.model = cx.services.get::<heiko_ui_plugin::Model>().cloned();
-            s.decide =
-                cx.services.get::<Arc<dyn heiko_decide::Decider>>().cloned();
-            s.stores = Arc::new(
-                crate::store::Stores::at(plugin_dir.join("stores"))
-                    .with_changed(Arc::new(move || {
-                        project_data_gen
-                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        changer();
-                    })),
-            );
-            s.searches = Arc::new(crate::search::SearchIndexes::at(
-                plugin_dir.join("search"),
-            ));
-            s.skills = cx
-                .services
-                .get::<heiko_ui_plugin::SkillsDir>()
-                .map(|dir| dir.0.clone());
-            s.home = cx.home().map(Path::to_path_buf);
-            s.data = Some(cx.dir.clone());
-            if let Some(vcs) = cx.services.get::<Arc<dyn Vcs>>().cloned() {
-                let _ = s.vcs.set(vcs);
-            }
-        });
+        if let Some(vcs) = cx.services.get::<Arc<dyn Vcs>>() {
+            registry.bind_vcs(vcs.clone());
+        }
         registry.load_built_in().await;
         let weak = Arc::downgrade(&registry.0);
         let task = cx.runtime.spawn(async move {
@@ -289,51 +261,65 @@ impl PluginHost for Registry {
 }
 
 impl Registry {
-    /// A registry of the plugins repository at `root`, keeping disabled plugin
-    /// preferences at `disabled_path`; `refresh` redraws the catalog.
-    /// Empty until it reads trunk via the bound [`Vcs`] service.
+    /// Set up the built-ins and package checkout before sharing the registry.
+    /// Both store commits and package changes refresh the catalog.
     pub fn at(
         root: PathBuf,
         disabled_path: PathBuf,
         refresh: impl Fn() + Send + Sync + 'static,
+        setup: Setup,
     ) -> Self {
+        use crate::{search::SearchIndexes, store::Stores};
+        let (stores, searches, blobs) = match &setup.storage {
+            Some(dir) => (
+                Stores::at(dir.join("stores")),
+                SearchIndexes::at(dir.join("search")),
+                dir.join("blobs"),
+            ),
+            None => (
+                Stores::memory(),
+                SearchIndexes::in_memory(),
+                disabled_path.with_file_name("blobs"),
+            ),
+        };
         let project_data_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let bump = project_data_gen.clone();
+        let refresh = Arc::new(refresh);
+        let changed = refresh.clone();
+        let stores = stores.with_changed(Arc::new(move || {
+            bump.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            changed();
+        }));
         Self(Arc::new(Shared {
             root,
-            vcs: std::sync::OnceLock::new(),
             disabled_path,
-            reloading: tokio::sync::Mutex::new(()),
+            setup,
+            refresh,
+            vcs: Default::default(),
+            reloading: Default::default(),
             slots: Default::default(),
-            state: RwLock::default(),
-            title_policy: RwLock::default(),
-            title_policy_settings: None,
-            built_in: Vec::new(),
-            default_disabled: BTreeSet::new(),
-            refresh: Box::new(refresh),
-            settings: Box::new(Default::default),
-            config: None,
-            runtime: None,
-            model: None,
-            decide: None,
-            stores: Arc::new(crate::store::Stores::memory().with_changed(
-                Arc::new(move || {
-                    bump.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                }),
-            )),
-            searches: Arc::new(crate::search::SearchIndexes::in_memory()),
-            blobs: std::env::temp_dir().join("heiko-luau-blobs"),
-            skills: None,
-            home: None,
-            data: None,
+            state: Default::default(),
+            title_policy: Default::default(),
+            stores: Arc::new(stores),
+            searches: Arc::new(searches),
+            blobs,
             projects: RwLock::default(),
             allows: crate::chats::Allows::default(),
             forms: crate::forms::Forms::default(),
-            chats: None,
             agents: std::sync::OnceLock::new(),
             background: BackgroundTasks::default(),
             project_data_gen,
         }))
+    }
+
+    fn settings(&self) -> crate::LuauSettings {
+        self.0
+            .setup
+            .saved
+            .as_ref()
+            .and_then(|saved| saved.read(crate::NAME, None))
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default()
     }
 
     /// Registers a background task to be aborted when this registry drops.
@@ -345,17 +331,6 @@ impl Registry {
     /// alive past host drop.
     pub(crate) fn downgrade(&self) -> WeakRegistry {
         WeakRegistry(Arc::downgrade(&self.0))
-    }
-
-    fn configure(mut self, f: impl FnOnce(&mut Shared)) -> Self {
-        f(Arc::get_mut(&mut self.0)
-            .expect("registry must be configured before it is shared"));
-        self
-    }
-
-    /// Sets heiko's shared data directory (`HostCx::dir`).
-    pub fn with_data(self, data: PathBuf) -> Self {
-        self.configure(|s| s.data = Some(data))
     }
 
     pub fn knows_project(&self, project: &heiko_ui_plugin::ProjectCtx) {
@@ -398,9 +373,9 @@ impl Registry {
         crate::files::Folders {
             workspace: None,
             blobs_root: Some(self.0.blobs.clone()),
-            skills: self.0.skills.clone(),
-            home: self.0.home.clone(),
-            data: self.0.data.clone(),
+            skills: self.0.setup.skills.clone(),
+            home: self.0.setup.home.clone(),
+            data: self.0.setup.data.clone(),
             repository: checkout.map(|repo| repo.dir.clone()),
             changed: Some(self.files_changed()),
         }
@@ -435,20 +410,7 @@ impl Registry {
 
     /// The host's chats, when it has them.
     pub fn chats(&self) -> Option<Arc<dyn heiko_ui_plugin::Conversations>> {
-        self.0.chats.clone()
-    }
-
-    /// The registry, keeping each plugin's stores in `stores`.
-    pub fn with_stores(self, stores: Arc<crate::store::Stores>) -> Self {
-        self.configure(|s| s.stores = stores)
-    }
-
-    /// The registry, keeping each plugin's full-text search indexes in `searches`.
-    pub fn with_searches(
-        self,
-        searches: Arc<crate::search::SearchIndexes>,
-    ) -> Self {
-        self.configure(|s| s.searches = searches)
+        self.0.setup.chats.clone()
     }
 
     /// Each plugin's store in each project.
@@ -461,18 +423,8 @@ impl Registry {
         self.0.searches.clone()
     }
 
-    /// The registry, keeping each plugin's blobs under `dir`
-    /// (`ctx.blobs`).
-    pub fn with_skills(self, dir: Option<PathBuf>) -> Self {
-        self.configure(|s| s.skills = dir)
-    }
-
-    pub fn with_home(self, dir: Option<PathBuf>) -> Self {
-        self.configure(|s| s.home = dir)
-    }
-
     pub fn home(&self) -> Option<PathBuf> {
-        self.0.home.clone()
+        self.0.setup.home.clone()
     }
 
     /// Where each plugin's blobs are, by plugin and project.
@@ -535,18 +487,13 @@ impl Registry {
         Some(crate::runtime::SearchRef(index))
     }
 
-    /// The registry, asking `model` for `infer` in hooks outside any run.
-    pub fn with_model(self, model: heiko_ui_plugin::Model) -> Self {
-        self.configure(|s| s.model = Some(model))
-    }
-
     /// The person's model as the Luau plugin `plugin` asks it outside
     /// any run, booked to it.
     pub fn model_of(
         &self,
         plugin: &str,
     ) -> Option<heiko_ui_plugin::PluginModel> {
-        let model = self.0.model.as_ref()?;
+        let model = self.0.setup.model.as_ref()?;
         model.signed_in().then(|| model.of(plugin))
     }
 
@@ -557,6 +504,7 @@ impl Registry {
         plugin: &str,
     ) -> heiko_ui_plugin::model::PluginModelPolicy {
         self.0
+            .setup
             .model
             .as_ref()
             .map_or(heiko_ui_plugin::model::PluginModelPolicy::Auto, |model| {
@@ -604,6 +552,7 @@ impl Registry {
         &self,
     ) -> Vec<heiko_ui_plugin::provider::ModelOption> {
         self.0
+            .setup
             .model
             .as_ref()
             .map(|model| model.models())
@@ -629,15 +578,9 @@ impl Registry {
         heiko_ai::model::efforts(model)
     }
 
-    /// The registry, asking `decide` for `decide` in hooks outside any run
-    /// (ADR 0067).
-    pub fn with_decide(self, decide: Arc<dyn heiko_decide::Decider>) -> Self {
-        self.configure(|s| s.decide = Some(decide))
-    }
-
     /// The host's decider, when configured.
     pub fn decide(&self) -> Option<Arc<dyn heiko_decide::Decider>> {
-        self.0.decide.clone()
+        self.0.setup.decide.clone()
     }
 
     /// Uniform `Reach` for any hook of `active` outside a run (ADR 0067):
@@ -701,33 +644,13 @@ impl Registry {
         }
     }
 
-    /// The registry, calling hooks asked from outside the host's runtime
-    /// on `runtime`.
-    pub fn with_runtime(self, runtime: tokio::runtime::Handle) -> Self {
-        self.configure(|s| s.runtime = Some(runtime))
-    }
-
     /// The host's runtime, once given, else the one this runs on.
     pub fn runtime(&self) -> Option<tokio::runtime::Handle> {
         self.0
+            .setup
             .runtime
             .clone()
             .or_else(|| tokio::runtime::Handle::try_current().ok())
-    }
-
-    /// The registry, with the Luau plugins heiko comes with, `built_in`:
-    /// active once [`Self::load_built_in`] took them.
-    pub fn with_built_in(self, built_in: Vec<Loaded>) -> Self {
-        self.configure(|s| s.built_in = built_in)
-    }
-
-    /// Built-in plugins shipped disabled by default until `disabled.json`
-    /// is persisted by a user toggle.
-    pub fn with_default_disabled(
-        self,
-        default_disabled: BTreeSet<String>,
-    ) -> Self {
-        self.configure(|s| s.default_disabled = default_disabled)
     }
 
     /// Recovery status if `disabled.json` could not be read or parsed on the
@@ -747,6 +670,7 @@ impl Registry {
         let prefs = read_disabled(&self.0.disabled_path).await;
         let loaded = self
             .0
+            .setup
             .built_in
             .iter()
             .map(|plugin| {
@@ -778,7 +702,7 @@ impl Registry {
         let mut state = self.0.state.write().expect("not poisoned");
         let (disabled, confirmed, prefs_error) = resolve_disabled_prefs(
             prefs,
-            &self.0.default_disabled,
+            &self.0.setup.default_disabled,
             &state.disabled,
             state.disabled_confirmed,
         );
@@ -794,15 +718,9 @@ impl Registry {
         (self.0.refresh)();
     }
 
-    /// The registry, keeping each plugin's secrets in heiko's configuration
-    /// directory `config`.
-    pub fn with_config(self, config: PathBuf) -> Self {
-        self.configure(|s| s.config = Some(config))
-    }
-
     /// Where `plugin`'s secrets are kept, when the host keeps any.
     pub fn secrets_of(&self, plugin: &str) -> Option<PathBuf> {
-        let config = self.0.config.as_deref()?;
+        let config = self.0.setup.config.as_deref()?;
         Some(crate::runtime::secrets_of(config, plugin))
     }
 
@@ -862,7 +780,7 @@ impl Registry {
                 })
                 .cloned()?
         };
-        Some(self.with_effective_settings(active, &(self.0.settings)()))
+        Some(self.with_effective_settings(active, &self.settings()))
     }
 
     /// Resolve the store and search index independently of checkout access.
@@ -944,7 +862,7 @@ impl Registry {
                 return views.clone();
             }
         }
-        let settings = (self.0.settings)();
+        let settings = self.settings();
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
             state
@@ -972,8 +890,8 @@ impl Registry {
         let files = self.files_for(declaration, None).unwrap_or_else(|| {
             let files =
                 crate::files::Files::new(&declaration.uses.files, None, None)
-                    .with_home(self.0.home.clone());
-            match &self.0.data {
+                    .with_home(self.0.setup.home.clone());
+            match &self.0.setup.data {
                 Some(data) => files.with_data(data.clone()),
                 None => files,
             }
@@ -1120,7 +1038,7 @@ impl Registry {
             .0
             .project_data_gen
             .load(std::sync::atomic::Ordering::SeqCst);
-        let settings = (self.0.settings)();
+        let settings = self.settings();
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
             if let Some((cached_gen, at, cached_settings, cached)) =
@@ -1192,7 +1110,7 @@ impl Registry {
     /// `recover` lets go of what it held for them, in each project of
     /// `projects` (ids), on its store there.
     pub async fn recover(&self, projects: &[OwnerId], runs: &[String]) {
-        let settings = (self.0.settings)();
+        let settings = self.settings();
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
             state
@@ -1424,7 +1342,7 @@ impl Registry {
                 .find(|active| active.loaded.declaration.name == plugin)
                 .cloned()?
         };
-        Some(self.with_effective_settings(active, &(self.0.settings)()))
+        Some(self.with_effective_settings(active, &self.settings()))
     }
 
     /// The plugins every new run gets.
@@ -1442,12 +1360,6 @@ impl Registry {
     /// plugins repository (called in `HostHalf::resume`, ADR 0069).
     pub fn bind_vcs(&self, vcs: Arc<dyn Vcs>) {
         let _ = self.0.vcs.set(vcs);
-    }
-
-    /// Builder attaching [`Vcs`] for standalone callers and tests.
-    pub fn with_vcs(self, vcs: Arc<dyn Vcs>) -> Self {
-        let _ = self.0.vcs.set(vcs);
-        self
     }
 
     /// Reads trunk every [`POLL`] once [`Vcs`] is bound, reloading when
@@ -1539,7 +1451,7 @@ impl Registry {
         let (disabled, disabled_confirmed, preferences_error) =
             resolve_disabled_prefs(
                 prefs,
-                &self.0.default_disabled,
+                &self.0.setup.default_disabled,
                 &prev_disabled,
                 prev_confirmed,
             );
@@ -1559,6 +1471,7 @@ impl Registry {
         };
         let built_in: Vec<&str> = self
             .0
+            .setup
             .built_in
             .iter()
             .map(|built_in| built_in.declaration.name.as_str())
@@ -1958,7 +1871,7 @@ impl Registry {
     ) -> anyhow::Result<()> {
         let _reloading = self.0.reloading.lock().await;
         let mut disabled = match read_disabled(&self.0.disabled_path).await {
-            DisabledPrefs::Missing => self.0.default_disabled.clone(),
+            DisabledPrefs::Missing => self.0.setup.default_disabled.clone(),
             DisabledPrefs::Loaded(set) => set,
             DisabledPrefs::Failed(error) => anyhow::bail!("{error}"),
         };
@@ -2006,6 +1919,7 @@ impl Registry {
             .ok_or_else(|| anyhow::anyhow!("no VCS service bound"))?;
         let shipped = self
             .0
+            .setup
             .built_in
             .iter()
             .find(|loaded| loaded.declaration.name == plugin)
@@ -2040,6 +1954,7 @@ impl Registry {
             .ok_or_else(|| anyhow::anyhow!("no VCS service bound"))?;
         let is_built_in = self
             .0
+            .setup
             .built_in
             .iter()
             .any(|loaded| loaded.declaration.name == plugin);
@@ -2053,6 +1968,7 @@ impl Registry {
 
     fn is_built_in(&self, plugin: &str) -> bool {
         self.0
+            .setup
             .built_in
             .iter()
             .any(|loaded| loaded.declaration.name == plugin)
@@ -2353,6 +2269,7 @@ mod tests {
             home.path().join("plugins"),
             home.path().join("disabled.json"),
             || {},
+            Default::default(),
         );
         let id = RunId("a".into());
         let target = registry
@@ -2412,6 +2329,9 @@ mod tests {
         .scoped(LuauPluginsUi.name(), &declaration.reach.services);
 
         let registry = Registry::new(&cx).await.unwrap();
-        assert_eq!(registry.0.skills.as_deref(), Some(skills_dir.as_path()));
+        assert_eq!(
+            registry.0.setup.skills.as_deref(),
+            Some(skills_dir.as_path())
+        );
     }
 }

@@ -25,7 +25,7 @@ impl Registry {
         &self,
         choice: TitlePolicyChoice,
     ) -> anyhow::Result<()> {
-        let saved = self.0.title_policy_settings.as_ref().ok_or_else(|| {
+        let saved = self.0.setup.saved.as_ref().ok_or_else(|| {
             anyhow::anyhow!("This host saves no title policy settings")
         })?;
         let policy = self.title_policy();
@@ -71,12 +71,12 @@ impl Registry {
             return Err(UnavailableTitlePolicy { package });
         }
         Ok(candidate.map(|active| {
-            self.with_effective_settings(active, &(self.0.settings)())
+            self.with_effective_settings(active, &self.settings())
         }))
     }
 
     fn select_title(&self) -> (TitlePolicy, Option<Active>) {
-        let preferred = match &self.0.title_policy_settings {
+        let preferred = match &self.0.setup.saved {
             Some(settings) => settings
                 .read(LUAU_TITLE_POLICY, None)
                 .and_then(|value| value.as_str().map(str::to_owned)),

@@ -237,8 +237,14 @@ fn a_plugins_store_is_one_per_project_by_id() {
     // Two projects whose repositories have each other's names: a
     // repository's name keys no store.
     let projects = [project(ALPHA, "One"), project(BETA, "Two")];
-    let registry = registry_of(home.path(), PROBE)
-        .with_stores(Arc::new(Stores::at(home.path().join("stores"))));
+    let registry = crate::common::open_with(
+        home.path(),
+        heiko_luau_plugins::registry::Setup {
+            built_in: vec![load_described_plugin("probe", "Probe.", PROBE)],
+            storage: Some(home.path().to_owned()),
+            ..Default::default()
+        },
+    );
     block_on_io(registry.load_built_in());
     registry.lists_projects(&projects);
     let act = |project: &str, action: &str, args: Value| {
