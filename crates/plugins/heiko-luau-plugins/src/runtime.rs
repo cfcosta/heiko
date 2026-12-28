@@ -1565,17 +1565,10 @@ impl Executor {
         for name in &names {
             self.check_secret(name)?;
         }
-        let empty;
-        let store = match &self.secrets {
-            Some(store) => store,
-            None if names.is_empty() => {
-                empty = heiko_net::secrets::SecretStore::new(
-                    std::path::PathBuf::from("/nonexistent/heiko-secrets.json"),
-                );
-                &empty
-            }
-            None => return Err("this host keeps no secrets".into()),
-        };
+        let store = self.secrets.as_ref();
+        if !names.is_empty() && store.is_none() {
+            return Err("this host keeps no secrets".into());
+        }
         // `keep`: a field of the answer saved as a secret, never seen
         // (ADR 0050, gap H).
         let keep = match &keep_spec {
@@ -1588,12 +1581,9 @@ impl Executor {
                     .as_str()
                     .ok_or("`keep` names the field it is `from`")?;
                 self.check_secret(secret)?;
-                Some((secret.to_owned(), from.to_owned()))
+                Some((store.ok_or("this host keeps no secrets")?, secret, from))
             }
         };
-        if keep.is_some() && self.secrets.is_none() {
-            return Err("this host keeps no secrets".into());
-        }
         let mut fetched = http::fetch(
             &http::client(),
             store,
@@ -1602,16 +1592,16 @@ impl Executor {
         )
         .await?;
         let mut kept = false;
-        if let Some((secret, from)) = keep {
+        if let Some((store, secret, from)) = keep {
             let value = fetched
                 .json
                 .as_mut()
                 .and_then(Value::as_object_mut)
-                .and_then(|fields| fields.remove(&from));
+                .and_then(|fields| fields.remove(from));
             if let Some(Value::String(value)) = value.filter(|value| {
                 value.as_str().is_some_and(|text| !text.is_empty())
             }) {
-                store.set(&secret, &value).await.map_err(|error| {
+                store.set(secret, &value).await.map_err(|error| {
                     format!("cannot keep `{secret}`: {error}")
                 })?;
                 let hidden = format!("[secret {secret}]");

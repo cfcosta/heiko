@@ -414,7 +414,7 @@ fn fetch_is_the_same_request_for_the_host() {
         let store = store(dir.path()).await;
         let fetched = http::fetch(
             &http::client(),
-            &store,
+            Some(&store),
             &json!({
                 "url": format!("{address}/echo"),
                 "headers": {"authorization": {"$secret": "github", "prefix": "token "}},
@@ -429,6 +429,25 @@ fn fetch_is_the_same_request_for_the_host() {
             "token [secret:github]"
         );
         assert!(!fetched.body.contains(TOKEN));
+    });
+}
+
+#[test]
+fn an_anonymous_fetch_cannot_resolve_a_secret() {
+    block_on(async {
+        let (address, seen) = serve().await;
+        let client = http::client();
+        let cancel = CancellationToken::new();
+        let url = format!("{address}/echo");
+        let private = json!({"url":url, "headers":{"authorization":{"$secret":"github"}}});
+        let result = http::fetch(&client, None, &private, &cancel).await;
+        assert!(result.is_err_and(|error| error.contains("github")));
+        assert!(seen.lock().unwrap().is_empty());
+        let public = http::fetch(&client, None, &json!({"url":url}), &cancel)
+            .await
+            .unwrap();
+        assert_eq!(public.status, 200);
+        assert_eq!(seen.lock().unwrap().len(), 1);
     });
 }
 

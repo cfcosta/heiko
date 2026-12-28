@@ -122,9 +122,13 @@ impl Polled {
 /// its text. An answer that is not a success, is cut, or is too long to
 /// read is a failure; every error is scrubbed of the secrets' values.
 pub async fn fetch(store: &SecretStore, spec: &Value) -> Result<Value, String> {
-    let fetched =
-        http::fetch(&http::client(), store, spec, &CancellationToken::new())
-            .await?;
+    let fetched = http::fetch(
+        &http::client(),
+        Some(store),
+        spec,
+        &CancellationToken::new(),
+    )
+    .await?;
     if !(200..300).contains(&fetched.status) {
         let body: String = fetched.body.chars().take(200).collect();
         return Err(format!("the answer was {}: {body}", fetched.status));

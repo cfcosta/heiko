@@ -487,20 +487,23 @@ pub struct Fetched {
     pub cut: bool,
 }
 
-/// Sends the request `spec` names, its secrets from `store`, and reads
+/// Fetches with the supplied store or anonymously, then reads
 /// the answer whole (to [`MAX_BODY_BYTES`]), scrubbed. Errors are
 /// scrubbed too.
 pub async fn fetch(
     client: &reqwest::Client,
-    store: &SecretStore,
+    store: Option<&SecretStore>,
     spec: &Value,
     cancel: &CancellationToken,
 ) -> Result<Fetched, String> {
     let request = Request::parse(spec)?;
-    let secrets = store
-        .read()
-        .await
-        .map_err(|error| format!("heiko's secret store: {error}"))?;
+    let secrets = match store {
+        Some(store) => store
+            .read()
+            .await
+            .map_err(|error| format!("heiko's secret store: {error}"))?,
+        None => Default::default(),
+    };
     let scrub = Scrub::new(&secrets);
     let ready = request.ready(&secrets)?;
     let response = send(client, ready, cancel)
