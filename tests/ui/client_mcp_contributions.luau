@@ -6,7 +6,6 @@ local fixtures = require("fixtures")
 local find_button, click_button, has_text, require_client_root =
 	ui.find_button, ui.click_button, ui.has_text, ui.assert_default_root
 
-local empty = json.decode("[]")
 local SECRET_CANARY = "mcp-ui-env-secret-canary-77301"
 local HEADER_CANARY = "tok-ui-header-canary-66209"
 
@@ -16,22 +15,12 @@ local function assert_no_secrets(app)
 	t.equal(encoded:find(HEADER_CANARY, 1, true), nil, "header canary must never appear in UI elements")
 end
 
-local function make_catalog(servers, pending)
+local function make_catalog(servers)
 	return fixtures.catalog({
-		projects = {
-			{
-				id = "proj-a",
-				name = "Alpha Project",
-				plugins = {
-					["heiko-mcp"] = {
-						started = true,
-						servers = servers,
-						pending = pending,
-					},
-				},
-			},
+		projects = { { id = "personal", name = "Personal" } },
+		plugin_data = {
+			["heiko-mcp"] = { started = true, servers = servers },
 		},
-		plugin_settings = {},
 	})
 end
 
@@ -52,22 +41,6 @@ local function make_server(name, state, tool_full, tool_short, annotations)
 				annotations = annotations,
 			},
 		},
-	}
-end
-
-local function make_pending(name, hash)
-	return {
-		name = name,
-		repo = "app",
-		transport = "npx -y @example/docs --token=" .. SECRET_CANARY,
-		entry = {
-			command = "npx",
-			args = { "-y", "@example/docs" },
-			env = { DOCS_TOKEN = SECRET_CANARY },
-			headers = { Authorization = "Bearer " .. HEADER_CANARY },
-		},
-		hash = hash,
-		later = false,
 	}
 end
 
@@ -97,33 +70,12 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				make_server("alpha", "connected", "mcp__alpha__search", "search", { readOnlyHint = true }),
 				make_server("beta", "failed", "mcp__beta__search", "search", { destructiveHint = true }),
 			}
-			local pending = { make_pending("docs", "hash-docs-1") }
-
-			app:host_update(make_catalog(servers, pending))
-			app:host_update(make_live_run("run-mcp-1", "proj-a"))
+			app:host_update(make_catalog(servers))
+			app:host_update(make_live_run("run-mcp-1", "personal"))
 			assert_no_secrets(app)
 			app:assert_layout_clean()
-
-			-- Contributed Inbox approval row: Approve & Not now emit exact heiko-mcp Acts.
-			if find_button(app, "Approve") ~= nil then
-				click_button(app, "Approve")
-				local acts = ui.plugin_actions(app, "heiko-mcp")
-				t.equal(#acts, 1, "Approve emits exactly one heiko-mcp PluginAct")
-				t.equal(acts[1].act, "approve")
-				t.equal(acts[1].project, "proj-a")
-				t.equal(acts[1].server, "docs")
-				t.equal(acts[1].hash, "hash-docs-1")
-			end
-
-			if find_button(app, "Not now") ~= nil then
-				click_button(app, "Not now")
-				local acts = ui.plugin_actions(app, "heiko-mcp")
-				t.equal(#acts, 1, "Not now emits exactly one heiko-mcp PluginAct")
-				t.equal(acts[1].act, "later")
-				t.equal(acts[1].project, "proj-a")
-				t.equal(acts[1].server, "docs")
-				t.equal(acts[1].hash, "hash-docs-1")
-			end
+			t.equal(find_button(app, "Approve"), nil)
+			t.equal(find_button(app, "Not now"), nil)
 
 			-- Open run with two same-named tools (`search`) on different servers (`alpha` structured JSON, `beta` error).
 			if mode == "phone" then
@@ -188,13 +140,13 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_text("heiko-mcp")
 			app:assert_layout_clean()
 
-			-- Servers deep link navigates cleanly to heiko-mcp / servers for proj-a.
+			-- Servers deep link navigates cleanly to heiko-mcp / servers in Heiko settings.
 			if find_button(app, "MCP servers") ~= nil then
 				click_button(app, "MCP servers")
 				local route = app:route()
 				assert(route:find('plugin: "heiko-mcp"', 1, true), "exact heiko-mcp plugin route: " .. route)
 				assert(route:find('page: "servers"', 1, true), "exact servers page route: " .. route)
-				assert(route:find('"project": "proj-a"', 1, true), "exact project param: " .. route)
+				t.equal(route:find('"project"', 1, true), nil, "MCP settings are shared")
 			end
 		end
 	)
@@ -209,10 +161,9 @@ t.screen(
 		app:take_events()
 
 		app:host_update(make_catalog(
-			{ make_server("alpha", "connected", "mcp__alpha__search", "search", { readOnlyHint = true }) },
-			empty
+			{ make_server("alpha", "connected", "mcp__alpha__search", "search", { readOnlyHint = true }) }
 		))
-		app:host_update(make_live_run("run-withdraw", "proj-a"))
+		app:host_update(make_live_run("run-withdraw", "personal"))
 		click_button(app, "MCP tool run")
 
 		app:run_event({
@@ -226,8 +177,7 @@ t.screen(
 
 		-- Withdraw alpha and replace with gamma (same tool name `search`), then deliver late response for call-0.
 		app:host_update(make_catalog(
-			{ make_server("gamma", "connected", "mcp__gamma__search", "search", { readOnlyHint = true }) },
-			empty
+			{ make_server("gamma", "connected", "mcp__gamma__search", "search", { readOnlyHint = true }) }
 		))
 		app:run_event({
 			ToolEnd = {
