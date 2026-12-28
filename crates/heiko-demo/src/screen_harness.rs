@@ -944,7 +944,7 @@ impl RuneSession {
             "key" => {
                 let keystrokes = req_str("keystrokes")?;
                 if self.tree.is_none() {
-                    self.runner.send_key(parse_key_event(keystrokes));
+                    self.runner.send_key(parse_key_event(keystrokes)?);
                 }
                 self.settle();
                 Ok(Value::Null)
@@ -1235,44 +1235,38 @@ impl RuneSession {
     }
 }
 
-fn parse_key_event(keystrokes: &str) -> KeyEvent {
-    let mut mods = Mods::default();
-    let lower = keystrokes.to_ascii_lowercase();
-    let parts: Vec<&str> = if lower.contains('+') && lower.len() > 1 {
-        lower.split('+').collect()
-    } else {
-        vec![lower.as_str()]
+fn parse_key_event(keystrokes: &str) -> Result<KeyEvent, String> {
+    use rune::{Chord, ChordKey as K, ChordMod as M, KeyPlatform};
+
+    let chord = Chord::parse(keystrokes).map_err(|err| err.to_string())?;
+    let platform = KeyPlatform::current();
+    let mac = platform == KeyPlatform::Mac;
+    let modifiers = chord.mods_on(platform);
+    let cmd = modifiers.contains(&M::Primary);
+    if modifiers.contains(&M::Hyper) {
+        return Err("Rune screen tests cannot send Hyper".into());
+    }
+    let mods = Mods {
+        cmd,
+        ctrl: modifiers.contains(&M::Ctrl) || cmd && !mac,
+        logo: modifiers.contains(&M::Super) || cmd && mac,
+        shift: chord.has(M::Shift),
+        alt: chord.has(M::Alt),
     };
-    let key_part = if let Some((last, modifiers)) = parts.split_last() {
-        for m in modifiers {
-            match *m {
-                "ctrl" | "control" => mods.ctrl = true,
-                "cmd" | "meta" | "super" => mods.cmd = true,
-                "mod" | "primary" if cfg!(target_os = "macos") => {
-                    mods.cmd = true
-                }
-                "mod" | "primary" => mods.ctrl = true,
-                "alt" | "option" => mods.alt = true,
-                "shift" => mods.shift = true,
-                _ => {}
-            }
-        }
-        *last
-    } else {
-        lower.as_str()
+    let key = match chord.key() {
+        K::Char(c) if cmd && c != ' ' => Key::Command(c),
+        K::Char(c) => Key::Text(c.to_string()),
+        K::Escape => Key::Escape,
+        K::Enter => Key::Enter,
+        K::Tab => Key::Tab,
+        K::Backspace => Key::Backspace,
+        K::Left => Key::Left,
+        K::Right => Key::Right,
+        K::Up => Key::Up,
+        K::Down => Key::Down,
+        other => return Err(format!("Unsupported screen key {other:?}")),
     };
-    let key = match key_part {
-        "escape" | "esc" => Key::Escape,
-        "enter" | "return" => Key::Enter,
-        "tab" => Key::Tab,
-        "backspace" => Key::Backspace,
-        "left" => Key::Left,
-        "right" => Key::Right,
-        "up" => Key::Up,
-        "down" => Key::Down,
-        other => Key::Text(other.to_owned()),
-    };
-    KeyEvent { key, mods }
+    Ok(KeyEvent { key, mods })
 }
 
 fn build_seeded_run(
