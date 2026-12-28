@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::state::nav::{
     ActiveWorkLane,
     ActiveWorkRow,
@@ -767,7 +768,9 @@ fn capture_inbox_list(
         .map(|e| e.id.as_str())
     } else {
         match item.as_ref() {
-            Some(id) => wait.iter().find(|e| &e.id == id || &e.run_id == id),
+            Some(id) => wait
+                .iter()
+                .find(|e| &e.id == id || e.run_id.0.as_ref() == id),
             None => wait.first(),
         }
         .map(|e| e.id.as_str())
@@ -779,7 +782,7 @@ fn capture_inbox_list(
     // drawn done, whatever it was.
     let mut push_inbox_row =
         |item_id: &str,
-         run: Option<&String>,
+         run: Option<&RunId>,
          title: &str,
          caption: &str,
          status: Option<&'static str>| {
@@ -792,7 +795,9 @@ fn capture_inbox_list(
                 selected: selected == Some(item_id),
                 selectable: !compact || run.is_some(),
                 status,
-                timestamp: run.and_then(|id| started.get(id.as_str())).cloned(),
+                timestamp: run
+                    .and_then(|id| started.get(id.0.as_ref()))
+                    .cloned(),
             });
             run_ids.push(key);
         };
@@ -848,13 +853,11 @@ pub(in crate::shell::luau_root) enum InboxPreviewTarget {
 }
 
 impl InboxPreviewTarget {
-    pub(in crate::shell::luau_root) fn run_id(&self) -> Option<&str> {
+    pub(in crate::shell::luau_root) fn run_id(&self) -> Option<&RunId> {
         match self {
-            Self::Waiting(item) => Some(item.run_id.as_str()),
-            Self::Done(item) => item.run_id.as_deref(),
-            Self::Plugin { item, .. } => {
-                item.run.as_ref().map(|id| id.0.as_ref())
-            }
+            Self::Waiting(item) => Some(&item.run_id),
+            Self::Done(item) => item.run_id.as_ref(),
+            Self::Plugin { item, .. } => item.run.as_ref(),
         }
     }
 }
@@ -894,21 +897,17 @@ pub(in crate::shell::luau_root) fn resolve_inbox_preview(
 pub(in crate::shell::luau_root) fn inbox_preview_run_state(
     state: &RuneShellState,
     target: &InboxPreviewTarget,
-) -> (Option<String>, bool) {
+) -> (Option<RunId>, bool) {
     let run = target.run_id();
     state.with_workspace(|ws| {
-        let target_run = run.and_then(|id| {
-            ws.synced.runs.iter().find(|entry| {
-                entry.id.0.as_ref() == id && ws.run_in_active_project(entry)
-            })
-        });
+        let target_run = run.and_then(|id| ws.owned_run(id));
         let reply = matches!(target, InboxPreviewTarget::Waiting(_))
             && target_run.is_some_and(|r| {
                 r.ending.is_none()
                     && ws.composer_target().and_then(|t| t.run()).map(|r| &r.id)
                         == Some(&r.id)
             });
-        (target_run.map(|r| r.id.0.to_string()), reply)
+        (target_run.map(|r| r.id.clone()), reply)
     })
 }
 

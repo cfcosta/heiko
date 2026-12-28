@@ -124,7 +124,7 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 && let (Some(run_id), _) =
                     inbox_preview_run_state(state, &target)
             {
-                state.apply(ShellAction::Navigate(Route::run_id(run_id)));
+                state.apply(ShellAction::Navigate(Route::Run(run_id)));
             }
         }
         NavDispatch::InboxPreviewSend => {
@@ -508,7 +508,7 @@ fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
     if preview || !compact {
         state.apply(ShellAction::SelectInboxItem(item_id));
     } else if let Some(run) = run_id {
-        state.apply(ShellAction::Navigate(Route::run_id(run)));
+        state.apply(ShellAction::Navigate(Route::Run(run)));
     }
 }
 
@@ -550,7 +550,7 @@ pub(crate) fn apply_inbox_plugin_answer(
 ) {
     state.record_resolved_inbox(crate::state::ResolvedInboxItem {
         id: crate::state::inbox_plugin_resolution_id(plugin, &item.id),
-        run_id: item.run.as_ref().map(|run| run.0.to_string()),
+        run_id: item.run.clone(),
         title: item.title.clone(),
         summary: item.line.clone(),
         resolution: if action.said.trim().is_empty() {

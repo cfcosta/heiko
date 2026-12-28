@@ -1108,8 +1108,12 @@ impl HeadlessWorkspace {
 
     /// A stale route cannot direct actions to another owner.
     pub fn selected_client_run(&self) -> Option<&RunView> {
-        self.run(self.route.run()?)
-            .filter(|run| self.run_in_active_project(run))
+        self.owned_run(self.route.run()?)
+    }
+
+    /// Resolve an item link without leaving the current owner's workspace.
+    pub fn owned_run(&self, id: &RunId) -> Option<&RunView> {
+        self.run(id).filter(|run| self.run_in_active_project(run))
     }
 
     pub fn open_active(&mut self, run: &RunId) -> Vec<WorkspaceEvent> {

@@ -176,11 +176,10 @@ pub(crate) fn draw_inbox_reply(
     layout: ShellLayout,
     theme: &Theme,
     installation: u64,
-    run: &str,
+    run: &heiko_agent::tool::RunId,
 ) -> Option<El> {
     if !state.with_workspace(|ws| {
-        ws.inbox_preview_run()
-            .is_some_and(|entry| entry.id.0.as_ref() == run)
+        ws.inbox_preview_run().is_some_and(|entry| &entry.id == run)
     }) {
         return None;
     }

@@ -76,7 +76,7 @@ pub enum DesktopAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitingInboxRun {
     pub id: String,
-    pub run_id: RunId,
+    pub run_id: heiko_agent::tool::RunId,
     pub title: String,
     pub summary: String,
     pub display: RunDisplay,
@@ -86,7 +86,7 @@ pub struct WaitingInboxRun {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedInboxItem {
     pub id: String,
-    pub run_id: Option<RunId>,
+    pub run_id: Option<heiko_agent::tool::RunId>,
     pub title: String,
     pub summary: String,
     pub resolution: String,

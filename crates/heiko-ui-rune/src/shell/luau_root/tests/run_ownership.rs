@@ -257,3 +257,33 @@ fn clipboard_images_belong_to_one_draft_and_only_the_remaining_bytes_are_sent()
     assert_eq!(sent, vec![(RunId("run-a".into()), vec![expected])]);
     assert_eq!(runner.state().active_composer_image_count(), 0);
 }
+
+#[test]
+fn a_done_answer_never_previews_another_owners_transcript() {
+    use heiko_ui_state::view::Item;
+
+    use crate::state::ResolvedInboxItem;
+    let mut runner = run_composer();
+    let id = "inbox-plugin/check/answer";
+    let state = runner.state_mut();
+    let peer =
+        state.with_workspace(|ws| ws.synced.catalog.owners().nth(1).unwrap().0);
+    let mut run =
+        RunView::new(RunId("private-chat".into()), "Private", "coder", "m");
+    run.project = peer;
+    run.items.push(Item::User("private-text-from-peer".into()));
+    state.apply_host_update(&HostUpdate::Run(Box::new(run)), 5);
+    state.record_resolved_inbox(ResolvedInboxItem {
+        id: id.into(),
+        run_id: Some(RunId("private-chat".into())),
+        title: "Question".into(),
+        summary: String::new(),
+        resolution: "Decision here".into(),
+    });
+    runner.open(Route::Inbox {
+        done: true,
+        item: Some(id.into()),
+    });
+    assert!(has_text_substr(&runner, "Decision here"));
+    assert!(!has_text_substr(&runner, "private-text-from-peer"));
+}

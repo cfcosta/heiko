@@ -1435,7 +1435,7 @@ impl RuneShellState {
                     let unread = ws.unread(run);
                     WaitingInboxRun {
                         id: format!("inbox-{}", run.id.0),
-                        run_id: run.id.0.to_string(),
+                        run_id: run.id.clone(),
                         title: run.title.clone(),
                         summary: display.summary(unread),
                         display,
@@ -1495,7 +1495,12 @@ impl RuneShellState {
                 .into_iter()
                 .flatten()
                 .filter(|answer| !pending.contains(&answer.id))
-                .cloned();
+                .cloned()
+                .map(|mut answer| {
+                    answer.run_id =
+                        answer.run_id.filter(|id| ws.owned_run(id).is_some());
+                    answer
+                });
             let sessions = ws
                 .synced
                 .runs
@@ -1505,7 +1510,7 @@ impl RuneShellState {
                     let display = RunDisplay::of(run);
                     ResolvedInboxItem {
                         id: format!("inbox-done-{}", run.id.0),
-                        run_id: Some(run.id.0.to_string()),
+                        run_id: Some(run.id.clone()),
                         title: run.title.clone(),
                         summary: display.summary(0),
                         resolution: display.word().to_owned(),
@@ -1540,7 +1545,7 @@ impl RuneShellState {
             let unread = ws.unread(run);
             Some(WaitingInboxRun {
                 id: format!("inbox-{}", run.id.0),
-                run_id: run.id.0.to_string(),
+                run_id: run.id.clone(),
                 title: run.title.clone(),
                 summary: display.summary(unread),
                 display,

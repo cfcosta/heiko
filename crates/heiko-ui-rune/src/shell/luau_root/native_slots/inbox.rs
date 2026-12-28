@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use heiko_agent::tool::RunId;
 use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::{
     assets::{Icon, State},
@@ -38,7 +39,6 @@ use crate::{
     state::{
         ResolvedInboxItem,
         ShellAction,
-        ShellLayout,
         WaitingInboxRun,
         inbox_plugin_resolution_id,
     },
@@ -137,7 +137,7 @@ pub(crate) struct InboxPreview {
     pub(crate) has_reply: bool,
     scope: scoped_plugin::Scope,
     target: Target,
-    open_run: Option<String>,
+    open_run: Option<RunId>,
 }
 
 #[derive(PartialEq)]
@@ -183,19 +183,12 @@ impl InboxPreview {
             Target::Waiting(state.inbox_preview_run_entry()?)
         };
         let run = match &target {
-            Target::Waiting(item) => Some(item.run_id.as_str()),
-            Target::Done(item) => item.run_id.as_deref(),
-            Target::Plugin { item, .. } => {
-                item.run.as_ref().map(|id| id.0.as_ref())
-            }
+            Target::Waiting(item) => Some(&item.run_id),
+            Target::Done(item) => item.run_id.as_ref(),
+            Target::Plugin { item, .. } => item.run.as_ref(),
         };
         let (open_run, has_reply) = state.with_workspace(|workspace| {
-            let target_run = run.and_then(|id| {
-                workspace.synced.runs.iter().find(|entry| {
-                    entry.id.0.as_ref() == id
-                        && workspace.run_in_active_project(entry)
-                })
-            });
+            let target_run = run.and_then(|id| workspace.owned_run(id));
             let reply = matches!(target, Target::Waiting(_))
                 && target_run.is_some_and(|run| {
                     run.ending.is_none()
@@ -205,7 +198,7 @@ impl InboxPreview {
                             .map(|r| &r.id)
                             == Some(&run.id)
                 });
-            (target_run.map(|run| run.id.0.to_string()), reply)
+            (target_run.map(|run| run.id.clone()), reply)
         });
         Some(Self {
             has_reply,
@@ -233,15 +226,8 @@ impl InboxPreview {
         plugin: Option<&scoped_plugin::Mounted>,
     ) -> Option<El> {
         match &self.target {
-            Target::Waiting(item) => Some(inbox_waiting_body(
-                state,
-                &item.run_id,
-                &item.summary,
-                frame.layout,
-                frame.theme,
-            )),
-            Target::Done(item) => {
-                Some(inbox_done_body(state, item, frame.layout, frame.theme))
+            Target::Waiting(_) | Target::Done(_) => {
+                Some(self.transcript(state, frame))
             }
             Target::Plugin { owner, item } => {
                 let mounted = plugin?;
@@ -277,8 +263,8 @@ impl InboxPreview {
         }
     }
 
-    pub(crate) fn reply_run(&self) -> Option<&str> {
-        self.has_reply.then_some(self.open_run.as_deref()).flatten()
+    pub(crate) fn reply_run(&self) -> Option<&RunId> {
+        self.has_reply.then_some(self.open_run.as_ref()).flatten()
     }
 }
 
@@ -402,104 +388,58 @@ fn inbox_plugin_row_current(
 && state.active_owner().to_string() == project
 }
 
-fn inbox_done_body(
-    s: &RuneShellState,
-    entry: &ResolvedInboxItem,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let items: Option<Vec<Item>> = entry.run_id.as_deref().and_then(|id| {
-        s.with_workspace(|ws| {
-            ws.synced
-                .runs
-                .iter()
-                .find(|run| run.id.0.as_ref() == id)
-                .map(|run| run.items.clone())
-        })
-    });
-    let mut detail = col().w_full().max_w(size::THREAD).min_w(0.0).gap(sp(2.5));
-    if !entry.resolution.is_empty() {
-        detail = detail.child(
-            text(&entry.resolution)
-                .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
-                .color(t.text)
-                .wrap(),
-        );
-    }
-    if !entry.summary.is_empty() {
-        detail = detail.child(
-            text(&entry.summary)
-                .font(text_style(Type::BODY))
-                .color(t.text_soft)
-                .wrap(),
-        );
-    }
-    if let Some(items) = &items {
-        for (idx, item) in items.iter().enumerate() {
-            if let Some(el) = render_run_item(idx, item, layout.is_phone(), t) {
-                detail = detail.child(el);
+impl InboxPreview {
+    fn transcript(
+        &self,
+        state: &RuneShellState,
+        frame: &ContentFrame<'_>,
+    ) -> El {
+        let t = frame.theme;
+        let mut detail =
+            col().w_full().max_w(size::THREAD).min_w(0.0).gap(sp(2.5));
+        if let Target::Done(entry) = &self.target {
+            if !entry.resolution.is_empty() {
+                detail = detail.child(
+                    text(&entry.resolution)
+                        .font(text_style_weighted(Type::BODY, Weight::SEMIBOLD))
+                        .color(t.text)
+                        .wrap(),
+                );
+            }
+            if !entry.summary.is_empty() {
+                detail = detail.child(
+                    text(&entry.summary)
+                        .font(text_style(Type::BODY))
+                        .color(t.text_soft)
+                        .wrap(),
+                );
             }
         }
+        let detail = state.with_workspace(|ws| {
+            let Some(run) =
+                self.open_run.as_ref().and_then(|id| ws.owned_run(id))
+            else {
+                return detail;
+            };
+            detail.children(run.items.iter().enumerate().filter_map(
+                |(idx, item)| {
+                    render_run_item(idx, item, frame.layout.is_phone(), t)
+                },
+            ))
+        });
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(0.0)
+            .items_center()
+            .px(sp(6.0))
+            .py(sp(5.0))
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(detail)
     }
-
-    col()
-        .w_full()
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .items_center()
-        .px(sp(6.0))
-        .py(sp(5.0))
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(detail)
-}
-
-fn inbox_waiting_body(
-    s: &RuneShellState,
-    run_id: &str,
-    summary: &str,
-    layout: ShellLayout,
-    t: &Theme,
-) -> El {
-    let items: Option<Vec<Item>> = s.with_workspace(|ws| {
-        ws.synced
-            .runs
-            .iter()
-            .find(|run| run.id.0.as_ref() == run_id)
-            .map(|run| run.items.clone())
-    });
-    let mut feed_items: Vec<El> = Vec::new();
-    if let Some(items) = &items {
-        for (idx, entry) in items.iter().enumerate() {
-            if let Some(el) = render_run_item(idx, entry, layout.is_phone(), t)
-            {
-                feed_items.push(el);
-            }
-        }
-    } else {
-        feed_items.push(pieces::you_message("C", summary, t));
-    }
-
-    col()
-        .w_full()
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .items_center()
-        .px(sp(6.0))
-        .py(sp(5.0))
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(
-            col()
-                .w_full()
-                .max_w(size::THREAD)
-                .min_w(0.0)
-                .children(feed_items),
-        )
 }
 
 fn transcript_user_row() -> El {
