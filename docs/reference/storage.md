@@ -60,7 +60,8 @@ repository is one, as `heiko-issues` and `heiko-memory` use
   `Store::transcript` parses the log at each edit boundary and at its
   end. A retained result must still belong to its original call, even if
   a later turn reused its ID and tool name. Replacing an assistant to
-  prune a batch preserves the original arguments of each retained call.
+  prune a batch preserves each retained call's arguments and whether its
+  exchange was interrupted.
   A malformed exchange or edit returns `StoreError::CorruptHistory`.
   `Store::timeline` keeps everything as it happened, with each rewrite in
   place and without the messages it made.

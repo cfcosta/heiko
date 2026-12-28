@@ -132,13 +132,29 @@ fn interrupted_streams_have_all_or_none_of_their_outcomes() {
         let last = replayed.exchanges().next_back().unwrap();
         assert_eq!(last.kind(), ExchangeKind::Interrupted);
         assert_eq!(last.calls().next().unwrap().result().tool_call_id, "a");
-        // Neither strip the evidence that an interrupted call ran nor
-        // transfer its results onto indistinguishable earlier fragments.
+        let prune = |stop| {
+            vec![
+                Slot::insert(Message::Assistant(answer(&["a"], stop))),
+                Slot::Keep(3),
+            ]
+        };
+        let pruned = view.projected(&prune(reason)).unwrap();
+        assert_eq!(
+            pruned.exchanges().next().unwrap().kind(),
+            ExchangeKind::Interrupted
+        );
+        // A retained result cannot move to an indistinguishable earlier
+        // fragment or become provider input by replacing the assistant.
         for invalid in [
             vec![Slot::Keep(1)],
             vec![Slot::Keep(0), Slot::Keep(2), Slot::Keep(3)],
+            prune(StopReason::ToolUse),
         ] {
-            assert!(view.projected(&invalid).is_err());
+            assert!(view.projected(&invalid).is_err(), "{invalid:?}");
+            assert!(
+                Transcript::replay(entries(&view).chain([edit(4, invalid)]))
+                    .is_err()
+            );
         }
     }
 }
@@ -152,5 +168,42 @@ fn a_later_edit_cannot_hide_a_broken_exchange_in_the_log() {
             Transcript::replay([Entry::Message(invalid), edit(1, Vec::new())])
                 .is_err()
         );
+    }
+}
+
+/// For a deletion without replacements, the valid row selections are
+/// exactly the unions of whole exchanges. Exercise every subset, including
+/// splices whose call IDs and arguments match across different exchanges.
+#[test]
+fn deletions_cannot_break_an_exchange_or_splice_reused_ids() {
+    let mut view = Transcript::default();
+    for reason in [StopReason::ToolUse, StopReason::Aborted] {
+        let response = answer(&["a", "b"], reason);
+        let mut results: Vec<_> = response
+            .tool_calls()
+            .map(|call| output(&call.id).for_call(call))
+            .collect();
+        results.reverse();
+        view.append_turn(ClosedTurn::close(response, results).unwrap());
+    }
+    let fragment = answer(&["a", "b"], StopReason::Aborted);
+    view.append_turn(ClosedTurn::close(fragment, vec![]).unwrap());
+    for mask in 0..128u8 {
+        let kept = |i: usize| mask & (1 << i) != 0;
+        let slots: Vec<_> =
+            (0..7).filter(|&i| kept(i)).map(Slot::Keep).collect();
+        let whole = [0..3, 3..6, 6..7].into_iter().all(|range| {
+            let first = kept(range.start);
+            range.into_iter().all(|row| kept(row) == first)
+        });
+        let projected = view.projected(&slots);
+        let replayed =
+            Transcript::replay(entries(&view).chain([edit(7, slots)]));
+        assert_eq!(projected.is_ok(), whole, "live selection {mask:07b}");
+        assert_eq!(replayed.is_ok(), whole, "stored selection {mask:07b}");
+        if let (Ok(live), Ok(replay)) = (projected, replayed) {
+            assert_eq!(live.positions(), replay.positions());
+            assert_eq!(live[..], replay[..]);
+        }
     }
 }

@@ -173,6 +173,13 @@ fn layout(
                         .into(),
                 ));
             }
+            // Replacing the assistant to prune calls must not turn an
+            // interrupted result into model input, or hide a completed one.
+            if old.kind != group.kind {
+                return Err(StoreError::CorruptHistory(
+                    "rewrite changed the interruption status of a retained result".into(),
+                ));
+            }
             match &slots[at] {
                 Slot::Keep(_) if old.rows.len() != group.rows.len() => {
                     return Err(StoreError::CorruptHistory(
