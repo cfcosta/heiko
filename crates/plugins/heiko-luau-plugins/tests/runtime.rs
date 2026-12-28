@@ -353,6 +353,34 @@ fn a_long_string_reads_back_as_its_text(tc: TestCase) {
     assert_eq!(read, Ok(json!({ "text": text })), "{}", long_string(&text));
 }
 
+#[tokio::test]
+async fn job_intervals_are_positive_whole_seconds_at_the_luau_boundary() {
+    let package = |every: &str| {
+        files(
+            "pulse",
+            &format!(
+                r#"
+local heiko = require("heiko")
+return heiko.plugin {{ jobs = {{ beat = {{ every = {every}, run = function() end }} }} }}
+"#
+            ),
+        )
+    };
+    for invalid in ["0", "-1", "1.9", r#""5""#, "nil", "false"] {
+        assert!(
+            load("pulse", package(invalid)).await.is_err(),
+            "accepted {invalid}"
+        );
+    }
+    for seconds in [1, 59, 60, 3600] {
+        let loaded =
+            load("pulse", package(&seconds.to_string())).await.unwrap();
+        let job = &loaded.declaration.jobs[0];
+        assert_eq!(job.every.get(), seconds);
+        assert_eq!(job.is_tick(), seconds < 60);
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_plugin_that_cannot_load_says_why() {
     let named_wrong = files("other", FRIDAY);

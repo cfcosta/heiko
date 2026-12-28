@@ -288,8 +288,8 @@ function heiko._jobs(jobs: { [string]: any }?): { JobEntry }
 		end
 		table.insert(list, {
 			name = name,
-			every = math.floor(tonumber(job.every) or 0),
-			label = job.label or name,
+			every = job.every,
+			label = if job.label == nil then name else job.label,
 		})
 	end
 	table.sort(list, function(a: JobEntry, b: JobEntry): boolean

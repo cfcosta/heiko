@@ -2,7 +2,7 @@
 //! heiko runs. The host starts each one through its jobs (ADR 0044), so
 //! the person sees it going; what its `ctx.state` keeps, and when it
 //! last ran, is in a file of its own, and outlives a restart. A tick, a
-//! job that runs more often than [`TICK_UNDER`], is not shown, and its
+//! job that runs more often than once per minute, is not shown, and its
 //! file is written only when its state changes.
 
 use std::{
@@ -17,8 +17,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-pub use crate::TICK_UNDER;
 use crate::{
+    JobName,
+    JobSpec,
     registry::Registry,
     runtime::{Hook, JobRef},
 };
@@ -37,25 +38,12 @@ struct Kept {
     ran_at: u64,
 }
 
-/// Whether `name` is a safe single-component job identifier (ASCII
-/// alphanumerics, `-`, `_`, 1..=64 bytes, no path separators or dots).
-pub fn valid_name(name: &str) -> bool {
-    crate::JobName::is_valid(name)
+fn file(dir: &Path, plugin: &str, job: &JobName) -> PathBuf {
+    dir.join(format!("{plugin}.{job}.json"))
 }
 
-fn file(dir: &Path, plugin: &str, job: &str) -> anyhow::Result<PathBuf> {
-    heiko_ui_plugin::luau::Manifest::folder(plugin)
-        .map_err(anyhow::Error::msg)?;
-    if !valid_name(job) {
-        anyhow::bail!("`{job}` is not a valid job name");
-    }
-    Ok(dir.join(format!("{plugin}.{job}.json")))
-}
-
-async fn kept(dir: &Path, plugin: &str, job: &str) -> Kept {
-    let Ok(path) = file(dir, plugin, job) else {
-        return Kept::default();
-    };
+async fn kept(dir: &Path, plugin: &str, job: &JobName) -> Kept {
+    let path = file(dir, plugin, job);
     tokio::fs::read_to_string(path)
         .await
         .ok()
@@ -80,9 +68,7 @@ pub fn due(ran_at: u64, every: u64, now: u64) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Due {
     pub plugin: String,
-    pub job: String,
-    pub label: String,
-    pub every: u64,
+    pub job: JobSpec,
 }
 
 /// The jobs of the active plugins that are due now, keeping their files
@@ -91,26 +77,24 @@ pub struct Due {
 pub async fn due_now(
     registry: &Registry,
     dir: &Path,
-    ran: &mut HashMap<(String, String), u64>,
+    ran: &mut HashMap<(String, JobName), u64>,
 ) -> Vec<Due> {
     let mut due_now = Vec::new();
     let now = now();
     for active in registry.active().await {
         let plugin = &active.loaded.declaration.name;
         for job in &active.loaded.declaration.jobs {
-            let key = (plugin.clone(), job.name.as_str().to_owned());
+            let key = (plugin.clone(), job.name.clone());
             let ran_at = match ran.get(&key) {
                 Some(at) => *at,
-                None => kept(dir, plugin, job.name.as_str()).await.ran_at,
+                None => kept(dir, plugin, &job.name).await.ran_at,
             };
             let every = job.every.get();
             if due(ran_at, every, now) {
                 ran.insert(key, now);
                 due_now.push(Due {
                     plugin: plugin.clone(),
-                    job: job.name.as_str().to_owned(),
-                    label: job.label.clone(),
-                    every,
+                    job: job.clone(),
                 });
             }
         }
@@ -133,7 +117,7 @@ struct TickEntry {
 /// file once and reuses its warm actor VM while the plugin version stays
 /// unchanged.
 #[derive(Default)]
-pub struct Ticks(std::sync::Mutex<HashMap<(String, String), TickEntry>>);
+pub struct Ticks(std::sync::Mutex<HashMap<(String, JobName), TickEntry>>);
 
 impl std::fmt::Debug for Ticks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -158,10 +142,16 @@ pub async fn run(
     let active = registry
         .plugin(plugin, crate::Scope::App)
         .with_context(|| format!("{plugin} is not active"))?;
-    let tick = active.loaded.declaration.jobs.iter().any(|declared| {
-        declared.name.as_str() == job && declared.every.get() < TICK_UNDER
-    });
-    let key = (plugin.to_owned(), job.to_owned());
+    let declared = active
+        .loaded
+        .declaration
+        .jobs
+        .iter()
+        .find(|spec| spec.name.as_str() == job)
+        .with_context(|| format!("{plugin} has no job {job}"))?;
+    let tick = declared.is_tick();
+    let job = &declared.name;
+    let key = (plugin.to_owned(), job.clone());
     let (remembered, cached_vm) = {
         let guard = ticks.0.lock().expect("not poisoned");
         match guard.get(&key) {
@@ -278,7 +268,7 @@ pub async fn run(
     }
     let changed = after.state != began;
     if !tick || after.state != before.state {
-        let target = file(dir, plugin, job)?;
+        let target = file(dir, plugin, job);
         let bytes = serde_json::to_vec(&after)?;
         heiko_ai::files::write_private_async(&target, &bytes).await?;
     }

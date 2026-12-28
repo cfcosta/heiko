@@ -620,7 +620,7 @@ pub enum Hook {
     /// One of the forge's hooks, for `heiko.forge`, by name.
     Forge(String),
     /// One of its jobs, by name.
-    Job(String),
+    Job(crate::JobName),
     /// What it keeps of a workspace (`owner_data`), with nothing as input.
     OwnerData,
     /// What it keeps of the whole app (`app`, ADR 0050 gap K), with
@@ -666,7 +666,7 @@ impl Hook {
             }
             Self::Forge(name) => return vec!["forge".into(), name.clone()],
             Self::Job(name) => {
-                return vec!["jobs".into(), name.clone(), "run".into()];
+                return vec!["jobs".into(), name.to_string(), "run".into()];
             }
             Self::Page(name) => return vec!["pages".into(), name.clone()],
             Self::Action(name) => return vec!["actions".into(), name.clone()],
@@ -794,7 +794,7 @@ impl Hook {
             Self::Notify => declaration.hooks.notify,
             Self::PrDraft => declaration.hooks.pr_draft,
             Self::Job(name) => {
-                declaration.jobs.iter().any(|job| job.name.as_str() == name)
+                declaration.jobs.iter().any(|job| &job.name == name)
             }
             Self::OwnerData => declaration.hooks.owner_data,
             Self::App => declaration.hooks.app,
@@ -1111,6 +1111,7 @@ pub(crate) async fn layout_test_subject(
 /// Reads what `files` declare, in a fresh VM, and checks it: the
 /// plugin's name is its folder's, its tools have names a model can call.
 pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
+    Manifest::folder(folder)?;
     if files.manifest.name != folder {
         return Err(format!(
             "{MANIFEST}: the package is named `{}`, but its folder is `{folder}`",

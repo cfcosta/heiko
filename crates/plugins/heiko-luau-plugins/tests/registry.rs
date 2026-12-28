@@ -889,15 +889,13 @@ fn a_plugins_job_runs_when_due_and_keeps_its_state() {
     let dir = home.path().join("jobs");
     let ran = || std::collections::HashMap::new();
     let due = block_on_io(jobs::due_now(&registry, &dir, &mut ran()));
-    assert_eq!(
-        due,
-        [jobs::Due {
-            plugin: "greet".into(),
-            job: "count".into(),
-            label: "Counts".into(),
-            every: 3600,
-        }]
-    );
+    let [due] = due.as_slice() else {
+        panic!("expected only count")
+    };
+    assert_eq!(due.plugin, "greet");
+    assert_eq!(due.job.name.as_str(), "count");
+    assert_eq!(due.job.label, "Counts");
+    assert_eq!(due.job.every.get(), 3600);
     for _ in 0..2 {
         let changed = block_on_io(jobs::run(
             &registry,

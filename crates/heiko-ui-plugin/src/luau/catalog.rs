@@ -366,20 +366,17 @@ pub struct OwnerValues(
 pub struct JobName(String);
 
 impl JobName {
-    pub fn is_valid(name: &str) -> bool {
-        (1..=64).contains(&name.len())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-    }
-
     pub fn new(name: impl Into<String>) -> Result<Self, String> {
         let name = name.into();
-        if Self::is_valid(&name) {
+        if (1..=64).contains(&name.len())
+            && name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
             Ok(Self(name))
         } else {
             Err(format!(
-                "job `{name}` must name a job with letters, digits, `-` or `_`"
+                "job `{name}` needs 1–64 ASCII letters, digits, `-` or `_`"
             ))
         }
     }
@@ -395,62 +392,12 @@ impl std::fmt::Display for JobName {
     }
 }
 
-impl AsRef<str> for JobName {
-    fn as_ref(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::ops::Deref for JobName {
-    type Target = str;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl PartialEq<str> for JobName {
-    fn eq(&self, other: &str) -> bool {
-        self.0 == other
-    }
-}
-
-impl PartialEq<&str> for JobName {
-    fn eq(&self, other: &&str) -> bool {
-        self.0 == *other
-    }
-}
-
 impl<'de> Deserialize<'de> for JobName {
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Self, D::Error> {
         let name = String::deserialize(deserializer)?;
         Self::new(name).map_err(serde::de::Error::custom)
-    }
-}
-
-/// Validated job cadence in seconds (`>= 1`).
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
-)]
-#[serde(transparent)]
-pub struct JobInterval(std::num::NonZeroU64);
-
-impl JobInterval {
-    pub const MIN: u64 = SHORTEST_EVERY;
-
-    pub fn new(seconds: u64) -> Result<Self, String> {
-        std::num::NonZeroU64::new(seconds).map(Self).ok_or_else(|| {
-            format!(
-                "job runs `every` {seconds} seconds; the shortest is {}",
-                Self::MIN
-            )
-        })
-    }
-
-    pub const fn get(self) -> u64 {
-        self.0.get()
     }
 }
 
@@ -494,19 +441,17 @@ impl<'de> Deserialize<'de> for ContinuationLimit {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JobSpec {
     pub name: JobName,
-    pub every: JobInterval,
+    pub every: std::num::NonZeroU64,
     /// What it does, as the jobs it shows say.
-    #[serde(default)]
     pub label: String,
 }
 
-/// The shortest a job may wait between runs, in seconds: a tick, for
-/// what comes due by the second.
-pub const SHORTEST_EVERY: u64 = 1;
-
-/// A job that waits less than this between runs is a tick: it runs
-/// outside the person's jobs, and keeps when it ran in memory alone.
-pub const TICK_UNDER: u64 = 60;
+impl JobSpec {
+    /// Ticks run in the background. Slower jobs have visible controls.
+    pub fn is_tick(&self) -> bool {
+        self.every.get() < 60
+    }
+}
 
 /// Its entry in the sidebar, which opens its page: the page `page` of
 /// the app, of `pages`, when it names one (ADR 0050, gap L).

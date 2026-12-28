@@ -38,7 +38,11 @@ fn a_device_sign_in_keeps_the_token_past_the_plugin() {
         .unwrap();
     // The job polls once GitHub's interval has gone by.
     luau.now.set(luau.now.get() + 5);
-    luau.call(Hook::Job("sign_in".into()), json!(null)).unwrap();
+    luau.call(
+        Hook::Job(heiko_luau_plugins::JobName::new("sign_in").unwrap()),
+        json!(null),
+    )
+    .unwrap();
     assert_eq!(luau.kept().as_deref(), Some("gho_secret"));
     // In nothing the plugin keeps.
     let kept = block_on_io(luau.store.everything()).unwrap();

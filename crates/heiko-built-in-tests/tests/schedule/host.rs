@@ -185,7 +185,12 @@ fn chats_of_two_owners_are_woken_on_their_own_notes_through_the_host() {
         }),
         ..Default::default()
     };
-    call(&loaded, Hook::Job("wake".into()), Value::Null, &in_job);
+    call(
+        &loaded,
+        Hook::Job(heiko_luau_plugins::JobName::new("wake").unwrap()),
+        Value::Null,
+        &in_job,
+    );
     let mut woken = chats.woken.lock().unwrap().clone();
     woken.sort();
     let expected: Vec<(String, String)> = OWNERS

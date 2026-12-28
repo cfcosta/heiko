@@ -1699,7 +1699,7 @@ return heiko.plugin({
         };
         loaded
             .call(
-                &Hook::Job("spin".into()),
+                &Hook::Job(heiko_luau_plugins::JobName::new("spin").unwrap()),
                 json!(null),
                 &cx,
                 Arc::new(NoReach),

@@ -253,8 +253,8 @@ impl HostHalf for LuauPluginsHost {
                         searches: Some(registry.searches()),
                         conversations: conversations.clone(),
                     };
-                    let id = format!("{}/{}", due.plugin, due.job);
-                    if due.every < crate::jobs::TICK_UNDER {
+                    let id = format!("{}/{}", due.plugin, due.job.name);
+                    if due.job.is_tick() {
                         let backed_off = fail_backoff
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
@@ -300,7 +300,7 @@ impl HostHalf for LuauPluginsHost {
                             match crate::jobs::run(
                                 &registry,
                                 &due.plugin,
-                                &due.job,
+                                due.job.name.as_str(),
                                 &dir,
                                 &ticks,
                                 reach,
@@ -351,12 +351,13 @@ impl HostHalf for LuauPluginsHost {
                         });
                         continue;
                     }
-                    let (named, what) = (due.plugin.clone(), due.job.clone());
+                    let (named, what) =
+                        (due.plugin.clone(), due.job.name.as_str().to_owned());
                     // One already going waits for its next turn.
                     let _ = jobs.start(
                         crate::NAME,
                         &id,
-                        format!("{}: {}", due.plugin, due.label),
+                        format!("{}: {}", due.plugin, due.job.label),
                         move |job_cx| async move {
                             crate::jobs::run(
                                 &registry,
