@@ -3,6 +3,7 @@
 local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
+local triage = require("./issue-triage")
 
 local LIST_KEY = "issues-list"
 local COLUMN_LIST_KEY = "issues-column-list"
@@ -405,9 +406,8 @@ local function render(
 		end
 	end
 
-	local moves = if board.has_moves then children["native/issues-proposed-moves"] else nil
-	if moves then
-		table.insert(header_items, moves)
+	for _, proposal in board.proposals do
+		table.insert(header_items, triage.proposal_card(proposal))
 	end
 
 	local header = if #header_items == 1

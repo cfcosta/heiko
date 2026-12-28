@@ -218,22 +218,17 @@ pub enum IssuesCommand {
         #[serde(default)]
         reason: Option<String>,
     },
-    IssueTriageConfirmProposal {
-        project: String,
-        issue: String,
-        move_id: String,
-        base: String,
-        #[serde(default)]
-        to: Option<String>,
+    IssueTriageAnswer {
+        revision: String,
+        choice: MoveChoice,
     },
-    IssueTriageRefuseProposal {
-        project: String,
-        issue: String,
-        move_id: String,
-        base: String,
-        #[serde(default)]
-        to: Option<String>,
-    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MoveChoice {
+    Confirm,
+    Refuse,
 }
 
 /// Onboarding setup, phone pairing, phone management, and repository management commands.

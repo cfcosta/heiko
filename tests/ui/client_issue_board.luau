@@ -131,35 +131,36 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	)
 end
 
-t.screen("client_issue_board keeps proposed moves separate from issue selection and preserves native opt-in boundary", function(app)
-	app:desktop()
-	app:open("client-inbox")
-	app:open("issues-proposed")
-	app:take_events()
-	require_client_root(app)
-
-	-- Selecting an issue opens detail without dispatching any proposed move.
-	click_button(app, "Honor Retry-After on 429 and 503", 244)
-	app:assert_route('Issue { issue: "is-3f2a" }')
-	t.equal(#app:take_events(), 0, "issue selection does not dispatch proposed moves")
-
-	-- Returning to board still shows the mounted proposed move controls and dispatches exact move action.
-	click_button(app, "← Issues", 244)
-	require_client_root(app)
-	app:assert_hittable("move-confirm-mv-1")
-	app:click("move-confirm-mv-1")
-	local matched = false
-	for _, event in ipairs(app:take_events()) do
-		local act = type(event) == "table" and event.PluginAct or nil
-		local action = act and act.action
-		if act and act.plugin == "heiko-luau-plugins" and action.act == "page_action" and action.scope.owner == "personal"
-			and action.plugin == "heiko-issues" and action.action == "confirm" and action.args.move == "mv-1" then
-			matched = true
+for _, mode in { "desktop", "phone" } do
+	t.screen("client_issue_board " .. mode .. " keeps proposed moves separate from issue selection", function(app)
+		app[mode](app)
+		app:open("client-inbox")
+		app:open("issues-proposed")
+		app:take_events()
+		require_client_root(app)
+		local min_x = if mode == "desktop" then 244 else nil
+		if mode == "phone" then
+			click_button(app, "In progress")
 		end
-	end
-	t.equal(matched, true, "confirming proposed move emits the exact domain PluginAct")
-	t.equal(has_text(app, "No issues in this project.", 244), false, "board issues remain visible")
-end)
+		click_button(app, "Honor Retry-After on 429 and 503", min_x)
+		app:assert_route('Issue { issue: "is-3f2a" }')
+		t.equal(#app:take_events(), 0, "issue selection does not dispatch proposed moves")
+		click_button(app, "← Issues", min_x)
+		require_client_root(app)
+		click_button(app, "Move to Done", min_x)
+		local events = app:take_events()
+		t.equal(#events, 1)
+		local act = assert(events[1].PluginAct)
+		t.equal(act.plugin, "heiko-luau-plugins")
+		assert(act.request, "each click must be tracked")
+		t.equal(act.action.act, "page_action")
+		t.equal(act.action.scope, { owner = "personal" })
+		t.equal(act.action.plugin, "heiko-issues")
+		t.equal(act.action.action, "confirm")
+		t.equal(act.action.args.move, "mv-1")
+		app:assert_layout_clean()
+	end)
+end
 
 t.screen("client_issue_board opens directly on bundled client root", function(app)
 	app:desktop()

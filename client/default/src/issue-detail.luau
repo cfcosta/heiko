@@ -51,15 +51,11 @@ local function render(
 	local available = math.max(200, window.viewport.width - (if (((window :: any).state and (window :: any).state.sidebar) or window.sidebar) then 244 else 0))
 
 	local triage: heiko.Piece? = nil
-	local uses_native_triage = false
 	local triage_state: any = if state ~= nil and state.issue_triage ~= nil
 		then state.issue_triage
 		else window.issue_triage
 	if triage_state ~= nil then
 		triage = issue_triage.render(triage_state, window, nav, children)
-	elseif detail.has_triage or detail.has_moves then
-		triage = children["native/issue-detail-triage"]
-		uses_native_triage = triage ~= nil
 	end
 
 	local meta_items: { heiko.Piece } = {
@@ -77,7 +73,7 @@ local function render(
 	end
 
 	local action_items: { heiko.Piece } = {}
-	if detail.can_edit and not detail.editing and not uses_native_triage then
+	if detail.can_edit and not detail.editing then
 		table.insert(
 			action_items,
 			ui.style(

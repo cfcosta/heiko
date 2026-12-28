@@ -5,7 +5,6 @@ pub(crate) mod agents;
 pub(crate) mod client_surfaces;
 pub(crate) mod inbox;
 pub(crate) mod inspector;
-pub(crate) mod issues;
 pub(crate) mod models;
 pub(crate) mod pairing;
 pub(crate) mod phones_management;

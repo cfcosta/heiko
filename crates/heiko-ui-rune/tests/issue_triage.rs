@@ -165,6 +165,48 @@ fn acted(runner: &mut RuneScreenRunner) -> Vec<(String, Value)> {
 }
 
 #[test]
+fn a_proposal_click_belongs_to_the_offer_drawn() {
+    for route in [Route::board(), Route::issue("is-1")] {
+        let mut before = book();
+        before["moves"] = json!([{
+            "id":"mv-1","issue":"is-1","to":"done","title":"Ready to close?",
+            "confirm":{"action":"confirm","label":"Accept this offer","args":{"move":"old"}},
+            "refuse":{"action":"refuse","label":"Keep open","args":{"move":"old"}}
+        }]);
+        let mut state = with_book(DESKTOP.0, before.clone());
+        state.navigate_workspace(route);
+        let mut runner = RuneScreenRunner::new(state, DESKTOP);
+        runner.settle();
+        let [x, y, w, h] = button_by_label(&runner, "Accept this offer")
+            .expect("visible choice")
+            .rect;
+        // Keep the same move id, column and button label. Only the action changes.
+        before["moves"][0]["confirm"]["args"]["move"] = json!("new");
+        let mut catalog = make_catalog(&[("personal", "heiko")]);
+        catalog.plugin_data.insert(
+            PLUGIN.into(),
+            PluginValue::from_json(json!({"personal":before})),
+        );
+        runner
+            .state_mut()
+            .apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 2);
+        runner.state_mut().take_workspace_events();
+        runner.click_xy(x + w / 2., y + h / 2.);
+        assert!(
+            acted(&mut runner).is_empty(),
+            "a stale click dispatched a move"
+        );
+        runner.invalidate();
+        runner.settle();
+        click_label(&mut runner, "Accept this offer");
+        assert_eq!(
+            acted(&mut runner),
+            [("confirm".to_owned(), json!({"move":"new"}))]
+        );
+    }
+}
+
+#[test]
 fn priority_and_hand_moves_carry_out_the_plugins_actions() {
     for size in [DESKTOP, PHONE] {
         let mut runner = RuneScreenRunner::new(state(size.0), size);

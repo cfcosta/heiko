@@ -50,7 +50,7 @@ pub struct IssuesBoardState {
     pub project: String,
     pub mode: &'static str,
     pub has_book: bool,
-    pub has_moves: bool,
+    pub proposals: Vec<IssueTriageProposal>,
     pub can_create_issue: bool,
     pub total_count: usize,
     pub filtered_count: usize,
@@ -106,8 +106,6 @@ pub struct IssueDetailState {
     pub launch_error: Option<String>,
     pub can_launch: bool,
     pub can_edit: bool,
-    pub has_triage: bool,
-    pub has_moves: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -121,10 +119,6 @@ pub struct IssueTriageMove {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct IssueTriageProposal {
     pub id: String,
-    pub project: String,
-    pub issue: String,
-    pub base_column: String,
-    pub to: String,
     pub title: String,
     pub line: String,
     pub confirm_label: String,

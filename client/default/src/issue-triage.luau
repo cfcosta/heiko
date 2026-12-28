@@ -4,6 +4,32 @@ local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local ui = heiko.ui
 
+local function proposal_card(proposal: any): heiko.Piece
+	local items: { heiko.Piece } = {}
+	if kit.non_empty(proposal.title) then
+		table.insert(items, kit.body(proposal.title))
+	end
+	if kit.non_empty(proposal.line) then
+		table.insert(items, kit.caption(proposal.line))
+	end
+	local function answer(label: string, choice: string): heiko.Piece
+		local command = kit.dispatch({
+			kind = "issue_triage_answer",
+			revision = proposal.revision,
+			choice = choice,
+		})
+		return ui.style(
+			ui.button(label, command, "move-" .. choice .. "-" .. proposal.id),
+			{ accessible_name = label, variant = if choice == "confirm" then "primary" else "secondary" }
+		)
+	end
+	table.insert(items, ui.style(ui.row({
+		answer(proposal.confirm_label, "confirm"),
+		answer(proposal.refuse_label, "refuse"),
+	}), { spacing = "small", align = "center" }))
+	return kit.stack(items, "small")
+end
+
 local function render(
 	legacy_triage: any,
 	window: heiko.Window,
@@ -81,55 +107,10 @@ local function render(
 	end
 
 	for _, proposal in triage.proposals do
-		local card_items: { heiko.Piece } = {}
-		if kit.non_empty(proposal.title) then
-			table.insert(card_items, kit.body(proposal.title))
-		end
-		if kit.non_empty(proposal.line) then
-			table.insert(card_items, kit.caption(proposal.line))
-		end
-		table.insert(
-			card_items,
-			ui.style(
-				ui.row({
-					ui.style(
-						ui.button(
-							proposal.confirm_label,
-							kit.dispatch({
-								kind = "issue_triage_confirm_proposal",
-								project = proposal.project,
-								issue = proposal.issue,
-								move_id = proposal.id,
-								base = proposal.base_column,
-								to = proposal.to,
-							}),
-							"move-confirm-" .. proposal.id
-						),
-						{ accessible_name = proposal.confirm_label }
-					),
-					ui.style(
-						ui.button(
-							proposal.refuse_label,
-							kit.dispatch({
-								kind = "issue_triage_refuse_proposal",
-								project = proposal.project,
-								issue = proposal.issue,
-								move_id = proposal.id,
-								base = proposal.base_column,
-								to = proposal.to,
-							}),
-							"move-refuse-" .. proposal.id
-						),
-						{ accessible_name = proposal.refuse_label }
-					),
-				}),
-				{ spacing = "small", align = "center" }
-			)
-		)
-		table.insert(sections, kit.stack(card_items, "small"))
+		table.insert(sections, proposal_card(proposal))
 	end
 
 	return kit.stack(sections, "small")
 end
 
-return table.freeze({ render = render })
+return table.freeze({ render = render, proposal_card = proposal_card })

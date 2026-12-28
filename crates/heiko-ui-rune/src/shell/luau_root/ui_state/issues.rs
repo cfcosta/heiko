@@ -18,8 +18,9 @@ use heiko_ui_client::bridge::state::issues::{
     IssuesBoardState,
 };
 use heiko_ui_plugin::{
+    OwnerId,
     client_surface::{bool_field, display_multiline_capped, str_field},
-    points::{self, AtProject, IssueBook, IssueHead},
+    points::{IssueBook, IssueHead, ProposedMove},
 };
 use heiko_ui_state::{
     launch::LaunchState,
@@ -33,10 +34,11 @@ use super::{
         canonical_digest as digest,
         display_capped as display,
         plugin_helpers::local_ui_get_raw,
+        tracker::{proposals, tracker},
     },
     insert_view,
 };
-use crate::{RuneShellState, plugins::contributions_by};
+use crate::RuneShellState;
 
 const TRIAGE_UI_NAMESPACE: &str = "heiko-issue-triage";
 const PRIORITIES: &[&str] = &["P0", "P1", "P2", "P3"];
@@ -63,13 +65,11 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
     else {
         return;
     };
-    let found =
-        contributions_by(state, points::ISSUES, &AtProject::new(project))
-            .into_iter()
-            .find_map(|(plugin, book)| {
-                let issue = book.issue(&issue_id)?.clone();
-                Some((plugin, book, issue))
-            });
+    let found = tracker(state, project).and_then(|(plugin, book)| {
+        let issue = book.issue(&issue_id)?.clone();
+        Some((plugin, book, issue))
+    });
+    let owner = project;
     let project = project.to_string();
     insert_view(
         map,
@@ -82,11 +82,11 @@ pub(super) fn insert(state: &RuneShellState, map: &mut Map<String, Value>) {
             found.as_ref(),
         ),
     );
-    if let Some((_, book, issue)) = &found {
+    if let Some((plugin, book, issue)) = &found {
         insert_view(
             map,
             "issue_triage",
-            capture_issue_triage(state, &issue_id, &project, book, issue),
+            capture_issue_triage(state, &issue_id, owner, plugin, book, issue),
         );
     }
 }
@@ -135,10 +135,8 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
         IssuesView::Board | IssuesView::Page(_) => "board",
     };
 
-    let book_entry =
-        contributions_by(state, points::ISSUES, &AtProject::new(project))
-            .into_iter()
-            .next();
+    let book_entry = tracker(state, project);
+    let owner = project;
     let project = project.to_string();
 
     let Some((book_plugin, book)) = book_entry else {
@@ -367,13 +365,16 @@ fn capture_issues_board(state: &RuneShellState) -> Option<IssuesBoardState> {
         .collect();
 
     let filtered_count = issues.len();
+    let proposals: Vec<_> = proposals(book_plugin, owner, &book, None)
+        .map(proposal_view)
+        .collect();
     Some(IssuesBoardState {
-        revision: digest((&controls_revision, &issues)),
+        revision: digest((&controls_revision, &issues, &proposals)),
         controls_revision,
         project,
         mode,
         has_book: true,
-        has_moves: !book.moves.is_empty(),
+        proposals,
         can_create_issue,
         total_count: book.issues.len(),
         filtered_count,
@@ -412,9 +413,6 @@ fn capture_issue_detail(
             display(raw, 80)
         })
         .unwrap_or_default();
-    let has_matching_moves = found_book
-        .is_some_and(|book| book.moves.iter().any(|p| p.issue == issue_id));
-
     let title = display(
         found_issue
             .map(|i| i.title.as_str())
@@ -567,9 +565,6 @@ fn capture_issue_detail(
     let can_edit = is_found
         && !project.is_empty()
         && found_book.is_some_and(|book| book.edit.is_some());
-    let has_triage = is_found && !project.is_empty() && found_book.is_some();
-    let has_moves = has_matching_moves && !project.is_empty();
-
     let revision = digest((
         project,
         issue_id,
@@ -610,18 +605,31 @@ fn capture_issue_detail(
         launch_error,
         can_launch,
         can_edit,
-        has_triage,
-        has_moves,
+    }
+}
+
+fn proposal_view(
+    (revision, proposed): (String, &ProposedMove),
+) -> IssueTriageProposal {
+    IssueTriageProposal {
+        id: proposed.id.clone(),
+        title: display(&proposed.title, 180),
+        line: display(&proposed.line, 320),
+        confirm_label: label_or(&proposed.confirm.label, "Confirm", 80),
+        refuse_label: label_or(&proposed.refuse.label, "Refuse", 80),
+        revision,
     }
 }
 
 fn capture_issue_triage(
     state: &RuneShellState,
     issue_id: &str,
-    project: &str,
+    owner: OwnerId,
+    plugin: &str,
     book: &IssueBook,
     issue: &IssueHead,
 ) -> IssueTriageState {
+    let project = &owner.to_string();
     let current_column = &issue.column;
     let priority = display(&issue.priority, 32);
     let can_edit_priority = book.edit.as_deref().is_some_and(|a| !a.is_empty());
@@ -655,45 +663,9 @@ fn capture_issue_triage(
         });
     }
 
-    let proposals: Vec<IssueTriageProposal> = book
-        .moves_of(issue_id)
-        .filter(|proposed| !proposed.id.is_empty())
-        .map(|proposed| {
-            let confirm_label =
-                label_or(&proposed.confirm.label, "Confirm", 80);
-            let refuse_label = label_or(&proposed.refuse.label, "Refuse", 80);
-            let title = display(&proposed.title, 180);
-            let line = display(&proposed.line, 320);
-            let prop_rev = digest((
-                project,
-                issue_id,
-                &proposed.id,
-                current_column,
-                &proposed.to,
-                &title,
-                &line,
-                &confirm_label,
-                &refuse_label,
-                &proposed.confirm.action,
-                &proposed.confirm.args,
-                &proposed.refuse.action,
-                &proposed.refuse.args,
-            ));
-            IssueTriageProposal {
-                id: proposed.id.clone(),
-                project: project.to_owned(),
-                issue: issue_id.to_owned(),
-                base_column: current_column.clone(),
-                to: proposed.to.clone(),
-                title,
-                line,
-                confirm_label,
-                refuse_label,
-                revision: prop_rev,
-            }
-        })
+    let proposals: Vec<_> = proposals(plugin, owner, book, Some(issue_id))
+        .map(proposal_view)
         .collect();
-
     let feedback = local_ui_get_raw(
         state,
         TRIAGE_UI_NAMESPACE,

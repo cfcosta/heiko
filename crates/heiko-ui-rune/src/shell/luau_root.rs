@@ -44,12 +44,8 @@ mod slot_mounts;
 pub(crate) mod ui_dispatch;
 pub(crate) mod ui_state;
 
-fn canonical_digest(value: impl serde::Serialize) -> String {
-    heiko_crdt::canonical::hex_encode(
-        &heiko_crdt::canonical::hash_serde(&value)
-            .expect("client snapshot digest"),
-    )
-}
+mod tracker;
+use heiko_ui_plugin::client_surface::canonical_digest;
 
 fn client_run_header(
     workspace: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
@@ -395,8 +391,6 @@ struct Input {
     inbox_slot: Option<inbox::PluginRows>,
     inbox_preview_slot: Option<inbox::InboxPreview>,
     inspector_slot: Option<native_slots::inspector::Inspector>,
-    issues_board_slot: Option<native_slots::issues::IssuesBoard>,
-    issue_detail_slot: Option<native_slots::issues::IssueDetail>,
     phones_pairing_slot:
         Option<native_slots::phones_management::PhonesManagement>,
     transcript_text_slot: Option<native_slots::transcript_text::TranscriptText>,
@@ -599,8 +593,6 @@ impl Input {
             });
         capture_slices!(state;
             state: [
-                issues_board_slot = native_slots::issues::IssuesBoard,
-                issue_detail_slot = native_slots::issues::IssueDetail,
                 transcript_text_slot = native_slots::transcript_text::TranscriptText,
                 transcript_tools_slot = native_slots::transcript_tools::TranscriptTools,
                 plugin_details_settings = native_slots::agents::PluginDetailsSettingsSlot,
@@ -681,8 +673,6 @@ impl Input {
             inbox_slot,
             inbox_preview_slot,
             inspector_slot,
-            issues_board_slot,
-            issue_detail_slot,
             phones_pairing_slot,
             transcript_text_slot,
             transcript_tools_slot,
@@ -721,14 +711,6 @@ impl Input {
         {
             mount(native_slots::widgets::RUN_BANNERS_SLOT);
         }
-        if !self.ui_state.contains_key("issue_triage")
-            && self
-                .issue_detail_slot
-                .as_ref()
-                .is_some_and(native_slots::issues::IssueDetail::has_triage_slot)
-        {
-            mount(native_slots::issues::TRIAGE_SLOT);
-        }
         if self.ui_state.contains_key("transcript_page")
             && self
                 .ui_state
@@ -749,7 +731,6 @@ impl Input {
                             ],
                             cond: [
                 inbox_preview_slot => |s| s.reply_run().is_some() => native_slots::inbox::REPLY,
-                                issues_board_slot => |s| s.has_moves() => native_slots::issues::MOVES_SLOT,
                                 inspector_slot => |s| s.has_panel_body() => native_slots::inspector::PANEL_SLOT,
                                 phones_pairing_slot => |s| s.has_pairing_slot() => native_slots::phones_management::PAIRING_SLOT,
                                 openrouter_slot => |s| s.view.has_signin_slot => ui_state::models::openrouter_account::SIGNIN_SLOT,
@@ -1541,9 +1522,7 @@ impl Live {
                 native_slots::setup::SLOT => setup_provider_slot.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::SetupProvider)?),
                 native_slots::phones_management::PAIRING_SLOT => phones_pairing_slot.draw(state, child_frame),
                 native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT => plugin_details_settings.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::PluginDetailsSettings)?),
-                native_slots::issues::TRIAGE_SLOT => issue_detail_slot.draw_triage(frame.theme),
                 native_slots::inbox::BODY => inbox_preview_slot.draw_body(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::InboxPreview)),
-                native_slots::issues::MOVES_SLOT => issues_board_slot.draw_moves(frame.theme),
                 native_slots::settings::SLOT => settings_slot.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::Settings)?),
             ),
         }

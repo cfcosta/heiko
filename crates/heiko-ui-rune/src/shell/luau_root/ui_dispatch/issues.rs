@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use heiko_ui_client::operation::OperationId;
-use heiko_ui_plugin::points::{self, AtProject, IssueBook, IssueHead};
+use heiko_ui_client::{bridge::command::MoveChoice, operation::OperationId};
+use heiko_ui_plugin::points::{IssueBook, IssueHead};
 use heiko_ui_state::{
     launch::LaunchState,
     plugins::Origin,
@@ -17,14 +17,11 @@ use super::super::{
     canonical_digest as digest,
     display_capped as display,
     plugin_helpers::{local_ui_get, local_ui_set, plugin_input_text},
+    tracker::{proposals, tracker},
 };
 use crate::{
     RuneShellState,
-    plugins::{
-        ActionRefusal,
-        contributions_by,
-        dispatch_tracked_plugin_action,
-    },
+    plugins::{ActionRefusal, dispatch_tracked_plugin_action},
 };
 
 const TRIAGE_UI_NAMESPACE: &str = "heiko-issue-triage";
@@ -102,39 +99,8 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
         } => {
             apply_triage_move(state, &project, &issue, &to, reason.as_deref());
         }
-        IssuesDispatchEvent::IssueTriageConfirmProposal {
-            project,
-            issue,
-            move_id,
-            base,
-            to,
-        } => {
-            apply_triage_proposal(
-                state,
-                &project,
-                &issue,
-                &move_id,
-                &base,
-                to.as_deref(),
-                true,
-            );
-        }
-        IssuesDispatchEvent::IssueTriageRefuseProposal {
-            project,
-            issue,
-            move_id,
-            base,
-            to,
-        } => {
-            apply_triage_proposal(
-                state,
-                &project,
-                &issue,
-                &move_id,
-                &base,
-                to.as_deref(),
-                false,
-            );
+        IssuesDispatchEvent::IssueTriageAnswer { revision, choice } => {
+            apply_triage_proposal(state, &revision, choice)
         }
     }
 }
@@ -178,30 +144,6 @@ fn active_board_project(
     })
 }
 
-fn live_issue_book(
-    state: &RuneShellState,
-    project: &heiko_ui_plugin::OwnerId,
-) -> Option<(&'static str, IssueBook)> {
-    let at = AtProject::new(*project);
-    contributions_by(state, points::ISSUES, &at)
-        .into_iter()
-        .next()
-}
-
-fn find_live_issue(
-    state: &RuneShellState,
-    project: heiko_ui_plugin::OwnerId,
-    issue_id: &str,
-) -> Option<(&'static str, IssueBook, IssueHead)> {
-    let at = AtProject::new(project);
-    for (plugin, book) in contributions_by(state, points::ISSUES, &at) {
-        if let Some(issue) = book.issue(issue_id) {
-            return Some((plugin, book.clone(), issue.clone()));
-        }
-    }
-    None
-}
-
 fn resolve_live_issue(
     state: &RuneShellState,
     project: &str,
@@ -214,7 +156,9 @@ fn resolve_live_issue(
     if owner.to_string() != project {
         return None;
     }
-    find_live_issue(state, owner, issue_id)
+    let (plugin, book) = tracker(state, owner)?;
+    let head = book.issue(issue_id)?.clone();
+    Some((plugin, book, head))
 }
 
 fn launch_issue_run(state: &mut RuneShellState, issue_id: String, title: &str) {
@@ -249,7 +193,7 @@ fn apply_board_open_view(state: &mut RuneShellState, view_id: &str) {
     let Some(project) = active_board_project(state) else {
         return;
     };
-    let Some((book_plugin, book)) = live_issue_book(state, &project) else {
+    let Some((book_plugin, book)) = tracker(state, project) else {
         return;
     };
     let mut seen_ids = BTreeSet::new();
@@ -286,7 +230,7 @@ fn apply_board_start_run(state: &mut RuneShellState, issue_id: &str) {
     let Some(project) = active_board_project(state) else {
         return;
     };
-    let Some((_, book)) = live_issue_book(state, &project) else {
+    let Some((_, book)) = tracker(state, project) else {
         return;
     };
     let Some(issue) = book.issue(issue_id) else {
@@ -532,50 +476,44 @@ fn apply_triage_move(
 
 fn apply_triage_proposal(
     state: &mut RuneShellState,
-    project: &str,
-    issue_id: &str,
-    move_id: &str,
-    base: &str,
-    to: Option<&str>,
-    confirm: bool,
+    revision: &str,
+    choice: MoveChoice,
 ) {
-    let Some((plugin, book, head)) =
-        resolve_live_issue(state, project, issue_id)
-    else {
-        return;
-    };
-    if head.column != base {
-        return;
-    }
-    let Some(proposed) = book.moves_of(issue_id).find(|p| {
-        !p.id.is_empty()
-            && p.id == move_id
-            && to.is_none_or(|expected| p.to == expected)
+    let Some((owner, issue)) = state.with_workspace(|ws| match ws.route() {
+        Route::Issues { .. } => Some((ws.project, None)),
+        Route::Issue { issue } => Some((ws.project, Some(issue.clone()))),
+        _ => None,
     }) else {
         return;
     };
-    let (choice, default_label) = if confirm {
-        (&proposed.confirm, "Confirm")
-    } else {
-        (&proposed.refuse, "Refuse")
+    let Some((plugin, book)) = tracker(state, owner) else {
+        return;
     };
-    let label = if choice.label.is_empty() {
-        default_label.to_owned()
+    let Some((_, proposed)) = proposals(plugin, owner, &book, issue.as_deref())
+        .find(|(id, _)| id == revision)
+    else {
+        return;
+    };
+    let (answer, fallback) = match choice {
+        MoveChoice::Confirm => (&proposed.confirm, "Confirm"),
+        MoveChoice::Refuse => (&proposed.refuse, "Refuse"),
+    };
+    let label = if answer.label.is_empty() {
+        fallback.to_owned()
     } else {
-        display(&choice.label, 80)
+        display(&answer.label, 80)
     };
     dispatch_triage_action(
         state,
         plugin,
-        project,
-        issue_id,
-        &choice.action,
-        &choice.args,
+        &owner.to_string(),
+        &proposed.issue,
+        &answer.action,
+        &answer.args,
         label,
     );
 }
 
-/// Records the host's completion or rejection for a tracked triage action.
 pub(crate) fn finish_issue_triage(
     state: &mut RuneShellState,
     plugin: &str,
