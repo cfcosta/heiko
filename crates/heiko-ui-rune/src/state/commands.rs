@@ -39,6 +39,13 @@ impl Command {
 
 impl RuneShellState {
     fn commands(&self) -> Vec<Command> {
+        // Local commands can open controls before the catalog allows a launch.
+        if !self.with_workspace(|ws| {
+            matches!(ws.route(), heiko_ui_state::route::Route::NewRun)
+                || ws.composer_target().is_some()
+        }) {
+            return Vec::new();
+        }
         let mut choices: Vec<_> = SLASH_COMMANDS
             .iter()
             .map(|command| Command {

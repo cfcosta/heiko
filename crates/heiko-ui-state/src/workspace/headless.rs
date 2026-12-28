@@ -1454,14 +1454,13 @@ impl HeadlessWorkspace {
         if route_changed {
             self.keep_composing();
         }
-        self.composer_draft_key_loaded = key.clone();
-        let Some(key) = key else {
-            return;
-        };
+        self.composer_draft_key_loaded = key;
         let target = self
-            .synced
-            .crdt
-            .draft_value(COMPOSER_DRAFT_PLUGIN, &key)
+            .composer_draft_key_loaded
+            .as_deref()
+            .and_then(|key| {
+                self.synced.crdt.draft_value(COMPOSER_DRAFT_PLUGIN, key)
+            })
             .flatten()
             .unwrap_or("")
             .to_owned();
@@ -1752,6 +1751,7 @@ mod inbox_scope_tests {
         ws.go_back();
         assert_eq!(ws.project, docbert());
         assert_eq!(ws.route(), &Route::inbox());
+        assert_eq!(ws.fields.composer.text(), "");
         ws.go_back();
         assert_eq!(ws.route(), &Route::issue("is-7"));
         assert_eq!(ws.project, OwnerId::Personal);

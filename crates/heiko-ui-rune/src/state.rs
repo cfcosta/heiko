@@ -735,9 +735,18 @@ impl RuneShellState {
     /// Keep the device and its shared workspace handle. Rebuild everything
     /// the previous computer could have supplied, including Luau callbacks.
     pub fn reset_phone_projection(&mut self) {
+        self.replace_phone_controls(None, false);
+    }
+
+    fn replace_phone_controls(
+        &mut self,
+        scope: Option<heiko_ui_state::pairing::ClientScope>,
+        connected: bool,
+    ) {
         let mut next =
             Self::from_shared(self.workspace.clone(), self.viewport_width());
-        next.use_remote_shell();
+        next.client_scope = scope;
+        next.remote_connection = Some(connected);
         next.window_size = self.window_size;
         next.local_repo_folders_available = false;
         if self.phone_client_root_ready() {
@@ -757,20 +766,12 @@ impl RuneShellState {
         &mut self,
         scope: Option<heiko_ui_state::pairing::ClientScope>,
     ) {
-        if self.client_scope == scope {
-            return;
+        if self.client_scope != scope {
+            self.replace_phone_controls(
+                scope,
+                self.remote_connection == Some(true),
+            );
         }
-        self.client_scope = scope;
-        self.resolved_inbox.clear();
-        self.plugin_inputs.clear();
-        self.synced_plugin_inputs.clear();
-        self.local_plugin_ui.clear();
-        self.plugin_saves.clear();
-        self.pending_workspace_events.clear();
-        self.pending_clipboard.clear();
-        self.issue_edits.clear();
-        self.fetched_trees = Default::default();
-        self.pending_fetches = Default::default();
     }
 
     pub(crate) fn remote_connection(&self) -> Option<bool> {
@@ -1138,6 +1139,9 @@ impl RuneShellState {
             },
             ShellAction::SubmitPrompt => {
                 let prompt = self.composer.text.trim().to_owned();
+                if self.submit_command(&prompt) {
+                    return;
+                }
                 let Some((draft_key, target)) = self.with_workspace(|ws| {
                     let target = ws.composer_target()?;
                     Some((
@@ -1148,9 +1152,6 @@ impl RuneShellState {
                     return;
                 };
                 if prompt.is_empty() && !self.has_active_composer_images() {
-                    return;
-                }
-                if self.submit_command(&prompt) {
                     return;
                 }
                 self.clear_composer_draft_in_workspace();
@@ -2031,10 +2032,19 @@ mod resolution_tests {
             })
         };
         state.bind_client(scope(1));
+        state.navigate_workspace(Route::NewRun);
+        state.attach(ComposerImage::from_bytes(
+            "secret.png",
+            "image/png",
+            &[1, 2],
+            None,
+        ));
         record(&mut state, "private");
         state.bind_client(scope(1));
         assert_eq!(answers(&state), ["private"]);
+        assert_eq!(state.active_composer_image_count(), 1);
         state.bind_client(scope(2));
+        assert_eq!(state.active_composer_image_count(), 0);
         assert!(answers(&state).is_empty());
     }
 }
