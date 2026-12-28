@@ -692,36 +692,27 @@ pub const PROJECTS: [&str; 3] = ["heiko-agent", "docbert", "homelab"];
 
 pub fn catalog() -> Catalog {
     use heiko_ui_state::catalog::Project;
-    let id = |name: &str| heiko_ui_plugin::RepoId(name.into());
-    let repo =
-        |name: &str, proj: Option<&str>, prs: u32, trunk: Option<&str>| {
-            let mut r = Repo::new(name, format!("~/Code/cfcosta/{name}"));
-            if let Some(p) = proj {
-                r = r.in_project(p);
-            }
-            r.open_prs = prs;
-            r.trunk = trunk.map(str::to_owned);
-            r.forge = Some(format!("cfcosta/{name}"));
-            r
-        };
+    let repo = |name: &str, prs: u32, trunk: Option<&str>| {
+        let mut r = Repo::new(name, format!("~/Code/cfcosta/{name}"));
+        r.open_prs = prs;
+        r.trunk = trunk.map(str::to_owned);
+        r.forge = Some(format!("cfcosta/{name}"));
+        r
+    };
     Catalog {
         projects: vec![
-            Project::new(
-                "heiko-agent",
-                "heiko-agent",
-                [id("heiko-agent"), id("heiko-plugins")],
-            ),
-            Project::new("docbert", "docbert", [id("docbert")]),
-            Project::new("homelab", "homelab", [id("homelab.nix")]),
+            Project::new("heiko-agent", "heiko-agent"),
+            Project::new("docbert", "docbert"),
+            Project::new("homelab", "homelab"),
         ],
         agent: "coder".into(),
         agent_source: Some("ChatGPT plan".into()),
         person: "cfcosta".into(),
         repos: vec![
-            repo("heiko-agent", None, 2, Some("main")),
-            repo("heiko-plugins", Some("heiko-agent"), 1, Some("main")),
-            repo("docbert", None, 1, Some("main")),
-            repo("homelab.nix", Some("homelab"), 0, None),
+            repo("heiko-agent", 2, Some("main")),
+            repo("heiko-plugins", 1, Some("main")),
+            repo("docbert", 1, Some("main")),
+            repo("homelab.nix", 0, None),
         ],
         store: StoreInfo {
             path: "runs.db".into(),

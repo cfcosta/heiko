@@ -9,7 +9,7 @@ use heiko_crdt::{dot::HlcClock, store::JoinSemilattice as _};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    catalog::{Catalog, Project, Repo},
+    catalog::{Catalog, Repo},
     class_a::ClassAState,
     pull_request::{PrState, PullRequest},
     update::HostUpdate,
@@ -104,7 +104,6 @@ impl Synced {
     fn set_catalog(&mut self, catalog: Catalog) {
         crate::plugins::know(&catalog.plugins);
         self.catalog = catalog;
-        self.catalog.settle_projects();
         self.project_class_a();
     }
 
@@ -130,7 +129,6 @@ impl Synced {
         self.crdt.join(crdt);
         crate::plugins::know(&catalog.plugins);
         self.catalog = catalog;
-        self.catalog.settle_projects();
         self.pull_requests = pull_requests;
         self.query_result = query_result;
         self.ui_state = ui_state;
@@ -138,18 +136,11 @@ impl Synced {
         self.replace_runs(runs);
     }
 
-    fn add_repo(&mut self, project: Project, repo: Repo) {
-        let id = project.id.clone();
-        match self.catalog.project_mut(&id) {
-            Some(listed) => *listed = project,
-            None => self.catalog.projects.push(project),
+    fn add_repo(&mut self, repo: &Repo) {
+        match self.catalog.repos.iter_mut().find(|old| old.id == repo.id) {
+            Some(old) => old.clone_from(repo),
+            None => self.catalog.repos.push(repo.clone()),
         }
-        let name = repo.name.clone();
-        match self.catalog.repo_mut(&name) {
-            Some(listed) => *listed = repo,
-            None => self.catalog.repos.push(repo),
-        }
-        self.catalog.settle_projects();
     }
 
     fn resumed(&mut self, resume: &crate::update::Resumption) -> bool {
@@ -320,9 +311,7 @@ impl Synced {
             HostUpdate::Titled { run, title } => {
                 self.retitle(run, title);
             }
-            HostUpdate::Repo { project, repo } => {
-                self.add_repo(project.clone(), (**repo).clone());
-            }
+            HostUpdate::Repo(repo) => self.add_repo(repo),
             HostUpdate::Snapshot(synced) => {
                 self.restore(hlc, now, (**synced).clone());
                 out.runs_shape_changed = true;

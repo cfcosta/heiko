@@ -27,18 +27,11 @@ pub struct Catalog {
     /// In registration order.
     #[n(2)]
     pub plugins: Vec<PluginInfo>,
-    /// The projects, in the switcher's order (ADR 0075). Each holds
-    /// repositories, and has its own issues, notes and rules. A project
-    /// of one of heiko's own repositories is among them, and so is a
-    /// hidden one or one with no repository left, whose runs History
-    /// still names: only [`Catalog::listed_projects`] are the person's
-    /// to switch between.
+    /// The personal workspace and the registered agents.
     #[n(3)]
     #[serde(default)]
     pub projects: Vec<Project>,
-    /// The repositories runs work in, each in exactly one project.
-    /// heiko's own are among them, but only [`Catalog::listed`] are the
-    /// person's.
+    /// Available checkouts and those retained for history.
     #[n(4)]
     pub repos: Vec<Repo>,
     #[n(7)]
@@ -144,10 +137,6 @@ impl Catalog {
         self.repos.iter().find(|repo| repo.name == name)
     }
 
-    pub fn repo_mut(&mut self, name: &str) -> Option<&mut Repo> {
-        self.repos.iter_mut().find(|repo| repo.name == name)
-    }
-
     pub fn repo_by_id(&self, id: &RepoId) -> Option<&Repo> {
         self.repos.iter().find(|repo| &repo.id == id)
     }
@@ -167,16 +156,11 @@ impl Catalog {
         self.repo_by_id(id).map_or(&id.0, |repo| &repo.name)
     }
 
-    /// The person's repositories, in the list's order: heiko's own,
-    /// removed ones and those of a hidden project are left out.
+    /// Checkouts available for ordinary changes.
     pub fn listed(&self) -> impl Iterator<Item = &Repo> {
-        self.repos.iter().filter(|repo| {
-            repo.kind.is_none()
-                && !repo.hidden
-                && self
-                    .project(&repo.project)
-                    .is_none_or(|project| !project.hidden)
-        })
+        self.repos
+            .iter()
+            .filter(|repo| repo.kind.is_none() && !repo.hidden)
     }
 
     /// Whether `name` is one of the person's repositories.
@@ -198,82 +182,13 @@ impl Catalog {
         self.project(id).map_or("", |project| &project.name)
     }
 
-    /// The project the repository named `repo` belongs to.
-    pub fn project_of_repo(&self, repo: &str) -> Option<&Project> {
-        self.project(&self.repo(repo)?.project)
-    }
-
-    /// The kind of heiko's own repository a project is of, when it is
-    /// one: its first repository's.
-    pub fn project_kind(&self, id: &ProjectId) -> Option<&str> {
-        let project = self.project(id)?;
-        self.repo_by_id(project.repos.first()?)?.kind.as_deref()
-    }
-
-    /// The person's projects, in the switcher's order: hidden ones and
-    /// those of heiko's own repositories are left out. Projects with 0
-    /// repositories remain listed (ADR 0076).
     pub fn listed_projects(&self) -> impl Iterator<Item = &Project> {
-        self.projects.iter().filter(|project| {
-            !project.hidden && self.project_kind(&project.id).is_none()
-        })
+        self.projects.iter()
     }
 
     /// Whether `id` is one of the person's projects.
     pub fn is_listed_project(&self, id: &ProjectId) -> bool {
         self.listed_projects().any(|project| &project.id == id)
-    }
-
-    /// The repositories of `project` the person has not removed, in the
-    /// project's order, the home first.
-    pub fn repos_of(&self, project: &ProjectId) -> Vec<&Repo> {
-        self.project(project)
-            .into_iter()
-            .flat_map(|project| &project.repos)
-            .filter_map(|id| self.repo_by_id(id))
-            .filter(|repo| !repo.hidden)
-            .collect()
-    }
-
-    /// Whether the repository `repo` is one of `project`'s.
-    pub fn in_project(&self, project: &ProjectId, repo: &RepoId) -> bool {
-        self.project(project)
-            .is_some_and(|project| project.repos.contains(repo))
-    }
-
-    /// Holds what [`Project::repos`] and [`Repo::project`] say together:
-    /// every repository is in exactly one project. A repository whose
-    /// project the catalog lacks gets one of its own, under its name; a
-    /// project lists each of its repositories once, and no other's.
-    pub fn settle_projects(&mut self) {
-        for repo in &self.repos {
-            match self
-                .projects
-                .iter_mut()
-                .find(|project| project.id == repo.project)
-            {
-                Some(project) => {
-                    if !project.repos.contains(&repo.id) {
-                        project.repos.push(repo.id.clone());
-                    }
-                }
-                None => self.projects.push(Project::new(
-                    repo.project.clone(),
-                    repo.name.clone(),
-                    [repo.id.clone()],
-                )),
-            }
-        }
-        let repos = &self.repos;
-        for project in &mut self.projects {
-            let mut seen = std::collections::BTreeSet::new();
-            project.repos.retain(|id| {
-                seen.insert(id.clone())
-                    && repos.iter().any(|repo| {
-                        &repo.id == id && repo.project == project.id
-                    })
-            });
-        }
     }
 
     /// The plugins heiko has built in: every one but the person's own.
@@ -343,10 +258,6 @@ pub struct Repo {
     #[n(0)]
     #[serde(default)]
     pub id: RepoId,
-    /// The project it belongs to: exactly one.
-    #[n(1)]
-    #[serde(default)]
-    pub project: ProjectId,
     /// What the sidebar calls it; unique in the catalog.
     #[n(2)]
     pub name: String,
@@ -358,8 +269,7 @@ pub struct Repo {
     #[n(4)]
     #[serde(default)]
     pub forge: Option<String>,
-    /// Removed from its project: its runs leave the sidebar, and History
-    /// still lists them.
+    /// A hidden checkout remains available to existing sessions.
     #[n(5)]
     #[serde(default)]
     pub hidden: bool,
@@ -382,22 +292,15 @@ pub struct Repo {
 }
 
 impl Repo {
-    /// The repository `name` at `path`, with its name for an id, in a
-    /// project of the same id until [`Self::in_project`] says another.
+    /// A repository fixture keyed by its name.
     pub fn new(name: impl Into<String>, path: impl Into<String>) -> Self {
         let name = name.into();
         Self {
             id: RepoId(name.clone()),
-            project: ProjectId(name.clone()),
             name,
             path: path.into(),
             ..Self::default()
         }
-    }
-
-    pub fn in_project(mut self, project: impl Into<ProjectId>) -> Self {
-        self.project = project.into();
-        self
     }
 
     /// The letter on the repository's mark.

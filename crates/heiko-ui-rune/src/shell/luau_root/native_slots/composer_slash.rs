@@ -144,7 +144,7 @@ fn collect_plugin_commands(
                 .catalog
                 .projects
                 .iter()
-                .find(|entry| !entry.hidden && entry.id.0 == id)
+                .find(|entry| entry.id.0 == id)
                 .and_then(|entry| {
                     entry.plugins.get(plugin_name).map(|value| (id, value))
                 })

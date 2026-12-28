@@ -212,7 +212,7 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::PluginFolded { .. }
         | HostUpdate::Views { .. }
         | HostUpdate::Titled { .. }
-        | HostUpdate::Repo { .. }
+        | HostUpdate::Repo(_)
         | HostUpdate::Snapshot(_)
         | HostUpdate::Ui(_)
         | HostUpdate::UiState(_)

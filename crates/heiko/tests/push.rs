@@ -57,7 +57,7 @@ fn listed(host: &Host, name: &str) -> heiko_ui_state::catalog::Repo {
 #[test]
 fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     use heiko_ui_plugin::forge::MergeMethod;
-    use heiko_ui_state::{view::Ending, workspace::AddTo};
+    use heiko_ui_state::view::Ending;
 
     let remote_root = tempfile::tempdir().unwrap();
     let api_bare =
@@ -115,12 +115,8 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
 
     let data = tempfile::tempdir().unwrap();
     let (host, mut events) = host(llm, forge.clone(), data.path());
-    let api_repo = host
-        .block_on(host.clone_from_forge_into("cfcosta/api", &AddTo::Own))
-        .unwrap();
-    let web_repo = host
-        .block_on(host.clone_from_forge_into("cfcosta/web", &AddTo::Own))
-        .unwrap();
+    let api_repo = host.block_on(host.clone_from_forge("cfcosta/api")).unwrap();
+    let web_repo = host.block_on(host.clone_from_forge("cfcosta/web")).unwrap();
     let api_checkout = common::checkout(&host, &api_repo.name);
     let web_checkout = common::checkout(&host, &web_repo.name);
     let api_main_0 = api_checkout.blocking().trunk().unwrap();

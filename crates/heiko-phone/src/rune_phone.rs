@@ -987,11 +987,9 @@ mod tests {
     fn projects_host_catalog_and_alerts_onto_phone_workspace() {
         let mut phone = PhoneRuneState::new("Pixel 9");
         let mut catalog = Catalog::default();
-        catalog.projects.push(heiko_ui_state::catalog::Project::new(
-            "heiko",
-            "heiko",
-            [],
-        ));
+        catalog
+            .projects
+            .push(heiko_ui_state::catalog::Project::new("heiko", "heiko"));
         assert!(phone.apply_remote_out(RemoteOut::Host(HostUpdate::Catalog(
             Box::new(catalog)
         ))));
@@ -1064,11 +1062,9 @@ mod tests {
 
         let mut catalog = Catalog::default();
         for name in ["alpha", "beta"] {
-            catalog.projects.push(heiko_ui_state::catalog::Project::new(
-                name,
-                name,
-                [],
-            ));
+            catalog
+                .projects
+                .push(heiko_ui_state::catalog::Project::new(name, name));
         }
         let host = heiko_ui_state::workspace::Synced {
             catalog,
@@ -1900,9 +1896,10 @@ mod tests {
         let host_id = test_replica_id(1);
         let mut host_hlc = HlcClock::new(host_id);
         let mut host_synced = Synced::default();
-        host_synced.catalog.projects.push(
-            heiko_ui_state::catalog::Project::new("proj-1", "Project 1", []),
-        );
+        host_synced
+            .catalog
+            .projects
+            .push(heiko_ui_state::catalog::Project::new("proj-1", "Project 1"));
         host_synced
             .runs
             .push(test_run("r-keep", "Original Title", "v1"));
@@ -1962,9 +1959,10 @@ mod tests {
         });
 
         // 2. Class B Catalog: host adds a new project.
-        host_synced.catalog.projects.push(
-            heiko_ui_state::catalog::Project::new("proj-2", "Project 2", []),
-        );
+        host_synced
+            .catalog
+            .projects
+            .push(heiko_ui_state::catalog::Project::new("proj-2", "Project 2"));
 
         // 3. Class B Runs: host deletes `r-stale`, edits `r-keep`, adds `r-missed`.
         host_synced

@@ -62,6 +62,9 @@ impl std::fmt::Display for RepoId {
 pub struct ProjectId(#[n(0)] pub String);
 
 impl ProjectId {
+    pub fn personal() -> Self {
+        Self("personal".to_owned())
+    }
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -109,6 +112,14 @@ impl From<&str> for ProjectId {
 pub struct ProjectCtx {
     pub id: ProjectId,
     pub name: String,
+}
+impl ProjectCtx {
+    pub fn personal() -> Self {
+        Self {
+            id: ProjectId::personal(),
+            name: "Personal".into(),
+        }
+    }
 }
 
 /// A repository's role comes from the registration that created it.
@@ -516,13 +527,13 @@ pub const HOST_RECORD: &str = "heiko-host";
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionOwner {
-    Local(ProjectId),
+    Personal,
     Agent(crate::agents::AgentId),
 }
 impl SessionOwner {
     pub fn scope(&self) -> ProjectId {
         match self {
-            Self::Local(id) => id.clone(),
+            Self::Personal => ProjectId::personal(),
             Self::Agent(id) => id.scope(),
         }
     }

@@ -328,7 +328,6 @@ fn catalog_from_spec(spec: &Value) -> Catalog {
             if id.is_empty() {
                 continue;
             }
-            let mut repo_ids = Vec::new();
             if let Some(repos) = p["repos"].as_array() {
                 for r in repos {
                     let rname = r["name"]
@@ -339,21 +338,13 @@ fn catalog_from_spec(spec: &Value) -> Catalog {
                         continue;
                     }
                     let mut repo = Repo::new(rname, "");
-                    repo.project = id.into();
                     if let Some(trunk) = r["branch"].as_str() {
                         repo.trunk = Some(trunk.to_owned());
                     }
-                    repo_ids.push(repo.id.clone());
                     catalog.repos.push(repo);
                 }
             }
-            catalog.projects.push(Project {
-                id: id.into(),
-                name: name.to_owned(),
-                repos: repo_ids,
-                plugins: Default::default(),
-                hidden: false,
-            });
+            catalog.projects.push(Project::new(id, name));
         }
     }
 

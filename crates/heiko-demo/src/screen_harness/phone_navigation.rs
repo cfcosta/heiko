@@ -26,8 +26,8 @@ impl Scenario {
         replace_catalog_projects(
             state,
             vec![
-                Project::new("phone-nav-a", "Phone project A", []),
-                Project::new("phone-nav-b", "Phone project B", []),
+                Project::new("phone-nav-a", "Phone project A"),
+                Project::new("phone-nav-b", "Phone project B"),
             ],
         );
         state.apply_host_update(

@@ -164,7 +164,7 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
                 let done: ActionDone = registry
                     .action(ActionCall {
                         target: &crate::common::action_target(
-                            &registry, "quiz", &id.0, "scope", &state,
+                            &registry, "quiz", &id.0, &state,
                         )
                         .await,
                         action: click.action,

@@ -24,15 +24,9 @@ fn catalog() -> Catalog {
     Catalog {
         repos: PROJECTS
             .iter()
-            .map(|p| {
-                Repo::new(format!("org/{p}"), format!("/tmp/{p}"))
-                    .in_project(*p)
-            })
+            .map(|p| Repo::new(format!("org/{p}"), format!("/tmp/{p}")))
             .collect(),
-        projects: PROJECTS
-            .iter()
-            .map(|p| Project::new(*p, *p, [RepoId(format!("org/{p}"))]))
-            .collect(),
+        projects: PROJECTS.iter().map(|p| Project::new(*p, *p)).collect(),
         ..Catalog::default()
     }
 }

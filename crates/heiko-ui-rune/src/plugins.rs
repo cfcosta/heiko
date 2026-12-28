@@ -111,7 +111,6 @@ fn with_plugin_handle<R>(
             .catalog
             .projects
             .iter()
-            .filter(|project| !project.hidden)
             .filter_map(|project| {
                 Some((project.id.0.clone(), project.plugins.get(name)?))
             })
@@ -1292,8 +1291,8 @@ mod tests {
         let fake = Repo::new("heiko-plugins", "/other");
         state.apply_host_update(
             &HostUpdate::catalog(Catalog {
-                projects: vec![Project::new("home", "Home", [fake.id.clone()])],
-                repos: vec![fake.clone().in_project("home"), source.clone()],
+                projects: vec![Project::new("home", "Home")],
+                repos: vec![fake.clone(), source.clone()],
                 ..Catalog::default()
             }),
             1,
@@ -1349,8 +1348,8 @@ mod tests {
         state.apply_host_update(
             &HostUpdate::catalog(Catalog {
                 projects: vec![
-                    Project::new("alpha", "Alpha", []),
-                    Project::new("beta", "Beta", []),
+                    Project::new("alpha", "Alpha"),
+                    Project::new("beta", "Beta"),
                 ],
                 ..Catalog::default()
             }),

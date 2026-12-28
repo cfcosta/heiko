@@ -153,9 +153,8 @@ t.screen("client_outputs_read: stale click after project switch or revoked acces
 	app:take_events()
 	require_client_root(app)
 
-	-- Hide the active project (revoking access) and confirm Outputs renders denied state with no Open run button.
+	-- The current owner disappeared from the catalog. Keep other outputs private.
 	app:host_update(make_catalog({
-		{ id = "heiko-agent", name = "heiko-agent", repos = empty, hidden = true },
 		{ id = "other-project", name = "other-project", repos = empty, hidden = false },
 	}))
 	app:take_events()

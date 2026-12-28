@@ -7,9 +7,9 @@ use heiko_ui_plugin::{UiEvent, UiState};
 use super::*;
 
 impl Host {
-    /// Where the UI state is saved: `ui.json` beside `projects.json`.
+    /// Where the UI state is saved: `ui.json` beside `repositories.json`.
     fn ui_state_path(config: &HostConfig) -> PathBuf {
-        config.project_list.with_file_name("ui.json")
+        config.repository_list.with_file_name("ui.json")
     }
 
     /// The UI state saved last, or none when absent/unreadable (backing up

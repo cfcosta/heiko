@@ -2363,7 +2363,7 @@ mod tests {
     async fn startup_waits_only_for_actions_on_its_own_plugin_and_session() {
         use futures_util::FutureExt;
         use heiko_agent::tool::RunId;
-        use heiko_ui_plugin::{ProjectId, SessionOrigin, SessionOwner};
+        use heiko_ui_plugin::{SessionOrigin, SessionOwner};
         let home = tempfile::tempdir().unwrap();
         let registry = Registry::at(
             home.path().join("plugins"),
@@ -2376,7 +2376,7 @@ mod tests {
                 "notes",
                 id.clone(),
                 SessionOrigin {
-                    owner: SessionOwner::Local(ProjectId("local".to_owned())),
+                    owner: SessionOwner::Personal,
                     checkout: None,
                 },
                 &[],

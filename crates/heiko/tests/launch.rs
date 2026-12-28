@@ -24,7 +24,7 @@ pub(crate) fn driven(
         llm.turn(move |t| t.text(format!("done {n}")))
     });
     let (host, events) = host(llm);
-    let project = host.block_on(host.create_project("notes")).unwrap();
+    let project = heiko_ui_plugin::ProjectId::personal();
     let (host, channels) = host.drive(events);
     (host, channels, project)
 }

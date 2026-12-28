@@ -441,17 +441,13 @@ fn two_resumes_of_an_idle_chat_start_one_turn() {
     assert_eq!(llm.requests().len(), 2, "one turn after the first");
 }
 
-/// A chat of a project with no repository (ADR 0076) goes on: a message
-/// after its first turn is a turn of its own, in its plain workspace
-/// (found by `sync_model`: the chat refused it, as working in no listed
-/// repository).
 #[test]
-fn a_chat_of_a_project_with_no_repository_goes_on() {
+fn a_personal_chat_continues_without_a_repository() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("hi"))
         .turn(|t| t.text("again"));
     let (host, mut events) = host(llm.clone());
-    let project = host.block_on(host.create_project("notes")).unwrap();
+    let project = heiko_ui_plugin::ProjectId::personal();
     let view = host
         .block_on(host.start_scoped(
             "hello",
@@ -493,7 +489,9 @@ fn runs_come_back_under_their_repository() {
         .block_on(host.start("in the other", &ModelChoice::default(), "other"))
         .unwrap();
     assert_eq!(home_of(&host, &there), "other");
-    assert_ne!(here.project, there.project, "each in its own project");
+    assert_eq!(here.project, heiko_ui_plugin::ProjectId::personal());
+    assert_eq!(here.project, there.project);
+    assert_ne!(here.checkout, there.checkout);
     finish_run(&host, &mut events, &there.id);
 
     let history = host.block_on(host.history()).unwrap();
@@ -543,12 +541,26 @@ fn on_github(host: Host, remote: &Path) -> Host {
 }
 
 #[test]
+fn an_invalid_catalog_is_never_replaced_at_startup() {
+    let data = tempfile::tempdir().unwrap();
+    let config = config_on(data.path());
+    let path = config.repository_list.clone();
+    let malformed = br#"[{"id":"not a checkout"}]"#;
+    std::fs::write(&path, malformed).unwrap();
+    let error = Host::new(config)
+        .err()
+        .expect("invalid catalog must stop startup");
+    assert!(error.to_string().contains("repositories.json"), "{error:#}");
+    assert_eq!(std::fs::read(&path).unwrap(), malformed);
+}
+
+#[test]
 fn a_failed_catalog_save_never_lists_a_clone_and_a_retry_keeps_the_checkout() {
     let data = tempfile::tempdir().unwrap();
     let remote = tempfile::tempdir().unwrap();
     served(remote.path(), "example/lib");
     let config = config_on(data.path());
-    let path = config.project_list.clone();
+    let path = config.repository_list.clone();
     let (host, _events) = Host::new(config).unwrap();
     let host = on_github(host, remote.path());
     // Deny the atomic write by obstructing the catalog path inside the fixture.
@@ -608,8 +620,7 @@ fn repositories_are_listed_and_remembered() {
             .map(|repo| repo.name.clone())
             .collect()
     };
-    // Those the person's sidebar shows: not heiko's own, nor a hidden
-    // project's.
+    // Hidden checkouts and plugin sources stay out of the picker.
     let shown = |host: &Host| -> Vec<String> {
         let catalog = host.block_on(host.catalog());
         catalog.listed().map(|repo| repo.name.clone()).collect()
@@ -640,18 +651,22 @@ fn repositories_are_listed_and_remembered() {
         "proj"
     );
     assert!(host.block_on(host.clone_from_forge("c/missing")).is_err());
-    let (first_project, second_project) = (
-        host.project_of("proj").unwrap(),
-        host.project_of("proj-2").unwrap(),
-    );
-    assert_ne!(first_project, second_project, "a project each");
+    let personal_only = |host: &Host| {
+        let catalog = host.block_on(host.catalog());
+        assert_eq!(catalog.projects.len(), 1);
+        assert_eq!(
+            catalog.projects[0].id,
+            heiko_ui_plugin::ProjectId::personal()
+        );
+    };
+    personal_only(&host);
     assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
     drop(host);
 
     let (host, _events) = Host::new(config_on(data.path())).unwrap();
     let host = on_github(host, remote.path());
     assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
-    assert_eq!(host.project_of("proj"), Some(first_project.clone()));
+    personal_only(&host);
     host.block_on(host.remove_repo("proj")).unwrap();
     assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
     assert_eq!(shown(&host), ["proj-2"]);
@@ -660,7 +675,7 @@ fn repositories_are_listed_and_remembered() {
         heiko_agent::tool::RunId("a".into()),
         heiko_agent::tool::RunId("b".into()),
     );
-    let path = config_on(data.path()).project_list;
+    let path = config_on(data.path()).repository_list;
     let before = std::fs::read(&path).unwrap();
     host.mark_closed_crdt(&first, true, None);
     host.mark_closed_crdt(&second, true, None);
@@ -680,7 +695,7 @@ fn repositories_are_listed_and_remembered() {
         "proj"
     );
     assert_eq!(shown(&host), ["proj", "proj-2"]);
-    assert_eq!(host.project_of("proj"), Some(first_project));
+    personal_only(&host);
 }
 
 /// A repository gets its id once, as it is listed, and keeps it: the
@@ -736,11 +751,9 @@ fn a_listed_repository_keeps_its_id() {
         host.catalog_now().repo("proj-2").unwrap().forge.as_deref(),
         Some("b/proj")
     );
-    let project = host.project_of("proj").unwrap();
     host.block_on(host.remove_repo("proj")).unwrap();
     let again = host.block_on(host.clone_from_forge("a/proj")).unwrap();
     assert_eq!(again.id, a.id, "listed again under its id");
-    assert_eq!(again.project, project, "in the project it was in");
 }
 
 fn config_on(data: &Path) -> HostConfig {
@@ -1071,8 +1084,8 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
     let kept = |host: &Host| {
         let catalog = host.block_on(host.catalog());
         let project = catalog
-            .project_of_repo(REPO)
-            .expect("the repository is listed")
+            .project(&heiko_ui_plugin::ProjectId::personal())
+            .expect("the personal tracker is available")
             .clone();
         project
             .plugins
@@ -1085,7 +1098,7 @@ fn memory_notes_are_kept_shown_and_marked_stale_by_commits() {
             .unwrap_or(0)
     };
     let page = |host: &Host, note_id: Option<&str>| {
-        let project = host.project_of(REPO).expect("listed");
+        let project = heiko_ui_plugin::ProjectId::personal();
         let mut params = std::collections::BTreeMap::from([(
             "project".to_owned(),
             project.0,
@@ -1593,6 +1606,78 @@ fn a_saved_name_cannot_be_reassigned_to_another_checkout() {
     );
 }
 
+fn reopen(
+    data: &std::path::Path,
+    model: ScriptedModel,
+) -> (Host, heiko_ui::host::SessionEvents) {
+    let rt = runtime();
+    let store = rt
+        .block_on(heiko_store_sqlite::open(data.join("runs.db")))
+        .unwrap();
+    common::host::host_in(data, rt, store, Agent::new(model).name("coder"))
+}
+
+#[test]
+fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
+    let data = tempfile::tempdir().unwrap();
+    let llm = ScriptedModel::new()
+        .turn(|t| {
+            t.tool_call(
+                "codemode",
+                common::script_call(
+                    "issue_open",
+                    &serde_json::json!({"title":"Private checklist"}),
+                ),
+            )
+        })
+        .turn(|t| t.text("saved"))
+        .turn(|t| t.text("continue"));
+    let choice = ModelChoice::default();
+    let (id, repo, issue) = {
+        let (host, mut events) = reopen(data.path(), llm.clone());
+        let host = host
+            .with_repository(REPO, jj_repo(fresh_checkout()))
+            .unwrap();
+        let id = register(&host, "dev");
+        let mine = host
+            .block_on(host.start("checklist", &choice, REPO))
+            .unwrap();
+        finish_run(&host, &mut events, &mine.id);
+        assert_eq!(mine.project, heiko_ui_plugin::ProjectId::personal());
+        let issue = host.block_on(host.issue_head_of(&mine.id)).unwrap();
+        assert_eq!(issue.title, "Private checklist");
+        host.block_on(host.plugin_act(
+            heiko_agents::NAME,
+            serde_json::json!({"act":"rename","agent":id,"name":"build"}),
+        ))
+        .unwrap();
+        (id, mine.checkout.unwrap(), issue)
+    };
+    let (host, mut events) = reopen(data.path(), llm.clone());
+    let catalog = host.block_on(host.catalog());
+    assert_eq!(catalog.project_name(&id.scope()), "build");
+    assert_eq!(catalog.projects.len(), 2);
+    assert_eq!(catalog.repo(REPO).unwrap().id, repo);
+    let issue_id = || Some(issue.id.clone().try_into().unwrap());
+    let error = host
+        .block_on(host.start_as("read", &choice, id, Some(&repo), issue_id()))
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("not an issue of this tracker"),
+        "{error}"
+    );
+    assert_eq!(llm.requests().len(), 2);
+    let next = host
+        .block_on(host.start_on("resume checklist", &choice, REPO, issue_id()))
+        .unwrap();
+    finish_run(&host, &mut events, &next.id);
+    assert_eq!(
+        host.block_on(host.issue_head_of(&next.id)).unwrap().id,
+        issue.id
+    );
+    llm.assert_exhausted();
+}
+
 #[test]
 fn a_change_keeps_the_named_owner_and_private_files_after_restart() {
     let data = tempfile::tempdir().unwrap();
@@ -1602,19 +1687,7 @@ fn a_change_keeps_the_named_owner_and_private_files_after_restart() {
         .turn(|t| t.text("started"))
         .turn(|t| t.text("peer"))
         .turn(|t| t.text("resumed"));
-    let open = || {
-        let rt = runtime();
-        let store = rt
-            .block_on(heiko_store_sqlite::open(data.path().join("runs.db")))
-            .unwrap();
-        let (host, events) = common::host::host_in(
-            data.path(),
-            rt,
-            store,
-            Agent::new(llm.clone()).name("coder"),
-        );
-        (host, events)
-    };
+    let open = || reopen(data.path(), llm.clone());
     let choice = ModelChoice::default();
     let (owner, repo, change, dir) = {
         let (host, mut events) = open();
@@ -1717,7 +1790,6 @@ fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
     let first = host.block_on(host.catalog());
     assert!(first.repo("triage").is_none());
     assert_eq!(first.project_name(&id.scope()), "triage");
-    assert!(first.repos_of(&id.scope()).is_empty());
     assert!(model.requests().is_empty());
     let choice = ModelChoice::default();
     let view = host
@@ -1948,7 +2020,7 @@ fn the_interfaces_state_comes_back_after_a_restart() {
         };
         let agent = Agent::new(ScriptedModel::new()).name("coder");
         heiko::install();
-        Host::with_agent(rt, agent, store, config).0
+        Host::with_agent(rt, agent, store, config).unwrap().0
     };
     let set = |key: &str, value: Option<serde_json::Value>| UiEvent {
         plugin: "heiko-goal".into(),
@@ -2366,7 +2438,7 @@ fn a_session_without_a_checkout_keeps_private_files_and_recursive_tools() {
         })
         .turn(|t| t.text("finished"));
     let (host, mut events) = host(llm.clone());
-    let project = host.block_on(host.create_project("notes")).unwrap();
+    let project = heiko_ui_plugin::ProjectId::personal();
     let choice = ModelChoice::default();
     let view = host
         .block_on(host.start_scoped(
@@ -2418,7 +2490,7 @@ fn resuming_keeps_unsaved_files_and_broken_symlinks() {
         .turn(|t| t.text("ready"))
         .turn(|t| t.text("resumed"));
     let (host, mut events) = host(llm);
-    let project = host.block_on(host.create_project("notes")).unwrap();
+    let project = heiko_ui_plugin::ProjectId::personal();
     let view = host
         .block_on(host.start_scoped(
             "capture",
@@ -2493,7 +2565,7 @@ fn plugin_starts_stay_with_the_owner_and_never_acquire_a_default_checkout() {
         .turn(|t| t.text("done"));
     let (host, events) = host(model.clone());
     let agent = register(&host, "dispatch");
-    let local = host.project_of(REPO).unwrap();
+    let local = heiko_ui_plugin::ProjectId::personal();
     let (host, channels) = host.drive(events);
     let service = host.conversations();
     for owner in [local, agent.scope()] {
@@ -2527,7 +2599,7 @@ fn plugin_steering_reaches_idle_and_live_sessions_without_a_frontend() {
     let (host, mut events) = host(model.clone());
     let id = crate::common::host::start_and_finish(&host, &mut events, "hello");
     host.take_unshown(&id);
-    let owner = host.project_of(REPO).unwrap();
+    let owner = heiko_ui_plugin::ProjectId::personal();
     let peer = register(&host, "nudge");
     let (host, channels) = host.drive(events);
     let service = host.conversations();

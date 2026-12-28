@@ -780,7 +780,8 @@ impl Life {
         let agent = Agent::new(Coder::default()).name("coder");
         heiko::install();
         let (host, events) =
-            Host::with_agent_no_jobs(runtime, agent, store, host_config(root));
+            Host::with_agent_no_jobs(runtime, agent, store, host_config(root))
+                .unwrap();
         // Memory's pass after each run would ask the model on the side.
         let host = disable_memory_after_run(host);
         let checkout = Checkout::from(
@@ -1640,13 +1641,8 @@ fn check(machine: &mut Machine) {
     assert_eq!(visible, started, "history differs from admitted sessions");
     for view in &views {
         let home = view.checkout.as_ref().expect("a run has a home");
-        let repo = catalog.repo_by_id(home).expect("its home is listed");
-        // Its project is the one its home is in now.
-        assert!(
-            catalog.in_project(&repo.project, home),
-            "{} is of no project",
-            view.id.0
-        );
+        catalog.repo_by_id(home).expect("its checkout is listed");
+        assert_eq!(view.project, heiko_ui_plugin::ProjectId::personal());
     }
 }
 
@@ -1699,7 +1695,7 @@ fn a_chat_cut_off_before_its_first_answer_is_at_home() {
     let home = catalog.repo(REPO).unwrap();
     assert!(catalog.repo("repo-b").is_some());
     assert_eq!(view.checkout.as_ref(), Some(&home.id));
-    assert_eq!(view.project, home.project, "and of its project");
+    assert_eq!(view.project, heiko_ui_plugin::ProjectId::personal());
 }
 
 /// The host answers a new chat, or a message to one, only once the
@@ -1936,10 +1932,8 @@ fn add_local_recovers_setup_after_catalog_write_failure() {
     git(&repo_dir, &["add", "hello.txt"]);
     git(&repo_dir, &["commit", "--quiet", "-m", "first"]);
 
-    let list_path = root.join("projects.json");
+    let list_path = root.join("repositories.json");
     let repos_dir = root.join("repos");
-    // Block saving `projects.json` by placing a directory at its path.
-    std::fs::create_dir_all(&list_path).unwrap();
 
     heiko::install();
     let open_host = |db_path: PathBuf| {
@@ -1958,18 +1952,20 @@ fn add_local_recovers_setup_after_catalog_write_failure() {
         let config = HostConfig {
             store: db_path,
             repos: repos_dir.clone(),
-            project_list: list_path.clone(),
+            repository_list: list_path.clone(),
             ..host_config(root)
         };
         let agent = Agent::new(Coder::default()).name("coder");
         let handle = rt.handle().clone();
         let (host, _events) =
-            Host::with_agent_no_jobs(rt, agent, store, config);
+            Host::with_agent_no_jobs(rt, agent, store, config).unwrap();
         (handle, host)
     };
 
     let db_path = root.join("runs.db");
     let (handle, host) = open_host(db_path.clone());
+    // Block writes after opening the catalog.
+    std::fs::create_dir_all(&list_path).unwrap();
     let err = handle
         .block_on(
             host.add_local(&repo_dir, |_| std::ops::ControlFlow::Continue(())),
@@ -1988,7 +1984,7 @@ fn add_local_recovers_setup_after_catalog_write_failure() {
     drop(handle);
     drop(host);
 
-    // Unblock `projects.json`, restart a fresh Host, and retry `add_local`.
+    // Unblock `repositories.json`, restart a fresh Host, and retry `add_local`.
     std::fs::remove_dir_all(&list_path).unwrap();
     let (handle2, restarted) = open_host(db_path);
     let added = handle2
@@ -2027,7 +2023,7 @@ fn failed_relist_preserves_visibility_and_can_retry() {
     let root = dir.path();
     let folder = folder_fixture(root, "lib");
     let config = host_config(root);
-    let path = config.project_list.clone();
+    let path = config.repository_list.clone();
     let (host, _events) = Host::new(config).unwrap();
     let add = || {
         host.block_on(

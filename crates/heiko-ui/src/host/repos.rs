@@ -58,7 +58,7 @@ type Checkout = Arc<tokio::sync::OnceCell<Arc<dyn Repository>>>;
 #[derive(Default, Clone)]
 pub(super) struct CatalogState {
     pub(super) checkouts: std::collections::BTreeMap<RepoId, Checkout>,
-    pub(super) list: ProjectList,
+    pub(super) list: Repositories,
     imports: std::collections::BTreeMap<PathBuf, Arc<tokio::sync::Mutex<()>>>,
     pub(super) maintenance: std::collections::BTreeMap<
         RepoId,
@@ -67,7 +67,7 @@ pub(super) struct CatalogState {
 }
 
 impl CatalogState {
-    pub(super) fn new(list: ProjectList) -> Self {
+    pub(super) fn new(list: Repositories) -> Self {
         Self {
             list,
             ..Self::default()
@@ -180,30 +180,12 @@ impl Host {
         repository: Arc<dyn Repository>,
     ) -> anyhow::Result<Self> {
         let path = repository.root().to_owned();
-        {
-            let mut cat = self.catalog_state();
-            let list = &mut cat.list;
-            let entry = if let Some(entry) = list.repo(name) {
-                anyhow::ensure!(
-                    entry.path == path,
-                    "cannot rebind the same name to another checkout"
-                );
-                entry.id.clone()
-            } else {
-                let id = new_id();
-                list.repos.push(Listed {
-                    id: id.clone(),
-                    name: name.to_owned(),
-                    path,
-                    hidden: false,
-                    source: RepoSource::Existing,
-                });
-                list.settle();
-                id
-            };
-            cat.ready(entry, repository);
-        }
-        self.setting_up(self.save_list())?;
+        let name = name.to_owned();
+        self.setting_up(self.edit_catalog(move |catalog| {
+            let id = catalog.list.named(name, path, RepoSource::Existing)?;
+            catalog.ready(id, repository);
+            Ok(())
+        }))?;
         Ok(self)
     }
 
@@ -235,15 +217,20 @@ impl Host {
         Ok((view.id.clone(), Some(view)))
     }
 
-    /// A new chat in `repo`'s project with nothing said in it yet: a run
-    /// that starts empty and finished, which the turn that made it
-    /// resumes.
+    /// Start an empty personal conversation on an explicitly selected checkout.
     pub async fn new_conversation(
         &self,
         repo: &str,
     ) -> anyhow::Result<RunView> {
-        self.new_conversation_with_record(self.record_for(repo)?)
-            .await
+        let checkout = self
+            .listed(repo)
+            .filter(|slot| !slot.hidden)
+            .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
+        self.new_conversation_with_record(SessionOrigin {
+            owner: heiko_ui_plugin::SessionOwner::Personal,
+            checkout: Some(checkout.id),
+        })
+        .await
     }
 
     pub(super) async fn new_conversation_with_record(
@@ -311,7 +298,7 @@ impl Host {
         let cat = self.catalog_state();
         cat.list
             .repo_by_id(id)
-            .filter(|repo| cat.list.shows(&repo.name))
+            .filter(|repo| !repo.hidden)
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("No available repository {}", id.0))
     }
@@ -324,69 +311,6 @@ impl Host {
             .ok_or_else(|| anyhow::anyhow!("No listed repository {}", id.0))
     }
 
-    /// The id of the project the repository listed as `repo` is in.
-    pub fn project_of(&self, repo: &str) -> Option<ProjectId> {
-        self.catalog_state()
-            .list
-            .project_of_named(repo)
-            .map(|project| project.id.clone())
-    }
-
-    /// What a run that starts in the repository `repo` records of where
-    /// it works: the project the repository is in now, and the
-    /// repository as its home.
-    fn record_for(&self, repo: &str) -> anyhow::Result<SessionOrigin> {
-        let cat = self.catalog_state();
-        let listed = cat
-            .list
-            .repo(repo)
-            .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
-        let project = cat
-            .list
-            .project_of(&listed.id)
-            .ok_or_else(|| anyhow::anyhow!("No owner for {repo}"))?;
-        Ok(SessionOrigin {
-            checkout: Some(listed.id.clone()),
-            owner: heiko_ui_plugin::SessionOwner::Local(project.id.clone()),
-        })
-    }
-
-    /// The project `id` as the catalog has it, with each plugin's data
-    /// for it; an empty one when it is not listed.
-    pub async fn project_entry(
-        &self,
-        id: &ProjectId,
-    ) -> crate::catalog::Project {
-        if let Some(profile) = self
-            .identities()
-            .into_iter()
-            .find(|profile| profile.id.scope() == *id)
-        {
-            let ctx = profile.context();
-            let mut entry = crate::catalog::Project::new(
-                ctx.id.clone(),
-                ctx.name.clone(),
-                Vec::new(),
-            );
-            entry.plugins = self.registered_project_data(&ctx).await;
-            return entry;
-        }
-        let listed = self.catalog_state().list.project(id).cloned();
-        let Some(listed) = listed else {
-            return crate::catalog::Project::default();
-        };
-        let mut project = crate::catalog::Project::new(
-            listed.id.clone(),
-            listed.name,
-            listed.repos,
-        );
-        project.hidden = listed.hidden;
-        if let Some(ctx) = self.project_ctx(id) {
-            project.plugins = self.registered_project_data(&ctx).await;
-        }
-        project
-    }
-
     /// The repositories the forge's sign-in reaches, for setup to pick
     /// from: the most recently pushed first.
     pub async fn forge_repos(
@@ -396,38 +320,18 @@ impl Host {
         forge.repos().await
     }
 
-    /// Clones `full_name` from the forge as
-    /// [`Self::clone_from_forge_into`] does, as a project of its own.
+    /// Clone `full_name` into the catalog, or reuse its local checkout.
     pub async fn clone_from_forge(
         &self,
         full_name: &str,
     ) -> anyhow::Result<Repo> {
-        self.clone_from_forge_into(full_name, &AddTo::Own).await
-    }
-
-    /// Clones `full_name` (`owner/name`) from the forge with its
-    /// sign-in, unless it was cloned before, and lists it in the project
-    /// `into` says. Waits for the clone; the import goes on in the
-    /// background.
-    pub async fn clone_from_forge_into(
-        &self,
-        full_name: &str,
-        into: &AddTo,
-    ) -> anyhow::Result<Repo> {
-        if let AddTo::Project(project) = into {
-            anyhow::ensure!(
-                self.catalog_state().list.lists(project),
-                "The destination project is no longer listed"
-            );
-        }
-        self.acquire_clone(full_name.parse().map_err(anyhow::Error::msg)?, into)
+        self.acquire_clone(full_name.parse().map_err(anyhow::Error::msg)?)
             .await
     }
 
     pub(super) async fn acquire_clone(
         &self,
         full_name: heiko_ui_plugin::forge::RepositoryName,
-        into: &AddTo,
     ) -> anyhow::Result<Repo> {
         let forge = self.forge().ok_or_else(no_forge)?;
         let dir = self.config.forge_dir(&forge.id()?).join(full_name.as_str());
@@ -439,21 +343,10 @@ impl Host {
             vcs.clone_repository(remote, &dir).await?;
         }
         let dir = tokio::fs::canonicalize(dir).await?;
-        let into = into.clone();
         self.edit_catalog(move |catalog| {
-            let list = &mut catalog.list;
-            if let AddTo::Project(project) = &into {
-                anyhow::ensure!(
-                    list.lists(project),
-                    "The destination project is no longer listed"
-                );
-            }
-            let listed = list.register(
-                &dir,
-                RepoSource::Clone { remote: full_name },
-                &into,
-            )?;
-            Ok(list.describe(&listed))
+            catalog
+                .list
+                .register(&dir, RepoSource::Clone { remote: full_name })
         })
         .await
     }
@@ -490,14 +383,12 @@ impl Host {
         let existing = self
             .catalog_state()
             .list
-            .repos
+            .entries()
             .iter()
             .find(|repo| repo.path == found.root)
             .cloned();
         if let Some(existing) = existing {
-            if existing.source.local().is_none()
-                || self.catalog_state().list.shows(&existing.name)
-            {
+            if existing.source.local().is_none() || !existing.hidden {
                 return Err(NotAdded::Listed {
                     folder: found.root,
                     name: existing.name,
@@ -505,12 +396,7 @@ impl Host {
             }
             let added = self
                 .edit_catalog(move |catalog| {
-                    let entry = catalog.list.register(
-                        &found.root,
-                        existing.source,
-                        &AddTo::Own,
-                    )?;
-                    Ok(catalog.list.describe(&entry))
+                    catalog.list.register(&found.root, existing.source)
                 })
                 .await
                 .map_err(NotAdded::Failed)?;
@@ -530,14 +416,13 @@ impl Host {
         let id = RepoId(id.to_string());
         let added = self
             .edit_catalog(move |catalog| {
-                let entry = catalog.list.list_local(
+                let entry = catalog.list.add(
                     id.clone(),
                     folder,
-                    push,
-                    &AddTo::Own,
+                    RepoSource::Local { push },
                 )?;
                 catalog.ready(id, repository);
-                Ok(catalog.list.describe(&entry))
+                Ok(entry)
             })
             .await
             .map_err(NotAdded::Failed)?;
@@ -547,12 +432,7 @@ impl Host {
 
     /// The repository listed as `name`, as the list keeps it.
     pub(super) fn listed(&self, name: &str) -> Option<Listed> {
-        self.catalog_state()
-            .list
-            .repos
-            .iter()
-            .find(|listed| listed.name == name)
-            .cloned()
+        self.catalog_state().list.repo(name).cloned()
     }
 
     /// Where a local repository's pushes go, chosen as it is added (ADR
@@ -621,34 +501,17 @@ impl Host {
     }
 
     /// Register each plugin's managed repository once at startup.
-    pub(super) async fn list_managed_repos(&self) {
-        {
-            let mut catalog = self.catalog_state();
-            let list = &mut catalog.list;
-            let before = list.repos.len();
-            for repo in crate::hosted::managed_repos() {
-                let path = self.config.managed_dir(repo);
-                if list.repos.iter().any(|listed| listed.path == path) {
-                    continue;
-                }
-                list.repos.push(Listed {
-                    id: new_id(),
-                    name: repo.name.to_owned(),
-                    path,
-                    hidden: false,
-                    source: RepoSource::Plugins,
-                });
+    pub(super) async fn list_managed_repos(&self) -> anyhow::Result<()> {
+        let managed: Vec<_> = crate::hosted::managed_repos()
+            .map(|repo| (repo.name.to_owned(), self.config.managed_dir(repo)))
+            .collect();
+        self.edit_catalog(move |catalog| {
+            for (name, path) in managed {
+                catalog.list.named(name, path, RepoSource::Plugins)?;
             }
-            if list.repos.len() == before {
-                return;
-            }
-            list.settle();
-        }
-        if let Err(error) = self.save_list().await {
-            eprintln!(
-                "heiko-ui: cannot list heiko's own repositories: {error:#}"
-            );
-        }
+            Ok(())
+        })
+        .await
     }
 
     /// Whether the listed repository `name` is a local one, worked in
@@ -656,9 +519,7 @@ impl Host {
     pub(super) fn local_push_of(&self, name: &str) -> Option<PushTo> {
         self.catalog_state()
             .list
-            .repos
-            .iter()
-            .find(|listed| listed.name == name)
+            .repo(name)
             .and_then(|listed| listed.source.local())
             .cloned()
     }
@@ -689,42 +550,8 @@ impl Host {
     pub(super) fn forge_of(&self, name: &str) -> Option<String> {
         self.catalog_state()
             .list
-            .repos
-            .iter()
-            .find(|listed| listed.name == name)
+            .repo(name)
             .and_then(|listed| listed.source.forge().map(ToString::to_string))
-    }
-
-    /// Creates a new project with 0 repositories under `name` (ADR 0076).
-    pub async fn create_project(
-        &self,
-        name: &str,
-    ) -> anyhow::Result<ProjectId> {
-        self.create_project_for_request(name, None).await
-    }
-
-    pub(super) async fn create_project_for_request(
-        &self,
-        name: &str,
-        request: Option<uuid::Uuid>,
-    ) -> anyhow::Result<ProjectId> {
-        let name = name.to_owned();
-        self.edit_catalog(move |catalog| {
-            let next = &mut catalog.list;
-            // The UUID is also the persisted project ID, so retransmission
-            // returns the same project after a restart or rename.
-            if let Some(request) = request {
-                let id = ProjectId(request.to_string());
-                if next.project(&id).is_some() {
-                    return Ok(id);
-                }
-                next.create_project_at(id, &name)
-            } else {
-                next.create_project(&name)
-            }
-            .ok_or_else(|| anyhow::anyhow!("Project name is empty"))
-        })
-        .await
     }
 
     async fn edit_catalog<T: Send + 'static>(
@@ -732,12 +559,10 @@ impl Host {
         edit: impl FnOnce(&mut CatalogState) -> anyhow::Result<T> + Send + 'static,
     ) -> anyhow::Result<T> {
         let catalog = Arc::clone(&self.catalog_state);
-        let saving = self.list_saving.clone();
-        let path = self.config.project_list.clone();
+        let path = self.config.repository_list.clone();
         tokio::task::spawn_blocking(move || {
-            // Validate and persist under the same locks. A failed write
+            // Persist the edit before publishing it. A failed write
             // leaves the catalog in the state other clients last saw.
-            let _turn = saving.0.blocking_lock();
             let mut catalog = catalog.lock().expect("not poisoned");
             let mut next = catalog.clone();
             let result = edit(&mut next)?;
@@ -751,24 +576,7 @@ impl Host {
         .await?
     }
 
-    /// Ensures one listed project exists for [`AddTo::New`] ahead of
-    /// parallel repository clones so every repository in the batch joins
-    /// that single project and it appears immediately in the catalog.
-    pub async fn ensure_new_project(
-        &self,
-        name: &str,
-    ) -> anyhow::Result<ProjectId> {
-        let id = self
-            .catalog_state()
-            .list
-            .ensure_new_project(name)
-            .ok_or_else(|| anyhow::anyhow!("Project name is empty"))?;
-        self.save_list().await?;
-        Ok(id)
-    }
-
-    /// Removes the repository `name` from its project. Its checkout and
-    /// runs stay, and the project remains listed even with 0 repositories.
+    /// Hide the checkout from new sessions and keep it available to existing changes.
     pub async fn remove_repo(&self, name: &str) -> anyhow::Result<()> {
         let id = self
             .catalog_state()
@@ -780,19 +588,7 @@ impl Host {
     }
 
     pub(super) async fn remove_listed(&self, id: RepoId) -> anyhow::Result<()> {
-        self.edit_catalog(move |catalog| {
-            let list = &mut catalog.list;
-            let name = list
-                .manageable(&id)
-                .ok_or_else(|| anyhow::anyhow!("Repository unavailable"))?
-                .name
-                .clone();
-            anyhow::ensure!(
-                list.remove_repo(&name),
-                "No repository {name} to remove"
-            );
-            Ok(())
-        })
-        .await
+        self.edit_catalog(move |catalog| catalog.list.hide(&id))
+            .await
     }
 }

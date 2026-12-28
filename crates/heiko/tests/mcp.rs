@@ -160,7 +160,8 @@ fn mcp_editor_recovers_from_a_real_settings_write_failure() {
         Agent::new(ScriptedModel::new()).name("coder"),
         store,
         host_config(path),
-    );
+    )
+    .unwrap();
     let mut ui = HostScreen::new(
         host,
         events,

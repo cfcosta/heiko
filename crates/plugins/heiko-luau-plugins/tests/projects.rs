@@ -483,13 +483,16 @@ return heiko.plugin({
 #[test]
 fn an_action_uses_only_the_attached_checkout() {
     let home = tempfile::tempdir().unwrap();
-    let projects = [project("p-1", "One")];
+    let projects = [
+        project("p-1", "One"),
+        heiko_ui_plugin::ProjectCtx::personal(),
+    ];
     let repos = [repo(home.path(), "shop"), repo(home.path(), "docs")];
     let registry = registry_of(home.path(), PROBE);
     let missing = block_on_io(registry.target(
         "probe",
         heiko_agent::tool::RunId("r1".into()),
-        crate::common::action_origin("p-1", Some("id-docs")),
+        crate::common::action_origin(Some("id-docs")),
         &repos[..1],
         async {
             panic!("a missing checkout must fail before plugin state is read")
@@ -504,7 +507,7 @@ fn an_action_uses_only_the_attached_checkout() {
                 target: &block_on_io(registry.target(
                     "probe",
                     heiko_agent::tool::RunId("r1".into()),
-                    crate::common::action_origin("p-1", Some("id-docs")),
+                    crate::common::action_origin(Some("id-docs")),
                     &repos,
                     async { Ok(json!({})) },
                 ))
@@ -523,15 +526,15 @@ fn an_action_uses_only_the_attached_checkout() {
     act("start");
     assert_eq!(
         chats.started.lock().unwrap().as_slice(),
-        [("p-1".to_owned(), "go".to_owned())]
+        [("personal".to_owned(), "go".to_owned())]
     );
-    // Its store is the project's.
+    // The owner selects the store, even when it comes second.
     act("put_seen");
-    let kv = block_on_io(registry.stores().of("probe", "p-1")).unwrap();
+    let kv = block_on_io(registry.stores().of("probe", "personal")).unwrap();
     let seen = block_on_io(kv.everything()).unwrap()["seen"].clone();
     let docs = &repos[1];
     assert_eq!(seen["run"]["id"], "r1", "{seen}");
-    assert_eq!(seen["run"]["project"], "p-1", "{seen}");
+    assert_eq!(seen["run"]["project"], "personal", "{seen}");
     assert_eq!(
         seen["run"]["checkout"],
         json!({"id":"id-docs","name":"docs"})

@@ -66,30 +66,20 @@ impl<'a> EventCtx<'a> {
             };
         self.spawn_result(
             async move |host| {
-                let repo = match source {
+                Ok(match source {
                     Import::Local(folder) => {
                         host.add_local(&folder, |_| {
                             std::ops::ControlFlow::Continue(())
                         })
                         .await?
                     }
-                    Import::Forge(name) => {
-                        host.acquire_clone(name, &AddTo::Own).await?
-                    }
-                };
-                let project = host.project_entry(&repo.project).await;
-                Ok((project, repo))
+                    Import::Forge(name) => host.acquire_clone(name).await?,
+                })
             },
             move |result| {
                 let outcome = match result {
-                    Ok((project, repo)) => {
-                        send_update(
-                            &out,
-                            HostUpdate::Repo {
-                                project,
-                                repo: Box::new(repo),
-                            },
-                        );
+                    Ok(repo) => {
+                        send_update(&out, HostUpdate::Repo(Box::new(repo)));
                         ImportOutcome::Added
                     }
                     Err(error) => {

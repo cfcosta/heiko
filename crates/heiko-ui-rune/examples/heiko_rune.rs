@@ -30,21 +30,16 @@ fn init_sample() -> RuneShellState {
             open_prs: 3,
             ..Repo::new("heiko-agent", "/sample/heiko-agent")
         },
-        Repo::new("heiko-plugins", "/sample/heiko-plugins")
-            .in_project("heiko-agent"),
+        Repo::new("heiko-plugins", "/sample/heiko-plugins"),
         Repo::new("docs", "/sample/docs"),
         Repo::new("home", "/sample/home"),
     ];
     let catalog = Catalog {
         agent: "heiko".into(),
         projects: vec![
-            Project::new(
-                "heiko-agent",
-                "heiko-agent",
-                [repos[0].id.clone(), repos[1].id.clone()],
-            ),
-            Project::new("docs", "docs", [repos[2].id.clone()]),
-            Project::new("home", "home", [repos[3].id.clone()]),
+            Project::new("heiko-agent", "heiko-agent"),
+            Project::new("docs", "docs"),
+            Project::new("home", "home"),
         ],
         repos,
         models: Models {

@@ -10,7 +10,7 @@ use heiko_agent::{event::RunEvent, tool::RunId};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    catalog::{Catalog, Project, Repo},
+    catalog::{Catalog, Repo},
     pull_request::{PrState, PullRequest},
     setup::SetupUpdate,
     view::RunView,
@@ -324,16 +324,9 @@ pub enum HostUpdate {
         #[n(1)]
         title: String,
     },
-    /// A repository was added to `project`, as the project now stands.
+    /// One checkout has been registered or made visible again.
     #[n(41)]
-    Repo {
-        #[n(0)]
-        project: Project,
-        /// Boxed: it is one of the largest updates.
-        #[n(1)]
-        repo: Box<Repo>,
-    },
-    /// A repository list operation completed on the host.
+    Repo(#[n(0)] Box<Repo>),
     #[n(42)]
     RepositoryFinished {
         #[n(0)]
@@ -457,7 +450,7 @@ impl HostUpdate {
             Self::Views { .. } => "views",
             Self::PluginFetched { .. } => "plugin fetched",
             Self::Titled { .. } => "titled",
-            Self::Repo { .. } => "repo",
+            Self::Repo(_) => "repo",
             Self::RepositoryFinished { .. } => "repository operation finished",
             Self::Setup(..) => "setup",
             Self::Snapshot(..) => "snapshot",
@@ -504,9 +497,6 @@ impl HostUpdate {
             }
             Self::Run(run) | Self::Launched { view: run, .. } => {
                 run.strip_for_phones()
-            }
-            Self::Repo { project, repo: _ } => {
-                project.plugins.retain(|plugin, _| kept(plugin));
             }
             Self::UiState(state) => strip_ui_state(state),
             Self::ClassADelta(delta) => delta.strip_for_phones(computer_only),
@@ -655,7 +645,7 @@ mod tests {
     use crate::{view::RunView, workspace::Synced};
 
     /// How many kinds of update [`carrying`] makes.
-    const KINDS: u8 = 26;
+    const KINDS: u8 = 24;
 
     /// The plugins only the computer may reach, and one a phone may.
     fn plugins() -> (Vec<String>, String) {
@@ -799,15 +789,7 @@ mod tests {
                 view.plugin_states.insert(plugin, value());
                 HostUpdate::started(view, Some("launch-id".into()))
             }
-            19 | 20 => {
-                let mut project = Project::default();
-                project.plugins.insert(plugin, value());
-                HostUpdate::Repo {
-                    project,
-                    repo: Box::new(Repo::default()),
-                }
-            }
-            21 => {
+            19 => {
                 let mut catalog = Catalog::default();
                 catalog.jobs.push(heiko_ui_plugin::JobInfo {
                     plugin,
@@ -820,7 +802,7 @@ mod tests {
                 });
                 HostUpdate::catalog(catalog)
             }
-            22 => {
+            20 => {
                 let mut catalog = Catalog::default();
                 catalog.plugin_settings.insert(plugin.clone(), value());
                 catalog
@@ -830,14 +812,14 @@ mod tests {
                     .insert(plugin, value());
                 HostUpdate::catalog(catalog)
             }
-            23 => {
+            21 => {
                 let mut catalog = Catalog::default();
-                let mut project = Project::default();
+                let mut project = crate::catalog::Project::default();
                 project.plugins.insert(plugin, value());
                 catalog.projects.push(project);
                 HostUpdate::catalog(catalog)
             }
-            24 => HostUpdate::PluginFolded {
+            22 => HostUpdate::PluginFolded {
                 run,
                 plugin,
                 state: Some(value()),

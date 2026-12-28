@@ -54,7 +54,7 @@ pub(crate) fn host_config(dir: &Path) -> HostConfig {
         store: dir.join("runs.db"),
         repos: dir.join("repos"),
         settings: dir.join("models.json"),
-        project_list: dir.join("projects.json"),
+        repository_list: dir.join("repositories.json"),
         home: Some(dir.join("home")),
         services: services(),
     }
@@ -132,7 +132,7 @@ pub(crate) fn host_in(
 ) -> (Host, heiko_ui::host::SessionEvents) {
     heiko::install();
     let (host, events) =
-        Host::with_agent(runtime, agent, store, host_config(dir));
+        Host::with_agent(runtime, agent, store, host_config(dir)).unwrap();
     (disable_memory_after_run(host), events)
 }
 
@@ -237,12 +237,13 @@ fn host_given(
         repos: own.join("repos"),
         // The test's own: a test that saves settings leaves others be.
         settings: fresh_repo_list().with_extension("models"),
-        project_list: fresh_repo_list(),
+        repository_list: fresh_repo_list(),
         home: Some(own.join("home")),
         services,
     };
     heiko::install();
-    let (host, events) = Host::with_agent(runtime, agent, store, config);
+    let (host, events) =
+        Host::with_agent(runtime, agent, store, config).unwrap();
     let host = disable_memory_after_run(host);
     (
         host.with_repository(REPO, jj_repo(checkout_of(root)))
@@ -263,7 +264,7 @@ pub(crate) fn fresh_repo_list() -> PathBuf {
         COUNT.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    dir.join("projects.json")
+    dir.join("repositories.json")
 }
 
 /// Receives until `RunEnd`, with a timeout so a hang fails the test.

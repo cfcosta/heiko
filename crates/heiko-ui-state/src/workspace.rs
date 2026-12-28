@@ -486,32 +486,6 @@ impl WorkspaceEvent {
     }
 }
 
-/// The project a repository being added goes into.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Default,
-    serde::Serialize,
-    serde::Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub enum AddTo {
-    /// A project of its own, under the repository's name.
-    #[default]
-    #[n(0)]
-    Own,
-    /// A new project of this name, which the repositories added
-    /// together share: the first is its home.
-    #[n(1)]
-    New(#[n(0)] String),
-    /// A project there already.
-    #[n(2)]
-    Project(#[n(0)] heiko_ui_plugin::ProjectId),
-}
-
 /// Determines where to return after the last setup step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupGoal {

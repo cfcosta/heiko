@@ -4,7 +4,6 @@ use crate::{
     HostEntry,
     HostRecord,
     IssueLink,
-    ProjectId,
     RepoId,
     SessionOrigin,
     SessionOwner,
@@ -22,7 +21,7 @@ fn replay(entries: &[HostEntry]) -> Option<HostRecord> {
 #[test]
 fn a_session_opens_once_and_has_at_most_one_issue() {
     let bare = HostEntry::Session(SessionOrigin {
-        owner: SessionOwner::Local(ProjectId("a".into())),
+        owner: SessionOwner::Personal,
         checkout: Some(RepoId("repo".into())),
     });
     let named = |issue: &str| HostEntry::Assigned {
@@ -61,7 +60,7 @@ fn a_session_opens_once_and_has_at_most_one_issue() {
 #[test]
 fn activations_cannot_move_a_session_or_reassign_the_issue() {
     let origin = SessionOrigin {
-        owner: SessionOwner::Local(ProjectId("a".into())),
+        owner: SessionOwner::Personal,
         checkout: Some(RepoId("repo".into())),
     };
     let start = HostEntry::Session(origin.clone());

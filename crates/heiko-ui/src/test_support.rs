@@ -18,7 +18,7 @@ pub(crate) fn test_host_config(root: &Path) -> HostConfig {
         store: root.join("runs.db"),
         repos: root.join("repos"),
         settings: root.join("models.json"),
-        project_list: root.join("projects.json"),
+        repository_list: root.join("repositories.json"),
         home: Some(root.join("home")),
         services: Default::default(),
     }
@@ -69,6 +69,7 @@ pub(crate) fn test_host_with_config(
         Agent::new(ScriptedModel::new()).name("coder"),
         store,
         config,
-    );
+    )
+    .unwrap();
     Arc::new(host)
 }

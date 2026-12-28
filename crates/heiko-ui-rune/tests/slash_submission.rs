@@ -152,7 +152,7 @@ enum Step {
 fn a_read_preview_does_not_redirect_a_submission_to_the_next_unread_session() {
     let mut shell = RuneShellState::new_workspace(1440.0);
     let catalog = Catalog {
-        projects: vec![Project::new(PROJECTS[0], PROJECTS[0], [])],
+        projects: vec![Project::new(PROJECTS[0], PROJECTS[0])],
         ..Catalog::default()
     };
     shell.apply_host_update(&HostUpdate::catalog(catalog), 0);
@@ -195,7 +195,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     );
     let mut shell = RuneShellState::new_workspace(1440.0);
     let mut catalog = Catalog {
-        projects: PROJECTS.map(|id| Project::new(id, id, [])).into(),
+        projects: PROJECTS.map(|id| Project::new(id, id)).into(),
         ..Catalog::default()
     };
     catalog

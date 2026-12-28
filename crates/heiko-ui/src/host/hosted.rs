@@ -212,7 +212,7 @@ impl Host {
         let repos = self
             .catalog_state()
             .list
-            .repos
+            .entries()
             .iter()
             .filter(|r| !r.hidden)
             .map(|repo| self.repo_ctx(repo))
@@ -276,28 +276,13 @@ impl Host {
     }
 
     pub(super) fn project_ctxs(&self) -> Vec<heiko_ui_plugin::ProjectCtx> {
-        let profiles = self.identities();
-        let cat = self.catalog_state();
-        cat.list
-            .projects
-            .iter()
-            .filter(|project| !project.hidden)
-            .map(|project| heiko_ui_plugin::ProjectCtx {
-                id: project.id.clone(),
-                name: project.name.clone(),
-            })
-            .chain(profiles.iter().map(|profile| profile.context()))
+        std::iter::once(heiko_ui_plugin::ProjectCtx::personal())
+            .chain(
+                self.identities()
+                    .into_iter()
+                    .map(|profile| profile.context()),
+            )
             .collect()
-    }
-
-    /// The project with the id `id`, as plugins see it.
-    pub(super) fn project_ctx(
-        &self,
-        id: &ProjectId,
-    ) -> Option<heiko_ui_plugin::ProjectCtx> {
-        self.project_ctxs()
-            .into_iter()
-            .find(|project| &project.id == id)
     }
 
     /// This host's conversations, as plugins' host halves drive them

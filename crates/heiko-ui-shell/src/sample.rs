@@ -45,8 +45,7 @@ fn catalog() -> Catalog {
         open_prs: 4,
         ..Repo::new("heiko", "/sample/heiko")
     };
-    let plugins =
-        Repo::new("heiko-plugins", "/sample/heiko-plugins").in_project("heiko");
+    let plugins = Repo::new("heiko-plugins", "/sample/heiko-plugins");
     let docs = Repo {
         trunk: Some("main".into()),
         ..Repo::new("docs", "/sample/docs")
@@ -55,12 +54,8 @@ fn catalog() -> Catalog {
         agent: "heiko".into(),
         person: "you".into(),
         projects: vec![
-            Project::new(
-                "heiko",
-                "heiko",
-                [heiko.id.clone(), plugins.id.clone()],
-            ),
-            Project::new("docs", "docs", [docs.id.clone()]),
+            Project::new("heiko", "heiko"),
+            Project::new("docs", "docs"),
         ],
         repos: vec![heiko, plugins, docs],
         models: Models {

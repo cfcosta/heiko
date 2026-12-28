@@ -527,14 +527,9 @@ pub fn off_count(records: &[Record]) -> usize {
         .count()
 }
 
-pub fn action_origin(
-    scope: &str,
-    checkout: Option<&str>,
-) -> heiko_ui_plugin::SessionOrigin {
+pub fn action_origin(checkout: Option<&str>) -> heiko_ui_plugin::SessionOrigin {
     heiko_ui_plugin::SessionOrigin {
-        owner: heiko_ui_plugin::SessionOwner::Local(
-            heiko_ui_plugin::ProjectId(scope.to_owned()),
-        ),
+        owner: heiko_ui_plugin::SessionOwner::Personal,
         checkout: checkout.map(|id| heiko_ui_plugin::RepoId(id.to_owned())),
     }
 }
@@ -543,17 +538,12 @@ pub async fn action_target<'a>(
     registry: &Registry,
     plugin: &'a str,
     run: &str,
-    scope: &str,
     state: &Value,
 ) -> heiko_luau_plugins::registry::ActionTarget<'a> {
     registry
-        .target(
-            plugin,
-            RunId(run.into()),
-            action_origin(scope, None),
-            &[],
-            async { Ok(state.clone()) },
-        )
+        .target(plugin, RunId(run.into()), action_origin(None), &[], async {
+            Ok(state.clone())
+        })
         .await
         .unwrap()
 }

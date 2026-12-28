@@ -1010,15 +1010,11 @@ mod tests {
 
         let mut h = ParityHarness::new();
 
-        let r0 = Repo::new("api", "/repos/api").in_project("proj");
-        let r1 = Repo::new("web", "/repos/web").in_project("proj");
+        let r0 = Repo::new("api", "/repos/api");
+        let r1 = Repo::new("web", "/repos/web");
         let catalog = Catalog {
             repos: vec![r0.clone(), r1.clone()],
-            projects: vec![Project::new(
-                "proj",
-                "proj",
-                [r0.id.clone(), r1.id.clone()],
-            )],
+            projects: vec![Project::new("proj", "proj")],
             ..Catalog::default()
         };
         h.apply_update("seed catalog", HostUpdate::catalog(catalog));
@@ -1287,19 +1283,10 @@ mod tests {
                     let r_new = Repo::new(
                         format!("extra-{step}"),
                         format!("/repos/extra-{step}"),
-                    )
-                    .in_project("proj");
-                    let proj = Project::new(
-                        "proj",
-                        "proj",
-                        [r0.id.clone(), r1.id.clone(), r_new.id.clone()],
                     );
                     h.apply_update(
                         "re-list repo",
-                        HostUpdate::Repo {
-                            project: proj,
-                            repo: Box::new(r_new),
-                        },
+                        HostUpdate::Repo(Box::new(r_new)),
                     );
                 }
                 // 9: Streamed PluginReport (both HOST_RECORD issue & Luau UI view).

@@ -27,7 +27,6 @@ use heiko_ui_state::{
     models::ModelChoice,
     pull_request::{Checks, PrState, PullRequest, Review},
     view::Ending,
-    workspace::AddTo,
 };
 
 use crate::common::{
@@ -55,7 +54,8 @@ fn open_host(
     let agent = Agent::new(llm).name("coder");
     heiko::install();
     let (host, events) =
-        Host::with_agent_no_jobs(rt, agent, Arc::new(store), host_config(data));
+        Host::with_agent_no_jobs(rt, agent, Arc::new(store), host_config(data))
+            .unwrap();
     let host = disable_memory_after_run(host).with_forge(forge);
     (host, events)
 }
@@ -125,10 +125,7 @@ impl PrShippingMachine {
             Destination::GitHub => {
                 let bare =
                     make_bare(root.path(), "cfcosta/api", "api.txt", "v0\n");
-                host.block_on(
-                    host.clone_from_forge_into("cfcosta/api", &AddTo::Own),
-                )
-                .unwrap();
+                host.block_on(host.clone_from_forge("cfcosta/api")).unwrap();
                 ("api", bare)
             }
             Destination::Local => {
@@ -987,12 +984,9 @@ fn issue_48_empty_github_remote_without_base_branch_refused_before_push() {
     let data = tempfile::tempdir().unwrap();
     let (host, mut events) = open_host(llm.clone(), forge.clone(), data.path());
 
-    let project = host.block_on(host.create_project("empty-proj")).unwrap();
+    let project = heiko_ui_plugin::ProjectId::personal();
     let repo = host
-        .block_on(host.clone_from_forge_into(
-            "cfcosta/empty",
-            &AddTo::Project(project.clone()),
-        ))
+        .block_on(host.clone_from_forge("cfcosta/empty"))
         .unwrap();
     let run = host
         .block_on(host.start_scoped(

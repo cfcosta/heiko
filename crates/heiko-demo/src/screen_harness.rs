@@ -1352,7 +1352,6 @@ fn build_seeded_catalog(
             if id.is_empty() {
                 continue;
             }
-            let mut repo_ids = Vec::new();
             for r in p["repos"].as_array().into_iter().flatten() {
                 let rname = r["name"]
                     .as_str()
@@ -1362,20 +1361,17 @@ fn build_seeded_catalog(
                     continue;
                 }
                 let mut repo = heiko_ui_state::catalog::Repo::new(rname, "");
-                repo.project = id.into();
                 if let Some(rid) = r["id"].as_str() {
                     repo.id = heiko_ui_plugin::RepoId(rid.to_owned());
                 }
                 if let Some(trunk) = r["branch"].as_str() {
                     repo.trunk = Some(trunk.to_owned());
                 }
-                repo_ids.push(repo.id.clone());
                 catalog.repos.push(repo);
             }
             catalog.projects.push(heiko_ui_state::catalog::Project::new(
                 id,
                 p["name"].as_str().unwrap_or(id),
-                repo_ids,
             ));
         }
     }

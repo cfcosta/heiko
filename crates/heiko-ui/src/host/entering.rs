@@ -18,7 +18,7 @@ pub(super) struct Target {
 }
 
 enum Owner {
-    Personal(ProjectCtx),
+    Personal,
     Agent(Acting),
 }
 
@@ -40,12 +40,9 @@ pub(super) struct Resources {
 }
 
 impl Target {
-    pub(super) fn personal(
-        scope: ProjectCtx,
-        checkout: Option<Listed>,
-    ) -> Self {
+    pub(super) fn personal(checkout: Option<Listed>) -> Self {
         Self {
-            owner: Owner::Personal(scope),
+            owner: Owner::Personal,
             checkout,
         }
     }
@@ -60,14 +57,14 @@ impl Target {
     pub(super) fn acting(&self) -> Option<&Acting> {
         match &self.owner {
             Owner::Agent(agent) => Some(agent),
-            Owner::Personal(_) => None,
+            Owner::Personal => None,
         }
     }
 
     pub(super) fn context(&self) -> ProjectCtx {
         match &self.owner {
             Owner::Agent(agent) => agent.profile.context(),
-            Owner::Personal(ctx) => ctx.clone(),
+            Owner::Personal => ProjectCtx::personal(),
         }
     }
 
@@ -75,7 +72,7 @@ impl Target {
         SessionOrigin {
             owner: match &self.owner {
                 Owner::Agent(agent) => SessionOwner::Agent(agent.profile.id),
-                Owner::Personal(ctx) => SessionOwner::Local(ctx.id.clone()),
+                Owner::Personal => SessionOwner::Personal,
             },
             checkout: self.checkout.as_ref().map(|slot| slot.id.clone()),
         }
@@ -132,7 +129,7 @@ impl Target {
         let repository = host.repository(repo).await?;
         let workspace = repository.run_workspace(name)?;
         host.attach_keep_push_commit_hook(run.clone(), &workspace.turns);
-        if let Owner::Personal(_) = self.owner {
+        if let Owner::Personal = self.owner {
             let commands = match host.launcher_of(repo).await {
                 Some(launcher) => RunCommands::Through(
                     host.repo_launcher(repo, repository.as_ref(), launcher)

@@ -52,12 +52,12 @@ fn test_run(id: &str, project: &str, repo: &str, replies: usize) -> RunView {
 fn sample_catalog() -> Catalog {
     let mut catalog = Catalog {
         repos: vec![
-            Repo::new("org/alpha", "/tmp/alpha").in_project("proj-alpha"),
-            Repo::new("org/beta", "/tmp/beta").in_project("proj-beta"),
+            Repo::new("org/alpha", "/tmp/alpha"),
+            Repo::new("org/beta", "/tmp/beta"),
         ],
         projects: vec![
-            Project::new("proj-alpha", "Alpha", [RepoId("org/alpha".into())]),
-            Project::new("proj-beta", "Beta", [RepoId("org/beta".into())]),
+            Project::new("proj-alpha", "Alpha"),
+            Project::new("proj-beta", "Beta"),
         ],
         ..Catalog::default()
     };

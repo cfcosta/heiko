@@ -16,9 +16,9 @@ pub struct HostConfig {
     pub repos: PathBuf,
     /// The user's model choices, usually `$XDG_CONFIG_HOME/heiko/models.json`.
     pub settings: PathBuf,
-    /// The projects heiko lists and their repositories, usually
-    /// `$XDG_DATA_HOME/heiko/v2/projects.json`.
-    pub project_list: PathBuf,
+    /// The repository catalog, usually
+    /// `$XDG_DATA_HOME/heiko/v2/repositories.json`.
+    pub repository_list: PathBuf,
     /// The person's home, where plugins find the other tools' files they
     /// say they read (`Manifest::reads`): `$HOME` in the app. `None`
     /// gives plugins no home, as in tests.
@@ -101,27 +101,11 @@ pub(super) fn dir_name(path: &Path) -> String {
     })
 }
 
-/// The projects heiko lists and their repositories, as `projects.json`
-/// keeps them (ADR 0075). A repository belongs to exactly one project.
+/// The catalog remembers hidden checkouts for changes that refer to them.
+/// Mutation and deserialization share the same identity constraints.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct ProjectList {
-    /// In the switcher's order.
-    pub(super) projects: Vec<ListedProject>,
-    pub(super) repos: Vec<Listed>,
-}
-
-/// A listed project: its own id, which a new name keeps, its name, and
-/// its repositories, the home first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct ListedProject {
-    pub(super) id: ProjectId,
-    pub(super) name: String,
-    pub(super) repos: Vec<RepoId>,
-    /// Removed from the switcher: its runs keep it, and History names
-    /// it.
-    #[serde(default)]
-    pub(super) hidden: bool,
-}
+#[serde(try_from = "Vec<Listed>")]
+pub(super) struct Repositories(Vec<Listed>);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -130,7 +114,7 @@ pub(super) struct Listed {
     pub(super) id: RepoId,
     pub(super) name: String,
     pub(super) path: PathBuf,
-    /// Removed from its project: not listed, but its runs keep it.
+    /// Hidden from new sessions. Existing changes keep their checkout.
     #[serde(default)]
     pub(super) hidden: bool,
     pub(super) source: RepoSource,
@@ -180,430 +164,158 @@ pub(super) enum PushTo {
     Forge(heiko_ui_plugin::forge::RepositoryName),
 }
 
-impl ProjectList {
-    pub(super) fn describe(&self, listed: &Listed) -> Repo {
-        let mut repo =
-            Repo::new(&listed.name, listed.path.display().to_string());
-        repo.id = listed.id.clone();
-        repo.project = self
-            .project_of(&listed.id)
-            .map(|project| project.id.clone())
-            .unwrap_or_default();
-        repo.kind = (listed.source == RepoSource::Plugins)
-            .then(|| "plugins".to_owned());
-        repo.forge = listed.source.forge().map(ToString::to_string);
-        repo.hidden = listed.hidden;
-        repo
-    }
-
-    /// The list `path` keeps, or an empty one. A file that does not read
-    /// is set aside. What it says of projects and repositories is made to
-    /// hold together ([`Self::settle`]).
-    pub(super) async fn load(path: &Path) -> Self {
-        let mut list: Self = match tokio::fs::read_to_string(path).await {
-            Ok(text) => match serde_json::from_str(&text) {
-                Ok(list) => list,
-                Err(error) => {
-                    heiko_ai::files::backup_corrupt_async(path, &error).await;
-                    Self::default()
-                }
-            },
-            Err(_) => Self::default(),
-        };
-        list.settle();
-        list
-    }
-
-    /// Makes every repository belong to exactly one project: a project
-    /// names each of its repositories once and no repository the list
-    /// lacks; a repository two projects name stays in the first; one no
-    /// project names gets a project of its own; a project left with no
-    /// repository goes, and one that is not listed ([`Self::lists`]) has
-    /// no place among the open ones.
-    pub(super) fn settle(&mut self) {
-        let mut taken: std::collections::BTreeSet<RepoId> = Default::default();
-        let known: Vec<RepoId> =
-            self.repos.iter().map(|listed| listed.id.clone()).collect();
-        for project in &mut self.projects {
-            project
-                .repos
-                .retain(|id| known.contains(id) && taken.insert(id.clone()));
+impl Listed {
+    pub(super) fn describe(&self) -> Repo {
+        Repo {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            path: self.path.display().to_string(),
+            kind: (self.source == RepoSource::Plugins)
+                .then(|| "plugins".to_owned()),
+            forge: self.source.forge().map(ToString::to_string),
+            hidden: self.hidden,
+            ..Repo::default()
         }
-        let lone: Vec<(RepoId, String, bool)> = self
-            .repos
-            .iter()
-            .filter(|listed| !taken.contains(&listed.id))
-            .map(|listed| {
-                (listed.id.clone(), listed.name.clone(), listed.hidden)
-            })
-            .collect();
-        for (id, name, hidden) in lone {
-            let name = self.free_project_name(&name);
-            self.projects.push(ListedProject {
-                id: new_project_id(),
-                name,
-                repos: vec![id],
-                hidden,
-            });
+    }
+}
+
+impl TryFrom<Vec<Listed>> for Repositories {
+    type Error = anyhow::Error;
+    fn try_from(entries: Vec<Listed>) -> anyhow::Result<Self> {
+        let mut repos = Self::default();
+        for entry in entries {
+            repos.insert(entry)?;
+        }
+        Ok(repos)
+    }
+}
+
+impl Repositories {
+    pub(super) async fn load(path: &Path) -> anyhow::Result<Self> {
+        use anyhow::Context;
+        match tokio::fs::read(path).await {
+            Ok(bytes) => serde_json::from_slice(&bytes).with_context(|| {
+                format!("Invalid repository catalog at {}", path.display())
+            }),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(Self::default())
+            }
+            Err(error) => Err(error).with_context(|| {
+                format!("Cannot read repository catalog at {}", path.display())
+            }),
         }
     }
 
-    pub(super) async fn save(&self, path: &Path) -> anyhow::Result<()> {
-        let json = serde_json::to_string_pretty(self)?;
-        super::write_atomic(path, json.as_bytes()).await
+    pub(super) fn entries(&self) -> &[Listed] {
+        &self.0
     }
-
-    /// The id of the repository listed as `name`.
-    ///
-    /// # Panics
-    ///
-    /// When none is: callers ask for one they just listed.
-    #[cfg(test)]
-    pub(super) fn id_of(&self, name: &str) -> RepoId {
-        self.repo(name)
-            .map(|listed| listed.id.clone())
-            .expect("the repository is listed")
-    }
-
-    /// The repository listed as `name`, removed or not.
     pub(super) fn repo(&self, name: &str) -> Option<&Listed> {
-        self.repos.iter().find(|listed| listed.name == name)
+        self.0.iter().find(|repo| repo.name == name)
     }
-
-    pub(super) fn repo_mut(&mut self, name: &str) -> Option<&mut Listed> {
-        self.repos.iter_mut().find(|listed| listed.name == name)
-    }
-
     pub(super) fn repo_by_id(&self, id: &RepoId) -> Option<&Listed> {
-        self.repos.iter().find(|listed| &listed.id == id)
+        self.0.iter().find(|repo| repo.id == *id)
     }
-
     pub(super) fn manageable(&self, id: &RepoId) -> Option<&Listed> {
-        self.repo_by_id(id).filter(|repo| {
-            repo.source != RepoSource::Plugins && self.shows(&repo.name)
-        })
+        self.repo_by_id(id)
+            .filter(|repo| !repo.hidden && repo.source != RepoSource::Plugins)
     }
 
-    pub(super) fn project(&self, id: &ProjectId) -> Option<&ListedProject> {
-        self.projects.iter().find(|project| &project.id == id)
+    fn insert(&mut self, entry: Listed) -> anyhow::Result<()> {
+        let id = uuid::Uuid::parse_str(&entry.id.0)?;
+        anyhow::ensure!(
+            id.get_version_num() == 7
+                && id.get_variant() == uuid::Variant::RFC4122
+                && id.to_string() == entry.id.0,
+            "Invalid repository ID"
+        );
+        anyhow::ensure!(
+            !entry.name.trim().is_empty() && !entry.path.as_os_str().is_empty(),
+            "A checkout needs a name and a directory"
+        );
+        anyhow::ensure!(
+            !self.0.iter().any(|other| other.id == entry.id
+                || other.name == entry.name
+                || other.path == entry.path),
+            "Repository ID, name or directory already in use for {}",
+            entry.name
+        );
+        self.0.push(entry);
+        Ok(())
     }
 
-    #[cfg(test)]
-    pub(super) fn project_mut(
+    /// Host-provided repositories have stable names and paths.
+    pub(super) fn named(
         &mut self,
-        id: &ProjectId,
-    ) -> Option<&mut ListedProject> {
-        self.projects.iter_mut().find(|project| &project.id == id)
-    }
-
-    /// The project the repository `repo` belongs to: exactly one.
-    pub(super) fn project_of(&self, repo: &RepoId) -> Option<&ListedProject> {
-        self.projects
-            .iter()
-            .find(|project| project.repos.contains(repo))
-    }
-
-    /// The project of the repository listed as `name`.
-    pub(super) fn project_of_named(
-        &self,
-        name: &str,
-    ) -> Option<&ListedProject> {
-        self.project_of(&self.repo(name)?.id)
-    }
-
-    /// The repositories of `project` the person has not removed, in the
-    /// project's order.
-    #[cfg(test)]
-    pub(super) fn repos_of(&self, project: &ProjectId) -> Vec<&Listed> {
-        self.project(project)
-            .into_iter()
-            .flat_map(|project| &project.repos)
-            .filter_map(|id| self.repo_by_id(id))
-            .filter(|listed| !listed.hidden)
-            .collect()
-    }
-
-    /// Whether the project `id` is listed: it is not removed. Projects
-    /// with 0 repositories stay listed (ADR 0076).
-    pub(super) fn lists(&self, id: &ProjectId) -> bool {
-        self.project(id).is_some_and(|project| !project.hidden)
-    }
-
-    /// Whether the repository listed as `name` shows: neither it nor its
-    /// project is removed.
-    pub(super) fn shows(&self, name: &str) -> bool {
-        self.repo(name).is_some_and(|listed| !listed.hidden)
-            && self
-                .project_of_named(name)
-                .is_some_and(|project| !project.hidden)
-    }
-
-    /// Puts the repository `repo`, just listed, into the project `into`
-    /// says, and returns that project's id: one of its own under `name`,
-    /// a new one under the name given (which the repositories added
-    /// with that name share), or one there already. A project that is
-    /// not there stands for one of its own.
-    fn put_into(
-        &mut self,
-        repo: RepoId,
-        name: &str,
-        into: &AddTo,
-    ) -> ProjectId {
-        let found = match into {
-            AddTo::Own => None,
-            AddTo::New(named) => {
-                let named = named.trim();
-                (!named.is_empty())
-                    .then(|| {
-                        self.projects.iter().position(|project| {
-                            self.lists(&project.id) && project.name == named
-                        })
-                    })
-                    .flatten()
-            }
-            AddTo::Project(id) => {
-                self.projects.iter().position(|project| &project.id == id)
-            }
-        };
-        match found {
-            Some(at) => {
-                let project = &mut self.projects[at];
-                project.repos.push(repo);
-                project.hidden = false;
-                project.id.clone()
-            }
-            None => {
-                let named = match into {
-                    AddTo::New(named) if !named.trim().is_empty() => {
-                        named.trim()
-                    }
-                    _ => name,
-                };
-                let id = new_project_id();
-                self.projects.push(ListedProject {
-                    id: id.clone(),
-                    name: self.free_project_name(named),
-                    repos: vec![repo],
-                    hidden: false,
-                });
-                id
-            }
+        name: String,
+        path: PathBuf,
+        source: RepoSource,
+    ) -> anyhow::Result<RepoId> {
+        if let Some(existing) = self.repo(&name) {
+            anyhow::ensure!(
+                existing.path == path && existing.source == source,
+                "Cannot rebind {name} to another checkout"
+            );
+            return Ok(existing.id.clone());
         }
-    }
-
-    /// Lists the clone at `path`, a canonical path, in the project `into`
-    /// says, or lists it again where it was if it was removed, and
-    /// returns its name: the directory's, made unique.
-    #[cfg(test)]
-    pub(super) fn list(&mut self, path: &Path, into: &AddTo) -> String {
-        let source = self
-            .repos
-            .iter()
-            .find(|entry| entry.path == path)
-            .map_or(RepoSource::Existing, |entry| entry.source.clone());
-        self.register(path, source, into).unwrap().name
+        let id = new_id();
+        self.insert(Listed {
+            id: id.clone(),
+            name,
+            path,
+            hidden: false,
+            source,
+        })?;
+        Ok(id)
     }
 
     pub(super) fn register(
         &mut self,
         path: &Path,
         source: RepoSource,
-        into: &AddTo,
-    ) -> anyhow::Result<Listed> {
-        if let Some(index) =
-            self.repos.iter().position(|listed| listed.path == path)
-        {
-            let was_shown = self.shows(&self.repos[index].name);
-            let existing = &mut self.repos[index];
+    ) -> anyhow::Result<Repo> {
+        if let Some(entry) = self.0.iter_mut().find(|repo| repo.path == path) {
             anyhow::ensure!(
-                existing.source == source,
+                entry.source == source,
                 "Checkout already belongs to {}",
-                existing.name
+                entry.name
             );
-            existing.hidden = false;
-            let listed = existing.clone();
-            self.relist_into(&listed.id, &listed.name, was_shown, into);
-            return Ok(listed);
+            entry.hidden = false;
+            return Ok(entry.describe());
         }
-        let listed = Listed {
-            id: new_id(),
-            name: self.free_name(path),
-            path: path.to_owned(),
-            hidden: false,
-            source,
-        };
-        self.repos.push(listed.clone());
-        self.put_into(listed.id.clone(), &listed.name, into);
-        Ok(listed)
+        self.add(new_id(), path.to_owned(), source)
     }
 
-    pub(super) fn relist_into(
-        &mut self,
-        id: &RepoId,
-        name: &str,
-        was_shown: bool,
-        into: &AddTo,
-    ) {
-        if was_shown {
-            self.show_project_of(id);
-            return;
-        }
-        let same_or_untargeted = match into {
-            AddTo::Own => true,
-            AddTo::New(named) => {
-                let named = named.trim();
-                named.is_empty()
-                    || self.project_of(id).is_some_and(|project| {
-                        self.lists(&project.id) && project.name == named
-                    })
-            }
-            AddTo::Project(target) => {
-                self.project(target).is_none()
-                    || self
-                        .project_of(id)
-                        .is_some_and(|project| &project.id == target)
-            }
-        };
-        if same_or_untargeted {
-            self.show_project_of(id);
-            return;
-        }
-        for project in &mut self.projects {
-            project.repos.retain(|repo| repo != id);
-        }
-        self.put_into(id.clone(), name, into);
-        self.settle();
-    }
-
-    /// Lists the project of the repository `repo` again, if it was
-    /// removed.
-    pub(super) fn show_project_of(&mut self, repo: &RepoId) {
-        if let Some(project) = self
-            .projects
-            .iter_mut()
-            .find(|project| project.repos.contains(repo))
-        {
-            project.hidden = false;
-        }
-    }
-
-    /// A name for the repository at `path` that none listed has: its
-    /// directory's, made unique.
-    fn free_name(&self, path: &Path) -> String {
-        let base = dir_name(path);
-        free(&base, |name| self.repos.iter().any(|l| l.name == name))
-    }
-
-    /// `base`, made a name no project has.
-    fn free_project_name(&self, base: &str) -> String {
-        free(base, |name| {
-            self.projects.iter().any(|project| project.name == name)
-        })
-    }
-
-    /// Local setup allocates the ID before it creates any directories.
-    pub(super) fn list_local(
+    pub(super) fn add(
         &mut self,
         id: RepoId,
-        folder: PathBuf,
-        push: PushTo,
-        into: &AddTo,
-    ) -> anyhow::Result<Listed> {
-        anyhow::ensure!(
-            self.repo_by_id(&id).is_none(),
-            "Local setup already belongs to another folder"
-        );
-        let entry = Listed {
-            id: id.clone(),
-            name: self.free_name(&folder),
-            path: folder,
-            hidden: false,
-            source: RepoSource::Local { push },
-        };
-        self.repos.push(entry.clone());
-        self.put_into(id, &entry.name, into);
-        Ok(entry)
-    }
-
-    /// Removes the project from the switcher, or lists it again. Says
-    /// whether there is such a project.
-    #[cfg(test)]
-    pub(super) fn hide_project(
-        &mut self,
-        id: &ProjectId,
-        hidden: bool,
-    ) -> bool {
-        let Some(project) = self.project_mut(id) else {
-            return false;
-        };
-        project.hidden = hidden;
-        true
-    }
-
-    /// Creates a new listed project with 0 repositories under `name`
-    /// (made unique if taken). Returns `None` when `name` is blank.
-    pub(super) fn create_project(&mut self, name: &str) -> Option<ProjectId> {
-        self.create_project_at(new_project_id(), name)
-    }
-
-    pub(super) fn create_project_at(
-        &mut self,
-        id: ProjectId,
-        name: &str,
-    ) -> Option<ProjectId> {
-        let name = name.trim();
-        if name.is_empty() {
-            return None;
-        }
-        if self.project(&id).is_some() {
-            return Some(id);
-        }
-        let name = self.free_project_name(name);
-        self.projects.push(ListedProject {
-            id: id.clone(),
+        path: PathBuf,
+        source: RepoSource,
+    ) -> anyhow::Result<Repo> {
+        let name = free(&dir_name(&path), |name| self.repo(name).is_some());
+        let listed = Listed {
+            id,
             name,
-            repos: Vec::new(),
+            path,
+            source,
             hidden: false,
-        });
-        Some(id)
+        };
+        let view = listed.describe();
+        self.insert(listed)?;
+        Ok(view)
     }
 
-    /// Ensures a single listed project exists for a new-project request
-    /// named `name`: returns the existing listed project of that trimmed
-    /// name, or creates a new 0-repository listed project under `name`.
-    /// Returns `None` when `name` is blank.
-    pub(super) fn ensure_new_project(
-        &mut self,
-        name: &str,
-    ) -> Option<ProjectId> {
-        let name = name.trim();
-        if name.is_empty() {
-            return None;
-        }
-        if let Some(existing) = self
-            .projects
-            .iter()
-            .find(|project| self.lists(&project.id) && project.name == name)
-        {
-            return Some(existing.id.clone());
-        }
-        self.create_project(name)
-    }
-
-    /// Removes the repository listed as `name` from its project, leaving
-    /// the project intact even when that was its last repository (ADR
-    /// 0076). Says whether it was removed.
-    pub(super) fn remove_repo(&mut self, name: &str) -> bool {
-        if self.project_of_named(name).is_none() {
-            return false;
-        }
-        match self.repo_mut(name) {
-            Some(listed) if !listed.hidden => {
-                listed.hidden = true;
-                true
-            }
-            _ => false,
-        }
+    pub(super) fn hide(&mut self, id: &RepoId) -> anyhow::Result<()> {
+        let entry = self
+            .0
+            .iter_mut()
+            .find(|repo| {
+                repo.id == *id
+                    && !repo.hidden
+                    && repo.source != RepoSource::Plugins
+            })
+            .ok_or_else(|| anyhow::anyhow!("Repository unavailable"))?;
+        entry.hidden = true;
+        Ok(())
     }
 }
 
@@ -620,12 +332,6 @@ fn free(base: &str, taken: impl Fn(&str) -> bool) -> String {
         })
         .find(|name| !taken(name))
         .expect("some suffix is free")
-}
-
-/// A new project's id: a UUID, unique on its own, and not made from its
-/// name, which may change.
-pub(super) fn new_project_id() -> ProjectId {
-    ProjectId(uuid::Uuid::now_v7().to_string())
 }
 
 /// A new repository's id: a UUID, unique on its own, and not made from
@@ -661,99 +367,72 @@ mod tests {
     #[test]
     fn a_repository_has_one_source_that_cannot_be_reassigned_by_relisting_its_path()
      {
-        let mut list = ProjectList::default();
+        let mut list = Repositories::default();
         let path = Path::new("source");
         let source = RepoSource::Clone {
             remote: "me/source".parse().unwrap(),
         };
-        let first = list.register(path, source.clone(), &AddTo::Own).unwrap();
+        let first = list.register(path, source.clone()).unwrap();
         let saved = list.clone();
-        assert!(
-            list.register(path, RepoSource::Plugins, &AddTo::Own)
-                .is_err()
-        );
+        assert!(list.register(path, RepoSource::Plugins).is_err());
         assert_eq!(list, saved);
-        assert_eq!(list.register(path, source, &AddTo::Own).unwrap(), first);
+        assert_eq!(list.register(path, source).unwrap(), first);
         assert_eq!(list, saved);
-        let mut record = serde_json::to_value(first).unwrap();
+        let mut record = serde_json::to_value(&list.entries()[0]).unwrap();
         record["source"]["setup"] = serde_json::json!({});
         assert!(serde_json::from_value::<Listed>(record).is_err());
     }
 
     #[test]
-    fn put_into_trims_new_name_and_does_not_revive_unlisted_project() {
-        let mut list = ProjectList::default();
-        let a =
-            list.list(Path::new("/tmp/repo-a"), &AddTo::New("Alpha".into()));
-        assert_eq!(a, "repo-a");
-        let first_project = list.projects[0].id.clone();
-
-        // Untrimmed matching name joins the existing listed project.
-        let b = list
-            .list(Path::new("/tmp/repo-b"), &AddTo::New("  Alpha  ".into()));
-        assert_eq!(b, "repo-b");
-        assert_eq!(list.projects.len(), 1);
-        assert_eq!(list.projects[0].repos.len(), 2);
-
-        // Hide `first_project` so it is unlisted (`!lists`). Reusing its
-        // name must create a fresh project instead of reviving the hidden
-        // one.
-        assert!(list.hide_project(&first_project, true));
-        assert!(!list.lists(&first_project));
-
-        let c =
-            list.list(Path::new("/tmp/repo-c"), &AddTo::New("Alpha".into()));
-        assert_eq!(c, "repo-c");
-        assert_eq!(list.projects.len(), 2);
-        assert_ne!(list.projects[1].id, first_project);
+    fn corrupt_catalog_cannot_rebind_a_directory_name_or_id() {
+        let mut list = Repositories::default();
+        list.register(Path::new("a/source"), RepoSource::Existing)
+            .unwrap();
+        list.register(Path::new("b/source"), RepoSource::Existing)
+            .unwrap();
+        let data = serde_json::to_value(&list).unwrap();
+        for field in ["id", "path", "name"] {
+            let mut changed = data.clone();
+            changed[1][field] = data[0][field].clone();
+            assert!(
+                serde_json::from_value::<Repositories>(changed).is_err(),
+                "{field}"
+            );
+        }
+        let mut changed = data;
+        changed[1]["id"] = serde_json::json!("../other");
+        assert!(serde_json::from_value::<Repositories>(changed).is_err());
     }
 
-    #[test]
-    fn create_project_creates_zero_repo_listed_project() {
-        let mut list = ProjectList::default();
-        assert_eq!(list.create_project("   "), None);
-        let id = list.create_project("  Notes  ").unwrap();
-        assert!(list.lists(&id));
-        assert!(list.repos_of(&id).is_empty());
-        assert_eq!(list.project(&id).unwrap().name, "Notes");
-        // Survives settle().
-        list.settle();
-        assert!(list.lists(&id));
-    }
-
-    #[test]
-    fn multi_repo_batch_under_one_name_never_creates_multiple_projects() {
-        let mut list = ProjectList::default();
-        // Even if two repositories previously lived in separate hidden
-        // projects, adding them together under one project name places
-        // both into that single project.
-        list.list(Path::new("/tmp/rust-dev-tools.nix"), &AddTo::Own);
-        list.list(Path::new("/tmp/heiko"), &AddTo::Own);
-        let old_a = list.projects[0].id.clone();
-        let old_b = list.projects[1].id.clone();
-        assert!(list.hide_project(&old_a, true));
-        assert!(list.hide_project(&old_b, true));
-
-        let shared = list.ensure_new_project("  Workspace  ").unwrap();
-        let target = AddTo::Project(shared.clone());
-        list.list(Path::new("/tmp/rust-dev-tools.nix"), &target);
-        list.list(Path::new("/tmp/heiko"), &target);
-        list.list(Path::new("/tmp/brand-new"), &target);
-
-        let listed: Vec<_> = list
-            .projects
-            .iter()
-            .filter(|project| list.lists(&project.id))
-            .collect();
-        assert_eq!(listed.len(), 1, "expected exactly 1 listed project");
-        assert_eq!(listed[0].id, shared);
-        assert_eq!(listed[0].name, "Workspace");
-        assert_eq!(
-            list.repos_of(&shared)
-                .into_iter()
-                .map(|r| r.name.as_str())
-                .collect::<Vec<_>>(),
-            ["rust-dev-tools.nix", "heiko", "brand-new"]
-        );
+    #[hegel::test(test_cases = 100)]
+    fn relisting_checkouts_keeps_stable_ids_and_names(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+        let mut list = Repositories::default();
+        let mut model = std::collections::BTreeMap::new();
+        for index in tc.draw(
+            gs::vecs(gs::integers::<u8>().max_value(4))
+                .min_size(2)
+                .max_size(20),
+        ) {
+            let path = PathBuf::from(format!("/org-{index}/lib"));
+            let added = list.register(&path, RepoSource::Existing).unwrap();
+            let (original, hidden) =
+                model.entry(path).or_insert((added.clone(), false));
+            assert_eq!(*original, added);
+            *hidden = tc.draw(gs::booleans());
+            if *hidden {
+                list.hide(&added.id).unwrap();
+            }
+            list = serde_json::from_slice(&serde_json::to_vec(&list).unwrap())
+                .unwrap();
+            assert_eq!(list.entries().len(), model.len());
+            for (dir, (expected, removed)) in &model {
+                let actual = list.repo_by_id(&expected.id).unwrap();
+                assert_eq!(actual.name, expected.name);
+                assert_eq!(&actual.path, dir);
+                assert_eq!(actual.hidden, *removed);
+                assert_eq!(list.manageable(&expected.id).is_some(), !*removed);
+            }
+        }
     }
 }

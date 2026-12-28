@@ -129,7 +129,7 @@ fn issue_54_live_composer_typing_delete_paste_and_unrelated_host_update() {
     );
 
     // Apply an unrelated run update while still on New Run: draft must survive.
-    let unrelated = make_waiting_run("r-other", "Other run", "hello");
+    let unrelated = make_waiting_run("r-other", "Other run", "alpha", "hello");
     runner
         .state_mut()
         .apply_host_update(&HostUpdate::Run(Box::new(unrelated)), 50);
@@ -359,8 +359,8 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
 
     // Add two waiting runs (Synced prepends newer runs, so apply r-ask-2 first
     // so r-ask-1 is the first waiting inbox item).
-    let run1 = make_waiting_run("r-ask-1", "First ask", "q1");
-    let run2 = make_waiting_run("r-ask-2", "Second ask", "q2");
+    let run1 = make_waiting_run("r-ask-1", "First ask", "alpha", "q1");
+    let run2 = make_waiting_run("r-ask-2", "Second ask", "alpha", "q2");
     runner
         .state_mut()
         .apply_host_update(&HostUpdate::Run(Box::new(run2)), 10);
@@ -1047,8 +1047,8 @@ struct LiveDraftSyncModel {
 impl LiveDraftSyncModel {
     fn new() -> Self {
         let catalog = make_catalog(&[("proj-a", "Alpha"), ("proj-b", "Beta")]);
-        let run1 = make_waiting_run("r-1", "Ask One", "p1");
-        let run2 = make_waiting_run("r-2", "Ask Two", "p2");
+        let run1 = make_waiting_run("r-1", "Ask One", "proj-a", "p1");
+        let run2 = make_waiting_run("r-2", "Ask Two", "proj-b", "p2");
 
         let mut desktop = new_workspace_state(1440.0, 71);
         let mut phone = new_workspace_state(390.0, 72);

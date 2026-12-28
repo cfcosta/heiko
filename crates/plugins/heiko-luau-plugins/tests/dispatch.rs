@@ -377,7 +377,6 @@ return heiko.plugin {
                     &registry,
                     "rogue",
                     "r1",
-                    "home",
                     &json!({}),
                 )),
                 action,

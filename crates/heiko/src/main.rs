@@ -1170,18 +1170,13 @@ fn build_live_state(
 ) -> RuneShellState {
     let viewport = args.viewport_size();
     let mut state = new_configured_shell_state(viewport, args.phone_preview());
-    let needs_project = catalog
-        .as_ref()
-        .is_some_and(|catalog| catalog.listed_projects().next().is_none());
     if let Some(catalog) = catalog {
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(catalog)),
             now_nanos(),
         );
     }
-    if !signed_in
-        || (needs_project && args.open.is_none() && args.prompt.is_none())
-    {
+    if !signed_in {
         state.update_workspace(|ws| {
             let events = ws.start_setup(SetupStep::Welcome);
             ((), events)
@@ -1297,7 +1292,7 @@ fn run_serve(args: ServeArgs) {
         store: data_dir.join("runs.db"),
         repos: data_dir.join("repos"),
         settings,
-        project_list: data_dir.join("projects.json"),
+        repository_list: data_dir.join("repositories.json"),
         home: home.clone(),
         services: heiko::app_services(home.as_deref()),
     };
@@ -1383,7 +1378,7 @@ fn main() {
             store: data_dir.join("runs.db"),
             repos: data_dir.join("repos"),
             settings: credentials.dir.join("models.json"),
-            project_list: data_dir.join("projects.json"),
+            repository_list: data_dir.join("repositories.json"),
             home: home.clone(),
             services: heiko::app_services(home.as_deref()),
         };
@@ -1460,7 +1455,7 @@ mod tests {
     {
         use heiko_ui_state::{catalog::Project, view::RunView};
         let catalog = Catalog {
-            projects: vec![Project::new("workspace", "Workspace", [])],
+            projects: vec![Project::new("workspace", "Workspace")],
             ..Catalog::default()
         };
         let mut state = build_live_state(&Args::default(), Some(catalog), true);
@@ -1512,7 +1507,7 @@ mod tests {
             view::{Item, RunView},
         };
         let mut catalog = Catalog {
-            projects: vec![Project::new("project", "Project", [])],
+            projects: vec![Project::new("project", "Project")],
             ..Catalog::default()
         };
         catalog.models.settings.set_default(
@@ -1655,38 +1650,10 @@ mod tests {
     }
 
     #[test]
-    fn live_startup_opens_welcome_when_signed_in_without_projects() {
-        let state =
-            build_live_state(&Args::default(), Some(Catalog::default()), true);
-        state.with_workspace(|ws| {
-            assert_eq!(ws.route(), &Route::Setup(SetupStep::Welcome));
-            assert_eq!(
-                ws.setup_goal,
-                heiko_ui_state::workspace::SetupGoal::Onboarding
-            );
-        });
-    }
-
-    #[test]
-    fn live_startup_only_opens_welcome_for_the_default_route_without_projects()
-    {
-        use heiko_ui_state::catalog::Project;
-
+    fn signed_in_people_can_start_without_a_repository() {
         let args = Args::default();
-        let visible = Catalog {
-            projects: vec![Project::new("existing", "Existing project", [])],
-            ..Catalog::default()
-        };
-        let hidden = Catalog {
-            projects: vec![Project {
-                hidden: true,
-                ..Project::new("archived", "Archived project", [])
-            }],
-            ..Catalog::default()
-        };
         for (args, catalog, signed_in, expected) in [
-            (&args, Some(visible), true, Route::inbox()),
-            (&args, Some(hidden), true, Route::Setup(SetupStep::Welcome)),
+            (&args, Some(Catalog::default()), true, Route::inbox()),
             (
                 &args,
                 Some(Catalog::default()),
@@ -2064,11 +2031,9 @@ mod tests {
             Notifier::new(Default::default(), |_| panic!("unexpected notice"));
         let mut state = RuneShellState::new_workspace(DESKTOP_SIZE.0);
         let mut catalog = Catalog::default();
-        catalog.projects.push(heiko_ui_state::catalog::Project::new(
-            "heiko",
-            "heiko",
-            [],
-        ));
+        catalog
+            .projects
+            .push(heiko_ui_state::catalog::Project::new("heiko", "heiko"));
         assert!(apply_host_out(
             &mut state,
             &MirrorPublisher::default(),

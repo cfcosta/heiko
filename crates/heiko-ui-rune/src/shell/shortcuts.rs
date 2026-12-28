@@ -228,8 +228,8 @@ mod tests {
         state.apply_host_update(
             &HostUpdate::Catalog(Box::new(Catalog {
                 projects: vec![
-                    Project::new("work", "Work", []),
-                    Project::new("home", "Home", []),
+                    Project::new("work", "Work"),
+                    Project::new("home", "Home"),
                 ],
                 ..Default::default()
             })),

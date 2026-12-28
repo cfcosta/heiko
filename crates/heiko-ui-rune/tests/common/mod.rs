@@ -16,7 +16,7 @@ use heiko_ui_client::{
     PackageId,
 };
 use heiko_ui_client_luau::{Program, root::Root};
-use heiko_ui_plugin::{ProjectId, RepoId};
+use heiko_ui_plugin::ProjectId;
 use heiko_ui_rune::{
     RuneScreenRunner,
     RuneShellState,
@@ -207,11 +207,9 @@ pub fn settle_rt(rt: &mut Runtime<RuneShellState>) {
 pub fn make_catalog(projects: &[(&str, &str)]) -> Catalog {
     let mut catalog = Catalog::default();
     for (id, name) in projects {
-        catalog.projects.push(Project::new(
-            ProjectId::from(*id),
-            (*name).to_owned(),
-            std::iter::empty::<RepoId>(),
-        ));
+        catalog
+            .projects
+            .push(Project::new(ProjectId::from(*id), (*name).to_owned()));
     }
     catalog
 }
@@ -223,16 +221,11 @@ pub fn make_project_catalog(
 ) -> Catalog {
     let project = ProjectId::from(project_id);
     let mut catalog = Catalog::default();
-    let mut repo_ids = Vec::with_capacity(repos.len());
     for repo_name in repos {
-        let mut repo = Repo::new(*repo_name, "");
-        repo.project = project.clone();
-        repo_ids.push(repo.id.clone());
+        let repo = Repo::new(*repo_name, "");
         catalog.repos.push(repo);
     }
-    catalog
-        .projects
-        .push(Project::new(project, project_name, repo_ids));
+    catalog.projects.push(Project::new(project, project_name));
     catalog
 }
 
@@ -341,13 +334,13 @@ pub fn assert_clean_ui(runner: &RuneScreenRunner, label: &str) {
     assert_no_vcs_jargon(runner, label);
 }
 
-pub fn make_waiting_run(id: &str, title: &str, prompt: &str) -> RunView {
-    let mut run = RunView::new(
-        RunId(Arc::from(id)),
-        title.to_owned(),
-        "coder",
-        "gpt-5.4",
-    );
+pub fn make_waiting_run(
+    id: &str,
+    title: &str,
+    project: &str,
+    prompt: &str,
+) -> RunView {
+    let mut run = make_run(id, title, project, RunStatus::Planning);
     run.items.push(Item::User(prompt.to_owned()));
     run.items.push(Item::Text("Needs your answer.".to_owned()));
     run

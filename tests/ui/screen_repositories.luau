@@ -142,8 +142,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		local retry = checkout.requests(app, {"team/lib"})["team/lib"]
 		t.equal(retry == request, false)
 		app:host_update({ Repo = {
-			project = { id = "project-7", name = "Acme team", repos = { "repo-123" } },
-			repo = { id = "repo-123", project = "project-7", name = "lib", path = "/mock/lib" },
+			id = "repo-123", name = "lib", path = "/mock/lib",
 		} })
 		checkout.complete(app, retry, "Added")
 		app:assert_route("Repositories")

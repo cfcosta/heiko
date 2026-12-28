@@ -120,7 +120,7 @@ fn host_in(
     agent: Agent,
 ) -> (Host, heiko_ui::host::SessionEvents) {
     install();
-    Host::with_agent(runtime, agent, store, host_config(dir))
+    Host::with_agent(runtime, agent, store, host_config(dir)).unwrap()
 }
 
 /// The catalog's jobs once `done` holds of them, failing after a while.

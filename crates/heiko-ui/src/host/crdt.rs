@@ -95,9 +95,9 @@ fn merge_incoming(
 
 impl Host {
     /// Where the host's Class A CRDT state is persisted: `crdt.cbor` beside
-    /// `projects.json`.
+    /// `repositories.json`.
     fn crdt_path(config: &HostConfig) -> PathBuf {
-        config.project_list.with_file_name("crdt.cbor")
+        config.repository_list.with_file_name("crdt.cbor")
     }
 
     /// Loads `crdt.cbor`, or initializes a fresh replica if absent/unreadable

@@ -316,7 +316,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
     let act = |action: &str, state: serde_json::Value| {
         block_on_io(registry.action(heiko_luau_plugins::registry::ActionCall {
             target: &block_on_io(crate::common::action_target(
-                &registry, "greet", "r1", "scope", &state,
+                &registry, "greet", "r1", &state,
             )),
             action,
             args: &serde_json::json!({ "times": 2 }),
@@ -1352,7 +1352,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
             vec![],
             Arc::new(|_| {}),
         );
-        let origin = crate::common::action_origin("scope", None);
+        let origin = crate::common::action_origin(None);
         root.scoped(HOST_RECORD, &[])
             .publish(&id, &json!(HostEntry::Session(origin)))
             .await

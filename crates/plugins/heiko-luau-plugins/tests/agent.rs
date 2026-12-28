@@ -666,7 +666,6 @@ impl AgentTool for Click {
                     &self.registry,
                     "counter",
                     &ctx.run.0,
-                    "scope",
                     &json!({}),
                 )
                 .await,

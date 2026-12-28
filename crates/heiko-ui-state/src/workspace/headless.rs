@@ -1826,14 +1826,11 @@ mod inbox_scope_tests {
 
     fn catalog_two_projects() -> Catalog {
         let mut catalog = Catalog::default();
-        catalog.projects.push(Project::new("heiko", "Heiko", []));
-        catalog
-            .projects
-            .push(Project::new("docbert", "Docbert", []));
+        catalog.projects.push(Project::new("heiko", "Heiko"));
+        catalog.projects.push(Project::new("docbert", "Docbert"));
         catalog.repos.push(Repo {
             id: RepoId("repo-heiko".into()),
             name: "heiko".into(),
-            project: ProjectId::from("heiko"),
             trunk: Some("main".into()),
             ..Repo::default()
         });

@@ -35,8 +35,8 @@ impl Scenario {
         replace_catalog_projects(
             state,
             vec![
-                Project::new("phone-lists-work", "Lists work", []),
-                Project::new("phone-lists-other", "Lists other", []),
+                Project::new("phone-lists-work", "Lists work"),
+                Project::new("phone-lists-other", "Lists other"),
             ],
         );
         if matches!(self, Self::Runs) {

@@ -617,7 +617,7 @@ return ui.root {{
             HeadlessWorkspace::new(ReplicaId::from_bytes([5; 16]));
         workspace.apply(
             &HostUpdate::Catalog(Box::new(Catalog {
-                projects: vec![Project::new("work", "Work", [])],
+                projects: vec![Project::new("work", "Work")],
                 ..Default::default()
             })),
             0,

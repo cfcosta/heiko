@@ -261,25 +261,6 @@ impl ClientSurfaceHost for RuneSurfaceHost<'_> {
             .with_workspace(|ws| ws.synced.catalog.projects.clone())
     }
 
-    fn resolve_project_repo_name(
-        &self,
-        project_id: &str,
-        repo_id: &str,
-    ) -> Option<String> {
-        self.state.with_workspace(|ws| {
-            ws.synced
-                .catalog
-                .repos
-                .iter()
-                .find(|r| {
-                    r.project.0 == project_id
-                        && r.id.0 == repo_id
-                        && !r.name.trim().is_empty()
-                })
-                .map(|r| r.name.trim().to_owned())
-        })
-    }
-
     fn plugin_input_text(&self, key: &str) -> String {
         plugin_input_text(self.state, key)
     }
@@ -385,15 +366,6 @@ impl ClientSurfaceHost for RuneActionHost<'_> {
 
     fn catalog_projects(&self) -> Vec<Project> {
         RuneSurfaceHost { state: self.state }.catalog_projects()
-    }
-
-    fn resolve_project_repo_name(
-        &self,
-        project_id: &str,
-        repo_id: &str,
-    ) -> Option<String> {
-        RuneSurfaceHost { state: self.state }
-            .resolve_project_repo_name(project_id, repo_id)
     }
 
     fn plugin_input_text(&self, key: &str) -> String {

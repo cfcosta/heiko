@@ -11,7 +11,7 @@ const SECRET_CANARY: &str = "ts-synthetic-canary-406-never-leak";
 
 fn management_catalog(digest: &str) -> Catalog {
     let mut catalog = Catalog {
-        projects: vec![Project::new("work", "Work layout", [])],
+        projects: vec![Project::new("work", "Work layout")],
         slots: vec![SlotInfo {
             name: "heiko.provider".into(),
             candidates: vec!["provider-one".into(), "provider-two".into()],

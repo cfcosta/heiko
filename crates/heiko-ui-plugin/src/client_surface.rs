@@ -294,14 +294,6 @@ pub trait ClientSurfaceHost {
     fn catalog_projects(&self) -> Vec<Project> {
         Vec::new()
     }
-    fn resolve_project_repo_name(
-        &self,
-        project_id: &str,
-        repo_id: &str,
-    ) -> Option<String> {
-        let _ = (project_id, repo_id);
-        None
-    }
     fn plugin_input_text(&self, key: &str) -> String {
         let _ = key;
         String::new()

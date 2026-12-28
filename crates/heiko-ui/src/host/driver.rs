@@ -1343,25 +1343,16 @@ mod tests {
 
     #[test]
     fn repository_operations_claim_exact_ids_and_roll_back_failed_removals() {
-        use crate::host::config::{Listed, ListedProject};
         let (dir, host) = test_host();
-        let repository = RepoId("stable-identity".into());
-        {
-            let mut catalog = host.catalog_state();
-            catalog.list.repos.push(Listed {
-                id: repository.clone(),
-                name: "display-name".into(),
-                path: dir.path().join("checkout"),
-                hidden: false,
-                source: crate::host::config::RepoSource::Existing,
-            });
-            catalog.list.projects.push(ListedProject {
-                id: "owner".into(),
-                name: "Source".into(),
-                repos: vec![repository.clone()],
-                hidden: false,
-            });
-        }
+        let repository = host
+            .catalog_state()
+            .list
+            .named(
+                "display-name".into(),
+                dir.path().join("checkout"),
+                crate::host::config::RepoSource::Existing,
+            )
+            .unwrap();
         let original = host.catalog_state().list.clone();
         let scope = RepoOperation {
             repository,
@@ -1399,7 +1390,7 @@ mod tests {
         );
         drop(guard);
         assert!(host.catalog_state().maintenance.is_empty());
-        std::fs::create_dir(dir.path().join("projects.json")).unwrap();
+        std::fs::create_dir(dir.path().join("repositories.json")).unwrap();
         handle_workspace_event(
             &host,
             WorkspaceEvent::Repository {
@@ -1446,44 +1437,6 @@ mod tests {
         ));
         assert!(rx.try_recv().is_err());
         assert_eq!(host.models().settings, prior);
-    }
-
-    #[test]
-    fn client_project_picker_atomic_create_rolls_back_on_real_save_failure() {
-        let (dir, host) = test_host();
-        let path = dir.path().join("projects.json");
-        std::fs::create_dir(&path).unwrap();
-
-        let original = host.catalog_state().list.clone();
-        let request = uuid::Uuid::new_v4();
-        let rejection = block_on(
-            &host,
-            host.create_project_for_request("  Work notes  ", Some(request)),
-        );
-        assert!(rejection.is_err());
-        assert_eq!(host.catalog_state().list, original);
-        std::fs::remove_dir(&path).unwrap();
-
-        let id = block_on(
-            &host,
-            host.create_project_for_request("  Work notes  ", Some(request)),
-        )
-        .unwrap();
-        let persisted: crate::host::config::ProjectList =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(persisted, host.catalog_state().list);
-        assert_eq!(persisted.project(&id).unwrap().name, "Work notes");
-        assert_eq!(persisted.projects.len(), original.projects.len() + 1);
-
-        // A retransmission after persistence uses only the on-disk identity.
-        host.catalog_state().list = persisted.clone();
-        let repeated = block_on(
-            &host,
-            host.create_project_for_request("Updated title", Some(request)),
-        )
-        .unwrap();
-        assert_eq!(repeated, id);
-        assert_eq!(host.catalog_state().list, persisted);
     }
 
     #[test]
@@ -1701,7 +1654,7 @@ mod tests {
         let data_dir = dir.path().join("data");
         std::fs::create_dir_all(&data_dir).unwrap();
         let config = HostConfig {
-            project_list: data_dir.join("projects.json"),
+            repository_list: data_dir.join("repositories.json"),
             ..test_host_config(dir.path())
         };
         let host = test_host_with_config(multi_thread_runtime(), config);

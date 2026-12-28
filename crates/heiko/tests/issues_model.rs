@@ -776,13 +776,13 @@ fn save_for_later_retries_a_rejected_project_action_into_one_ready_issue() {
     use serde_json::json;
 
     use crate::common::{
-        host::{REPO, host_on},
+        host::host_on,
         screen::{HostScreen, click_button, type_into},
     };
 
     let root = tempfile::tempdir().unwrap();
     let (host, events) = host_on(ScriptedModel::new(), root.path());
-    let project = host.project_of(REPO).expect("test project");
+    let project = heiko_ui_plugin::ProjectId::personal();
     let mut ui = HostScreen::new(host, events, Route::NewRun);
     ui.screen.state_mut().take_workspace_events();
 
