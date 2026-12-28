@@ -13,8 +13,6 @@ mod bridge;
 mod half;
 
 #[cfg(feature = "host")]
-pub use bridge::Phones;
-#[cfg(feature = "host")]
 pub use half::PhonesHost;
 use heiko_ui_data::assets::Icon;
 pub use heiko_ui_plugin::phones::{
@@ -32,16 +30,9 @@ use heiko_ui_plugin::{
     Manifest,
     NavEntry,
     UiPlugin,
-    ViewCx,
     points::{self, AtApp},
     services::names,
 };
-use serde_json::Value;
-
-/// The page's buttons' action: its `args` are the [`Act`] to carry out.
-pub const ACT: &str = "act";
-/// "Allow phones", as its two segments send it: `{ value }`, on or off.
-pub const ALLOW: &str = "allow";
 
 /// heiko-phones with its UI.
 #[derive(Debug, Clone, Copy, Default)]
@@ -76,27 +67,5 @@ impl UiPlugin for PhonesUi {
                 })
             },
         )
-    }
-
-    fn on_action(
-        &self,
-        action: &str,
-        args: &Value,
-        view: &mut ViewCx<'_, Self>,
-    ) {
-        match action {
-            ACT => {
-                if let Ok(act) = serde_json::from_value::<Act>(args.clone()) {
-                    view.handle.act(act);
-                }
-            }
-            ALLOW => {
-                if let Some(allow) = args.get("value").and_then(Value::as_bool)
-                {
-                    view.handle.act(Act::Allow { allow });
-                }
-            }
-            _ => {}
-        }
     }
 }

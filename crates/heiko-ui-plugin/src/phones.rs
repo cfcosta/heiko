@@ -30,7 +30,7 @@ pub struct LocalAddress {
 }
 
 /// A pairing code on screen, until it expires.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShownCode {
     /// The code as the QR code holds it.
     pub text: String,
@@ -44,6 +44,15 @@ pub struct ShownCode {
     pub lines: Vec<String>,
     /// When it stops working, in milliseconds since 1970.
     pub expires: i64,
+}
+
+impl std::fmt::Debug for ShownCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShownCode")
+            .field("address", &self.address)
+            .field("expires", &self.expires)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A paired phone.
@@ -75,7 +84,6 @@ pub enum Act {
     /// Return the current [`PhonesData`] snapshot.
     Status,
     ShowCode,
-    HideCode,
     /// Refuse this phone's token and close its connection.
     Revoke {
         id: String,

@@ -4,14 +4,9 @@
 //! host's runtime; nothing here waits on the window.
 
 use std::{
-    io::Write as _,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -57,53 +52,22 @@ impl Settings {
         dir.join("settings.json")
     }
 
-    async fn load(dir: &Path) -> Self {
-        tokio::fs::read_to_string(Self::path(dir))
-            .await
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+    async fn load(dir: &Path) -> std::io::Result<Self> {
+        match tokio::fs::read(Self::path(dir)).await {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(Self::default())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     async fn save(&self, dir: &Path) -> std::io::Result<()> {
-        static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-        let bytes = serde_json::to_vec_pretty(self).map_err(|e| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, e)
-        })?;
-        let dir = dir.to_path_buf();
-        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        tokio::task::spawn_blocking(move || {
-            if !dir.is_dir() {
-                let mut builder = std::fs::DirBuilder::new();
-                builder.recursive(true);
-                #[cfg(unix)]
-                std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-                builder.create(&dir)?;
-            }
-            let target = Self::path(&dir);
-            let temp =
-                dir.join(format!(".settings-{}-{seq}.tmp", std::process::id()));
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let write_res = (|| -> std::io::Result<()> {
-                let mut file = options.open(&temp)?;
-                file.write_all(&bytes)?;
-                file.sync_all()
-            })();
-            if let Err(error) = write_res {
-                let _ = std::fs::remove_file(&temp);
-                return Err(error);
-            }
-            if let Err(error) = std::fs::rename(&temp, &target) {
-                let _ = std::fs::remove_file(&temp);
-                return Err(error);
-            }
-            Ok(())
-        })
+        heiko_ai::files::write_private_async(
+            &Self::path(dir),
+            &serde_json::to_vec_pretty(self)?,
+        )
         .await
-        .map_err(std::io::Error::other)?
     }
 }
 
@@ -137,7 +101,7 @@ impl Keeper {
 /// Phones on this computer: the server, while phones are allowed, and
 /// what the Phones page shows of it.
 #[derive(Clone)]
-pub struct Phones {
+pub(crate) struct Phones {
     inner: Arc<Inner>,
 }
 
@@ -182,9 +146,9 @@ impl Phones {
         dir: PathBuf,
         window: Arc<dyn App>,
         changed: Arc<dyn Fn() + Send + Sync>,
-    ) -> Self {
-        let settings = Settings::load(&dir).await;
-        Self {
+    ) -> std::io::Result<Self> {
+        let settings = Settings::load(&dir).await?;
+        Ok(Self {
             inner: Arc::new(Inner {
                 runtime: Handle::current(),
                 dir,
@@ -198,7 +162,7 @@ impl Phones {
                     ..State::default()
                 }),
             }),
-        }
+        })
     }
 
     /// Listens for phones, if they were allowed.
@@ -238,22 +202,21 @@ impl Phones {
     }
 
     /// Where it listens, and its certificate, once it does.
-    pub fn listening(&self) -> Option<(Address, Fingerprint)> {
+    #[cfg(test)]
+    fn listening(&self) -> Option<(Address, Fingerprint)> {
         let state = self.state();
         state.listening.clone().zip(state.fingerprint)
     }
 
     /// The pairing code on screen.
-    pub fn code(&self) -> Option<PairingCode> {
+    #[cfg(test)]
+    fn code(&self) -> Option<PairingCode> {
         self.state().code.as_ref().map(|(code, _)| code.clone())
     }
 
-    pub fn paired(&self) -> Vec<Device> {
-        self.state().paired.clone()
-    }
-
     /// What last went wrong.
-    pub fn error(&self) -> Option<String> {
+    #[cfg(test)]
+    fn error(&self) -> Option<String> {
         self.state().error.clone()
     }
 
@@ -302,7 +265,6 @@ impl Phones {
             }
             Act::Status => {}
             Act::ShowCode => self.show_code(),
-            Act::HideCode => self.hide_code(),
             Act::Revoke { id } => {
                 let server = self.state().server.clone();
                 if let Some(server) = server
@@ -563,17 +525,6 @@ impl Phones {
         self.mint_code_locked(&mut state);
         state.code.is_some()
     }
-
-    fn hide_code(&self) {
-        let mut state = self.state();
-        if let Some(server) = &state.server {
-            server.close_pairing();
-        }
-        if let Some(expiry) = state.expiry.take() {
-            expiry.abort();
-        }
-        state.code = None;
-    }
 }
 
 fn millis(at: SystemTime) -> i64 {
@@ -680,6 +631,19 @@ mod tests {
     }
 
     #[test]
+    fn only_a_missing_settings_file_uses_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        heiko_testing::block_on_io(async {
+            assert_eq!(
+                Settings::load(dir.path()).await.unwrap(),
+                Settings::default()
+            );
+            std::fs::write(Settings::path(dir.path()), b"{").unwrap();
+            assert!(Settings::load(dir.path()).await.is_err());
+        });
+    }
+
+    #[test]
     fn settings_save_writes_private_file_without_colliding_or_leaking_temps() {
         #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt as _;
@@ -702,7 +666,7 @@ mod tests {
             let (ra, rb) = tokio::join!(a.save(&nested), b.save(&nested));
             ra.unwrap();
             rb.unwrap();
-            let loaded = Settings::load(&nested).await;
+            let loaded = Settings::load(&nested).await.unwrap();
             assert!(loaded == a || loaded == b);
         });
 
@@ -764,7 +728,7 @@ mod tests {
                 };
                 keeper.save(&nested, expected.clone()).await.unwrap();
             }
-            assert_eq!(Settings::load(&nested).await, expected);
+            assert_eq!(Settings::load(&nested).await.unwrap(), expected);
         });
 
         let entries: Vec<String> = std::fs::read_dir(&nested)
@@ -839,7 +803,8 @@ mod tests {
                 Arc::new(FakeApp),
                 Arc::new(move || notify_cb.notify_waiters()),
             )
-            .await;
+            .await
+            .unwrap();
 
             assert!(phones.code().is_none());
 
@@ -910,7 +875,8 @@ mod tests {
                 Arc::new(FakeApp),
                 Arc::new(move || notify_cb.notify_waiters()),
             )
-            .await;
+            .await
+            .unwrap();
             phones.resume();
 
             let addr = wait_for_listening(&phones, &notify).await;
@@ -933,7 +899,8 @@ mod tests {
                 Arc::new(FakeApp),
                 Arc::new(move || notify_cb.notify_waiters()),
             )
-            .await;
+            .await
+            .unwrap();
             phones
                 .act(Act::Listen {
                     ip: "127.0.0.1".into(),

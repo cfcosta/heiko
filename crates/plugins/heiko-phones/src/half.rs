@@ -34,7 +34,7 @@ impl PluginHost for Host {
             window,
             std::sync::Arc::new(move || refresh.refresh()),
         )
-        .await;
+        .await?;
         Ok(Self {
             phones: Some(phones),
         })

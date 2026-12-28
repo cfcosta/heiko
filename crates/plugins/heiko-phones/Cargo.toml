@@ -11,13 +11,19 @@ publish.workspace = true
 default = ["host"]
 # The host half: the server phones connect to, its settings and the
 # computer's addresses.
-host = ["dep:heiko-remote", "dep:tokio", "dep:if-addrs", "dep:whoami"]
+host = [
+  "dep:heiko-ai",
+  "dep:heiko-remote",
+  "dep:tokio",
+  "dep:if-addrs",
+  "dep:whoami",
+]
 
 [dependencies]
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-heiko-agent.workspace = true
+heiko-ai = { workspace = true, optional = true }
 heiko-ui-data.workspace = true
 heiko-ui-plugin.workspace = true
 if-addrs = { workspace = true, optional = true }
