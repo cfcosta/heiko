@@ -238,8 +238,8 @@ pub struct MerkleReplyApplied {
 
 struct NavigationEntry {
     route: Route,
-    /// Issues routes are scoped to the project selected when they were shown.
-    issues_project: Option<OwnerId>,
+    /// Issue numbers, drafts and plugin pages are local to this owner.
+    owner: OwnerId,
 }
 
 /// The workspace's state without a toolkit (see the module's docs).
@@ -706,7 +706,7 @@ impl HeadlessWorkspace {
                 }
             }
             HostUpdate::Catalog(_) => {
-                self.restore_projects();
+                events.extend(self.reconcile_owner());
             }
             HostUpdate::History(_) => {
                 self.inbox_history_loaded = true;
@@ -717,7 +717,7 @@ impl HeadlessWorkspace {
             }
             HostUpdate::Snapshot(_) => {
                 self.inbox_history_loaded = true;
-                self.restore_projects();
+                events.extend(self.reconcile_owner());
             }
             HostUpdate::Launched { request, view } => {
                 if let Some(launch) = self.launches.started(request)
@@ -967,17 +967,17 @@ impl HeadlessWorkspace {
         if route == self.route {
             return Vec::new();
         }
-        let issues_project = if matches!(self.route, Route::Issues { .. })
-            || self.route.issues_graph().is_some()
-        {
-            Some(self.project)
-        } else {
-            None
-        };
-        let previous = std::mem::replace(&mut self.route, route);
+        self.push_route(route, self.project)
+    }
+
+    fn push_route(
+        &mut self,
+        route: Route,
+        owner: OwnerId,
+    ) -> Vec<WorkspaceEvent> {
         self.back_stack.push(NavigationEntry {
-            route: previous,
-            issues_project,
+            route: std::mem::replace(&mut self.route, route),
+            owner: std::mem::replace(&mut self.project, owner),
         });
         if self.back_stack.len() > BACK_STACK_DEPTH {
             self.back_stack.remove(0);
@@ -986,9 +986,11 @@ impl HeadlessWorkspace {
     }
 
     fn pop_route(&mut self) -> Route {
-        self.back_stack
-            .pop()
-            .map_or_else(Route::inbox, |entry| entry.route)
+        let Some(previous) = self.back_stack.pop() else {
+            return Route::inbox();
+        };
+        self.project = previous.owner;
+        previous.route
     }
 
     /// Returns to the previous screen, or to the inbox.
@@ -1007,22 +1009,14 @@ impl HeadlessWorkspace {
         {
             self.back_stack.pop();
         }
-        let project = Some(self.project);
-        let origin = self
+        self.route = self
             .back_stack
             .pop_if(|entry| {
                 matches!(entry.route, Route::Issues { .. })
                     || entry.route.issues_graph().is_some()
             })
-            .filter(|entry| entry.issues_project == project);
-        self.route = origin.map_or_else(
-            || Route::Issues {
-                view: crate::route::IssuesView::Board,
-                column: None,
-                filters: Default::default(),
-            },
-            |entry| entry.route,
-        );
+            .filter(|entry| entry.owner == self.project)
+            .map_or_else(Route::board, |entry| entry.route);
         self.entered()
     }
 
@@ -1094,15 +1088,21 @@ impl HeadlessWorkspace {
         }
     }
 
-    fn restore_projects(&mut self) {
-        if let Some(id) = self
-            .screen_project()
-            .filter(|id| self.synced.catalog.owner(*id).is_some())
-        {
-            self.project = id;
-        } else if !self.can_launch() {
-            self.project = OwnerId::Personal;
+    fn reconcile_owner(&mut self) -> Vec<WorkspaceEvent> {
+        let Some(owners) = self.synced.catalog.owners.as_ref() else {
+            return Vec::new();
+        };
+        self.back_stack
+            .retain(|entry| owners.get(entry.owner).is_some());
+        let owner = self.screen_project().unwrap_or(self.project);
+        if owners.get(owner).is_some() {
+            self.project = owner;
+            return Vec::new();
         }
+        // An issue under a retired identity is never a personal issue.
+        self.project = OwnerId::Personal;
+        self.route = Route::inbox();
+        self.entered()
     }
 
     /// A stale route cannot direct actions to another owner.
@@ -1115,10 +1115,11 @@ impl HeadlessWorkspace {
     }
 
     pub fn open_active(&mut self, run: &RunId) -> Vec<WorkspaceEvent> {
-        let Some(project) = self.run(run).map(|view| view.project) else {
+        if !self.run(run).is_some_and(|view| {
+            self.synced.catalog.owner(view.project).is_some()
+        }) {
             return Vec::new();
-        };
-        self.project = project;
+        }
         self.navigate(Route::Run(run.clone()))
     }
 
@@ -1137,17 +1138,20 @@ impl HeadlessWorkspace {
     }
 
     pub fn select_project(&mut self, id: &OwnerId) -> Vec<WorkspaceEvent> {
-        self.project = *id;
-        if self.screen_project().as_ref() != Some(id) {
-            if matches!(self.route, Route::Inbox { .. }) {
-                self.route = Route::inbox();
-                self.entered()
-            } else {
-                self.navigate(Route::inbox())
-            }
-        } else {
+        if self.synced.catalog.owner(*id).is_none() {
+            return Vec::new();
+        }
+        if self.screen_project() == Some(*id) {
+            self.project = *id;
             self.sync_composer_draft();
-            Vec::new()
+            return Vec::new();
+        }
+        if matches!(self.route, Route::Inbox { .. }) {
+            self.project = *id;
+            self.route = Route::inbox();
+            self.entered()
+        } else {
+            self.push_route(Route::inbox(), *id)
         }
     }
 
@@ -1736,6 +1740,72 @@ mod inbox_scope_tests {
         run.status = RunStatus::Running;
         run.items.push(Item::Text("Waiting for reply".into()));
         run
+    }
+
+    #[test]
+    fn back_restores_the_owner_of_the_issue_and_its_draft() {
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
+        ws.navigate(Route::issue("is-7"));
+        ws.edit_composer(2, |f| f.set_text("personal draft"))
+            .unwrap();
+        ws.select_project(&docbert());
+        ws.navigate(Route::issue("is-7"));
+        ws.edit_composer(3, |f| f.set_text("agent draft")).unwrap();
+        ws.go_back();
+        assert_eq!(ws.project, docbert());
+        assert_eq!(ws.route(), &Route::inbox());
+        ws.go_back();
+        assert_eq!(ws.route(), &Route::issue("is-7"));
+        assert_eq!(ws.project, OwnerId::Personal);
+        assert_eq!(ws.fields.composer.text(), "personal draft");
+    }
+
+    #[test]
+    fn opening_a_peer_run_preserves_the_owner_of_active_work_in_history() {
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
+        ws.apply(
+            &HostUpdate::Run(Box::new(waiting_run("peer", docbert(), None))),
+            2,
+        );
+        ws.navigate(Route::Active);
+        ws.open_active(&run_id("peer"));
+        assert_eq!(ws.project, docbert());
+        assert_eq!(ws.route(), &Route::run_id("peer"));
+        ws.go_back();
+        assert_eq!(ws.route(), &Route::Active);
+        assert_eq!(ws.project, OwnerId::Personal);
+    }
+
+    #[test]
+    fn selecting_an_unlisted_agent_keeps_the_screen_and_draft() {
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
+        ws.navigate(Route::NewRun);
+        ws.edit_composer(2, |f| f.set_text("a personal change"))
+            .unwrap();
+        let unknown = heiko_ui_plugin::agents::AgentId::allocate().scope();
+        assert!(ws.select_project(&unknown).is_empty());
+        assert_eq!(ws.project, OwnerId::Personal);
+        assert_eq!(ws.route(), &Route::NewRun);
+        assert_eq!(ws.fields.composer.text(), "a personal change");
+    }
+
+    #[test]
+    fn losing_an_owner_cannot_reinterpret_its_issue_as_personal() {
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(&HostUpdate::catalog(catalog_two_projects()), 1);
+        ws.select_project(&docbert());
+        ws.navigate(Route::issue("is-7"));
+        ws.navigate(Route::issue("is-8"));
+        let mut without_agent = catalog_two_projects();
+        without_agent.owners.as_mut().unwrap().agents.clear();
+        ws.apply(&HostUpdate::catalog(without_agent), 2);
+        assert_eq!(ws.project, OwnerId::Personal);
+        assert_eq!(ws.route(), &Route::inbox());
+        ws.go_back();
+        assert_eq!(ws.route(), &Route::inbox());
     }
 
     #[test]
