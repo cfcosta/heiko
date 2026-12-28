@@ -570,6 +570,7 @@ impl ProjectList {
 
     /// Removes the project from the switcher, or lists it again. Says
     /// whether there is such a project.
+    #[cfg(test)]
     pub(super) fn hide_project(
         &mut self,
         id: &ProjectId,

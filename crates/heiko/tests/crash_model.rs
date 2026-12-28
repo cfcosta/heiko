@@ -1188,7 +1188,6 @@ impl Machine {
         let life = self.life.as_ref().unwrap();
         let host = &life.host;
         let catalog = host.block_on(host.catalog());
-        let home = host.project_of(REPO).expect("listed");
         let ids: Vec<ProjectId> = catalog
             .projects
             .iter()
@@ -1202,26 +1201,17 @@ impl Machine {
             .filter(|repo| repo.kind.is_none() && repo.name != REPO)
             .map(|repo| repo.name.clone())
             .collect();
-        match tc.draw(gs::integers::<u8>().max_value(3)) {
+        match tc.draw(gs::integers::<u8>().max_value(2)) {
             0 => {
-                if project == home {
-                    tc.reject();
-                }
-                let _ = host.hide_project_crdt(project.as_str(), None);
-                host.block_on(host.save_crdt()).unwrap();
-                host.block_on(host.hide_project(&project)).unwrap();
-            }
-            1 => {
                 self.next += 1;
                 let name = format!("named {}", self.next);
                 host.block_on(host.rename_project(&project, &name)).unwrap();
             }
-            2 => {
+            1 => {
                 if others.is_empty() {
                     tc.reject();
                 }
                 let repo = tc.draw(gs::sampled_from(others));
-                // Refused for a project's last repository: no change.
                 let _ = host.block_on(host.remove_repo(&repo));
             }
             _ => {

@@ -197,11 +197,6 @@ fn show_catalogs(
     let out = out.clone();
     host.runtime.spawn(async move {
         let mut signed_in = None;
-        // The hidden projects every interface was last told of: the
-        // ones they had as they attached, at first.
-        let mut hidden = host_weak
-            .upgrade()
-            .map(|host| host.crdt_state().hidden_projects);
         loop {
             let changed = tokio::select! {
                 biased;
@@ -214,20 +209,6 @@ fn show_catalogs(
             let Some(catalog) = catalogs.borrow_and_update().clone() else {
                 continue;
             };
-            // A project listed again leaves every interface's hidden
-            // set before the catalog that shows it: an interface marks
-            // hidden what its set holds, whatever the catalog says.
-            let now = host_weak
-                .upgrade()
-                .map(|host| host.crdt_state().hidden_projects);
-            if now.is_some() && now != hidden {
-                hidden.clone_from(&now);
-                let delta = heiko_ui_state::class_a::ClassAState {
-                    hidden_projects: now.unwrap_or_default(),
-                    ..Default::default()
-                };
-                send_update(&out, HostUpdate::ClassADelta(Box::new(delta)));
-            }
             let signing = catalog.pull_requests;
             if out
                 .send(HostOut::Update(HostUpdate::catalog(catalog)))

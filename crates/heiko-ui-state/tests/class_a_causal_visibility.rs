@@ -25,7 +25,6 @@ use serde_json::{Value, json};
 enum FieldOp {
     SetUi { key: String, val: i64, hlc: Hlc },
     SetClosed { run: String, closed: bool, hlc: Hlc },
-    HideProject { project: String },
 }
 
 #[derive(Debug, Clone)]
@@ -43,7 +42,6 @@ struct HistoryEntry {
 struct OracleView {
     ui: BTreeMap<String, i64>,
     closed: BTreeSet<String>,
-    hidden_projects: BTreeSet<String>,
 }
 
 fn eval_oracle(
@@ -52,7 +50,6 @@ fn eval_oracle(
 ) -> OracleView {
     let mut ui_best: BTreeMap<String, (Hlc, i64)> = BTreeMap::new();
     let mut closed_best: BTreeMap<String, (Hlc, bool)> = BTreeMap::new();
-    let mut hidden_projects: BTreeSet<String> = BTreeSet::new();
 
     for &idx in delivered {
         match &history[idx].op {
@@ -71,9 +68,6 @@ fn eval_oracle(
                     closed_best.insert(run.clone(), (*hlc, *closed));
                 }
             }
-            FieldOp::HideProject { project } => {
-                hidden_projects.insert(project.clone());
-            }
         }
     }
 
@@ -83,7 +77,6 @@ fn eval_oracle(
             .into_iter()
             .filter_map(|(k, (_, is_closed))| is_closed.then_some(k))
             .collect(),
-        hidden_projects,
     }
 }
 
@@ -119,14 +112,6 @@ fn assert_workspace_matches_oracle(
     assert_eq!(
         actual_closed, oracle.closed,
         "projected closed runs mismatch"
-    );
-
-    // Check `hidden_projects` AwSet.
-    let actual_hidden: BTreeSet<String> =
-        ws.synced.crdt.hidden_projects.iter().cloned().collect();
-    assert_eq!(
-        actual_hidden, oracle.hidden_projects,
-        "hidden_projects mismatch"
     );
 }
 
@@ -250,7 +235,7 @@ fn class_a_causal_visibility_and_sec_recovery_against_history_oracle(
         let hlc = host_clock.tick_wall(WallNanos::from_nanos(wall_ns));
         // Causal base: every previous op on this writer happened-before `step`.
         let deps: Vec<usize> = (0..step).collect();
-        let (op, delta) = match tc.draw(gs::integers::<u8>().max_value(2)) {
+        let (op, delta) = match tc.draw(gs::integers::<u8>().max_value(1)) {
             0 => {
                 let key = format!("k{}", step % 5);
                 let val = (step as i64) + 1;
@@ -263,7 +248,7 @@ fn class_a_causal_visibility_and_sec_recovery_against_history_oracle(
                 );
                 (FieldOp::SetUi { key, val, hlc }, d)
             }
-            1 => {
+            _ => {
                 let run = format!("r{}", step % 3);
                 let closed = tc.draw(gs::booleans());
                 let d = host_ws.synced.crdt.set_closed(
@@ -273,12 +258,6 @@ fn class_a_causal_visibility_and_sec_recovery_against_history_oracle(
                     hlc,
                 );
                 (FieldOp::SetClosed { run, closed, hlc }, d)
-            }
-            _ => {
-                let project = format!("proj{}", step % 3);
-                let d =
-                    host_ws.synced.crdt.hide_project(project.clone(), host_id);
-                (FieldOp::HideProject { project }, d)
             }
         };
         history.push(HistoryEntry { op, deps, delta });

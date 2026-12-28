@@ -12,7 +12,6 @@
 //! - `closed`: per-run closed toggle `run_id -> bool` (`CloseRun` vs `Say`).
 //! - `model_defaults`: per-agent default model `agent -> ModelChoice`.
 //! - `model_hidden`: per-model hidden toggle `model_id -> bool`.
-//! - `hidden_projects`: observed-remove add-wins set of hidden project ids.
 //!   `(run_id, plugin, subkey) -> Value` so stale offline edits never
 //!   overwrite newer ones.
 
@@ -27,7 +26,7 @@ use heiko_crdt::{
     dot::{Hlc, HlcClock, ReplicaId},
     egwalker::DraftSlot,
     store::JoinSemilattice,
-    types::{AwSet, CausalLwwMap},
+    types::CausalLwwMap,
 };
 use heiko_ui_plugin::{UiEvent, UiState};
 use serde::{Deserialize, Serialize};
@@ -131,8 +130,6 @@ pub struct ClassAState {
     pub model_defaults: CausalLwwMap<String, ModelChoice>,
     #[n(4)]
     pub model_hidden: CausalLwwMap<String, bool>,
-    #[n(5)]
-    pub hidden_projects: AwSet<String>,
 }
 
 impl ClassAState {
@@ -146,12 +143,10 @@ impl ClassAState {
             && self.closed.is_empty()
             && self.model_defaults.is_empty()
             && self.model_hidden.is_empty()
-            && self.hidden_projects.is_empty()
             && self.ui.context().is_empty()
             && self.closed.context().is_empty()
             && self.model_defaults.context().is_empty()
             && self.model_hidden.context().is_empty()
-            && self.hidden_projects.context().is_empty()
     }
 
     /// Maximum [`Hlc`] across all live entries, for advancing a receiver's
@@ -285,30 +280,6 @@ impl ClassAState {
         }
     }
 
-    /// Marks the project `project`, by id, hidden in the add-wins set and
-    /// returns the minimal delta.
-    pub fn hide_project(
-        &mut self,
-        project: impl Into<String>,
-        replica: ReplicaId,
-    ) -> Self {
-        let delta = self.hidden_projects.insert(project.into(), replica);
-        Self {
-            hidden_projects: AwSet::from_delta(delta),
-            ..Self::default()
-        }
-    }
-
-    /// Removes `project` from the hidden set (e.g. re-added) and returns the
-    /// minimal zero-tombstone delta.
-    pub fn show_project(&mut self, project: &str) -> Self {
-        let delta = self.hidden_projects.remove(&project.to_owned());
-        Self {
-            hidden_projects: AwSet::from_delta(delta),
-            ..Self::default()
-        }
-    }
-
     /// Returns the winning non-draft UI value for `(plugin, key)`, if any.
     pub fn ui_value(&self, plugin: &str, key: &str) -> Option<Option<&Value>> {
         self.ui
@@ -345,17 +316,6 @@ impl ClassAState {
                 key: key.clone(),
                 value: slot.as_str().map(|s| Value::String(s.to_owned())),
             });
-        }
-    }
-
-    /// Marks hidden in `catalog` each project the CRDT's hidden set
-    /// holds: a catalog sent before the hiding reached the computer does
-    /// not show the project again.
-    pub fn project_hidden(&self, catalog: &mut crate::catalog::Catalog) {
-        for project in &mut catalog.projects {
-            if self.hidden_projects.contains(&project.id.0) {
-                project.hidden = true;
-            }
         }
     }
 
@@ -407,7 +367,6 @@ impl JoinSemilattice for ClassAState {
         self.closed.join(other.closed);
         self.model_defaults.join(other.model_defaults);
         self.model_hidden.join(other.model_hidden);
-        self.hidden_projects.join(other.hidden_projects);
     }
 }
 
@@ -501,7 +460,7 @@ mod tests {
             let wall: u64 = tc.draw(gs::integers().min_value(1).max_value(50));
             let stamp = clock.tick(wall);
             let rep = clock.replica();
-            match tc.draw(gs::integers::<u8>().max_value(4)) {
+            match tc.draw(gs::integers::<u8>().max_value(3)) {
                 0 => {
                     let key = tc.draw(gs::sampled_from(vec![
                         "draft.name".to_owned(),
@@ -553,7 +512,7 @@ mod tests {
                         stamp,
                     );
                 }
-                3 => {
+                _ => {
                     let id = tc.draw(gs::sampled_from(vec![
                         "m1".to_owned(),
                         "m2".to_owned(),
@@ -564,17 +523,6 @@ mod tests {
                         rep,
                         stamp,
                     );
-                }
-                _ => {
-                    let repo = tc.draw(gs::sampled_from(vec![
-                        "repo-a".to_owned(),
-                        "repo-b".to_owned(),
-                    ]));
-                    if tc.draw(gs::booleans()) {
-                        state.hide_project(repo, rep);
-                    } else {
-                        state.show_project(&repo);
-                    }
                 }
             }
         }

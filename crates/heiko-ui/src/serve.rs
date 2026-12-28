@@ -444,44 +444,6 @@ mod tests {
 
     use super::*;
 
-    /// The phone model's case at the server's copy: a project hidden
-    /// at the computer, then listed again by a repository the host adds
-    /// to it, is listed in what phones that come back are sent, and
-    /// left the hidden set they join.
-    #[test]
-    fn a_project_listed_again_by_a_new_repository_leaves_the_hidden_set() {
-        use heiko_ui_state::{
-            catalog::{Project, Repo},
-            class_a::ClassAState,
-        };
-        let mut headless = HeadlessState::empty(ReplicaId::from_bytes([1; 16]));
-        let r0 = Repo::new("p-r0", "/home/p/p-r0").in_project("p");
-        let mut catalog = Catalog::default();
-        catalog.repos.push(r0.clone());
-        catalog
-            .projects
-            .push(Project::new("p", "p", [r0.id.clone()]));
-        headless.apply(&HostUpdate::catalog(catalog));
-        let hide = ClassAState::new()
-            .hide_project("p", ReplicaId::from_bytes([2; 16]));
-        headless.apply(&HostUpdate::ClassADelta(Box::new(hide)));
-        assert!(headless.synced.catalog.projects[0].hidden);
-        let added = Repo::new("p-r1", "/home/p/p-r1").in_project("p");
-        let project = Project::new("p", "p", [r0.id.clone(), added.id.clone()]);
-        headless.apply(&HostUpdate::Repo {
-            project,
-            repo: Box::new(added),
-        });
-        assert!(!headless.synced.catalog.projects[0].hidden);
-        assert!(
-            !headless
-                .synced
-                .crdt
-                .hidden_projects
-                .contains(&"p".to_owned())
-        );
-    }
-
     #[test]
     fn parse_listen_handles_ip_only_and_ip_with_port() {
         assert_eq!(
@@ -1321,14 +1283,7 @@ mod tests {
                         );
                     }
                 }
-                // 8: Hide project via ClassADelta then re-list via Repo.
                 8 => {
-                    let hide =
-                        ClassAState::new().hide_project("proj", remote_rep);
-                    h.apply_update(
-                        "hide project",
-                        HostUpdate::ClassADelta(Box::new(hide)),
-                    );
                     let r_new = Repo::new(
                         format!("extra-{step}"),
                         format!("/repos/extra-{step}"),

@@ -65,8 +65,7 @@ fn project_event(event: &WorkspaceEvent) -> Result<Value, serde_json::Error> {
         | WorkspaceEvent::CloseRun { class_a, .. }
         | WorkspaceEvent::Say { class_a, .. }
         | WorkspaceEvent::SetDefaultModel { class_a, .. }
-        | WorkspaceEvent::HideModel { class_a, .. }
-        | WorkspaceEvent::HideProject { class_a, .. } => class_a.as_mut(),
+        | WorkspaceEvent::HideModel { class_a, .. } => class_a.as_mut(),
         _ => None,
     };
     if let Some(class_a) = class_a {

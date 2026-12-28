@@ -439,7 +439,6 @@ impl Host {
         };
         self.save_list().await?;
         let name = listed.name.clone();
-        self.show_project_of_repo(&name).await;
         self.repo_entry(&name)
     }
 
@@ -489,28 +488,6 @@ impl Host {
             project.plugins = self.registered_project_data(&ctx).await;
         }
         project
-    }
-
-    /// Lists the project of the repository `name` again when it was
-    /// removed: in the list, and in the hidden set every interface
-    /// shares.
-    async fn show_project_of_repo(&self, name: &str) {
-        let project = {
-            let mut cat = self.catalog_state();
-            let list = &mut cat.list;
-            let Some(id) = list.repo(name).map(|listed| listed.id.clone())
-            else {
-                return;
-            };
-            list.show_project_of(&id);
-            list.project_of(&id).map(|project| project.id.clone())
-        };
-        if let Some(project) = project {
-            let _ = self.show_project_crdt(&project.0);
-            if let Err(error) = self.save_crdt().await {
-                eprintln!("heiko-ui: cannot save CRDT state: {error:#}");
-            }
-        }
     }
 
     /// The repositories the forge's sign-in reaches, for setup to pick
@@ -725,9 +702,6 @@ impl Host {
             cat.checkouts.remove(&id);
             return Err(NotAdded::Failed(error));
         }
-        // Added into a project hidden before, it shows the project
-        // again, for every interface too.
-        self.show_project_of_repo(&name).await;
         self.catalog_changed();
         self.repo_entry(&name).map_err(NotAdded::Failed)
     }
@@ -757,7 +731,6 @@ impl Host {
             let id = listed.id.clone();
             list.relist_into(&id, name, was_shown, into);
         }
-        self.show_project_of_repo(name).await;
         self.save_list().await?;
         self.catalog_changed();
         self.repo_entry(name)
@@ -918,13 +891,6 @@ impl Host {
             .iter()
             .find(|listed| listed.name == name)
             .and_then(|listed| listed.source.forge().map(str::to_owned))
-    }
-
-    /// Stops listing a project. Its repositories' checkouts and its runs
-    /// stay, and History still names it.
-    pub async fn hide_project(&self, id: &ProjectId) -> anyhow::Result<()> {
-        self.catalog_state().list.hide_project(id, true);
-        self.save_list().await
     }
 
     /// Gives the project another name. Its id, and with it every

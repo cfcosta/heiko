@@ -356,20 +356,6 @@ pub(super) fn handle_workspace_event(
                 },
             );
         }
-        WorkspaceEvent::HideProject { project, .. } => {
-            let delta =
-                ctx.host.hide_project_crdt(&project.0, ctx.incoming.clone());
-            ctx.send(HostUpdate::ClassADelta(Box::new(delta)));
-            ctx.confirm_job(
-                "Could not save the project list",
-                async move |host| {
-                    host.save_crdt().await?;
-                    let hidden = host.hide_project(&project).await;
-                    host.catalog_changed();
-                    hidden
-                },
-            );
-        }
         WorkspaceEvent::CreateProject { name, request } => {
             let Some(operation) = ctx.parse_v4_request(request.as_deref())
             else {

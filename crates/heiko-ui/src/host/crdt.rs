@@ -342,26 +342,6 @@ impl Host {
         delta
     }
 
-    /// Merges a `HideProject` edit into `Host.crdt` and returns the delta
-    /// to broadcast.
-    pub fn hide_project_crdt(
-        &self,
-        project: &str,
-        incoming: Option<(Hlc, Option<ClassAState>)>,
-    ) -> ClassAState {
-        let mut guard = self.crdt.lock().expect("not poisoned");
-        merge_incoming(&mut guard, incoming, |s, r, _| {
-            s.hide_project(project, r)
-        })
-    }
-
-    /// Removes `project` from `Host.crdt.hidden_projects` when a project
-    /// hidden before is listed again, returning the delta to broadcast.
-    pub fn show_project_crdt(&self, project: &str) -> ClassAState {
-        let mut guard = self.crdt.lock().expect("not poisoned");
-        guard.state.show_project(project)
-    }
-
     /// Joins a remote peer's Class A CRDT state into `Host.crdt` during
     /// heartbeat reconciliation, advancing the host HLC and returning
     /// `(changed, full_joined_state)` so the host can persist and reply.
@@ -411,19 +391,6 @@ impl Host {
                     closed.into_iter().map(|id| id.0.to_string()).collect();
                 ids.sort();
                 list.closed = ids;
-                // A project another interface hid while this one was
-                // away is hidden here too.
-                let hidden: Vec<ProjectId> = list
-                    .projects
-                    .iter()
-                    .filter(|project| {
-                        joined.hidden_projects.contains(&project.id.0)
-                    })
-                    .map(|project| project.id.clone())
-                    .collect();
-                for id in hidden {
-                    list.hide_project(&id, true);
-                }
             }
             self.catalog_changed();
         }

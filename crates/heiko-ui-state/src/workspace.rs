@@ -306,13 +306,6 @@ define_workspace_events! {
             5 => request: Option<String>,
             6 => checkout: Option<heiko_ui_plugin::RepoId>,
         },
-        /// Stop listing the project. Its runs and its repositories'
-        /// checkouts stay.
-        4 => HideProject {
-            0 => project: heiko_ui_plugin::ProjectId,
-            #[serde(default, skip_serializing_if = "Option::is_none")]
-            1 => class_a: Option<ClassAStamp>,
-        },
         /// Create a new project with 0 repositories (ADR 0076).
         5 => CreateProject {
             0 => name: String,
@@ -531,8 +524,7 @@ impl WorkspaceEvent {
             | Self::CloseRun { class_a, .. }
             | Self::Say { class_a, .. }
             | Self::SetDefaultModel { class_a, .. }
-            | Self::HideModel { class_a, .. }
-            | Self::HideProject { class_a, .. } => class_a.as_ref()?,
+            | Self::HideModel { class_a, .. } => class_a.as_ref()?,
             _ => return None,
         };
         Some((stamp.stamp, stamp.delta.as_deref().cloned()))

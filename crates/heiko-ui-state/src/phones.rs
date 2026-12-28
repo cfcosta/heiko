@@ -142,7 +142,6 @@ impl PhoneEvent {
             Self::RenameProject { name, .. } => {
                 (format!("Rename a project to {}", quoted(name)), None)
             }
-            Self::HideProject { .. } => ("Hide a project".to_owned(), None),
             Self::SetDefaultModel { agent, .. } => {
                 (format!("Default model of {agent}"), None)
             }

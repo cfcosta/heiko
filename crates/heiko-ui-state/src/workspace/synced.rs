@@ -20,8 +20,7 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplicaRole {
     /// Host computer (`Workspace` on desktop or `HeadlessState` in `heiko serve`):
-    /// folds plugin reports/records via the local UI plugin registry and mints
-    /// host-side Class A CRDT transitions (`show_project`).
+    /// folds plugin reports and records via the local UI plugin registry.
     Computer,
     /// Remote-view phone (`Workspace` with `draws_remote_views()`): applies
     /// pre-folded [`HostUpdate::PluginFolded`] and joins Class A deltas from
@@ -84,7 +83,6 @@ impl Synced {
     fn project_class_a(&mut self) {
         self.crdt.project_ui(&mut self.ui_state);
         self.crdt.project_closed(&mut self.closed);
-        self.crdt.project_hidden(&mut self.catalog);
         self.crdt
             .project_model_settings(&mut self.catalog.models.settings);
     }
@@ -142,18 +140,8 @@ impl Synced {
         self.replace_runs(runs);
     }
 
-    fn add_repo(
-        &mut self,
-        role: ReplicaRole,
-        project: Project,
-        repo: Repo,
-    ) -> Option<ClassAState> {
+    fn add_repo(&mut self, project: Project, repo: Repo) {
         let id = project.id.clone();
-        let delta = if !project.hidden && role == ReplicaRole::Computer {
-            Some(self.crdt.show_project(id.as_str()))
-        } else {
-            None
-        };
         match self.catalog.project_mut(&id) {
             Some(listed) => *listed = project,
             None => self.catalog.projects.push(project),
@@ -164,7 +152,6 @@ impl Synced {
             None => self.catalog.repos.push(repo),
         }
         self.catalog.settle_projects();
-        delta
     }
 
     fn resumed(&mut self, resume: &crate::update::Resumption) -> bool {
@@ -342,12 +329,7 @@ impl Synced {
                 self.retitle(run, title);
             }
             HostUpdate::Repo { project, repo } => {
-                if let Some(delta) =
-                    self.add_repo(role, project.clone(), (**repo).clone())
-                {
-                    out.mirror_updates
-                        .push(HostUpdate::ClassADelta(Box::new(delta)));
-                }
+                self.add_repo(project.clone(), (**repo).clone());
             }
             HostUpdate::Snapshot(synced) => {
                 self.restore(hlc, now, (**synced).clone());

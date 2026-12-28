@@ -605,8 +605,7 @@ fn repositories_are_listed_and_remembered() {
         std::slice::from_ref(&second_project)
     );
     assert_eq!(host.project_of("proj"), Some(first_project.clone()));
-    host.block_on(host.hide_project(&first_project)).unwrap();
-    // A hidden project stays in the catalog, for History to name.
+    host.block_on(host.remove_repo("proj")).unwrap();
     assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
     assert_eq!(shown(&host), ["proj-2"]);
     // Closed conversations are remembered too, until opened again.
@@ -623,10 +622,7 @@ fn repositories_are_listed_and_remembered() {
     let host = on_github(host, remote.path());
     assert_eq!(shown(&host), ["proj-2"]);
     let catalog = host.block_on(host.catalog());
-    assert!(catalog.project(&first_project).unwrap().hidden);
     assert_eq!(catalog.closed_runs, std::slice::from_ref(&first));
-    // Cloning one of a hidden project lists the project again, under
-    // its name and id.
     assert_eq!(
         host.block_on(host.clone_from_forge("a/proj")).unwrap().name,
         "proj"
@@ -689,7 +685,7 @@ fn a_listed_repository_keeps_its_id() {
         Some("b/proj")
     );
     let project = host.project_of("proj").unwrap();
-    host.block_on(host.hide_project(&project)).unwrap();
+    host.block_on(host.remove_repo("proj")).unwrap();
     let again = host.block_on(host.clone_from_forge("a/proj")).unwrap();
     assert_eq!(again.id, a.id, "listed again under its id");
     assert_eq!(again.project, project, "in the project it was in");

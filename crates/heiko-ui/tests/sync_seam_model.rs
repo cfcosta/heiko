@@ -54,9 +54,8 @@ use heiko_remote::{
     wire::{Answer, Hello, VERSION},
 };
 use heiko_ui::mirror::{MirrorReactor, MirrorTarget, from_phone};
-use heiko_ui_plugin::ProjectId;
 use heiko_ui_state::{
-    catalog::{Catalog, Project, Repo},
+    catalog::Catalog,
     class_a::ClassAState,
     class_b::PersistedReplica,
     remote::machine::{
@@ -185,7 +184,7 @@ struct SyncSeamHarness {
 
     // Independent oracle
     oracle_acked_ids: BTreeSet<u64>,
-    oracle_durable_edits: BTreeMap<u64, String>,
+    oracle_durable_edits: BTreeMap<u64, RunId>,
     oracle_last_ack_per_conn: BTreeMap<u64, u64>,
 
     /// What the harness did, in order: printed when an assertion fails.
@@ -220,24 +219,10 @@ impl SyncSeamHarness {
         let mut host_synced = Synced::default();
         let mut host_hlc = HlcClock::new(host_replica);
 
-        // Seed 3 projects so Class A hide/show edits have real targets.
-        let mut catalog = Catalog::default();
-        for idx in 0..3 {
-            let pid = format!("proj-{idx}");
-            let repo =
-                Repo::new(format!("repo-{idx}"), format!("/repos/{idx}"))
-                    .in_project(pid.clone());
-            catalog.projects.push(Project::new(
-                pid.clone(),
-                pid,
-                [repo.id.clone()],
-            ));
-            catalog.repos.push(repo);
-        }
         let _ = host_synced.apply_update(
             &mut host_hlc,
             1_000,
-            &HostUpdate::catalog(catalog),
+            &HostUpdate::catalog(Catalog::default()),
         );
 
         let outbox = Outbox::with_replica(phone_replica);
@@ -759,18 +744,16 @@ impl SyncSeamHarness {
             self.apply_host_update(now, &HostUpdate::ClassADelta(delta));
             return;
         }
-        if let WorkspaceEvent::HideProject { project, class_a } = event {
-            let delta = class_a
-                .as_ref()
-                .and_then(|s| s.delta.as_deref().cloned())
-                .unwrap_or_else(|| {
-                    let replica = self.host_hlc.replica();
-                    ClassAState::new().hide_project(project.0.clone(), replica)
-                });
-            self.apply_host_update(
-                now,
-                &HostUpdate::ClassADelta(Box::new(delta)),
-            );
+        if let WorkspaceEvent::CloseRun {
+            class_a: Some(stamp),
+            ..
+        } = event
+        {
+            let delta = stamp
+                .delta
+                .clone()
+                .expect("phone close carries its mutation");
+            self.apply_host_update(now, &HostUpdate::ClassADelta(delta));
         }
     }
 
@@ -787,34 +770,32 @@ impl SyncSeamHarness {
         self.dispatch_server_actions(actions);
     }
 
-    /// Phone performs a durable Class A edit (hiding a project) via
+    /// Phone performs a durable Class A edit (closing a run) via
     /// `HeadlessWorkspace` + `RemoteMachine`.
-    fn phone_hide_project(&mut self, project_idx: usize) {
+    fn phone_close_run(&mut self, run_idx: usize) {
         if self.phone_machine.credentials().is_none() {
             return;
         }
-        let project = format!("proj-{}", project_idx % 3);
+        let run = RunId(format!("session-{}", run_idx % 3).into());
         let replica = self.phone_machine.outbox().replica();
+        let now = self.tick_hlc();
+        let stamp = Hlc {
+            millis: now,
+            logical: 0,
+            replica,
+        };
         let delta = self
             .phone_ws
             .synced
             .crdt
-            .hide_project(project.clone(), replica);
-        let now = self.tick_hlc();
+            .set_closed(&run, true, replica, stamp);
         let _ = self
             .phone_ws
             .apply(&HostUpdate::ClassADelta(Box::new(delta.clone())), now);
         let step = self.phone_machine.handle(MachineEvent::Workspace(
-            WorkspaceEvent::HideProject {
-                project: ProjectId(project.clone()),
-                class_a: Some(ClassAStamp::new(
-                    Hlc {
-                        millis: now,
-                        logical: 0,
-                        replica,
-                    },
-                    Some(delta),
-                )),
+            WorkspaceEvent::CloseRun {
+                run: run.clone(),
+                class_a: Some(ClassAStamp::new(stamp, Some(delta))),
             },
         ));
         if let Some(assigned_id) = self
@@ -824,7 +805,7 @@ impl SyncSeamHarness {
             .last()
             .and_then(|u| u.id())
         {
-            self.oracle_durable_edits.insert(assigned_id, project);
+            self.oracle_durable_edits.insert(assigned_id, run);
         }
         self.process_machine_step(step);
     }
@@ -1250,15 +1231,15 @@ impl SyncSeamHarness {
 
         // Every durable phone edit must be durably applied on the host.
         let replica = self.phone_machine.outbox().replica();
-        for (&id, project) in &self.oracle_durable_edits {
+        for (&id, run) in &self.oracle_durable_edits {
             assert!(
                 self.persisted_applied_dots
                     .contains_key(&Dot::new(replica, id)),
-                "phone edit {id} ({project}) lost after convergence"
+                "phone edit {id} ({run:?}) lost after convergence"
             );
             assert!(
-                self.host_synced.crdt.hidden_projects.contains(project),
-                "hidden project {project} missing from host CRDT"
+                self.host_synced.crdt.is_closed(run) == Some(true),
+                "closed session {run:?} missing from host CRDT"
             );
         }
 
@@ -1293,7 +1274,7 @@ impl SyncSeamHarness {
 
 #[derive(Debug, Clone, Copy)]
 enum SeamOp {
-    PhoneHideProject(usize),
+    PhoneCloseRun(usize),
     HostUpsertRun(usize),
     DeliverUp,
     DropUp,
@@ -1332,9 +1313,9 @@ fn sync_seam_model_preserves_durability_idempotency_and_convergence(
 ) {
     let ops = tc.draw(
         gs::vecs(gs::sampled_from(vec![
-            SeamOp::PhoneHideProject(0),
-            SeamOp::PhoneHideProject(1),
-            SeamOp::PhoneHideProject(2),
+            SeamOp::PhoneCloseRun(0),
+            SeamOp::PhoneCloseRun(1),
+            SeamOp::PhoneCloseRun(2),
             SeamOp::HostUpsertRun(0),
             SeamOp::HostUpsertRun(1),
             SeamOp::HostUpsertRun(2),
@@ -1401,7 +1382,7 @@ fn run_seam_ops(ops: Vec<SeamOp>) {
     for (step_idx, op) in ops.into_iter().enumerate() {
         h.log(format!("{op:?}"));
         match op {
-            SeamOp::PhoneHideProject(idx) => h.phone_hide_project(idx),
+            SeamOp::PhoneCloseRun(idx) => h.phone_close_run(idx),
             SeamOp::HostUpsertRun(idx) => h.host_upsert_run(idx, step_idx),
             SeamOp::DeliverUp => {
                 h.deliver_next_up();
@@ -1458,7 +1439,7 @@ fn run_seam_ops(ops: Vec<SeamOp>) {
 #[test]
 fn lost_update_after_crossing_edit_reconnects_and_delivers_the_edit() {
     run_seam_ops(vec![
-        SeamOp::PhoneHideProject(0),
+        SeamOp::PhoneCloseRun(0),
         SeamOp::HostUpsertRun(0),
         SeamOp::DeliverDown,
         SeamOp::DropDown,
@@ -1472,8 +1453,8 @@ fn out_of_order_commit_up_holds_ack_until_earlier_dot_commits() {
     while h.deliver_next_down() {}
 
     // Pipeline two durable phone edits (id 1 and id 2).
-    h.phone_hide_project(0);
-    h.phone_hide_project(1);
+    h.phone_close_run(0);
+    h.phone_close_run(1);
     assert!(h.deliver_next_up());
     assert!(h.deliver_next_up());
     assert_eq!(h.pending_host_ups.len(), 2);
@@ -1563,7 +1544,7 @@ fn devices_save_failure_on_hello_rolls_back_and_keeps_secret_usable() {
 fn devices_save_failure_on_commit_up_rolls_back_and_phone_retries_cleanly() {
     let mut h = SyncSeamHarness::settled();
 
-    h.phone_hide_project(0);
+    h.phone_close_run(0);
     assert!(h.deliver_next_up());
 
     // Host persistence fails to save `phones.cbor`: ServerCore must roll back
@@ -1588,7 +1569,7 @@ fn devices_save_failure_on_commit_up_rolls_back_and_phone_retries_cleanly() {
 fn revoke_and_repair_same_replica_never_reexecutes_committed_dots() {
     let mut h = SyncSeamHarness::settled();
 
-    h.phone_hide_project(0);
+    h.phone_close_run(0);
     assert!(h.deliver_next_up());
     assert!(h.commit_pending_up(false, true, true));
     // Drop the Ack so the phone still has the edit in its outbox when revoked!
@@ -1652,45 +1633,43 @@ fn sync_class_a_converges_both_directions_even_when_host_is_ahead() {
 
     // Mutate host Class A directly without broadcasting (simulating dropped delta).
     let host_replica = h.host_hlc.replica();
-    let host_delta = h.host_synced.crdt.hide_project("proj-2", host_replica);
     let now = h.tick_hlc();
+    let run = RunId("session-2".into());
+    let host_delta = h.host_synced.crdt.set_closed(
+        &run,
+        true,
+        host_replica,
+        Hlc {
+            millis: now,
+            logical: 0,
+            replica: host_replica,
+        },
+    );
     let _ = h.host_synced.apply_update(
         &mut h.host_hlc,
         now,
         &HostUpdate::ClassADelta(Box::new(host_delta)),
     );
     h.persisted_host_synced = h.host_synced.clone();
-    assert!(
-        !h.phone_ws
-            .synced
-            .crdt
-            .hidden_projects
-            .contains(&"proj-2".to_owned())
-    );
+    assert!(h.phone_ws.synced.crdt.is_closed(&run).is_none());
 
     // Heartbeat triggers PhoneUp::SyncClassA; MirrorReactor replies with host's
     // ClassADelta even though the phone had nothing new to contribute.
     h.quiesce_and_assert_convergence();
-    assert!(
-        h.phone_ws
-            .synced
-            .crdt
-            .hidden_projects
-            .contains(&"proj-2".to_owned())
-    );
+    assert!(h.phone_ws.synced.crdt.is_closed(&run) == Some(true));
 }
 
 #[test]
 fn reconnect_while_dot_in_flight_deduplicates_and_converges_after_resume() {
     let mut h = SyncSeamHarness::new();
     // Pinned edge case found by the Hegel model:
-    // [PhoneHideProject(0), DeliverUp, DeliverDown, Disconnect]
+    // [PhoneCloseRun(0), DeliverUp, DeliverDown, Disconnect]
     // The phone sends edit #1, host receives it into `in_flight`, phone gets
     // the initial snapshot (recording `FeedCursor`), then disconnects before
     // #1 commits. On resume, `ServerCore` replays empty feed and deduplicates
     // the retried `Up { id: 1 }` against `in_flight`, then flushes `Down::Ack`
     // once #1 commits.
-    h.phone_hide_project(0);
+    h.phone_close_run(0);
     assert!(h.deliver_next_up());
     assert!(h.deliver_next_down());
     h.disconnect_phone();
@@ -1708,12 +1687,12 @@ fn failed_then_recovered_outbox_write_delivers_both_edits_and_survives_restart()
     h.auto_save = false;
     while h.deliver_next_down() {}
 
-    h.phone_hide_project(0);
+    h.phone_close_run(0);
     assert!(h.up_wire.is_empty(), "nothing leaves before its save");
     assert!(h.complete_phone_save(false, false));
     assert!(h.up_wire.is_empty(), "a failed save sends nothing");
 
-    h.phone_hide_project(1);
+    h.phone_close_run(1);
     assert!(h.complete_phone_save(true, false));
     let ids: Vec<u64> =
         h.up_wire.iter().filter_map(|(_, up)| up.id()).collect();
@@ -1732,14 +1711,11 @@ fn failed_then_recovered_outbox_write_delivers_both_edits_and_survives_restart()
 
     h.phone_restart();
     h.quiesce_and_assert_convergence();
-    for project in ["proj-0", "proj-1"] {
-        assert!(
-            h.phone_ws
-                .synced
-                .crdt
-                .hidden_projects
-                .contains(&project.to_owned()),
-            "{project} hidden on the phone after restart"
+    for run in ["session-0", "session-1"] {
+        assert_eq!(
+            h.phone_ws.synced.crdt.is_closed(&RunId(run.into())),
+            Some(true),
+            "{run} closed on the phone after restart"
         );
     }
 }
@@ -1753,10 +1729,10 @@ fn phone_restart_before_save_commits_keeps_only_committed_edits() {
     h.auto_save = false;
     while h.deliver_next_down() {}
 
-    h.phone_hide_project(0);
+    h.phone_close_run(0);
     assert!(h.complete_phone_save(true, false));
     h.up_wire.clear();
-    h.phone_hide_project(1);
+    h.phone_close_run(1);
     h.phone_restart();
     assert_eq!(
         h.oracle_durable_edits.len(),
@@ -1774,7 +1750,7 @@ fn phone_restart_before_save_commits_keeps_only_committed_edits() {
 fn host_restart_between_take_and_commit_replays_the_edit_once() {
     let mut h = SyncSeamHarness::settled();
 
-    h.phone_hide_project(0);
+    h.phone_close_run(0);
     assert!(h.deliver_next_up());
     assert_eq!(h.pending_host_ups.len(), 1, "taken, not committed");
     assert!(
