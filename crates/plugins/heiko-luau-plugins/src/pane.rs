@@ -8,7 +8,7 @@
 //! interface fetches it as a tree of the pane's.
 
 use heiko_ui_plugin::{
-    Handle,
+    Scope,
     ViewCx,
     tree::{Node, Tone},
 };
@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    ActivePackage,
     Declaration,
-    LuauSettings,
     settings::{self, FieldKind},
     ui::LuauPluginsUi,
 };
@@ -34,19 +34,6 @@ const TEXT: &str = "setting/text:";
 
 /// A number field's Enter, after which comes its key; `{ text }`.
 const NUMBER: &str = "setting/number:";
-
-#[derive(Deserialize)]
-struct SetArgs {
-    key: String,
-    #[serde(default)]
-    value: Value,
-}
-
-#[derive(Default, Deserialize)]
-struct TextArgs {
-    #[serde(default)]
-    text: Option<String>,
-}
 
 #[derive(Deserialize)]
 #[serde(tag = "piece", rename_all = "snake_case")]
@@ -136,90 +123,96 @@ fn to_value<T: Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("infallible serialization")
 }
 
-/// How the pane's actions save: the key set, checked, then the plugins'
-/// settings in the scope shown.
-#[derive(Clone)]
-struct Saver {
-    handle: Handle,
-    entry: String,
-    scope: crate::Scope,
-    current: Value,
-    all: LuauSettings,
-    schema: Value,
+struct SettingsPage<'a> {
+    package: ActivePackage<'a>,
+    scope: Scope,
 }
 
-impl Saver {
-    /// Carries out `action` when it is one of the pane's: whether it was.
-    fn act(&self, action: &str, args: &Value) {
-        if action == SET {
-            if let Ok(set) = serde_json::from_value::<SetArgs>(args.clone()) {
-                self.save(&set.key, set.value);
-            }
-            return;
-        }
-        let text = serde_json::from_value::<TextArgs>(args.clone())
-            .ok()
-            .and_then(|args| args.text)
-            .unwrap_or_default();
-        if let Some(key) = action.strip_prefix(TEXT) {
-            self.save(key, Value::String(text));
-            return;
-        }
-        if let Some(key) = action.strip_prefix(NUMBER) {
-            match text.trim().parse::<serde_json::Number>() {
-                Ok(number) => self.save(key, Value::Number(number)),
-                Err(_) => self.reject(format!("`{key}` should be a number")),
-            }
-        }
+impl<'a> SettingsPage<'a> {
+    fn open(view: &ViewCx<'a, LuauPluginsUi>) -> Result<Self, String> {
+        let entry = view
+            .entry()
+            .ok_or("Select a plugin to view its settings.")?;
+        let package = view
+            .data
+            .package(entry)
+            .ok_or_else(|| format!("{entry} does not load."))?;
+        Ok(Self {
+            package,
+            scope: view.scope()?,
+        })
     }
 
-    /// Saves `key` as `new`, when the schema takes it.
-    fn save(&self, key: &str, new: Value) {
-        let next = settings::set_key(&self.current, key, new);
-        match settings::check(&self.schema, &next) {
-            Ok(()) => {
-                let mut all = self.all.clone();
-                all.plugins.insert(self.entry.clone(), next);
-                let rejected = format!("{REJECTED}{}", self.entry);
-                self.handle.set_ui(rejected, None);
-                self.handle.save_settings_in(self.scope, &all);
+    fn values(
+        &self,
+        view: &ViewCx<'_, LuauPluginsUi>,
+    ) -> (Value, Option<String>) {
+        settings::effective(
+            self.package.declaration,
+            view.settings.plugins.get(self.package.name),
+        )
+    }
+}
+
+struct Change<'a> {
+    key: &'a str,
+    value: Value,
+}
+
+impl<'a> Change<'a> {
+    fn parse(action: &'a str, args: &'a Value) -> Result<Self, String> {
+        let (key, value) = if action == SET {
+            (
+                args["key"].as_str().ok_or("Missing setting name")?,
+                args.get("value").ok_or("Missing setting value")?.clone(),
+            )
+        } else {
+            let text = args["text"].as_str().ok_or("Missing setting text")?;
+            if let Some(key) = action.strip_prefix(TEXT) {
+                (key, Value::from(text))
+            } else {
+                let key = action
+                    .strip_prefix(NUMBER)
+                    .ok_or("Unknown setting action")?;
+                let number = text
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("`{key}` should be a number"))?;
+                (key, Value::Number(number))
             }
-            Err(why) => self.reject(why),
+        };
+        if key.split('.').any(str::is_empty) {
+            return Err("Empty setting name".into());
         }
+        Ok(Self { key, value })
     }
 
-    /// Says why a change did not hold.
-    fn reject(&self, why: String) {
-        let rejected = format!("{REJECTED}{}", self.entry);
-        self.handle.set_ui(rejected, Some(Value::String(why)));
+    fn apply(self, current: Value, schema: &Value) -> Result<Value, String> {
+        let next = settings::set_key(current, self.key, self.value);
+        settings::check(schema, &next)?;
+        Ok(next)
     }
 }
 
 /// Rewrites bound settings pieces (`toggle`, `choice`, `field`) in a JSON tree
 /// into standard pieces wired to the pane's save actions.
-fn bind_settings_json(piece: &Value, current: &Value, fields: &str) -> Value {
+fn bind_settings_json(piece: &mut Value, current: &Value, fields: &str) {
     match piece {
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .map(|item| bind_settings_json(item, current, fields))
-                .collect(),
-        ),
-        Value::Object(map) => {
-            let kind =
-                map.get("piece").and_then(Value::as_str).unwrap_or_default();
-            if matches!(kind, "toggle" | "choice" | "field") {
-                return bound_json(piece, current, fields);
-            }
-            let rewritten = map
-                .iter()
-                .map(|(k, v)| {
-                    (k.clone(), bind_settings_json(v, current, fields))
-                })
-                .collect();
-            Value::Object(rewritten)
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| bind_settings_json(item, current, fields)),
+        Value::Object(map)
+            if matches!(
+                map.get("piece").and_then(Value::as_str),
+                Some("toggle" | "choice" | "field")
+            ) =>
+        {
+            *piece = bound_json(piece, current, fields);
         }
-        other => other.clone(),
+        Value::Object(map) => map
+            .values_mut()
+            .for_each(|item| bind_settings_json(item, current, fields)),
+        _ => {}
     }
 }
 
@@ -322,15 +315,10 @@ fn bound_json(piece: &Value, current: &Value, fields: &str) -> Value {
     }
 }
 
-/// A bound piece of a settings page as a [`Node`].
-pub fn bound(piece: &Value, current: &Value, fields: &str) -> Node {
-    Node::piece(&bound_json(piece, current, fields))
-}
-
 /// The form drawn from `declaration`'s schema: each setting with its
 /// label and description, as bound pieces.
-pub fn form(declaration: &Declaration) -> Value {
-    let rows: Vec<Value> = settings::fields(&settings::schema_of(declaration))
+fn form(declaration: &Declaration) -> Value {
+    let rows: Vec<Value> = settings::fields(settings::schema_of(declaration))
         .into_iter()
         .map(|field| {
             let control = match field.kind {
@@ -377,37 +365,25 @@ pub fn form(declaration: &Declaration) -> Value {
     to_value(&PanePiece::Stack { children: rows })
 }
 
-/// The pane of the Luau plugin the view is of, as a tree, and how its
-/// actions save, when it has settings to save.
-fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
-    let Some(entry) = view.entry().map(str::to_owned) else {
-        return (Node::text("Select a plugin to view its settings."), None);
+/// Draws the selected settings without allocating a pending edit.
+pub(crate) fn render(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
+    let page = match SettingsPage::open(view) {
+        Ok(page) => page,
+        Err(message) => return Node::text(message),
     };
-    let Some(declaration) = view
-        .data
-        .plugins
-        .iter()
-        .find(|plugin| plugin.name == entry)
-        .and_then(|plugin| plugin.declaration().cloned())
-    else {
-        return (Node::text(format!("{entry} does not load.")), None);
-    };
-    let secrets = secrets_card(&entry, &declaration);
+    let ActivePackage {
+        name: entry,
+        declaration,
+        ..
+    } = page.package;
+    let secrets = secrets_card(entry, declaration);
     if declaration.settings.is_none() {
-        let card = secrets.unwrap_or_else(|| {
+        return secrets.unwrap_or_else(|| {
             Node::text(format!("{entry} has nothing to set."))
         });
-        return (card, None);
     }
-    let Ok(scope) = view.scope() else {
-        return (Node::text("Invalid settings owner."), None);
-    };
-    let all: LuauSettings = view.settings.clone();
-    let (current, fallback) =
-        settings::effective(&declaration, all.plugins.get(&entry));
-
-    // The tree: the plugin's own page, which the host draws of the
-    // settings shown, else the form.
+    let (current, fallback) = page.values(view);
+    let scope = page.scope;
     let suffix = scope
         .owner()
         .map(|owner| owner.to_string())
@@ -415,16 +391,16 @@ fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
     let fields = format!("luau-settings/{entry}/{suffix}/");
     let body = if declaration.hooks.settings_view {
         let fetch = to_value(&crate::Fetch::Settings {
-            plugin: entry.clone(),
-            settings: current.clone(),
-            fields: fields.clone(),
+            plugin: entry.to_owned(),
+            settings: current,
+            fields: fields
         });
         Node::Fetched {
             key: heiko_ui_plugin::client_surface::canonical_digest(&fetch),
             fetch,
         }
     } else {
-        settings_view(Ok(form(&declaration)), &current, &fields)
+        settings_view(Ok(form(declaration)), &current, &fields)
     };
     let rejected = view
         .ui_value(&format!("{REJECTED}{entry}"))
@@ -438,15 +414,7 @@ fn pane(view: &mut ViewCx<'_, LuauPluginsUi>) -> (Node, Option<Saver>) {
             .map(|why| Node::toned(why, Tone::Warn, false)),
     );
     children.extend(secrets);
-    let saver = Saver {
-        handle: view.handle.clone(),
-        entry,
-        scope,
-        current,
-        all,
-        schema: settings::schema_of(&declaration),
-    };
-    (Node::card(children), Some(saver))
+    Node::card(children)
 }
 
 /// The answer to an [`crate::Fetch::Settings`]: the plugin's settings page
@@ -458,7 +426,10 @@ pub fn settings_view(
     fields: &str,
 ) -> Node {
     match page {
-        Ok(tree) => Node::piece(&bind_settings_json(&tree, current, fields)),
+        Ok(mut tree) => {
+            bind_settings_json(&mut tree, current, fields);
+            Node::piece(&tree)
+        }
         Err(error) => Node::toned(
             format!("Its settings page failed: {error}"),
             Tone::Bad,
@@ -498,15 +469,32 @@ fn secrets_card(entry: &str, declaration: &Declaration) -> Option<Node> {
     Some(Node::card(children))
 }
 
-/// The pane of the Luau plugin `entry`.
-pub fn render(view: &mut ViewCx<'_, LuauPluginsUi>) -> Node {
-    pane(view).0
-}
-
-/// Saves a change from the settings pane.
-pub fn act(action: &str, args: &Value, view: &mut ViewCx<'_, LuauPluginsUi>) {
-    if let (_, Some(saver)) = pane(view) {
-        saver.act(action, args);
+/// Save only the selected package, without re-rendering its page.
+pub(crate) fn act(
+    action: &str,
+    args: &Value,
+    view: &ViewCx<'_, LuauPluginsUi>,
+) {
+    let Ok(page) = SettingsPage::open(view) else {
+        return;
+    };
+    let ActivePackage {
+        name, declaration, ..
+    } = page.package;
+    if declaration.settings.is_none() {
+        return;
+    }
+    let rejected = format!("{REJECTED}{name}");
+    match Change::parse(action, args).and_then(|change| {
+        change.apply(page.values(view).0, settings::schema_of(declaration))
+    }) {
+        Ok(next) => {
+            let mut all = view.settings.clone();
+            all.plugins.insert(name.to_owned(), next);
+            view.handle.set_ui(rejected, None);
+            view.handle.save_settings_in(page.scope, &all);
+        }
+        Err(why) => view.handle.set_ui(rejected, Some(Value::String(why))),
     }
 }
 
@@ -519,6 +507,34 @@ mod tests {
     /// The host's page comes back with its bound pieces as the pane's,
     /// of the settings it was drawn of: a toggle a switch that flips its
     /// key, a field an input under the pane's ids; a failure says why.
+    #[test]
+    fn missing_input_never_clears_a_saved_setting() {
+        for (action, args) in [
+            ("setting/text:name", json!({})),
+            ("setting/number:limits.max", json!({"text":"NaN"})),
+            (SET, json!({"key":"x"})),
+            (SET, json!({"key":"limits..max","value":2})),
+        ] {
+            assert!(Change::parse(action, &args).is_err());
+        }
+        let schema =
+            json!({"type":"object","properties":{"name":{"type":"string"}}});
+        let current = json!({"name":"Ada"});
+        assert_eq!(
+            Change::parse("setting/text:name", &json!({"text":""}))
+                .unwrap()
+                .apply(current.clone(), &schema)
+                .unwrap(),
+            json!({"name":""})
+        );
+        assert!(
+            Change::parse("setting/number:name", &json!({"text":"7"}))
+                .unwrap()
+                .apply(current, &schema)
+                .is_err()
+        );
+    }
+
     #[test]
     fn a_settings_page_comes_back_bound() {
         use heiko_ui_client::plan::{ButtonVariant, Node as PlanNode};

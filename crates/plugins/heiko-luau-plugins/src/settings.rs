@@ -98,7 +98,7 @@ pub fn effective(
         }
         _ => saved.clone(),
     };
-    match check(&schema_of(declaration), &value) {
+    match check(schema_of(declaration), &value) {
         Ok(()) => (value, None),
         Err(why) => (
             defaults,
@@ -108,32 +108,25 @@ pub fn effective(
 }
 
 /// The plugin's settings schema, or none.
-pub fn schema_of(declaration: &Declaration) -> Value {
+pub fn schema_of(declaration: &Declaration) -> &Value {
     declaration
         .settings
         .as_ref()
         .and_then(|settings| settings.get("schema"))
-        .cloned()
-        .unwrap_or(Value::Null)
+        .unwrap_or(&Value::Null)
 }
 
 /// `value` with `key` (dotted: `limits.max`) set to `new`, making the
 /// tables on its way.
-pub fn set_key(value: &Value, key: &str, new: Value) -> Value {
-    let mut value = value.clone();
+pub fn set_key(mut value: Value, key: &str, new: Value) -> Value {
     let mut at = &mut value;
-    let mut parts = key.split('.').peekable();
-    while let Some(part) = parts.next() {
+    for part in key.split('.') {
         if !at.is_object() {
             *at = Value::Object(Map::new());
         }
-        let object = at.as_object_mut().expect("made an object above");
-        if parts.peek().is_none() {
-            object.insert(part.to_owned(), new);
-            break;
-        }
-        at = object.entry(part.to_owned()).or_insert(Value::Null);
+        at = &mut at[part];
     }
+    *at = new;
     value
 }
 
@@ -337,7 +330,7 @@ mod tests {
             [tc.draw(gs::integers::<usize>().max_value(all.len() - 1))]
         .clone();
         let new = json!(tc.draw(gs::integers::<i32>()));
-        let after = set_key(&before, &key.join("."), new.clone());
+        let after = set_key(before.clone(), &key.join("."), new.clone());
         assert_eq!(get_key(&after, &key.join(".")), &new);
         for other in &all {
             let on_its_way = other.len() <= key.len() && key.starts_with(other);
