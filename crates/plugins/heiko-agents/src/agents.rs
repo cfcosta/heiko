@@ -990,11 +990,21 @@ impl Agents {
             Act::Dismiss { agent, notice } => {
                 self.dismiss(agent, &notice).await?;
             }
-            Act::Unschedule { agent, name } => {
-                anyhow::ensure!(
-                    self.unschedule(agent, &name).await?,
-                    "{agent} has nothing scheduled as {name}"
-                );
+            Act::Unschedule { agent, schedule } => {
+                self.0
+                    .store
+                    .transact(agent, |kept| {
+                        let removed = kept
+                            .scheduled
+                            .extract_if(.., |_, item| item.id == schedule)
+                            .next();
+                        anyhow::ensure!(
+                            removed.is_some(),
+                            "That schedule changed or already ended. Check the current list."
+                        );
+                        Ok(())
+                    })
+                    .await?;
             }
             Act::Pause { agent } => {
                 self.0

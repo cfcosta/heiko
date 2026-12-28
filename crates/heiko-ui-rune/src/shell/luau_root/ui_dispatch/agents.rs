@@ -7,8 +7,10 @@
 use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
+use heiko_ui_client::bridge::state::agents::{Cancellation, WakePlacement};
 use heiko_ui_plugin::{
-    client_surface::OperationId,
+    agents::{AgentId, ScheduleId},
+    client_surface::{OperationId, PluginActionFinished},
     tree::draft_key,
     wire_dto::agents::{PLUGIN as AGENTS_PLUGIN, StatusData},
 };
@@ -151,46 +153,75 @@ pub(super) fn apply(
         }
 
         // 4. agent_wakes
-        C::AgentWakesOpenFull { project_id } => {
-            apply_wakes_open_full(state, &project_id);
-        }
-        C::AgentWakesBack => {
-            let live = state.with_workspace(|ws| {
-                let (placement, agent, _) =
-                    st::wakes_active_placement(ws, &ph::read_overview(ws)?)?;
-                (placement == "full_page" && ws.can_go_back()).then_some(agent)
-            });
-            if let Some(agent) = live {
-                clear_wake_confirm(state, &agent);
-                state.update_workspace(|ws| ((), ws.go_back()));
-            }
-        }
-        C::AgentWakesRequestUnschedule { agent, name } => {
-            if let Some(revision) = live_wake_row_revision(state, &agent, &name)
-            {
-                ph::local_ui_set(
-                    state,
-                    st::WAKES_UI_NAMESPACE,
-                    st::wake_confirm_key(&agent),
-                    &st::WakeConfirmState {
-                        agent,
-                        name,
-                        revision,
-                    },
+        C::AgentWakesOpenFull { agent } => {
+            if live_wakes(state, |placement, live| {
+                placement == WakePlacement::InspectorPreview && live.id == agent
+            }) {
+                clear_wake_confirm(state);
+                DispatchCx { state }.nav_plugin(
+                    AGENTS_PLUGIN,
+                    st::AGENTS_OVERVIEW_PAGE,
+                    BTreeMap::from([
+                        (
+                            heiko_ui_state::route::PROJECT_PARAM.to_owned(),
+                            agent.scope().to_string(),
+                        ),
+                        (
+                            st::SECTION_PARAM.to_owned(),
+                            st::WAKES_SECTION.to_owned(),
+                        ),
+                    ]),
                 );
             }
         }
-        C::AgentWakesCancelConfirm => {
-            let agent = state.with_workspace(|ws| {
-                st::wakes_active_placement(ws, &ph::read_overview(ws)?)
-                    .map(|(_, a, _)| a)
-            });
-            if let Some(agent) = agent {
-                clear_wake_confirm(state, &agent);
+        C::AgentWakesBack => {
+            if live_wakes(state, |placement, _| {
+                placement == WakePlacement::FullPage
+            }) && state.with_workspace(|ws| ws.can_go_back())
+            {
+                clear_wake_confirm(state);
+                state.update_workspace(|ws| ((), ws.go_back()));
             }
         }
-        C::AgentWakesConfirmUnschedule { agent, name } => {
-            apply_wakes_confirm_unschedule(state, &agent, &name);
+        C::AgentWakesRequestUnschedule { agent, schedule } => {
+            let target = (agent, schedule);
+            if live_schedule(state, target)
+                && !matches!(
+                    state.cancellations.get(&target),
+                    Some(Cancellation::Pending { .. })
+                )
+            {
+                clear_wake_confirm(state);
+                state.cancellations.insert(target, Cancellation::Confirming);
+            }
+        }
+        C::AgentWakesCancelConfirm { agent, schedule } => {
+            let target = (agent, schedule);
+            if matches!(
+                state.cancellations.get(&target),
+                Some(Cancellation::Confirming)
+            ) {
+                state.cancellations.remove(&target);
+            }
+        }
+        C::AgentWakesConfirmUnschedule { agent, schedule } => {
+            let target = (agent, schedule);
+            if matches!(
+                state.cancellations.get(&target),
+                Some(Cancellation::Confirming)
+            ) && live_schedule(state, target)
+            {
+                let request = OperationId::new();
+                state
+                    .cancellations
+                    .insert(target, Cancellation::Pending { request });
+                ph::emit_plugin_act_with_request(
+                    state,
+                    AGENTS_PLUGIN,
+                    json!({"act":"unschedule","agent":agent,"schedule":schedule}),
+                    Some(request),
+                );
+            }
         }
     }
 }
@@ -353,102 +384,35 @@ fn apply_agent_panel_act(state: &mut RuneShellState, agent: &str, act: &str) {
 // 4. agent_wakes
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct WakePendingUnschedule {
-    agent: String,
-    name: String,
-}
+type Target = (AgentId, ScheduleId);
+pub(crate) type Cancellations = BTreeMap<Target, Cancellation>;
 
-fn clear_wake_confirm(state: &mut RuneShellState, agent: &str) {
-    ph::local_ui_remove(
-        state,
-        st::WAKES_UI_NAMESPACE,
-        &st::wake_confirm_key(agent),
-    );
-}
-
-fn apply_wakes_open_full(state: &mut RuneShellState, project_id: &str) {
-    let live = state.with_workspace(|ws| {
-        st::wakes_active_placement(ws, &ph::read_overview(ws)?)
-    });
-    let Some(("inspector_preview", agent_name, live_pid)) = live else {
-        return;
-    };
-    if live_pid.is_empty() || live_pid != project_id {
-        return;
-    }
-    clear_wake_confirm(state, &agent_name);
-    DispatchCx { state }.nav_plugin(
-        AGENTS_PLUGIN,
-        st::AGENTS_OVERVIEW_PAGE,
-        BTreeMap::from([
-            ("project".to_owned(), project_id.to_owned()),
-            (st::SECTION_PARAM.to_owned(), st::WAKES_SECTION.to_owned()),
-        ]),
-    );
-}
-
-fn live_wake_row_revision(
+fn live_wakes(
     state: &RuneShellState,
-    agent: &str,
-    name: &str,
-) -> Option<String> {
-    if ph::local_ui_get::<st::WakePendingItemState>(
-        state,
-        st::WAKES_UI_NAMESPACE,
-        &st::wake_pending_item_key(agent, name),
-    )
-    .is_some()
-    {
-        return None;
-    }
+    accepts: impl FnOnce(
+        WakePlacement,
+        &heiko_ui_plugin::wire_dto::agents::AgentData,
+    ) -> bool,
+) -> bool {
     state.with_workspace(|ws| {
-        let overview = ph::read_overview(ws)?;
-        let (_, live_agent, _) = st::wakes_active_placement(ws, &overview)?;
-        if live_agent != agent {
-            return None;
-        }
-        let found =
-            overview.agents.iter().find(|a| a.id.to_string() == agent)?;
-        let item = found.scheduled.iter().find(|s| s.name == name)?;
-        Some(st::scheduled_row_revision(agent, item, false).3)
+        let Some(overview) = ph::read_overview(ws) else {
+            return false;
+        };
+        st::wakes_active_placement(ws, &overview)
+            .is_some_and(|(placement, live)| accepts(placement, live))
     })
 }
 
-fn apply_wakes_confirm_unschedule(
-    state: &mut RuneShellState,
-    agent: &str,
-    name: &str,
-) {
-    let Some(live_rev) = live_wake_row_revision(state, agent, name) else {
-        return;
-    };
-    let Some(confirm) = ph::local_ui_get::<st::WakeConfirmState>(
-        state,
-        st::WAKES_UI_NAMESPACE,
-        &st::wake_confirm_key(agent),
-    ) else {
-        return;
-    };
-    clear_wake_confirm(state, agent);
-    if confirm.agent != agent
-        || confirm.name != name
-        || confirm.revision != live_rev
-    {
-        return;
-    }
-    emit_tracked_act(
-        state,
-        AGENTS_PLUGIN,
-        st::WAKES_UI_NAMESPACE,
-        &WakePendingUnschedule {
-            agent: agent.to_owned(),
-            name: name.to_owned(),
-        },
-        st::wake_pending_item_key(agent, name),
-        |pending_request| st::WakePendingItemState { pending_request },
-        json!({ "act": "unschedule", "agent": agent, "name": name }),
-    );
+fn live_schedule(state: &RuneShellState, (agent, schedule): Target) -> bool {
+    live_wakes(state, |_, live| {
+        live.id == agent && live.scheduled.iter().any(|s| s.id == schedule)
+    })
+}
+
+fn clear_wake_confirm(state: &mut RuneShellState) {
+    state
+        .cancellations
+        .retain(|_, c| !matches!(c, Cancellation::Confirming));
 }
 
 // ---------------------------------------------------------------------------
@@ -529,24 +493,22 @@ pub(crate) fn finish_notice_action(
 
 pub(crate) fn finish_wake_action(
     state: &mut RuneShellState,
-    plugin: &str,
-    request: OperationId,
-    _error: Option<&str>,
+    receipt: &PluginActionFinished,
 ) {
-    if plugin != AGENTS_PLUGIN {
+    if receipt.plugin != AGENTS_PLUGIN {
         return;
     }
-    let Some(pending) = take_pending_req::<WakePendingUnschedule>(
-        state,
-        st::WAKES_UI_NAMESPACE,
-        request,
-    ) else {
-        return;
-    };
-    let item_key = st::wake_pending_item_key(&pending.agent, &pending.name);
-    let current: Option<st::WakePendingItemState> =
-        ph::local_ui_get(state, st::WAKES_UI_NAMESPACE, &item_key);
-    if current.as_ref().map(|item| item.pending_request) == Some(request) {
-        ph::local_ui_remove(state, st::WAKES_UI_NAMESPACE, &item_key);
-    }
+    state.cancellations.retain(|_, cancel| {
+        if let Cancellation::Pending { request } = cancel
+            && *request == receipt.request
+        {
+            let Some(message) = &receipt.error else {
+                return false;
+            };
+            *cancel = Cancellation::Failed {
+                error: crate::shell::luau_root::display_capped(message, 240),
+            };
+        }
+        true
+    });
 }

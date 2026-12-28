@@ -140,30 +140,44 @@ pub struct AgentTriggerRow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum Cancellation {
+    Confirming,
+    Pending {
+        #[serde(skip)]
+        request: crate::operation::OperationId,
+    },
+    Failed {
+        error: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentScheduledRow {
-    pub agent: String,
+    pub agent: heiko_identity::AgentId,
+    pub id: heiko_identity::ScheduleId,
     pub name: String,
-    pub revision: String,
     pub repeats: bool,
-    pub next_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    pub pending: bool,
+    #[serde(flatten)]
+    pub cancellation: Option<Cancellation>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WakePlacement {
+    InspectorPreview,
+    FullPage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentWakesState {
     pub agent_name: String,
-    pub revision: String,
-    pub placement: &'static str,
-    pub agent: String,
-    pub project_id: String,
+    pub placement: WakePlacement,
+    pub agent: heiko_identity::AgentId,
     pub total_count: usize,
-    pub preview_limit: usize,
     pub triggers: Vec<AgentTriggerRow>,
     pub scheduled: Vec<AgentScheduledRow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub confirming: Option<String>,
-    pub can_open_full: bool,
     pub can_go_back: bool,
 }

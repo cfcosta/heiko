@@ -1320,6 +1320,7 @@ fn what_it_schedules_again_and_again_moves_on_and_catches_up_once() {
         plan("standup", json!({ "at": "09:30", "days": ["Mon", "Wed"] })),
     ))
     .unwrap();
+    let sweep = f.agent().scheduled[0].id;
     let next = |f: &Fixture| -> Vec<(String, i64)> {
         f.agent()
             .scheduled
@@ -1339,6 +1340,7 @@ fn what_it_schedules_again_and_again_moves_on_and_catches_up_once() {
     f.tick();
     assert_eq!(next(&f)[0], ("standup".to_owned(), MONDAY_EIGHT + 5400));
     assert_eq!(next(&f)[1], ("sweep".to_owned(), MONDAY_EIGHT + 7200));
+    assert_eq!(f.agent().scheduled[1].id, sweep);
 
     // heiko closes until Tuesday noon: each fires once, and moves past now.
     f.clock.set(MONDAY_EIGHT + 86_400 + 4 * 3600);
@@ -1360,6 +1362,7 @@ fn what_it_schedules_again_and_again_moves_on_and_catches_up_once() {
         ]
     );
     let overview = block_on_io(again.overview());
+    assert_eq!(overview.agents[0].scheduled[0].id, sweep);
     assert_eq!(
         overview.agents[0]
             .scheduled
@@ -1520,18 +1523,24 @@ fn the_agent_or_the_person_cancels_what_it_scheduled() {
     }
     assert!(block_on_io(f.agents.unschedule(f.id(), "one")).unwrap());
     assert!(!block_on_io(f.agents.unschedule(f.id(), "one")).unwrap());
-    block_on_io(f.agents.act(Act::Unschedule {
-        agent: f.id(),
-        name: "two".into(),
-    }))
-    .unwrap();
-    assert!(
+    let cancel = |schedule| {
         block_on_io(f.agents.act(Act::Unschedule {
             agent: f.id(),
-            name: "two".into(),
+            schedule,
         }))
-        .is_err()
-    );
+    };
+    let stale = f.agent().scheduled[0].id;
+    let replacement = block_on_io(
+        f.agents
+            .schedule(f.id(), plan("two", json!({ "in": "1h" }))),
+    )
+    .unwrap()
+    .scheduled;
+    assert_ne!(replacement.id, stale);
+    assert!(cancel(stale).is_err());
+    assert_eq!(f.agent().scheduled, vec![replacement.clone()]);
+    cancel(replacement.id).unwrap();
+    assert!(cancel(replacement.id).is_err());
     f.clock.advance(2 * 3600);
     f.tick();
     assert_eq!(f.agent().queued, 0, "nothing fires once cancelled");

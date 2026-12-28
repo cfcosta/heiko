@@ -18,6 +18,7 @@ use heiko_ui_client::bridge::state::agents::{
     AgentWakesState,
     AgentsNoticesState,
     AgentsOverviewState,
+    WakePlacement,
 };
 use heiko_ui_plugin::{
     tree::draft_key,
@@ -60,7 +61,6 @@ pub(crate) const AGENTS_OVERVIEW_PAGE: &str = "agents";
 pub(crate) const SECTION_PARAM: &str = "section";
 pub(crate) const WAKES_SECTION: &str = "wakes";
 pub(crate) const NOTICE_UI_NAMESPACE: &str = "heiko-agents-notices";
-pub(crate) const WAKES_UI_NAMESPACE: &str = "heiko-agents-wakes";
 
 const ALLOWANCE_BARS: u32 = 12;
 const EVENT_KINDS: [&str; 9] = [
@@ -601,50 +601,26 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
 // 4. agent_wakes
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct WakeConfirmState {
-    pub(crate) agent: String,
-    pub(crate) name: String,
-    pub(crate) revision: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct WakePendingItemState {
-    pub(crate) pending_request: heiko_ui_plugin::client_surface::OperationId,
-}
-
-pub(crate) fn wake_confirm_key(agent: &str) -> String {
-    format!("confirm:{agent}")
-}
-
-pub(crate) fn wake_pending_item_key(agent: &str, name: &str) -> String {
-    format!("pending_item:{agent}\u{1f}{name}")
-}
-
-pub(crate) fn wakes_active_placement(
+pub(crate) fn wakes_active_placement<'a>(
     ws: &HeadlessWorkspace,
-    overview: &OverviewData,
-) -> Option<(&'static str, String, String)> {
+    overview: &'a OverviewData,
+) -> Option<(WakePlacement, &'a AgentData)> {
     if let Some(params) =
         plugin_route_params(ws, AGENTS_PLUGIN, AGENTS_OVERVIEW_PAGE)
         && params.get(SECTION_PARAM).map(String::as_str) == Some(WAKES_SECTION)
     {
-        let project_id = params.get("project")?.parse().ok()?;
-        return Some((
-            "full_page",
-            overview.owner(project_id)?.id.to_string(),
-            project_id.to_string(),
-        ));
+        let scope = params
+            .get(heiko_ui_state::route::PROJECT_PARAM)?
+            .parse()
+            .ok()?;
+        return Some((WakePlacement::FullPage, overview.owner(scope)?));
     }
-    let Route::Run(run_id) = ws.route() else {
+    let Route::Run(id) = ws.route() else {
         return None;
     };
-    let run = ws.synced.runs.iter().find(|r| r.id == *run_id)?;
-    let scope = run.project;
     Some((
-        "inspector_preview",
-        overview.owner(scope)?.id.to_string(),
-        scope.to_string(),
+        WakePlacement::InspectorPreview,
+        overview.owner(ws.owned_run(id)?.project)?,
     ))
 }
 
@@ -679,45 +655,21 @@ pub(crate) fn scheduled_note(scheduled: &ScheduledData) -> Option<String> {
     }
 }
 
-pub(crate) fn scheduled_row_revision(
-    agent_name: &str,
-    item: &ScheduledData,
-    pending: bool,
-) -> (bool, i64, Option<String>, String) {
-    let repeats = matches!(item.when, WhenData::Repeat(_));
-    let next_ms = secs_to_ms(item.next);
-    let note = scheduled_note(item).map(|t| display(&t, 240));
-    let rev =
-        digest((agent_name, &item.name, repeats, next_ms, &note, pending));
-    (repeats, next_ms, note, rev)
-}
-
 fn capture_agent_wakes(
     state: &RuneShellState,
     ws: &HeadlessWorkspace,
 ) -> Option<AgentWakesState> {
     let overview = ph::read_overview(ws)?;
-    let (placement, actor, project_id) = wakes_active_placement(ws, &overview)?;
-    let agent = overview.owner(project_id.parse().ok()?)?;
+    let (placement, agent) = wakes_active_placement(ws, &overview)?;
 
     let total_count =
         agent.triggers.len().saturating_add(agent.scheduled.len());
-    let (room, preview_limit) = if placement == "inspector_preview" {
-        (22, 4)
-    } else {
-        (96, 64)
+    let (room, limit) = match placement {
+        WakePlacement::InspectorPreview => (22, 4),
+        WakePlacement::FullPage => (96, total_count),
     };
-
-    let mut remaining = preview_limit;
-    let (mut triggers, mut seen_t) = (Vec::new(), BTreeSet::new());
-    for t in agent.triggers.iter().take(32) {
-        if remaining == 0 {
-            break;
-        }
-        if t.name.trim().is_empty() || !seen_t.insert(t.name.as_str()) {
-            continue;
-        }
-        remaining -= 1;
+    let mut triggers = Vec::new();
+    for t in agent.triggers.iter().take(limit) {
         triggers.push(AgentTriggerRow {
             name: display(&t.name, 80),
             kind_label: ph::agent_trigger_kind_label(&t.kind),
@@ -730,77 +682,29 @@ fn capture_agent_wakes(
         });
     }
 
-    let confirm_state = ph::local_ui_get::<WakeConfirmState>(
-        state,
-        WAKES_UI_NAMESPACE,
-        &wake_confirm_key(&actor),
-    )
-    .filter(|c| c.agent == actor);
-    let (mut scheduled, mut seen_s, mut confirming) =
-        (Vec::new(), BTreeSet::new(), None);
-    for item in agent.scheduled.iter().take(32) {
-        if remaining == 0 {
-            break;
-        }
-        if item.name.trim().is_empty() || !seen_s.insert(item.name.as_str()) {
-            continue;
-        }
-        remaining -= 1;
-        let pending = ph::local_ui_get::<WakePendingItemState>(
-            state,
-            WAKES_UI_NAMESPACE,
-            &wake_pending_item_key(&actor, &item.name),
-        )
-        .is_some();
-        let (repeats, next_ms, note, rev) =
-            scheduled_row_revision(&actor, item, pending);
-        if confirming.is_none()
-            && !pending
-            && confirm_state
-                .as_ref()
-                .is_some_and(|c| c.name == item.name && c.revision == rev)
-        {
-            confirming = Some(item.name.clone());
-        }
-        scheduled.push(AgentScheduledRow {
-            agent: actor.clone(),
+    let scheduled = agent
+        .scheduled
+        .iter()
+        .take(limit - triggers.len())
+        .map(|item| AgentScheduledRow {
+            id: item.id,
+            agent: agent.id,
             name: item.name.clone(),
-            revision: rev,
-            repeats,
-            next_ms,
-            note,
-            pending,
-        });
-    }
-
-    let can_open_full =
-        placement == "inspector_preview" && !project_id.is_empty();
-    let can_go_back = placement == "full_page" && ws.can_go_back();
-    let revision = digest((
-        placement,
-        &agent.name,
-        &project_id,
-        total_count,
-        preview_limit,
-        &triggers,
-        &scheduled,
-        &confirming,
-        can_open_full,
-        can_go_back,
-    ));
-
+            repeats: matches!(item.when, WhenData::Repeat(_)),
+            note: scheduled_note(item).map(|text| display(&text, 240)),
+            cancellation: state
+                .cancellations
+                .get(&(agent.id, item.id))
+                .cloned(),
+        })
+        .collect();
     Some(AgentWakesState {
-        revision,
         placement,
-        agent: actor,
+        agent: agent.id,
         agent_name: agent.name.clone(),
-        project_id,
         total_count,
-        preview_limit,
         triggers,
         scheduled,
-        confirming,
-        can_open_full,
-        can_go_back,
+        can_go_back: ws.can_go_back(),
     })
 }

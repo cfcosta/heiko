@@ -181,54 +181,66 @@ macro_rules! wire_key {
 }
 wire_key!(OwnerId);
 
-/// Stable across name, purpose and capability changes. A name alone
-/// cannot be decoded as the owner of a stored session.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    Ord,
-    PartialOrd,
-    Serialize,
-    Deserialize,
-)]
-#[serde(try_from = "String", into = "String")]
-pub struct AgentId(uuid::Uuid);
+macro_rules! allocated_id {
+    ($(#[$meta:meta])* $key:ident, $error:literal) => {
+        $(#[$meta])*
+        #[derive(
+            Debug,
+            Clone,
+            Copy,
+            PartialEq,
+            Eq,
+            Hash,
+            Ord,
+            PartialOrd,
+            Serialize,
+            Deserialize,
+        )]
+        #[serde(try_from = "String", into = "String")]
+        pub struct $key(uuid::Uuid);
+
+        impl $key {
+            pub fn allocate() -> Self {
+                Self(uuid::Uuid::now_v7())
+            }
+        }
+
+        impl std::fmt::Display for $key {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+
+        wire_key!($key);
+
+        impl std::str::FromStr for $key {
+            type Err = &'static str;
+
+            fn from_str(value: &str) -> Result<Self, Self::Err> {
+                let id = uuid::Uuid::parse_str(value).map_err(|_| $error)?;
+                if id.get_version_num() != 7
+                    || id.get_variant() != uuid::Variant::RFC4122
+                    || id.to_string() != value
+                {
+                    return Err($error);
+                }
+                Ok(Self(id))
+            }
+        }
+    };
+}
+allocated_id!(
+    /// Stable across name, purpose and capability changes.
+    AgentId, "invalid agent id"
+);
+allocated_id!(
+    /// Repeating ticks retain this ID. Replacing a timer allocates a new one.
+    ScheduleId, "invalid schedule id"
+);
 
 impl AgentId {
     pub fn scope(self) -> OwnerId {
         OwnerId::Agent(self)
-    }
-
-    pub fn allocate() -> Self {
-        Self(uuid::Uuid::now_v7())
-    }
-}
-
-impl std::fmt::Display for AgentId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-wire_key!(AgentId);
-
-impl std::str::FromStr for AgentId {
-    type Err = &'static str;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let id =
-            uuid::Uuid::parse_str(value).map_err(|_| "invalid agent id")?;
-        if id.get_version_num() != 7
-            || id.get_variant() != uuid::Variant::RFC4122
-            || id.to_string() != value
-        {
-            return Err("invalid agent id");
-        }
-        Ok(Self(id))
     }
 }
 

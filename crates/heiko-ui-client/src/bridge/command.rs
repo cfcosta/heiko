@@ -429,17 +429,20 @@ pub enum AgentsCommand {
         agent: String,
     },
     AgentWakesOpenFull {
-        project_id: String,
+        agent: heiko_identity::AgentId,
     },
     AgentWakesBack,
     AgentWakesRequestUnschedule {
-        agent: String,
-        name: String,
+        agent: heiko_identity::AgentId,
+        schedule: heiko_identity::ScheduleId,
     },
-    AgentWakesCancelConfirm,
+    AgentWakesCancelConfirm {
+        agent: heiko_identity::AgentId,
+        schedule: heiko_identity::ScheduleId,
+    },
     AgentWakesConfirmUnschedule {
-        agent: String,
-        name: String,
+        agent: heiko_identity::AgentId,
+        schedule: heiko_identity::ScheduleId,
     },
 }
 

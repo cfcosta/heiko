@@ -16,12 +16,10 @@ local function seed_projects()
 		{
 			id = fixtures.scope("alpha"),
 			name = "alpha",
-
 		},
 		{
 			id = fixtures.scope("beta"),
 			name = "beta",
-
 		},
 	}
 end
@@ -40,12 +38,13 @@ local function trigger_entry(name, source, every)
 	}
 end
 
-local function scheduled_entry(name, note, next_sec, repeating)
+local function scheduled_entry(name, note, next_sec, repeating, id)
 	local when = if repeating
 		then { kind = "repeat", cadence = "daily_at", at = "09:00", days = { "Mon", "Fri" } }
 		else { kind = "once" }
 	return {
 		name = name,
+		id = id or "0199b283-f06a-722b-8c75-476700ee0810",
 		note = note,
 		when = when,
 		action = "wake",
@@ -105,21 +104,58 @@ local function find_row_button(app, row_text, button_label, min_x)
 	return nil
 end
 
+local function open_timers(app, mode, min_x)
+	app:host_update({ Run = make_run("run-beta", fixtures.scope("beta")) })
+	app:take_events()
+
+	require_client_root(app)
+	app:assert_layout_clean()
+
+	-- Open beta's agent conversation -> inspector preview shows beta's wakes.
+	local open_beta = find_row_button(app, "beta", "Open beta", min_x)
+	assert(open_beta ~= nil, "expected Open button for beta")
+	app:click(open_beta.id)
+	app:assert_route('Run(RunId("run-beta"))')
+	app:take_events()
+
+	-- On phone, open run details sheet if "See all" is inside inspector drawer.
+	local see_all = find_button(app, "See all", nil)
+	if see_all == nil and mode == "phone" then
+		local details_btn = find_button(app, "Details", nil)
+		if details_btn ~= nil then
+			app:click(details_btn.id)
+		end
+		see_all = find_button(app, "See all", nil)
+	end
+	assert(see_all ~= nil, "expected See all button in inspector preview")
+	app:assert_hittable(see_all.id)
+	app:click(see_all.id)
+	app:take_events()
+
+	require_client_root(app)
+	app:assert_layout_clean()
+end
+
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(
-		"client_agent_wakes " .. mode .. " navigates preview to full list, cancels second agent schedule, refreshes, and goes Back",
+		"client_agent_wakes "
+			.. mode
+			.. " navigates preview to full list, cancels second agent schedule, refreshes, and goes Back",
 		function(app)
 			app[mode](app)
 			local min_x = mode == "desktop" and 244 or nil
 			app:open("client-inbox")
 			app:open("agents")
 			publish(app, {
-				agent_entry(
-					"alpha",
-					"run-alpha",
-					{ trigger_entry("alpha-poll", "github", "10m") },
-					{ scheduled_entry("daily-digest", "Alpha digest", 1700000500, true) }
-				),
+				agent_entry("alpha", "run-alpha", { trigger_entry("alpha-poll", "github", "10m") }, {
+					scheduled_entry(
+						"daily-digest",
+						"Alpha digest",
+						1700000500,
+						true,
+						"0199b283-f06a-722b-8c75-476700ee0809"
+					),
+				}),
 				agent_entry(
 					"beta",
 					"run-beta",
@@ -128,35 +164,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				),
 			})
 			app:host_update({ Run = make_run("run-alpha", fixtures.scope("alpha")) })
-			app:host_update({ Run = make_run("run-beta", fixtures.scope("beta")) })
-			app:take_events()
-
-			require_client_root(app)
-			app:assert_layout_clean()
-
-			-- Open beta's agent conversation -> inspector preview shows beta's wakes.
-			local open_beta = find_row_button(app, "beta", "Open beta", min_x)
-			assert(open_beta ~= nil, "expected Open button for beta")
-			app:click(open_beta.id)
-			app:assert_route('Run(RunId("run-beta"))')
-			app:take_events()
-
-			-- On phone, open run details sheet if "See all" is inside inspector drawer.
-			local see_all = find_button(app, "See all", nil)
-			if see_all == nil and mode == "phone" then
-				local details_btn = find_button(app, "Details", nil)
-				if details_btn ~= nil then
-					app:click(details_btn.id)
-				end
-				see_all = find_button(app, "See all", nil)
-			end
-			assert(see_all ~= nil, "expected See all button in inspector preview")
-			app:assert_hittable(see_all.id)
-			app:click(see_all.id)
-			app:take_events()
-
-			require_client_root(app)
-			app:assert_layout_clean()
+			open_timers(app, mode, min_x)
 			t.equal(has_text(app, "beta / What wakes it", min_x), true)
 			t.equal(has_text(app, "daily-digest", min_x), true)
 			t.equal(has_text(app, SECRET_CANARY, nil), false, "secret values must never leak")
@@ -179,7 +187,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(events[1].PluginAct.action, {
 				act = "unschedule",
 				agent = fixtures.actor("beta"),
-				name = "daily-digest",
+				schedule = "0199b283-f06a-722b-8c75-476700ee0810",
 			})
 			local req_id = events[1].PluginAct.request
 			assert(type(req_id) == "string" and #req_id > 0, "expected request id")
@@ -193,18 +201,16 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				},
 			})
 			publish(app, {
-				agent_entry(
-					"alpha",
-					"run-alpha",
-					{ trigger_entry("alpha-poll", "github", "10m") },
-					{ scheduled_entry("daily-digest", "Alpha digest", 1700000500, true) }
-				),
-				agent_entry(
-					"beta",
-					"run-beta",
-					{ trigger_entry("pr-poll", "github-prs", "5m") },
-					empty
-				),
+				agent_entry("alpha", "run-alpha", { trigger_entry("alpha-poll", "github", "10m") }, {
+					scheduled_entry(
+						"daily-digest",
+						"Alpha digest",
+						1700000500,
+						true,
+						"0199b283-f06a-722b-8c75-476700ee0809"
+					),
+				}),
+				agent_entry("beta", "run-beta", { trigger_entry("pr-poll", "github-prs", "5m") }, empty),
 			})
 			app:assert_layout_clean()
 			t.equal(has_text(app, "daily-digest", min_x), false)
@@ -218,6 +224,33 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_route('Run(RunId("run-beta"))')
 		end
 	)
+	t.screen("client_agent_wakes " .. mode .. " reaches the hundredth timer and cancels that exact ID", function(app)
+		app[mode](app)
+		local min_x = mode == "desktop" and 244 or nil
+		app:open("client-inbox")
+		app:open("agents")
+		local entries = {}
+		for n = 1, 100 do
+			local id = "0199b283-f06a-722b-8c75-476700ee2" .. string.format("%03d", n)
+			table.insert(entries, scheduled_entry("timer-" .. tostring(n), "", 1700000200 + n, false, id))
+		end
+		publish(app, { agent_entry("beta", "run-beta", empty, entries) })
+		open_timers(app, mode, min_x)
+		local cancel = assert(find_row_button(app, "timer-100", "Cancel", min_x))
+		app:scroll_into_view(cancel.id)
+		app:assert_hittable(cancel.id)
+		app:click(cancel.id)
+		local confirm = assert(find_row_button(app, "timer-100", "Confirm cancel", min_x))
+		app:scroll_into_view(confirm.id)
+		app:assert_hittable(confirm.id)
+		app:click(confirm.id)
+		local sent = app:take_events()
+		t.equal(#sent, 1)
+		t.equal(
+			sent[1].PluginAct.action,
+			{ act = "unschedule", agent = fixtures.actor("beta"), schedule = entries[100].id }
+		)
+	end)
 end
 
 t.screen("client_agent_wakes rejects stale confirmation and keeps item visible on rejection", function(app)
@@ -226,12 +259,9 @@ t.screen("client_agent_wakes rejects stale confirmation and keeps item visible o
 	app:open("client-inbox")
 	app:open("agents")
 	publish(app, {
-		agent_entry(
-			"alpha",
-			"run-alpha",
-			empty,
-			{ scheduled_entry("daily-digest", "Alpha digest", 1700000500, true) }
-		),
+		agent_entry("alpha", "run-alpha", empty, {
+			scheduled_entry("daily-digest", "Alpha digest", 1700000500, true, "0199b283-f06a-722b-8c75-476700ee0809"),
+		}),
 		agent_entry(
 			"beta",
 			"run-beta",
@@ -239,16 +269,7 @@ t.screen("client_agent_wakes rejects stale confirmation and keeps item visible o
 			{ scheduled_entry("daily-digest", "Original beta digest", 1700000600, true) }
 		),
 	})
-	app:host_update({ Run = make_run("run-beta", fixtures.scope("beta")) })
-	app:take_events()
-
-	local open_beta = find_row_button(app, "beta", "Open beta", min_x)
-	assert(open_beta ~= nil)
-	app:click(open_beta.id)
-	local see_all = find_button(app, "See all", nil)
-	assert(see_all ~= nil)
-	app:click(see_all.id)
-	app:take_events()
+	open_timers(app, "desktop", min_x)
 
 	-- Open confirmation, then replace schedule -> confirmation auto-clears.
 	local cancel_btn = find_row_button(app, "daily-digest", "Cancel", min_x)
@@ -257,18 +278,18 @@ t.screen("client_agent_wakes rejects stale confirmation and keeps item visible o
 	t.equal(find_button(app, "Confirm cancel", min_x) ~= nil, true)
 
 	publish(app, {
-		agent_entry(
-			"alpha",
-			"run-alpha",
-			empty,
-			{ scheduled_entry("daily-digest", "Alpha digest", 1700000500, true) }
-		),
-		agent_entry(
-			"beta",
-			"run-beta",
-			{ trigger_entry("pr-poll", "github-prs", "5m") },
-			{ scheduled_entry("daily-digest", "Replaced beta digest", 1700000900, false) }
-		),
+		agent_entry("alpha", "run-alpha", empty, {
+			scheduled_entry("daily-digest", "Alpha digest", 1700000500, true, "0199b283-f06a-722b-8c75-476700ee0809"),
+		}),
+		agent_entry("beta", "run-beta", { trigger_entry("pr-poll", "github-prs", "5m") }, {
+			scheduled_entry(
+				"daily-digest",
+				"Original beta digest",
+				1700000600,
+				true,
+				"0199b283-f06a-722b-8c75-476700ee0811"
+			),
+		}),
 	})
 	t.equal(find_button(app, "Confirm cancel", min_x), nil, "replacement must clear stale confirmation")
 
@@ -291,6 +312,7 @@ t.screen("client_agent_wakes rejects stale confirmation and keeps item visible o
 		},
 	})
 	app:assert_layout_clean()
+	t.equal(has_text(app, "Schedule busy", min_x), true)
 	t.equal(has_text(app, "Cancelling...", min_x), false)
 	t.equal(has_text(app, "daily-digest", min_x), true)
 	t.equal(find_row_button(app, "daily-digest", "Cancel", min_x) ~= nil, true)

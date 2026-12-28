@@ -183,6 +183,7 @@ impl Agents {
         let now = clock.now();
         let (when, next) = when.resolve(clock, now)?;
         let scheduled = Scheduled {
+            id: crate::ScheduleId::allocate(),
             name: name.clone(),
             note,
             when,

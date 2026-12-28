@@ -99,7 +99,8 @@ pub struct RuneShellState {
     /// Outgoing `PluginFetch` requests queued during `view()` / `plugin_tree()`.
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
 pub(crate) triage:crate::shell::luau_root::ui_dispatch::issues::TriageByIssue,
-    pub(crate) issue_edits: crate::shell::luau_root::issue_editor::Saves,
+    pub(crate) cancellations:crate::shell::luau_root::ui_dispatch::agents::Cancellations,
+pub(crate) issue_edits: crate::shell::luau_root::issue_editor::Saves,
 
     pub desktop_actions: Vec<DesktopAction>,
     /// Strings requested to copy to the system clipboard (`Request::Copy`).
@@ -253,6 +254,7 @@ impl RuneShellState {
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
             triage:HashMap::new(),
             issue_edits: HashMap::new(),
+cancellations: Default::default(),
             desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),
             phone_preview: false,
@@ -536,7 +538,7 @@ impl RuneShellState {
                     self, plugin, request, err,
                 );
                 crate::shell::luau_root::ui_dispatch::agents::finish_wake_action(
-                    self, plugin, request, err,
+                    self, receipt,
                 );
             }
             HostUpdate::PluginFetched { plugin, key, reply }

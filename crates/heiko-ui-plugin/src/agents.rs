@@ -4,7 +4,7 @@
 pub mod work;
 
 use heiko_clock::ScheduleCadence;
-pub use heiko_identity::{Actor, AgentId, Hop, Purpose};
+pub use heiko_identity::{Actor, AgentId, Hop, Purpose, ScheduleId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -121,6 +121,7 @@ pub enum TimerAction {
 /// Persisted timer, also used by the local UI and the plugin bridge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scheduled {
+    pub id: ScheduleId,
     pub name: String,
     pub note: String,
     pub when: When,

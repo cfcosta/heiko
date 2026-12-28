@@ -17,7 +17,7 @@ pub use heiko_ai::responses::request::ReasoningEffort;
 pub use heiko_clock::{Interval, ScheduleCadence, Weekday};
 pub use heiko_ui_plugin::{
     AgentName,
-    agents::{AgentId, Purpose, Scheduled, TimerAction, When},
+    agents::{AgentId, Purpose, ScheduleId, Scheduled, TimerAction, When},
 };
 #[cfg(feature = "host")]
 pub mod env;
@@ -525,10 +525,10 @@ pub enum Act {
         agent: AgentId,
         notice: String,
     },
-    /// The person cancelled what `agent` scheduled as `name`.
+    /// Cancel the specific schedule the person confirmed.
     Unschedule {
         agent: AgentId,
-        name: String,
+        schedule: ScheduleId,
     },
     /// The person sent `/command args` in a composer: fires `agent`'s
     /// command trigger of that name. `from` is the run it was typed in,
