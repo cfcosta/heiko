@@ -67,6 +67,13 @@ t.property("cover tiles [0, T) within budget using aligned power-of-two blocks",
 	end
 end, { cases = 250 })
 
+t.case("a small window over a large uncompressed log is bounded", function()
+	local n = 100000000
+	local blocks, omitted = tree.resolved_cover(n, 96, {}, 2)
+	t.equal(blocks, { { n - 2, n - 1 }, { n - 1, n } })
+	t.equal(omitted, n - 2)
+end)
+
 t.case("cover matches OptMem boundary and large-scale cases", function()
 	t.equal(tree.cover(0, 16), {})
 	t.equal(tree.cover(5, 0), {})
@@ -97,6 +104,10 @@ t.property("resolved_cover never fails when background merges lag behind", funct
 	end
 	local cap = budget * 2
 	local blocks, omitted = tree.resolved_cover(T, budget, levels, cap)
+	local full = tree.resolved_cover(T, budget, levels, T)
+	local suffix = {}
+	for i = math.max(1, #full - cap + 1), #full do table.insert(suffix, full[i]) end
+	t.equal(blocks, suffix, "the cap must keep the exact newest blocks")
 	t.equal(#blocks > 0, true)
 	t.equal(#blocks <= cap, true)
 	t.equal(blocks[1][1], omitted)

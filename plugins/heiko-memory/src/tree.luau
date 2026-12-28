@@ -135,78 +135,51 @@ function M.check_headline(text: unknown): (string?, string?)
 	return trimmed, nil
 end
 
--- Tiles `[0, T)` with aligned power-of-two blocks keeping a block whole iff
--- `size <= alpha * (T - lo)` and `hi <= T`.
-local function cover_alpha(T: number, alpha: number): { Block }
-	local root = 1
-	while root < T do
-		root *= 2
+-- At width s, a block starting at lo can merge if (T - lo) / s >= age.
+-- Each merge saves one line. Count all eligible aligned starts per width
+-- without allocating the cover or visiting individual notes.
+local function lines(T: number, age: number): number
+	local n, width = T, 2
+	while T / width >= age do
+		n -= math.floor(T / width - age) + 1
+		width *= 2
 	end
-	local out: { Block } = {}
-	local stack: { Block } = { { 0, root } }
-	while #stack > 0 do
-		local top = table.remove(stack)
-		if top == nil then
-			break
-		end
-		local lo, hi = top[1], top[2]
-		if lo < T then
-			local size = hi - lo
-			if size > 1 and (hi > T or size > alpha * (T - lo)) then
-				local mid = (lo + hi) // 2
-				table.insert(stack, { mid, hi })
-				table.insert(stack, { lo, mid })
-			else
-				table.insert(out, { lo, hi })
-			end
-		end
-	end
-	table.sort(out, function(a: Block, b: Block): boolean
-		return a[1] < b[1]
-	end)
-	return out
+	return n
 end
 
--- Exact OptMem cover: tiles `[0, T)` with at most `budget` blocks, finest near
--- the present (`T`). Under budget, every memory is verbatim `(i, i + 1)`.
+-- Spend the line budget on the most recent memories. At age 1 the
+-- minimal aligned cover needs one block per set bit of T.
 function M.cover(T: number, budget: number): { Block }
-	if T <= 0 or budget <= 0 then
-		return {}
+	if T <= 0 or budget <= 0 then return {} end
+	budget = math.min(T, budget)
+	local width, age = 1, 1
+	while width * 2 <= T do width *= 2 end
+	-- All thresholds are multiples of 1/width since widths are dyadic.
+	local step = width
+	while step * width >= 1 do
+		if lines(T, age + step) <= budget then age += step end
+		step /= 2
 	end
-	if T <= budget then
-		local out: { Block } = {}
-		for i = 0, T - 1 do
-			out[i + 1] = { i, i + 1 }
-		end
-		return out
+
+	local out: { Block } = {}
+	local lo = 0
+	while lo < T do
+		while width > 1 and (T - lo) / width < age do width /= 2 end
+		table.insert(out, { lo, lo + width })
+		lo += width
 	end
-	local lo, hi = 0.0, 1.0
-	for _ = 1, 60 do
-		local mid = (lo + hi) / 2
-		if #cover_alpha(T, mid) > budget then
-			lo = mid
-		else
-			hi = mid
-		end
-	end
-	local out = cover_alpha(T, hi)
-	-- Power-of-two block sizes can undershoot `budget`; spend remaining lines
-	-- splitting the newest composite blocks, where detail matters most.
+	-- Several widths may tie. Split the newest composite blocks first.
+	local i = #out
 	while #out < budget do
-		local newest_idx: number? = nil
-		for i = #out, 1, -1 do
-			if out[i][2] - out[i][1] > 1 then
-				newest_idx = i
-				break
-			end
+		local b = out[i]
+		if b[2] == b[1] + 1 then
+			i -= 1
+		else
+			local mid = (b[1] + b[2]) // 2
+			out[i] = { b[1], mid }
+			table.insert(out, i + 1, { mid, b[2] })
+			i += 1
 		end
-		if newest_idx == nil then
-			break
-		end
-		local b = out[newest_idx]
-		local mid = (b[1] + b[2]) // 2
-		out[newest_idx] = { b[1], mid }
-		table.insert(out, newest_idx + 1, { mid, b[2] })
 	end
 	return out
 end
@@ -223,43 +196,31 @@ function M.is_settled(levels: Levels?, lo: number, hi: number): boolean
 	return have > (lo // size)
 end
 
--- Non-blocking harness-native cover: starts from `cover(T, budget)` and
--- recursively expands any summary block whose background `nap` merge has not
--- settled yet into its settled children or raw log lines. Caps pathological
--- unmerged-import bursts at `max_lines` (default `max(budget * 2, 128)`),
--- keeping the newest lines plus `omitted_before` count so `start` never fails.
+-- Walk the cover newest first. Unsettled blocks expand into halves
+-- only until the visible suffix is full, even if compression never ran.
 function M.resolved_cover(T: number, budget: number, levels: Levels?, max_lines: number?): ({ Block }, number)
-	local ideal = M.cover(T, budget)
-	if #ideal == 0 then
-		return {}, 0
-	end
-	local out: { Block } = {}
-	local function expand(lo: number, hi: number): ()
-		if lo >= T then
-			return
-		end
-		if hi - lo == 1 or M.is_settled(levels, lo, hi) then
-			table.insert(out, { lo, hi })
-			return
-		end
-		local mid = (lo + hi) // 2
-		expand(lo, mid)
-		expand(mid, hi)
-	end
-	for _, b in ideal do
-		expand(b[1], b[2])
-	end
 	local cap = max_lines or math.max(budget * 2, 128)
-	if #out <= cap then
-		return out, 0
+	local out: { Block } = {}
+	local function expand(lo: number, hi: number)
+		if #out >= cap then return end
+		if M.is_settled(levels, lo, hi) then
+			table.insert(out, { lo, hi })
+		else
+			local mid = (lo + hi) // 2
+			expand(mid, hi)
+			expand(lo, mid)
+		end
 	end
-	local trimmed: { Block } = {}
-	local start_idx = #out - cap + 1
-	local omitted_before = out[start_idx][1]
-	for i = start_idx, #out do
-		table.insert(trimmed, out[i])
+	local ideal = M.cover(T, budget)
+	for i = #ideal, 1, -1 do
+		if #out >= cap then break end
+		expand(ideal[i][1], ideal[i][2])
 	end
-	return trimmed, omitted_before
+	for i = 1, #out // 2 do
+		local j = #out + 1 - i
+		out[i], out[j] = out[j], out[i]
+	end
+	return out, if #out > 0 then out[1][1] else 0
 end
 
 -- How many blocks can be built for `T` memories that `levels` does not yet hold.
