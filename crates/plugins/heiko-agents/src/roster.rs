@@ -124,7 +124,7 @@ impl Roster {
         &self,
         name: AgentName,
         purpose: Purpose,
-        servers: Vec<String>,
+        servers: std::collections::BTreeSet<String>,
         settings: Settings,
     ) -> anyhow::Result<Identity> {
         self.change(move |book| {
@@ -132,7 +132,7 @@ impl Roster {
                 id: AgentId::allocate(),
                 name,
                 purpose,
-                servers: servers.into_iter().collect(),
+                servers,
             };
             book.insert(Registration {
                 identity: identity.clone(),
@@ -231,7 +231,7 @@ mod tests {
             roster.create(
                 name("triage"),
                 Purpose::try_from("Sort issues".to_owned()).unwrap(),
-                vec!["origin".into()],
+                ["origin".into()].into(),
                 Settings::default(),
             )
         };
@@ -272,7 +272,7 @@ mod tests {
             .create(
                 name("triage"),
                 Purpose::try_from("Triage".to_owned()).unwrap(),
-                vec![],
+                [].into(),
                 Settings::default(),
             )
             .await

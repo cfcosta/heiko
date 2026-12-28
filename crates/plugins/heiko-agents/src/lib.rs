@@ -463,7 +463,7 @@ impl Setting {
 
 /// What the interface asks the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "act", rename_all = "snake_case")]
+#[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Act {
     Configure {
         agent: AgentId,
@@ -481,19 +481,15 @@ pub enum Act {
         files: std::collections::BTreeMap<String, String>,
     },
     /// Registers an agent. No checkout, session or model turn is needed.
-    /// What is not given takes [`Settings`]' defaults. `servers` are the
-    /// person's MCP servers it starts with.
+    /// Use the host defaults when settings are omitted. Access to MCP
+    /// servers always requires an explicit grant.
     Create {
         name: AgentName,
         purpose: Purpose,
         #[serde(default)]
-        model: Option<String>,
+        settings: Option<Settings>,
         #[serde(default)]
-        daily_cap: Option<u64>,
-        #[serde(default)]
-        window_secs: Option<u64>,
-        #[serde(default)]
-        servers: Vec<String>,
+        servers: std::collections::BTreeSet<String>,
     },
     /// Lets `agent` use as much again as its cap today.
     AllowMore {

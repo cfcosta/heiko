@@ -610,7 +610,7 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
             .create(
                 "review".to_owned().try_into().unwrap(),
                 "Review PRs".to_owned().try_into().unwrap(),
-                vec![],
+                [].into(),
                 Settings::default(),
             )
             .await
@@ -645,7 +645,7 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
             .create(
                 original.name,
                 "Another agent".to_owned().try_into().unwrap(),
-                vec![],
+                [].into(),
                 Settings::default(),
             )
             .await

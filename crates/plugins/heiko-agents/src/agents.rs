@@ -913,20 +913,11 @@ impl Agents {
             Act::Create {
                 name,
                 purpose,
-                model,
-                daily_cap,
-                window_secs,
+                settings,
                 servers,
             } => {
-                let defaults = self.0.env.defaults();
-                let settings = Settings {
-                    model: model
-                        .filter(|s| !s.trim().is_empty())
-                        .or(defaults.model),
-                    daily_cap: daily_cap.unwrap_or(defaults.daily_cap),
-                    window_secs: window_secs.unwrap_or(defaults.window_secs),
-                    ..defaults
-                };
+                let settings =
+                    settings.unwrap_or_else(|| self.0.env.defaults());
                 let profile = self
                     .0
                     .roster

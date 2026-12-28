@@ -125,11 +125,7 @@ pub struct Form {
     /// The name typed; empty takes the one from the purpose.
     pub name: String,
     pub purpose: String,
-    /// Its model; `None` is the default.
-    pub model: Option<String>,
-    /// The most it may use a day, in tokens.
-    pub daily_cap: u64,
-    pub window_secs: u64,
+    pub settings: Settings,
     /// The person's MCP servers it starts with.
     pub servers: std::collections::BTreeSet<String>,
     /// Whether the form is being edited or waiting on the host.
@@ -161,15 +157,18 @@ impl Form {
         Self {
             name: text(&draft_key(NAME_INPUT)).unwrap_or_default(),
             purpose: text(&draft_key(PURPOSE_INPUT)).unwrap_or_default(),
-            model: text(MODEL).or_else(|| defaults.model.clone()),
-            daily_cap: view
-                .ui_value(CAP)
-                .and_then(Value::as_u64)
-                .unwrap_or(defaults.daily_cap),
-            window_secs: view
-                .ui_value(WINDOW)
-                .and_then(Value::as_u64)
-                .unwrap_or(defaults.window_secs),
+            settings: Settings {
+                model: text(MODEL).or_else(|| defaults.model.clone()),
+                effort: defaults.effort,
+                daily_cap: view
+                    .ui_value(CAP)
+                    .and_then(Value::as_u64)
+                    .unwrap_or(defaults.daily_cap),
+                window_secs: view
+                    .ui_value(WINDOW)
+                    .and_then(Value::as_u64)
+                    .unwrap_or(defaults.window_secs),
+            },
             servers: view
                 .ui_value(SERVERS)
                 .and_then(Value::as_array)
@@ -194,9 +193,7 @@ impl Form {
         json!({
             "name": self.name,
             "purpose": self.purpose,
-            "model": self.model,
-            "daily_cap": self.daily_cap,
-            "window_secs": self.window_secs,
+            "settings": self.settings,
             "servers": self.servers,
         })
     }
@@ -226,10 +223,8 @@ impl Form {
         Ok(Act::Create {
             name: crate::AgentName::try_from(name)?,
             purpose: crate::Purpose::try_from(purpose)?,
-            model: self.model.clone(),
-            daily_cap: Some(self.daily_cap),
-            window_secs: Some(self.window_secs),
-            servers: self.servers.iter().cloned().collect(),
+            settings: Some(self.settings.clone()),
+            servers: self.servers.clone(),
         })
     }
 }

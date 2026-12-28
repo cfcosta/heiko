@@ -95,9 +95,7 @@ fn a_form_left_unnamed_takes_its_purpose_s_name() {
     let form = Form {
         name: String::new(),
         purpose: "watch the advisories feed".into(),
-        model: None,
-        daily_cap: 1_000_000,
-        window_secs: 30,
+        settings: heiko_agents::Settings::default(),
         servers: Default::default(),
         state: FormState::Editing { error: None },
     };

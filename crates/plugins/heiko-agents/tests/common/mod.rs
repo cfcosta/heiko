@@ -116,7 +116,7 @@ mod host {
                 heiko_agents::AgentName::try_from(name.to_owned()).unwrap(),
                 heiko_agents::Purpose::try_from(format!("Help {name}"))
                     .unwrap(),
-                vec!["github".into()],
+                ["github".into()].into(),
                 settings,
             )
             .await

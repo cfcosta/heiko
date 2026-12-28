@@ -66,7 +66,7 @@ impl Fixture {
                     .create(
                         "greet".to_owned().try_into().unwrap(),
                         "Welcome new users".to_owned().try_into().unwrap(),
-                        vec![],
+                        [].into(),
                         Settings::default(),
                     )
                     .await

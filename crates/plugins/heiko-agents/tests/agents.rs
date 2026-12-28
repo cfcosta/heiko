@@ -549,6 +549,30 @@ fn a_paused_agent_takes_no_turn() {
 }
 
 #[test]
+fn registration_keeps_the_selected_settings_and_only_explicit_servers() {
+    let f = Fixture::new();
+    let settings = Settings {
+        model: Some("slow".into()),
+        daily_cap: 2_500_000,
+        window_secs: 15,
+        effort: heiko_agents::ReasoningEffort::High,
+    };
+    let request = json!({
+        "act":"create", "name":"deploy", "purpose":"Review releases",
+        "settings": settings
+    });
+    let mut invalid = request.clone();
+    invalid["daily_cap"] = json!(5);
+    assert!(serde_json::from_value::<Act>(invalid).is_err());
+    let action = serde_json::from_value::<Act>(request).unwrap();
+    block_on_io(f.agents.act(action)).unwrap();
+    let restored = f.restarted();
+    let agent = restored.identity("deploy").unwrap();
+    assert_eq!(restored.roster().settings(agent.id), Some(settings));
+    assert!(restored.server_access(agent.id).unwrap().servers.is_empty());
+}
+
+#[test]
 fn registration_needs_neither_a_checkout_nor_a_model_turn() {
     let f = Fixture::new();
     *f.host.defaults.lock().unwrap() = Settings {
@@ -560,10 +584,8 @@ fn registration_needs_neither_a_checkout_nor_a_model_turn() {
     let answer = block_on_io(f.agents.act(Act::Create {
         name: "pr-triage".to_owned().try_into().unwrap(),
         purpose: "Label new pull requests.".to_owned().try_into().unwrap(),
-        model: None,
-        daily_cap: Some(2_500_000),
-        window_secs: None,
-        servers: vec!["actions".into()],
+        settings: None,
+        servers: ["actions".into()].into(),
     }))
     .unwrap();
     let profile = f.agents.identity("pr-triage").unwrap();
@@ -578,7 +600,7 @@ fn registration_needs_neither_a_checkout_nor_a_model_turn() {
         std::collections::BTreeSet::from(["github".to_owned()])
     );
     let settings = f.agents.roster().settings(profile.id).unwrap();
-    assert_eq!(settings.daily_cap, 2_500_000);
+    assert_eq!(settings.daily_cap, 1_000_000);
     assert_eq!(settings.window_secs, 15);
     assert_eq!(settings.model.as_deref(), Some("fast"));
     assert_eq!(settings.effort, heiko_agents::ReasoningEffort::Medium);
@@ -2030,7 +2052,7 @@ fn handoff_tools_address_the_peer_and_report_a_missing_tracker() {
     let recipient = block_on_io(f.agents.roster().create(
         "ui".to_owned().try_into().unwrap(),
         "Make the client accessible".to_owned().try_into().unwrap(),
-        vec![],
+        [].into(),
         Settings::default(),
     ))
     .unwrap();
