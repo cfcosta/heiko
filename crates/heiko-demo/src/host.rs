@@ -274,25 +274,17 @@ impl DemoHost {
             plugins.iter_mut().find(|p| p.name == heiko_mcp::NAME)
         {
             let servers = heiko_mcp::demo::servers();
-            let count = |st| {
-                servers
-                    .servers
-                    .iter()
-                    .filter(|s| s.state.as_deref() == Some(st))
-                    .count()
-            };
             plugin.description = format!(
                 "Connects to external MCP servers — {}.",
-                heiko_mcp::ui::summary_with_sign_in(
-                    servers.servers.len(),
-                    servers.started.then(|| count("connected")),
-                    count("needs_auth"),
-                    servers.pending.len(),
-                )
+                servers.summary()
             );
         }
         catalog.plugins = plugins;
         catalog.plugin_data = data;
+        catalog.plugin_data.insert(
+            heiko_mcp::NAME.to_owned(),
+            PluginValue::typed(heiko_mcp::demo::servers()),
+        );
         let slots = hosted::fills(&self.hosted);
         catalog.slots = slots
             .slots()
@@ -371,10 +363,6 @@ impl DemoHost {
                         "page",
                     )["project_data"]
                         .clone(),
-                );
-                repo.plugins.insert(
-                    heiko_mcp::NAME.to_owned(),
-                    PluginValue::typed(heiko_mcp::demo::servers()),
                 );
                 repo.plugins.insert(
                     heiko_direnv::NAME.to_owned(),

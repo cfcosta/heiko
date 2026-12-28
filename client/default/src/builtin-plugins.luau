@@ -137,6 +137,10 @@ local function register_routes()
 		return require("./outputs-destination")
 	end))
 
+	state_route("mcp-editor", "MCP servers", "heiko-mcp", "mcp_editor", nil, page(function()
+		return require("./mcp-editor")
+	end))
+
 	state_route("direnv-settings", "direnv", "heiko-direnv", "direnv_settings", nil, page(function()
 		return require("./direnv-settings")
 	end))

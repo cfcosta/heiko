@@ -5,7 +5,6 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 local direnv_contributions = require("./direnv-contributions")
 local agents_notices = require("./agents-notices")
-local mcp_contributions = require("./mcp-contributions")
 
 local function render_preview(
 	preview: heiko.InboxPreview,
@@ -164,16 +163,10 @@ local function render(inbox: heiko.InboxList, window: heiko.Window, nav: heiko.N
 	local notices_inbox = if show_pending and state ~= nil and state.agents_notices ~= nil and #state.agents_notices.notices > 0
 		then agents_notices.render(state.agents_notices, window, nav, children)
 		else nil
-	local mcp_inbox = if show_pending and state ~= nil and state.mcp_contributions ~= nil
-		then mcp_contributions.render_inbox(state.mcp_contributions, nav)
-		else nil
 	local plugins = if show_pending then children["native/inbox-plugin-rows"] else nil
 	local inbox_banners: { heiko.Piece } = {}
 	if notices_inbox ~= nil then
 		table.insert(inbox_banners, notices_inbox)
-	end
-	if mcp_inbox ~= nil and plugins == nil then
-		table.insert(inbox_banners, ui.style(ui.stack({mcp_inbox}), {spacing = "small", surface = "card"}))
 	end
 	if direnv_inbox ~= nil then
 		table.insert(inbox_banners, direnv_inbox)

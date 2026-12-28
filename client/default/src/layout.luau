@@ -33,6 +33,7 @@ local AFTER_WORK_ROUTES: { RouteMatcher } = {
 	},
 	{ id = "outputs-read", active = function(_, s) return s ~= nil and s.outputs_read ~= nil end },
 	{ id = "outputs-destination", active = function(_, s) return s ~= nil and s.outputs_destination ~= nil end },
+	{ id = "mcp-editor", active = function(_, s) return s ~= nil and s.mcp_editor ~= nil end },
 	{ id = "direnv-settings", active = function(_, s) return s ~= nil and s.direnv_settings ~= nil end },
 	{
 		id = "agent-wakes",

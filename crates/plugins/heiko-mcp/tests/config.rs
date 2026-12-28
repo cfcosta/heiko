@@ -28,7 +28,7 @@ use heiko_mcp::config::{
     glob_matches,
     merge,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 #[hegel::composite]
 fn exposure(tc: &TestCase) -> Exposure {
@@ -169,64 +169,6 @@ fn printing_and_parsing_round_trips(tc: TestCase) {
     assert_eq!(parsed, config);
 }
 
-/// `object`'s keys in the order `order` gives, as a file may list them.
-fn permuted(object: &serde_json::Map<String, Value>, order: &[usize]) -> Value {
-    let entries: Vec<(&String, &Value)> = object.iter().collect();
-    Value::Object(
-        order
-            .iter()
-            .filter_map(|&index| entries.get(index))
-            .map(|&(key, value)| (key.clone(), value.clone()))
-            .collect(),
-    )
-}
-
-/// A server's approval hash does not depend on how its file is laid
-/// out: listing the entry's keys, its `env`, its `headers` or its
-/// `oauth` block in another order leaves it as it was. `args` and
-/// `toolExposure` keep their order, which means something.
-/// Generator: any server, printed, with every object but those two
-/// reordered by one permutation.
-#[hegel::test(test_cases = 300)]
-fn the_approval_hash_does_not_depend_on_key_order(tc: TestCase) {
-    let server = tc.draw(server("s".into()).print_as_debug());
-    let Some(Value::Object(entry)) = server.to_entry() else {
-        return;
-    };
-    let order: Vec<usize> =
-        tc.draw(gs::permutations((0..12).collect::<Vec<usize>>()));
-    let mut entry = match permuted(&entry, &order) {
-        Value::Object(entry) => entry,
-        _ => unreachable!("a permuted object is an object"),
-    };
-    for key in ["env", "headers", "oauth"] {
-        if let Some(Value::Object(inner)) = entry.get(key) {
-            let inner = permuted(inner, &order);
-            entry.insert(key.into(), inner);
-        }
-    }
-    let file = json!({ "mcpServers": { "s": entry } });
-    let (parsed, errors) = McpConfig::from_value(&file);
-    assert_eq!(errors, Vec::<ConfigError>::new());
-    assert_eq!(parsed.servers[0].approval_hash(), server.approval_hash());
-}
-
-/// Shrunk from `the_approval_hash_does_not_depend_on_key_order`: a
-/// server's `env`, listed in another order, needs no new approval.
-#[test]
-fn env_in_another_order_keeps_the_approval() {
-    let entry = |env: Value| {
-        let file = json!({ "mcpServers": { "s": {
-            "command": "a", "env": env, "enabled": false,
-        } } });
-        McpConfig::from_value(&file).0.servers[0].approval_hash()
-    };
-    assert_eq!(
-        entry(json!({ "": "", "0": "" })),
-        entry(json!({ "0": "", "": "" }))
-    );
-}
-
 /// Merging keeps one server per name: the last layer's entry, in the
 /// place the name first appeared.
 #[hegel::test(test_cases = 300)]
@@ -252,12 +194,7 @@ fn merging_is_last_wins_by_name(tc: TestCase) {
     };
     let user = tc.draw(layer().print_as_debug());
     let settings = tc.draw(layer().print_as_debug());
-    let repo = tc.draw(layer().print_as_debug());
-    let layers = [
-        (Origin::User, &user),
-        (Origin::Settings, &settings),
-        (Origin::Repo, &repo),
-    ];
+    let layers = [(Origin::User, &user), (Origin::Settings, &settings)];
     let (merged, errors) = merge(&layers);
     assert!(errors.is_empty());
 
@@ -426,199 +363,36 @@ fn invalid_entries_are_reported_and_skipped() {
 /// The two files are read from the documented places, the settings'
 /// servers go between them, and a missing file is no servers.
 #[test]
-fn files_are_read_from_their_places() {
+fn resolve_user_file_settings_and_switches_once() {
     let user = tempfile::tempdir().unwrap();
-    let repo = tempfile::tempdir().unwrap();
-    std::fs::write(
-        user.path().join("mcp.json"),
-        r#"{"mcpServers": {"a": {"command": "user"}, "b": {"command": "user"}}}"#,
-    )
-    .unwrap();
-    std::fs::create_dir(repo.path().join(".heiko")).unwrap();
-    std::fs::write(
-        repo.path().join(".heiko/mcp.json"),
-        r#"{"mcpServers": {"b": {"command": "repo"}}}"#,
-    )
-    .unwrap();
+    std::fs::write(user.path().join("mcp.json"), r#"{"mcpServers":{"a":{"command":"file"},"b":{"command":"only-file"},"c":{"command":"off","enabled":false}}}"#).unwrap();
     let settings: Settings = serde_json::from_value(json!({
-        "mcpServers": {"a": {"command": "settings"}}
+        "mcpServers":{"a":{"command":"settings"}},
+        "disabledServers":["b"]
     }))
     .unwrap();
-    let sources = Sources::load(
-        Some(user.path()),
+    let sources = Sources::resolve(
+        heiko_mcp::config::Read::user(Some(user.path())),
         &settings,
-        Some("project"),
-        &[repo.path()],
+        &[],
     );
-    assert!(sources.errors.is_empty(), "{:?}", sources.errors);
-    assert_eq!(sources.servers.len(), 1);
-    assert_eq!(sources.servers[0].0, Origin::Settings);
-    assert_eq!(sources.pending.len(), 1);
-    assert_eq!(sources.pending[0].server.name, "b");
-
-    let empty = tempfile::tempdir().unwrap();
-    let sources =
-        Sources::load(Some(empty.path()), &Settings::default(), None, &[]);
-    assert!(sources.servers.is_empty() && sources.errors.is_empty());
-}
-
-/// The files of a project's repositories: one to three, each naming
-/// some of five servers, none of which clash.
-#[hegel::composite]
-fn repo_files(tc: &TestCase) -> Vec<McpConfig> {
-    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(3));
-    (0..count)
-        .map(|_| {
-            let names: Vec<&str> = tc.draw(
-                gs::vecs(gs::sampled_from(vec!["a", "b", "c", "d", "e"]))
-                    .max_size(4)
-                    .unique(true),
-            );
-            McpConfig {
-                servers: names
-                    .into_iter()
-                    .map(|name| tc.draw_silent(server(name.to_owned())))
-                    .collect(),
-            }
-        })
-        .collect()
-}
-
-/// The servers `repos` name, each as the last repository to name it
-/// writes it, with that repository's place.
-fn union(repos: &[McpConfig]) -> BTreeMap<String, (usize, ServerConfig)> {
-    let mut all = BTreeMap::new();
-    for (at, repo) in repos.iter().enumerate() {
-        for server in &repo.servers {
-            all.insert(server.name.clone(), (at, server.clone()));
-        }
-    }
-    all
-}
-
-fn merged_in(
-    settings: &Settings,
-    project: &str,
-    repos: &[McpConfig],
-) -> Sources {
-    let repos: Vec<Option<&McpConfig>> = repos.iter().map(Some).collect();
-    Sources::merge(None, settings, Some(project), &repos)
-}
-
-/// A project's servers are the union of its repositories' files: every
-/// server any file names, once, as the last repository to name it
-/// writes it, known to come from that repository; waiting until
-/// approved, and all running once the project trusts them.
-#[hegel::test(test_cases = 300)]
-fn a_projects_servers_are_the_union_of_its_repositories_files(tc: TestCase) {
-    let repos = tc.draw(repo_files().print_as_debug());
-    let expected = union(&repos);
-    let sources = merged_in(&Settings::default(), "p", &repos);
-    assert!(sources.errors.is_empty(), "{:?}", sources.errors);
-    assert!(sources.servers.is_empty());
-    let waiting: BTreeMap<String, ServerConfig> = sources
-        .pending
-        .iter()
-        .map(|pending| (pending.server.name.clone(), pending.server.clone()))
-        .collect();
-    assert_eq!(sources.pending.len(), waiting.len());
-    let entries: BTreeMap<String, ServerConfig> = expected
-        .iter()
-        .map(|(name, (_, server))| (name.clone(), server.clone()))
-        .collect();
-    assert_eq!(waiting, entries);
-    let places: BTreeMap<String, usize> = expected
-        .iter()
-        .map(|(name, (at, _))| (name.clone(), *at))
-        .collect();
-    assert_eq!(sources.defined_in, places);
-
-    let mut settings = Settings::default();
-    for server in entries.values() {
-        settings.approve("p", &server.approval_hash());
-    }
-    let sources = merged_in(&settings, "p", &repos);
-    let running: BTreeMap<String, ServerConfig> = sources
-        .servers
-        .iter()
-        .map(|(origin, server)| {
-            assert_eq!(*origin, Origin::Repo);
-            (server.name.clone(), server.clone())
-        })
-        .collect();
-    assert_eq!(running, entries);
-}
-
-/// What one project was told is never seen in another: an approval
-/// given in project A leaves the same entry waiting in project B, and a
-/// server turned off in A is on in B, even when both projects hold the
-/// very same files.
-#[hegel::test(test_cases = 300)]
-fn one_projects_approvals_and_switches_are_not_anothers(tc: TestCase) {
-    let repos = tc.draw(repo_files().print_as_debug());
-    let all = union(&repos);
-    let names: Vec<String> = all.keys().cloned().collect();
-    let approved: Vec<String> = tc.draw(
-        gs::vecs(gs::sampled_from(vec!["a", "b", "c", "d", "e"]))
-            .max_size(5)
-            .unique(true)
-            .map(|names| names.into_iter().map(str::to_owned).collect()),
-    );
-    let off: Vec<String> = tc.draw(
-        gs::vecs(gs::sampled_from(vec!["a", "b", "c", "d", "e"]))
-            .max_size(5)
-            .unique(true)
-            .map(|names| names.into_iter().map(str::to_owned).collect()),
-    );
-    let mut settings = Settings::default();
-    for name in approved.iter().filter(|name| all.contains_key(*name)) {
-        settings.approve("a", &all[name].1.approval_hash());
-    }
-    for name in &off {
-        settings.disabled.set(Some("a"), name, true);
-    }
-
-    // In A: what was approved runs, and what was turned off is off.
-    let mut mine = merged_in(&settings, "a", &repos);
-    mine.disable(&settings, Some("a"));
-    let running: Vec<&str> = mine
-        .servers
-        .iter()
-        .map(|(_, server)| server.name.as_str())
-        .collect();
-    let mut expected: Vec<&str> = names
-        .iter()
-        .filter(|name| approved.contains(name))
-        .map(String::as_str)
-        .collect();
-    expected.sort_unstable();
-    let mut sorted = running.clone();
-    sorted.sort_unstable();
-    assert_eq!(sorted, expected);
-    for (_, server) in &mine.servers {
-        let entry_on = all[&server.name].1.enabled;
-        assert_eq!(server.enabled, entry_on && !off.contains(&server.name));
-    }
-
-    // In B, with the same files: nothing is approved, and once B trusts
-    // them all, nothing A turned off is off.
-    let theirs = merged_in(&settings, "b", &repos);
-    assert!(theirs.servers.is_empty());
-    assert_eq!(theirs.pending.len(), names.len());
-    for (_, server) in all.values() {
-        settings.approve("b", &server.approval_hash());
-    }
-    let mut theirs = merged_in(&settings, "b", &repos);
-    theirs.disable(&settings, Some("b"));
-    for (_, server) in &theirs.servers {
-        assert_eq!(server.enabled, all[&server.name].1.enabled);
-    }
-    assert!(
-        !theirs
-            .off
-            .values()
-            .any(|off| *off == heiko_mcp::config::Off::Project)
-    );
+    assert!(sources.errors.is_empty());
+    assert_eq!(sources.servers.len(), 3);
+    let server = |name: &str| {
+        sources
+            .servers
+            .iter()
+            .find(|(_, s)| s.name == name)
+            .unwrap()
+    };
+    assert_eq!(server("a").0, Origin::Settings);
+    assert_eq!(server("a").1.to_entry().unwrap()["command"], "settings");
+    assert!(server("a").1.enabled);
+    assert_eq!(server("b").0, Origin::User);
+    assert!(!server("b").1.enabled);
+    assert_eq!(sources.off["b"], heiko_mcp::config::Off::Everywhere);
+    assert!(!server("c").1.enabled);
+    assert_eq!(sources.off["c"], heiko_mcp::config::Off::Entry);
 }
 
 /// JSON boundary validation for `oauth` blocks: invalid wire shapes are

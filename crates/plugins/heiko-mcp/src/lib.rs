@@ -36,7 +36,7 @@ pub mod tool;
 pub mod ui;
 
 #[cfg(feature = "host")]
-pub use half::{Host, McpHost, Place, RunServers, apply};
+pub use half::{Host, McpHost, RunServers, apply};
 #[cfg(feature = "host")]
 pub use plugin::{
     DESCRIPTION_LIMIT,

@@ -1,10 +1,5 @@
-//! Server configuration (`docs/reference/mcp.md`, "Configuration"):
-//! the `mcpServers` format, its validation, the merge of the three
-//! places servers come from, `${VAR}` and `~/` expansion, and the
-//! approval of a repository's servers, given per project.
-//!
-//! Nothing here touches the network or the file system but
-//! [`Sources::load`], which reads the two documented files.
+//! Resolve MCP servers from Heiko's configuration file and settings.
+//! The host adds any in-process connections before applying switches.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -33,9 +28,6 @@ pub const SSE_REFUSED: &str =
 
 /// The user's file, under the user's configuration directory (`~/.config/heiko`).
 pub const USER_FILE: &str = "mcp.json";
-
-/// A repository's file, under the repository's directory.
-pub const REPO_FILE: &str = ".heiko/mcp.json";
 
 /// Who sees a server's or a tool's tools.
 #[derive(
@@ -498,21 +490,6 @@ impl ServerConfig {
         }
         serde_json::to_value(wire).ok()
     }
-
-    /// SHA-256 hex of name + NUL + canonical entry JSON.
-    pub fn approval_hash(&self) -> String {
-        let mut entry = self.to_entry().unwrap_or(Value::Null);
-        for key in ["env", "headers"] {
-            if let Some(Value::Object(pairs)) = entry.get_mut(key) {
-                pairs.sort_keys();
-            }
-        }
-        let mut hasher = Sha256::new();
-        hasher.update(self.name.as_bytes());
-        hasher.update([0]);
-        hasher.update(entry.to_string().as_bytes());
-        hex(&hasher.finalize())
-    }
 }
 
 /// Preserves key order when serializing/deserializing `Option<Vec<(String, V)>>`
@@ -736,11 +713,24 @@ pub fn glob_matches(pattern: &str, text: &str) -> bool {
 }
 
 /// Where a server's entry came from, in merge order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug,
+    Default,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Origin {
+    #[default]
     User,
     Settings,
-    Repo,
 }
 
 impl fmt::Display for Origin {
@@ -748,7 +738,6 @@ impl fmt::Display for Origin {
         f.write_str(match self {
             Self::User => "user file",
             Self::Settings => "settings",
-            Self::Repo => "repository file",
         })
     }
 }
@@ -1012,109 +1001,16 @@ pub struct Settings {
     )]
     pub servers: Map<String, Value>,
     #[serde(
-        rename = "approvedServers",
-        default,
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
-    pub approved: BTreeMap<String, BTreeSet<String>>,
-    #[serde(
-        rename = "laterServers",
-        default,
-        skip_serializing_if = "BTreeMap::is_empty"
-    )]
-    pub later: BTreeMap<String, BTreeSet<String>>,
-    #[serde(
         rename = "disabledServers",
         default,
-        skip_serializing_if = "Disabled::is_empty"
+        skip_serializing_if = "BTreeSet::is_empty"
     )]
-    pub disabled: Disabled,
+    pub disabled: BTreeSet<String>,
 }
 
 impl Settings {
     pub fn config(&self) -> (McpConfig, Vec<ConfigError>) {
         McpConfig::from_value(&json!({ "mcpServers": self.servers }))
-    }
-
-    pub fn is_approved(&self, project: &str, hash: &str) -> bool {
-        self.approved.get(project).is_some_and(|h| h.contains(hash))
-    }
-
-    pub fn approve(&mut self, project: &str, hash: &str) {
-        self.approved
-            .entry(project.to_owned())
-            .or_default()
-            .insert(hash.to_owned());
-        if let Some(hashes) = self.later.get_mut(project) {
-            hashes.remove(hash);
-        }
-        self.later.retain(|_, hashes| !hashes.is_empty());
-    }
-
-    pub fn is_later(&self, project: &str, hash: &str) -> bool {
-        self.later.get(project).is_some_and(|h| h.contains(hash))
-    }
-
-    pub fn leave_for_later(&mut self, project: &str, hash: &str) {
-        if !self.is_approved(project, hash) {
-            self.later
-                .entry(project.to_owned())
-                .or_default()
-                .insert(hash.to_owned());
-        }
-    }
-}
-
-/// The servers the page turned off, by name, without touching their entries.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct Disabled {
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub user: BTreeSet<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub projects: BTreeMap<String, BTreeSet<String>>,
-}
-
-impl Disabled {
-    pub fn is_empty(&self) -> bool {
-        self.user.is_empty() && self.projects.is_empty()
-    }
-
-    pub fn is_off(&self, project: Option<&str>, name: &str) -> bool {
-        match project {
-            None => self.user.contains(name),
-            Some(p) => self.projects.get(p).is_some_and(|n| n.contains(name)),
-        }
-    }
-
-    pub fn set(&mut self, project: Option<&str>, name: &str, off: bool) {
-        let names = match project {
-            None => &mut self.user,
-            Some(p) => self.projects.entry(p.to_owned()).or_default(),
-        };
-        if off {
-            names.insert(name.to_owned());
-        } else {
-            names.remove(name);
-        }
-        self.projects.retain(|_, n| !n.is_empty());
-    }
-
-    pub fn off(
-        &self,
-        origin: Origin,
-        name: &str,
-        enabled: bool,
-        project: Option<&str>,
-    ) -> Option<Off> {
-        if !enabled {
-            Some(Off::Entry)
-        } else if origin != Origin::Repo && self.is_off(None, name) {
-            Some(Off::Everywhere)
-        } else if project.is_some() && self.is_off(project, name) {
-            Some(Off::Project)
-        } else {
-            None
-        }
     }
 }
 
@@ -1124,130 +1020,62 @@ impl Disabled {
 pub enum Off {
     Entry,
     Everywhere,
-    Project,
 }
 
-/// A repository server waiting for the user's approval.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PendingApproval {
-    pub server: ServerConfig,
-    pub hash: String,
-    pub later: bool,
-}
-
-/// Every server heiko would connect to, after merging and approval.
+/// The server list after merging configuration and applying switches.
 #[derive(Debug, Clone, Default)]
 pub struct Sources {
     pub servers: Vec<(Origin, ServerConfig)>,
     pub errors: Vec<ConfigError>,
-    pub pending: Vec<PendingApproval>,
     pub off: BTreeMap<String, Off>,
-    pub defined_in: BTreeMap<String, usize>,
 }
 
 impl Sources {
-    pub fn merge(
-        user: Option<&McpConfig>,
-        settings: &Settings,
-        project: Option<&str>,
-        repos: &[Option<&McpConfig>],
-    ) -> Self {
-        let (settings_config, mut errors) = settings.config();
+    /// Read only user-managed configuration. Checkout paths are inputs
+    /// to command launchers and never to server discovery.
+    fn read(user: Read, settings: &Settings) -> Self {
+        let (config, mut errors) = settings.config();
         for error in &mut errors {
             error.origin = Some(Origin::Settings);
         }
-        let empty = McpConfig::default();
-        let mut layers = vec![
-            (Origin::User, user.unwrap_or(&empty)),
-            (Origin::Settings, &settings_config),
-        ];
-        layers
-            .extend(repos.iter().map(|r| (Origin::Repo, r.unwrap_or(&empty))));
-        let (merged, merge_errors) = merge(&layers);
-        errors.extend(merge_errors);
-        let (mut servers, mut pending, mut defined_in) =
-            (Vec::new(), Vec::new(), BTreeMap::new());
-        for (origin, server) in merged {
-            if origin != Origin::Repo {
-                servers.push((origin, server));
-                continue;
-            }
-            let from = repos.iter().rposition(|r| {
-                r.is_some_and(|r| {
-                    r.servers.iter().any(|o| o.name == server.name)
-                })
-            });
-            defined_in.extend(from.map(|i| (server.name.clone(), i)));
-            let hash = server.approval_hash();
-            if project.is_some_and(|p| settings.is_approved(p, &hash)) {
-                servers.push((origin, server));
-            } else {
-                let later =
-                    project.is_some_and(|p| settings.is_later(p, &hash));
-                pending.push(PendingApproval {
-                    server,
-                    hash,
-                    later,
-                });
-            }
-        }
+        let mut all_errors = user.errors;
+        all_errors.append(&mut errors);
+        let (servers, merge_errors) = merge(&[
+            (Origin::User, &user.config.unwrap_or_default()),
+            (Origin::Settings, &config),
+        ]);
+        all_errors.extend(merge_errors);
         Self {
             servers,
-            errors,
-            pending,
+            errors: all_errors,
             off: BTreeMap::new(),
-            defined_in,
         }
     }
 
-    pub fn disable(&mut self, settings: &Settings, project: Option<&str>) {
-        self.off.clear();
-        for (origin, server) in &mut self.servers {
-            let off = settings.disabled.off(
-                *origin,
-                &server.name,
-                server.enabled,
-                project,
-            );
-            server.enabled = off.is_none();
-            if let Some(off) = off {
-                self.off.insert(server.name.clone(), off);
-            }
+    pub fn resolve(
+        user: Read,
+        settings: &Settings,
+        added: &[ServerConfig],
+    ) -> Self {
+        let mut result = Self::read(user, settings);
+        for server in added {
+            result.add(server.clone());
         }
+        for (_, server) in &mut result.servers {
+            let reason = if !server.enabled {
+                Off::Entry
+            } else if settings.disabled.contains(&server.name) {
+                Off::Everywhere
+            } else {
+                continue;
+            };
+            result.off.insert(server.name.clone(), reason);
+            server.enabled = false;
+        }
+        result
     }
 
-    pub fn load(
-        user_dir: Option<&Path>,
-        settings: &Settings,
-        project: Option<&str>,
-        repos: &[&Path],
-    ) -> Self {
-        let repos: Vec<Read> = repos.iter().map(|r| Read::repo(r)).collect();
-        Self::from_reads(&Read::user(user_dir), settings, project, &repos)
-    }
-
-    pub fn from_reads(
-        user: &Read,
-        settings: &Settings,
-        project: Option<&str>,
-        repos: &[Read],
-    ) -> Self {
-        let configs: Vec<Option<&McpConfig>> =
-            repos.iter().map(|r| r.config.as_ref()).collect();
-        let mut sources =
-            Self::merge(user.config.as_ref(), settings, project, &configs);
-        let mut errors: Vec<ConfigError> = user
-            .errors
-            .iter()
-            .chain(repos.iter().flat_map(|r| &r.errors))
-            .cloned()
-            .collect();
-        errors.append(&mut sources.errors);
-        sources.errors = errors;
-        sources
-    }
-
-    pub fn add(&mut self, server: ServerConfig) {
+    fn add(&mut self, server: ServerConfig) {
         let ns = server.namespace();
         if let Some((_, other)) = self
             .servers
@@ -1262,8 +1090,6 @@ impl Sources {
             ));
             return;
         }
-        self.pending.retain(|p| p.server.name != server.name);
-        self.defined_in.remove(&server.name);
         match self.servers.iter().position(|(_, s)| s.name == server.name) {
             Some(at) => self.servers[at] = (Origin::Settings, server),
             None => self.servers.push((Origin::Settings, server)),
@@ -1318,10 +1144,6 @@ impl Read {
         user_dir.map_or_else(Self::default, |dir| {
             Self::file(&dir.join(USER_FILE), Origin::User)
         })
-    }
-
-    pub fn repo(repo: &Path) -> Self {
-        Self::file(&repo.join(REPO_FILE), Origin::Repo)
     }
 }
 

@@ -3,11 +3,11 @@
 
 use crate::{
     info::Annotations,
-    ui::{Defined, PendingRow, ServerRow, Servers, ToolRow},
+    ui::{ServerRow, Servers, ToolRow},
 };
 
 /// heiko-agent's servers as a host that started them sees them: two
-/// connected, one failed, and one waiting for approval.
+/// connected, one failed.
 pub fn servers() -> Servers {
     let tool =
         |server: &str, tool: &str, exposure: &str, annotations| ToolRow {
@@ -26,7 +26,7 @@ pub fn servers() -> Servers {
         servers: vec![
             ServerRow {
                 name: "linear".into(),
-                defined: Defined::User,
+                defined: crate::config::Origin::User,
                 transport: "https://mcp.linear.app/mcp".into(),
                 exposure: "direct".into(),
                 enabled: true,
@@ -44,7 +44,7 @@ pub fn servers() -> Servers {
             },
             ServerRow {
                 name: "git".into(),
-                defined: Defined::Settings,
+                defined: crate::config::Origin::Settings,
                 transport: "uvx mcp-server-git".into(),
                 exposure: "codemode".into(),
                 enabled: true,
@@ -69,7 +69,7 @@ pub fn servers() -> Servers {
             },
             ServerRow {
                 name: "browser".into(),
-                defined: Defined::Settings,
+                defined: crate::config::Origin::Settings,
                 transport: "npx @playwright/mcp".into(),
                 exposure: "codemode".into(),
                 enabled: true,
@@ -84,17 +84,7 @@ pub fn servers() -> Servers {
                 ..ServerRow::default()
             },
         ],
-        pending: vec![PendingRow {
-            name: "db".into(),
-            repo: "heiko-agent".into(),
-            transport: "./scripts/db-mcp --readonly".into(),
-            entry: serde_json::json!({ "command": "./scripts/db-mcp", "args": ["--readonly"] }),
-            hash: "4f1c…".into(),
-            later: false,
-        }],
-        errors: Vec::new(),
-        user_names: ["linear".to_owned()].into(),
         user_file: Some("~/.config/heiko/mcp.json".into()),
-        repo_files: vec!["~/Code/cfcosta/heiko-agent/.heiko/mcp.json".into()],
+        ..Servers::default()
     }
 }

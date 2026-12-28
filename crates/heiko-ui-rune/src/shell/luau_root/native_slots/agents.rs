@@ -58,22 +58,12 @@ use crate::{
 pub(crate) const MCP_NAME_SLOT: &str = "native/mcp-editor-name";
 pub(crate) const MCP_ENTRY_SLOT: &str = "native/mcp-editor-entry";
 
-fn mcp_scope_suffix(scope: &Value) -> Option<String> {
-    match str_field(scope, "kind")? {
-        "global" => Some("global".to_owned()),
-        "project" => Some(format!("project.{}", str_field(scope, "project")?)),
-        _ => None,
-    }
-}
-
 pub(crate) fn draw_mcp_input(
     state: &RuneShellState,
     mcp_editor: &Value,
     theme: &Theme,
     is_entry: bool,
 ) -> Option<El> {
-    let scope = mcp_editor.get("scope")?.clone();
-    let suffix = mcp_scope_suffix(&scope)?;
     let field_key = if is_entry {
         str_field(mcp_editor, "entry_input_key")?.to_owned()
     } else {
@@ -82,7 +72,7 @@ pub(crate) fn draw_mcp_input(
     let spec = if is_entry {
         PluginInputBoxSpec {
             field_key,
-            dom_key: format!("mcp-editor-entry-input-{suffix}"),
+            dom_key: "mcp-editor-entry".into(),
             label: "Server configuration",
             placeholder: "{\"url\": \"https://...\"}",
             secure: true,
@@ -92,7 +82,7 @@ pub(crate) fn draw_mcp_input(
     } else {
         PluginInputBoxSpec {
             field_key,
-            dom_key: format!("mcp-editor-name-input-{suffix}"),
+            dom_key: "mcp-editor-name".into(),
             label: "Server name",
             placeholder: "Server name",
             secure: false,
@@ -107,7 +97,7 @@ pub(crate) fn draw_mcp_input(
         Some(move |s: &mut RuneShellState| {
             client_surfaces::try_dispatch(
                 s,
-                &json!({ "kind": "mcp_editor_bump_draft", "scope": scope }),
+                &json!({ "kind": "mcp_editor_bump_draft" }),
             );
         }),
     ))

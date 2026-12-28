@@ -212,7 +212,7 @@ async fn a_launcher_starts_the_server() {
         launcher: probe.clone(),
         dir: main.clone(),
     });
-    let connection = Connection::new(config, Origin::Repo, environment);
+    let connection = Connection::new(config, Origin::Settings, environment);
     connection.connect();
     common::settle(&connection).await;
     assert_eq!(

@@ -25,7 +25,6 @@ local function render_sidebar(
 		entry.label,
 		{
 			kind = "mcp_contributions_open_servers",
-			project = entry.project,
 		},
 		"mcp-sidebar-servers"
 	)
@@ -49,85 +48,6 @@ local function render_status(
 		}),
 		{ spacing = "small", align = "center" }
 	)
-end
-
-local function render_pending(
-	item: heiko.McpPendingApproval
-): heiko.Piece
-	local items: { heiko.Piece } = {
-		ui.style(
-			ui.row({
-				kit.caption("MCP servers"),
-				kit.body(item.server .. " asks to start"),
-			}),
-			{ spacing = "small", align = "center" }
-		),
-		kit.caption(item.prompt),
-	}
-
-	if item.repo ~= "" or item.transport ~= "" then
-		local meta = if item.repo ~= "" and item.transport ~= ""
-			then item.repo .. " · " .. item.transport
-			elseif item.repo ~= "" then item.repo
-			else item.transport
-		table.insert(items, kit.caption(meta))
-	end
-
-	table.insert(
-		items,
-		ui.style(
-			ui.row({
-				ui.style(
-					ui.button(
-						"Approve",
-						{
-							kind = "mcp_contributions_approve_pending",
-							project = item.project,
-							server = item.server,
-							hash = item.hash,
-						},
-						"mcp-approve:" .. item.server .. ":" .. item.hash
-					),
-					{ tone = "info" }
-				),
-				ui.button(
-					"Not now",
-					{
-						kind = "mcp_contributions_defer_pending",
-						project = item.project,
-						server = item.server,
-						hash = item.hash,
-					},
-					"mcp-defer:" .. item.server .. ":" .. item.hash
-				),
-				ui.button(
-					"All servers",
-					{
-						kind = "mcp_contributions_open_servers",
-						project = item.project,
-					},
-					"mcp-all-servers:" .. item.server .. ":" .. item.hash
-				),
-			}),
-			{ spacing = "small", align = "center" }
-		)
-	)
-
-	return kit.stack(items, "small")
-end
-
-local function render_inbox(
-	view: heiko.McpContributions,
-	_nav: heiko.Navigation
-): heiko.Piece?
-	if #view.inbox == 0 then
-		return nil
-	end
-	local items: { heiko.Piece } = {}
-	for _, pending in ipairs(view.inbox) do
-		table.insert(items, render_pending(pending))
-	end
-	return kit.stack(items, "normal")
 end
 
 local function render_card(
@@ -206,10 +126,6 @@ local function render(
 	if status ~= nil then
 		table.insert(sections, status)
 	end
-	local inbox = render_inbox(view, nav)
-	if inbox ~= nil then
-		table.insert(sections, inbox)
-	end
 	local cards = render_cards(view, nav)
 	if cards ~= nil then
 		table.insert(sections, cards)
@@ -224,7 +140,6 @@ return table.freeze({
 	render = render,
 	render_sidebar = render_sidebar,
 	render_status = render_status,
-	render_inbox = render_inbox,
 	render_card = render_card,
 	render_cards = render_cards,
 })

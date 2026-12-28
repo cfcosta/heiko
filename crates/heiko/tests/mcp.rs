@@ -17,8 +17,8 @@ use crate::common::{
 };
 
 const PLUGIN: &str = "heiko-mcp";
-const NAME_INPUT: &str = "mcp-editor-name-input-global";
-const ENTRY_INPUT: &str = "mcp-editor-entry-input-global";
+const NAME_INPUT: &str = "mcp-editor-name";
+const ENTRY_INPUT: &str = "mcp-editor-entry";
 const SERVER_NAME: &str = "journey-test";
 
 fn save(ui: &mut HostScreen, expected: Act, description: &str) {
@@ -126,6 +126,13 @@ fn saving_a_new_or_edited_server_updates_the_listing() {
         &mut ui,
         Act::Edit {
             name: SERVER_NAME.into(),
+            expected: heiko_mcp::config::entry_hash(
+                &heiko_mcp::ui::server_entry(
+                    SERVER_NAME,
+                    &entry("First description"),
+                )
+                .unwrap(),
+            ),
             entry: edited,
         },
         "Edited description",

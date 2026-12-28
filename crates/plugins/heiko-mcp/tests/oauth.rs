@@ -1012,21 +1012,20 @@ async fn the_host_signs_in_and_out() {
         Some(dir.path().to_owned()),
     ));
     let settings = heiko_mcp::config::Settings::default();
-    let plugin = host.plugin(None, &settings).await;
+    let plugin = host.plugin(&settings).await;
     let connection = plugin.connections()[0].clone();
     settle(&connection).await;
-    let row = host.servers(None, &settings).await.servers[0].clone();
+    let row = host.servers(&settings).await.servers[0].clone();
     assert_eq!(row.state.as_deref(), Some(NEEDS_AUTH));
     assert!(!row.auth.as_ref().unwrap().signed_in);
     assert_eq!(
-        host.servers(None, &settings).await.summary(),
+        host.servers(&settings).await.summary(),
         "1 server · 0 connected · 1 needs sign-in"
     );
 
     let (sender, done) = oneshot::channel();
     let url = host
         .sign_in(
-            None,
             &heiko_mcp::config::Settings::default(),
             "remote",
             move |done| {
@@ -1043,7 +1042,7 @@ async fn the_host_signs_in_and_out() {
     assert_eq!(done.unwrap(), "client-1");
     settle(&connection).await;
     assert_eq!(connection.status().state, State::Connected);
-    let row = host.servers(None, &settings).await.servers[0].clone();
+    let row = host.servers(&settings).await.servers[0].clone();
     let auth = row.auth.unwrap();
     assert!(auth.signed_in);
     assert_eq!(auth.scopes, vec!["read".to_owned()]);
@@ -1052,7 +1051,7 @@ async fn the_host_signs_in_and_out() {
     // Watched from before the sign-out, so no change is missed.
     let mut changes = connection.watch();
     let was = host
-        .sign_out(None, &heiko_mcp::config::Settings::default(), "remote")
+        .sign_out(&heiko_mcp::config::Settings::default(), "remote")
         .await
         .unwrap();
     assert!(was);
@@ -1065,7 +1064,7 @@ async fn the_host_signs_in_and_out() {
     .await
     .expect("signed out, the server waits for a sign-in again");
     assert!(
-        !host.servers(None, &settings).await.servers[0]
+        !host.servers(&settings).await.servers[0]
             .auth
             .as_ref()
             .unwrap()

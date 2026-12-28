@@ -7,59 +7,126 @@ local kit = require("./ui-kit")
 local NAME_SLOT = "native/mcp-editor-name"
 local ENTRY_SLOT = "native/mcp-editor-entry"
 
-local function scope_label(scope: heiko.McpEditorScope): string
-	if scope.kind == "global" then
-		return "Global scope"
+type Server = {
+	name: string,
+	description: string?,
+	origin: string,
+	enabled: boolean,
+	can_toggle: boolean,
+	editable: boolean,
+	shared: boolean,
+	signed_in: boolean,
+	needs_auth: boolean,
+	error: string?,
+	status: string?,
+	tools: number,
+	resources: number,
+	prompts: number,
+}
+
+type Editor = {
+	mode: { kind: string, name: string? }?,
+	phase: { kind: string, message: string?, token: string? }?,
+	removing: { name: string, token: string }?,
+	offline: boolean,
+	saved: boolean?,
+	rows: { Server }?,
+	errors: { string }?,
+}
+
+local function row(r: Server, offline: boolean): heiko.Piece
+	local function button(label: string, action: string): heiko.Piece
+		return ui.button(label, { kind = "mcp_editor_" .. action, name = r.name }, "mcp-" .. action .. "-" .. r.name)
 	end
-	return "Project scope: " .. scope.project
+	local status = if not r.enabled
+		then "Disabled"
+		elseif not r.shared then "Runs in a checkout"
+		else (r.status or "Ready to connect")
+	local items = {
+		kit.heading(r.name),
+		kit.caption(r.origin .. " · " .. status),
+	}
+	if r.description then
+		table.insert(items, kit.body(r.description))
+	end
+	if r.error then
+		table.insert(items, kit.caption(r.error, "bad"))
+	end
+	if r.status == "connected" then
+		table.insert(
+			items,
+			kit.caption(string.format("%d tools · %d resources · %d prompts", r.tools, r.resources, r.prompts))
+		)
+	end
+	local actions: { heiko.Piece } = {}
+	if r.editable then
+		table.insert(actions, button("Edit " .. r.name, "open_edit"))
+	end
+	if not offline then
+		if r.enabled and r.shared then
+			if r.needs_auth then
+				table.insert(actions, button("Sign in", "sign_in"))
+			else
+				table.insert(actions, button(if r.status == nil then "Connect" else "Reconnect", "connect"))
+			end
+		end
+		if r.signed_in then
+			table.insert(actions, button("Sign out", "sign_out"))
+		end
+		if r.can_toggle then
+			table.insert(actions, button(if r.enabled then "Disable" else "Enable", "toggle"))
+		end
+		if r.editable then
+			table.insert(actions, button("Remove", "arm_remove"))
+		end
+	end
+	if #actions > 0 then
+		table.insert(items, kit.row(actions, "small"))
+	end
+	return ui.style(ui.stack(items), { surface = "card", spacing = "small" })
 end
 
 local function render(
-	editor: heiko.McpEditor,
+	editor: Editor,
+	_window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
-
-	if editor.mode == nil then
-		local bar: { heiko.Piece } = {
-			ui.button(
-				"Add a server",
-				{
-					kind = "mcp_editor_open_add",
-					scope = editor.scope,
-				},
-				"mcp-editor-open-add"
-			),
-		}
-		for _, name in editor.editable_servers do
+	local removing = editor.removing
+	if removing then
+		table.insert(items, kit.heading("Remove " .. removing.name .. "?"))
+		table.insert(items, kit.body("This removes the server from Heiko’s settings."))
+		if not editor.offline then
 			table.insert(
-				bar,
+				items,
 				ui.button(
-					"Edit " .. name,
-					{
-						kind = "mcp_editor_open_edit",
-						scope = editor.scope,
-						name = name,
-					},
-					"mcp-editor-open-edit-" .. name
+					"Confirm removal",
+					{ kind = "mcp_editor_remove", request_token = removing.token },
+					"mcp-remove"
 				)
 			)
 		end
-		table.insert(items, kit.row(bar, "small"))
-		if editor.phase.kind == "saved" then
-			table.insert(
-				items,
-				kit.caption("Saved MCP server configuration.", "good")
-			)
-		end
+		table.insert(items, ui.button("Cancel", { kind = "mcp_editor_cancel" }, "mcp-cancel"))
 		return kit.stack(items, "small")
+	end
+	if editor.mode == nil then
+		table.insert(items, ui.button("Add a server", { kind = "mcp_editor_open_add" }, "mcp-editor-open-add"))
+		if editor.saved then
+			table.insert(items, kit.caption("Saved MCP server configuration.", "good"))
+		end
+		for _, message in editor.errors or {} do
+			table.insert(items, kit.caption(message, "bad"))
+		end
+		for _, r in editor.rows or {} do
+			table.insert(items, row(r, editor.offline))
+		end
+		return kit.stack(items, "normal")
 	end
 
 	local mode = editor.mode
-	local heading = if mode.kind == "add" then "Add server" else ("Edit server · " .. mode.name)
+	local heading = if mode.kind == "add" then "Add server" else ("Edit server · " .. assert(mode.name))
 	table.insert(items, kit.heading(heading))
-	table.insert(items, kit.caption(scope_label(editor.scope)))
 
 	if editor.offline then
 		table.insert(items, ui.badge("Offline · saving unavailable", true))
@@ -73,99 +140,63 @@ local function render(
 		end
 	end
 
-	local entry_slot = if type(editor.native_editor_slot) == "string" and #editor.native_editor_slot > 0
-		then editor.native_editor_slot
-		else ENTRY_SLOT
-	local entry_field = children[entry_slot]
+	local entry_field = children[ENTRY_SLOT]
 	if entry_field then
 		table.insert(items, kit.caption("Server configuration (JSON)"))
 		table.insert(items, entry_field)
 	end
 
-	if type(editor.validation_error) == "string" and #editor.validation_error > 0 then
-		table.insert(items, ui.style(ui.text(editor.validation_error), { tone = "bad" }))
+	local phase = assert(editor.phase)
+	if phase.kind == "invalid" and phase.message then
+		table.insert(items, kit.caption(phase.message, "bad"))
 	end
-
-	local phase = editor.phase
 	local actions: { heiko.Piece } = {}
 
 	if phase.kind == "saving" then
-		table.insert(
-			items,
-			kit.caption("Saving…", "info")
-		)
+		table.insert(items, kit.caption("Saving…", "info"))
 	elseif phase.kind == "confirming" then
 		table.insert(
 			items,
-			ui.style(
-				ui.text("Confirm saving this server to " .. scope_label(editor.scope) .. "?"),
-				{ text = "caption", tone = "info" }
-			)
+			ui.style(ui.text("Save this server in Heiko’s settings?"), { text = "caption", tone = "info" })
 		)
-		if not editor.offline and type(editor.request_token) == "string" and #editor.request_token > 0 then
+		if not editor.offline and type(phase.token) == "string" and #phase.token > 0 then
 			table.insert(
 				actions,
-				ui.button(
-					"Confirm save",
-					{
-						kind = "mcp_editor_confirm_save",
-						scope = editor.scope,
-						request_token = editor.request_token,
-						draft_version = editor.draft_version,
-					},
-					"mcp-editor-confirm-save"
-				)
+				ui.button("Confirm save", {
+					kind = "mcp_editor_confirm_save",
+					request_token = phase.token,
+				}, "mcp-editor-confirm-save")
 			)
 		end
 	elseif phase.kind == "rejected" then
-		table.insert(items, ui.style(ui.text(phase.message), { tone = "bad" }))
+		table.insert(items, ui.style(ui.text(assert(phase.message)), { tone = "bad" }))
 		if not editor.offline then
 			table.insert(
 				actions,
-				ui.button(
-					"Retry save",
-					{
-						kind = "mcp_editor_retry_save",
-						scope = editor.scope,
-						draft_version = editor.draft_version,
-					},
-					"mcp-editor-retry-save"
-				)
+				ui.button("Retry save", {
+					kind = "mcp_editor_retry_save",
+				}, "mcp-editor-retry-save")
 			)
 		end
 	else
 		if not editor.offline then
 			table.insert(
 				actions,
-				ui.button(
-					"Save",
-					{
-						kind = "mcp_editor_request_save",
-						scope = editor.scope,
-						draft_version = editor.draft_version,
-					},
-					"mcp-editor-save"
-				)
+				ui.button("Save", {
+					kind = "mcp_editor_request_save",
+				}, "mcp-editor-save")
 			)
 		end
 	end
 
 	table.insert(
 		actions,
-		ui.button(
-			"Cancel",
-			{
-				kind = "mcp_editor_cancel",
-				scope = editor.scope,
-			},
-			"mcp-editor-cancel"
-		)
+		ui.button("Cancel", {
+			kind = "mcp_editor_cancel",
+		}, "mcp-editor-cancel")
 	)
 
-	return ui.with_footer(
-		kit.stack(items, "small"),
-		kit.row(actions, "small")
-	)
+	return ui.with_footer(kit.stack(items, "small"), kit.row(actions, "small"))
 end
 
 return table.freeze({

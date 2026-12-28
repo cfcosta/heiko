@@ -1,11 +1,4 @@
-//! heiko-mcp's UI (ADR 0017): the Servers page, where servers are added,
-//! edited, approved and reconnected, with their tools, resources,
-//! templates and prompts; the cards of MCP tools; its row under each
-//! project in the sidebar; its line in a run's plugin list; and the
-//! servers' prompts as composer commands, `/mcp__<server>__<prompt>
-//! key=value ...`, whose messages the host fetches into the composer.
-//! The connections behind them are `heiko-mcp-host`'s (ADR 0030). What
-//! it draws is a view tree (ADR 0045).
+//! MCP settings, server status, tool cards and composer prompts.
 
 pub mod client_surface;
 
@@ -27,46 +20,12 @@ use crate::{
 #[derive(Debug, Clone, Copy, Default)]
 pub struct McpUi;
 
-/// Where a server's entry came from, as the page says it.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum Defined {
-    /// `~/.config/heiko/mcp.json`.
-    #[default]
-    User,
-    /// Added on the page: the only ones it edits.
-    Settings,
-    /// `<repository>/.heiko/mcp.json`, approved.
-    Repo,
-}
-
-impl Defined {
-    /// Where an entry of `origin` is defined.
-    pub fn of(origin: crate::config::Origin) -> Self {
-        match origin {
-            crate::config::Origin::User => Self::User,
-            crate::config::Origin::Settings => Self::Settings,
-            crate::config::Origin::Repo => Self::Repo,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::User => "user file",
-            Self::Settings => "settings",
-            Self::Repo => "repository file",
-        }
-    }
-}
-
 /// One server, as the page lists it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerRow {
     pub name: String,
-    pub defined: Defined,
+    pub defined: crate::config::Origin,
     /// The command and its arguments, or the URL. Never a header's or a
     /// variable's value.
     pub transport: String,
@@ -77,12 +36,8 @@ pub struct ServerRow {
     /// `connecting`, `connected`, `disconnected`, `failed` or `closed`,
     /// or `disabled`; `None` until it starts.
     pub state: Option<String>,
-    /// One connection shared by every project: a server of the user's
-    /// file or the settings that does not run per repository.
+    /// Shared by personal sessions. Relative working directories need a checkout.
     pub shared: bool,
-    /// The repository whose file defines it, by name: a repository
-    /// server's. It runs there.
-    pub repo: Option<String>,
     /// Why it is off, when it is.
     pub off: Option<Off>,
     pub error: Option<String>,
@@ -167,49 +122,18 @@ pub struct ToolRow {
     pub annotations: Annotations,
 }
 
-/// A repository server waiting for the user's approval.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PendingRow {
-    pub name: String,
-    /// The repository whose file starts it, by name.
-    pub repo: String,
-    pub transport: String,
-    /// The entry as approving it approves it, whole.
-    pub entry: Value,
-    /// What approving it saves.
-    pub hash: String,
-    /// The person left it for later: it waits here, out of the
-    /// project's inbox, until its entry changes.
-    pub later: bool,
-}
-
-impl PendingRow {
-    /// Its name among the project's inbox items, the same while this
-    /// entry waits: another entry of the same name is another item.
-    pub fn item_id(&self) -> String {
-        format!("server:{}:{}", self.name, self.hash)
-    }
-}
-
-/// The servers of a project, from the files of all its repositories,
-/// or the user's alone: the plugin's data for each project, and across
-/// them.
+/// Heiko's MCP server definitions and the state of shared connections.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Servers {
-    /// Whether their connections are started: on the first run in the
-    /// project, or Connect on the page.
+    /// At least one shared connection has been started.
     pub started: bool,
     pub servers: Vec<ServerRow>,
-    pub pending: Vec<PendingRow>,
     /// Entries and files that were skipped, each with where and why.
     pub errors: Vec<String>,
     /// The names the user's file has, which the page refuses.
     pub user_names: BTreeSet<String>,
     pub user_file: Option<String>,
-    /// The file of each of the project's repositories, in its order.
-    pub repo_files: Vec<String>,
 }
 
 impl Servers {
@@ -274,13 +198,12 @@ impl Servers {
         })
     }
 
-    /// `3 servers · 2 connected · 1 needs sign-in · 1 needs approval`.
+    /// The short server status shown in the plugin list.
     pub fn summary(&self) -> String {
-        summary_with_sign_in(
+        summary(
             self.servers.len(),
             self.started.then(|| self.connected()),
             self.needs_sign_in(),
-            self.pending.len(),
         )
     }
 }
@@ -288,23 +211,10 @@ impl Servers {
 /// A server's state while it waits for a sign-in.
 pub const NEEDS_AUTH: &str = "needs-auth";
 
-/// `3 servers · 2 connected · 1 needs approval`; connected is left out
-/// before the servers start (`None`), and approval when none waits.
 pub fn summary(
     servers: usize,
     connected: Option<usize>,
-    pending: usize,
-) -> String {
-    summary_with_sign_in(servers, connected, 0, pending)
-}
-
-/// [`summary`] with the servers waiting for a sign-in:
-/// `3 servers · 2 connected · 1 needs sign-in · 1 needs approval`.
-pub fn summary_with_sign_in(
-    servers: usize,
-    connected: Option<usize>,
     sign_in: usize,
-    pending: usize,
 ) -> String {
     let mut parts = vec![match servers {
         0 => "no servers".to_owned(),
@@ -319,75 +229,44 @@ pub fn summary_with_sign_in(
         1 => parts.push("1 needs sign-in".to_owned()),
         n => parts.push(format!("{n} need sign-in")),
     }
-    match pending {
-        0 => {}
-        1 => parts.push("1 needs approval".to_owned()),
-        n => parts.push(format!("{n} need approval")),
-    }
     parts.join(" · ")
 }
 
 /// What the page asks the host half to do.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "act")]
+#[serde(rename_all = "snake_case", tag = "act", deny_unknown_fields)]
 pub enum Act {
-    /// Approves the repository server `server` in `project` (its id),
-    /// as the page showed it: `hash` is its entry's. The approval holds
-    /// in that project alone.
-    Approve {
-        project: String,
-        server: String,
-        hash: String,
-    },
-    /// Leaves the repository server `server` of `project` for later, as
-    /// the page showed it: it waits on the page, not approved, and is
-    /// out of the project's inbox until its entry changes.
-    Later {
-        project: String,
-        server: String,
-        hash: String,
-    },
     /// Adds a server to the settings.
-    Add { name: String, entry: Value },
+    Add {
+        name: String,
+        entry: Value,
+    },
     /// Replaces a settings server's entry.
-    Edit { name: String, entry: Value },
+    Edit {
+        name: String,
+        expected: String,
+        entry: Value,
+    },
     /// Removes a settings server if the entry still matches the page.
-    Remove { name: String, expected: String },
-    /// Turns any server on or off in `project`, or one of the user's
-    /// servers in every project without one, in the settings: its
-    /// entry is not touched.
+    Remove {
+        name: String,
+        expected: String,
+    },
+    /// Turn a server on or off without editing its configuration.
     Enable {
-        #[serde(default)]
-        project: Option<String>,
         name: String,
         enabled: bool,
     },
-    /// Starts the servers of `project` (or the user's alone) if they
-    /// are not, and connects `server` again, or every server.
     Reconnect {
-        project: Option<String>,
         server: Option<String>,
     },
-    /// Starts signing in to `server` of `project` (or of the user's
-    /// servers alone). The answer is [`Reply::SignIn`], the page to
-    /// open.
     SignIn {
-        #[serde(default)]
-        project: Option<String>,
         server: String,
     },
-    /// Signs out of `server`: its tokens are forgotten.
     SignOut {
-        #[serde(default)]
-        project: Option<String>,
         server: String,
     },
-    /// Gets the prompt whose command is `command`, in `project` (or
-    /// the user's servers alone), with the `key=value` pairs of
-    /// `arguments`. The answer is a [`Reply`].
     Prompt {
-        #[serde(default)]
-        project: Option<String>,
         command: String,
         #[serde(default)]
         arguments: String,
@@ -430,7 +309,7 @@ pub fn server_entry(name: &str, entry: &Value) -> Result<Value, String> {
 impl UiPlugin for McpUi {
     type State = ();
     type Data = Servers;
-    type ProjectData = Servers;
+    type ProjectData = ();
     type Settings = Settings;
 
     fn name(&self) -> &'static str {
@@ -471,17 +350,12 @@ impl UiPlugin for McpUi {
         Manifest::new()
             .listed_commands(commands, run_prompt)
             .client_surface(client_surface::McpEditorSurface)
-            .client_surface(client_surface::McpActionsSurface)
             .client_surface(client_surface::McpContributionsSurface)
     }
 }
-/// The prompts of the servers where the composer is, as commands: the
-/// project's, or the user's alone outside one.
-pub fn commands(
-    data: &Servers,
-    project: Option<&Servers>,
-) -> Vec<ListedCommand> {
-    project.unwrap_or(data).commands()
+/// Expose commands from Heiko's configured servers.
+pub fn commands(data: &Servers, _: Option<&()>) -> Vec<ListedCommand> {
+    data.commands()
 }
 
 /// `/mcp__<server>__<prompt> key=value ...`: checks the arguments here,
@@ -490,12 +364,10 @@ pub fn commands(
 pub fn run_prompt(
     command: &str,
     arguments: &str,
-    project: Option<&str>,
+    _owner: Option<&str>,
     view: &mut ViewCx<'_, McpUi>,
 ) {
-    let servers = project
-        .and_then(|project| view.project(project))
-        .unwrap_or(view.data);
+    let servers = view.data;
     let written = format!("/{command} {arguments}");
     let checked = servers.prompt(command).map(|(_, prompt)| {
         parse_arguments(arguments)
@@ -507,9 +379,6 @@ pub fn run_prompt(
             view.handle.composer(written);
         }
         _ => view.handle.act(Act::Prompt {
-            project: project
-                .filter(|project| view.project(project).is_some())
-                .map(str::to_owned),
             command: command.to_owned(),
             arguments: arguments.to_owned(),
         }),

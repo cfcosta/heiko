@@ -1,9 +1,4 @@
-//! heiko-mcp's UI: the page's actions change the settings as they say and
-//! refuse what they should; an approval holds for the entry the page
-//! showed and no other; the host keeps one plugin per repository and
-//! builds it again when its servers change; the page, the card and the
-//! sidebar draw what the host says; and the UI keeps to the design
-//! language.
+//! Server settings, live connections and composer actions.
 
 #![allow(
     clippy::disallowed_methods,
@@ -17,42 +12,15 @@ use std::{
     sync::Arc,
 };
 
-use hegel::{
-    TestCase,
-    generators::{self as gs, Generator as _},
-};
+use hegel::{TestCase, generators as gs};
 use heiko_agent::tool::RunId;
 use heiko_mcp::{
     Host,
     McpHost,
     NAME,
-    Place,
-    config::{
-        Exposure,
-        HttpConfig,
-        McpConfig,
-        Off,
-        Origin,
-        ServerConfig,
-        Settings,
-        Sources,
-        StdioConfig,
-        Transport,
-    },
+    config::{Off, Settings, Transport},
     info::{Annotations, PromptArgument, ResourceInfo, TemplateInfo},
-    ui::{
-        self,
-        Act,
-        Defined,
-        McpUi,
-        PendingRow,
-        PromptRow,
-        Reply,
-        ServerRow,
-        Servers,
-        ToolRow,
-        client_surface::McpContributionsSurface,
-    },
+    ui::{self, Act, McpUi, PromptRow, Reply, ServerRow, Servers, ToolRow},
 };
 use heiko_ui_plugin::{
     ConfigDir,
@@ -61,7 +29,6 @@ use heiko_ui_plugin::{
     ProjectCtx,
     RepoCtx,
     Request,
-    RunInfo,
     SavedSettings,
     ScopedHostCx,
     Services,
@@ -158,6 +125,14 @@ fn settings_follow_the_actions(tc: TestCase) {
                     .is_some();
                 (
                     Act::Edit {
+                        expected: model
+                            .get(&name)
+                            .map(|(command, _)| {
+                                heiko_mcp::config::entry_hash(
+                                    &json!({"command":command}),
+                                )
+                            })
+                            .unwrap_or_default(),
                         name,
                         entry: json!({ "command": command }),
                     },
@@ -217,21 +192,17 @@ fn settings_follow_the_actions(tc: TestCase) {
                     true => off.remove(&name),
                     false => off.insert(name.clone()),
                 };
-                (
-                    Act::Enable {
-                        project: None,
-                        name,
-                        enabled,
-                    },
-                    Some(model.clone()),
-                )
+                (Act::Enable { name, enabled }, Some(model.clone()))
             }
         };
-        let result = heiko_mcp::apply(&settings, &user, &[], &act);
+        let result = heiko_mcp::apply(&settings, &user, &act);
         match expected {
             Some(next) => {
                 settings = result
                     .unwrap_or_else(|error| panic!("{act:?} refused: {error}"));
+                if let Act::Remove { name, .. } = &act {
+                    off.remove(name);
+                }
                 model = next;
             }
             None => assert!(result.is_err(), "{act:?} was let through"),
@@ -249,112 +220,13 @@ fn settings_follow_the_actions(tc: TestCase) {
             })
             .collect();
         assert_eq!(kept, model);
-        assert_eq!(settings.disabled.user, off);
+        assert_eq!(settings.disabled, off);
         let saved = serde_json::to_value(&settings).unwrap();
         assert_eq!(
             serde_json::from_value::<Settings>(saved).unwrap(),
             settings
         );
     }
-    assert!(settings.approved.is_empty(), "nothing was approved");
-}
-
-#[hegel::composite]
-fn repo_server(tc: &TestCase) -> ServerConfig {
-    let name: String = tc.draw(gs::from_regex("[a-z][a-z0-9_-]{0,8}"));
-    let transport = if tc.draw(gs::booleans()) {
-        Transport::Stdio(StdioConfig {
-            command: tc.draw(gs::from_regex("[a-z/._-]{0,10}[a-z]")),
-            args: tc.draw(gs::vecs(gs::text().max_size(8)).max_size(3)),
-            env: Vec::new(),
-            cwd: None,
-        })
-    } else {
-        Transport::Http(HttpConfig::new(
-            tc.draw(gs::from_regex("https://[a-z]{1,10}\\.dev/mcp")),
-        ))
-    };
-    let mut server = ServerConfig::new(name, transport);
-    server.exposure = Exposure::ALL[tc.draw(gs::integers().max_value(2_usize))];
-    server.enabled = tc.draw(gs::booleans());
-    server.description = tc.draw(gs::optional(gs::text().max_size(12)));
-    server
-}
-
-/// A repository's server waits for approval under the hash of its
-/// entry, which reading the file again, however it is laid out, does
-/// not change. Approving that hash connects it, as the repository's;
-/// approving any other refuses and saves nothing; and a change to the
-/// entry asks again.
-#[hegel::test(test_cases = 200)]
-fn an_approval_holds_for_the_entry_shown(tc: TestCase) {
-    let server = tc.draw(repo_server().print_as_debug());
-    let wrong: String = tc.draw(gs::from_regex("[0-9a-f]{64}"));
-    let file = McpConfig {
-        servers: vec![server],
-    }
-    .to_value();
-    // As the file is read, compact or laid out: the same entry.
-    let (read, errors) = McpConfig::parse(&file.to_string());
-    assert!(errors.is_empty(), "{errors:?}");
-    let server = read.servers[0].clone();
-    let (reread, _) =
-        McpConfig::parse(&serde_json::to_string_pretty(&file).unwrap());
-    assert_eq!(reread.servers[0].approval_hash(), server.approval_hash());
-
-    let settings = Settings::default();
-    let sources = Sources::merge(None, &settings, Some("r"), &[Some(&reread)]);
-    assert_eq!(sources.pending.len(), 1);
-    assert_eq!(sources.pending[0].hash, server.approval_hash());
-    assert!(sources.servers.is_empty());
-    let approve = |hash: &str| Act::Approve {
-        project: "r".into(),
-        server: server.name.clone(),
-        hash: hash.to_owned(),
-    };
-    let none = BTreeSet::new();
-    if wrong != server.approval_hash() {
-        assert!(
-            heiko_mcp::apply(
-                &settings,
-                &none,
-                &sources.pending,
-                &approve(&wrong)
-            )
-            .is_err()
-        );
-    }
-    let approved = heiko_mcp::apply(
-        &settings,
-        &none,
-        &sources.pending,
-        &approve(&server.approval_hash()),
-    )
-    .unwrap();
-    assert_eq!(
-        approved.approved,
-        BTreeMap::from([(
-            "r".to_owned(),
-            BTreeSet::from([server.approval_hash()])
-        )])
-    );
-    let sources = Sources::merge(None, &approved, Some("r"), &[Some(&reread)]);
-    assert!(sources.pending.is_empty());
-    assert_eq!(sources.servers, [(Origin::Repo, server.clone())]);
-    // It was approved in its project, and in no other.
-    let elsewhere =
-        Sources::merge(None, &approved, Some("other"), &[Some(&reread)]);
-    assert_eq!(elsewhere.pending.len(), 1);
-    assert!(elsewhere.servers.is_empty());
-    // A commit changes the entry: it waits again.
-    let mut changed = server.clone();
-    changed.timeout += 1.0;
-    let file = McpConfig {
-        servers: vec![changed],
-    };
-    let sources = Sources::merge(None, &approved, Some("r"), &[Some(&file)]);
-    assert_eq!(sources.pending.len(), 1);
-    assert!(sources.servers.is_empty(), "the changed entry does not run");
 }
 
 /// A server the page cannot add says why: a bad name, an entry that is
@@ -366,7 +238,6 @@ fn bad_entries_are_refused() {
         heiko_mcp::apply(
             &Settings::default(),
             &none,
-            &[],
             &Act::Add {
                 name: name.into(),
                 entry,
@@ -381,13 +252,7 @@ fn bad_entries_are_refused() {
     assert_eq!(added.servers["x"], json!({ "command": "x" }));
 }
 
-/// Two projects, by id.
-const PROJECTS: [&str; 2] = ["one", "two"];
-
-// The host.
-
-/// A host over a temporary user directory and the project `r` of one
-/// repository, with its settings in memory.
+/// An isolated user directory and a checkout, with settings in memory.
 struct Fixture {
     _dirs: (tempfile::TempDir, tempfile::TempDir),
     /// What the host asked the interface, in order.
@@ -395,25 +260,18 @@ struct Fixture {
     runtime: tokio::runtime::Runtime,
     host: Option<Host>,
     cx: ScopedHostCx,
-    project: ProjectCtx,
+    repo: RepoCtx,
 }
 
 impl Fixture {
-    fn new(user: Option<Value>, repo: Option<Value>) -> Self {
+    fn new(user: Option<Value>) -> Self {
         let user_dir = tempfile::tempdir().unwrap();
         let repo_dir = tempfile::tempdir().unwrap();
         if let Some(user) = user {
             std::fs::write(user_dir.path().join("mcp.json"), user.to_string())
                 .unwrap();
         }
-        if let Some(repo) = repo {
-            std::fs::create_dir_all(repo_dir.path().join(".heiko")).unwrap();
-            std::fs::write(
-                repo_dir.path().join(".heiko/mcp.json"),
-                repo.to_string(),
-            )
-            .unwrap();
-        }
+
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -455,13 +313,8 @@ impl Fixture {
             runtime,
             host: Some(host),
             cx,
-            project: ProjectCtx::of_one(repo),
+            repo,
         }
-    }
-
-    /// Where the project's servers are: its one repository.
-    fn place(&self) -> Place {
-        Place::of_project(&self.project)
     }
 
     fn host(&self) -> &Host {
@@ -497,12 +350,10 @@ impl Fixture {
         self.cx.settings(NAME)
     }
 
-    fn project_data(&self) -> Servers {
-        self.cx.runtime.block_on(McpHost.project_data(
-            self.host(),
-            &self.project,
-            &self.cx,
-        ))
+    fn data(&self) -> Servers {
+        self.cx
+            .runtime
+            .block_on(McpHost.data(self.host(), &self.cx))
     }
 }
 
@@ -518,38 +369,45 @@ impl Drop for Fixture {
 /// runs.
 const MISSING: &str = "/nonexistent/heiko-mcp-test-server";
 
-/// Approving a repository's server through the page saves the hash of
-/// the entry it showed; from then on the server is the repository's,
-/// not pending, and approving starts nothing. Which hashes approve is
-/// `an_approval_holds_for_the_entry_shown`'s.
 #[test]
-fn approving_saves_the_hash_shown() {
-    let fixture = Fixture::new(
-        None,
-        Some(
-            json!({ "mcpServers": { "git": { "command": MISSING, "args": ["x"] } } }),
-        ),
-    );
-    let data = fixture.project_data();
-    assert_eq!(data.pending.len(), 1);
-    let pending = data.pending[0].clone();
-    assert_eq!(pending.entry, json!({ "command": MISSING, "args": ["x"] }));
+fn a_stale_editor_cannot_replace_or_remove_a_newer_definition() {
+    let fixture = Fixture::new(None);
+    let name = "tools".to_owned();
+    let first = json!({"command":"first"});
     fixture
-        .act(Act::Approve {
-            project: "r".into(),
-            server: "git".into(),
-            hash: pending.hash.clone(),
+        .act(Act::Add {
+            name: name.clone(),
+            entry: first.clone(),
         })
         .unwrap();
-    assert_eq!(
-        fixture.settings().approved,
-        BTreeMap::from([("r".to_owned(), BTreeSet::from([pending.hash]))])
+    let expected = heiko_mcp::config::entry_hash(&first);
+    let change = |command| Act::Edit {
+        name: name.clone(),
+        expected: expected.clone(),
+        entry: json!({"command":command}),
+    };
+    fixture.act(change("second")).unwrap();
+    assert!(fixture.act(change("stale")).is_err());
+    assert!(
+        fixture
+            .act(Act::Remove {
+                name: name.clone(),
+                expected
+            })
+            .is_err()
     );
-    let data = fixture.project_data();
-    assert!(data.pending.is_empty());
-    assert_eq!(data.servers.len(), 1);
-    assert_eq!(data.servers[0].defined, Defined::Repo);
-    assert!(!data.started, "approving starts nothing");
+    assert_eq!(fixture.settings().servers[&name]["command"], "second");
+}
+
+#[test]
+fn repository_approval_and_project_switches_are_invalid_actions() {
+    for act in [
+        json!({"act":"approve","server":"s","project":"p","hash":"x"}),
+        json!({"act":"later","server":"s","project":"p","hash":"x"}),
+        json!({"act":"enable","project":"p","name":"s","enabled":true}),
+    ] {
+        assert!(serde_json::from_value::<Act>(act).is_err());
+    }
 }
 
 /// Through the host, the page refuses a name the user's file has, saying
@@ -558,12 +416,9 @@ fn approving_saves_the_hash_shown() {
 /// `settings_follow_the_actions`'s.
 #[test]
 fn the_page_edits_only_its_own_servers() {
-    let fixture = Fixture::new(
-        Some(
-            json!({ "mcpServers": { "linear": { "url": "https://linear.app/mcp" } } }),
-        ),
-        None,
-    );
+    let fixture = Fixture::new(Some(
+        json!({ "mcpServers": { "linear": { "url": "https://linear.app/mcp" } } }),
+    ));
     let refused = fixture.act(Act::Add {
         name: "linear".into(),
         entry: json!({ "command": "x" }),
@@ -579,7 +434,6 @@ fn the_page_edits_only_its_own_servers() {
         .unwrap();
     fixture
         .act(Act::Enable {
-            project: None,
             name: "git".into(),
             enabled: false,
         })
@@ -589,12 +443,12 @@ fn the_page_edits_only_its_own_servers() {
         fixture.settings().servers["git"],
         json!({ "command": MISSING })
     );
-    assert!(fixture.settings().disabled.is_off(None, "git"));
+    assert!(fixture.settings().disabled.contains("git"));
     let data = fixture
         .cx
         .runtime
         .block_on(McpHost.data(fixture.host(), &fixture.cx));
-    let names: Vec<(&str, Defined, bool)> = data
+    let names: Vec<(&str, heiko_mcp::config::Origin, bool)> = data
         .servers
         .iter()
         .map(|s| (s.name.as_str(), s.defined, s.enabled))
@@ -602,8 +456,8 @@ fn the_page_edits_only_its_own_servers() {
     assert_eq!(
         names,
         [
-            ("linear", Defined::User, true),
-            ("git", Defined::Settings, false)
+            ("linear", heiko_mcp::config::Origin::User, true),
+            ("git", heiko_mcp::config::Origin::Settings, false)
         ]
     );
     assert_eq!(data.user_names, BTreeSet::from(["linear".to_owned()]));
@@ -612,45 +466,41 @@ fn the_page_edits_only_its_own_servers() {
     assert!(data.servers[1].entry.is_some());
 }
 
-/// The host keeps one plugin per repository, built when a run or the
-/// page first needs it, shared until its servers change, and built
-/// again when they do, over the connections whose entries did not
-/// change. A user server is the same connection for the user's servers
-/// alone; one whose `cwd` is relative runs per repository.
+/// Replacing one definition keeps connections to every unchanged server.
 #[test]
-fn a_repository_keeps_its_plugin_until_its_servers_change() {
-    let fixture = Fixture::new(
-        Some(json!({ "mcpServers": {
+fn a_checkout_shares_unchanged_connections_with_new_sessions() {
+    let fixture = Fixture::new(Some(json!({ "mcpServers": {
             "a": { "command": MISSING },
             "here": { "command": MISSING, "cwd": "." },
-        } })),
-        None,
+        } })));
+    let place = (
+        fixture.repo.checkout.as_path(),
+        &heiko_ui_plugin::RunCommands::Direct,
     );
-    let place = fixture.place();
-    assert!(!fixture.project_data().started);
+    assert!(!fixture.data().started);
     let settings = fixture.settings();
     let first = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(Some(&place), &settings));
+        .block_on(fixture.host().personal(Some(place), &settings));
     let again = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(Some(&place), &settings));
+        .block_on(fixture.host().personal(Some(place), &settings));
     assert!(Arc::ptr_eq(
         &first.connections()[0],
         &again.connections()[0]
     ));
-    assert!(fixture.project_data().started);
+    assert!(fixture.data().started);
     // The user's servers alone share `a`; `here` runs only in a
     // repository.
     let user = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(None, &settings));
+        .block_on(fixture.host().plugin(&settings));
     assert!(Arc::ptr_eq(&first.connections()[0], &user.connections()[0]));
     assert_eq!(user.connections().len(), 1);
-    let shown = fixture.project_data();
+    let shown = fixture.data();
     assert_eq!(
         shown.servers.iter().map(|s| s.shared).collect::<Vec<_>>(),
         [true, false]
@@ -667,7 +517,7 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
     let rebuilt = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(Some(&place), &settings));
+        .block_on(fixture.host().personal(Some(place), &settings));
     assert_eq!(rebuilt.connections().len(), 3);
     assert!(Arc::ptr_eq(
         &first.connections()[0],
@@ -675,7 +525,7 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
     ));
     assert!(Arc::ptr_eq(
         &first.connections()[1],
-        &rebuilt.connections()[1]
+        &rebuilt.connections()[2]
     ));
     // One the user changes in the file by hand connects again, alone.
     std::fs::write(
@@ -690,7 +540,7 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
     let edited = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(Some(&place), &settings));
+        .block_on(fixture.host().personal(Some(place), &settings));
     assert!(!Arc::ptr_eq(
         &rebuilt.connections()[0],
         &edited.connections()[0]
@@ -704,10 +554,10 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
         &edited.connections()[2]
     ));
     // A repository with no server that would connect adds nothing to runs.
-    let empty = Fixture::new(None, None);
+    let empty = Fixture::new(None);
     let run = heiko_ui_plugin::RunCtx {
         checkout: None,
-        project: empty.project.clone(),
+        project: ProjectCtx::of_one(empty.repo.clone()),
         model: "m".into(),
         tier: None,
         effort: None,
@@ -724,8 +574,9 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
         .unwrap();
     assert!(plugins.is_empty());
     let run = heiko_ui_plugin::RunCtx {
-        checkout: fixture.project.first().cloned(),
-        project: fixture.project.clone(),
+        checkout: Some(fixture.repo.clone()),
+        services: Services::default()
+            .with(heiko_ui_plugin::RunCommands::Direct),
         ..run
     };
     let plugins = fixture
@@ -740,10 +591,9 @@ fn a_repository_keeps_its_plugin_until_its_servers_change() {
 #[test]
 fn an_agent_session_needs_only_its_grants_to_discover_servers() {
     use heiko_ui_plugin::agents::{AgentId, ServerAccess};
-    let fixture = Fixture::new(
-        Some(json!({"mcpServers":{"granted":{"command":MISSING}}})),
-        None,
-    );
+    let fixture = Fixture::new(Some(
+        json!({"mcpServers":{"granted":{"command":MISSING}}}),
+    ));
     let agent = AgentId::allocate();
     let run = |servers| heiko_ui_plugin::RunCtx {
         project: heiko_ui_plugin::ProjectCtx {
@@ -778,101 +628,59 @@ fn an_agent_session_needs_only_its_grants_to_discover_servers() {
     }
 }
 
-/// Connect on the page starts the servers of a repository no run has
-/// started.
 #[test]
-fn connect_starts_a_repository_servers() {
-    let fixture = Fixture::new(
-        Some(json!({ "mcpServers": { "a": { "command": MISSING } } })),
-        None,
-    );
-    assert!(!fixture.project_data().started);
-    fixture
-        .act(Act::Reconnect {
-            project: Some("r".into()),
-            server: None,
-        })
-        .unwrap();
-    let data = fixture.project_data();
+fn connect_starts_the_shared_servers() {
+    let fixture = Fixture::new(Some(
+        json!({ "mcpServers": { "a": { "command": MISSING } } }),
+    ));
+    assert!(!fixture.data().started);
+    fixture.act(Act::Reconnect { server: None }).unwrap();
+    let data = fixture.data();
     assert!(data.started);
     assert!(data.servers[0].state.is_some());
     assert!(
         fixture
-            .act(Act::Reconnect {
-                project: Some("nowhere".into()),
-                server: None,
+            .act(Act::Enable {
+                name: "unknown".into(),
+                enabled: true
             })
             .is_err()
     );
 }
 
-/// The page turns any server off without touching its file: one of the
-/// user's in one repository alone, which leaves the shared connection
-/// to the others; it refuses to turn on one its entry turns off, or, in
-/// a repository, one turned off for every repository.
+/// Toggle an enabled definition without rewriting the user file.
 #[test]
 fn the_page_turns_any_server_off() {
-    let fixture = Fixture::new(
-        Some(json!({ "mcpServers": {
+    let fixture = Fixture::new(Some(json!({ "mcpServers": {
             "a": { "command": MISSING },
             "off": { "command": MISSING, "enabled": false },
-        } })),
-        None,
-    );
+        } })));
     let user_file =
         std::fs::read_to_string(fixture._dirs.0.path().join("mcp.json"))
             .unwrap();
-    let place = fixture.place();
-    let enable = |project: Option<&str>, name: &str, enabled: bool| {
+    let enable = |name: &str, enabled: bool| {
         fixture.act(Act::Enable {
-            project: project.map(str::to_owned),
             name: name.into(),
             enabled,
         })
     };
-    enable(Some("r"), "a", false).unwrap();
-    assert!(fixture.settings().disabled.is_off(Some("r"), "a"));
-    let settings = fixture.settings();
-    let here = fixture
+    enable("a", false).unwrap();
+    assert!(fixture.settings().disabled.contains("a"));
+    assert_eq!(fixture.data().servers[0].off, Some(Off::Everywhere));
+    let plugin = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(Some(&place), &settings));
-    let user = fixture
-        .cx
-        .runtime
-        .block_on(fixture.host().plugin(None, &settings));
-    assert!(!here.connections()[0].config().enabled);
-    assert!(user.connections()[0].config().enabled);
-    let shown = fixture.project_data();
-    assert_eq!(shown.servers[0].off, Some(Off::Project));
-    assert!(!shown.servers[0].shared);
-    assert_eq!(shown.servers[1].off, Some(Off::Entry));
-    // The entry's own `enabled: false` holds.
-    assert!(enable(None, "off", true).is_err());
-    assert!(enable(Some("r"), "off", true).is_err());
-    // Off everywhere: the repository cannot turn it on alone.
-    enable(Some("r"), "a", true).unwrap();
-    enable(None, "a", false).unwrap();
-    assert_eq!(fixture.project_data().servers[0].off, Some(Off::Everywhere));
-    assert!(enable(Some("r"), "a", true).is_err());
-    enable(None, "a", true).unwrap();
-    assert_eq!(fixture.project_data().servers[0].off, None);
-    assert!(fixture.project_data().servers[0].shared);
-    assert!(enable(None, "nowhere", false).is_err());
+        .block_on(fixture.host().plugin(&fixture.settings()));
+    assert!(plugin.connections().is_empty());
+    assert!(enable("off", true).is_err());
+    assert!(enable("absent", true).is_err());
+    enable("a", true).unwrap();
+    assert_eq!(fixture.data().servers[0].off, None);
     assert_eq!(
         std::fs::read_to_string(fixture._dirs.0.path().join("mcp.json"))
             .unwrap(),
         user_file
     );
-}
-
-/// A small count, 0, 1 and 2 (where the wording changes) most of all.
-#[hegel::composite]
-fn count(tc: &TestCase) -> usize {
-    tc.draw(hegel::one_of!(
-        gs::sampled_from(vec![0_usize, 1, 2]),
-        gs::integers::<usize>().max_value(1_000),
-    ))
 }
 
 // The interface.
@@ -893,15 +701,14 @@ fn window_ui() -> (Handle, Asked) {
     (handle_into(&asked), asked)
 }
 
-/// A project with a connected server and its tools, one that failed,
-/// and one waiting for approval.
+/// A connected server with tools and a server that failed.
 fn servers() -> Servers {
     Servers {
         started: true,
         servers: vec![
             ServerRow {
                 name: "git".into(),
-                defined: Defined::Settings,
+                defined: heiko_mcp::config::Origin::Settings,
                 transport: "uvx mcp-server-git".into(),
                 exposure: "direct".into(),
                 enabled: true,
@@ -967,7 +774,7 @@ fn servers() -> Servers {
             },
             ServerRow {
                 name: "linear".into(),
-                defined: Defined::User,
+                defined: heiko_mcp::config::Origin::User,
                 transport: "https://mcp.linear.app/mcp (headers Authorization)"
                     .into(),
                 exposure: "direct".into(),
@@ -978,104 +785,41 @@ fn servers() -> Servers {
                 ..ServerRow::default()
             },
         ],
-        pending: vec![PendingRow {
-            name: "db".into(),
-            repo: "r".into(),
-            transport: "./scripts/db-mcp".into(),
-            entry: json!({ "command": "./scripts/db-mcp" }),
-            hash: "abc".into(),
-            later: false,
-        }],
+
         errors: vec![
-            "repository file: server `x`: `command` must be a string".into(),
+            "user file: server `x`: `command` must be a string".into(),
         ],
         user_names: BTreeSet::from(["linear".to_owned()]),
         user_file: Some("~/.config/heiko/mcp.json".into()),
-        repo_files: vec!["/src/r/.heiko/mcp.json".into()],
     }
 }
 
-/// Where a view of the plugin is made: the projects' servers, the
-/// page's parameters, the user's servers, the UI state, the run, and
-/// whether on a phone.
-struct At<'a> {
-    repos: &'a BTreeMap<String, Servers>,
-    params: &'a BTreeMap<String, String>,
-    data: &'a Servers,
-    ui_state: &'a BTreeMap<String, Value>,
-    transient: &'a BTreeMap<String, Value>,
-    run: Option<&'a RunInfo>,
-    compact: bool,
-}
-
-impl At<'_> {
-    /// Runs `f` with the view, asking through `handle`.
-    fn view<R>(
-        &self,
-        handle: Handle,
-        f: impl FnOnce(&mut ViewCx<'_, McpUi>) -> R,
-    ) -> R {
-        let list = Vec::new;
-        let cards = |_: &RunId| Vec::new();
-        let settings = Settings::default();
-        let repos = heiko_ui_plugin::testing::ProjectValues::new(self.repos);
-        let repos = repos.refs();
-        let mut view = ViewCx::new(
-            &McpUi,
-            None,
-            self.data,
-            &settings,
-            &repos,
-            self.run,
-            self.params,
-            self.compact,
-            if self.compact { 400. } else { 1400. },
-            handle,
-            &list,
-            &cards,
-        )
-        .with_ui_state(self.ui_state)
-        .with_transient_ui(self.transient);
-        f(&mut view)
-    }
-}
-
-/// Runs `f` with the page's view of `repos`, at `params`, with the handle
-/// the view asks through.
 fn with_view_handle<R>(
-    repos: &BTreeMap<String, Servers>,
-    params: &BTreeMap<String, String>,
-    run: Option<&RunInfo>,
-    compact: bool,
     handle: Handle,
     f: impl FnOnce(&mut ViewCx<'_, McpUi>) -> R,
 ) -> R {
-    let at = At {
-        repos,
-        params,
-        data: &Servers::default(),
-        ui_state: &BTreeMap::new(),
-        transient: &BTreeMap::new(),
-        run,
-        compact,
-    };
-    at.view(handle, f)
+    let data = servers();
+    let settings = Settings::default();
+    let list = Vec::new;
+    let cards = |_: &RunId| Vec::new();
+    let empty = BTreeMap::new();
+    let params = BTreeMap::new();
+    let mut view = ViewCx::new(
+        &McpUi, None, &data, &settings, &empty, None, &params, false, 1400.,
+        handle, &list, &cards,
+    );
+    f(&mut view)
 }
 
-/// A project's prompts are the composer's commands there, with their
-/// arguments; outside it, the user's servers' are. Running one checks
-/// its arguments first: a mistake says so and puts the command back;
-/// otherwise the host is asked, and its answer fills the composer, or
-/// says why not and puts the command back.
 #[test]
 fn prompts_are_commands_that_fill_the_composer() {
     let registry = heiko_ui_plugin::Registry::new().with(McpUi);
     let plugin = registry.get(NAME).unwrap();
-    let repo = heiko_ui_plugin::PluginValue::typed(servers());
+    let global = heiko_ui_plugin::PluginValue::typed(servers());
     let empty = heiko_ui_plugin::PluginValue::typed(Servers::default());
     let commands = plugin.commands(heiko_ui_plugin::CommandsAt {
-        data: &empty,
-        project: Some(("r", &repo)),
+        data: &global,
+        project: None,
     });
     let prompt = commands
         .iter()
@@ -1093,7 +837,6 @@ fn prompts_are_commands_that_fill_the_composer() {
     );
 
     let (ui, asked) = window_ui();
-    let repos = BTreeMap::from([("r".to_owned(), servers())]);
     let handle = {
         let sink = asked.clone();
         Handle::new(
@@ -1101,8 +844,7 @@ fn prompts_are_commands_that_fill_the_composer() {
             Rc::new(move |_, request| sink.borrow_mut().push(request)),
         )
     };
-    let params = BTreeMap::new();
-    with_view_handle(&repos, &params, None, false, handle, |view| {
+    with_view_handle(handle, |view| {
         ui::run_prompt(
             "mcp__git__commit_message",
             "style=short",
@@ -1134,7 +876,6 @@ fn prompts_are_commands_that_fill_the_composer() {
         })
         .unwrap(),
         Act::Prompt {
-            project: Some("r".into()),
             command: "mcp__git__commit_message".into(),
             arguments: "changes=\"a fix\"".into(),
         }
@@ -1171,13 +912,12 @@ fn prompts_are_commands_that_fill_the_composer() {
 /// prompt with arguments for the composer, or says why it cannot.
 #[test]
 fn the_host_gets_prompts_and_lists_what_servers_offer() {
-    let fixture = Fixture::new(None, None);
+    let fixture = Fixture::new(None);
     let server = common::State::with_features(false);
     fixture
         .host()
         .set_servers(vec![common::stream("srv", &server)]);
     let greet = |arguments: &str| Act::Prompt {
-        project: Some("r".into()),
         command: "mcp__srv__greet".into(),
         arguments: arguments.into(),
     };
@@ -1196,7 +936,7 @@ fn the_host_gets_prompts_and_lists_what_servers_offer() {
             command: "/mcp__srv__greet style=shy".into(),
         }
     );
-    let data = fixture.project_data();
+    let data = fixture.data();
     let row = &data.servers[0];
     assert_eq!(row.resources.len(), 4);
     assert_eq!(row.templates.len(), 1);
@@ -1215,7 +955,7 @@ fn the_host_gets_prompts_and_lists_what_servers_offer() {
 /// to show them `connecting` until something else redrew it.
 #[test]
 fn the_page_is_drawn_again_when_connections_change() {
-    let fixture = Fixture::new(None, None);
+    let fixture = Fixture::new(None);
     let server = common::State::new(true);
     fixture
         .host()
@@ -1246,12 +986,7 @@ fn the_page_is_drawn_again_when_connections_change() {
         }
         done()
     };
-    fixture
-        .act(Act::Reconnect {
-            project: None,
-            server: None,
-        })
-        .unwrap();
+    fixture.act(Act::Reconnect { server: None }).unwrap();
     let asked = pushes();
     assert!(
         wait(&|| state().as_deref() == Some("connected")),
@@ -1280,7 +1015,7 @@ fn the_page_is_drawn_again_when_connections_change() {
 /// poll reads: its structured value; a result that is an error fails.
 #[test]
 fn a_tool_called_outside_a_run_answers_its_structured_value() {
-    let fixture = Fixture::new(None, None);
+    let fixture = Fixture::new(None);
     let server = common::State::new(false);
     fixture
         .host()
@@ -1288,7 +1023,7 @@ fn a_tool_called_outside_a_run_answers_its_structured_value() {
     let plugin = fixture
         .cx
         .runtime
-        .block_on(fixture.host().plugin(None, &Settings::default()));
+        .block_on(fixture.host().plugin(&Settings::default()));
     let cancel = tokio_util::sync::CancellationToken::new();
     fixture
         .cx
@@ -1307,445 +1042,11 @@ fn a_tool_called_outside_a_run_answers_its_structured_value() {
     assert!(failed.is_err(), "{failed:?}");
 }
 
-// The inbox.
-
-/// The servers a project's file may name, and the entries each may
-/// have: a change of entry is another thing to approve.
-const ASKING: [&str; 3] = ["db", "git", "a-b"];
-const ENTRIES: u8 = 3;
-
-/// What happens to a project's servers that ask to start.
-#[derive(Debug, Clone)]
-enum Waits {
-    /// The file names the server, with this entry; or names it no more.
-    Write {
-        project: usize,
-        server: usize,
-        entry: Option<u8>,
-    },
-    /// The person takes the item's first answer, or its second.
-    Answer {
-        project: usize,
-        server: usize,
-        approve: bool,
-    },
-}
-
-hegel::pretty_print_as_debug!(Waits);
-
-#[hegel::composite]
-fn waits(tc: &TestCase) -> Waits {
-    let project = tc.draw(gs::integers().max_value(PROJECTS.len() - 1));
-    let server = tc.draw(gs::integers().max_value(ASKING.len() - 1));
-    if tc.draw(gs::booleans()) {
-        Waits::Write {
-            project,
-            server,
-            entry: tc.draw(gs::optional(
-                gs::integers::<u8>().max_value(ENTRIES - 1),
-            )),
-        }
-    } else {
-        Waits::Answer {
-            project,
-            server,
-            approve: tc.draw(gs::booleans()),
-        }
-    }
-}
-
-/// The file of a project whose servers have the entries `entries`.
-fn asking_file(entries: &BTreeMap<usize, u8>) -> McpConfig {
-    McpConfig {
-        servers: entries
-            .iter()
-            .map(|(server, entry)| {
-                ServerConfig::new(
-                    ASKING[*server],
-                    Transport::Stdio(StdioConfig {
-                        command: "./scripts/mcp".into(),
-                        args: vec![format!("--entry={entry}")],
-                        env: Vec::new(),
-                        cwd: None,
-                    }),
-                )
-            })
-            .collect(),
-    }
-}
-
-/// What the host reads of `project`, and its page's data of what waits
-/// there, as the host makes it.
-fn asking(
-    settings: &Settings,
-    project: &str,
-    file: &McpConfig,
-) -> (Sources, Servers) {
-    let sources = Sources::merge(None, settings, Some(project), &[Some(file)]);
-    let servers = Servers {
-        pending: sources
-            .pending
-            .iter()
-            .map(|pending| PendingRow {
-                name: pending.server.name.clone(),
-                repo: project.to_owned(),
-                transport: "./scripts/mcp".into(),
-                entry: pending.server.to_entry().unwrap_or(Value::Null),
-                hash: pending.hash.clone(),
-                later: pending.later,
-            })
-            .collect(),
-        ..Servers::default()
-    };
-    (sources, servers)
-}
-
-struct McpInboxHost {
-    project: String,
-    servers: Servers,
-    emitted: Vec<(String, Value)>,
-}
-
-impl heiko_ui_plugin::client_surface::ClientSurfaceHost for McpInboxHost {
-    fn route(&self) -> heiko_ui_plugin::client_surface::SurfaceRoute {
-        heiko_ui_plugin::client_surface::SurfaceRoute::Other
-    }
-    fn run(
-        &self,
-        _run_id: &heiko_agent::tool::RunId,
-    ) -> Option<heiko_ui_plugin::client_surface::SurfaceRun> {
-        None
-    }
-    fn transcript_follow_tail(&self) -> bool {
-        false
-    }
-    fn is_card_expanded(
-        &self,
-        _run_id: &heiko_agent::tool::RunId,
-        _call_id: &str,
-    ) -> bool {
-        false
-    }
-    fn local_ui_raw(&self, _namespace: &str, _key: &str) -> Option<Value> {
-        None
-    }
-    fn merged_plugin_ui(&self, _plugin: &str) -> BTreeMap<String, Value> {
-        BTreeMap::new()
-    }
-    fn fetched_tree(
-        &self,
-        _plugin: &str,
-        _key: &str,
-    ) -> Option<heiko_ui_plugin::client_surface::FetchedTreeState> {
-        None
-    }
-    fn step_contribution(
-        &self,
-        _run_id: &heiko_agent::tool::RunId,
-        _call_id: &str,
-    ) -> Option<heiko_ui_plugin::step::Step> {
-        None
-    }
-    fn active_project_id(&self) -> Option<String> {
-        Some(self.project.clone())
-    }
-    fn project_row(
-        &self,
-        project_id: &str,
-    ) -> Option<heiko_ui_plugin::Project> {
-        (project_id == self.project).then(|| heiko_ui_plugin::Project {
-            id: heiko_ui_plugin::ProjectId(project_id.into()),
-            plugins: BTreeMap::from([(
-                NAME.to_owned(),
-                heiko_ui_plugin::PluginValue::typed(self.servers.clone()),
-            )]),
-            ..heiko_ui_plugin::Project::default()
-        })
-    }
-    fn synced_runs(
-        &self,
-    ) -> Vec<heiko_ui_plugin::client_surface::SurfaceRunSummary> {
-        Vec::new()
-    }
-    fn connection(&self) -> heiko_ui_plugin::client_surface::SurfaceConnection {
-        heiko_ui_plugin::client_surface::SurfaceConnection::default()
-    }
-}
-
-impl heiko_ui_plugin::client_surface::ClientActionHost for McpInboxHost {
-    fn toggle_card(
-        &mut self,
-        _run_id: &heiko_agent::tool::RunId,
-        _call_id: &str,
-    ) {
-    }
-    fn local_ui_set_raw(
-        &mut self,
-        _namespace: &'static str,
-        _key: &str,
-        _value: Value,
-    ) {
-    }
-    fn local_ui_remove(&mut self, _namespace: &'static str, _key: &str) {}
-    fn set_plugin_ui(
-        &mut self,
-        _plugin: &str,
-        _key: &str,
-        _value: Option<Value>,
-    ) {
-    }
-    fn emit_plugin_act(&mut self, plugin: &str, payload: Value) {
-        self.emitted.push((plugin.to_owned(), payload));
-    }
-    fn emit_plugin_act_with_request(
-        &mut self,
-        plugin: &str,
-        payload: Value,
-        _request_id: Option<String>,
-    ) {
-        self.emitted.push((plugin.to_owned(), payload));
-    }
-    fn request_fetched_tree(
-        &mut self,
-        _plugin: &str,
-        _key: String,
-        _action: Value,
-    ) {
-    }
-    fn navigate_run(&mut self, _run_id: heiko_agent::tool::RunId) {}
-}
-
-fn surface_inbox_items(project: &str, servers: &Servers) -> Vec<Value> {
-    use heiko_ui_plugin::client_surface::ClientSurface as _;
-    let host = McpInboxHost {
-        project: project.to_owned(),
-        servers: servers.clone(),
-        emitted: Vec::new(),
-    };
-    McpContributionsSurface
-        .capture(&host)
-        .expect("mcp contributions view")
-        .view["inbox"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-}
-
-fn dispatch_pending_answer(
-    project: &str,
-    servers: &Servers,
-    item: &Value,
-    approve: bool,
-) -> Act {
-    use heiko_ui_plugin::client_surface::ClientSurface as _;
-    let mut host = McpInboxHost {
-        project: project.to_owned(),
-        servers: servers.clone(),
-        emitted: Vec::new(),
-    };
-    let kind = if approve {
-        "mcp_contributions_approve_pending"
-    } else {
-        "mcp_contributions_defer_pending"
-    };
-    assert!(McpContributionsSurface.dispatch(
-        kind,
-        &json!({
-            "project": item["project"],
-            "server": item["server"],
-            "hash": item["hash"],
-        }),
-        &mut host,
-    ));
-    let [(plugin, payload)] = host.emitted.try_into().unwrap();
-    assert_eq!(plugin, NAME);
-    serde_json::from_value(payload)
-        .expect("an answer is one of the page's acts")
-}
-
-/// Whatever the files say and the person answers, in whatever order, a
-/// project's inbox holds one item for each of its servers that asks
-/// and was not answered, and none for another: approved or left for
-/// later it is gone, alone; a changed entry asks again under another
-/// id; an item keeps its id while it waits; no project holds another's;
-/// and each answer dispatches the page's own act in the item's project.
-#[hegel::test(test_cases = 300)]
-fn the_inbox_holds_each_server_that_asks_once(tc: TestCase) {
-    let steps: Vec<Waits> = tc.draw(gs::vecs(waits()).max_size(24));
-    let none = BTreeSet::new();
-    let mut settings = Settings::default();
-    let mut files = [BTreeMap::new(), BTreeMap::new()];
-    let mut approved = [BTreeSet::new(), BTreeSet::new()];
-    let mut later = [BTreeSet::new(), BTreeSet::new()];
-    let mut ids: BTreeMap<(usize, usize, u8), String> = BTreeMap::new();
-    let items_of = |settings: &Settings, files: &[BTreeMap<usize, u8>; 2]| {
-        [0, 1].map(|at| {
-            let (_, servers) =
-                asking(settings, PROJECTS[at], &asking_file(&files[at]));
-            surface_inbox_items(PROJECTS[at], &servers)
-        })
-    };
-    for step in steps {
-        let before = items_of(&settings, &files);
-        match step {
-            Waits::Write {
-                project,
-                server,
-                entry,
-            } => match entry {
-                Some(entry) => {
-                    files[project].insert(server, entry);
-                }
-                None => {
-                    files[project].remove(&server);
-                }
-            },
-            Waits::Answer {
-                project,
-                server,
-                approve,
-            } => {
-                let item = before[project].iter().find(|item| {
-                    item["server"].as_str() == Some(ASKING[server])
-                });
-                let waits = files[project].get(&server).is_some_and(|entry| {
-                    !approved[project].contains(&(server, *entry))
-                        && !later[project].contains(&(server, *entry))
-                });
-                assert_eq!(item.is_some(), waits, "{}", ASKING[server]);
-                let Some(item) = item else {
-                    continue;
-                };
-                let (sources, servers) = asking(
-                    &settings,
-                    PROJECTS[project],
-                    &asking_file(&files[project]),
-                );
-                let act = dispatch_pending_answer(
-                    PROJECTS[project],
-                    &servers,
-                    item,
-                    approve,
-                );
-                settings =
-                    heiko_mcp::apply(&settings, &none, &sources.pending, &act)
-                        .expect("the answer is carried out");
-                let entry = files[project][&server];
-                match approve {
-                    true => approved[project].insert((server, entry)),
-                    false => later[project].insert((server, entry)),
-                };
-                let after = items_of(&settings, &files);
-                let mut left = before.clone();
-                let item_id = item["item_id"].as_str().unwrap();
-                left[project]
-                    .retain(|other| other["item_id"].as_str() != Some(item_id));
-                assert_eq!(after, left);
-            }
-        }
-        let after = items_of(&settings, &files);
-        let mut seen = BTreeSet::new();
-        for (project, items) in after.iter().enumerate() {
-            let waiting: Vec<(usize, u8)> = files[project]
-                .iter()
-                .map(|(server, entry)| (*server, *entry))
-                .filter(|pair| {
-                    !approved[project].contains(pair)
-                        && !later[project].contains(pair)
-                })
-                .collect();
-            assert_eq!(items.len(), waiting.len(), "{items:?}");
-            for ((server, entry), item) in waiting.into_iter().zip(items) {
-                assert_eq!(item["server"].as_str(), Some(ASKING[server]));
-                assert_eq!(item["project"].as_str(), Some(PROJECTS[project]));
-                let item_id = item["item_id"].as_str().unwrap().to_owned();
-                let id = ids
-                    .entry((project, server, entry))
-                    .or_insert_with(|| item_id.clone());
-                assert_eq!(*id, item_id);
-                assert!(seen.insert((project, item_id)));
-            }
-        }
-        let mut by_id: BTreeMap<(usize, &String), (usize, u8)> =
-            BTreeMap::new();
-        for ((project, server, entry), id) in &ids {
-            let other = by_id.insert((*project, id), (*server, *entry));
-            assert_eq!(other, None, "{id} names two things");
-        }
-        let saved = serde_json::to_value(&settings).unwrap();
-        assert_eq!(
-            serde_json::from_value::<Settings>(saved).unwrap(),
-            settings
-        );
-    }
-}
-
-/// Through the host: "Not now" saves the entry's hash as left for
-/// later, approving nothing, so the server waits on the page and is out
-/// of the inbox; approving it there approves it and forgets that it was
-/// left; and a server that does not wait is refused.
-#[test]
-fn not_now_leaves_a_server_for_later() {
-    let fixture = Fixture::new(
-        None,
-        Some(
-            json!({ "mcpServers": { "git": { "command": MISSING, "args": ["x"] } } }),
-        ),
-    );
-    let data = fixture.project_data();
-    let [item] = surface_inbox_items("r", &data).try_into().unwrap();
-    let hash = data.pending[0].hash.clone();
-    let not_now = dispatch_pending_answer("r", &data, &item, false);
-    fixture.act(not_now.clone()).unwrap();
-    let settings = fixture.settings();
-    assert!(settings.approved.is_empty());
-    assert_eq!(
-        settings.later,
-        BTreeMap::from([("r".to_owned(), BTreeSet::from([hash.clone()]))])
-    );
-    assert_eq!(
-        serde_json::to_value(&settings).unwrap(),
-        json!({ "laterServers": { "r": [hash] } })
-    );
-    let data = fixture.project_data();
-    assert!(data.servers.is_empty(), "nothing was approved");
-    assert_eq!(data.pending.len(), 1);
-    assert!(data.pending[0].later);
-    assert!(surface_inbox_items("r", &data).is_empty());
-    // Said twice, it is the same.
-    fixture.act(not_now).unwrap();
-    assert_eq!(fixture.settings(), settings);
-    // Approved on the page.
-    fixture
-        .act(Act::Approve {
-            project: "r".into(),
-            server: "git".into(),
-            hash: hash.clone(),
-        })
-        .unwrap();
-    let settings = fixture.settings();
-    assert!(settings.later.is_empty());
-    assert!(settings.is_approved("r", &hash));
-    let data = fixture.project_data();
-    assert!(data.pending.is_empty());
-    assert!(surface_inbox_items("r", &data).is_empty());
-    // Nothing waits under that name now.
-    assert!(
-        fixture
-            .act(Act::Later {
-                project: "r".into(),
-                server: "git".into(),
-                hash,
-            })
-            .is_err()
-    );
-}
-
 #[test]
 fn background_tools_and_resources_obey_the_same_grants_as_an_agent_session() {
     use heiko_ui_plugin::agents::{AgentId, ServerAccess};
 
-    let fixture = Fixture::new(None, None);
+    let fixture = Fixture::new(None);
     let server = common::State::with_features(false);
     fixture
         .host()

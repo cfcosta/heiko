@@ -127,28 +127,6 @@ fn schema(value: Value) -> Arc<serde_json::Map<String, Value>> {
     Arc::new(value.as_object().unwrap().clone())
 }
 
-/// The repository at `checkout` as a project by itself, its id the
-/// checkout's path: what a host test with one repository per project
-/// asks for.
-pub fn alone(checkout: &std::path::Path) -> heiko_mcp::Place {
-    heiko_mcp::Place::alone(checkout.display().to_string(), checkout)
-}
-
-/// The project `id` of the repositories at `checkouts`, each named as
-/// its directory is, for a run or a page in its `home`th.
-pub fn place(
-    id: &str,
-    checkouts: &[&std::path::Path],
-    home: usize,
-) -> heiko_mcp::Place {
-    let mut place = heiko_mcp::Place::alone(id, checkouts[home]);
-    place.repos = checkouts
-        .iter()
-        .map(|checkout| heiko_mcp::Place::alone(id, checkout).repos.remove(0))
-        .collect();
-    place
-}
-
 /// An empty connection environment for tests.
 pub fn environment() -> heiko_mcp::connection::Environment {
     heiko_mcp::connection::Environment {
