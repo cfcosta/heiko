@@ -2113,3 +2113,178 @@ return heiko.plugin {
     assert_eq!(allowed.error, None);
     assert_eq!(allowed.state["n"], 1);
 }
+
+#[test]
+fn pr_draft_slot_round_trips_and_surfaces_invalid_or_failing_replies() {
+    use heiko_luau_plugins::slots::LuauPrDraft;
+    use heiko_ui_plugin::pr_draft::{PrDraft, PrDraftInput};
+
+    let sample_input = || PrDraftInput {
+        repo: "me/heiko".into(),
+        base: "main".into(),
+        run_id: "r1".into(),
+        run_title: "Refactor slots".into(),
+        prompt: "Unify slot dispatch".into(),
+        answer: "Unified".into(),
+        turns: 1,
+        changed: 1,
+        commits: Vec::new(),
+        issue_id: None,
+        issue_title: None,
+        closes: Vec::new(),
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let registry = open_registry(home.path());
+    let slot = LuauPrDraft(registry.clone());
+
+    let missing = block_on_io(slot.draft(sample_input()))
+        .unwrap_err()
+        .to_string();
+    assert!(missing.contains("heiko.pr-draft"), "{missing}");
+
+    let valid = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  fills = { "heiko.pr-draft" },
+  pr_draft = function(input)
+    return {
+      title = "PR: " .. input.run_title,
+      body = input.answer,
+      summary = "1 file",
+      tests = "cargo nextest",
+      draft = true,
+      keep_pushing = false,
+    }
+  end,
+}
+"#;
+    let (repo, trunk) = checkout(home.path(), 1, valid, None);
+    block_on_io(registry.reload(&repo, &trunk));
+    let out = block_on_io(slot.draft(sample_input())).unwrap();
+    assert_eq!(out.title, "PR: Refactor slots");
+    assert_eq!(out.tests.as_deref(), Some("cargo nextest"));
+    assert!(out.draft);
+
+    let invalid = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  fills = { "heiko.pr-draft" },
+  pr_draft = function()
+    return { title = "incomplete" }
+  end,
+}
+"#;
+    let (repo, trunk) = checkout(home.path(), 2, invalid, None);
+    block_on_io(registry.reload(&repo, &trunk));
+    let err = block_on_io(slot.draft(sample_input()))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("`pr_draft`"), "{err}");
+    assert!(err.contains("invalid reply"), "{err}");
+
+    let failing = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  fills = { "heiko.pr-draft" },
+  pr_draft = function()
+    error("draft exploded")
+  end,
+}
+"#;
+    let (repo, trunk) = checkout(home.path(), 3, failing, None);
+    block_on_io(registry.reload(&repo, &trunk));
+    let err = block_on_io(slot.draft(sample_input()))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("draft exploded"), "{err}");
+}
+
+#[test]
+fn title_slot_rejects_invalid_reply_types_and_allows_nil_or_blank() {
+    use heiko_luau_plugins::slots::LuauTitle;
+    use heiko_ui_plugin::title::Title;
+
+    let home = tempfile::tempdir().unwrap();
+    let registry = open_registry(home.path());
+    let slot = LuauTitle(registry.clone());
+
+    let source = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  fills = { "heiko.title" },
+  title = function(run)
+    if run.task == "nil" then return nil end
+    if run.task == "blank" then return "   " end
+    if run.task == "bad" then return { wrong = true } end
+    if run.task == "boom" then error("title failed") end
+    return "  Valid title  "
+  end,
+}
+"#;
+    let (repo, trunk) = checkout(home.path(), 1, source, None);
+    block_on_io(registry.reload(&repo, &trunk));
+
+    assert_eq!(block_on_io(slot.write("nil", "m")).unwrap(), None);
+    assert_eq!(block_on_io(slot.write("blank", "m")).unwrap(), None);
+    assert_eq!(
+        block_on_io(slot.write("ok", "m")).unwrap().as_deref(),
+        Some("Valid title")
+    );
+
+    let invalid = block_on_io(slot.write("bad", "m")).unwrap_err().to_string();
+    assert!(invalid.contains("`title`"), "{invalid}");
+    assert!(invalid.contains("invalid reply"), "{invalid}");
+
+    let boom = block_on_io(slot.write("boom", "m"))
+        .unwrap_err()
+        .to_string();
+    assert!(boom.contains("title failed"), "{boom}");
+}
+
+#[test]
+fn forge_slot_surfaces_invalid_replies_and_uses_refused_hook_when_valid() {
+    use heiko_luau_plugins::slots::LuauForge;
+    use heiko_ui_plugin::forge::Forge;
+
+    let home = tempfile::tempdir().unwrap();
+    let registry = open_registry(home.path());
+    let forge = LuauForge(registry.clone());
+
+    let source = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+  uses = { secrets = { "tok" } },
+  fills = { "heiko.forge" },
+  forge = {
+    name = "Test Forge",
+    id = "test",
+    host = "git.test.lan",
+    token = "tok",
+    can_push = function() return "not-a-bool" end,
+    refused = function(input)
+      if input.repo == "me/custom" then return "custom refusal" end
+      error("refused hook broke")
+    end,
+  },
+}
+"#;
+    let (repo, trunk) = checkout(home.path(), 1, source, None);
+    block_on_io(registry.reload(&repo, &trunk));
+
+    let err = block_on_io(forge.can_push(&"me/heiko".parse().unwrap()))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("`can_push`"), "{err}");
+    assert!(err.contains("invalid reply"), "{err}");
+
+    assert_eq!(
+        block_on_io(forge.push_refused("me/custom")),
+        "custom refusal"
+    );
+    let fallback = block_on_io(forge.push_refused("me/broken"));
+    assert!(
+        fallback.contains("Test Forge refused the push to me/broken"),
+        "{fallback}"
+    );
+}

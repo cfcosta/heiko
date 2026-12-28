@@ -1,8 +1,9 @@
 //! The slots a Luau plugin fills (ADR 0045). heiko-luau-plugins fills each
 //! once, as heiko starts, with a stand-in that asks the active plugin that
-//! fills it on every call: the person's plugins change while heiko runs. A
-//! slot no active plugin fills answers as an empty filler would, and a
-//! hook that fails or runs out of time answers nothing.
+//! fills it on every call: the person's plugins change while heiko runs.
+//! Typed slot dispatch goes through shared helpers so missing fillers,
+//! undeclared hooks, runtime failures, and invalid JSON replies are handled
+//! explicitly and uniformly.
 
 use heiko_ui_plugin::{
     forge::{ForgeId, RepositoryName},
@@ -145,39 +146,36 @@ impl crate::runtime::Reach for ModelReach {
     }
 }
 
+fn apply_model_policy(
+    policy: heiko_ui_plugin::model::PluginModelPolicy,
+) -> Result<Option<String>, crate::infer::Refused> {
+    match policy {
+        heiko_ui_plugin::model::PluginModelPolicy::Off => {
+            Err("model requests are turned off for this plugin".into())
+        }
+        heiko_ui_plugin::model::PluginModelPolicy::Model(id) => Ok(Some(id)),
+        heiko_ui_plugin::model::PluginModelPolicy::Auto => Ok(None),
+    }
+}
+
 #[async_trait::async_trait]
 impl crate::infer::InferBackend for ModelReach {
     fn resolve_model(
         &self,
         requested: Option<&str>,
     ) -> Result<String, crate::infer::Refused> {
-        if let Some(reg) = &self.listed {
-            match reg.policy_of(&self.plugin_name) {
-                heiko_ui_plugin::model::PluginModelPolicy::Off => {
-                    return Err(
-                        "model requests are turned off for this plugin".into(),
-                    );
-                }
-                heiko_ui_plugin::model::PluginModelPolicy::Model(id) => {
-                    return Ok(id);
-                }
-                heiko_ui_plugin::model::PluginModelPolicy::Auto => {}
-            }
+        if let Some(reg) = &self.listed
+            && let Some(id) =
+                apply_model_policy(reg.policy_of(&self.plugin_name))?
+        {
+            return Ok(id);
         }
         let model = self
             .model
             .as_ref()
             .ok_or("there is no model to ask: the person is signed out")?;
-        match model.policy() {
-            heiko_ui_plugin::model::PluginModelPolicy::Off => {
-                return Err(
-                    "model requests are turned off for this plugin".into()
-                );
-            }
-            heiko_ui_plugin::model::PluginModelPolicy::Model(id) => {
-                return Ok(id);
-            }
-            heiko_ui_plugin::model::PluginModelPolicy::Auto => {}
+        if let Some(id) = apply_model_policy(model.policy())? {
+            return Ok(id);
         }
         let named = requested.or(self.named.as_deref());
         let offered = model.models();
@@ -307,6 +305,94 @@ pub(crate) fn effort_for(
     }
 }
 
+fn hook_label(hook: &Hook) -> std::borrow::Cow<'_, str> {
+    match hook {
+        Hook::PrDraft => std::borrow::Cow::Borrowed("pr_draft"),
+        Hook::Title => std::borrow::Cow::Borrowed("title"),
+        Hook::Notify => std::borrow::Cow::Borrowed("notify"),
+        Hook::Forge(name) => std::borrow::Cow::Borrowed(name.as_str()),
+        other => std::borrow::Cow::Owned(other.path().join(".")),
+    }
+}
+
+/// Resolves the active plugin filling `slot`, failing explicitly when none does.
+fn required_filler(
+    registry: &Registry,
+    slot: &str,
+) -> anyhow::Result<crate::agent::Active> {
+    registry
+        .filler_now(slot)
+        .ok_or_else(|| anyhow::anyhow!("no active plugin fills {slot}"))
+}
+
+/// Decodes a slot hook's JSON reply into `T`, surfacing invalid shapes with
+/// the plugin and hook name.
+fn decode_slot_reply<T: serde::de::DeserializeOwned>(
+    plugin: &str,
+    hook: &Hook,
+    value: serde_json::Value,
+) -> anyhow::Result<T> {
+    serde_json::from_value(value).map_err(|error| {
+        anyhow::anyhow!(
+            "{plugin}'s `{}` returned an invalid reply: {error}",
+            hook_label(hook)
+        )
+    })
+}
+
+/// Invokes `hook` on `active` outside a session with `reach`, checking hook
+/// declaration and surfacing runtime errors uniformly.
+async fn call_slot_raw(
+    registry: &Registry,
+    active: &crate::agent::Active,
+    hook: &Hook,
+    input: serde_json::Value,
+    reach: std::sync::Arc<dyn crate::runtime::Reach>,
+) -> anyhow::Result<serde_json::Value> {
+    let plugin = active.loaded.declaration.name.as_str();
+    let label = hook_label(hook);
+    anyhow::ensure!(
+        hook.declared_in(&active.loaded.declaration),
+        "{plugin} has no `{label}` hook"
+    );
+    let context = registry.outside_session(active).await;
+    let outcome = active
+        .loaded
+        .call(hook, input, &context, reach, CancellationToken::new())
+        .await;
+    if let Some(error) = outcome.error {
+        anyhow::bail!("{plugin}'s {label}: {error}");
+    }
+    Ok(outcome.value)
+}
+
+/// Invokes `hook` on `active` using the registry's default reach (with optional
+/// `fallback_model`) and decodes its JSON reply into `T`.
+async fn call_slot<T: serde::de::DeserializeOwned>(
+    registry: &Registry,
+    active: &crate::agent::Active,
+    hook: &Hook,
+    input: serde_json::Value,
+    fallback_model: Option<&str>,
+) -> anyhow::Result<T> {
+    let reach = registry.reach(active, None, None, fallback_model);
+    let value = call_slot_raw(registry, active, hook, input, reach).await?;
+    decode_slot_reply(&active.loaded.declaration.name, hook, value)
+}
+
+fn normalize_title(raw: Option<String>) -> Option<String> {
+    let trimmed = raw?.trim().to_owned();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(
+        trimmed
+            .chars()
+            .take(heiko_ui_plugin::title::MAX_CHARS)
+            .collect(),
+    )
+}
+
 /// `heiko.pr-draft` from the active plugin that fills it (ADR 0070): fails
 /// closed if no active plugin fills the slot.
 pub struct LuauPrDraft(pub Registry);
@@ -318,37 +404,12 @@ impl PrDraft for LuauPrDraft {
     ) -> heiko_ui_plugin::registry::HostFuture<'a, anyhow::Result<PrDraftOutput>>
     {
         Box::pin(async move {
-            let active = self
-                .0
-                .filler(heiko_ui_plugin::pr_draft::PR_DRAFT.name())
-                .await
-                .ok_or_else(|| {
-                    anyhow::anyhow!("no active plugin fills heiko.pr-draft")
-                })?;
-            let cx = self.0.outside_session(&active).await;
+            let active = required_filler(
+                &self.0,
+                heiko_ui_plugin::pr_draft::PR_DRAFT.name(),
+            )?;
             let body = serde_json::to_value(&input)?;
-            let outcome = active
-                .loaded
-                .call(
-                    &Hook::PrDraft,
-                    body,
-                    &cx,
-                    self.0.reach(&active, None, None, None),
-                    CancellationToken::new(),
-                )
-                .await;
-            if let Some(error) = outcome.error {
-                anyhow::bail!(
-                    "{}'s pr_draft: {error}",
-                    active.loaded.declaration.name
-                );
-            }
-            serde_json::from_value(outcome.value).map_err(|error| {
-                anyhow::anyhow!(
-                    "{}'s pr_draft returned an invalid draft: {error}",
-                    active.loaded.declaration.name
-                )
-            })
+            call_slot(&self.0, &active, &Hook::PrDraft, body, None).await
         })
     }
 }
@@ -366,34 +427,15 @@ impl Title for LuauTitle {
             let Some(active) = self.0.title_filler()? else {
                 return Ok(None);
             };
-            let cx = self.0.outside_session(&active).await;
-            let outcome = active
-                .loaded
-                .call(
-                    &Hook::Title,
-                    json!({ "task": task, "model": run_model }),
-                    &cx,
-                    self.0.reach(&active, None, None, Some(run_model)),
-                    CancellationToken::new(),
-                )
-                .await;
-            if let Some(error) = outcome.error {
-                anyhow::bail!(
-                    "{}'s title: {error}",
-                    active.loaded.declaration.name
-                );
-            }
-            Ok(outcome
-                .value
-                .as_str()
-                .map(str::trim)
-                .filter(|title| !title.is_empty())
-                .map(|title| {
-                    title
-                        .chars()
-                        .take(heiko_ui_plugin::title::MAX_CHARS)
-                        .collect()
-                }))
+            let raw: Option<String> = call_slot(
+                &self.0,
+                &active,
+                &Hook::Title,
+                json!({ "task": task, "model": run_model }),
+                Some(run_model),
+            )
+            .await?;
+            Ok(normalize_title(raw))
         })
     }
 }
@@ -410,31 +452,25 @@ impl Notify for LuauNotify {
         };
         let registry = self.0.clone();
         runtime.spawn(async move {
-            let Some(active) = registry
-                .filler(heiko_ui_plugin::notify::NOTIFY.name())
-                .await
+            let Some(active) =
+                registry.filler_now(heiko_ui_plugin::notify::NOTIFY.name())
             else {
                 return;
             };
-            let cx = registry.outside_session(&active).await;
-            let outcome = active
-                .loaded
-                .call(
-                    &Hook::Notify,
-                    json!({ "title": notice.title, "body": notice.body }),
-                    &cx,
-                    std::sync::Arc::new(crate::desktop::DesktopReach::new(
-                        registry.reach(&active, None, None, None),
-                        opened,
-                    )),
-                    CancellationToken::new(),
-                )
-                .await;
-            if let Some(error) = outcome.error {
-                eprintln!(
-                    "heiko-luau-plugins: {}'s notify: {error}",
-                    active.loaded.declaration.name
-                );
+            let reach = std::sync::Arc::new(crate::desktop::DesktopReach::new(
+                registry.reach(&active, None, None, None),
+                opened,
+            ));
+            if let Err(error) = call_slot_raw(
+                &registry,
+                &active,
+                &Hook::Notify,
+                json!({ "title": notice.title, "body": notice.body }),
+                reach,
+            )
+            .await
+            {
+                eprintln!("heiko-luau-plugins: {error}");
             }
         });
     }
@@ -448,22 +484,11 @@ impl Notify for LuauNotify {
 pub struct LuauForge(pub Registry);
 
 impl LuauForge {
-    fn active(&self) -> Option<(crate::agent::Active, crate::ForgeFill)> {
-        let active = self.0.filler_now(heiko_ui_plugin::forge::FORGE.name())?;
-        let fill = active.loaded.declaration.forge.clone()?;
-        Some((active, fill))
-    }
-
-    async fn filling(
+    fn filling(
         &self,
     ) -> anyhow::Result<(crate::agent::Active, crate::ForgeFill)> {
-        let active = self
-            .0
-            .filler(heiko_ui_plugin::forge::FORGE.name())
-            .await
-            .ok_or_else(|| {
-                anyhow::anyhow!("no Luau plugin fills heiko.forge")
-            })?;
+        let active =
+            required_filler(&self.0, heiko_ui_plugin::forge::FORGE.name())?;
         let fill = active
             .loaded
             .declaration
@@ -471,6 +496,10 @@ impl LuauForge {
             .clone()
             .ok_or_else(|| anyhow::anyhow!("its `forge` table is gone"))?;
         Ok((active, fill))
+    }
+
+    fn active(&self) -> Option<(crate::agent::Active, crate::ForgeFill)> {
+        self.filling().ok()
     }
 
     /// The sign-in's token: the forge's `token` secret, when it is set.
@@ -490,40 +519,24 @@ impl LuauForge {
             .cloned()
     }
 
+    async fn ask_active<T: serde::de::DeserializeOwned>(
+        &self,
+        active: &crate::agent::Active,
+        name: &str,
+        input: serde_json::Value,
+    ) -> anyhow::Result<T> {
+        call_slot(&self.0, active, &Hook::Forge(name.to_owned()), input, None)
+            .await
+    }
+
     /// Decode once at the plugin boundary, before a reply changes host state.
     async fn ask<T: serde::de::DeserializeOwned>(
         &self,
         name: &str,
         input: serde_json::Value,
     ) -> anyhow::Result<T> {
-        let (active, _) = self.filling().await?;
-        let hook = Hook::Forge(name.to_owned());
-        anyhow::ensure!(
-            hook.declared_in(&active.loaded.declaration),
-            "{}'s forge has no `{}`",
-            active.loaded.declaration.name,
-            name
-        );
-        // Its store of the app: where a sign-in keeps who it is (gap H).
-        let context = self.0.outside_session(&active).await;
-        let outcome = active
-            .loaded
-            .call(
-                &hook,
-                input,
-                &context,
-                self.0.reach(&active, None, None, None),
-                CancellationToken::new(),
-            )
-            .await;
-        match outcome.error {
-            Some(error) => {
-                anyhow::bail!("{}: {error}", active.loaded.declaration.name)
-            }
-            None => serde_json::from_value(outcome.value).map_err(|err| {
-                anyhow::anyhow!("Invalid `{name}` reply: {err}")
-            }),
-        }
+        let (active, _) = self.filling()?;
+        self.ask_active(&active, name, input).await
     }
 }
 
@@ -553,12 +566,12 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         &self,
     ) -> heiko_ui_plugin::registry::HostFuture<'_, Option<String>> {
         Box::pin(async move {
-            let (active, fill) = self.filling().await.ok()?;
+            let (active, fill) = self.filling().ok()?;
             self.token(&active, &fill).await?;
             if !fill.hooks.iter().any(|hook| hook == "account") {
-                return Some(fill.name.clone());
+                return Some(fill.name);
             }
-            self.ask("account", json!({})).await.ok()
+            self.ask_active(&active, "account", json!({})).await.ok()
         })
     }
 
@@ -570,7 +583,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         anyhow::Result<heiko_ui_plugin::vcs::Remote>,
     > {
         Box::pin(async move {
-            let (active, fill) = self.filling().await?;
+            let (active, fill) = self.filling()?;
             let token = self.token(&active, &fill).await.ok_or_else(|| {
                 anyhow::anyhow!(
                     "Sign in to {}: set its `{}` secret on {}'s settings",
@@ -593,7 +606,7 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         Box::pin(async move {
             match self.ask("refused", json!({ "repo": full_name })).await {
                 Ok(why) => why,
-                _ => format!(
+                Err(_) => format!(
                     "{} refused the push to {full_name}: the sign-in may not write to it",
                     self.name()
                 ),
@@ -912,6 +925,130 @@ mod tests {
         assert_eq!(
             model_named_in(Some("gemini-2.5-pro"), None, &google).as_deref(),
             Some("gemini-2.5-pro")
+        );
+    }
+
+    fn empty_registry(dir: &std::path::Path) -> Registry {
+        Registry::at(
+            dir.join("plugins"),
+            dir.join("disabled.json"),
+            || {},
+            crate::registry::Setup::default(),
+        )
+    }
+
+    fn sample_pr_draft_input() -> PrDraftInput {
+        PrDraftInput {
+            repo: "me/heiko".into(),
+            base: "main".into(),
+            run_id: "r1".into(),
+            run_title: "Fix slots".into(),
+            prompt: "Unify slot dispatch".into(),
+            answer: "Done".into(),
+            turns: 2,
+            changed: 1,
+            commits: Vec::new(),
+            issue_id: None,
+            issue_title: None,
+            closes: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn decode_slot_reply_decodes_valid_and_rejects_mismatched_shapes() {
+        let draft: PrDraftOutput = decode_slot_reply(
+            "heiko-pr-draft",
+            &Hook::PrDraft,
+            json!({
+                "title": "Unify slots",
+                "body": "Body",
+                "summary": "Summary",
+                "tests": null,
+                "draft": false,
+                "keep_pushing": true,
+            }),
+        )
+        .unwrap();
+        assert_eq!(draft.title, "Unify slots");
+        assert!(draft.keep_pushing);
+
+        let err = decode_slot_reply::<PrDraftOutput>(
+            "heiko-pr-draft",
+            &Hook::PrDraft,
+            json!({ "title": "missing fields" }),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("heiko-pr-draft"), "{err}");
+        assert!(err.contains("`pr_draft`"), "{err}");
+
+        let err = decode_slot_reply::<Option<String>>(
+            "titles",
+            &Hook::Title,
+            json!(42),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("titles"), "{err}");
+        assert!(err.contains("`title`"), "{err}");
+
+        let err = decode_slot_reply::<bool>(
+            "github",
+            &Hook::Forge("can_push".into()),
+            json!("yes"),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("github"), "{err}");
+        assert!(err.contains("`can_push`"), "{err}");
+    }
+
+    #[test]
+    fn normalize_title_trims_drops_blank_and_caps_length() {
+        assert_eq!(normalize_title(None), None);
+        assert_eq!(normalize_title(Some("   \t\n ".into())), None);
+        assert_eq!(
+            normalize_title(Some("  Fix login  ".into())).as_deref(),
+            Some("Fix login")
+        );
+        let long = "x".repeat(heiko_ui_plugin::title::MAX_CHARS + 20);
+        assert_eq!(
+            normalize_title(Some(long)).unwrap().chars().count(),
+            heiko_ui_plugin::title::MAX_CHARS
+        );
+    }
+
+    #[tokio::test]
+    async fn unfilled_slots_report_explicit_resolution_errors_or_empty() {
+        use heiko_ui_plugin::forge::Forge as _;
+
+        let dir = tempfile::tempdir().unwrap();
+        let registry = empty_registry(dir.path());
+
+        let pr_err = LuauPrDraft(registry.clone())
+            .draft(sample_pr_draft_input())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(pr_err.contains("heiko.pr-draft"), "{pr_err}");
+
+        let title = LuauTitle(registry.clone())
+            .write("fix login", "m")
+            .await
+            .unwrap();
+        assert_eq!(title, None);
+
+        let forge = LuauForge(registry.clone());
+        assert_eq!(forge.name(), "A Luau forge");
+        assert!(forge.id().is_err());
+        assert_eq!(forge.signed_in().await, None);
+        let repo_err = forge.repos().await.unwrap_err().to_string();
+        assert!(repo_err.contains("heiko.forge"), "{repo_err}");
+        assert!(
+            forge
+                .push_refused("me/heiko")
+                .await
+                .contains("refused the push to me/heiko")
         );
     }
 }

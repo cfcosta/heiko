@@ -97,10 +97,10 @@ impl UiPlugin for LuauPluginsUi {
 
     /// What an action left.
     fn reply(&self, reply: Value, handle: &Handle) {
-        if let Ok(done) = serde_json::from_value::<ActionReply>(reply) {
-            if let Some(effect) = done.interface {
-                effect.apply(&done.plugin, done.run.as_ref(), handle);
-            }
+        if let Ok(done) = serde_json::from_value::<ActionReply>(reply)
+            && let Some(effect) = done.interface
+        {
+            effect.apply(&done.plugin, done.run.as_ref(), handle);
         }
     }
 
