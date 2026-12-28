@@ -8,10 +8,11 @@ use std::{
     },
 };
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use futures_util::{SinkExt, StreamExt};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use tokio::{
     sync::{Mutex, mpsc, oneshot},
     task::JoinHandle,
@@ -161,58 +162,123 @@ impl WsCdpClient {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IncomingMessage {
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(default)]
+    result: Option<Value>,
+    #[serde(default)]
+    error: Option<CdpError>,
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    params: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct CdpError {
+    #[serde(default)]
+    code: Option<i64>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DetachedFromTargetParams {
+    #[serde(default)]
+    session_id: Option<String>,
+    #[serde(default)]
+    target_id: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CdpRequest<'a> {
+    id: u64,
+    method: &'a str,
+    params: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct EmptyParams {}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GetTargetsResponse {
+    target_infos: Vec<RawTargetInfo>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawTargetInfo {
+    #[serde(rename = "type", default)]
+    target_type: String,
+    #[serde(default)]
+    target_id: Option<String>,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    url: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachToTargetParams<'a> {
+    target_id: &'a str,
+    flatten: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachTargetResponse {
+    session_id: String,
+}
+
 async fn handle_incoming_text(
     text: &str,
     pending: &mut HashMap<u64, oneshot::Sender<anyhow::Result<Value>>>,
     sessions: &Arc<Mutex<HashMap<String, String>>>,
 ) {
-    let Ok(msg) = serde_json::from_str::<Value>(text) else {
+    let Ok(msg) = serde_json::from_str::<IncomingMessage>(text) else {
         return;
     };
 
-    if let Some(id) = msg.get("id").and_then(Value::as_u64) {
+    if let Some(id) = msg.id {
         if let Some(reply) = pending.remove(&id) {
-            if let Some(err_obj) = msg.get("error") {
-                let code =
-                    err_obj.get("code").and_then(Value::as_i64).unwrap_or(-1);
-                let message = err_obj
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown CDP error");
+            if let Some(err_obj) = msg.error {
+                let code = err_obj.code.unwrap_or(-1);
+                let message =
+                    err_obj.message.as_deref().unwrap_or("unknown CDP error");
                 let _ =
                     reply.send(Err(anyhow!("CDP error ({code}): {message}")));
             } else {
-                let result = msg
-                    .get("result")
-                    .cloned()
-                    .unwrap_or_else(|| Value::Object(Map::new()));
+                let result =
+                    msg.result.unwrap_or_else(|| Value::Object(Map::new()));
                 let _ = reply.send(Ok(result));
             }
         }
         return;
     }
 
-    if msg.get("method").and_then(Value::as_str)
-        == Some("Target.detachedFromTarget")
+    if msg.method.as_deref() == Some("Target.detachedFromTarget")
+        && let Some(params) = msg.params.and_then(|p| {
+            serde_json::from_value::<DetachedFromTargetParams>(p).ok()
+        })
+        && (params.session_id.is_some() || params.target_id.is_some())
     {
-        let params = msg.get("params");
-        let detached_session = params
-            .and_then(|p| p.get("sessionId"))
-            .and_then(Value::as_str);
-        let detached_target = params
-            .and_then(|p| p.get("targetId"))
-            .and_then(Value::as_str);
-
-        if detached_session.is_some() || detached_target.is_some() {
-            let mut guard = sessions.lock().await;
-            guard.retain(|target_id, session_id| {
-                let session_matches =
-                    detached_session == Some(session_id.as_str());
-                let target_matches =
-                    detached_target == Some(target_id.as_str());
-                !(session_matches || target_matches)
-            });
-        }
+        let detached_session = params.session_id.as_deref();
+        let detached_target = params.target_id.as_deref();
+        let mut guard = sessions.lock().await;
+        guard.retain(|target_id, session_id| {
+            let session_matches = detached_session == Some(session_id.as_str());
+            let target_matches = detached_target == Some(target_id.as_str());
+            !(session_matches || target_matches)
+        });
     }
 }
 
@@ -234,15 +300,14 @@ impl CdpClient for WsCdpClient {
         params: Value,
     ) -> anyhow::Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut req = Map::new();
-        req.insert("id".to_string(), json!(id));
-        req.insert("method".to_string(), json!(method));
-        req.insert("params".to_string(), params);
-        if let Some(sid) = session_id {
-            req.insert("sessionId".to_string(), json!(sid));
-        }
+        let req = CdpRequest {
+            id,
+            method,
+            params,
+            session_id,
+        };
 
-        let payload = serde_json::to_string(&Value::Object(req))
+        let payload = serde_json::to_string(&req)
             .context("serializing CDP JSON-RPC request")?;
         let (reply_tx, reply_rx) = oneshot::channel();
 
@@ -260,37 +325,26 @@ impl CdpClient for WsCdpClient {
     }
 
     async fn list_targets(&self) -> anyhow::Result<Vec<TargetInfo>> {
-        let result = self.send(None, "Target.getTargets", json!({})).await?;
-        let Some(infos) = result.get("targetInfos").and_then(Value::as_array)
-        else {
-            bail!("Target.getTargets response missing targetInfos array");
-        };
+        let params = serde_json::to_value(EmptyParams {})
+            .context("serializing Target.getTargets params")?;
+        let result = self.send(None, "Target.getTargets", params).await?;
+        let resp: GetTargetsResponse = serde_json::from_value(result)
+            .context("Target.getTargets response missing targetInfos array")?;
 
-        let mut pages = Vec::new();
-        for item in infos {
-            let target_type =
-                item.get("type").and_then(Value::as_str).unwrap_or_default();
-            if target_type != "page" {
-                continue;
-            }
-            let Some(id) = item.get("targetId").and_then(Value::as_str) else {
-                continue;
-            };
-            pages.push(TargetInfo {
-                id: id.to_string(),
-                target_type: target_type.to_string(),
-                title: item
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-                url: item
-                    .get("url")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-            });
-        }
+        let pages = resp
+            .target_infos
+            .into_iter()
+            .filter(|item| item.target_type == "page")
+            .filter_map(|item| {
+                let id = item.target_id?;
+                Some(TargetInfo {
+                    id,
+                    target_type: item.target_type,
+                    title: item.title,
+                    url: item.url,
+                })
+            })
+            .collect();
 
         Ok(pages)
     }
@@ -303,24 +357,15 @@ impl CdpClient for WsCdpClient {
             }
         }
 
-        let result = self
-            .send(
-                None,
-                "Target.attachToTarget",
-                json!({
-                    "targetId": target_id,
-                    "flatten": true,
-                }),
-            )
-            .await?;
-
-        let session_id = result
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                anyhow!("Target.attachToTarget response missing sessionId")
-            })?
-            .to_string();
+        let params = serde_json::to_value(AttachToTargetParams {
+            target_id,
+            flatten: true,
+        })
+        .context("serializing Target.attachToTarget params")?;
+        let result = self.send(None, "Target.attachToTarget", params).await?;
+        let resp: AttachTargetResponse = serde_json::from_value(result)
+            .context("Target.attachToTarget response missing sessionId")?;
+        let session_id = resp.session_id;
 
         let mut guard = self.sessions.lock().await;
         guard.insert(target_id.to_string(), session_id.clone());
@@ -349,6 +394,7 @@ impl CdpClient for WsCdpClient {
 mod tests {
     use std::sync::atomic::AtomicUsize;
 
+    use serde_json::json;
     use tokio::net::TcpListener;
 
     use super::*;

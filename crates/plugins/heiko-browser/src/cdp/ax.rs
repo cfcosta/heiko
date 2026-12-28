@@ -102,46 +102,120 @@ pub fn format_ax_tree_indexed_with_limit(
     format_ax_tree_impl(raw, max_lines, true)
 }
 
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AxTreeInput {
+    Wrapped(AxTreeResponse),
+    Array(Vec<AxNode>),
+}
+
+#[derive(Deserialize)]
+struct AxTreeResponse {
+    nodes: Vec<AxNode>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AxNode {
+    #[serde(default)]
+    node_id: Option<String>,
+    #[serde(default)]
+    ignored: bool,
+    #[serde(default)]
+    role: Option<AxFieldValue>,
+    #[serde(default)]
+    name: Option<AxFieldValue>,
+    #[serde(default)]
+    value: Option<AxFieldValue>,
+    #[serde(rename = "backendDOMNodeId", default)]
+    backend_dom_node_id: Option<i64>,
+    #[serde(default)]
+    child_ids: Vec<String>,
+    #[serde(default)]
+    properties: Vec<AxProperty>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AxFieldValue {
+    Plain(String),
+    Wrapped(AxValue),
+    Other(#[allow(dead_code)] Value),
+}
+
+impl AxFieldValue {
+    fn as_str(&self) -> Option<&str> {
+        match self {
+            Self::Plain(s) => Some(s.as_str()),
+            Self::Wrapped(AxValue {
+                value: Some(AxScalar::Str(s)),
+            }) => Some(s.as_str()),
+            Self::Wrapped(_) | Self::Other(_) => None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct AxValue {
+    #[serde(default)]
+    value: Option<AxScalar>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum AxScalar {
+    Bool(bool),
+    Int(i64),
+    Str(String),
+    Other(#[allow(dead_code)] Value),
+}
+
+#[derive(Deserialize)]
+struct AxProperty {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    value: Option<AxValue>,
+}
+
 fn format_ax_tree_impl(
     raw: &Value,
     max_lines: usize,
     assign_refs: bool,
 ) -> AxSnapshot {
-    let nodes = match raw.get("nodes").and_then(Value::as_array) {
-        Some(arr) => arr,
-        None => match raw.as_array() {
-            Some(arr) => arr,
-            None => return AxSnapshot::default(),
-        },
+    let Ok(input) = AxTreeInput::deserialize(raw) else {
+        return AxSnapshot::default();
+    };
+    let nodes = match input {
+        AxTreeInput::Wrapped(resp) => resp.nodes,
+        AxTreeInput::Array(nodes) => nodes,
     };
 
     if nodes.is_empty() {
         return AxSnapshot::default();
     }
 
-    let mut by_id: HashMap<&str, &Value> = HashMap::with_capacity(nodes.len());
+    let mut by_id: HashMap<&str, &AxNode> = HashMap::with_capacity(nodes.len());
     let mut referenced_children: HashSet<&str> = HashSet::new();
 
-    for node in nodes {
-        if let Some(id) = node.get("nodeId").and_then(Value::as_str) {
+    for node in &nodes {
+        if let Some(id) = node.node_id.as_deref() {
             by_id.insert(id, node);
         }
-        if let Some(children) = node.get("childIds").and_then(Value::as_array) {
-            for cid in children.iter().filter_map(Value::as_str) {
-                referenced_children.insert(cid);
-            }
+        for cid in &node.child_ids {
+            referenced_children.insert(cid.as_str());
         }
     }
 
     // Roots are nodes never referenced as another node's child, preserving input order.
     let mut roots: Vec<&str> = nodes
         .iter()
-        .filter_map(|n| n.get("nodeId").and_then(Value::as_str))
+        .filter_map(|n| n.node_id.as_deref())
         .filter(|id| !referenced_children.contains(id))
         .collect();
 
     if roots.is_empty()
-        && let Some(first_id) = nodes[0].get("nodeId").and_then(Value::as_str)
+        && let Some(first_id) = nodes[0].node_id.as_deref()
     {
         roots.push(first_id);
     }
@@ -194,7 +268,7 @@ fn walk<'a>(
     node_id: &'a str,
     depth: usize,
     parent_name: Option<&str>,
-    by_id: &HashMap<&'a str, &'a Value>,
+    by_id: &HashMap<&'a str, &'a AxNode>,
     visited: &mut HashSet<&'a str>,
     lines: &mut Vec<String>,
     mut refs: Option<&mut Vec<AxRef>>,
@@ -209,15 +283,22 @@ fn walk<'a>(
         return;
     };
 
-    let ignored = node
-        .get("ignored")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let role = ax_str(node.get("role")).unwrap_or_default();
-    let name = ax_str(node.get("name"))
+    let ignored = node.ignored;
+    let role = node
+        .role
+        .as_ref()
+        .and_then(AxFieldValue::as_str)
+        .unwrap_or_default();
+    let name = node
+        .name
+        .as_ref()
+        .and_then(AxFieldValue::as_str)
         .map(collapse_whitespace)
         .filter(|s| !s.is_empty());
-    let value = ax_str(node.get("value"))
+    let value = node
+        .value
+        .as_ref()
+        .and_then(AxFieldValue::as_str)
         .map(collapse_whitespace)
         .filter(|s| !s.is_empty());
     let states = collect_states(node);
@@ -244,10 +325,9 @@ fn walk<'a>(
             *truncated = true;
             return;
         }
-        let assigned_ref = if let (Some(ref_vec), Some(backend_node_id)) = (
-            refs.as_deref_mut(),
-            node.get("backendDOMNodeId").and_then(Value::as_i64),
-        ) && is_ref_eligible(role)
+        let assigned_ref = if let (Some(ref_vec), Some(backend_node_id)) =
+            (refs.as_deref_mut(), node.backend_dom_node_id)
+            && is_ref_eligible(role)
         {
             let id = format!("e{}", ref_vec.len() + 1);
             ref_vec.push(AxRef {
@@ -279,72 +359,59 @@ fn walk<'a>(
         name.as_deref()
     };
 
-    if let Some(children) = node.get("childIds").and_then(Value::as_array) {
-        for cid in children.iter().filter_map(Value::as_str) {
-            walk(
-                cid,
-                next_depth,
-                child_parent_name,
-                by_id,
-                visited,
-                lines,
-                refs.as_deref_mut(),
-                max_lines,
-                truncated,
-            );
-            if *truncated {
-                return;
-            }
+    for cid in &node.child_ids {
+        walk(
+            cid.as_str(),
+            next_depth,
+            child_parent_name,
+            by_id,
+            visited,
+            lines,
+            refs.as_deref_mut(),
+            max_lines,
+            truncated,
+        );
+        if *truncated {
+            return;
         }
     }
 }
 
-fn ax_str(field: Option<&Value>) -> Option<&str> {
-    let field = field?;
-    if let Some(s) = field.as_str() {
-        return Some(s);
-    }
-    field.get("value").and_then(Value::as_str)
-}
-
-fn collect_states(node: &Value) -> Vec<String> {
-    let Some(props) = node.get("properties").and_then(Value::as_array) else {
-        return Vec::new();
-    };
-
+fn collect_states(node: &AxNode) -> Vec<String> {
     let mut out = Vec::new();
-    for prop in props {
-        let Some(prop_name) = prop.get("name").and_then(Value::as_str) else {
+    for prop in &node.properties {
+        let Some(prop_name) = prop.name.as_deref() else {
             continue;
         };
-        let Some(val) = prop.get("value").and_then(|v| v.get("value")) else {
+        let Some(val) = prop.value.as_ref().and_then(|v| v.value.as_ref())
+        else {
             continue;
         };
 
         match prop_name {
             "focused" | "disabled" | "selected" | "required" | "readonly"
             | "multiselectable" | "modal" => {
-                if val.as_bool() == Some(true) {
+                if matches!(val, AxScalar::Bool(true)) {
                     out.push(prop_name.to_string());
                 }
             }
-            "expanded" => match val.as_bool() {
-                Some(true) => out.push("expanded".to_string()),
-                Some(false) => out.push("collapsed".to_string()),
-                None => {}
+            "expanded" => match val {
+                AxScalar::Bool(true) => out.push("expanded".to_string()),
+                AxScalar::Bool(false) => out.push("collapsed".to_string()),
+                _ => {}
             },
             "checked" | "pressed" => match val {
-                Value::Bool(true) => out.push(prop_name.to_string()),
-                Value::String(s) if s == "true" => {
+                AxScalar::Bool(true) => out.push(prop_name.to_string()),
+                AxScalar::Str(s) if s == "true" => {
                     out.push(prop_name.to_string())
                 }
-                Value::String(s) if s == "mixed" => {
+                AxScalar::Str(s) if s == "mixed" => {
                     out.push(format!("{prop_name}=mixed"))
                 }
                 _ => {}
             },
             "level" => {
-                if let Some(n) = val.as_i64() {
+                if let AxScalar::Int(n) = val {
                     out.push(format!("level={n}"));
                 }
             }

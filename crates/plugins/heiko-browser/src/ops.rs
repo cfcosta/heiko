@@ -4,7 +4,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     backend::{CdpClient, Screenshot, TargetInfo},
@@ -137,6 +137,235 @@ pub fn resolve_target_from_list(
     }
 }
 
+#[derive(Serialize)]
+struct EmptyParams {}
+
+#[derive(Serialize)]
+struct CreateTargetParams<'a> {
+    url: &'a str,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateTargetResponse {
+    #[serde(default)]
+    target_id: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CloseTargetParams<'a> {
+    target_id: &'a str,
+}
+
+#[derive(Default, Deserialize)]
+struct CloseTargetResponse {
+    #[serde(default)]
+    success: Option<bool>,
+}
+
+#[derive(Serialize)]
+struct NavigateParams<'a> {
+    url: &'a str,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NavigateResponse {
+    #[serde(default)]
+    frame_id: Option<String>,
+    #[serde(default)]
+    error_text: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct ReadyState {
+    #[serde(default)]
+    state: Option<String>,
+    #[serde(default)]
+    href: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackendNodeParams {
+    backend_node_id: i64,
+}
+
+#[derive(Deserialize)]
+struct OuterHtmlResponse {
+    #[serde(rename = "outerHTML")]
+    outer_html: String,
+}
+
+#[derive(Deserialize)]
+struct BoxModelResponse {
+    model: BoxModel,
+}
+
+#[derive(Deserialize)]
+struct BoxModel {
+    #[serde(default)]
+    content: Option<Vec<f64>>,
+    #[serde(default)]
+    border: Option<Vec<f64>>,
+}
+
+#[derive(Deserialize)]
+struct ResolveNodeResponse {
+    object: RemoteObjectRef,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RemoteObjectRef {
+    object_id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CallFunctionOnParams<'a> {
+    object_id: &'a str,
+    function_declaration: &'a str,
+    return_by_value: bool,
+}
+
+#[derive(Default, Deserialize)]
+struct CallFunctionOnResponse {
+    #[serde(default)]
+    result: Option<CallFunctionOnResult>,
+}
+
+#[derive(Default, Deserialize)]
+struct CallFunctionOnResult {
+    #[serde(default)]
+    value: Option<PointResult>,
+}
+
+#[derive(Default, Deserialize)]
+struct PointResult {
+    #[serde(default)]
+    x: Option<f64>,
+    #[serde(default)]
+    y: Option<f64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CaptureScreenshotParams<'a> {
+    format: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capture_beyond_viewport: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct ScreenshotResponse {
+    data: String,
+}
+
+#[derive(Default, Deserialize)]
+struct ViewportMetrics {
+    #[serde(default)]
+    width: Option<f64>,
+    #[serde(default)]
+    height: Option<f64>,
+    #[serde(default)]
+    dpr: Option<f64>,
+}
+
+#[derive(Default, Deserialize)]
+struct ClickTargetResult {
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    x: Option<f64>,
+    #[serde(default)]
+    y: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct InsertTextParams<'a> {
+    text: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DispatchMouseEventParams<'a> {
+    #[serde(rename = "type")]
+    event_type: &'a str,
+    x: f64,
+    y: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    button: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    click_count: Option<u32>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EvaluateParams<'a> {
+    expression: &'a str,
+    return_by_value: bool,
+    await_promise: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EvalResponse {
+    #[serde(default)]
+    result: Option<EvalRemoteObject>,
+    #[serde(default)]
+    exception_details: Option<ExceptionDetails>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExceptionDetails {
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    exception: Option<ExceptionObject>,
+}
+
+#[derive(Deserialize)]
+struct ExceptionObject {
+    #[serde(default)]
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EvalRemoteObject {
+    #[serde(rename = "type", default)]
+    value_type: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_some_value")]
+    value: Option<Value>,
+    #[serde(default)]
+    unserializable_value: Option<Value>,
+    #[serde(default)]
+    description: Option<Value>,
+}
+
+fn deserialize_some_value<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
+async fn send_typed<P: Serialize>(
+    client: &dyn CdpClient,
+    session_id: Option<&str>,
+    method: &str,
+    params: &P,
+) -> Result<Value> {
+    let val = serde_json::to_value(params)
+        .with_context(|| format!("serializing `{method}` params"))?;
+    client.send(session_id, method, val).await
+}
+
 /// Opens a new browser tab at `url` (defaults to `"about:blank"` when omitted
 /// or empty) and returns its target ID.
 pub async fn open(client: &dyn CdpClient, url: Option<&str>) -> Result<String> {
@@ -144,18 +373,20 @@ pub async fn open(client: &dyn CdpClient, url: Option<&str>) -> Result<String> {
         .map(str::trim)
         .filter(|u| !u.is_empty())
         .unwrap_or("about:blank");
-    let res = client
-        .send(None, "Target.createTarget", json!({ "url": target_url }))
-        .await
-        .context("Target.createTarget failed")?;
-    let target_id = res
-        .get("targetId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
+    let res = send_typed(
+        client,
+        None,
+        "Target.createTarget",
+        &CreateTargetParams { url: target_url },
+    )
+    .await
+    .context("Target.createTarget failed")?;
+    let resp: CreateTargetResponse =
+        serde_json::from_value(res).unwrap_or_default();
+    let target_id =
+        resp.target_id.filter(|s| !s.is_empty()).ok_or_else(|| {
             anyhow!("Target.createTarget response missing targetId")
-        })?
-        .to_owned();
+        })?;
     if target_url != "about:blank"
         && let Ok(session_id) = client.attach_target(&target_id).await
     {
@@ -171,13 +402,19 @@ pub async fn close_tab(
     target: Option<&str>,
 ) -> Result<String> {
     let info = resolve_target(client, target).await?;
-    let res = client
-        .send(None, "Target.closeTarget", json!({ "targetId": info.id }))
-        .await
-        .with_context(|| {
-            format!("Target.closeTarget failed for {}", info.id)
-        })?;
-    if res.get("success").and_then(Value::as_bool) == Some(false) {
+    let res = send_typed(
+        client,
+        None,
+        "Target.closeTarget",
+        &CloseTargetParams {
+            target_id: &info.id,
+        },
+    )
+    .await
+    .with_context(|| format!("Target.closeTarget failed for {}", info.id))?;
+    let resp: CloseTargetResponse =
+        serde_json::from_value(res).unwrap_or_default();
+    if resp.success == Some(false) {
         bail!("browser refused to close target `{}`", info.id);
     }
     Ok(info.id)
@@ -190,21 +427,20 @@ pub async fn nav(
     url: &str,
 ) -> Result<NavResult> {
     let (info, session_id) = attach_resolved(client, target).await?;
-    let res = client
-        .send(Some(&session_id), "Page.navigate", json!({ "url": url }))
-        .await
-        .with_context(|| format!("Page.navigate to `{url}` failed"))?;
-    if let Some(err_text) = res
-        .get("errorText")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    let res = send_typed(
+        client,
+        Some(&session_id),
+        "Page.navigate",
+        &NavigateParams { url },
+    )
+    .await
+    .with_context(|| format!("Page.navigate to `{url}` failed"))?;
+    let resp: NavigateResponse =
+        serde_json::from_value(res).unwrap_or_default();
+    if let Some(err_text) = resp.error_text.filter(|s| !s.is_empty()) {
         bail!("navigation to `{url}` failed: {err_text}");
     }
-    let frame_id = res
-        .get("frameId")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned);
+    let frame_id = resp.frame_id;
     if url != "about:blank" {
         wait_for_document_ready(client, &session_id).await;
     }
@@ -230,13 +466,16 @@ async fn wait_for_document_ready(client: &dyn CdpClient, session_id: &str) {
         )
         .await
         {
-            let state = val.get("state").and_then(Value::as_str);
-            let href = val.get("href").and_then(Value::as_str);
-            let still_blank = href == Some("about:blank");
-            let ready = matches!(state, Some("interactive" | "complete"));
+            let parsed: ReadyState =
+                serde_json::from_value(val).unwrap_or_default();
+            let still_blank = parsed.href.as_deref() == Some("about:blank");
+            let ready = matches!(
+                parsed.state.as_deref(),
+                Some("interactive" | "complete")
+            );
             // Fake clients in unit tests return non-object/empty values;
             // exit immediately unless we see a real in-progress load.
-            if state.is_none() || (ready && !still_blank) {
+            if parsed.state.is_none() || (ready && !still_blank) {
                 return;
             }
         }
@@ -254,14 +493,22 @@ pub async fn snap(
     target: Option<&str>,
 ) -> Result<String> {
     let (_info, session_id) = attach_resolved(client, target).await?;
-    client
-        .send(Some(&session_id), "Accessibility.enable", json!({}))
-        .await
-        .context("Accessibility.enable failed")?;
-    let raw = client
-        .send(Some(&session_id), "Accessibility.getFullAXTree", json!({}))
-        .await
-        .context("Accessibility.getFullAXTree failed")?;
+    send_typed(
+        client,
+        Some(&session_id),
+        "Accessibility.enable",
+        &EmptyParams {},
+    )
+    .await
+    .context("Accessibility.enable failed")?;
+    let raw = send_typed(
+        client,
+        Some(&session_id),
+        "Accessibility.getFullAXTree",
+        &EmptyParams {},
+    )
+    .await
+    .context("Accessibility.getFullAXTree failed")?;
     Ok(format_ax_tree(&raw))
 }
 
@@ -275,14 +522,22 @@ pub async fn snap_indexed(
     refs: Option<&RefStore>,
 ) -> Result<(TargetInfo, AxSnapshot)> {
     let (info, session_id) = attach_resolved(client, target).await?;
-    client
-        .send(Some(&session_id), "Accessibility.enable", json!({}))
-        .await
-        .context("Accessibility.enable failed")?;
-    let raw = client
-        .send(Some(&session_id), "Accessibility.getFullAXTree", json!({}))
-        .await
-        .context("Accessibility.getFullAXTree failed")?;
+    send_typed(
+        client,
+        Some(&session_id),
+        "Accessibility.enable",
+        &EmptyParams {},
+    )
+    .await
+    .context("Accessibility.enable failed")?;
+    let raw = send_typed(
+        client,
+        Some(&session_id),
+        "Accessibility.getFullAXTree",
+        &EmptyParams {},
+    )
+    .await
+    .context("Accessibility.getFullAXTree failed")?;
     let snapshot = format_ax_tree_indexed(&raw);
     if let Some(store) = refs {
         store.store(&info.id, &snapshot);
@@ -308,13 +563,13 @@ pub async fn click_ref(
         )
     })?;
 
-    let _ = client
-        .send(
-            Some(&session_id),
-            "DOM.scrollIntoViewIfNeeded",
-            json!({ "backendNodeId": backend_node_id }),
-        )
-        .await;
+    let _ = send_typed(
+        client,
+        Some(&session_id),
+        "DOM.scrollIntoViewIfNeeded",
+        &BackendNodeParams { backend_node_id },
+    )
+    .await;
 
     let (x, y) = resolve_node_center(client, &session_id, backend_node_id)
         .await
@@ -338,18 +593,17 @@ pub async fn html_ref(
             info.id
         )
     })?;
-    let res = client
-        .send(
-            Some(&session_id),
-            "DOM.getOuterHTML",
-            json!({ "backendNodeId": backend_node_id }),
-        )
-        .await
-        .with_context(|| format!("DOM.getOuterHTML failed for `{ref_id}`"))?;
-    res.get("outerHTML")
-        .and_then(Value::as_str)
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| anyhow!("DOM.getOuterHTML missing outerHTML"))
+    let res = send_typed(
+        client,
+        Some(&session_id),
+        "DOM.getOuterHTML",
+        &BackendNodeParams { backend_node_id },
+    )
+    .await
+    .with_context(|| format!("DOM.getOuterHTML failed for `{ref_id}`"))?;
+    let resp: OuterHtmlResponse = serde_json::from_value(res)
+        .context("DOM.getOuterHTML missing outerHTML")?;
+    Ok(resp.outer_html)
 }
 
 async fn resolve_node_center(
@@ -357,74 +611,56 @@ async fn resolve_node_center(
     session_id: &str,
     backend_node_id: i64,
 ) -> Result<(f64, f64)> {
-    if let Ok(box_res) = client
-        .send(
-            Some(session_id),
-            "DOM.getBoxModel",
-            json!({ "backendNodeId": backend_node_id }),
-        )
-        .await
-        && let Some(coords) = box_res
-            .get("model")
-            .and_then(|m| m.get("content").or_else(|| m.get("border")))
-            .and_then(Value::as_array)
+    if let Ok(box_res) = send_typed(
+        client,
+        Some(session_id),
+        "DOM.getBoxModel",
+        &BackendNodeParams { backend_node_id },
+    )
+    .await
+        && let Ok(parsed) = serde_json::from_value::<BoxModelResponse>(box_res)
+        && let Some(coords) = parsed.model.content.or(parsed.model.border)
         && coords.len() >= 8
     {
-        let xs: Vec<f64> = [0, 2, 4, 6]
-            .into_iter()
-            .filter_map(|i| coords[i].as_f64())
-            .collect();
-        let ys: Vec<f64> = [1, 3, 5, 7]
-            .into_iter()
-            .filter_map(|i| coords[i].as_f64())
-            .collect();
-        if xs.len() == 4 && ys.len() == 4 {
-            let cx = xs.iter().sum::<f64>() / 4.0;
-            let cy = ys.iter().sum::<f64>() / 4.0;
-            if cx.is_finite() && cy.is_finite() {
-                return Ok((cx, cy));
-            }
+        let cx = (coords[0] + coords[2] + coords[4] + coords[6]) / 4.0;
+        let cy = (coords[1] + coords[3] + coords[5] + coords[7]) / 4.0;
+        if cx.is_finite() && cy.is_finite() {
+            return Ok((cx, cy));
         }
     }
 
     // Fallback: resolve to RemoteObject and read getBoundingClientRect().
-    let resolved = client
-        .send(
-            Some(session_id),
-            "DOM.resolveNode",
-            json!({ "backendNodeId": backend_node_id }),
-        )
-        .await
-        .context("DOM.resolveNode failed")?;
-    let object_id = resolved
-        .get("object")
-        .and_then(|o| o.get("objectId"))
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("DOM.resolveNode missing objectId"))?;
-    let call_res = client
-        .send(
-            Some(session_id),
-            "Runtime.callFunctionOn",
-            json!({
-                "objectId": object_id,
-                "functionDeclaration": "function() { this.scrollIntoView({ block: 'center', inline: 'center' }); const r = this.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }",
-                "returnByValue": true
-            }),
-        )
-        .await
-        .context("Runtime.callFunctionOn failed")?;
-    let val = call_res
-        .get("result")
-        .and_then(|r| r.get("value"))
+    let resolved = send_typed(
+        client,
+        Some(session_id),
+        "DOM.resolveNode",
+        &BackendNodeParams { backend_node_id },
+    )
+    .await
+    .context("DOM.resolveNode failed")?;
+    let resolved_resp: ResolveNodeResponse =
+        serde_json::from_value(resolved)
+            .context("DOM.resolveNode missing objectId")?;
+    let call_res = send_typed(
+        client,
+        Some(session_id),
+        "Runtime.callFunctionOn",
+        &CallFunctionOnParams {
+            object_id: &resolved_resp.object.object_id,
+            function_declaration: "function() { this.scrollIntoView({ block: 'center', inline: 'center' }); const r = this.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }",
+            return_by_value: true,
+        },
+    )
+    .await
+    .context("Runtime.callFunctionOn failed")?;
+    let call_resp: CallFunctionOnResponse =
+        serde_json::from_value(call_res).unwrap_or_default();
+    let val = call_resp
+        .result
+        .and_then(|r| r.value)
         .ok_or_else(|| anyhow!("Runtime.callFunctionOn missing value"))?;
-    let x = val
-        .get("x")
-        .and_then(Value::as_f64)
-        .ok_or_else(|| anyhow!("bounding rect missing x"))?;
-    let y = val
-        .get("y")
-        .and_then(Value::as_f64)
-        .ok_or_else(|| anyhow!("bounding rect missing y"))?;
+    let x = val.x.ok_or_else(|| anyhow!("bounding rect missing x"))?;
+    let y = val.y.ok_or_else(|| anyhow!("bounding rect missing y"))?;
     Ok((x, y))
 }
 
@@ -436,34 +672,37 @@ pub async fn shot(
     full_page: bool,
 ) -> Result<Screenshot> {
     let (_info, session_id) = attach_resolved(client, target).await?;
-    let mut params = json!({ "format": "png" });
-    if full_page {
-        params["captureBeyondViewport"] = json!(true);
-    }
-    let shot_res = client
-        .send(Some(&session_id), "Page.captureScreenshot", params)
-        .await
-        .context("Page.captureScreenshot failed")?;
-    let png_base64 = shot_res
-        .get("data")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("Page.captureScreenshot response missing data"))?
-        .to_owned();
+    let params = CaptureScreenshotParams {
+        format: "png",
+        capture_beyond_viewport: full_page.then_some(true),
+    };
+    let shot_res = send_typed(
+        client,
+        Some(&session_id),
+        "Page.captureScreenshot",
+        &params,
+    )
+    .await
+    .context("Page.captureScreenshot failed")?;
+    let resp: ScreenshotResponse = serde_json::from_value(shot_res)
+        .context("Page.captureScreenshot response missing data")?;
+    let png_base64 = resp.data;
 
-    let metrics_val = eval_in_session(
+    let metrics = eval_in_session(
         client,
         &session_id,
         "({ width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio || 1 })",
         false,
     )
     .await
-    .unwrap_or_else(|_| json!({}));
+    .ok()
+    .and_then(|v| serde_json::from_value::<ViewportMetrics>(v).ok())
+    .unwrap_or_default();
 
-    let width = json_u32(&metrics_val, "width").unwrap_or(0);
-    let height = json_u32(&metrics_val, "height").unwrap_or(0);
-    let dpr = metrics_val
-        .get("dpr")
-        .and_then(Value::as_f64)
+    let width = f64_to_u32(metrics.width);
+    let height = f64_to_u32(metrics.height);
+    let dpr = metrics
+        .dpr
         .filter(|v| v.is_finite() && *v > 0.0)
         .unwrap_or(1.0);
 
@@ -496,13 +735,15 @@ pub async fn click(
         }})()"
     );
     let val = eval_in_session(client, &session_id, &expr, false).await?;
-    if let Some(err) = val.get("error").and_then(Value::as_str) {
+    let parsed: ClickTargetResult =
+        serde_json::from_value(val).unwrap_or_default();
+    if let Some(err) = parsed.error {
         bail!("click `{selector}` failed: {err}");
     }
-    let x = val.get("x").and_then(Value::as_f64).ok_or_else(|| {
+    let x = parsed.x.ok_or_else(|| {
         anyhow!("click `{selector}` did not return x coordinate")
     })?;
-    let y = val.get("y").and_then(Value::as_f64).ok_or_else(|| {
+    let y = parsed.y.ok_or_else(|| {
         anyhow!("click `{selector}` did not return y coordinate")
     })?;
     dispatch_click(client, &session_id, x, y).await?;
@@ -528,14 +769,14 @@ pub async fn type_text(
     text: &str,
 ) -> Result<()> {
     let (_info, session_id) = attach_resolved(client, target).await?;
-    client
-        .send(
-            Some(&session_id),
-            "Input.insertText",
-            json!({ "text": text }),
-        )
-        .await
-        .context("Input.insertText failed")?;
+    send_typed(
+        client,
+        Some(&session_id),
+        "Input.insertText",
+        &InsertTextParams { text },
+    )
+    .await
+    .context("Input.insertText failed")?;
     Ok(())
 }
 
@@ -659,42 +900,48 @@ async fn dispatch_click(
     x: f64,
     y: f64,
 ) -> Result<()> {
-    client
-        .send(
-            Some(session_id),
-            "Input.dispatchMouseEvent",
-            json!({ "type": "mouseMoved", "x": x, "y": y }),
-        )
-        .await
-        .context("Input.dispatchMouseEvent(mouseMoved) failed")?;
-    client
-        .send(
-            Some(session_id),
-            "Input.dispatchMouseEvent",
-            json!({
-                "type": "mousePressed",
-                "x": x,
-                "y": y,
-                "button": "left",
-                "clickCount": 1
-            }),
-        )
-        .await
-        .context("Input.dispatchMouseEvent(mousePressed) failed")?;
-    client
-        .send(
-            Some(session_id),
-            "Input.dispatchMouseEvent",
-            json!({
-                "type": "mouseReleased",
-                "x": x,
-                "y": y,
-                "button": "left",
-                "clickCount": 1
-            }),
-        )
-        .await
-        .context("Input.dispatchMouseEvent(mouseReleased) failed")?;
+    send_typed(
+        client,
+        Some(session_id),
+        "Input.dispatchMouseEvent",
+        &DispatchMouseEventParams {
+            event_type: "mouseMoved",
+            x,
+            y,
+            button: None,
+            click_count: None,
+        },
+    )
+    .await
+    .context("Input.dispatchMouseEvent(mouseMoved) failed")?;
+    send_typed(
+        client,
+        Some(session_id),
+        "Input.dispatchMouseEvent",
+        &DispatchMouseEventParams {
+            event_type: "mousePressed",
+            x,
+            y,
+            button: Some("left"),
+            click_count: Some(1),
+        },
+    )
+    .await
+    .context("Input.dispatchMouseEvent(mousePressed) failed")?;
+    send_typed(
+        client,
+        Some(session_id),
+        "Input.dispatchMouseEvent",
+        &DispatchMouseEventParams {
+            event_type: "mouseReleased",
+            x,
+            y,
+            button: Some("left"),
+            click_count: Some(1),
+        },
+    )
+    .await
+    .context("Input.dispatchMouseEvent(mouseReleased) failed")?;
     Ok(())
 }
 
@@ -704,42 +951,44 @@ async fn eval_in_session(
     expression: &str,
     await_promise: bool,
 ) -> Result<Value> {
-    let res = client
-        .send(
-            Some(session_id),
-            "Runtime.evaluate",
-            json!({
-                "expression": expression,
-                "returnByValue": true,
-                "awaitPromise": await_promise,
-            }),
-        )
-        .await
-        .context("Runtime.evaluate failed")?;
+    let res = send_typed(
+        client,
+        Some(session_id),
+        "Runtime.evaluate",
+        &EvaluateParams {
+            expression,
+            return_by_value: true,
+            await_promise,
+        },
+    )
+    .await
+    .context("Runtime.evaluate failed")?;
 
-    if let Some(exc) = res.get("exceptionDetails") {
+    let resp: EvalResponse = serde_json::from_value(res).unwrap_or_default();
+
+    if let Some(exc) = resp.exception_details {
         let msg = exc
-            .pointer("/exception/description")
-            .and_then(Value::as_str)
-            .or_else(|| exc.get("text").and_then(Value::as_str))
-            .unwrap_or("JavaScript exception");
+            .exception
+            .and_then(|e| e.description)
+            .or(exc.text)
+            .unwrap_or_else(|| "JavaScript exception".to_owned());
         bail!("JS exception: {msg}");
     }
 
-    let Some(result) = res.get("result") else {
+    let Some(result) = resp.result else {
         return Ok(Value::Null);
     };
-    if let Some(val) = result.get("value") {
-        return Ok(val.clone());
+    if let Some(val) = result.value {
+        return Ok(val);
     }
-    if result.get("type").and_then(Value::as_str) == Some("undefined") {
+    if result.value_type.as_deref() == Some("undefined") {
         return Ok(Value::Null);
     }
-    if let Some(unserializable) = result.get("unserializableValue") {
-        return Ok(unserializable.clone());
+    if let Some(unserializable) = result.unserializable_value {
+        return Ok(unserializable);
     }
-    if let Some(desc) = result.get("description") {
-        return Ok(desc.clone());
+    if let Some(desc) = result.description {
+        return Ok(desc);
     }
     Ok(Value::Null)
 }
@@ -748,17 +997,11 @@ fn short_id(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
-fn json_u32(obj: &Value, key: &str) -> Option<u32> {
-    let v = obj.get(key)?;
-    if let Some(u) = v.as_u64() {
-        u32::try_from(u).ok()
-    } else if let Some(f) = v.as_f64() {
-        if f.is_finite() && f >= 0.0 {
-            Some(f.round() as u32)
-        } else {
-            None
+fn f64_to_u32(v: Option<f64>) -> u32 {
+    match v {
+        Some(f) if f.is_finite() && f >= 0.0 && f <= f64::from(u32::MAX) => {
+            f.round() as u32
         }
-    } else {
-        None
+        _ => 0,
     }
 }
