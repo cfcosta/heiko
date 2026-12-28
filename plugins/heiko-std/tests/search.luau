@@ -140,3 +140,25 @@ t.property("generated cases release their search indexes", function(draw)
 		t.equal(#heiko.search.query("earlier"), 1)
 	end)
 end, { cases = 4 })
+
+t.case("query_at uses the requested scope and revision and leaves ordinary search alone", function()
+	local builds = 0
+	local function lookup(handle, revision, id)
+		return handle.query_at(revision, function()
+			builds += 1
+			return { { id = id, fields = { title = "orchard" } } }
+		end, "orchard")[1].id
+	end
+	t.run({}):call(function()
+		local notes = heiko.search.namespace("notes")
+		notes.upsert("ordinary", { title = "orchard" })
+		t.equal(lookup(notes, 1, "one"), "one")
+		t.equal(lookup(notes, 1, "unused"), "one")
+		t.equal(builds, 1)
+		t.equal(lookup(notes, 2, "two"), "two")
+		t.equal(lookup(heiko.search.namespace("ideas"), 2, "different"), "different")
+		t.equal(lookup(heiko.search.app.namespace("ideas"), 2, "shared"), "shared")
+		t.equal(builds, 4)
+		t.equal(notes.query("orchard")[1].id, "ordinary")
+	end)
+end)

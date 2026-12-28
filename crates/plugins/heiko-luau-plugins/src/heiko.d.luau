@@ -220,6 +220,7 @@ type SearchHandle = {
 	clear: (opts: (string | SearchScopeOpts)?) -> (),
 	reindex: (docs: { SearchDoc }, opts: SearchScopeOpts?) -> (),
 	query: (text: string, opts: SearchQueryOpts?) -> { SearchHit },
+	query_at: (revision: number, build: () -> { SearchDoc }, text: string, opts: SearchQueryOpts?) -> { SearchHit },
 	namespace: (name: string) -> SearchHandle,
 }
 

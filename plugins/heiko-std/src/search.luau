@@ -55,6 +55,15 @@ local function make_handle(commands, default_ns)
 		return heiko.await(commands.query(text, with_namespace(opts, default_ns))) or array({})
 	end
 
+	-- Search an immutable view. Rebuild only on a miss, from the exact
+	-- revision the caller read. The mutable index is never written.
+	function handle.query_at(revision, build, text, opts)
+		local options = with_namespace(opts, default_ns)
+		local hits = heiko.await(commands.query(text, options, { revision = revision }))
+		if hits ~= nil then return hits end
+		return heiko.await(commands.query(text, options, { revision = revision, docs = array(build()) }))
+	end
+
 	-- Returns a handle scoped to `name`, isolating upserts, deletes, clears,
 	-- reindexes, and queries inside that namespace.
 	function handle.namespace(name)

@@ -198,8 +198,8 @@ local function make_search_cmds(prefix_op, base_args)
 			end
 			return command(prefix_op .. "_reindex", args)
 		end,
-		query = function(text, opts)
-			return command(prefix_op .. "_query", search_query_args(text, opts, with_base({})))
+		query = function(text, opts, snapshot)
+			return command(prefix_op .. "_query", search_query_args(text, opts, with_base({ snapshot = snapshot })))
 		end,
 	}
 end

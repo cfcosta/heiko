@@ -231,6 +231,8 @@ pub struct SearchIndex {
     reader: IndexReader,
     schema: SchemaFields,
     writer: Mutex<WriterState>,
+    // Only the most recent derived view is retained, without its writer.
+    snapshot: Mutex<Option<(Revision, tantivy::Searcher)>>,
 }
 
 impl std::fmt::Debug for SearchIndex {
@@ -248,7 +250,21 @@ pub(crate) enum SearchCall {
         remove: Option<Term>,
         documents: Vec<TantivyDocument>,
     },
-    Read(Option<Read>),
+    Read(Source, Option<Read>),
+}
+
+#[derive(PartialEq, Eq)]
+pub(crate) struct Revision {
+    namespace: String,
+    number: u64,
+}
+
+pub(crate) enum Source {
+    Index,
+    Snapshot {
+        revision: Revision,
+        documents: Option<Vec<TantivyDocument>>,
+    },
 }
 
 pub(crate) struct Read {
@@ -301,6 +317,7 @@ impl SearchIndex {
         Ok(Self {
             reader,
             schema: fields,
+            snapshot: Mutex::default(),
             writer: Mutex::new(WriterState {
                 writer,
                 dirty: false,
@@ -339,7 +356,14 @@ impl SearchIndex {
         struct Empty {}
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
+        struct Snapshot {
+            revision: u64,
+            docs: Option<Vec<Document>>,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
         struct Terms {
+            snapshot: Option<Snapshot>,
             query: String,
             limit: Option<std::num::NonZeroUsize>,
             fields: Option<Vec<String>>,
@@ -382,7 +406,20 @@ impl SearchIndex {
                     limit,
                     fields,
                     filter,
+                    snapshot,
                 } = parse(data)?;
+                let source = match snapshot {
+                    None => Source::Index,
+                    Some(Snapshot { revision, docs }) => Source::Snapshot {
+                        revision: Revision {
+                            namespace: ns.to_owned(),
+                            number: revision,
+                        },
+                        documents: docs
+                            .map(|docs| self.documents(ns, &docs))
+                            .transpose()?,
+                    },
+                };
                 return self
                     .plan(
                         &query,
@@ -393,7 +430,7 @@ impl SearchIndex {
                             filter: filter.as_ref(),
                         },
                     )
-                    .map(SearchCall::Read);
+                    .map(|query| SearchCall::Read(source, query));
             }
         };
         let documents = self.documents(ns, &docs)?;
@@ -431,9 +468,12 @@ impl SearchIndex {
         call: SearchCall,
     ) -> Result<Option<Value>, String> {
         match call {
-            SearchCall::Read(query) => {
-                self.commit()?;
-                let hits = self.hits(self.reader.searcher(), query)?;
+            SearchCall::Read(source, query) => {
+                let Some(reader) = self.reader_for(source)? else {
+                    // A cache miss asks the plugin for this revision's documents.
+                    return Ok(Some(Value::Null));
+                };
+                let hits = self.hits(reader, query)?;
                 serde_json::to_value(hits)
                     .map(Some)
                     .map_err(|e| e.to_string())
@@ -443,6 +483,38 @@ impl SearchIndex {
                 Ok(None)
             }
         }
+    }
+
+    fn reader_for(
+        &self,
+        source: Source,
+    ) -> Result<Option<tantivy::Searcher>, String> {
+        let Source::Snapshot {
+            revision,
+            documents,
+        } = source
+        else {
+            self.commit()?;
+            return Ok(Some(self.reader.searcher()));
+        };
+        let mut cached =
+            self.snapshot.lock().expect("search cache not poisoned");
+        if let Some((key, reader)) = cached.as_ref()
+            && *key == revision
+        {
+            return Ok(Some(reader.clone()));
+        }
+        let Some(docs) = documents else {
+            return Ok(None);
+        };
+        // Pin one immutable reader. Another caller can replace the cached
+        // reader without changing what this query sees or the durable index.
+        let staging = Self::in_memory()?;
+        staging.replace(None, docs)?;
+        staging.commit()?;
+        let reader = staging.reader.searcher();
+        *cached = Some((revision, reader.clone()));
+        Ok(Some(reader))
     }
 
     fn replace(
@@ -1008,6 +1080,32 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn replacing_a_cached_revision_does_not_replace_a_readers_snapshot() {
+        let index = SearchIndex::in_memory().unwrap();
+        let snapshot = |revision, id| {
+            let request = json!({"query":"orchard","namespace":"issues","snapshot":{
+                "revision":revision,"docs":[{"id":id,"fields":"orchard"}]
+            }});
+            let SearchCall::Read(source, query) =
+                index.prepare(SearchOp::Query, &request).unwrap()
+            else {
+                unreachable!()
+            };
+            (index.reader_for(source).unwrap().unwrap(), query)
+        };
+        let (first, query) = snapshot(1, "old");
+        let (second, changed) = snapshot(2, "new");
+        assert_eq!(index.hits(second, changed).unwrap()[0].id, "new");
+        assert_eq!(index.hits(first, query).unwrap()[0].id, "old");
+        assert!(
+            index
+                .query("orchard", QueryOpts::default())
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     #[test]
     fn upsert_update_delete_and_bm25_ranking() {
