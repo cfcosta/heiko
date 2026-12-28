@@ -52,6 +52,11 @@ fn user_text_item_shape() {
         InputSource::Heiko,
         InputSource::Background,
         InputSource::Continuation("review".into()),
+        InputSource::Events(Box::new(heiko_ai::message::EventCard {
+            span: "private display metadata".into(),
+            events: Vec::new(),
+            omitted: 1,
+        })),
     ] {
         let user = UserMessage {
             content: UserContent::Text("hi".into()),

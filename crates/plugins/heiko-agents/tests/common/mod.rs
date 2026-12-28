@@ -69,7 +69,9 @@ mod host {
                 .lock()
                 .unwrap()
                 .iter()
-                .flat_map(|turn| Message::parse(&turn.text).unwrap().events)
+                .flat_map(|turn| {
+                    Message::parse(&turn.input.text).unwrap().events
+                })
                 .map(|event| (event.id, event.data))
                 .collect()
         }

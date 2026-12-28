@@ -94,70 +94,24 @@ local function render_banner(data: heiko.AgentPanel, window: heiko.Window, _nav:
 	}
 end
 
-local function render_event_card(card: heiko.AgentEventCard, compact: boolean): heiko.Piece
+local function render_event_card(card: heiko.AgentEventCard): heiko.Piece
 	local items: { heiko.Piece } = {
-		ui.style(
-			ui.row({
-				kit.body(events_count_label(card.count)),
-				kit.caption(card.span),
-			}),
-			{ spacing = "small" }
-		),
+		kit.row({ kit.body(events_count_label(#card.events + card.omitted)), kit.caption(card.span) }, "small"),
 	}
-
-	for _, ev in card.events do
-		local head_line = ui.style(
-			ui.row({
-				kit.caption(ev.kind, "info"),
-				kit.caption(ev.trigger),
-				kit.caption(ev.time),
-			}),
-			{ spacing = "small" }
-		)
-		if compact then
-			local ev_lines: { heiko.Piece } = {
-				head_line,
-				kit.caption(ev.id),
-			}
-			if ev.data_preview ~= "" then
-				table.insert(ev_lines, kit.caption(ev.data_preview))
-			end
-			table.insert(items, kit.stack(ev_lines, "none"))
-		else
-			local ev_lines: { heiko.Piece } = {
-				ui.style(
-					ui.row({
-						kit.caption(ev.kind, "info"),
-						kit.caption(ev.trigger),
-						kit.caption(ev.id),
-						kit.caption(ev.time),
-					}),
-					{ spacing = "small" }
-				),
-			}
-			if ev.data_preview ~= "" then
-				table.insert(ev_lines, kit.caption(ev.data_preview))
-			end
-			table.insert(items, kit.stack(ev_lines, "none"))
+	for _, event in card.events do
+		local lines = {
+			kit.caption(event.heading, "info"),
+			kit.caption(event.id),
+		}
+		if event.preview ~= "" then
+			table.insert(lines, kit.caption(event.preview))
 		end
+		table.insert(items, kit.stack(lines, "none"))
 	end
-
+	if card.omitted > 0 then
+		table.insert(items, kit.caption(string.format("%d more", card.omitted)))
+	end
 	return kit.stack(items, "small")
-end
-
-local function render_events(data: heiko.AgentPanel, window: heiko.Window): heiko.Piece
-	local compact = window.viewport.width < 720
-	local cards: { heiko.Piece } = {}
-	for _, card in data.latest_events do
-		table.insert(cards, render_event_card(card, compact))
-	end
-	return {
-		piece = "stack",
-		key = "agent-panel-events",
-		children = {
-			kit.stack(cards, "small"),
-		},
-	}
 end
 
 local function render_versions(versions: { heiko.AgentVersionRow }): heiko.Piece
@@ -290,5 +244,5 @@ end
 return table.freeze({
 	render_banner = render_banner,
 	render_inspector = render_inspector,
-	render_events = render_events,
+	render_event_card = render_event_card,
 })

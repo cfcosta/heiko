@@ -234,6 +234,8 @@ pub enum Item {
     /// landing left in conflict (ADR 0014).
     #[n(9)]
     Heiko(#[n(0)] String),
+    #[n(14)]
+    Events(#[n(0)] Box<heiko_ai::message::EventCard>),
     /// A plugin rewrote the context: the tokens before and after, when
     /// the run saw it, and what the plugin named it, to draw it. `idle`:
     /// it compacted the chat while it was idle, before its prompt cache

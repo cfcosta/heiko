@@ -144,7 +144,7 @@ impl Conversations for Conversation {
                 .find(|t| t.run == turn.run && t.request == turn.request)
             {
                 assert_eq!(
-                    accepted.text, turn.text,
+                    accepted.input, turn.input,
                     "a retry changed its batch"
                 );
                 return Ok(Waking::Started);
@@ -386,7 +386,7 @@ fn open(home: &Path, clock: &Arc<FakeClock>, host: &Arc<Host>) -> Agents {
 
 /// What a turn's message says, read back as the card reads it.
 fn heard(turn: &Turn) -> Vec<(String, String)> {
-    Message::parse(&turn.text)
+    Message::parse(&turn.input.text)
         .expect("an event message")
         .events
         .into_iter()
@@ -774,7 +774,7 @@ fn a_version_that_fails_is_heard_as_an_event() {
     f.tick();
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
-    let message = Message::parse(&turns[0].text).unwrap();
+    let message = Message::parse(&turns[0].input.text).unwrap();
     assert_eq!(message.events[0].kind, "version");
     assert_eq!(message.events[0].trigger, "src/agent.luau");
 }
@@ -889,9 +889,9 @@ fn a_poll_records_what_is_there_then_fires_what_is_new() {
         [("pulls".to_owned(), "{\"number\":3}".to_owned())]
     );
     assert!(
-        turns[0].text.contains("pulls · poll · pulls:3"),
+        turns[0].input.text.contains("pulls · poll · pulls:3"),
         "{}",
-        turns[0].text
+        turns[0].input.text
     );
 
     // Seen already: nothing more.
@@ -1172,9 +1172,9 @@ fn data_too_large_for_a_message_is_kept_as_an_artifact() {
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
     assert!(
-        turns[0].text.len() < heiko_agents::event::INLINE_DATA,
+        turns[0].input.text.len() < heiko_agents::event::INLINE_DATA,
         "{}",
-        turns[0].text.len()
+        turns[0].input.text.len()
     );
     let heard = heard(&turns[0]);
     let reference: Value = serde_json::from_str(&heard[0].1).unwrap();
@@ -1292,7 +1292,7 @@ fn an_agent_schedules_itself_once_and_hears_its_note() {
     f.tick();
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
-    let message = Message::parse(&turns[0].text).unwrap();
+    let message = Message::parse(&turns[0].input.text).unwrap();
     assert_eq!(message.events[0].kind, "scheduled");
     assert_eq!(
         heard_data(&turns[0]),

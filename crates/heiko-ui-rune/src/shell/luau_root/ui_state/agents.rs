@@ -6,8 +6,6 @@ use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::state::agents::{
-    AgentEventCard,
-    AgentEventEntry,
     AgentNoticeRow,
     AgentOverviewRow,
     AgentPanelState,
@@ -34,11 +32,7 @@ use heiko_ui_plugin::agents::{
     Version,
     When,
 };
-use heiko_ui_state::{
-    route::Route,
-    view::{Item, RunView},
-    workspace::headless::HeadlessWorkspace,
-};
+use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use serde_json::{Map, Value};
 
 use super::insert_opt;
@@ -61,17 +55,6 @@ pub(crate) const SECTION_PARAM: &str = "section";
 pub(crate) const WAKES_SECTION: &str = "wakes";
 
 const ALLOWANCE_BARS: u32 = 12;
-const EVENT_KINDS: [&str; 9] = [
-    "schedule",
-    "command",
-    "poll",
-    "stream",
-    "mcp",
-    "message",
-    "version",
-    "answer",
-    "scheduled",
-];
 
 /// Inserts direct-bridge state keys for Agents into `window.state`.
 pub(super) fn insert(
@@ -349,50 +332,6 @@ fn sanitize_panel_diagnostic(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| display(trimmed, 240))
 }
 
-fn parse_event_card(text: &str) -> Option<AgentEventCard> {
-    let mut lines = text.lines();
-    let header = lines
-        .next()?
-        .strip_prefix("[events · ")?
-        .strip_suffix(']')?;
-    let (count_str, span) = header.split_once(" · ")?;
-    let count: usize = count_str.parse().ok()?;
-    let mut parsed = 0usize;
-    let mut events = Vec::with_capacity(count.min(16));
-    while let Some(line) = lines.next() {
-        let fields: Vec<&str> = line.strip_prefix("- ")?.split(" · ").collect();
-        let [trigger, kind, id, time] = fields[..] else {
-            return None;
-        };
-        if !EVENT_KINDS.contains(&kind) {
-            return None;
-        }
-        let data = lines.next()?.strip_prefix("  ")?;
-        parsed += 1;
-        if events.len() < 16 {
-            let data_preview = if data.is_empty() || data == "null" {
-                String::new()
-            } else {
-                let single: String =
-                    data.chars().filter(|ch| !ch.is_control()).collect();
-                display(single.trim(), 200)
-            };
-            events.push(AgentEventEntry {
-                kind: kind.to_owned(),
-                trigger: display(trigger, 80),
-                id: display(id, 120),
-                data_preview,
-                time: display(time, 32),
-            });
-        }
-    }
-    (parsed == count).then(|| AgentEventCard {
-        count,
-        span: display(span, 64),
-        events,
-    })
-}
-
 fn project_versions(versions: &[Version]) -> Vec<AgentVersionRow> {
     versions
         .iter()
@@ -416,9 +355,7 @@ fn project_versions(versions: &[Version]) -> Vec<AgentVersionRow> {
         .collect()
 }
 
-pub(crate) fn live_panel_run_and_agent(
-    ws: &HeadlessWorkspace,
-) -> Option<(&RunView, &Agent)> {
+pub(crate) fn panel_agent(ws: &HeadlessWorkspace) -> Option<&Agent> {
     let Route::Run(run_id) = ws.route() else {
         return None;
     };
@@ -426,25 +363,13 @@ pub(crate) fn live_panel_run_and_agent(
         return None;
     }
     let live_run = ws.owned_run(run_id)?;
-    let agent = ph::read_overview(ws)?.owner(live_run.project)?;
-    Some((live_run, agent))
+    ph::read_overview(ws)?.owner(live_run.project)
 }
 
 fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
-    let (live_run, agent) = live_panel_run_and_agent(ws)?;
+    let agent = panel_agent(ws)?;
     let waits = agent.waits_on_you();
     let versions = project_versions(&agent.versions);
-    let mut latest_events: Vec<AgentEventCard> = live_run
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::User(body) => parse_event_card(body),
-            _ => None,
-        })
-        .collect();
-    if latest_events.len() > 8 {
-        latest_events.drain(..latest_events.len() - 8);
-    }
     let sandbox_warning =
         agent.sandbox.as_deref().and_then(sanitize_panel_diagnostic);
     let broken_error = match &agent.status {
@@ -467,7 +392,6 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
         allowance: allowance_meter(agent),
         delivery: agent.status.delivery_control(),
         versions,
-        latest_events,
         sandbox_warning,
         broken_error,
     })

@@ -48,7 +48,7 @@ fn an_event_message_reads_back_as_its_events(tc: hegel::TestCase) {
             .max_value(14 * 3600),
     );
     let batch = Batch::gather(events.clone()).unwrap();
-    let message = Message::parse(&batch.message(offset))
+    let message = Message::parse(&batch.input(offset).text)
         .expect("an event message reads back");
     assert_eq!(message.events.len(), events.len());
     // What is left of a field once spaces and separators are taken out.
@@ -104,13 +104,13 @@ fn an_event_message_reads_as_the_decision_shows() {
     ])
     .unwrap();
     assert_eq!(
-        batch.message(3600),
+        batch.input(3600).text,
         "[events · 2 · 19:00:00–19:00:30]\n\
          - evening · schedule · evening:64800 · 19:00:00\n  {\"due\":64800}\n\
          - triage · command · cmd:1 · 19:00:30\n  {\"args\":\"412\"}"
     );
     let one = Batch::gather(batch.events().take(1).cloned().collect()).unwrap();
-    assert!(one.message(0).starts_with("[events · 1 · 18:00:00]\n"));
+    assert!(one.input(0).text.starts_with("[events · 1 · 18:00:00]\n"));
 }
 
 /// Data whose JSON fits [`INLINE_DATA`] bytes is held whole; longer data
@@ -159,7 +159,7 @@ fn data_past_the_inline_limit_is_cut_at_a_character_and_says_its_size(
         at: 0,
         data: json!(text),
     });
-    let message = Message::parse(&batch.message(0)).unwrap();
+    let message = Message::parse(&batch.input(0).text).unwrap();
     let expected = if json_bytes <= INLINE_DATA {
         tc.event("whole");
         json
@@ -191,4 +191,29 @@ fn other_text_is_not_an_event_message() {
     ] {
         assert_eq!(Message::parse(text), None, "{text:?}");
     }
+}
+
+#[test]
+fn a_large_delivery_keeps_a_bounded_preview_without_cutting_the_model_input() {
+    let events = (0..20)
+        .map(|i| Event {
+            trigger: "x".repeat(120),
+            kind: Kind::Command,
+            id: format!("cmd:{i}"),
+            at: i,
+            data: json!({"title":"ñ".repeat(250)}),
+        })
+        .collect();
+    let input = Batch::gather(events).unwrap().input(0);
+    assert_eq!(input.card.events.len(), 16);
+    assert_eq!(input.card.omitted, 4);
+    assert_eq!(input.card.count(), 20);
+    assert_eq!(input.card.span, "00:00:00–00:00:19");
+    assert!(input.card.events.iter().all(
+        |event| event.trigger.chars().count() == 81
+            && event.data_preview.chars().count() == 201
+            && event.data_preview.ends_with('…')
+    ));
+    assert!(input.text.contains("cmd:19"));
+    assert!(input.text.contains(&"ñ".repeat(250)));
 }

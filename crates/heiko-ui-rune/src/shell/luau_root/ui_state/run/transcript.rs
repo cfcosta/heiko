@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use heiko_ui_client::bridge::state::run::{
+    EventLine,
     InspectorDetailsView,
     InspectorEventRow,
     InspectorLimitView,
@@ -186,6 +187,22 @@ fn capture_transcript_page(
 
 fn project_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
     match item {
+        Item::Events(card) => TranscriptPageItem::Events {
+            span: card.span.clone(),
+            events: card
+                .events
+                .iter()
+                .map(|event| EventLine {
+                    heading: format!(
+                        "{} · {} · {}",
+                        event.kind, event.trigger, event.time
+                    ),
+                    id: event.id.clone(),
+                    preview: event.data_preview.clone(),
+                })
+                .collect(),
+            omitted: card.omitted,
+        },
         Item::User(body) => TranscriptPageItem::User {
             text: capped(body, MAX_TEXT_BYTES),
         },
@@ -772,6 +789,12 @@ fn capture_inspector(
                     .take(MAX_EVENTS)
                     .map(|(index, item)| {
                         let summary = match item {
+                            Item::Events(card) => {
+                                heiko_ui_data::format::counted(
+                                    card.count(),
+                                    "event",
+                                )
+                            }
                             Item::User(text) => format!("User: {text}"),
                             Item::Text(text) => format!("Assistant: {text}"),
                             Item::Thinking { .. } => "Thinking".to_owned(),

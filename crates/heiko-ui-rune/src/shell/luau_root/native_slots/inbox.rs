@@ -263,6 +263,14 @@ fn render_run_item(
     t: &Theme,
 ) -> Option<El> {
     match item {
+        Item::Events(card) => Some(render_transcript_notice(
+            &format!("delivery-{idx}"),
+            &heiko_ui_data::format::counted(card.count(), "event"),
+            Some(&card.span),
+            false,
+            is_phone,
+            t,
+        )),
         Item::User(body) => {
             Some(transcript_user_row().child(pieces::you_message("C", body, t)))
         }

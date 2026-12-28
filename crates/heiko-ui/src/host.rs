@@ -1195,7 +1195,7 @@ impl Host {
             claim,
             target,
             record.issue,
-            Prompt::heiko(turn.text),
+            Prompt::from(turn.input),
             &choice,
         )
         .await?;

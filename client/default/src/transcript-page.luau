@@ -39,6 +39,8 @@ local function render_row(
 
 	if item.kind == "pending" then
 		return kit.caption("Loading message…")
+	elseif item.kind == "events" then
+		return agent_panel.render_event_card(item)
 	elseif item.kind == "user" then
 		local text_row = transcript_text.find_row(text_state, row.id)
 		if text_row ~= nil then
@@ -242,9 +244,6 @@ local function render(
 	local context = transcript_text.render_context(text_state, children)
 	if context ~= nil then
 		content = ui.with_header(context, content)
-	end
-	if state ~= nil and state.agent_panel ~= nil and #state.agent_panel.latest_events > 0 then
-		content = ui.with_header(agent_panel.render_events(state.agent_panel, window), content)
 	end
 	if #status_items > 0 then
 		content = ui.with_header(kit.row(status_items, "small"), content)

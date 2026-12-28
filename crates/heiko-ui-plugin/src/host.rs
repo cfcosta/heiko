@@ -422,8 +422,7 @@ pub struct Turn {
     /// Assigned by the inbox and retained until the input is acknowledged.
     pub request: RequestId,
     pub run: String,
-    /// What the turn starts with.
-    pub text: String,
+    pub input: heiko_ai::message::EventInput,
     pub actor: crate::agents::Actor,
     pub model: String,
     pub effort: heiko_ai::responses::request::ReasoningEffort,

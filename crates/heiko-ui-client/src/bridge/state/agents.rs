@@ -130,22 +130,6 @@ pub struct AgentsNoticesState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct AgentEventEntry {
-    pub kind: String,
-    pub trigger: String,
-    pub id: String,
-    pub data_preview: String,
-    pub time: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct AgentEventCard {
-    pub count: usize,
-    pub span: String,
-    pub events: Vec<AgentEventEntry>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentVersionRow {
     pub commit_short: String,
     pub summary: String,
@@ -167,7 +151,6 @@ pub struct AgentPanelState {
     pub allowance: AllowanceMeter,
     pub delivery: DeliveryControl,
     pub versions: Vec<AgentVersionRow>,
-    pub latest_events: Vec<AgentEventCard>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sandbox_warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

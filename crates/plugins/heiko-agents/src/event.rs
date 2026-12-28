@@ -13,6 +13,7 @@
 //! its data as JSON on the line under it. This text is for the model.
 //! Agent authority comes exclusively from the original inbox entries.
 
+use heiko_ai::message::{EventCard, EventInput, EventPreview};
 use heiko_ui_plugin::agents::{Actor, AgentId, Hop};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -142,7 +143,7 @@ impl Batch {
 
     /// The message the agent reads, its times at `utc_offset` seconds
     /// from UTC: the host's local time.
-    pub fn message(&self, utc_offset: i32) -> String {
+    pub fn input(&self, utc_offset: i32) -> EventInput {
         let at = |seconds: i64| clock(seconds, utc_offset);
         let (first, last) = self
             .rest
@@ -156,19 +157,51 @@ impl Batch {
         } else {
             format!("{from}–{to}")
         };
-        let mut text = format!("[events · {} · {span}]", 1 + self.rest.len());
+        let count = self.rest.len() + 1;
+        let mut text = format!("[events · {count} · {span}]");
+        let mut events = Vec::new();
         for event in self.events() {
+            let trigger = field(&event.trigger);
+            let id = field(&event.id);
+            let kind = event.kind.as_str();
+            let time = at(event.at);
+            let data = inline(&event.data);
             text.push_str(&format!(
-                "\n- {} · {} · {} · {}\n  {}",
-                field(&event.trigger),
-                event.kind.as_str(),
-                field(&event.id),
-                at(event.at),
-                inline(&event.data),
+                "\n- {trigger} · {kind} · {id} · {time}\n  {data}"
             ));
+            if events.len() < 16 {
+                events.push(EventPreview {
+                    kind: kind.to_owned(),
+                    trigger: preview(&trigger, 80),
+                    id: preview(&id, 120),
+                    time,
+                    data_preview: if event.data.is_null() {
+                        String::new()
+                    } else {
+                        preview(&data, 200)
+                    },
+                });
+            }
         }
-        text
+        let omitted = count - events.len();
+        EventInput {
+            text,
+            card: EventCard {
+                span,
+                events,
+                omitted,
+            },
+        }
     }
+}
+
+fn preview(text: &str, limit: usize) -> String {
+    let mut chars = text.chars().filter(|ch| !ch.is_control());
+    let mut value: String = chars.by_ref().take(limit).collect();
+    if chars.next().is_some() {
+        value.push('…');
+    }
+    value
 }
 
 /// `seconds` since the epoch as `HH:MM:SS`, `utc_offset` seconds from

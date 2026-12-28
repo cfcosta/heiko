@@ -88,6 +88,65 @@ pub enum InputSource {
     /// A plugin asked the model to continue after a reply.
     #[n(3)]
     Continuation(#[n(0)] String),
+    /// The host delivered a batch to a named agent's inbox session.
+    #[n(4)]
+    Events(#[n(0)] Box<EventCard>),
+}
+
+/// The model reads the text. The transcript keeps a bounded preview with
+/// its source, including across archival and replay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventInput {
+    pub text: String,
+    pub card: EventCard,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub struct EventCard {
+    #[n(0)]
+    pub span: String,
+    #[n(1)]
+    pub events: Vec<EventPreview>,
+    #[n(2)]
+    pub omitted: usize,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+pub struct EventPreview {
+    #[n(0)]
+    pub kind: String,
+    #[n(1)]
+    pub trigger: String,
+    #[n(2)]
+    pub id: String,
+    #[n(3)]
+    pub time: String,
+    #[n(4)]
+    pub data_preview: String,
+}
+
+impl EventCard {
+    pub fn count(&self) -> usize {
+        self.events.len().saturating_add(self.omitted)
+    }
 }
 
 impl InputSource {

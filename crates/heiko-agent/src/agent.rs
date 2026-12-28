@@ -159,6 +159,15 @@ impl Prompt {
     }
 }
 
+impl From<heiko_ai::message::EventInput> for Prompt {
+    fn from(input: heiko_ai::message::EventInput) -> Self {
+        Self {
+            source: InputSource::Events(Box::new(input.card)),
+            ..Self::new(input.text)
+        }
+    }
+}
+
 impl From<String> for Prompt {
     fn from(text: String) -> Self {
         Self::new(text)

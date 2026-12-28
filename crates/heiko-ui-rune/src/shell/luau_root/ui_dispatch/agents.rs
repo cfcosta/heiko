@@ -266,8 +266,7 @@ fn panel_agent(
     ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
     id: AgentId,
 ) -> Option<&Agent> {
-    let (_, live) = st::live_panel_run_and_agent(ws)?;
-    (live.id == id).then_some(live)
+    st::panel_agent(ws).filter(|live| live.id == id)
 }
 
 // ---------------------------------------------------------------------------

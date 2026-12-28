@@ -2796,7 +2796,16 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
             request: heiko_ui_plugin::host::RequestId::fresh(),
             run: run.clone(),
             actor: heiko_ui_plugin::agents::Actor::direct(id),
-            text: "check the queue".into(),
+            input: heiko_agents::event::Batch::from(
+                heiko_agents::event::Event {
+                    trigger: "triage".into(),
+                    kind: heiko_agents::event::Kind::Command,
+                    id: "r:12".into(),
+                    at: 3600,
+                    data: serde_json::json!({"args":"check the queue"}),
+                },
+            )
+            .input(0),
             model: ModelChoice::default().model,
             effort: heiko_ai::responses::request::ReasoningEffort::Low,
         };
@@ -2806,8 +2815,19 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         );
         let run = RunId(run.into());
         wait_until_done(&host, &run);
-        host.block_on(host.resume(&run, "follow up", &ModelChoice::default()))
-            .unwrap();
+        assert!(model.requests()[0].transcript.iter().any(
+                |message| matches!(
+                    message, heiko_ai::message::Message::User(user)
+                        if heiko_ui_state::view::user_words(&user.content) == event.input.text
+                )
+            ));
+        // Identical words from the person must stay an ordinary message.
+        host.block_on(host.resume(
+            &run,
+            event.input.text.clone(),
+            &ModelChoice::default(),
+        ))
+        .unwrap();
         wait_until_done(&host, &run);
         channels.closed.cancel();
         drop(channels);
@@ -2820,6 +2840,18 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
     let (host, channels) = host.drive(events);
     let service = host.conversations();
     let run = RunId(event.run.clone().into());
+    let history = host.block_on(host.history()).unwrap();
+    let saved = history.iter().find(|view| view.id == run).unwrap();
+    let mut inputs = saved
+        .items
+        .iter()
+        .filter(|item| matches!(item, Item::User(_) | Item::Events(_)));
+    assert_eq!(
+        inputs.next(),
+        Some(&Item::Events(Box::new(event.input.card.clone())))
+    );
+    assert_eq!(inputs.next(), Some(&Item::User(event.input.text.clone())));
+    assert_eq!(inputs.next(), None);
     assert!(
         host.block_on(service.received(
             event.actor.id,

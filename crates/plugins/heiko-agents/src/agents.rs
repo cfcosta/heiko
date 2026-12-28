@@ -767,7 +767,7 @@ impl Agents {
             .turn(Turn {
                 request,
                 run,
-                text: batch.message(offset),
+                input: batch.input(offset),
                 actor: batch.actor(agent),
                 model: settings.model_in(&self.live_models()),
                 effort: settings.effort,

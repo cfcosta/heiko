@@ -30,6 +30,9 @@ impl RunView {
                     self.push_user(text);
                 }
             }
+            InputSource::Events(card) => {
+                self.items.push(Item::Events(card.clone()))
+            }
             InputSource::Heiko => self.items.push(Item::Heiko(text)),
             InputSource::Background => {}
             InputSource::Continuation(plugin) => self.continued(plugin, &text),

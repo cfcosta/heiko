@@ -27,6 +27,39 @@ mod cases {
         RunView::new(run(), "retry-after", "coder", "gpt-5.5")
     }
 
+    #[test]
+    fn an_inbox_card_crosses_the_phone_wire_only_for_a_delivered_input() {
+        use heiko_ai::message::{EventCard, EventPreview, InputSource};
+        let card = Box::new(EventCard {
+            span: "09:30:00".into(),
+            events: vec![EventPreview {
+                kind: "command".into(),
+                trigger: "triage".into(),
+                id: "run-5".into(),
+                time: "09:30:00".into(),
+                data_preview: "open".into(),
+            }],
+            omitted: 0,
+        });
+        let mut live = view();
+        for source in [InputSource::Events(card.clone()), InputSource::Person] {
+            let event = RunEvent::Steered {
+                run: run(),
+                source,
+                request: None,
+                text: "same".into(),
+            };
+            let wire = minicbor::to_vec(&event).unwrap();
+            live.apply(&minicbor::decode(&wire).unwrap());
+        }
+        let wire = minicbor::to_vec(&live).unwrap();
+        let phone: RunView = minicbor::decode(&wire).unwrap();
+        assert_eq!(
+            phone.items,
+            [Item::Events(card), Item::User("same".into())]
+        );
+    }
+
     /// What plugins cost a run is what they charged, whatever they
     /// report: a check's own `cost` in a report is the plugin's figure,
     /// not a second charge.

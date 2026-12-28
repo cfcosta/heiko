@@ -913,9 +913,16 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             "author": "cfcosta",
         }),
     });
+    let input = batch.input(0);
     let messages = [
         user_msg("Watch new pull requests on heiko-agent and label them."),
-        user_msg(batch.message(0)),
+        Message::User(UserMessage {
+            source: heiko_ai::message::InputSource::Events(Box::new(
+                input.card,
+            )),
+            content: UserContent::Text(input.text),
+            timestamp: 0,
+        }),
         assistant_msg(
             heiko_agents::default_model(),
             "#412 is small and UI only: labelled area/ui.",

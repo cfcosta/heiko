@@ -109,7 +109,7 @@ impl Fixture {
 /// What the turn heard, as the card reads it: each event's trigger,
 /// kind and data.
 fn heard(turn: &Turn) -> Vec<(String, &'static str, Value)> {
-    Message::parse(&turn.text)
+    Message::parse(&turn.input.text)
         .expect("an event message")
         .events
         .into_iter()
@@ -424,8 +424,8 @@ fn a_chain_of_messages_stops_after_its_hops() {
         assert_eq!(actor.id, f.id(to));
         assert_eq!(actor.via, Some(Hop::try_from(depth).unwrap()));
         if depth == Hop::LIMIT {
-            assert!(!turns[0].text.contains(&text));
-            assert!(turns[0].text.contains("Hi"));
+            assert!(!turns[0].input.text.contains(&text));
+            assert!(turns[0].input.text.contains("Hi"));
         }
         to = if to == "review" { "triage" } else { "review" };
     }
@@ -707,7 +707,7 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
         let turns = f.host.conversation.turns.lock().unwrap();
         assert_eq!(turns.len(), 1);
         assert_eq!(turns[0].run, format!("chat-of-{}", original.id));
-        assert!(turns[0].text.contains("Look at #42"));
+        assert!(turns[0].input.text.contains("Look at #42"));
     })
 }
 

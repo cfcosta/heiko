@@ -106,8 +106,20 @@ pub struct PendingSteerRow {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EventLine {
+    pub heading: String,
+    pub id: String,
+    pub preview: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TranscriptPageItem {
+    Events {
+        span: String,
+        events: Vec<EventLine>,
+        omitted: usize,
+    },
     User {
         text: String,
     },
