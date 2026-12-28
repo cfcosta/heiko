@@ -54,7 +54,7 @@ t.screen_property("agent workflow keeps configuration across create rejection an
 	app:open("agents")
 	click(app, "New agent")
 	app:seed_catalog({
-		projects = { { id = "heiko-agent", name = "Heiko" } },
+		projects = { { id = "personal", name = "Heiko" } },
 		models = {
 			{ id = "gpt-6.2-sol" },
 			{ id = "gpt-6.1-mini" },
@@ -118,7 +118,7 @@ t.screen_property("schedule workflow targets the displayed run with the selected
 	local act = actions(app, "heiko-luau-plugins", 1)
 	t.equal(act.plugin, "heiko-schedule")
 	t.equal(act.action, "create")
-	t.equal(act.project, "heiko-agent")
+	t.equal(act.project, nil, "The host resolves the tracker from the session")
 	t.equal(act.run, "scheduled-review")
 	t.equal(act.args.seconds, seconds[delay])
 	t.equal(act.args.drafts["heiko-schedule-note"], note)
@@ -174,7 +174,7 @@ local function editAcrossNavigation(app, phone, step)
 	t.equal(act.plugin, plugin)
 	t.equal(act.action, "create")
 	t.equal(act.run, run)
-	t.equal(act.project, "heiko-agent")
+	t.equal(act.project, nil, "The host resolves the tracker from the session")
 	t.equal(act.args.drafts[input], draft)
 end
 

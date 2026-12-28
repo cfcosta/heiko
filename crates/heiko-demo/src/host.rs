@@ -361,7 +361,7 @@ impl DemoHost {
                 (!kept.is_null()).then(|| (plugin.to_owned(), kept))
             })
             .collect();
-            if repo.name == "heiko-agent" {
+            if repo.id == "personal" {
                 values.insert(
                     heiko_luau_plugins::names::OUTPUTS.to_owned(),
                     crate::luau_fixture(
@@ -582,8 +582,7 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
             ..
         } if luau == names::ISSUES || luau == names::SUGGESTIONS => {
             let demo = crate::luau_fixture(&luau, "demo");
-            let repo =
-                params.get("project").map_or("heiko-agent", String::as_str);
+            let repo = params.get("project").map_or("personal", String::as_str);
             let tree = &demo["pages"][repo];
             if tree.is_null() {
                 return None;
@@ -595,9 +594,8 @@ fn luau_page(plugin: &str, action: &Value) -> Option<Value> {
             params,
             ..
         } if luau == names::OUTPUTS => {
-            let repo =
-                params.get("project").map_or("heiko-agent", String::as_str);
-            if repo != "heiko-agent" {
+            let repo = params.get("project").map_or("personal", String::as_str);
+            if repo != "personal" {
                 return None;
             }
             let page = crate::luau_fixture(&luau, "page");

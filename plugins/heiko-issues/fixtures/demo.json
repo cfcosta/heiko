@@ -1,12 +1,12 @@
 {
   "pages": {
-    "heiko-agent": {
+    "personal": {
       "piece": "empty",
       "text": "No epics: an epic's children show here as a graph."
     }
   },
   "project_data": {
-    "heiko-agent": {
+    "personal": {
       "issues": {
         "columns": [
           {

@@ -130,8 +130,8 @@ end)
 local function demo_run()
 	local r = run({
 		now = "2026-01-05T09:00:00Z",
-		project = "heiko-agent",
-		project_name = "heiko-agent",
+		project = "personal",
+		project_name = "Personal",
 		transcript = array({
 			{ role = "user", text = "Make the retry wait the server's Retry-After header." },
 			{ role = "assistant", text = "", calls = { { name = "exec_command" } } },
@@ -169,7 +169,7 @@ end)
 t.fixture("demo", function()
 	local r = demo_run()
 	return {
-		project_data = { ["heiko-agent"] = r:project_data() },
-		pages = { ["heiko-agent"] = r:page("suggested", {}) },
+		project_data = { ["personal"] = r:project_data() },
+		pages = { ["personal"] = r:page("suggested", {}) },
 	}
 end)

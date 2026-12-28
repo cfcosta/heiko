@@ -469,6 +469,7 @@ impl RichDemoBridge {
                     prompt,
                     model,
                     project,
+                    checkout,
                     issue,
                     request,
                     ..
@@ -478,19 +479,15 @@ impl RichDemoBridge {
                     );
                     self.next_run += 1;
                     let title = heiko_ui_state::titles::placeholder(&prompt);
-                    let repo = if project.0.is_empty() {
-                        "heiko-agent"
-                    } else {
-                        project.0.as_str()
-                    };
                     let mut view = heiko_ui_state::view::RunView::new(
                         id,
                         title,
                         "coder",
                         &model.model,
                     )
-                    .in_project(&project.0, repo)
                     .started("just now");
+                    view.project = project;
+                    view.checkout = checkout;
                     view.issue = issue;
                     view.push_user(&prompt);
                     view.status = heiko_ui_state::view::RunStatus::Running;

@@ -67,7 +67,7 @@ t.screen("client_settings_slots correlates compaction settings and preserves the
 		app:take_events()
 		local layout = {compact = true, width = 10}
 		local page = {view = "page", plugin = "heiko-luau-plugins", page = "luau-plugins",
-			params = {entry = "heiko-compaction", scope = "heiko-agent"}}
+			params = {entry = "heiko-compaction", scope = "personal"}}
 		local title = {view = "title", plugin = page.plugin, page = page.page, params = page.params}
 		app:host_update({Views = {answers = {
 			{{view = page, layout = layout}, {built = "page", framed = true, tree = {piece = "text", text = "Paired settings body"}}},
@@ -96,15 +96,15 @@ t.screen("client_settings_slots correlates compaction settings and preserves the
 
 		app:open("client-settings-project")
 		owner(app)
-		assert(app:route():find('"scope": "heiko-agent"', 1, true))
-		local project = fetch(app, "heiko-agent")
+		assert(app:route():find('"scope": "personal"', 1, true))
+		local project = fetch(app, "personal")
 		assert(project.key ~= global.key)
 		reply(app, global, global.key, "Late global result")
 		assert_absent(app, "Late global result")
 		app:assert_text("Drawing…")
 		reply(app, project, project.key, "Project idle compaction")
 		assert_absent(app, "Drawing…")
-		save(app, "Project idle compaction", "heiko-agent")
+		save(app, "Project idle compaction", "personal")
 		app:open("client-settings-back")
 		t.equal(app:route(), global_route)
 		assert_absent(app, "Project idle compaction")

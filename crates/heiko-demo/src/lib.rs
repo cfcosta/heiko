@@ -78,7 +78,7 @@ pub const GOAL: &str = "All tests in heiko-ai pass and cargo clippy is clean";
 
 pub fn retry_after() -> RunView {
     let mut view = RunView::new(run_id(), "retry-after", "coder", MODEL)
-        .in_repo("heiko-agent")
+        .with_checkout(heiko_ui_plugin::RepoId("heiko-agent".into()))
         .started("today 04:31");
     view.limits = Limits {
         max_turns: Some(20),
@@ -95,23 +95,24 @@ pub fn retry_after() -> RunView {
     view
 }
 
-// repo | title | started | live | turns | tokens | cost | prompt
+// One explicit owner per session, independent of the selected checkout.
 const HISTORY_STUBS: &str = "\
-docbert|docbert-main|Sep 20 10:00|0|3|41000|0.031|Set up the hybrid BM25 + ColBERT search pipeline and index fixtures.
-homelab.nix|homelab-main|Sep 20 10:05|0|2|22000|0.018|Audit NixOS host modules for deprecated options before the 25.05 bump.
-heiko-agent|plugin-docs|yesterday 22:10|0|14|388000|0.42|Document the Luau plugin hooks and manifest schema in docs/reference/.
-heiko-agent|mutants-triage|Sep 26 19:02|0|20|497000|1.07|Run cargo-mutants on heiko-ai and add tests for every surviving mutant.
-heiko-agent|lane-audit|Sep 26 11:47|0|17|462000|2.0|Audit every WebSocket lane state transition for leaked continuations.
-heiko-agent|grep-all-cores|Sep 25 16:20|0|5|96000|0.112|Parallelize grep across worker threads without breaking line order.
-docbert|pdf-ingest|today 04:02|1|5|131000|0.094|Stream PDF page extraction so large papers do not spike memory.
-docbert|rerank-latency|yesterday 18:40|0|9|204000|0.118|Profile the ColBERT reranker and cut p99 latency under 40 ms.
-docbert|bm25-tokenizer|Sep 26 09:15|0|6|88000|0.064|Handle CJK and hyphenated identifiers cleanly in the BM25 tokenizer.
-homelab.nix|backup-timer|Sep 24 21:30|0|4|61000|0.052|Add randomized delay and failure alerts to the restic systemd timer.";
+docbert|docbert|docbert-main|Sep 20 10:00|0|3|41000|0.031|Set up the hybrid BM25 + ColBERT search pipeline and index fixtures.
+homelab|homelab.nix|homelab-main|Sep 20 10:05|0|2|22000|0.018|Audit NixOS host modules for deprecated options before the 25.05 bump.
+personal|heiko-agent|plugin-docs|yesterday 22:10|0|14|388000|0.42|Document the Luau plugin hooks and manifest schema in docs/reference/.
+personal|heiko-agent|mutants-triage|Sep 26 19:02|0|20|497000|1.07|Run cargo-mutants on heiko-ai and add tests for every surviving mutant.
+personal|heiko-agent|lane-audit|Sep 26 11:47|0|17|462000|2.0|Audit every WebSocket lane state transition for leaked continuations.
+personal|heiko-agent|grep-all-cores|Sep 25 16:20|0|5|96000|0.112|Parallelize grep across worker threads without breaking line order.
+docbert|docbert|pdf-ingest|today 04:02|1|5|131000|0.094|Stream PDF page extraction so large papers do not spike memory.
+docbert|docbert|rerank-latency|yesterday 18:40|0|9|204000|0.118|Profile the ColBERT reranker and cut p99 latency under 40 ms.
+docbert|docbert|bm25-tokenizer|Sep 26 09:15|0|6|88000|0.064|Handle CJK and hyphenated identifiers cleanly in the BM25 tokenizer.
+homelab|homelab.nix|backup-timer|Sep 24 21:30|0|4|61000|0.052|Add randomized delay and failure alerts to the restic systemd timer.";
 
 /// Recent sessions for the run list.
 pub fn history() -> Vec<RunView> {
     let mut runs = vec![rotation_jitter()];
     runs.extend(HISTORY_STUBS.lines().map(|line| {
+        let (owner, line) = line.split_once('|').unwrap();
         let f: Vec<&str> = line.split('|').collect();
         let (repo, raw_title, started, live) = (f[0], f[1], f[2], f[3] == "1");
         let turns: u32 = f[4].parse().unwrap();
@@ -127,7 +128,7 @@ pub fn history() -> Vec<RunView> {
         let id = raw_title;
         let mut view =
             RunView::new(RunId(Arc::from(id)), title, "coder", MODEL)
-                .in_project(repo.trim_end_matches(".nix"), repo)
+                .in_project(owner, repo)
                 .started(started);
         view.issue = match id {
             "plugin-docs" => Some("is-8c41"),
@@ -279,7 +280,7 @@ fn rotation_jitter() -> RunView {
     s.end_run(0, StopReason::Stop, 0.231);
     let mut view = play(
         RunView::new(id, "rotation-jitter", "coder", MODEL)
-            .in_repo("heiko-agent")
+            .with_checkout(heiko_ui_plugin::RepoId("heiko-agent".into()))
             .on_issue("is-7a20")
             .started("today 02:10"),
         s,
@@ -689,8 +690,6 @@ pub fn start(ws: &mut HeadlessWorkspace) -> Arc<DemoHost> {
     host
 }
 
-pub const PROJECTS: [&str; 3] = ["heiko-agent", "docbert", "homelab"];
-
 pub fn catalog() -> Catalog {
     use heiko_ui_state::catalog::Project;
     let repo = |name: &str, prs: u32, trunk: Option<&str>| {
@@ -702,7 +701,7 @@ pub fn catalog() -> Catalog {
     };
     Catalog {
         projects: vec![
-            Project::new("heiko-agent", "heiko-agent"),
+            Project::new("personal", "Personal"),
             Project::new("docbert", "docbert"),
             Project::new("homelab", "homelab"),
         ],

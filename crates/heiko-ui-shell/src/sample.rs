@@ -19,7 +19,6 @@ pub fn workspace() -> HeadlessWorkspace {
     let mut workspace = HeadlessWorkspace::new(ReplicaId::random());
     workspace.apply(&HostUpdate::Catalog(Box::new(catalog())), 0);
     workspace.apply(&HostUpdate::History(history()), 0);
-    workspace.select_project(&ProjectId("heiko".into()));
     for (id, revision, reply) in [
         (
             "run-1",
@@ -54,7 +53,7 @@ fn catalog() -> Catalog {
         agent: "heiko".into(),
         person: "you".into(),
         projects: vec![
-            Project::new("heiko", "heiko"),
+            Project::new(ProjectId::personal(), "Personal"),
             Project::new("docs", "docs"),
         ],
         repos: vec![heiko, plugins, docs],
@@ -115,7 +114,7 @@ fn history() -> Vec<RunView> {
         "heiko",
         "claude-sonnet-4",
     )
-    .in_repo("heiko")
+    .with_checkout(heiko_ui_plugin::RepoId("heiko".into()))
     .started("Today 09:30");
     layout.status = RunStatus::Running;
     layout.context = ContextWindow {
@@ -136,7 +135,7 @@ fn history() -> Vec<RunView> {
         "heiko",
         "gpt-5.4",
     )
-    .in_repo("heiko")
+    .with_checkout(heiko_ui_plugin::RepoId("heiko".into()))
     .started("Today 09:00");
     audit.status = RunStatus::Running;
     audit.context.used = 62_400;
@@ -150,7 +149,7 @@ fn history() -> Vec<RunView> {
         "heiko",
         "gemini-2.5-pro",
     )
-    .in_repo("docs")
+    .with_checkout(heiko_ui_plugin::RepoId("docs".into()))
     .started("Yesterday 16:00");
     docs.status = RunStatus::Finished(StopReason::Stop);
     docs.context.used = 29_100;

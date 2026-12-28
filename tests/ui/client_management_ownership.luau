@@ -40,7 +40,7 @@ local function publish_management_catalog(app, providers, servers)
 		},
 		projects = {
 			{
-				id = "heiko-agent",
+				id = "personal",
 				name = "Heiko",
 				plugins = {
 					["heiko-mcp"] = {

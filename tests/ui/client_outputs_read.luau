@@ -47,16 +47,16 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 	app:open("outputs-page")
 
 	app:host_update(make_catalog({
-		{ id = "heiko-agent", name = "heiko-agent" },
+		{ id = "personal", name = "Personal" },
 		{ id = "other-project", name = "other-project" },
 	}))
 	app:host_update({
-		Run = make_run("run-alpha", "heiko-agent", {
+		Run = make_run("run-alpha", "personal", {
 			make_output("run-alpha", "reports/summary.md", "Summary report", "Alpha note", 200, 2, nil),
 		}),
 	})
 	app:host_update({
-		Run = make_run("run-beta", "heiko-agent", {
+		Run = make_run("run-beta", "personal", {
 			make_output(
 				"run-beta",
 				"reports/summary.md",
@@ -86,8 +86,8 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 	-- Simulate offline/stale cached projection and reorder outputs.
 	app:host_update(make_catalog({
 		{
-			id = "heiko-agent",
-			name = "heiko-agent",
+			id = "personal",
+			name = "Personal",
 			plugins = {
 				["heiko-outputs"] = { stale = true },
 			},
@@ -95,7 +95,7 @@ t.screen("client_outputs_read: identical names across runs, offline reorder, ope
 		{ id = "other-project", name = "other-project" },
 	}))
 	app:host_update({
-		Run = make_run("run-beta", "heiko-agent", {
+		Run = make_run("run-beta", "personal", {
 			make_output(
 				"run-beta",
 				"reports/summary.md",
@@ -135,11 +135,11 @@ t.screen("client_outputs_read: stale click after project switch or revoked acces
 	app:open("outputs-page")
 
 	app:host_update(make_catalog({
-		{ id = "heiko-agent", name = "heiko-agent" },
+		{ id = "personal", name = "Personal" },
 		{ id = "other-project", name = "other-project" },
 	}))
 	app:host_update({
-		Run = make_run("run-alpha", "heiko-agent", {
+		Run = make_run("run-alpha", "personal", {
 			make_output("run-alpha", "reports/summary.md", "Summary report", nil, 200, 1, HOST_PATH_CANARY .. "/summary.md"),
 		}),
 	})

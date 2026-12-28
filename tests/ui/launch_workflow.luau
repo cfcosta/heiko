@@ -88,7 +88,7 @@ local function step(m, action)
 		if action == "answer" then m.run = id end
 		-- Same prompt and project. Only the request distinguishes our reply.
 		app:seed_run({
-			id = id, title = id, project = "heiko-agent", model = m.ask.model.model,
+			id = id, title = id, project = "personal", model = m.ask.model.model,
 			prompt = m.ask.prompt, request = action == "answer" and m.ask.request or nil,
 		})
 	else
@@ -100,7 +100,7 @@ local function step(m, action)
 		t.equal(#starts, 1)
 		m.ask = starts[1]
 		t.equal(m.ask.prompt, prompt)
-		t.equal(m.ask.project, "heiko-agent")
+		t.equal(m.ask.project, "personal")
 		t.equal(type(m.ask.request), "string")
 		t.equal(m.ask.request ~= "" and not m.seen[m.ask.request], true, "fresh launch ID")
 		m.seen[m.ask.request] = true
@@ -211,7 +211,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		end
 		t.equal(#launches, 1)
 		t.equal(launches[1].prompt, "BC")
-		t.equal(launches[1].project, "heiko-agent")
+		t.equal(launches[1].project, "personal")
 		t.equal(launches[1].request == a.request, false)
 	end)
 

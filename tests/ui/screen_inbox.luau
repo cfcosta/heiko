@@ -80,7 +80,7 @@ local function expect_confirmation(app)
 	t.equal(message.plugin, "heiko-luau-plugins")
 	t.equal(message.action.act, "project_action")
 	t.equal(message.action.plugin, "heiko-issues")
-	t.equal(message.action.project, "heiko-agent")
+	t.equal(message.action.project, "personal")
 	t.equal(message.action.action, "confirm")
 	t.equal(message.action.args.move, "mv-1")
 end
@@ -104,13 +104,13 @@ end)
 
 local function inbox_catalog(app, closed)
 	app:seed_catalog({
-		projects = {{id = "triage", name = "Triage"}},
+		projects = {{id = "personal", name = "Triage"}},
 		closed_runs = closed,
 	})
 end
 
 local function seed(app, id, title, status, prompt)
-	app:seed_run({id = id, title = title, project = "triage", inbox_status = status, prompt = prompt})
+	app:seed_run({id = id, title = title, project = "personal", inbox_status = status, prompt = prompt})
 end
 
 local function inbox_row(app, label, desktop)

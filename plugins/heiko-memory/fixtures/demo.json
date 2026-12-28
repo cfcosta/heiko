@@ -309,7 +309,7 @@
       ],
       "piece": "stack"
     },
-    "heiko-agent": {
+    "personal": {
       "children": [
         {
           "actions": [],
@@ -903,7 +903,7 @@
       ],
       "piece": "stack"
     },
-    "heiko-agent/0": {
+    "personal/0": {
       "children": [
         {
           "children": [
@@ -911,7 +911,7 @@
               "action": "heiko.open",
               "args": {
                 "page": "notes",
-                "project": "heiko-agent"
+                "project": "personal"
               },
               "icon": "back",
               "kind": "plain",
@@ -986,7 +986,7 @@
       ],
       "piece": "stack"
     },
-    "heiko-agent/0-3": {
+    "personal/0-3": {
       "children": [
         {
           "children": [
@@ -994,7 +994,7 @@
               "action": "heiko.open",
               "args": {
                 "page": "notes",
-                "project": "heiko-agent"
+                "project": "personal"
               },
               "icon": "back",
               "kind": "plain",
@@ -1638,7 +1638,7 @@
       },
       "notes": 3
     },
-    "heiko-agent": {
+    "personal": {
       "edited": 1789827200000,
       "nav": {
         "detail": "8 memories"
@@ -1720,7 +1720,7 @@
                     "page": "notes",
                     "params": {
                       "note": "8",
-                      "project": "heiko-agent"
+                      "project": "personal"
                     },
                     "plugin": null
                   }
@@ -1732,7 +1732,7 @@
                     "page": "notes",
                     "params": {
                       "note": "9",
-                      "project": "heiko-agent"
+                      "project": "personal"
                     },
                     "plugin": null
                   }

@@ -42,7 +42,7 @@ for _, screen in ipairs({ "new", "new-run" }) do
 		t.equal(#app:take_events(), 0)
 		write(app, "Collect invoice figures")
 		local draft = composer(app)
-		local save = submit(app, draft, "heiko-agent")
+		local save = submit(app, draft, "personal")
 		t.equal(composer(app), draft)
 		t.equal(pcall(function() app:assert_hittable("composer-save-later") end), false)
 		finish(app, { plugin = "other", request = save.request }, "peer failure")
@@ -52,7 +52,7 @@ for _, screen in ipairs({ "new", "new-run" }) do
 		app:click("New run")
 		app:assert_text("Issue storage offline")
 		t.equal(composer(app), draft)
-		local retry = submit(app, draft, "heiko-agent")
+		local retry = submit(app, draft, "personal")
 		t.equal(save.request == retry.request, false)
 		finish(app, save)
 		t.equal(composer(app), draft)
@@ -67,13 +67,13 @@ t.screen("#162 success in another project clears only the original draft", funct
 	app:desktop()
 	app:open("new-run")
 	write(app, "Collect invoice figures")
-	local save = submit(app, composer(app), "heiko-agent")
+	local save = submit(app, composer(app), "personal")
 	app:click("docbert")
 	app:click("New run")
 	write(app, "Docbert's draft")
 	finish(app, save)
 	t.equal(composer(app), "Docbert's draft")
-	app:click("heiko-agent")
+	app:click("Personal")
 	app:click("New run")
 	t.equal(composer(app), "")
 end)
@@ -82,12 +82,12 @@ t.screen("#162 recovery keeps subsequent edits", function(app)
 	app:desktop()
 	app:open("new-run")
 	write(app, "Collect invoice figures")
-	local save = submit(app, composer(app), "heiko-agent")
+	local save = submit(app, composer(app), "personal")
 	write(app, " tomorrow")
 	finish(app, save, "Issue storage offline")
 	t.equal(composer(app), "Collect invoice figures tomorrow")
 	app:assert_hittable("composer-save-restore")
-	local retry = submit(app, "Collect invoice figures", "heiko-agent")
+	local retry = submit(app, "Collect invoice figures", "personal")
 	finish(app, retry)
 	t.equal(composer(app), "Collect invoice figures tomorrow")
 end)
@@ -97,8 +97,8 @@ t.screen_machine("#162 correlated saves preserve per-project drafts through gene
 		app:desktop()
 		app:open("new-run")
 		return {
-			app = app, project = "heiko-agent",
-			drafts = { ["heiko-agent"] = { text = "", revision = 0 }, docbert = { text = "", revision = 0 } },
+			app = app, project = "personal",
+			drafts = { ["personal"] = { text = "", revision = 0 }, docbert = { text = "", revision = 0 } },
 		}
 	end,
 	steps = 12,
@@ -110,8 +110,8 @@ t.screen_machine("#162 correlated saves preserve per-project drafts through gene
 			draft.revision += 1
 		end,
 		switch = function(m)
-			m.project = m.project == "heiko-agent" and "docbert" or "heiko-agent"
-			m.app:click(m.project)
+			m.project = m.project == "personal" and "docbert" or "personal"
+			m.app:click(if m.project == "personal" then "Personal" else m.project)
 			m.app:click("New run")
 		end,
 		navigate = function(m)
@@ -136,7 +136,7 @@ t.screen_machine("#162 correlated saves preserve per-project drafts through gene
 			t.equal(pcall(function() m.app:assert_hittable("composer-save-later") end), false)
 		end,
 		reply = function(m, draw)
-			local project = if draw(t.gen.booleans()) then "heiko-agent" else "docbert"
+			local project = if draw(t.gen.booleans()) then "personal" else "docbert"
 			local draft = m.drafts[project]
 			t.assume(draft.pending ~= nil)
 			local failure = if draw(t.gen.booleans()) then "Issue storage offline" else nil
@@ -165,7 +165,7 @@ t.screen_machine("#162 correlated saves preserve per-project drafts through gene
 t.screen("#162 saving without an issue contribution keeps the draft", function(app)
 	app:desktop()
 	app:open("new-run")
-	app:seed_catalog({ projects = { { id = "heiko-agent" } } })
+	app:seed_catalog({ projects = { { id = "personal" } } })
 	app:click("New run")
 	write(app, "Keep my work")
 	app:take_events()

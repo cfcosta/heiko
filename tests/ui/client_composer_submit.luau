@@ -93,7 +93,7 @@ t.screen("client_composer_submit_interleaved_projects_and_stale_save_ack", funct
 	write_composer(app, "Docbert draft")
 
 	-- Switch back to heiko-agent and append newer text before the older save succeeds.
-	click_button(app, "heiko-agent")
+	click_button(app, "Personal")
 	click_button(app, "New run")
 	write_composer(app, " with newer edit")
 	t.equal(composer_text(app), "Original draft with newer edit")

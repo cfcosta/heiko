@@ -48,8 +48,8 @@ t.screen(
 
 		app:host_update(make_catalog({
 			{
-				id = "heiko-agent",
-				name = "heiko-agent",
+				id = "personal",
+				name = "Personal",
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-308",
@@ -59,7 +59,7 @@ t.screen(
 			},
 		}))
 		app:host_update({
-			Run = make_run("run-alpha", "heiko-agent", {
+			Run = make_run("run-alpha", "personal", {
 				make_output("run-alpha", "reports/summary.md", "Summary report", 200, 2, nil),
 			}),
 		})
@@ -129,8 +129,8 @@ t.screen(
 		-- Go offline -> Save disabled with explicit unavailable copy and 0 queued events.
 		app:host_update(make_catalog({
 			{
-				id = "heiko-agent",
-				name = "heiko-agent",
+				id = "personal",
+				name = "Personal",
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-308",
@@ -155,8 +155,8 @@ t.screen(
 		-- Reconnect -> Save control returns cleanly.
 		app:host_update(make_catalog({
 			{
-				id = "heiko-agent",
-				name = "heiko-agent",
+				id = "personal",
+				name = "Personal",
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-308",
@@ -182,8 +182,8 @@ t.screen(
 		-- 1. Denied file grant blocks Save immediately.
 		app:host_update(make_catalog({
 			{
-				id = "heiko-agent",
-				name = "heiko-agent",
+				id = "personal",
+				name = "Personal",
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-308",
@@ -194,7 +194,7 @@ t.screen(
 			},
 		}))
 		app:host_update({
-			Run = make_run("run-alpha", "heiko-agent", {
+			Run = make_run("run-alpha", "personal", {
 				make_output("run-alpha", "reports/summary.md", "Summary report", 200, 1, nil),
 			}),
 		})
@@ -210,8 +210,8 @@ t.screen(
 		-- 2. Restore grant, start save on v1, advance to v2 before v1 finishes -> v2 must NOT be marked saved.
 		app:host_update(make_catalog({
 			{
-				id = "heiko-agent",
-				name = "heiko-agent",
+				id = "personal",
+				name = "Personal",
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-308",
@@ -232,7 +232,7 @@ t.screen(
 		t.equal(#sent_v1, 1, "v1 save dispatched")
 
 		app:host_update({
-			Run = make_run("run-alpha", "heiko-agent", {
+			Run = make_run("run-alpha", "personal", {
 				make_output("run-alpha", "reports/summary.md", "Summary report", 300, 2, nil),
 			}),
 		})

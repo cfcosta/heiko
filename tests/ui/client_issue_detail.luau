@@ -115,7 +115,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local new_runs = ui.events(app, "NewRun")
 			t.equal(#new_runs, 1, "launching from issue detail emits exactly one NewRun")
 			local launch = new_runs[1]
-			t.equal(launch.project, "heiko-agent")
+			t.equal(launch.project, "personal")
 			t.equal(launch.issue, "is-4e99")
 			t.equal(launch.prompt, "Document the header's log line")
 			t.equal(type(launch.request), "string")

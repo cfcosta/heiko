@@ -98,19 +98,13 @@ t.screen("run transcript renders markdown headings, bold, code, lists, and table
 		models = {
 			{ id = "gpt-6.2-sol", name = "GPT-6.2 Sol", provider = "ChatGPT", context = 272000 },
 		},
-		projects = {
-			{
-				id = "p-1",
-				name = "Demo Project",
-				repositories = {
-					{ id = "repo-1", name = "demo-repo", trunk = "main" },
-				},
-			},
-		},
+		projects = { { id = "personal", name = "Personal" } },
+		repos = { { id = "repo-1", name = "demo-repo", branch = "main" } },
 	})
 	app:seed_run({
 		id = "run-md",
-		project = "p-1",
+		project = "personal",
+		checkout = "repo-1",
 		title = "Audit valuations",
 		model = "gpt-6.2-sol",
 		phase = "Done",

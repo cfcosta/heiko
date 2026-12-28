@@ -37,7 +37,7 @@ fn init_sample() -> RuneShellState {
     let catalog = Catalog {
         agent: "heiko".into(),
         projects: vec![
-            Project::new("heiko-agent", "heiko-agent"),
+            Project::new("personal", "Personal"),
             Project::new("docs", "docs"),
             Project::new("home", "home"),
         ],
@@ -127,7 +127,7 @@ fn sample_run(
     status: RunStatus,
 ) -> RunView {
     let mut run = RunView::new(RunId(id.into()), title, "heiko", "gpt-6.2-sol")
-        .in_repo("heiko-agent");
+        .with_checkout(heiko_ui_plugin::RepoId("heiko-agent".into()));
     run.status = status;
     run.context.used = tokens;
     run.context.window = Some(1_000_000);

@@ -90,13 +90,13 @@ t.screen("client_search opens the project plugin route with its full parameters"
 	app:take_events()
 	app:key("enter")
 	local destination = app:route()
-	t.equal(destination, 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "heiko-memory", "page": "notes", "project": "heiko-agent"} }')
+	t.equal(destination, 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "heiko-memory", "page": "notes", "project": "personal"} }')
 	local events = app:take_events()
 	t.equal(#events, 1)
 	local fetch = assert(events[1].PluginFetch)
 	t.equal(fetch.plugin, "heiko-luau-plugins")
 	t.equal(fetch.action, {
 		act = "page", decide = false, drafts = {}, page = "notes", plugin = "heiko-memory",
-		params = { entry = "heiko-memory", page = "notes", project = "heiko-agent" },
+		params = { entry = "heiko-memory", page = "notes", project = "personal" },
 	})
 end)

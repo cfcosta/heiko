@@ -109,7 +109,7 @@ both("#139 a second tap before acknowledgment cannot launch another run", functi
 	app:click_xy(button.x + button.w / 2, button.y + button.h / 2)
 	local starts = commands(app, "NewRun")
 	t.equal(#starts, 1)
-	t.equal(starts[1].project, "heiko-agent")
+	t.equal(starts[1].project, "personal")
 	t.equal(starts[1].issue, "is-14cd")
 	t.equal(type(starts[1].request), "string")
 end)
@@ -164,7 +164,7 @@ end
 
 both("#143 repository search retargets Remove", function(app, min_x)
 	search(app, "repositories")
-	ui.click_button(app, "heiko-agent", min_x)
+	ui.click_button(app, "Personal", min_x)
 	local remove_btn = assert(ui.find_button(app, "Remove", min_x), "missing Remove button")
 	app:assert_hittable(remove_btn.id)
 	ui.click_button(app, "Search")

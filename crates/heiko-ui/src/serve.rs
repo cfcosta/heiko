@@ -1021,8 +1021,7 @@ mod tests {
 
         let main_id = RunId("main".into());
         let mut main_view =
-            RunView::new(main_id.clone(), "Main chat", "coder", "gpt-5.5")
-                .in_repo("api");
+            RunView::new(main_id.clone(), "Main chat", "coder", "gpt-5.5");
         main_view.checkout = Some(r0.id.clone());
         main_view.update(RunUpdate::User("build it".into()));
         h.add_run("seed main", main_view);
@@ -1076,8 +1075,7 @@ mod tests {
                         format!("Other {step}"),
                         "coder",
                         "gpt-5.5",
-                    )
-                    .in_repo("api");
+                    );
                     other.checkout = Some(r1.id.clone());
                     other.update(RunUpdate::User(format!("try {step}")));
                     h.add_run("other run", other);
@@ -1607,7 +1605,7 @@ mod tests {
         let main = RunId("main".into());
         let mut main_view =
             RunView::new(main.clone(), "Main", "coder", "gpt-5.5")
-                .in_repo("api");
+                .with_checkout(heiko_ui_plugin::RepoId("api".into()));
         main_view.issue = Some("ISS-9".into());
         h.add_run("main", main_view);
 

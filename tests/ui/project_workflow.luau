@@ -4,7 +4,7 @@ local t = require("heiko").test
 local ui = require("ui")
 local click_search_result = ui.click_search_result
 local g = t.gen
-local projects = { "heiko-agent", "docbert", "homelab" }
+local projects = { "personal", "docbert", "homelab" }
 
 local click = ui.click
 
@@ -25,12 +25,13 @@ local function check(m)
 end
 
 local function switch(m, project)
+	local label = if project == "personal" then "Personal" else project
 	if m.phone then
 		ui.click_button(m.app, "Search")
-		m.app:type(project)
-		click_search_result(m.app, project)
+		m.app:type(label)
+		click_search_result(m.app, label)
 	else
-		ui.click_button(m.app, project)
+		ui.click_button(m.app, label)
 	end
 	m.app:assert_route("Inbox { done: false, item: None }")
 	ui.click_button(m.app, "New run")

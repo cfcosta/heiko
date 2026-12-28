@@ -1,6 +1,6 @@
 {
   "pages": {
-    "heiko-agent": {
+    "personal": {
       "children": [
         {
           "actions": [
@@ -60,7 +60,7 @@
                 {
                   "action": "heiko.start",
                   "args": {
-                    "project": "heiko-agent",
+                    "project": "personal",
                     "text": "Add jitter on top of the Retry-After hint so clients do not retry in lockstep."
                   },
                   "kind": "plain",
@@ -122,7 +122,7 @@
                 {
                   "action": "heiko.start",
                   "args": {
-                    "project": "heiko-agent",
+                    "project": "personal",
                     "text": "Log a malformed Retry-After header once per run instead of on every retry."
                   },
                   "kind": "plain",
@@ -151,7 +151,7 @@
     }
   },
   "project_data": {
-    "heiko-agent": {
+    "personal": {
       "composer": {
         "placeholder": "Add jitter on top of the Retry-After hint",
         "prompt": "Add jitter on top of the Retry-After hint so clients do not retry in lockstep."

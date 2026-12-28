@@ -160,9 +160,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("new", open_new_run),
     ("new-run", open_new_run),
     // Memory & Constitution & Suggestions & MCP & Skills
-    ("memory", |ws, _| {
-        memory_at(ws, Some("heiko-agent"), "notes")
-    }),
+    ("memory", |ws, _| memory_at(ws, Some("personal"), "notes")),
     ("memory-you", |ws, _| memory_at(ws, None, "notes")),
     ("memory-note", |ws, _| {
         navigate_luau_link(
@@ -170,7 +168,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
             heiko_luau_plugins::ui::project_page_link(
                 luau_names::MEMORY,
                 "notes",
-                "heiko-agent",
+                "personal",
             )
             .param("note", "0"),
         );
@@ -188,12 +186,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
         memory_at(ws, Some("docbert"), "notes")
     }),
     ("suggestions", |ws, _| {
-        luau_project_page(
-            ws,
-            luau_names::SUGGESTIONS,
-            "suggested",
-            "heiko-agent",
-        )
+        luau_project_page(ws, luau_names::SUGGESTIONS, "suggested", "personal")
     }),
     ("mcp", |ws, _| {
         plugin_page(ws, heiko_mcp::NAME, "servers", "project")
@@ -217,7 +210,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("outputs", |ws, _| outputs_at(ws, "outputs")),
     ("outputs-saved", |ws, _| outputs_at(ws, "saved")),
     ("outputs-page", |ws, _| {
-        luau_project_page(ws, luau_names::OUTPUTS, "outputs", "heiko-agent")
+        luau_project_page(ws, luau_names::OUTPUTS, "outputs", "personal")
     }),
     ("pr", |ws, _| open_pr(ws, pull_request())),
     ("pr-opened", |ws, _| open_pr(ws, opened_pull_request())),
@@ -384,7 +377,7 @@ fn open_inbox(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     let id = rid("retry-review");
     if !ws.synced.runs.iter().any(|r| r.id == id) {
         let mut review = RunView::new(id, "Retry limits", "reviewer", MODEL)
-            .in_repo("heiko-agent");
+            .with_checkout(heiko_ui_plugin::RepoId("heiko-agent".into()));
         review.status = RunStatus::Finished(StopReason::Stop);
         review.push_user("Review the retry policy.");
         review.items.push(heiko_ui_state::view::Item::Text("The client now respects Retry-After. Should the cap also apply to streamed responses?".into()));
@@ -432,7 +425,7 @@ fn open_run_investigating(ws: &mut HeadlessWorkspace, _: &DemoHost) {
     if !ws.synced.runs.iter().any(|r| r.id == run) {
         let mut view =
             RunView::new(run.clone(), "Audit the last day", "coder", MODEL)
-                .in_repo("heiko-agent")
+                .with_checkout(heiko_ui_plugin::RepoId("heiko-agent".into()))
                 .started("today 11:58");
         view.push_user(
             "Hey, I want you to do an audit of the last 24h of changes.",
@@ -1172,7 +1165,7 @@ fn open_scheduled(ws: &mut HeadlessWorkspace, name: &str) {
         MODEL,
         &messages,
     )
-    .in_repo("heiko-agent");
+    .with_checkout(heiko_ui_plugin::RepoId("heiko-agent".into()));
     view.status = RunStatus::Running;
     view.context = ContextWindow {
         used: 28_400,

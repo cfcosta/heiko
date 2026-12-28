@@ -114,13 +114,14 @@ pub(super) fn demo_run_view(
     label: impl Into<String>,
     project: &str,
 ) -> heiko_ui_state::view::RunView {
-    heiko_ui_state::view::RunView::new(
+    let mut run = heiko_ui_state::view::RunView::new(
         heiko_agent::tool::RunId(id.into()),
         label,
         "coder",
         "model",
-    )
-    .in_project(project, project)
+    );
+    run.project = project.into();
+    run
 }
 
 pub(crate) fn ensure_plugins_installed() {
@@ -709,7 +710,7 @@ impl RuneSession {
                             if client == "settings-project" {
                                 params.insert(
                                     heiko_ui_plugin::SCOPE.to_owned(),
-                                    "heiko-agent".into(),
+                                    "personal".into(),
                                 );
                             }
                             state.navigate_workspace(WsRoute::Plugin {

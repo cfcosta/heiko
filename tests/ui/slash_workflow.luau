@@ -5,13 +5,14 @@ local element = require("ui").find_by_id
 local click_search_result = ui.click_search_result
 
 local function choose_project(model, project)
+	local label = if project == "personal" then "Personal" else project
 	local app = model.app
 	if model.phone then
 		ui.click_button(app, "Search")
-		app:type(project)
-		click_search_result(app, project)
+		app:type(label)
+		click_search_result(app, label)
 	else
-		ui.click_button(app, project)
+		ui.click_button(app, label)
 	end
 	ui.click_button(app, "New run")
 	model.project = project
@@ -58,7 +59,7 @@ t.screen_machine("slash toolbar preserves drafts across dismissal, resize and pr
 		local phone = draw(g.booleans())
 		if phone then app:phone() else app:desktop() end
 		app:open("new-run")
-		return { app = app, phone = phone, project = "heiko-agent", drafts = {}, open = false }
+		return { app = app, phone = phone, project = "personal", drafts = {}, open = false }
 	end,
 	steps = 12,
 	invariant = function(m)
@@ -90,7 +91,7 @@ t.screen_machine("slash toolbar preserves drafts across dismissal, resize and pr
 			m.phone = not m.phone
 		end,
 		switch = function(m)
-			choose_project(m, m.project == "heiko-agent" and "docbert" or "heiko-agent")
+			choose_project(m, m.project == "personal" and "docbert" or "personal")
 		end,
 		submit = function(m)
 			t.assume(not m.open and m.drafts[m.project] ~= nil)

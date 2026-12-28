@@ -21,7 +21,7 @@ local function date_str(ms)
 end
 
 local ENTRIES = {
-	["heiko-agent"] = {
+	["personal"] = {
 		{
 			days = 14,
 			text = "Rotation must drain in-flight lanes before closing expired WebSocket connections",
@@ -150,7 +150,7 @@ local SUMMARIES = {
 }
 
 local PROJECTS = {
-	["heiko-agent"] = { repos = { "heiko-agent", "heiko-plugins" }, budget = 5 },
+	["personal"] = { repos = { "heiko-agent", "heiko-plugins" }, budget = 5 },
 	docbert = { repos = { "docbert" }, budget = 96 },
 	homelab = { repos = { "homelab.nix" }, budget = 96 },
 }
@@ -181,7 +181,7 @@ local SAVED = {
 }
 
 local function build_demo()
-	local stores = { ["heiko-agent"] = {}, docbert = {}, homelab = {} }
+	local stores = { ["personal"] = {}, docbert = {}, homelab = {} }
 	local app_store = {}
 
 	local function with_project(project, fn)
@@ -219,10 +219,10 @@ local function build_demo()
 
 	for project in pairs(PROJECTS) do
 		with_project(project, function(scope)
-			populate(scope, ENTRIES[project], project == "heiko-agent")
+			populate(scope, ENTRIES[project], project == "personal")
 		end)
 	end
-	with_project("heiko-agent", function(_, user)
+	with_project("personal", function(_, user)
 		populate(user, YOU, false)
 	end)
 
@@ -239,9 +239,9 @@ local function build_demo()
 		end)
 	end
 
-	local app = with_project("heiko-agent", function(ha_scope, user)
-		pages["heiko-agent/0"] = ui_notes.page(ha_scope, 5, NOW, { project = "heiko-agent", note = "0" }, {})
-		pages["heiko-agent/0-3"] = ui_notes.page(ha_scope, 5, NOW, { project = "heiko-agent", note = "0-3" }, {})
+	local app = with_project("personal", function(ha_scope, user)
+		pages["personal/0"] = ui_notes.page(ha_scope, 5, NOW, { project = "personal", note = "0" }, {})
+		pages["personal/0-3"] = ui_notes.page(ha_scope, 5, NOW, { project = "personal", note = "0-3" }, {})
 		pages.you = ui_notes.page(user, 32, NOW, {}, { ui_notes.yours() })
 		pages["you/0"] = ui_notes.page(user, 32, NOW, { note = "0" }, { ui_notes.yours() })
 
@@ -253,11 +253,11 @@ local function build_demo()
 	end)
 
 	local function run_mark(log_entries)
-		local state = { notes = #ENTRIES["heiko-agent"], log = log_entries }
+		local state = { notes = #ENTRIES["personal"], log = log_entries }
 		return {
 			state = state,
 			view = t.run({
-				project = "heiko-agent",
+				project = "personal",
 				checkout = { name = "heiko-agent" },
 				state = state,
 			}):view(),
@@ -280,16 +280,16 @@ t.fixture("demo", build_demo)
 
 t.case("the demo fixture showcases both hierarchical summary blocks and verbatim memories", function()
 	local built = build_demo()
-	t.equal(built.project_data["heiko-agent"].notes, 8)
-	t.equal(t.ui.has_text(built.pages["heiko-agent"], "#0-3"), true, "Wake view shows compressed #0-3 block")
-	t.equal(t.ui.has_text(built.pages["heiko-agent"], "Both 429 rate-limit and 503 overload"), true, "recent entries verbatim")
-	t.equal(t.ui.has_text(built.pages["heiko-agent/0"], "Attempts recorded"), true)
-	t.equal(t.ui.has_text(built.pages["heiko-agent/0-3"], "Rebuild summary"), true)
+	t.equal(built.project_data["personal"].notes, 8)
+	t.equal(t.ui.has_text(built.pages["personal"], "#0-3"), true, "Wake view shows compressed #0-3 block")
+	t.equal(t.ui.has_text(built.pages["personal"], "Both 429 rate-limit and 503 overload"), true, "recent entries verbatim")
+	t.equal(t.ui.has_text(built.pages["personal/0"], "Attempts recorded"), true)
+	t.equal(t.ui.has_text(built.pages["personal/0-3"], "Rebuild summary"), true)
 end)
 
 t.case("the demo run's view marks Woke with 8 memories and Saved 2 memories", function()
 	local state = { notes = 8, log = { RECALLED, SAVED } }
-	local view = t.run({ project = "heiko-agent", checkout = { name = "heiko-agent" }, state = state }):view()
+	local view = t.run({ project = "personal", checkout = { name = "heiko-agent" }, state = state }):view()
 	t.equal(view.status.text, "8 memories")
 	t.equal(view.notes.m0.text, "Woke with 8 memories")
 	t.equal(view.notes.m1.text, "Saved 2 memories")

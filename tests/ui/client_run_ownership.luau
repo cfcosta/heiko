@@ -42,8 +42,8 @@ local function make_outputs_catalog(offline)
 	return fixtures.catalog({
 		projects = {
 			{
-				id = "heiko-agent",
-				name = "heiko-agent",
+				id = "personal",
+				name = "Personal",
 				plugins = {
 					["heiko-outputs"] = {
 						host_id = "host-desk-408",
@@ -61,7 +61,7 @@ local function make_outputs_run(id)
 		id = id,
 		title = id,
 		model = "test",
-		project = "heiko-agent",
+		project = "personal",
 		status = { Finished = "Stop" },
 		plugin_states = {
 			["heiko-outputs"] = {

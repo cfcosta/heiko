@@ -102,7 +102,7 @@ local function make_run(id, include_text)
 	return {
 		Run = fixtures.run({
 			id = id,
-			project = "heiko-agent",
+			project = "personal",
 			title = "Edit two roots",
 			model = "gpt-6-luna",
 			status = { Finished = "Stop" },

@@ -391,10 +391,11 @@ local function open_plugins_yours_writable(app)
 		},
 		slots = empty,
 		projects = {
-			{ id = "heiko-agent", name = "heiko-agent" },
+			{ id = "personal", name = "Personal" },
 		},
 		plugin_data = {
 			["heiko-luau-plugins"] = {
+				source = "heiko-plugins",
 				plugins = {
 					{
 						name = "commit-style",
@@ -407,7 +408,7 @@ local function open_plugins_yours_writable(app)
 				},
 			},
 		},
-		repos = empty,
+		repos = { { id = "heiko-plugins", name = "heiko-plugins", kind = "plugins", path = "/plugins" } },
 		store = { path = "", size = "", sample_query = "" },
 		pull_requests = false,
 		models = { options = empty, settings = { hidden = empty }, agents = empty,

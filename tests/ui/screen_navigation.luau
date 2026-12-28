@@ -21,7 +21,7 @@ end
 
 local function rail_run_buttons(app)
 	local skip = {
-		["heiko-agent"] = true, ["docbert"] = true, ["homelab"] = true,
+		["Personal"] = true, ["docbert"] = true, ["homelab"] = true,
 		["New run"] = true, ["Inbox"] = true,
 		["Issues"] = true, ["Workspace"] = true, ["Repositories"] = true,
 		["Plugins"] = true, ["History"] = true, ["Phones"] = true,
@@ -123,7 +123,7 @@ t.screen("desktop sidebar switches workspaces without a project dialog", functio
 	local peer = app:active_project()
 	app:assert_layout_clean()
 	t.equal(rail_button(app, "Add project"), nil)
-	click_rail_button(app, "heiko-agent")
+	click_rail_button(app, "Personal")
 	t.equal(peer ~= nil and app:active_project() ~= peer, true, "the active tracker changed")
 	app:assert_layout_clean()
 end)
@@ -212,26 +212,21 @@ t.screen("independent runs have equal indentation in the sidebar", function(app)
 		models = {
 			{ id = "gpt-6.2-sol", name = "GPT-6.2 Sol", provider = "ChatGPT", context = 272000 },
 		},
-		projects = {
-			{
-				id = "p-1",
-				name = "Demo Project",
-				repositories = {
-					{ id = "repo-1", name = "demo-repo", trunk = "main" },
-				},
-			},
-		},
+		projects = { { id = "personal", name = "Personal" } },
+		repos = { { id = "repo-1", name = "demo-repo", branch = "main" } },
 	})
 	app:seed_run({
 		id = "run-orig",
-		project = "p-1",
+		project = "personal",
+		checkout = "repo-1",
 		title = "Review input",
 		model = "gpt-6.2-sol",
 		phase = "Done",
 	})
 	app:seed_run({
 		id = "run-issue",
-		project = "p-1",
+		project = "personal",
+		checkout = "repo-1",
 		title = "Test project issue creation",
 		model = "gpt-6.2-sol",
 		phase = "Done",

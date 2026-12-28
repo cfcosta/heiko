@@ -30,7 +30,7 @@ end)
 -- the demo's own (crates/heiko-demo/src/lib.rs). retry-after is
 -- heiko-agent's main chat: a conversation, on no issue, that filed two.
 local function demo_run()
-	local run = t.run({ id = "retry-after", project = "heiko-agent", now = "2026-11-05T03:50:00Z" })
+	local run = t.run({ id = "retry-after", project = "personal", now = "2026-11-05T03:50:00Z" })
 	-- An issue with the board's id, the person's unless `born` says.
 	local function issue(at, id, args, born)
 		run:at("2026-11-05T" .. at .. ":00Z")
@@ -48,7 +48,7 @@ local function demo_run()
 	end
 	-- `name` ships pull requests (moving its issue to In review).
 	local function ship_prs(at, name, prs)
-		local of = t.run({ id = name, project = "heiko-agent", store = run.store, now = "2026-11-05T" .. at .. ":00Z" })
+		local of = t.run({ id = name, project = "personal", store = run.store, now = "2026-11-05T" .. at .. ":00Z" })
 		of:landed({ run = name, repos = { "heiko-agent", "heiko-plugins" }, stage = "shipped", prs = prs })
 	end
 
@@ -185,7 +185,7 @@ end)
 t.fixture("demo", function()
 	local run = demo_run()
 	return {
-		project_data = { ["heiko-agent"] = run:project_data() },
-		pages = { ["heiko-agent"] = run:page("board", { view = "graph" }) },
+		project_data = { ["personal"] = run:project_data() },
+		pages = { ["personal"] = run:page("board", { view = "graph" }) },
 	}
 end)

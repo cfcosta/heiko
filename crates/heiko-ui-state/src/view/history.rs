@@ -363,18 +363,9 @@ impl RunView {
         self.status = RunStatus::Interrupted;
     }
 
-    /// The run, in the repository with the id `repo`, the one
-    /// repository of the project with the same id: what
-    /// [`crate::catalog::Repo::new`] makes of a name.
-    pub fn in_repo(self, repo: impl Into<String>) -> Self {
-        let repo = repo.into();
-        self.in_project(repo.clone(), repo)
-    }
-
-    /// The run, of the project and in the repositories `other` is.
-    pub fn in_run_of(mut self, other: &Self) -> Self {
-        self.project = other.project.clone();
-        self.checkout.clone_from(&other.checkout);
+    /// Attach a checkout without changing the owner.
+    pub fn with_checkout(mut self, id: heiko_ui_plugin::RepoId) -> Self {
+        self.checkout = Some(id);
         self
     }
 

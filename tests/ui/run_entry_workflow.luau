@@ -125,8 +125,8 @@ t.screen_property("run entry workflow isolates a failed launch while typing in a
 	app:type("doc work")
 	local id = launch(app, "docbert", "doc work")
 	ui.click_button(app, "Search")
-	app:type("heiko-agent")
-	click_search_result(app, "heiko-agent")
+	app:type("Personal")
+	click_search_result(app, "Personal")
 	if resize then
 		phone = not phone
 		if phone then app:phone() else app:desktop() end
@@ -137,6 +137,6 @@ t.screen_property("run entry workflow isolates a failed launch while typing in a
 	app:host_update({ LaunchFailed = { request = id, error = "offline" } })
 	app:assert_route("NewRun")
 	app:type(" task")
-	local other = launch(app, "heiko-agent", "second task")
+	local other = launch(app, "personal", "second task")
 	t.equal(id ~= other, true)
 end, { cases = 12 })
