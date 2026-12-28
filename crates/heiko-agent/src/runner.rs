@@ -77,7 +77,6 @@ use crate::{
     },
     error::describe,
     event::{LimitKind, RunEvent, StopReason},
-    limits::Limits,
     plugin::{
         AskError,
         ContextView,
@@ -129,6 +128,8 @@ pub const TRUNCATED: &str = "was not executed: the response hit the output token
 /// the call ran.
 pub const CANCELLED: &str = "Operation aborted";
 
+pub(crate) const TIMED_OUT: &str = "the run reached its time limit";
+
 /// Milliseconds since the epoch; injected so tests are deterministic.
 pub type Clock = Arc<dyn Fn() -> Timestamp + Send + Sync>;
 
@@ -153,7 +154,6 @@ pub(crate) struct ActivePlugin {
 pub(crate) struct Runner {
     pub sink: RunSink,
     pub tools: Arc<Toolbox>,
-    pub limits: Limits,
     pub session: Box<dyn LlmSession>,
     pub retry: RetryPolicy,
     pub warmup: bool,
@@ -189,10 +189,8 @@ impl RunResult<'_> {
 #[must_use]
 pub struct RunningSession<'run> {
     runner: Box<Runner>,
-    started: Instant,
     started_at: Timestamp,
     state: Session<'run>,
-    continuations: u32,
 }
 
 impl<'run> RunningSession<'run> {
@@ -216,8 +214,9 @@ impl Runner {
     ) -> Result<RunningSession<'run>, StoreError> {
         let started = Instant::now();
         let mut own = Usage::default();
-        if let Some(budget) =
-            self.warmup.then(|| self.inference_budget(started))
+        if let Some(budget) = self
+            .warmup
+            .then(|| self.inference_budget(start.limits.deadline(started)))
             && !budget.expired()
         {
             // A failed warm-up costs only its request: the first turn
@@ -252,7 +251,7 @@ impl Runner {
         let inherited = !start.history.is_empty();
         let mut state = self
             .sink
-            .begin(start, started_at, own, &symbolic_handles)
+            .begin(start, started, started_at, own, &symbolic_handles)
             .await?;
         if inherited {
             // A transcript from another run, or another model, may not
@@ -265,10 +264,8 @@ impl Runner {
 
         Ok(RunningSession {
             runner: Box::new(self),
-            started,
             started_at,
             state,
-            continuations: 0,
         })
     }
 }
@@ -291,13 +288,12 @@ impl<'run> RunningSession<'run> {
     }
 
     async fn perform_turn(&mut self) -> Result<Option<StopReason>, StoreError> {
-        let (started, started_at) = (self.started, self.started_at);
         let Self {
             runner,
             state,
-            continuations,
-            ..
+            started_at,
         } = self;
+        let deadline = state.deadline();
         let turn = runner.sink.start_turn(state).await;
         let transcript = &mut state.history;
         runner.choose_effort(transcript.buffer(), turn).await;
@@ -312,7 +308,7 @@ impl<'run> RunningSession<'run> {
                 end,
                 spent,
                 steer,
-            } = runner.respond(transcript.buffer(), turn, started).await;
+            } = runner.respond(transcript.buffer(), turn, deadline).await;
             paid += &spent;
             paid += &message.usage;
             // Each repair changes the input. Pay for the previous response
@@ -346,15 +342,12 @@ impl<'run> RunningSession<'run> {
             break (message, end, steer, invalidated);
         };
         let timed_out = end == End::Deadline
-            || (runner
-                .limits
-                .deadline(started)
-                .is_some_and(|at| at <= Instant::now())
+            || (deadline.is_some_and(|at| at <= Instant::now())
                 && message.tool_calls().next().is_some()
                 && !runner.sink.cancel.is_cancelled());
         if timed_out {
             message.stop_reason = MessageStop::Aborted;
-            message.error_message = Some(respond::TIMED_OUT.to_owned());
+            message.error_message = Some(TIMED_OUT.to_owned());
         }
         transcript.checkpoint();
         let (mut closed, symbolic_handles) =
@@ -384,7 +377,7 @@ impl<'run> RunningSession<'run> {
                     &mut closed,
                     turn,
                     &projected_usage,
-                    (runner.sink.clock)().saturating_sub(started_at),
+                    (runner.sink.clock)().saturating_sub(*started_at),
                     prefix_invalidated,
                 );
             }
@@ -408,22 +401,10 @@ impl<'run> RunningSession<'run> {
 
         let verdict = if timed_out {
             Some(StopReason::Limit(LimitKind::Time))
-        } else if failure.is_some() {
-            failure
-        } else if runner.sink.cancel.is_cancelled() {
-            Some(StopReason::Cancelled)
         } else {
-            runner
-                .limits
-                .reached(
-                    state.taken,
-                    &runner.sink.total_usage(&state.own),
-                    started.elapsed(),
-                )
-                .map(StopReason::Limit)
+            failure.or_else(|| runner.sink.stop_reason(state))
         };
         runner.sink.end_turn(state, usage).await;
-        let transcript = &mut state.history;
         if let Some(stop) = verdict {
             return Ok(Some(stop));
         }
@@ -454,29 +435,22 @@ impl<'run> RunningSession<'run> {
             runner
                 .sink
                 .steer(
-                    transcript,
+                    &mut state.history,
                     UserMessage { content, timestamp },
                     prompt.text,
                     prompt.request,
                     &handles,
                 )
                 .await?;
-        } else if kind == heiko_store::ExchangeKind::Reply {
-            if *continuations >= runner.limits.max_continuations
-                || runner
-                    .sink
-                    .continue_after_reply(transcript)
-                    .await?
-                    .is_none()
-            {
-                return Ok(Some(StopReason::Stop));
-            }
-            *continuations += 1;
+        } else if kind == heiko_store::ExchangeKind::Reply
+            && runner.sink.continue_after_reply(state).await?.is_none()
+        {
+            return Ok(Some(StopReason::Stop));
         }
         // Failures were reported as events; the run goes on with the
         // transcript as it is.
         let _ = runner
-            .rewrite_context(transcript, Trigger::TurnEnd, turn)
+            .rewrite_context(&mut state.history, Trigger::TurnEnd, turn)
             .await?;
         Ok(None)
     }

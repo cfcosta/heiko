@@ -17,9 +17,7 @@ use heiko_ai::{
 use super::*;
 use crate::agent::Prompt;
 
-pub(super) const TIMED_OUT: &str = "the run reached its time limit";
-
-pub(super) async fn expire(deadline: Option<Instant>) {
+pub(crate) async fn expire(deadline: Option<Instant>) {
     match deadline {
         Some(at) => tokio::time::sleep_until(at).await,
         None => std::future::pending().await,
@@ -225,9 +223,12 @@ impl Caller for Turn<'_> {
 }
 
 impl Runner {
-    pub(super) fn inference_budget(&self, started: Instant) -> AttemptBudget {
+    pub(super) fn inference_budget(
+        &self,
+        deadline: Option<Instant>,
+    ) -> AttemptBudget {
         let budget = AttemptBudget::new(self.retry);
-        match self.limits.deadline(started) {
+        match deadline {
             Some(deadline) => budget.with_deadline(deadline),
             None => budget,
         }
@@ -237,10 +238,10 @@ impl Runner {
         &mut self,
         transcript: &Transcript,
         turn: u32,
-        started: Instant,
+        deadline: Option<Instant>,
     ) -> Reply<AssistantMessage> {
         let cancel = self.sink.cancel.clone();
-        let budget = self.inference_budget(started);
+        let budget = self.inference_budget(deadline);
         let mut request = Turn {
             runner: self,
             transcript,

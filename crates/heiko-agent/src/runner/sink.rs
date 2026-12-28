@@ -18,12 +18,13 @@ use heiko_store::{
     TurnUsage,
 };
 use serde_json::Value;
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     error::describe,
-    event::{RunEvent, StopReason},
+    event::{LimitKind, RunEvent, StopReason},
+    limits::Limits,
     plugin::{Charged, FinishedRun, Reports, StopDecision},
     record::RunRecord,
     runner::{
@@ -56,6 +57,7 @@ pub(crate) struct RunSink {
 /// A prepared input and all rows that must commit with it.
 pub(crate) struct Start<'run> {
     pub record: &'run mut RunRecord,
+    pub limits: Limits,
     pub agent: Arc<str>,
     pub input: UserContent,
     pub with_input: Vec<Entry>,
@@ -70,10 +72,17 @@ pub(crate) struct Session<'run> {
     pub history: History,
     pub own: Usage,
     turns_before: u32,
-    pub taken: u32,
+    taken: u32,
+    started: Instant,
+    limits: Limits,
+    remaining_continuations: u32,
 }
 
 impl Session<'_> {
+    pub fn deadline(&self) -> Option<Instant> {
+        self.limits.deadline(self.started)
+    }
+
     pub fn turn(&self) -> u32 {
         self.turns_before + self.taken
     }
@@ -83,12 +92,14 @@ impl RunSink {
     pub(crate) async fn begin<'run>(
         &mut self,
         start: Start<'run>,
+        started: Instant,
         timestamp: u64,
         own: Usage,
         handles: &[crate::symbolic_io::ExternalizedHandle],
     ) -> Result<Session<'run>, StoreError> {
         let Start {
             record,
+            limits,
             agent,
             input,
             with_input,
@@ -114,6 +125,9 @@ impl RunSink {
             own,
             turns_before,
             taken: 0,
+            started,
+            limits,
+            remaining_continuations: limits.max_continuations,
         })
     }
 
@@ -138,12 +152,8 @@ impl RunSink {
         self.persist_entries(entries, usage, 0).await
     }
 
-    pub(crate) async fn start_turn(
-        &mut self,
-        session: &mut Session<'_>,
-    ) -> u32 {
-        session.taken += 1;
-        let turn = session.turn();
+    pub(crate) async fn start_turn(&mut self, session: &Session<'_>) -> u32 {
+        let turn = session.turn() + 1;
         self.emit(RunEvent::TurnStart {
             run: self.run.clone(),
             turn,
@@ -176,9 +186,12 @@ impl RunSink {
     /// response, and an interruption terminates the run.
     pub(crate) async fn continue_after_reply(
         &mut self,
-        history: &mut History,
+        session: &mut Session<'_>,
     ) -> Result<Option<String>, StoreError> {
-        let Some(answer) = history.last_reply() else {
+        if session.remaining_continuations == 0 {
+            return Ok(None);
+        }
+        let Some(answer) = session.history.last_reply() else {
             return Ok(None);
         };
         let Some((plugin, message)) = self.before_stop(answer).await else {
@@ -187,7 +200,8 @@ impl RunSink {
         let user = self.user(message.clone());
         self.store_user(&user, &Usage::default(), &[], Vec::new())
             .await?;
-        history.push_continuation(user);
+        session.history.push_continuation(user);
+        session.remaining_continuations -= 1;
         self.emit(RunEvent::Continued {
             run: self.run.clone(),
             plugin,
@@ -218,11 +232,43 @@ impl RunSink {
         }
         entries.extend(handles.iter().map(symbolic_handle_entry));
         self.persist_entries(entries, usage, 1).await?;
+        session.taken += 1;
         session.own += usage;
         if let Some(turn) = turn {
             session.history.append_turn(turn);
         }
         Ok(())
+    }
+
+    /// Only committed turns count. A new start gets its own budget even
+    /// when the event numbers carry on from a previous run.
+    pub(crate) fn stop_reason(
+        &self,
+        session: &Session<'_>,
+    ) -> Option<StopReason> {
+        if self.cancel.is_cancelled() {
+            return Some(StopReason::Cancelled);
+        }
+        // Check token and turn caps after a commit. CLI adapters also
+        // call this while reading deltas. Without those caps they need
+        // only check the deadline, without locking the plugin ledger.
+        if session.taken == 0
+            || (session.limits.max_tokens.is_none()
+                && session.limits.max_turns.is_none())
+        {
+            return session
+                .deadline()
+                .filter(|at| *at <= Instant::now())
+                .map(|_| StopReason::Limit(LimitKind::Time));
+        }
+        session
+            .limits
+            .reached(
+                session.taken,
+                &self.total_usage(&session.own),
+                session.started.elapsed(),
+            )
+            .map(StopReason::Limit)
     }
 
     pub(crate) async fn end_turn(

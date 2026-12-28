@@ -166,8 +166,9 @@ mod tests {
 
     use heiko_agent::{
         agent::Agent,
-        event::StopReason,
+        event::{LimitKind, StopReason},
         external::{ExternalAgent, ExternalResolver},
+        limits::Limits,
     };
     use heiko_ai::{
         llm::{Llm, LlmError, LlmSession},
@@ -280,6 +281,20 @@ fi
             .expect("resumed run succeeds");
         assert_eq!(second.text, "Resumed OK");
         assert_eq!(second.stop, StopReason::Stop);
+
+        // Stop at the first completed batch even if another assistant
+        // line is already buffered. Resuming gets a fresh turn budget.
+        let limited = agent.limits(Limits::default().max_turns(1));
+        let first = limited.run("read", &store).await.unwrap();
+        let id = &first.run;
+        assert_eq!(first.stop, StopReason::Limit(LimitKind::Turns));
+        let history = store.transcript(&id.0).await.unwrap();
+        assert_eq!(history.exchanges().flat_map(|e| e.calls()).count(), 1);
+        assert_eq!(store.run(&id.0).await.unwrap().unwrap().turns, 1);
+        let next = limited.resume(id).run("continue", &store).await.unwrap();
+        assert_eq!(next.text, "Resumed OK");
+        assert_eq!(next.stop, StopReason::Limit(LimitKind::Turns));
+        assert_eq!(store.run(&id.0).await.unwrap().unwrap().turns, 2);
 
         let _ = fs::remove_dir_all(&dir);
     }

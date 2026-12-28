@@ -34,11 +34,12 @@ use heiko_ai::{
 };
 use heiko_store::{ClosedTurn, Entry, StoreError, TurnUsage};
 use serde_json::{Map, Value};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     agent::Prompt,
-    event::{RunEvent, StopReason},
+    event::{LimitKind, RunEvent, StopReason},
     runner::{
         CANCELLED,
         RunResult,
@@ -101,7 +102,7 @@ impl<'run> ExternalRunSession<'run> {
     ) -> Result<Self, StoreError> {
         let input = start.input.clone();
         let state = sink
-            .begin(start, (sink.clock)(), Usage::default(), &[])
+            .begin(start, Instant::now(), (sink.clock)(), Usage::default(), &[])
             .await?;
         Ok(Self {
             sink,
@@ -154,6 +155,29 @@ impl<'run> ExternalRunSession<'run> {
         self.sink.cancel.is_cancelled()
     }
 
+    /// Wait for a cancellation-safe runtime operation. The input future
+    /// is dropped on cancellation or timeout. Processing a received event
+    /// and committing its effects remain outside this interruptible wait.
+    pub async fn wait_for_io<T>(
+        &mut self,
+        io: impl Future<Output = T>,
+    ) -> Result<T, StopReason> {
+        if let Some(stop) = self.stop_reason() {
+            return Err(stop);
+        }
+        tokio::select! {
+            biased;
+            () = self.sink.cancel.cancelled() => Err(StopReason::Cancelled),
+            () = crate::runner::respond::expire(self.state.deadline()) => Err(StopReason::Limit(LimitKind::Time)),
+            value = io => Ok(value),
+        }
+    }
+
+    /// A cancellation or exhausted budget prevents opening another turn.
+    pub fn stop_reason(&self) -> Option<StopReason> {
+        self.sink.stop_reason(&self.state)
+    }
+
     /// Loads previously persisted `Entry::Plugin` JSON records for `plugin`
     /// on this run (for example, an external CLI's session/conversation ID).
     pub async fn load_plugin_records(
@@ -189,10 +213,10 @@ impl<'run> ExternalRunSession<'run> {
 
     /// Starts a new turn, emitting [`RunEvent::TurnStart`].
     pub async fn start_turn(&mut self) {
-        if self.active.is_some() {
+        if self.active.is_some() || self.stop_reason().is_some() {
             return;
         }
-        self.sink.start_turn(&mut self.state).await;
+        self.sink.start_turn(&self.state).await;
         self.active = Some(ActiveTurn {
             blocks: Vec::new(),
             results: Vec::new(),
@@ -206,14 +230,15 @@ impl<'run> ExternalRunSession<'run> {
             return;
         }
         self.start_turn().await;
-        if let Some(active) = self.active.as_mut() {
-            match active.blocks.last_mut() {
-                Some(AssistantBlock::Text(text)) => text.text.push_str(delta),
-                _ => active.blocks.push(AssistantBlock::Text(TextContent {
-                    text: delta.to_owned(),
-                    text_signature: None,
-                })),
-            }
+        let Some(active) = self.active.as_mut() else {
+            return;
+        };
+        match active.blocks.last_mut() {
+            Some(AssistantBlock::Text(text)) => text.text.push_str(delta),
+            _ => active.blocks.push(AssistantBlock::Text(TextContent {
+                text: delta.to_owned(),
+                text_signature: None,
+            })),
         }
         self.sink
             .emit(RunEvent::TextDelta {
@@ -229,18 +254,21 @@ impl<'run> ExternalRunSession<'run> {
             return;
         }
         self.start_turn().await;
-        if let Some(active) = self.active.as_mut() {
-            match active.blocks.last_mut() {
-                Some(AssistantBlock::Thinking(thinking)) => {
-                    thinking.thinking.push_str(delta);
-                }
-                _ => active.blocks.push(AssistantBlock::Thinking(
-                    ThinkingContent {
+        let Some(active) = self.active.as_mut() else {
+            return;
+        };
+        match active.blocks.last_mut() {
+            Some(AssistantBlock::Thinking(thinking)) => {
+                thinking.thinking.push_str(delta);
+            }
+            _ => {
+                active
+                    .blocks
+                    .push(AssistantBlock::Thinking(ThinkingContent {
                         thinking: delta.to_owned(),
                         thinking_signature: None,
                         redacted: Some(false),
-                    },
-                )),
+                    }))
             }
         }
         self.sink
@@ -255,7 +283,9 @@ impl<'run> ExternalRunSession<'run> {
     /// [`RunEvent::ToolStart`].
     pub async fn tool_start(&mut self, call_id: &str, tool: &str, args: Value) {
         self.start_turn().await;
-        let active = self.active.as_mut().expect("started");
+        let Some(active) = self.active.as_mut() else {
+            return;
+        };
         let std::collections::hash_map::Entry::Vacant(slot) =
             active.calls.entry(call_id.to_owned())
         else {
@@ -365,6 +395,10 @@ impl<'run> ExternalRunSession<'run> {
             StopReason::Error(error) => {
                 (MessageStop::Error, Some(error.clone()))
             }
+            StopReason::Limit(LimitKind::Time) => (
+                MessageStop::Aborted,
+                Some(crate::runner::TIMED_OUT.to_owned()),
+            ),
             StopReason::Stop | StopReason::Limit(_) => {
                 (MessageStop::Stop, None)
             }
@@ -422,7 +456,7 @@ impl<'run> ExternalRunSession<'run> {
     /// Drains one queued steering message from the user, if any, persisting
     /// it to the store and emitting [`RunEvent::Steered`].
     pub async fn next_steer(&mut self) -> Result<Option<Prompt>, StoreError> {
-        if self.active.is_some() {
+        if self.active.is_some() || self.stop_reason().is_some() {
             return Ok(None);
         }
         let Ok(prompt) = self.sink.steering.try_recv() else {
@@ -452,12 +486,10 @@ impl<'run> ExternalRunSession<'run> {
     pub async fn check_before_stop(
         &mut self,
     ) -> Result<Option<String>, StoreError> {
-        if self.active.is_some() {
+        if self.active.is_some() || self.stop_reason().is_some() {
             return Ok(None);
         }
-        self.sink
-            .continue_after_reply(&mut self.state.history)
-            .await
+        self.sink.continue_after_reply(&mut self.state).await
     }
 
     /// Finishes the run: flushes any active turn, records the ending in the
@@ -470,6 +502,10 @@ impl<'run> ExternalRunSession<'run> {
         if self.active.is_some() {
             self.end_turn(Usage::default(), &stop).await?;
         }
+        let stop = match stop {
+            StopReason::Stop => self.stop_reason().unwrap_or(stop),
+            _ => stop,
+        };
         self.sink.finish_run(self.state, stop, self.settings).await
     }
 }
@@ -727,6 +763,65 @@ mod tests {
         let after = store.transcript(&id.0).await.unwrap();
         assert_eq!(after[..view.len()], view[..]);
         assert_eq!(after.exchanges().count(), 5);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_session_deadline_closes_a_stalled_external_call() {
+        use std::time::Duration;
+
+        struct Silent(AtomicBool);
+
+        #[async_trait]
+        impl ExternalAgent for Silent {
+            async fn run<'run>(
+                &self,
+                mut session: ExternalRunSession<'run>,
+            ) -> Result<RunResult<'run>, StoreError> {
+                session.tool_start("tool", "Read", json!({})).await;
+                let stop = session
+                    .wait_for_io(async {
+                        self.0.store(true, Ordering::SeqCst);
+                        tokio::time::sleep(Duration::from_secs(90)).await;
+                    })
+                    .await
+                    .unwrap_err();
+                session.finish(stop).await
+            }
+        }
+
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let backend = Arc::new(Silent(AtomicBool::new(false)));
+        let agent = Agent::new(PanickingLlm)
+            .model("fake-cli/default")
+            .limits(
+                crate::limits::Limits::default()
+                    .timeout(Duration::from_secs(30)),
+            )
+            .with_external_resolver(Arc::new(StaticResolver {
+                prefix: "fake-cli/",
+                backend: backend.clone(),
+            }));
+        let run = agent.start("read", &store);
+        // Keep SQLite's maintenance timers from advancing the paused
+        // clock until the runtime actually waits for its next event.
+        let clock = async {
+            while !backend.0.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(Duration::from_secs(31)).await;
+            std::future::pending::<()>().await
+        };
+        let out = tokio::select! {
+            result = run.outcome() => result.unwrap(),
+            () = clock => unreachable!(),
+        };
+        assert_eq!(out.stop, StopReason::Limit(LimitKind::Time));
+        let history = store.transcript(&out.run.0).await.unwrap();
+        let last = history.exchanges().next_back().unwrap();
+        assert_eq!(last.kind(), heiko_store::ExchangeKind::Interrupted);
+        let pair = last.calls().next().unwrap();
+        assert_eq!(pair.call().id, "tool");
+        assert!(pair.result().is_error);
     }
 
     #[tokio::test]

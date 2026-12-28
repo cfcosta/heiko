@@ -88,6 +88,15 @@ closes the batch. On cancellation, only outstanding calls get an error
 result. Usage reported after the final result is charged without
 advancing the counter again.
 
+Each start has its own turn, token, time and continuation limits. The
+session counts turns after commit and includes reported plugin usage.
+On resume, event numbers continue from the stored turn count. The CLI
+adapter uses `wait_for_io` for both reading stdout and waiting for exit.
+Cancellation or the session deadline can interrupt either wait. An
+adapter finishes processing a line it has already received, including
+any storage writes. The session can charge CLI usage only once the CLI
+reports it.
+
 ## Tool execution
 
 - **Preparation is sequential and follows source order.** For each call:

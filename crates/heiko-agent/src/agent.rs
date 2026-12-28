@@ -639,7 +639,6 @@ impl Resumed {
                 idle: true,
             },
             tools: Arc::new(Toolbox::new(Vec::new(), agent.0.sources.clone())),
-            limits: agent.0.limits,
             session,
             retry: agent.0.retry,
             warmup: false,
@@ -893,6 +892,7 @@ async fn run_task(
     };
     let start = |input, history| Start {
         record: &mut record,
+        limits: agent.0.limits,
         agent: agent.0.name.clone(),
         input,
         with_input,
@@ -974,7 +974,6 @@ async fn run_task(
     let result = Runner {
         sink,
         tools,
-        limits: agent.0.limits,
         session,
         retry: agent.0.retry,
         warmup: agent.0.warmup,

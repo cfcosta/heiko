@@ -118,8 +118,8 @@ impl<P: CliBackend> ExternalAgent for CliAgent<P> {
         let mut is_first_invocation = true;
 
         loop {
-            if session.is_cancelled() {
-                return session.finish(StopReason::Cancelled).await;
+            if let Some(stop) = session.stop_reason() {
+                return session.finish(stop).await;
             }
             let invocation = P::invocation(
                 &session,
@@ -175,7 +175,17 @@ impl<P: CliBackend> CliAgent<P> {
             Err(err) => return Ok((Usage::default(), StopReason::Error(err))),
         };
 
-        while let Some(line) = proc.next_line().await {
+        // Waiting for the next line and waiting after EOF are both
+        // interruptible. Once a line arrives, finish applying it atomically.
+        let outcome = loop {
+            let line = match session.wait_for_io(proc.next_line()).await {
+                Ok(Some(line)) => line,
+                Ok(None) => break session.wait_for_io(proc.finish()).await,
+                Err(stop) => {
+                    drop(proc);
+                    break Err(stop);
+                }
+            };
             P::on_line(&mut turn, &line, session, &mut reported).await?;
             if let Some(id) = reported.session_id.take()
                 && cli_session.as_deref() != Some(id.as_str())
@@ -183,9 +193,7 @@ impl<P: CliBackend> CliAgent<P> {
                 *cli_session = Some(id.clone());
                 new_session = Some(id);
             }
-        }
-
-        let outcome = proc.finish().await;
+        };
         let Reported { usage, error, .. } = reported;
 
         if let Some(id) = new_session {
@@ -194,6 +202,10 @@ impl<P: CliBackend> CliAgent<P> {
                 .await?;
         }
 
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(stop) => return Ok((usage, stop)),
+        };
         if outcome.cancelled || session.is_cancelled() {
             return Ok((usage, StopReason::Cancelled));
         }
