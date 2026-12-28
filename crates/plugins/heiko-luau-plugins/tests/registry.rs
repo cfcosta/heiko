@@ -184,6 +184,46 @@ fn a_rejected_update_deactivates_a_plugin_until_repaired() {
 /// A plugin's own settings page is drawn on the host, of the settings it
 /// is given (ADR 0029); one that is not loaded says so.
 #[test]
+fn enabling_a_published_package_uses_the_same_revision_without_vcs() {
+    for (tests, expected) in
+        [(PASSING, Standing::Active), (FAILING, Standing::Failing)]
+    {
+        let home = tempfile::tempdir().unwrap();
+        let registry = open_registry(home.path());
+        block_on_io(registry.set_enabled("greet", false)).unwrap();
+        let trunk =
+            reload_greet(home.path(), &registry, 1, TOOL_ONLY, Some(tests));
+        let disabled = block_on_io(registry.overview());
+        assert_eq!(disabled.plugins[0].standing(), Standing::Disabled);
+        assert!(disabled.plugins[0].tests.is_empty());
+        assert!(active_names(&registry).is_empty());
+
+        // No VCS service was bound. Enabling must test the saved source.
+        for enabled in [true, false, true] {
+            block_on_io(registry.set_enabled("greet", enabled)).unwrap();
+            let overview = block_on_io(registry.overview());
+            assert_eq!(overview.commit.as_deref(), Some(trunk.as_str()));
+            let entry = &overview.plugins[0];
+            assert_eq!(
+                entry.standing(),
+                if enabled {
+                    expected
+                } else {
+                    Standing::Disabled
+                }
+            );
+            assert_eq!(!entry.tests.is_empty(), enabled);
+            let live = enabled && expected == Standing::Active;
+            assert_eq!(entry.declaration().is_some(), live);
+            assert_eq!(
+                active_names(&registry),
+                if live { vec!["greet"] } else { vec![] }
+            );
+        }
+    }
+}
+
+#[test]
 fn a_settings_page_is_drawn_of_the_settings_given() {
     const PAGED: &str = r#"
 local heiko = require("heiko")
@@ -530,7 +570,6 @@ fn title_policy_choice_models_failure_and_reload(tc: hegel::TestCase) {
         .collect();
     check_title_policy(&registry, &remaining, preference);
     block_on_io(registry.set_enabled(disabled, true)).unwrap();
-    block_on_io(registry.reload(&repo, &trunk));
     check_title_policy(&registry, &all, preference);
 
     let (broken, bad) = title_checkout(

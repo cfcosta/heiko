@@ -163,10 +163,7 @@ impl Drop for BackgroundTasks {
 #[derive(Default)]
 struct State {
     overview: Overview,
-    active: Vec<Active>,
-    /// The Luau plugins heiko comes with, loaded.
-    built_in: Vec<(Entry, Active)>,
-    preferences: Preferences,
+    packages: Packages,
     /// What each active plugin's `app` kept, by plugin, and when it was
     /// read (ADR 0050, gap K).
     app: Option<(std::time::Instant, BTreeMap<String, DrawnApp>)>,
@@ -175,8 +172,8 @@ struct State {
 
 impl State {
     fn find(&self, plugin: &str) -> Option<&Active> {
-        self.active
-            .iter()
+        self.packages
+            .active()
             .find(|active| active.loaded.declaration.name == plugin)
     }
 }
@@ -505,8 +502,8 @@ impl Registry {
             .state
             .read()
             .expect("not poisoned")
-            .active
-            .iter()
+            .packages
+            .active()
             .filter(|active| active.loaded.declaration.uses.infer)
             .map(|active| {
                 let id = active.loaded.declaration.name.clone();
@@ -662,48 +659,52 @@ impl Registry {
     pub async fn load_built_in(&self) {
         let _reloading = self.0.reloading.lock().await;
         let prefs = self.read_disabled().await;
-        let loaded = self
-            .0
-            .setup
-            .built_in
-            .iter()
-            .map(|plugin| {
-                let declaration = plugin.declaration.clone();
-                let settings = declaration.default_settings();
-                let entry = Entry {
-                    name: declaration.name.clone(),
-                    description: declaration.description.clone(),
-                    version: plugin.files.manifest.version.clone(),
-                    state: EntryState::Active {
-                        declaration,
-                        app: None,
-                        origin: PluginOrigin::BuiltIn {
-                            setup: None,
-                            overridden: false,
-                        },
-                    },
-                    tests: Vec::new(),
-                };
-                (
-                    entry,
-                    Active {
-                        loaded: plugin.clone(),
-                        settings,
-                    },
-                )
-            })
-            .collect();
+        let versions = self.current_versions();
+        let preferences = self.preferences(prefs);
+        let packages = Packages::select(versions, preferences).await;
+        self.publish(packages, None);
+    }
+
+    fn preferences(
+        &self,
+        prefs: Result<BTreeSet<String>, String>,
+    ) -> Preferences {
+        self.0
+            .state
+            .read()
+            .expect("not poisoned")
+            .packages
+            .preferences
+            .refresh(prefs)
+    }
+
+    fn current_versions(&self) -> Vec<PublishedPackage> {
+        let state = self.0.state.read().expect("not poisoned");
+        if state.overview.commit.is_some() {
+            state.packages.versions.clone()
+        } else {
+            self.0
+                .setup
+                .built_in
+                .iter()
+                .map(PublishedPackage::bundled)
+                .collect()
+        }
+    }
+
+    fn publish(&self, packages: Packages, revision: Option<&str>) {
         let mut state = self.0.state.write().expect("not poisoned");
-        state.built_in = loaded;
-        state.preferences = state.preferences.refresh(prefs);
+        if let Some(revision) = revision {
+            state.overview.commit = Some(revision.to_owned());
+            state.overview.error = None;
+        }
+        state.packages = packages;
         state.app = None;
         state.owner_data.clear();
-        merge_built_in(&mut state);
         drop(state);
         (self.0.refresh)();
     }
 
-    /// Where `plugin`'s secrets are kept, when the host keeps any.
     pub fn secrets_of(&self, plugin: &str) -> Option<PathBuf> {
         let config = self.0.setup.config.as_deref()?;
         Some(crate::runtime::secrets_of(config, plugin))
@@ -754,8 +755,8 @@ impl Registry {
         let active = {
             let state = self.0.state.read().expect("not poisoned");
             state
-                .active
-                .iter()
+                .packages
+                .active()
                 .find(|active| {
                     active.loaded.declaration.fills.iter().any(|s| s == slot)
                 })
@@ -860,8 +861,8 @@ impl Registry {
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
             state
-                .active
-                .iter()
+                .packages
+                .active()
                 .filter(|active| active.loaded.declaration.hooks.app)
                 .cloned()
                 .collect()
@@ -1035,8 +1036,8 @@ impl Registry {
                 return page.values.clone();
             }
             state
-                .active
-                .iter()
+                .packages
+                .active()
                 .filter(|active| active.loaded.declaration.hooks.owner_data)
                 .cloned()
                 .collect()
@@ -1099,8 +1100,8 @@ impl Registry {
         let plugins: Vec<Active> = {
             let state = self.0.state.read().expect("not poisoned");
             state
-                .active
-                .iter()
+                .packages
+                .active()
                 .filter(|active| active.loaded.declaration.hooks.recover)
                 .cloned()
                 .collect()
@@ -1268,14 +1269,24 @@ impl Registry {
 
     /// The plugins every new run gets.
     pub async fn active(&self) -> Vec<Active> {
-        self.0.state.read().expect("not poisoned").active.clone()
+        self.0
+            .state
+            .read()
+            .expect("not poisoned")
+            .packages
+            .active()
+            .cloned()
+            .collect()
     }
 
     /// The repository as last read, for the Plugins screen.
     pub async fn overview(&self) -> Overview {
         let state = self.0.state.read().expect("not poisoned");
         let mut overview = state.overview.clone();
-        if let Preferences::Unavailable { error, .. } = &state.preferences {
+        overview.plugins = state.packages.entries();
+        if let Preferences::Unavailable { error, .. } =
+            &state.packages.preferences
+        {
             overview.error = Some(error.clone());
         }
         overview
@@ -1357,106 +1368,25 @@ impl Registry {
                     .push((rest.to_owned(), bytes));
             }
         }
-        let prefs = self.read_disabled().await;
-        let mut state = {
-            let held = self.0.state.read().expect("not poisoned");
-            State {
-                overview: Overview {
-                    commit: Some(trunk.to_owned()),
-                    ..Overview::default()
-                },
-                preferences: held.preferences.refresh(prefs),
-                built_in: held.built_in.clone(),
-                ..State::default()
-            }
-        };
-        let built_in: std::collections::BTreeSet<&str> = self
-            .0
-            .setup
-            .built_in
-            .iter()
-            .map(|built_in| built_in.declaration.name.as_str())
-            .collect();
-        for (name, paths) in folders {
-            let source = if built_in.contains(name.as_str()) {
-                PackageSource::Override
-            } else {
-                PackageSource::User
-            };
-            if state.preferences.disabled(&name) {
-                let (description, version) =
-                    match Files::from_paths(&paths, crate::runtime::PLUGIN) {
-                        Ok(files) => (
-                            files.manifest.description.clone(),
-                            files.manifest.version.clone(),
-                        ),
-                        Err(_) => (String::new(), String::new()),
-                    };
-                state.overview.plugins.push(Entry {
-                    name,
-                    description,
-                    version,
-                    state: EntryState::Disabled { source },
-                    tests: Vec::new(),
-                });
-                continue;
-            }
-            let loaded = match Files::from_paths(&paths, crate::runtime::PLUGIN)
-            {
-                Ok(files) => load(&name, files).await,
-                Err(error) => Err(error),
-            };
-            let loaded = match loaded {
-                Ok(loaded) => loaded,
-                Err(error) => {
-                    state.overview.plugins.push(Entry {
-                        name: name.clone(),
-                        description: String::new(),
-                        version: String::new(),
-                        state: EntryState::Broken { error, source },
-                        tests: Vec::new(),
-                    });
-                    continue;
-                }
-            };
-            let tests = loaded.test(CancellationToken::new()).await;
-            let version = loaded.files.manifest.version.clone();
-            let description = loaded.declaration.description.clone();
-            let entry = if tests.iter().all(|test| test.passed) {
-                let declaration = loaded.declaration.clone();
-                let settings = declaration.default_settings();
-                state.active.push(Active { loaded, settings });
-                let origin = if source == PackageSource::Override {
-                    PluginOrigin::BuiltIn {
-                        setup: None,
-                        overridden: true,
-                    }
-                } else {
-                    PluginOrigin::User {}
-                };
-                EntryState::Active {
-                    declaration,
-                    app: None,
-                    origin,
-                }
-            } else {
-                EntryState::Failing { source }
-            };
-            state.overview.plugins.push(Entry {
-                name,
-                description,
-                version,
-                state: entry,
-                tests,
+        // Reserve the shipped order even when an override is broken.
+        let mut versions = Vec::new();
+        for shipped in &self.0.setup.built_in {
+            let name = &shipped.declaration.name;
+            versions.push(match folders.remove(name) {
+                Some(files) => PublishedPackage::published(
+                    name.clone(),
+                    PackageSource::Override,
+                    &files,
+                ),
+                None => PublishedPackage::bundled(shipped),
             });
         }
-        let mut held = self.0.state.write().expect("not poisoned");
-        state.app = None;
-        state.owner_data.clear();
-        merge_built_in(&mut state);
-        *held = state;
-        drop(held);
-        (self.0.refresh)();
+        versions.extend(folders.into_iter().map(|(name, files)| {
+            PublishedPackage::published(name, PackageSource::User, &files)
+        }));
+        let preferences = self.preferences(self.read_disabled().await);
+        let packages = Packages::select(versions, preferences).await;
+        self.publish(packages, Some(trunk));
     }
 
     /// Only an active package can run its settings hook.
@@ -1603,8 +1533,8 @@ impl Registry {
         let loaded = {
             let state = self.0.state.read().expect("not poisoned");
             state
-                .active
-                .iter()
+                .packages
+                .active()
                 .find(|active| {
                     let declared = &active.loaded.declaration;
                     declared.name == plugin && declared.audience.includes(agent)
@@ -1733,12 +1663,8 @@ impl Registry {
         done
     }
 
-    /// The person allows `plugin`'s waiting version, which they saw ask
-    /// for `shown`: it activates, and what it reaches becomes what that
-    /// Disables or re-enables `plugin` (built-in or user), persisting the
-    /// choice in `disabled.json` before publishing the updated active plugins
-    /// (ADR 0066). Returns an error and leaves the last confirmed preferences
-    /// intact if reading existing preferences or writing the update fails.
+    /// Changes enabled packages at the current revision. Publish only
+    /// after the new preferences are durable.
     pub async fn set_enabled(
         &self,
         plugin: &str,
@@ -1752,26 +1678,13 @@ impl Registry {
         } else {
             disabled.insert(plugin.to_owned());
         }
+        let packages = Packages::select(
+            self.current_versions(),
+            Preferences::Confirmed(disabled.clone()),
+        )
+        .await;
         write_disabled(&self.0.disabled_path, &disabled).await?;
-        let open = match self.0.vcs.get() {
-            Some(vcs) => vcs.open(&self.0.root, Open::Existing).await.ok(),
-            None => None,
-        };
-        let trunk = match &open {
-            Some(repo) => repo.trunk().await.ok(),
-            None => None,
-        };
-        if let (Some(repo), Some(trunk)) = (&open, trunk.as_deref()) {
-            self.reload_inner(repo.as_ref(), trunk).await;
-        } else {
-            let mut state = self.0.state.write().expect("not poisoned");
-            state.preferences = Preferences::Confirmed(disabled);
-            state.app = None;
-            state.owner_data.clear();
-            merge_built_in(&mut state);
-            drop(state);
-            (self.0.refresh)();
-        }
+        self.publish(packages, None);
         Ok(())
     }
 
@@ -1895,61 +1808,174 @@ async fn write_disabled(
         })
 }
 
-/// Merges built-in plugins and trunk overrides in canonical order: built-ins
-/// first (in `built-in.toml` order), then user plugins. Overrides replace
-/// their built-in in-place and fail closed (if Waiting, Failing, Broken, or
-/// Disabled, the shipped built-in is not substituted) (ADR 0066).
-fn merge_built_in(state: &mut State) {
-    let mut trunk_overrides: BTreeMap<String, Entry> = BTreeMap::new();
-    let mut user_entries: Vec<Entry> = Vec::new();
-    for entry in std::mem::take(&mut state.overview.plugins) {
-        match entry.source() {
-            PackageSource::Override => {
-                trunk_overrides.insert(entry.name.clone(), entry);
-            }
-            PackageSource::User => user_entries.push(entry),
-            PackageSource::BuiltIn => {}
-        }
+/// Each published package occupies one position. The runtime and the
+/// catalog both read this selection in the same order.
+#[derive(Default)]
+struct Packages {
+    versions: Vec<PublishedPackage>,
+    preferences: Preferences,
+}
+
+#[derive(Clone)]
+struct PublishedPackage {
+    name: String,
+    source: PackageSource,
+    description: String,
+    version: String,
+    build: Build,
+}
+
+#[derive(Clone)]
+enum Build {
+    Pending(Arc<Files>),
+    Passed(Active, Vec<crate::TestResult>),
+    Failed(Vec<crate::TestResult>),
+    Broken(String),
+}
+
+impl Build {
+    fn passed(loaded: Loaded, tests: Vec<crate::TestResult>) -> Self {
+        let settings = loaded.declaration.default_settings();
+        Self::Passed(Active { loaded, settings }, tests)
     }
-    let mut existing_active: BTreeMap<String, Active> =
-        std::mem::take(&mut state.active)
-            .into_iter()
-            .map(|item| (item.loaded.declaration.name.clone(), item))
-            .collect();
-    let mut new_plugins = Vec::new();
-    let mut new_active = Vec::new();
-    for (shipped_entry, shipped_active) in &state.built_in {
-        let name = &shipped_entry.name;
-        let is_disabled = state.preferences.disabled(name);
-        if let Some(mut entry) = trunk_overrides.remove(name) {
-            if is_disabled {
-                entry.disable();
-            } else if matches!(entry.state, EntryState::Active { .. })
-                && let Some(active) = existing_active.remove(name)
-            {
-                new_active.push(active);
-            }
-            new_plugins.push(entry);
+
+    async fn check(name: &str, files: Files) -> Self {
+        let loaded = match load(name, files).await {
+            Err(error) => return Self::Broken(error),
+            Ok(loaded) => loaded,
+        };
+        let tests = loaded.test(CancellationToken::new()).await;
+        if tests.iter().all(|test| test.passed) {
+            Self::passed(loaded, tests)
         } else {
-            let mut entry = shipped_entry.clone();
-            if is_disabled {
-                entry.disable();
-            } else {
-                new_active.push(shipped_active.clone());
+            Self::Failed(tests)
+        }
+    }
+}
+
+impl PublishedPackage {
+    fn bundled(loaded: &Loaded) -> Self {
+        Self {
+            name: loaded.declaration.name.clone(),
+            source: PackageSource::BuiltIn,
+            description: loaded.declaration.description.clone(),
+            version: loaded.files.manifest.version.clone(),
+            build: Build::passed(loaded.clone(), Vec::new()),
+        }
+    }
+
+    fn published(
+        name: String,
+        source: PackageSource,
+        paths: &[(String, Vec<u8>)],
+    ) -> Self {
+        let (description, version, build) =
+            match Files::from_paths(paths, crate::runtime::PLUGIN) {
+                Ok(files) => (
+                    files.manifest.description.clone(),
+                    files.manifest.version.clone(),
+                    Build::Pending(Arc::new(files)),
+                ),
+                Err(error) => {
+                    (String::new(), String::new(), Build::Broken(error))
+                }
+            };
+        Self {
+            name,
+            source,
+            description,
+            version,
+            build,
+        }
+    }
+
+    fn selected(&self, preferences: &Preferences) -> Option<&Build> {
+        (!preferences.disabled(&self.name)).then_some(&self.build)
+    }
+
+    fn entry(&self, preferences: &Preferences) -> Entry {
+        let source = self.source;
+        let (state, tests) = match self.selected(preferences) {
+            Some(Build::Passed(active, tests)) => {
+                let origin = match source {
+                    PackageSource::User => PluginOrigin::User {},
+                    PackageSource::BuiltIn | PackageSource::Override => {
+                        PluginOrigin::BuiltIn {
+                            setup: None,
+                            overridden: source == PackageSource::Override,
+                        }
+                    }
+                };
+                (
+                    EntryState::Active {
+                        declaration: active.loaded.declaration.clone(),
+                        app: None,
+                        origin,
+                    },
+                    tests.clone(),
+                )
             }
-            new_plugins.push(entry);
+            Some(Build::Failed(tests)) => {
+                (EntryState::Failing { source }, tests.clone())
+            }
+            Some(Build::Broken(error)) => (
+                EntryState::Broken {
+                    source,
+                    error: error.clone(),
+                },
+                Vec::new(),
+            ),
+            Some(Build::Pending(_)) | None => {
+                (EntryState::Disabled { source }, Vec::new())
+            }
+        };
+        Entry {
+            name: self.name.clone(),
+            description: self.description.clone(),
+            version: self.version.clone(),
+            state,
+            tests,
         }
     }
-    for mut entry in user_entries {
-        if state.preferences.disabled(&entry.name) {
-            entry.disable();
-        } else if let Some(active) = existing_active.remove(&entry.name) {
-            new_active.push(active);
+}
+
+impl Packages {
+    async fn select(
+        candidates: Vec<PublishedPackage>,
+        preferences: Preferences,
+    ) -> Self {
+        let mut versions = Vec::with_capacity(candidates.len());
+        for mut version in candidates {
+            if !preferences.disabled(&version.name)
+                && let Build::Pending(files) = version.build
+            {
+                version.build =
+                    Build::check(&version.name, Arc::unwrap_or_clone(files))
+                        .await;
+            }
+            versions.push(version);
         }
-        new_plugins.push(entry);
+        Self {
+            versions,
+            preferences,
+        }
     }
-    state.overview.plugins = new_plugins;
-    state.active = new_active;
+
+    fn active(&self) -> impl Iterator<Item = &Active> {
+        self.versions.iter().filter_map(|version| {
+            match version.selected(&self.preferences) {
+                Some(Build::Passed(active, _)) => Some(active),
+                _ => None,
+            }
+        })
+    }
+
+    fn entries(&self) -> Vec<Entry> {
+        self.versions
+            .iter()
+            .map(|v| v.entry(&self.preferences))
+            .collect()
+    }
 }
 
 /// What `app_view` drew for an active plugin: its [`crate::AppView`]

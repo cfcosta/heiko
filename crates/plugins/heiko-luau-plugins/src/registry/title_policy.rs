@@ -93,7 +93,7 @@ impl Registry {
         let state = self.0.state.read().expect("not poisoned");
         let mut effective = None;
         let mut candidates = Vec::new();
-        for active in &state.active {
+        for active in state.packages.active() {
             let declaration = &active.loaded.declaration;
             if declaration.fills.iter().any(|slot| slot == TITLE.name()) {
                 candidates.push(declaration.name.clone());

@@ -786,12 +786,6 @@ impl Entry {
             | EntryState::Failing { source } => *source,
         }
     }
-
-    pub fn disable(&mut self) {
-        self.state = EntryState::Disabled {
-            source: self.source(),
-        };
-    }
 }
 
 /// What a plugin's `app` keeps, and what it draws and lists of it.
