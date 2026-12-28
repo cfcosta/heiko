@@ -317,7 +317,7 @@ local function desktop_sidebar_buttons(app, label)
 	return result
 end
 
-t.screen("client_sidebar keeps exact run IDs and the contributed project route", function(app)
+t.screen("client_sidebar keeps exact run IDs and opens global MCP settings", function(app)
 	app:resize(1440, 1500)
 	app:open("client-sidebar-ready")
 	app:take_events()
@@ -335,7 +335,7 @@ t.screen("client_sidebar keeps exact run IDs and the contributed project route",
 	local contributed = desktop_sidebar_buttons(app, "MCP servers")
 	t.equal(#contributed, 1)
 	app:click(contributed[1])
-	t.equal(app:route(), 'Plugin { plugin: "heiko-mcp", page: "servers", params: {"project": "heiko-agent"} }')
+	t.equal(app:route(), 'Plugin { plugin: "heiko-mcp", page: "servers", params: {} }')
 	t.equal(app:root().owner.package, "heiko-default-root")
 	t.equal(app:root().body_adapter, false)
 	app:open("client-sidebar-back")
@@ -374,9 +374,8 @@ t.screen("client_phone_navigation keeps cached projects, tabs and nested Back on
 	press_phone_nav(app, "Menu")
 	app:assert_visible("Navigation menu")
 	press_phone_nav(app, "Phone project B")
-	local selection = app:take_events()
-	t.equal(#selection, 1)
-	assert(table.find(selection[1].OpenProjects, "phone-nav-b"))
+	t.equal(app:active_project(), "phone-nav-b")
+	t.equal(#app:take_events(), 0)
 
 	press_phone_nav(app, "Inbox")
 	t.equal(app:route(), "Inbox { done: false, item: None }")
@@ -466,11 +465,14 @@ t.screen("client_phone_lists opens the exact More destinations and updates proje
 	end
 	t.equal(#app:take_events(), 0)
 
-	local contributed = sidebar_buttons(app, "MCP servers")
+	local function open_memory(workspace)
+		local entries = sidebar_buttons(app, "Memory")
+		t.equal(#entries, 1)
+		app:click(entries[1])
+		t.equal(app:route(), 'Plugin { plugin: "heiko-luau-plugins", page: "luau-plugins", params: {"entry": "heiko-memory", "page": "notes", "project": "' .. workspace .. '"} }')
+	end
 	if app:root().platform == "desktop" then
-		t.equal(#contributed, 1)
-		app:click(contributed[1])
-		t.equal(app:route(), 'Plugin { plugin: "heiko-mcp", page: "servers", params: {"project": "phone-lists-work"} }')
+		open_memory("phone-lists-work")
 		press_phone_nav(app, "Back")
 	end
 	app:open("client-phone-lists-other-project")
@@ -478,14 +480,7 @@ t.screen("client_phone_lists opens the exact More destinations and updates proje
 	press_phone_nav(app, "More")
 	press_phone_nav(app, "More options")
 	t.equal(app:route(), "More")
-	if app:root().platform == "desktop" then
-		local next = sidebar_buttons(app, "MCP servers")
-		t.equal(#next, 1)
-		assert(next[1] ~= contributed[1])
-		app:click(next[1])
-		t.equal(app:route(), 'Plugin { plugin: "heiko-mcp", page: "servers", params: {"project": "phone-lists-other"} }')
-	end
-	local events = app:take_events()
-	t.equal(#events, 1)
-	assert(table.find(events[1].OpenProjects, "phone-lists-other"))
+	t.equal(app:active_project(), "phone-lists-other")
+	t.equal(#app:take_events(), 0)
+	if app:root().platform == "desktop" then open_memory("phone-lists-other") end
 end)
