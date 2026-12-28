@@ -630,16 +630,39 @@ fn indexed_arguments_cannot_move_to_another_google_step() {
     assert_eq!(parse(duplicate).stop_reason, StopReason::Error);
     let mut no_args = start.clone();
     no_args["step"].as_object_mut().unwrap().remove("arguments");
-    let empty = parse(vec![no_args, end.clone()]);
-    assert!(
-        empty.stop_reason == StopReason::Error
-            || empty
-                .tool_calls()
-                .all(|call| call.arguments_error.is_some())
-    );
-    let unit = parse(vec![start, end]);
-    assert_eq!(unit.stop_reason, StopReason::ToolUse);
-    assert_eq!(unit.tool_calls().next().unwrap().arguments_error, None);
+    let mut empty = fragment.clone();
+    empty["delta"]["arguments"] = json!("");
+    // Missing arguments and a malformed stream must stay distinguishable
+    // from an explicit empty object. The latter alone authorizes a call.
+    for (frames, diagnostic) in [
+        (
+            vec![no_args, end.clone()],
+            Some("Missing tool call arguments"),
+        ),
+        (
+            vec![start.clone(), empty, end.clone()],
+            Some("Invalid tool call arguments JSON"),
+        ),
+        (vec![start, end], None),
+    ] {
+        let message = parse(frames);
+        assert_eq!(message.stop_reason, StopReason::ToolUse);
+        let mut calls = message.tool_calls();
+        let call = calls
+            .next()
+            .expect("one call even when arguments are invalid");
+        assert_eq!(call.id, "unique");
+        assert!(call.arguments.is_empty());
+        match diagnostic {
+            Some(prefix) => assert!(
+                call.arguments_error
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with(prefix))
+            ),
+            None => assert_eq!(call.arguments_error, None),
+        }
+        assert!(calls.next().is_none());
+    }
     let msg = parse(valid);
     assert_eq!(msg.stop_reason, StopReason::ToolUse);
     let calls: Vec<_> = msg.tool_calls().collect();

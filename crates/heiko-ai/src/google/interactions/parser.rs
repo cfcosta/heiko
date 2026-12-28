@@ -12,24 +12,86 @@ use crate::{
     sse::{JsonEvents, SseParser},
 };
 
-enum ActiveBlock {
-    Text {
-        index: usize,
-        text: String,
-    },
-    Thinking {
-        index: usize,
-        thinking: String,
-        signature: Option<String>,
-    },
+// A step owns one buffer. An unobserved argument stream differs from
+// one that supplied an empty (invalid) JSON fragment.
+struct Block {
+    index: usize,
+    kind: Kind,
+    fragments: Option<String>,
+}
+
+enum Kind {
+    Text,
+    Thinking(Option<String>),
     ToolCall {
-        index: usize,
         step_index: Option<u64>,
         id: String,
         name: String,
-        initial_args: Option<Map<String, Value>>,
-        partial_json: Option<String>,
+        initial: Option<Map<String, Value>>,
     },
+}
+
+impl Block {
+    fn append(&mut self, delta: String, out: &mut Vec<AssistantEvent>) {
+        self.fragments.get_or_insert_default().push_str(&delta);
+        if delta.is_empty() {
+            return;
+        }
+        let index = self.index;
+        out.push(match self.kind {
+            Kind::Text => AssistantEvent::TextDelta { index, delta },
+            Kind::Thinking(_) => AssistantEvent::ThinkingDelta { index, delta },
+            Kind::ToolCall { .. } => {
+                AssistantEvent::ToolCallDelta { index, delta }
+            }
+        });
+    }
+
+    fn finish(self) -> AssistantEvent {
+        let Self {
+            index,
+            kind,
+            fragments,
+        } = self;
+        match kind {
+            Kind::Text => AssistantEvent::TextEnd {
+                index,
+                content: TextContent {
+                    text: fragments.unwrap_or_default(),
+                    text_signature: None,
+                },
+            },
+            Kind::Thinking(signature) => AssistantEvent::ThinkingEnd {
+                index,
+                content: ThinkingContent {
+                    thinking: fragments.unwrap_or_default(),
+                    thinking_signature: signature,
+                    redacted: None,
+                },
+            },
+            Kind::ToolCall {
+                id, name, initial, ..
+            } => {
+                let (arguments, arguments_error) = match (fragments, initial) {
+                    (Some(text), _) => crate::wire_json::arguments(&text),
+                    (None, Some(args)) => (args, None),
+                    (None, None) => (
+                        Map::new(),
+                        Some("Missing tool call arguments".to_owned()),
+                    ),
+                };
+                AssistantEvent::ToolCallEnd {
+                    index,
+                    tool_call: ToolCall {
+                        id,
+                        name,
+                        arguments,
+                        arguments_error,
+                    },
+                }
+            }
+        }
+    }
 }
 
 /// Incremental SSE parser for Google Interactions `createPerUserQuota`
@@ -38,7 +100,7 @@ pub struct InteractionsParser {
     response: Response,
     calls: HashSet<String>,
     steps: HashSet<u64>,
-    active: Option<ActiveBlock>,
+    active: Option<Block>,
     pending_signature: Option<String>,
     decoder: JsonEvents,
 }
@@ -61,7 +123,11 @@ impl InteractionsParser {
         let mut out = Vec::new();
         while !self.response.finished() {
             match self.decoder.next(&mut bytes) {
-                Ok(Some(event)) => self.handle_event(&event, &mut out),
+                Ok(Some(event)) => {
+                    if let Err(reason) = self.handle_event(&event, &mut out) {
+                        self.emit_error(reason, &mut out);
+                    }
+                }
                 Ok(None) => break,
                 Err(reason) => self.emit_error(reason, &mut out),
             }
@@ -93,178 +159,72 @@ impl InteractionsParser {
         self.response.fail(message, Class::Fatal, out);
     }
 
-    fn alloc_index(&mut self, out: &mut Vec<AssistantEvent>) -> usize {
-        self.close_active(out);
-        self.response.block()
-    }
-
-    fn set_thought_signature(&mut self, sig: &str) {
-        if let Some(ActiveBlock::Thinking { signature, .. }) = &mut self.active
-        {
-            *signature = Some(sig.to_owned());
-        } else {
-            self.pending_signature = Some(sig.to_owned());
-        }
+    fn kind(&self) -> Option<&Kind> {
+        self.active.as_ref().map(|block| &block.kind)
     }
 
     fn close_active(&mut self, out: &mut Vec<AssistantEvent>) {
-        let Some(block) = self.active.take() else {
-            return;
-        };
-        match block {
-            ActiveBlock::Text { index, text } => {
-                out.push(AssistantEvent::TextEnd {
-                    index,
-                    content: TextContent {
-                        text,
-                        text_signature: None,
-                    },
-                });
-            }
-            ActiveBlock::Thinking {
-                index,
-                thinking,
-                mut signature,
-            } => {
+        if let Some(block) = self.active.take() {
+            out.push(block.finish());
+        }
+    }
+
+    fn open(
+        &mut self,
+        mut kind: Kind,
+        out: &mut Vec<AssistantEvent>,
+    ) -> Result<&mut Block, &'static str> {
+        self.close_active(out);
+        let index = self.response.block();
+        out.push(match &mut kind {
+            Kind::Text => AssistantEvent::TextStart { index },
+            Kind::Thinking(signature) => {
                 if signature.is_none() {
-                    signature = self.pending_signature.take();
+                    *signature = self.pending_signature.take();
                 }
-                out.push(AssistantEvent::ThinkingEnd {
-                    index,
-                    content: ThinkingContent {
-                        thinking,
-                        thinking_signature: signature,
-                        redacted: None,
-                    },
-                });
+                AssistantEvent::ThinkingStart { index }
             }
-            ActiveBlock::ToolCall {
-                index,
-                id,
-                name,
-                initial_args,
-                partial_json,
-                ..
-            } => {
-                let (arguments, arguments_error) =
-                    match (partial_json, initial_args) {
-                        (Some(text), _) => crate::wire_json::arguments(&text),
-                        (None, Some(args)) => (args, None),
-                        (None, None) => (
-                            Map::new(),
-                            Some("Missing tool call arguments".to_owned()),
-                        ),
-                    };
-                out.push(AssistantEvent::ToolCallEnd {
+            Kind::ToolCall { id, name, .. } => {
+                if !self.calls.insert(id.clone()) {
+                    return Err("Duplicate Google function call ID");
+                }
+                AssistantEvent::ToolCallStart {
                     index,
-                    tool_call: ToolCall {
-                        id,
-                        name,
-                        arguments,
-                        arguments_error,
-                    },
-                });
+                    id: id.clone(),
+                    name: name.clone(),
+                }
             }
-        }
+        });
+        Ok(self.active.insert(Block {
+            index,
+            kind,
+            fragments: None,
+        }))
     }
 
-    fn start_text(&mut self, initial: &str, out: &mut Vec<AssistantEvent>) {
-        let index = self.alloc_index(out);
-        out.push(AssistantEvent::TextStart { index });
-        let mut text = String::new();
-        if !initial.is_empty() {
-            text.push_str(initial);
-            out.push(AssistantEvent::TextDelta {
-                index,
-                delta: initial.to_owned(),
-            });
-        }
-        self.active = Some(ActiveBlock::Text { index, text });
-    }
-
-    fn start_thinking(
+    fn handle_event<'a>(
         &mut self,
-        initial: &str,
-        signature: Option<String>,
+        event: &'a Value,
         out: &mut Vec<AssistantEvent>,
-    ) {
-        let index = self.alloc_index(out);
-        let sig = signature.or_else(|| self.pending_signature.take());
-        out.push(AssistantEvent::ThinkingStart { index });
-        let mut thinking = String::new();
-        if !initial.is_empty() {
-            thinking.push_str(initial);
-            out.push(AssistantEvent::ThinkingDelta {
-                index,
-                delta: initial.to_owned(),
-            });
-        }
-        self.active = Some(ActiveBlock::Thinking {
-            index,
-            thinking,
-            signature: sig,
-        });
-    }
-
-    fn start_tool_call(
-        &mut self,
-        id: String,
-        step_index: Option<u64>,
-        name: String,
-        args: Option<Map<String, Value>>,
-        out: &mut Vec<AssistantEvent>,
-    ) {
-        let index = self.alloc_index(out);
-        if !self.calls.insert(id.clone()) {
-            return self.emit_error("Duplicate Google function call ID", out);
-        }
-        out.push(AssistantEvent::ToolCallStart {
-            index,
-            id: id.clone(),
-            name: name.clone(),
-        });
-        self.active = Some(ActiveBlock::ToolCall {
-            index,
-            step_index,
-            id,
-            name,
-            initial_args: args,
-            partial_json: None,
-        });
-    }
-
-    fn handle_event(&mut self, event: &Value, out: &mut Vec<AssistantEvent>) {
-        let Some(event_type) = event
+    ) -> Result<(), &'a str> {
+        let kind = event
             .get("event_type")
             .or_else(|| event.get("type"))
             .and_then(Value::as_str)
-        else {
-            return self.emit_error("Missing Interactions event type", out);
-        };
+            .ok_or("Missing Interactions event type")?;
         let interaction = event.get("interaction");
         self.response.report(event, interaction, parse_usage);
-        // Only an interaction envelope can supply a bare id. Individual
-        // steps and transport events have their own independent identities.
-        let id = match interaction {
-            Some(value) => value.get("id"),
-            None if matches!(
-                event_type,
-                "interaction.start"
-                    | "interaction.created"
-                    | "interaction.completed"
-                    | "interaction.complete"
-            ) =>
-            {
-                event.get("id")
-            }
-            None => None,
+        // A bare id belongs to a generation only on its own envelope.
+        let id = match kind {
+            "interaction.start"
+            | "interaction.created"
+            | "interaction.completed"
+            | "interaction.complete" => interaction.unwrap_or(event).get("id"),
+            _ => interaction.and_then(|v| v.get("id")),
         };
-        if let Err(reason) = self.response.bind(id, event.get("interaction_id"))
-        {
-            return self.emit_error(reason, out);
-        }
+        self.response.bind(id, event.get("interaction_id"))?;
         self.response.accepted |= matches!(
-            event_type,
+            kind,
             "interaction.created"
                 | "interaction.start"
                 | "interaction.status_update"
@@ -272,266 +232,219 @@ impl InteractionsParser {
                 | "step.stop"
         );
         self.response.start(out);
-
-        // A new step cannot implicitly close a tool call. Incomplete
-        // interactions still report Length so the runner can diagnose it.
-        let open_call =
-            matches!(self.active, Some(ActiveBlock::ToolCall { .. }));
-        if event_type == "step.start" && open_call {
-            return self.emit_error("Unfinished Google function call", out);
-        }
-        // Google's step.start, step.delta and step.stop use the same
-        // numeric index (https://ai.google.dev/gemini-api/docs/streaming).
-        // Also accept older, consistently unindexed quota streams.
-        let wire_index = if matches!(
-            event_type,
-            "step.start" | "step.delta" | "step.stop"
-        ) {
-            match event.get("index") {
-                None => None,
-                Some(index) => {
-                    let Some(n) = index.as_u64() else {
-                        return self
-                            .emit_error("Invalid Google step index", out);
-                    };
-                    if event_type == "step.start" && !self.steps.insert(n) {
-                        return self
-                            .emit_error("Repeated Google step index", out);
-                    }
-                    Some(n)
-                }
-            }
-        } else {
-            None
-        };
-        if matches!(event_type, "step.delta" | "step.stop")
-            && let Some(ActiveBlock::ToolCall { step_index, .. }) = &self.active
-            && *step_index != wire_index
-        {
-            return self.emit_error("Google function call changed steps", out);
-        }
-
-        match event_type {
+        match kind {
             "error" => {
                 let error = event.get("error").unwrap_or(event);
                 self.response.error_code = error["status"]
                     .as_str()
                     .or_else(|| error["code"].as_str())
                     .map(str::to_owned)
-                    .or_else(|| {
-                        error.get("code")?.as_u64().map(|code| code.to_string())
-                    });
-                let msg = error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("Google Interactions stream failed");
-                self.emit_error(msg, out);
+                    .or_else(|| error["code"].as_u64().map(|n| n.to_string()));
+                return Err(error["message"]
+                    .as_str()
+                    .unwrap_or("Google Interactions stream failed"));
             }
-            "step.start" => {
-                let Some(step) = event.get("step").and_then(Value::as_object)
-                else {
-                    return self.emit_error("Malformed Interactions step", out);
-                };
-                match step.get("type").and_then(Value::as_str) {
-                    Some("thought") => {
-                        let sig = map_str(step, "signature");
-                        let initial = join_text_parts(step.get("summary"));
-                        if !matches!(
-                            self.active,
-                            Some(ActiveBlock::Thinking { .. })
-                        ) {
-                            self.start_thinking(&initial, sig, out);
-                        }
+            "step.start" | "step.delta" | "step.stop" => {
+                let index = self.step_index(kind, event)?;
+                match kind {
+                    "step.start" => {
+                        self.start_step(&event["step"], index, out)?
                     }
-                    Some("model_output") => {
-                        let initial = join_text_parts(step.get("content"));
-                        self.start_text(&initial, out);
-                    }
-                    Some("function_call") => {
-                        let Some(id) = map_str(step, "id")
-                            .filter(|s| !s.trim().is_empty())
-                        else {
-                            return self.emit_error(
-                                "Missing Google function call ID",
-                                out,
-                            );
-                        };
-                        let Some(name) = map_str(step, "name")
-                            .filter(|s| !s.trim().is_empty())
-                        else {
-                            return self.emit_error(
-                                "Missing Google function name",
-                                out,
-                            );
-                        };
-                        let args = match step.get("arguments") {
-                            None => None,
-                            Some(Value::Object(map)) => Some(map.clone()),
-                            Some(_) => return self.emit_error(
-                                "Google function arguments must be an object",
-                                out,
-                            ),
-                        };
-                        self.start_tool_call(id, wire_index, name, args, out);
-                    }
-                    _ => {}
+                    "step.delta" => self.delta(&event["delta"], out)?,
+                    _ => self.close_active(out),
                 }
-            }
-            "step.delta" => {
-                let Some(delta) = event.get("delta").and_then(Value::as_object)
-                else {
-                    return self
-                        .emit_error("Malformed Interactions delta", out);
-                };
-                let delta_type =
-                    delta.get("type").and_then(Value::as_str).unwrap_or("");
-                if open_call
-                    && !matches!(delta_type, "arguments" | "arguments_delta")
-                {
-                    return self
-                        .emit_error("Unfinished Google function call", out);
-                }
-                match delta_type {
-                    "text" => {
-                        let Some(text) =
-                            delta.get("text").and_then(Value::as_str)
-                        else {
-                            return self.emit_error(
-                                "Malformed Google text delta",
-                                out,
-                            );
-                        };
-                        if text.is_empty() {
-                            return;
-                        }
-                        if let Some(ActiveBlock::Text { index, text: acc }) =
-                            &mut self.active
-                        {
-                            acc.push_str(text);
-                            out.push(AssistantEvent::TextDelta {
-                                index: *index,
-                                delta: text.to_owned(),
-                            });
-                        } else {
-                            self.start_text(text, out);
-                        }
-                    }
-                    "thought" | "thought_summary" | "raw_thought" => {
-                        let text = extract_thought_delta(delta);
-                        if text.is_empty() {
-                            return;
-                        }
-                        if let Some(ActiveBlock::Thinking {
-                            index,
-                            thinking,
-                            ..
-                        }) = &mut self.active
-                        {
-                            thinking.push_str(&text);
-                            out.push(AssistantEvent::ThinkingDelta {
-                                index: *index,
-                                delta: text,
-                            });
-                        } else {
-                            self.start_thinking(&text, None, out);
-                        }
-                    }
-                    "thought_signature" => {
-                        if let Some(sig) = delta
-                            .get("signature")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                        {
-                            self.set_thought_signature(sig);
-                        }
-                    }
-                    "arguments" | "arguments_delta" => {
-                        let Some(frag) = delta
-                            .get("arguments")
-                            .or_else(|| delta.get("text"))
-                            .and_then(Value::as_str)
-                        else {
-                            return self.emit_error(
-                                "Google argument delta must be a string",
-                                out,
-                            );
-                        };
-                        let Some(ActiveBlock::ToolCall {
-                            index,
-                            partial_json,
-                            ..
-                        }) = &mut self.active
-                        else {
-                            return self.emit_error(
-                                "Google argument delta without a function call",
-                                out,
-                            );
-                        };
-                        partial_json.get_or_insert_default().push_str(frag);
-                        if !frag.is_empty() {
-                            out.push(AssistantEvent::ToolCallDelta {
-                                index: *index,
-                                delta: frag.to_owned(),
-                            });
-                        }
-                    }
-                    _ => {
-                        if let Some(sig) = delta
-                            .get("signature")
-                            .and_then(Value::as_str)
-                            .filter(|s| !s.is_empty())
-                            && delta.get("text").is_none()
-                        {
-                            self.set_thought_signature(sig);
-                        }
-                    }
-                }
-            }
-            "step.stop" => {
-                self.close_active(out);
             }
             "interaction.completed" | "interaction.complete" => {
-                let interaction = event.get("interaction").unwrap_or(event);
-                let status = interaction
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
-                if !status.eq_ignore_ascii_case("incomplete") {
-                    if crate::wire_json::has_failure_details(event)
-                        || crate::wire_json::has_failure_details(interaction)
-                    {
-                        return self.emit_error(
-                            "Successful interaction included failure details",
-                            out,
-                        );
-                    }
-                    if open_call {
-                        return self.emit_error(
-                            "Unfinished Google function call",
-                            out,
-                        );
-                    }
-                    if !(status.eq_ignore_ascii_case("completed")
-                        || (status.eq_ignore_ascii_case("requires_action")
-                            && !self.calls.is_empty()))
-                    {
-                        self.emit_error(
-                            "Unexpected Google interaction status",
-                            out,
-                        );
-                        return;
-                    }
-                }
-                self.close_active(out);
-                let reason = if status.eq_ignore_ascii_case("incomplete") {
-                    DoneReason::Length
-                } else {
-                    DoneReason::Stop
-                };
-                self.response.done(reason, !self.calls.is_empty(), out);
+                self.complete(event, interaction.unwrap_or(event), out)?;
             }
             _ => {}
         }
+        Ok(())
+    }
+
+    // A call must end on the same step on which it began. Older quota
+    // streams omit the index consistently. A new step never ends a call.
+    fn step_index(
+        &mut self,
+        kind: &str,
+        event: &Value,
+    ) -> Result<Option<u64>, &'static str> {
+        let starting = kind == "step.start";
+        if starting && matches!(self.kind(), Some(Kind::ToolCall { .. })) {
+            return Err("Unfinished Google function call");
+        }
+        let index = event
+            .get("index")
+            .map(|v| v.as_u64().ok_or("Invalid Google step index"))
+            .transpose()?;
+        if starting && index.is_some_and(|n| !self.steps.insert(n)) {
+            return Err("Repeated Google step index");
+        }
+        if let Some(Kind::ToolCall { step_index, .. }) = self.kind()
+            && *step_index != index
+        {
+            return Err("Google function call changed steps");
+        }
+        Ok(index)
+    }
+
+    fn start_step(
+        &mut self,
+        step: &Value,
+        index: Option<u64>,
+        out: &mut Vec<AssistantEvent>,
+    ) -> Result<(), &'static str> {
+        if !step.is_object() {
+            return Err("Malformed Interactions step");
+        }
+        match step["type"].as_str() {
+            Some("thought")
+                if !matches!(self.kind(), Some(Kind::Thinking(_))) =>
+            {
+                let sig = step["signature"].as_str().map(str::to_owned);
+                self.open(Kind::Thinking(sig), out)?
+                    .append(join_text_parts(&step["summary"]), out);
+            }
+            Some("model_output") => {
+                self.open(Kind::Text, out)?
+                    .append(join_text_parts(&step["content"]), out);
+            }
+            Some("function_call") => {
+                let field = |key: &str| {
+                    step[key]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned)
+                };
+                let id =
+                    field("id").ok_or("Missing Google function call ID")?;
+                let name =
+                    field("name").ok_or("Missing Google function name")?;
+                let initial = match step.get("arguments") {
+                    None => None,
+                    Some(Value::Object(args)) => Some(args.clone()),
+                    _ => {
+                        return Err(
+                            "Google function arguments must be an object",
+                        );
+                    }
+                };
+                self.open(
+                    Kind::ToolCall {
+                        step_index: index,
+                        id,
+                        name,
+                        initial,
+                    },
+                    out,
+                )?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn delta(
+        &mut self,
+        delta: &Value,
+        out: &mut Vec<AssistantEvent>,
+    ) -> Result<(), &'static str> {
+        if !delta.is_object() {
+            return Err("Malformed Interactions delta");
+        }
+        let kind = delta["type"].as_str().unwrap_or("");
+        let call = matches!(self.kind(), Some(Kind::ToolCall { .. }));
+        let fragment = match kind {
+            "arguments" | "arguments_delta" => {
+                let text = delta
+                    .get("arguments")
+                    .unwrap_or(&delta["text"])
+                    .as_str()
+                    .ok_or("Google argument delta must be a string")?;
+                if !call {
+                    return Err(
+                        "Google argument delta without a function call",
+                    );
+                }
+                text.to_owned()
+            }
+            _ if call => return Err("Unfinished Google function call"),
+            "text" => {
+                let text = delta["text"]
+                    .as_str()
+                    .ok_or("Malformed Google text delta")?;
+                if text.is_empty() {
+                    return Ok(());
+                }
+                if !matches!(self.kind(), Some(Kind::Text)) {
+                    self.open(Kind::Text, out)?;
+                }
+                text.to_owned()
+            }
+            "thought" | "thought_summary" | "raw_thought" => {
+                let text = extract_thought_delta(delta);
+                if text.is_empty() {
+                    return Ok(());
+                }
+                if !matches!(self.kind(), Some(Kind::Thinking(_))) {
+                    self.open(Kind::Thinking(None), out)?;
+                }
+                text
+            }
+            _ => {
+                if (kind == "thought_signature" || delta.get("text").is_none())
+                    && let Some(sig) =
+                        delta["signature"].as_str().filter(|s| !s.is_empty())
+                {
+                    let slot = match &mut self.active {
+                        Some(Block {
+                            kind: Kind::Thinking(signature),
+                            ..
+                        }) => signature,
+                        _ => &mut self.pending_signature,
+                    };
+                    *slot = Some(sig.to_owned());
+                }
+                return Ok(());
+            }
+        };
+        self.active
+            .as_mut()
+            .expect("open block")
+            .append(fragment, out);
+        Ok(())
+    }
+
+    fn complete(
+        &mut self,
+        event: &Value,
+        interaction: &Value,
+        out: &mut Vec<AssistantEvent>,
+    ) -> Result<(), &'static str> {
+        let status = interaction["status"].as_str().unwrap_or("");
+        // A truncated interaction ends with Length even mid-call.
+        let reason = if status.eq_ignore_ascii_case("incomplete") {
+            DoneReason::Length
+        } else {
+            if crate::wire_json::has_failure_details(event)
+                || crate::wire_json::has_failure_details(interaction)
+            {
+                return Err("Successful interaction included failure details");
+            }
+            if matches!(self.kind(), Some(Kind::ToolCall { .. })) {
+                return Err("Unfinished Google function call");
+            }
+            if !(status.eq_ignore_ascii_case("completed")
+                || (status.eq_ignore_ascii_case("requires_action")
+                    && !self.calls.is_empty()))
+            {
+                return Err("Unexpected Google interaction status");
+            }
+            DoneReason::Stop
+        };
+        self.close_active(out);
+        self.response.done(reason, !self.calls.is_empty(), out);
+        Ok(())
     }
 }
 
@@ -564,36 +477,22 @@ impl SseParser for InteractionsParser {
     }
 }
 
-fn map_str(map: &Map<String, Value>, key: &str) -> Option<String> {
-    map.get(key).and_then(Value::as_str).map(ToOwned::to_owned)
+fn join_text_parts(value: &Value) -> String {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["text"].as_str())
+        .collect()
 }
 
-fn join_text_parts(value: Option<&Value>) -> String {
-    let Some(arr) = value.and_then(Value::as_array) else {
-        return String::new();
-    };
-    arr.iter()
-        .filter_map(|item| item.get("text").and_then(Value::as_str))
-        .collect::<Vec<_>>()
-        .join("")
-}
-
-fn extract_thought_delta(delta: &Map<String, Value>) -> String {
-    if let Some(text) = delta.get("text").and_then(Value::as_str) {
-        return text.to_owned();
-    }
-    if let Some(content) = delta.get("content") {
-        if let Some(s) = content.as_str() {
-            return s.to_owned();
-        }
-        if content.is_array() {
-            return join_text_parts(Some(content));
-        }
-        if let Some(s) = content.get("text").and_then(Value::as_str) {
-            return s.to_owned();
-        }
-    }
-    String::new()
+fn extract_thought_delta(delta: &Value) -> String {
+    let content = &delta["content"];
+    delta["text"]
+        .as_str()
+        .or_else(|| content.as_str())
+        .or_else(|| content["text"].as_str())
+        .map_or_else(|| join_text_parts(content), str::to_owned)
 }
 
 fn parse_usage(usage: &Value) -> Usage {
