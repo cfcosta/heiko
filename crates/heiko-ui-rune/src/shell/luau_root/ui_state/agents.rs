@@ -22,19 +22,16 @@ use heiko_ui_client::bridge::state::agents::{
     NoticeTarget,
     WakePlacement,
 };
-use heiko_ui_plugin::{
-    agents::{AgentId, NoticeKind},
-    wire_dto::agents::{
-        AgentData,
-        OverviewData,
-        PLUGIN as AGENTS_PLUGIN,
-        ScheduledData,
-        StatusData,
-        TriggerData,
-        TriggerKindData,
-        VersionData,
-        WhenData,
-    },
+use heiko_ui_plugin::agents::{
+    Agent,
+    AgentId,
+    NAME as AGENTS_PLUGIN,
+    NoticeKind,
+    Overview,
+    Scheduled,
+    Status as AgentStatus,
+    Version,
+    When,
 };
 use heiko_ui_state::{
     route::Route,
@@ -124,31 +121,22 @@ fn secs_to_ms(secs: i64) -> i64 {
     secs.saturating_mul(1000)
 }
 
-fn status_str(status: &StatusData) -> &'static str {
+fn status_str(status: &AgentStatus) -> &'static str {
     match status {
-        StatusData::Working => "working",
-        StatusData::Waiting => "waiting",
-        StatusData::Paused => "paused",
-        StatusData::AtCap => "at_cap",
-        StatusData::Broken { .. } => "broken",
+        AgentStatus::Working => "working",
+        AgentStatus::Waiting => "waiting",
+        AgentStatus::Paused => "paused",
+        AgentStatus::AtCap => "at_cap",
+        AgentStatus::Broken { .. } => "broken",
     }
 }
 
-fn allowance_meter(used_today: u64, cap_today: u64) -> (String, u32) {
-    let share = ph::agent_used_share(used_today, cap_today);
+fn allowance_meter(share: f32) -> (String, u32) {
     let lit = (share * ALLOWANCE_BARS as f32).round() as u32;
     (
         format!("{:.0}%", share * 100.0),
         if share > 0.0 { lit.max(1) } else { 0 },
     )
-}
-
-fn waits_on_you(agent: &AgentData) -> usize {
-    agent.notices.len()
-        + usize::from(matches!(
-            agent.status,
-            StatusData::AtCap | StatusData::Broken { .. }
-        ))
 }
 
 fn events_label(count: usize) -> String {
@@ -194,16 +182,16 @@ fn capture_agents_overview(
     if !is_overview_route(ws) {
         return None;
     }
-    let overview = ph::read_overview(ws).unwrap_or_default();
-    let mut rows = Vec::with_capacity(overview.agents.len().min(64));
+    let agents = ph::read_overview(ws).map_or(&[][..], |x| x.agents.as_slice());
+    let mut rows = Vec::with_capacity(agents.len());
     let mut waits = 0usize;
 
-    for agent in overview.agents.iter().take(64) {
+    for agent in agents {
         let owner = agent.id.scope();
         let chat_run_id = live_chat_run(ws, owner, agent.chat.as_deref());
         let status = status_str(&agent.status);
         let can_allow_more = status == "at_cap";
-        waits = waits.saturating_add(waits_on_you(agent));
+        waits = waits.saturating_add(agent.waits_on_you());
 
         let id = agent.id.to_string();
         let revision = digest((
@@ -215,18 +203,13 @@ fn capture_agents_overview(
             agent.cap_today,
             agent.queued,
         ));
-        let next_wake = agent
-            .triggers
-            .iter()
-            .filter_map(|t| t.next)
-            .chain(agent.scheduled.iter().map(|s| s.next))
-            .min();
+        let next_wake = agent.next();
         let caption = match (&agent.status, next_wake) {
-            (StatusData::Working, _) => Some(events_label(agent.queued)),
-            (StatusData::Paused | StatusData::AtCap, _) => {
+            (AgentStatus::Working, _) => Some(events_label(agent.queued)),
+            (AgentStatus::Paused | AgentStatus::AtCap, _) => {
                 Some(format!("{} waiting", events_label(agent.queued)))
             }
-            (StatusData::Waiting, Some(_)) => Some("scheduled".to_owned()),
+            (AgentStatus::Waiting, Some(_)) => Some("scheduled".to_owned()),
             _ => None,
         };
         let wakes = agent
@@ -234,13 +217,13 @@ fn capture_agents_overview(
             .iter()
             .take(8)
             .map(|t| AgentWakeChip {
-                kind: ph::agent_trigger_kind_label(&t.kind),
-                label: display(&ph::agent_trigger_label(&t.kind), 120),
+                kind: t.kind_label(),
+                label: display(&t.label(), 120),
                 error: t.error.is_some(),
             })
             .collect();
         let (allowance_percent, allowance_lit) =
-            allowance_meter(agent.used_today, agent.cap_today);
+            allowance_meter(agent.used_share());
         let last_line = agent.last.as_ref().map(|l| display(&l.line, 160));
         let last_at_ms = agent.last.as_ref().map(|l| secs_to_ms(l.at));
         let has_chat = chat_run_id.is_some();
@@ -251,7 +234,7 @@ fn capture_agents_overview(
             name: display(&agent.name, 80),
             purpose: display(&agent.purpose, 240),
             status,
-            status_label: ph::agent_status_label(&agent.status),
+            status_label: agent.status.label(),
             caption,
             sandbox_warning: agent.sandbox.as_deref().map(|w| display(w, 200)),
             wakes,
@@ -313,16 +296,14 @@ pub(crate) fn live_notice(
         if agent.is_some_and(|id| id != target.agent) {
             return None;
         }
-        let author = ph::read_overview(ws)?
-            .agents
-            .into_iter()
-            .find(|a| a.id == target.agent)?;
+        let author = ph::read_overview(ws)?.owner(target.agent.scope())?;
         Some(
             author
                 .notices
-                .into_iter()
+                .iter()
                 .find(|n| n.id == target.notice_id)?
-                .kind,
+                .kind
+                .clone(),
         )
     })
 }
@@ -337,11 +318,11 @@ fn capture_agents_notices_workspace(
     let mut notices = Vec::new();
     for agent in overview
         .agents
-        .into_iter()
+        .iter()
         .filter(|a| filter.is_none_or(|id| id == a.id))
     {
-        waiting_count += waits_on_you(&agent);
-        for notice in agent.notices {
+        waiting_count += agent.waits_on_you();
+        for notice in &agent.notices {
             let target = NoticeTarget {
                 agent: agent.id,
                 notice_id: notice.id,
@@ -354,7 +335,7 @@ fn capture_agents_notices_workspace(
                     }
                     None => (false, None),
                 };
-            let body = match notice.kind {
+            let body = match &notice.kind {
                 NoticeKind::Note => NoticeBody::Note,
                 NoticeKind::Choices { choices } => NoticeBody::Choices {
                     choices: choices.as_slice().to_vec(),
@@ -369,7 +350,7 @@ fn capture_agents_notices_workspace(
             notices.push(AgentNoticeRow {
                 target,
                 agent_name: agent.name.clone(),
-                text: notice.text,
+                text: notice.text.clone(),
                 body,
                 pending,
                 error,
@@ -439,7 +420,7 @@ fn parse_event_card(text: &str) -> Option<AgentEventCard> {
     })
 }
 
-fn project_versions(versions: &[VersionData]) -> Vec<AgentVersionRow> {
+fn project_versions(versions: &[Version]) -> Vec<AgentVersionRow> {
     versions
         .iter()
         .take(16)
@@ -464,18 +445,15 @@ fn project_versions(versions: &[VersionData]) -> Vec<AgentVersionRow> {
 
 pub(crate) fn live_panel_run_and_agent(
     ws: &HeadlessWorkspace,
-) -> Option<(&RunView, AgentData)> {
+) -> Option<(&RunView, &Agent)> {
     let Route::Run(run_id) = ws.route() else {
         return None;
     };
     if ws.synced.is_closed(run_id) {
         return None;
     }
-    let live_run = ws.synced.runs.iter().find(|r| r.id == *run_id)?;
-    let agent = ph::read_overview(ws)?
-        .agents
-        .into_iter()
-        .find(|entry| entry.id.scope() == live_run.project)?;
+    let live_run = ws.owned_run(run_id)?;
+    let agent = ph::read_overview(ws)?.owner(live_run.project)?;
     Some((live_run, agent))
 }
 
@@ -485,8 +463,8 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
     let status = status_str(&agent.status);
     let paused = status == "paused";
     let (allowance_percent, allowance_lit) =
-        allowance_meter(agent.used_today, agent.cap_today);
-    let waits = waits_on_you(&agent);
+        allowance_meter(agent.used_share());
+    let waits = agent.waits_on_you();
     let versions = project_versions(&agent.versions);
     let mut latest_events: Vec<AgentEventCard> = live_run
         .items
@@ -502,11 +480,12 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
     let sandbox_warning =
         agent.sandbox.as_deref().and_then(sanitize_panel_diagnostic);
     let broken_error = match &agent.status {
-        StatusData::Broken { error } => sanitize_panel_diagnostic(error),
+        AgentStatus::Broken { error } => sanitize_panel_diagnostic(error),
         _ => None,
     };
-    let model = display(&agent.model, 80);
-    let effort = display(&agent.effort, 32);
+    let model =
+        display(agent.settings.model.as_deref().unwrap_or("Default"), 80);
+    let effort = agent.settings.effort.as_str().to_owned();
 
     let revision = digest((
         run_str,
@@ -528,9 +507,9 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
         revision,
         run_id: run_str.to_owned(),
         agent: agent.id.to_string(),
-        agent_name: agent.name,
+        agent_name: agent.name.clone(),
         status,
-        status_label: ph::agent_status_label(&agent.status),
+        status_label: agent.status.label(),
         model,
         effort,
         queued: agent.queued,
@@ -555,8 +534,8 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
 
 pub(crate) fn wakes_active_placement<'a>(
     ws: &HeadlessWorkspace,
-    overview: &'a OverviewData,
-) -> Option<(WakePlacement, &'a AgentData)> {
+    overview: &'a Overview,
+) -> Option<(WakePlacement, &'a Agent)> {
     if let Some(params) =
         plugin_route_params(ws, AGENTS_PLUGIN, AGENTS_OVERVIEW_PAGE)
         && params.get(SECTION_PARAM).map(String::as_str) == Some(WAKES_SECTION)
@@ -576,20 +555,10 @@ pub(crate) fn wakes_active_placement<'a>(
     ))
 }
 
-fn trigger_connection(trigger: &TriggerData) -> Option<&'static str> {
-    let watch = matches!(trigger.kind, TriggerKindData::Mcp { .. });
-    trigger.live.map(|open| match (watch, open) {
-        (false, true) => "open",
-        (false, false) => "closed",
-        (true, true) => "watching",
-        (true, false) => "not watching",
-    })
-}
-
-pub(crate) fn scheduled_note(scheduled: &ScheduledData) -> Option<String> {
+pub(crate) fn scheduled_note(scheduled: &Scheduled) -> Option<String> {
     let repeating = match &scheduled.when {
-        WhenData::Once => None,
-        WhenData::Repeat(cadence) => Some(cadence.label()),
+        When::Once => None,
+        When::Repeat(cadence) => Some(cadence.label()),
     };
     let text = match (repeating, scheduled.note.trim().is_empty()) {
         (Some(w), true) => w,
@@ -612,7 +581,7 @@ fn capture_agent_wakes(
     ws: &HeadlessWorkspace,
 ) -> Option<AgentWakesState> {
     let overview = ph::read_overview(ws)?;
-    let (placement, agent) = wakes_active_placement(ws, &overview)?;
+    let (placement, agent) = wakes_active_placement(ws, overview)?;
 
     let total_count =
         agent.triggers.len().saturating_add(agent.scheduled.len());
@@ -624,9 +593,9 @@ fn capture_agent_wakes(
     for t in agent.triggers.iter().take(limit) {
         triggers.push(AgentTriggerRow {
             name: display(&t.name, 80),
-            kind_label: ph::agent_trigger_kind_label(&t.kind),
-            label: clipped(&ph::agent_trigger_label(&t.kind), room),
-            connection: trigger_connection(t),
+            kind_label: t.kind_label(),
+            label: clipped(&t.label(), room),
+            connection: t.connection(),
             live: t.live,
             next_ms: t.next.map(secs_to_ms),
             last_ms: t.last.map(secs_to_ms),
@@ -642,7 +611,7 @@ fn capture_agent_wakes(
             id: item.id,
             agent: agent.id,
             name: item.name.clone(),
-            repeats: matches!(item.when, WhenData::Repeat(_)),
+            repeats: matches!(item.when, When::Repeat(_)),
             note: scheduled_note(item).map(|text| display(&text, 240)),
             cancellation: state
                 .cancellations

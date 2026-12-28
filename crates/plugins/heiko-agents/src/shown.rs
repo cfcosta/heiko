@@ -1,7 +1,7 @@
 //! How every interface words an agent: its state, what wakes it, and
 //! when, said relative to now so no window needs the host's time zone.
 
-use crate::{Agent, Status, Trigger, TriggerKind, valid_name};
+use crate::valid_name;
 
 /// Now, in seconds since the epoch.
 pub fn now() -> i64 {
@@ -23,112 +23,6 @@ pub fn relative(at: i64, now: i64) -> String {
         -59..=59 => "now".to_owned(),
         60.. => format!("in {}", span(gap)),
         _ => format!("{} ago", span(-gap)),
-    }
-}
-
-impl Status {
-    /// The state in a word or two, as its pill says it.
-    pub fn label(&self) -> &'static str {
-        match self {
-            Status::Waiting => "waiting",
-            Status::Working => "working",
-            Status::Paused => "paused",
-            Status::AtCap => "at its cap",
-            Status::Broken { .. } => "broken",
-        }
-    }
-}
-
-impl Agent {
-    /// Whether it waits on the person: it spent its day, nothing loads
-    /// to wake it, or it left them a note or a question.
-    pub fn needs_you(&self) -> bool {
-        self.waits_on_you() > 0
-    }
-
-    /// How many things of its wait on the person: its notes and
-    /// questions, and its state when it spent its day or nothing loads.
-    pub fn waits_on_you(&self) -> usize {
-        let state =
-            matches!(self.status, Status::AtCap | Status::Broken { .. });
-        self.notices.len() + usize::from(state)
-    }
-
-    /// When the first of its triggers, or of what it scheduled itself,
-    /// fires next, if any says.
-    pub fn next(&self) -> Option<i64> {
-        self.triggers
-            .iter()
-            .filter_map(|trigger| trigger.next)
-            .chain(self.scheduled.iter().map(|scheduled| scheduled.next))
-            .min()
-    }
-
-    /// The share of today's cap it used, from 0 to 1.
-    pub fn used_share(&self) -> f32 {
-        if self.cap_today == 0 {
-            return 1.0;
-        }
-        (self.used_today as f64 / self.cap_today as f64).min(1.0) as f32
-    }
-
-    /// Its command triggers: `/command`, with the hint after it.
-    pub fn commands(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
-        self.triggers
-            .iter()
-            .filter_map(|trigger| match &trigger.kind {
-                TriggerKind::Command { command, hint } => {
-                    Some((command.as_str(), hint.as_deref()))
-                }
-                _ => None,
-            })
-    }
-}
-
-impl Trigger {
-    /// What wakes it, in a few words: `every 15m`, `09:00 Mon Fri`,
-    /// `/triage <number>`.
-    pub fn label(&self) -> String {
-        match &self.kind {
-            TriggerKind::Schedule(cadence) => cadence.label(),
-            TriggerKind::Command { command, hint } => match hint {
-                Some(hint) => format!("/{command} {hint}"),
-                None => format!("/{command}"),
-            },
-            TriggerKind::Poll(crate::Poll { source, every, .. }) => {
-                format!("{source} every {every}")
-            }
-            TriggerKind::Stream(stream) => stream.url.clone(),
-            TriggerKind::Mcp(crate::Resource { server, uri }) => {
-                format!("{server} {uri}")
-            }
-            TriggerKind::Message => "messages from agents".to_owned(),
-        }
-    }
-
-    /// For a stream, whether it is open, in a word: `open` or `closed`;
-    /// for an `mcp` trigger, whether its server is watched for changes:
-    /// `watching` or `not watching`.
-    pub fn connection(&self) -> Option<&'static str> {
-        let watch = matches!(self.kind, TriggerKind::Mcp(_));
-        self.live.map(|open| match (watch, open) {
-            (false, true) => "open",
-            (false, false) => "closed",
-            (true, true) => "watching",
-            (true, false) => "not watching",
-        })
-    }
-
-    /// Its kind, as a tag says it.
-    pub fn kind_label(&self) -> &'static str {
-        match self.kind {
-            TriggerKind::Schedule { .. } => "schedule",
-            TriggerKind::Command { .. } => "command",
-            TriggerKind::Poll(_) => "poll",
-            TriggerKind::Stream(_) => "stream",
-            TriggerKind::Mcp(_) => "mcp",
-            TriggerKind::Message => "message",
-        }
     }
 }
 

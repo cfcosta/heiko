@@ -7,7 +7,6 @@ use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
 use heiko_ui_plugin::{
     client_surface::{InputKind, InputSlot},
     tree::Node,
-    wire_dto::agents::{StatusData, TriggerKindData},
 };
 use heiko_ui_state::{
     plugins::Origin,
@@ -366,55 +365,11 @@ pub(super) fn draw_scoped_plugin_node(
 
 pub(super) fn read_overview(
     workspace: &HeadlessWorkspace,
-) -> Option<heiko_ui_plugin::wire_dto::agents::OverviewData> {
-    let raw = workspace
+) -> Option<&heiko_ui_plugin::agents::Overview> {
+    workspace
         .synced
         .catalog
         .plugin_data
-        .get(heiko_ui_plugin::wire_dto::agents::PLUGIN)?;
-    serde_json::from_value(raw.json().clone()).ok()
-}
-
-pub(super) fn agent_status_label(status: &StatusData) -> &'static str {
-    match status {
-        StatusData::Working => "working",
-        StatusData::Waiting => "waiting",
-        StatusData::Paused => "paused",
-        StatusData::AtCap => "at its cap",
-        StatusData::Broken { .. } => "broken",
-    }
-}
-
-pub(super) fn agent_used_share(used_today: u64, cap_today: u64) -> f32 {
-    if cap_today == 0 {
-        return 1.0;
-    }
-    (used_today as f64 / cap_today as f64).min(1.0) as f32
-}
-
-pub(super) fn agent_trigger_kind_label(kind: &TriggerKindData) -> &'static str {
-    match kind {
-        TriggerKindData::Schedule(_) => "schedule",
-        TriggerKindData::Command { .. } => "command",
-        TriggerKindData::Poll { .. } => "poll",
-        TriggerKindData::Stream { .. } => "stream",
-        TriggerKindData::Mcp { .. } => "mcp",
-        TriggerKindData::Message => "message",
-    }
-}
-
-pub(super) fn agent_trigger_label(kind: &TriggerKindData) -> String {
-    match kind {
-        TriggerKindData::Schedule(cadence) => cadence.label(),
-        TriggerKindData::Command { command, hint } => match hint {
-            Some(hint) if !hint.is_empty() => format!("/{command} {hint}"),
-            _ => format!("/{command}"),
-        },
-        TriggerKindData::Poll { source, every } => {
-            format!("{source} every {every}")
-        }
-        TriggerKindData::Stream { url } => url.clone(),
-        TriggerKindData::Mcp { server, uri } => format!("{server} {uri}"),
-        TriggerKindData::Message => "messages from agents".to_owned(),
-    }
+        .get(heiko_ui_plugin::agents::NAME)
+        .map(|value| value.get())
 }

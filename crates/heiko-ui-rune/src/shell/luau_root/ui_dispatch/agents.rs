@@ -13,9 +13,15 @@ use heiko_ui_client::bridge::state::agents::{
     WakePlacement,
 };
 use heiko_ui_plugin::{
-    agents::{AgentId, NoticeKind, ScheduleId},
+    agents::{
+        Agent,
+        AgentId,
+        NAME as AGENTS_PLUGIN,
+        NoticeKind,
+        ScheduleId,
+        Status as AgentStatus,
+    },
     client_surface::{OperationId, PluginActionFinished},
-    wire_dto::agents::{PLUGIN as AGENTS_PLUGIN, StatusData},
 };
 use serde_json::json;
 
@@ -38,11 +44,10 @@ pub(super) fn apply(
     match command {
         // 1. agents_overview
         C::AgentsOverviewOpenChat { id } => {
-            if let Some(agent) = find_overview_agent(state, id) {
-                let project = agent.id.scope();
-                let chat = state.with_workspace(|ws| {
-                    st::live_chat_run(ws, project, agent.chat.as_deref())
-                });
+            if let Some(chat) = state.with_workspace(|ws| {
+                let agent = overview_agent(ws, id)?;
+                Some(st::live_chat_run(ws, id.scope(), agent.chat.as_deref()))
+            }) {
                 if let Some(chat) = chat {
                     let run_id = RunId(chat.into());
                     state.update_workspace(|ws| ((), ws.open_active(&run_id)));
@@ -50,20 +55,17 @@ pub(super) fn apply(
                     ph::emit_plugin_act(
                         state,
                         AGENTS_PLUGIN,
-                        json!({"act":"chat","agent":agent.id}),
+                        json!({"act":"chat","agent":id}),
                     );
                 }
             }
         }
         C::AgentsOverviewOpenSettings { id } => {
-            if let Some(agent) = find_overview_agent(state, id) {
+            if state.with_workspace(|ws| overview_agent(ws, id).is_some()) {
                 cx.nav_plugin(
                     AGENTS_PLUGIN,
                     "settings",
-                    BTreeMap::from([(
-                        "agent".to_owned(),
-                        agent.id.to_string(),
-                    )]),
+                    BTreeMap::from([("agent".to_owned(), id.to_string())]),
                 );
             }
         }
@@ -73,13 +75,15 @@ pub(super) fn apply(
             }
         }
         C::AgentsOverviewAllowMore { id } => {
-            if let Some(agent) = find_overview_agent(state, id)
-                && matches!(agent.status, StatusData::AtCap)
-            {
+            if state.with_workspace(|ws| {
+                overview_agent(ws, id).is_some_and(|agent| {
+                    matches!(agent.status, AgentStatus::AtCap)
+                })
+            }) {
                 ph::emit_plugin_act(
                     state,
                     AGENTS_PLUGIN,
-                    json!({ "act": "allow_more", "agent": agent.id }),
+                    json!({ "act": "allow_more", "agent": id }),
                 );
             }
         }
@@ -192,21 +196,13 @@ pub(super) fn apply(
 // 1. agents_overview
 // ---------------------------------------------------------------------------
 
-fn find_overview_agent(
-    state: &RuneShellState,
+fn overview_agent(
+    ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
     id: AgentId,
-) -> Option<heiko_ui_plugin::wire_dto::agents::AgentData> {
-    state.with_workspace(|ws| {
-        if !st::is_overview_route(ws) {
-            return None;
-        }
-        ph::read_overview(ws)?
-            .agents
-            .into_iter()
-            .find(|agent| agent.id == id)
-    })
+) -> Option<&Agent> {
+    st::is_overview_route(ws).then_some(())?;
+    ph::read_overview(ws)?.owner(id.scope())
 }
-
 // ---------------------------------------------------------------------------
 // 2. agents_notices
 // ---------------------------------------------------------------------------
@@ -292,9 +288,9 @@ fn apply_agent_panel_act(
             return None;
         }
         match act {
-            "pause" => !matches!(live.status, StatusData::Paused),
-            "resume" => matches!(live.status, StatusData::Paused),
-            "allow_more" => matches!(live.status, StatusData::AtCap),
+            "pause" => !matches!(live.status, AgentStatus::Paused),
+            "resume" => matches!(live.status, AgentStatus::Paused),
+            "allow_more" => matches!(live.status, AgentStatus::AtCap),
             _ => false,
         }
         .then_some(())
@@ -317,16 +313,13 @@ pub(crate) type Cancellations = BTreeMap<Target, Cancellation>;
 
 fn live_wakes(
     state: &RuneShellState,
-    accepts: impl FnOnce(
-        WakePlacement,
-        &heiko_ui_plugin::wire_dto::agents::AgentData,
-    ) -> bool,
+    accepts: impl FnOnce(WakePlacement, &Agent) -> bool,
 ) -> bool {
     state.with_workspace(|ws| {
         let Some(overview) = ph::read_overview(ws) else {
             return false;
         };
-        st::wakes_active_placement(ws, &overview)
+        st::wakes_active_placement(ws, overview)
             .is_some_and(|(placement, live)| accepts(placement, live))
     })
 }

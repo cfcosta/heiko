@@ -1,0 +1,417 @@
+//! The same overview is published by the host, cached by each client,
+//! and consumed by agent screens and settings.
+
+use heiko_ai::responses::request::ReasoningEffort;
+use heiko_clock::{Interval, ScheduleCadence};
+use serde::{Deserialize, Serialize};
+
+use super::{AgentId, Notice, Scheduled};
+use crate::luau::TestResult;
+
+/// The host plugin's name, for both its halves.
+pub const NAME: &str = "heiko-agents";
+
+/// The model a new agent starts on: the plan's newest `luna`, its small
+/// and cheap family, or the plan's first model when it has none.
+pub fn default_model() -> String {
+    let plan = heiko_ai::model::plan_models();
+    plan.iter()
+        .find(|model| {
+            heiko_ai::model::family_version(&model.id)
+                .is_some_and(|(family, _)| family == "luna")
+        })
+        .or(plan.first())
+        .map_or_else(|| "gpt-6-luna".to_owned(), |model| model.id.clone())
+}
+
+/// The model a new agent starts on given live provider `models`: prefers
+/// the first [`crate::provider::ModelTier::Fast`] model, then
+/// the first available model, falling back to [`default_model`] when no
+/// live models are reported.
+pub fn default_model_in(models: &[crate::provider::ModelOption]) -> String {
+    models
+        .iter()
+        .find(|model| model.tier == Some(crate::provider::ModelTier::Fast))
+        .or_else(|| models.first())
+        .map(|model| model.id.clone())
+        .unwrap_or_else(default_model)
+}
+
+/// What wakes an agent, as its `src/agent.luau` declares it, with when it
+/// last fired and when it fires next.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Trigger {
+    /// Its key in `triggers`: what events from it are named by.
+    pub name: String,
+    pub kind: TriggerKind,
+    /// When it last fired, in seconds since the epoch.
+    #[serde(default)]
+    pub last: Option<i64>,
+    /// When it fires next, for a schedule or a poll.
+    #[serde(default)]
+    pub next: Option<i64>,
+    /// Why it did not fire when it last tried: a poll whose request or
+    /// whose `key` failed, a stream that lost its connection or whose
+    /// `parse` failed.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// For a stream, whether its connection is open now.
+    #[serde(default)]
+    pub live: Option<bool>,
+}
+
+/// What a poll trigger calls on each interval.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum PollSource {
+    /// A tool call, with optional JSON arguments.
+    Tool {
+        name: String,
+        args: Option<serde_json::Value>,
+    },
+    /// An HTTP request spec, its secrets as markers (`{ "$secret": name }`).
+    Http(serde_json::Value),
+}
+
+/// A poll has one source and one bounded interval. Only this variant can
+/// be scheduled for polling or held in the poll cursor.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Poll {
+    pub source: String,
+    pub every: Interval,
+    pub poll: PollSource,
+}
+
+/// A stream declaration and the credentials to resolve when it opens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stream {
+    pub url: String,
+    #[serde(default)]
+    pub via: StreamVia,
+    /// Sent as it opens. Secrets are markers (`{ "$secret": name }`).
+    pub headers: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Resource {
+    pub server: String,
+    pub uri: String,
+}
+
+/// What wakes an agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TriggerKind {
+    /// Every interval (`every = "15m"`), or at a local time
+    /// (`at = "09:00"`) on some days of the week.
+    Schedule(ScheduleCadence),
+    /// `/<command> args` in any composer.
+    Command {
+        command: String,
+        hint: Option<String>,
+    },
+    /// A tool or an HTTP request, every interval, once per new item.
+    /// `source` names it for a person; `poll` is what the host calls.
+    Poll(Poll),
+    /// A stream it keeps open: server-sent events or a websocket. Its
+    /// `parse` turns each frame into an event, or into nothing.
+    Stream(Stream),
+    /// An MCP server's resource, through `resources/subscribe`.
+    Mcp(Resource),
+    /// Another agent's messages.
+    Message,
+}
+
+/// What a stream trigger reads.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamVia {
+    /// Server-sent events (`text/event-stream`), over HTTP.
+    #[default]
+    Sse,
+    /// A websocket's messages.
+    Websocket,
+}
+
+/// A version of an agent's `src/agent.luau`: a commit of its trunk.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Version {
+    pub commit: String,
+    /// The commit's first line.
+    pub summary: String,
+    pub tests: Vec<TestResult>,
+    /// Whether it is the version whose triggers fire.
+    pub live: bool,
+    /// Why it never went live: it did not load, or its tests failed.
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// Where an agent stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Status {
+    /// Waiting for what wakes it.
+    Waiting,
+    /// A turn of its conversation is going.
+    Working,
+    /// The person paused it: events queue, no turn starts.
+    Paused,
+    /// It used its day's cap: events queue until tomorrow, or until the
+    /// person allows more.
+    AtCap,
+    /// No version of its `src/agent.luau` loads: nothing wakes it.
+    Broken { error: String },
+}
+
+/// The latest thing that happened to an agent, for its sidebar row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Last {
+    /// When, in seconds since the epoch.
+    pub at: i64,
+    pub line: String,
+}
+
+/// An agent, as the Agents page and its sidebar row show it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Agent {
+    pub id: AgentId,
+    /// A mutable display name.
+    pub name: String,
+    /// Instructions in the registered profile.
+    pub purpose: String,
+    pub status: Status,
+    /// What wakes it, as its live version declares.
+    pub triggers: Vec<Trigger>,
+    /// Its latest versions, newest first.
+    pub versions: Vec<Version>,
+    /// The tokens it used today: input, output and cached together.
+    pub used_today: u64,
+    /// The tokens it may use today: its cap, and what the person allowed
+    /// on top of it.
+    pub cap_today: u64,
+    /// Events waiting for its next turn.
+    pub queued: usize,
+    #[serde(default)]
+    pub last: Option<Last>,
+    /// Effective settings, including the model chosen for this host.
+    #[serde(flatten)]
+    pub settings: Settings,
+    /// The id of the chat it talks in, once its first turn made it:
+    /// what its row and its card open.
+    #[serde(default)]
+    pub chat: Option<String>,
+    /// The secrets its live version's triggers name, and whether heiko's
+    /// secret store holds each: its page asks the person for the rest.
+    #[serde(default)]
+    pub secrets: Vec<SecretState>,
+    /// Why MCP servers using stdio cannot run on this machine.
+    #[serde(default)]
+    pub sandbox: Option<String>,
+    /// What it left for the person and they have not dealt with yet:
+    /// its notes and its questions, oldest first.
+    #[serde(default)]
+    pub notices: Vec<Notice>,
+    /// What it scheduled for itself from its conversation, soonest
+    /// first.
+    #[serde(default)]
+    pub scheduled: Vec<Scheduled>,
+}
+
+/// A secret an agent names, by name only: its value never leaves heiko's
+/// secret store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SecretState {
+    pub name: String,
+    /// The store holds a value for it.
+    pub set: bool,
+}
+
+/// The agents as the host last read them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Overview {
+    /// By name.
+    pub agents: Vec<Agent>,
+    /// Model IDs offered by signed-in providers; empty falls back to
+    /// the static OpenAI plan list.
+    #[serde(default)]
+    pub models: Vec<String>,
+    /// Default model for new agents from live providers; `None` falls
+    /// back to [`default_model`].
+    #[serde(default)]
+    pub default_model: Option<String>,
+}
+
+impl Overview {
+    /// Models the agent UI offers to pick from: live provider models when
+    /// reported, else the static plan list.
+    pub fn available_models(&self) -> Vec<String> {
+        if !self.models.is_empty() {
+            return self.models.clone();
+        }
+        heiko_ai::model::plan_models()
+            .into_iter()
+            .map(|plan| plan.id.clone())
+            .collect()
+    }
+
+    /// Default model for a new agent in the UI.
+    pub fn default_model(&self) -> String {
+        self.default_model.clone().unwrap_or_else(default_model)
+    }
+
+    /// Identity is shared by all of an agent's sessions.
+    pub fn owner(&self, scope: crate::OwnerId) -> Option<&Agent> {
+        self.agents.iter().find(|agent| agent.id.scope() == scope)
+    }
+
+    pub fn agent(&self, name: &str) -> Option<&Agent> {
+        self.agents.iter().find(|agent| agent.name == name)
+    }
+}
+
+/// The agent’s model, delivery window and daily allowance.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Its model; `None` is [`default_model`].
+    pub model: Option<String>,
+    pub effort: ReasoningEffort,
+    /// The most it may use a day, in tokens: input, output and cached
+    /// together.
+    pub daily_cap: u64,
+    /// How long an event waits for others to come with it, in seconds.
+    pub window_secs: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            model: None,
+            effort: ReasoningEffort::Low,
+            daily_cap: 1_000_000,
+            window_secs: 30,
+        }
+    }
+}
+
+impl Settings {
+    /// The model it runs on, resolving an unset model against live
+    /// provider `models`.
+    pub fn model_in(&self, models: &[crate::provider::ModelOption]) -> String {
+        self.model
+            .clone()
+            .unwrap_or_else(|| default_model_in(models))
+    }
+}
+
+impl Status {
+    /// The state in a word or two, as its pill says it.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Status::Waiting => "waiting",
+            Status::Working => "working",
+            Status::Paused => "paused",
+            Status::AtCap => "at its cap",
+            Status::Broken { .. } => "broken",
+        }
+    }
+}
+
+impl Agent {
+    /// Whether it waits on the person: it spent its day, nothing loads
+    /// to wake it, or it left them a note or a question.
+    pub fn needs_you(&self) -> bool {
+        self.waits_on_you() > 0
+    }
+
+    /// How many things of its wait on the person: its notes and
+    /// questions, and its state when it spent its day or nothing loads.
+    pub fn waits_on_you(&self) -> usize {
+        let state =
+            matches!(self.status, Status::AtCap | Status::Broken { .. });
+        self.notices.len() + usize::from(state)
+    }
+
+    /// When the first of its triggers, or of what it scheduled itself,
+    /// fires next, if any says.
+    pub fn next(&self) -> Option<i64> {
+        self.triggers
+            .iter()
+            .filter_map(|trigger| trigger.next)
+            .chain(self.scheduled.iter().map(|scheduled| scheduled.next))
+            .min()
+    }
+
+    /// The share of today's cap it used, from 0 to 1.
+    pub fn used_share(&self) -> f32 {
+        if self.cap_today == 0 {
+            return 1.0;
+        }
+        (self.used_today as f64 / self.cap_today as f64).min(1.0) as f32
+    }
+
+    /// Its command triggers: `/command`, with the hint after it.
+    pub fn commands(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
+        self.triggers
+            .iter()
+            .filter_map(|trigger| match &trigger.kind {
+                TriggerKind::Command { command, hint } => {
+                    Some((command.as_str(), hint.as_deref()))
+                }
+                _ => None,
+            })
+    }
+}
+
+impl Trigger {
+    /// What wakes it, in a few words: `every 15m`, `09:00 Mon Fri`,
+    /// `/triage <number>`.
+    pub fn label(&self) -> String {
+        match &self.kind {
+            TriggerKind::Schedule(cadence) => cadence.label(),
+            TriggerKind::Command { command, hint } => match hint {
+                Some(hint) => format!("/{command} {hint}"),
+                None => format!("/{command}"),
+            },
+            TriggerKind::Poll(Poll { source, every, .. }) => {
+                format!("{source} every {every}")
+            }
+            TriggerKind::Stream(stream) => stream.url.clone(),
+            TriggerKind::Mcp(Resource { server, uri }) => {
+                format!("{server} {uri}")
+            }
+            TriggerKind::Message => "messages from agents".to_owned(),
+        }
+    }
+
+    /// For a stream, whether it is open, in a word: `open` or `closed`;
+    /// for an `mcp` trigger, whether its server is watched for changes:
+    /// `watching` or `not watching`.
+    pub fn connection(&self) -> Option<&'static str> {
+        let watch = matches!(self.kind, TriggerKind::Mcp(_));
+        self.live.map(|open| match (watch, open) {
+            (false, true) => "open",
+            (false, false) => "closed",
+            (true, true) => "watching",
+            (true, false) => "not watching",
+        })
+    }
+
+    /// Its kind, as a tag says it.
+    pub fn kind_label(&self) -> &'static str {
+        match self.kind {
+            TriggerKind::Schedule { .. } => "schedule",
+            TriggerKind::Command { .. } => "command",
+            TriggerKind::Poll(_) => "poll",
+            TriggerKind::Stream(_) => "stream",
+            TriggerKind::Mcp(_) => "mcp",
+            TriggerKind::Message => "message",
+        }
+    }
+}

@@ -23,9 +23,9 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "built-in SVG icon lookup table maps plugin names to vector assets",
     ),
     (
-        "heiko-ui-plugin/src/wire_dto.rs",
+        "heiko-ui-plugin/src/agents/overview.rs",
         "heiko_agents",
-        "shared wire DTOs declare the heiko-agents plugin identifier",
+        "the shared agent overview declares its plugin identifier",
     ),
     (
         "heiko-ui-rune/src/plugins.rs",

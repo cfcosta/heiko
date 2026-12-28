@@ -13,7 +13,7 @@ use std::{
 };
 
 use heiko_ui_client::binding::MountId;
-use heiko_ui_plugin::wire_dto::agents::AgentData;
+use heiko_ui_plugin::agents::Agent;
 use heiko_ui_state::{
     pairing::ClientScope,
     route::Route,
@@ -494,7 +494,7 @@ fn can_manage_keys(state: &RuneShellState) -> Result<(), &'static str> {
 }
 
 fn resolve_agent(workspace: &HeadlessWorkspace) -> Option<ResolvedAgent> {
-    let overview = read_overview(workspace).unwrap_or_default();
+    let overview = read_overview(workspace)?;
     match workspace.route() {
         Route::Plugin {
             plugin,
@@ -510,11 +510,7 @@ fn resolve_agent(workspace: &HeadlessWorkspace) -> Option<ResolvedAgent> {
             Some(build_resolved(Placement::FullPage, agent, project_id))
         }
         Route::Run(run_id) => {
-            let run = workspace
-                .synced
-                .runs
-                .iter()
-                .find(|entry| entry.id == *run_id)?;
+            let run = workspace.owned_run(run_id)?;
             let project_id = run.project.to_string();
             let agent = overview.owner(run.project)?;
             Some(build_resolved(
@@ -529,7 +525,7 @@ fn resolve_agent(workspace: &HeadlessWorkspace) -> Option<ResolvedAgent> {
 
 fn build_resolved(
     placement: Placement,
-    agent: &AgentData,
+    agent: &Agent,
     project_id: String,
 ) -> ResolvedAgent {
     let mut secrets = Vec::with_capacity(agent.secrets.len().min(MAX_SECRETS));

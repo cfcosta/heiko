@@ -1,10 +1,12 @@
 //! Commands available to a plugin with `uses.agents` in a named agent's turn.
 //! The caller comes from the host. A peer can be sent a message or offered work.
 
+mod overview;
 pub mod work;
 
 use heiko_clock::ScheduleCadence;
 pub use heiko_identity::{Actor, AgentId, Hop, NoticeId, Purpose, ScheduleId};
+pub use overview::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

@@ -1226,7 +1226,7 @@ fn heard_data(turn: &Turn) -> Vec<(String, Value)> {
 
 #[test]
 fn the_ui_reads_every_timer_from_the_live_agent_overview() {
-    use heiko_ui_plugin::wire_dto::agents::{OverviewData, TriggerKindData};
+    use heiko_ui_plugin::agents::{Overview, TriggerKind};
     let f = Fixture::new();
     f.tick();
     for (name, timing) in [
@@ -1237,8 +1237,12 @@ fn the_ui_reads_every_timer_from_the_live_agent_overview() {
         block_on_io(f.agents.schedule(f.id(), plan(name, timing))).unwrap();
     }
     let actual = block_on_io(f.agents.overview());
-    let wire: OverviewData =
-        serde_json::from_value(serde_json::to_value(&actual).unwrap()).unwrap();
+    let payload = heiko_ui_plugin::PluginValue::from_json(
+        serde_json::to_value(&actual).unwrap(),
+    );
+    let wire = payload.get::<Overview>();
+    assert_eq!(wire, &actual);
+    assert!(std::ptr::eq(wire, payload.get::<Overview>()));
     let agent = &wire.agents[0];
     assert_eq!(agent.scheduled.len(), 3);
     assert_eq!(agent.scheduled, actual.agents[0].scheduled);
@@ -1246,7 +1250,7 @@ fn the_ui_reads_every_timer_from_the_live_agent_overview() {
         .triggers
         .iter()
         .filter_map(|trigger| match &trigger.kind {
-            TriggerKindData::Schedule(c) => Some(c.label()),
+            TriggerKind::Schedule(c) => Some(c.label()),
             _ => None,
         })
         .collect();
