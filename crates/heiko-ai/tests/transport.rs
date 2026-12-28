@@ -1850,3 +1850,40 @@ fn socket_recoveries_share_the_client_quota_with_delayed_retries() {
     });
     assert_eq!(fake.received().len(), 4);
 }
+
+#[test]
+fn a_named_lane_error_cannot_retry_or_poison_the_default_lane() {
+    use heiko_ai::retry::{AttemptBudget, Class, Delivery};
+    let other = Reply::Respond {
+        frames: vec![json!({"type":"error","stream_id":"other",
+            "error":{"code":CONNECTION_LIMIT_REACHED}})],
+        response_id: "foreign".to_owned(),
+        output_items: vec![],
+    };
+    let (fake, ()) = run_transport(
+        vec![other, short_reply("own", "ok")],
+        limits(),
+        |transport| async move {
+            let lane = transport.open_lane(Affinity::default()).await.unwrap();
+            let budget = AttemptBudget::default();
+            let events = drain(deadline_request(&lane, &budget)).await;
+            assert!(
+                matches!(
+                    events.last(),
+                    Some(AssistantEvent::Error {
+                        class: Class::Fatal,
+                        ..
+                    })
+                ),
+                "{events:?}"
+            );
+            assert_eq!(budget.number(), 1);
+            assert_eq!(budget.history()[0].delivery, Delivery::Ambiguous);
+            assert_eq!(budget.retry(Class::Retryable, 0.), None);
+            assert_eq!(collect(ask(&lane)).await.text(), "ok");
+        },
+    );
+    assert_eq!(fake.received().len(), 2);
+    assert_eq!(fake.connections(), 2);
+    assert!(fake.violations().is_empty());
+}

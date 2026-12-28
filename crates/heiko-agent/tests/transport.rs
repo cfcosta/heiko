@@ -548,3 +548,27 @@ fn websocket_keeps_the_last_usage_snapshot_after_progress() {
         }
     });
 }
+
+#[test]
+fn a_named_stream_cannot_speak_for_a_default_lane() {
+    block_on_io(async {
+        for position in [0, 2, 4, 5] {
+            let mut frames = call_frames(json!("{}"));
+            frames[position]["stream_id"] = json!("other");
+            let trace = drive(vec![envelope(frames), unexpected()], 3).await;
+            assert!(trace.calls.is_empty(), "frame {position} allowed a tool");
+            trace.failed_once();
+            assert_eq!(trace.outcome.usage.total_tokens, 0);
+        }
+
+        // A valid prefix remains visible. An unrelated error cannot
+        // trigger a retry or contribute its own usage to this run.
+        let mut frames = partial();
+        frames.push(json!({"type":"error","stream_id":"other",
+            "code":"server_error","usage":{"total_tokens":23}}));
+        let trace = drive(vec![envelope(frames), unexpected()], 3).await;
+        trace.failed_once();
+        assert_eq!(trace.live_text(), "café 🌍");
+        assert_eq!(trace.outcome.usage.total_tokens, 0);
+    });
+}

@@ -679,7 +679,26 @@ impl<C: Connector> Driver<C> {
                 self.lose_connection(connection, refusal, retry_after, error);
             }
             ConnectionEvent::Frames { connection, frames } => {
-                self.frames(connection, frames);
+                // The pool only creates requests on the default lane.
+                // A named event cannot acknowledge a request, complete a
+                // Lite interrupt or authorize work here. Preserve the
+                // valid prefix, just as for a malformed WebSocket frame.
+                if let Some(end) = frames
+                    .iter()
+                    .position(|(frame, _)| !frame["stream_id"].is_null())
+                {
+                    if end > 0 {
+                        self.frames(connection, &frames[..end]);
+                    }
+                    self.lose_connection(
+                        connection,
+                        None,
+                        None,
+                        Some(SocketError::InvalidFrame),
+                    );
+                } else {
+                    self.frames(connection, &frames);
+                }
             }
         }
     }
@@ -703,11 +722,7 @@ impl<C: Connector> Driver<C> {
         }
     }
 
-    fn frames(
-        &mut self,
-        connection: ConnectionId,
-        frames: Vec<(Value, usize)>,
-    ) {
+    fn frames(&mut self, connection: ConnectionId, frames: &[(Value, usize)]) {
         if let Some(state) = self.interrupting.get(&connection) {
             for (frame, _) in frames {
                 let kind = frame.get("type").and_then(Value::as_str);
@@ -740,7 +755,7 @@ impl<C: Connector> Driver<C> {
         let Some(lane) = self.pool.lane_on(connection) else {
             return;
         };
-        let Some(effects) = self.feed(lane, &Input::Frames(&frames)) else {
+        let Some(effects) = self.feed(lane, &Input::Frames(frames)) else {
             return;
         };
         if let Some(refusal) = effects.refusal {
