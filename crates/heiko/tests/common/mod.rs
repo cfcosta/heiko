@@ -14,7 +14,7 @@ use heiko_ui::host::Host;
 use heiko_vcs::{Checkout, CheckoutRepo, Identity};
 
 /// Drain startup work, including outstanding frontend notifications.
-pub fn drive_until_idle(host: Host, events: heiko_ui::host::SessionEvents) {
+pub fn drive_until_idle(host: Host, events: heiko_ui::host::HostWiring) {
     let (host, mut channels) = host.drive(events);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
     while host.busy() {

@@ -74,9 +74,7 @@ pub(crate) fn disable_memory_after_run(host: Host) -> Host {
     )
 }
 
-pub(crate) fn host(
-    llm: ScriptedModel,
-) -> (Host, heiko_ui::host::SessionEvents) {
+pub(crate) fn host(llm: ScriptedModel) -> (Host, heiko_ui::host::HostWiring) {
     host_on(llm, &own_dir())
 }
 
@@ -129,7 +127,7 @@ pub(crate) fn host_in(
     runtime: tokio::runtime::Runtime,
     store: Store,
     agent: Agent,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     heiko::install();
     let (host, events) =
         Host::with_agent(runtime, agent, store, host_config(dir)).unwrap();
@@ -141,7 +139,7 @@ pub(crate) fn host_in(
 pub(crate) fn host_in_memory(
     dir: &Path,
     llm: ScriptedModel,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     let rt = runtime();
     let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     host_in(dir, rt, store, Agent::new(llm).name("coder"))
@@ -152,7 +150,7 @@ pub(crate) fn host_in_dir(
     dir: &Path,
     llm: ScriptedModel,
     checkout: Checkout,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     let (host, events) = host_in_memory(dir, llm);
     (
         host.with_repository(REPO, jj_repo(checkout)).unwrap(),
@@ -163,7 +161,7 @@ pub(crate) fn host_in_dir(
 pub(crate) fn host_on(
     llm: ScriptedModel,
     root: &Path,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     let rt = runtime();
     let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     host_over(rt, store, llm, root)
@@ -175,7 +173,7 @@ pub(crate) fn host_with_store(
     llm: ScriptedModel,
     root: &Path,
     db: &Path,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     let rt = runtime();
     let store = rt.block_on(heiko_store_sqlite::open(db)).unwrap();
     host_over(rt, store, llm, root)
@@ -186,7 +184,7 @@ pub(crate) fn host_over(
     store: Store,
     llm: ScriptedModel,
     root: &Path,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     host_of(runtime, store, Agent::new(llm).name("coder"), root)
 }
 
@@ -196,7 +194,7 @@ pub(crate) fn host_of(
     store: Store,
     agent: Agent,
     root: &Path,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     host_given(runtime, store, agent, root, services())
 }
 
@@ -205,7 +203,7 @@ pub(crate) fn host_with_clis(
     llm: ScriptedModel,
     root: &Path,
     search: CliSearchPath,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     let rt = runtime();
     let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     let agent = Agent::new(llm).name("coder");
@@ -220,7 +218,7 @@ fn host_given(
     agent: Agent,
     root: &Path,
     services: Services,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     // Plugins keep their files beside the repositories, in the parent of
     // `repos`: a directory of the host's own, not the shared temporary one.
     let own = fresh_repo_list();
@@ -274,7 +272,7 @@ pub(crate) fn fresh_repo_list() -> PathBuf {
 pub(crate) const WAIT: Duration = Duration::from_secs(60);
 
 pub(crate) fn try_run_event(
-    events: &mut heiko_ui::host::SessionEvents,
+    events: &mut heiko_ui::host::HostWiring,
 ) -> Result<RunEvent, tokio::sync::mpsc::error::TryRecvError> {
     loop {
         if let heiko_ui::host::SessionEvent::Run(event) = events.try_recv()? {
@@ -284,7 +282,7 @@ pub(crate) fn try_run_event(
 }
 
 pub(crate) fn until_end(
-    events: &mut heiko_ui::host::SessionEvents,
+    events: &mut heiko_ui::host::HostWiring,
 ) -> Vec<RunEvent> {
     let deadline = std::time::Instant::now() + WAIT;
     let mut seen = Vec::new();
@@ -322,7 +320,7 @@ pub(crate) fn wait_until_done(host: &Host, run: &RunId) {
 /// Receives until `RunEnd` and then waits for `run` to stop running.
 pub(crate) fn finish_run(
     host: &Host,
-    events: &mut heiko_ui::host::SessionEvents,
+    events: &mut heiko_ui::host::HostWiring,
     run: &RunId,
 ) -> Vec<RunEvent> {
     let seen = until_end(events);
@@ -333,7 +331,7 @@ pub(crate) fn finish_run(
 /// Starts a top-level run in [`REPO`] with `prompt` and waits for it to finish.
 pub(crate) fn start_and_finish(
     host: &Host,
-    events: &mut heiko_ui::host::SessionEvents,
+    events: &mut heiko_ui::host::HostWiring,
     prompt: &str,
 ) -> RunId {
     let id = top_level(host, prompt);
@@ -345,7 +343,7 @@ pub(crate) fn start_and_finish(
 /// finish.
 pub(crate) fn resume_and_finish(
     host: &Host,
-    events: &mut heiko_ui::host::SessionEvents,
+    events: &mut heiko_ui::host::HostWiring,
     run: &RunId,
     prompt: &str,
 ) {
@@ -361,7 +359,7 @@ pub(crate) fn host_with_luau_plugins(
     llm: ScriptedModel,
     checkout: Checkout,
     decide: Option<Arc<dyn heiko_decide::Decider>>,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     super::enable_all_luau_plugins(dir);
     let (host, events) = host_in_dir(dir, llm, checkout);
     let host = match decide {

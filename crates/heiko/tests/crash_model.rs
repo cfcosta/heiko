@@ -726,7 +726,7 @@ impl Disk {
 /// One run of heiko over the [`Disk`], from its start to its close.
 struct Life {
     host: Host,
-    events: heiko_ui::host::SessionEvents,
+    events: heiko_ui::host::HostWiring,
     fuse: Arc<Fuse>,
     /// The store as it is, past the fuse: what a later start reads.
     raw: Store,

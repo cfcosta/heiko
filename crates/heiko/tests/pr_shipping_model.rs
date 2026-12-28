@@ -53,7 +53,7 @@ fn open_host(
     llm: ScriptedModel,
     forge: Arc<FakeForge>,
     data: &Path,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     let rt = runtime();
     let store = rt
         .block_on(heiko_store_sqlite::SqliteStore::open(data.join("runs.db")))
@@ -106,7 +106,7 @@ struct PrShippingMachine {
     forge: Arc<FakeForge>,
     llm: ScriptedModel,
     host: Option<Host>,
-    events: heiko_ui::host::SessionEvents,
+    events: heiko_ui::host::HostWiring,
     run: RunId,
     original_main: String,
 }

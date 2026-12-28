@@ -291,7 +291,7 @@ impl LiveBridge {
         Self {
             host,
             events_tx,
-            mirrored,
+            mirrored: Some(mirrored),
             publisher: MirrorPublisher::default(),
             updates_rx: std_rx,
             notifier,
@@ -1278,7 +1278,7 @@ fn run_serve(args: ServeArgs) {
         services: heiko::app_services(home.as_deref()),
     };
 
-    let (host, events) = match Host::new(config) {
+    let (host, wiring) = match Host::new(config) {
         Ok(pair) => pair,
         Err(error) => {
             eprintln!("heiko serve: could not start host: {error:#}");
@@ -1291,7 +1291,7 @@ fn run_serve(args: ServeArgs) {
         pair: args.pair,
     };
     if let Err(error) =
-        heiko_ui::serve::run_serve_blocking(host, events, serve_config)
+        heiko_ui::serve::run_serve_blocking(host, wiring, serve_config)
     {
         eprintln!("heiko serve: {error:#}");
         std::process::exit(1);
@@ -1365,10 +1365,10 @@ fn main() {
         };
 
         match heiko::load_built_in_plugins().and_then(|()| Host::new(config)) {
-            Ok((host, events)) => {
+            Ok((host, wiring)) => {
                 let catalog = host.catalog_now();
                 let signed_in = host.signed_in();
-                let (host, channels) = host.drive(events);
+                let (host, channels) = host.drive(wiring);
                 install_live_bridge(LiveBridge::start(
                     host,
                     channels,

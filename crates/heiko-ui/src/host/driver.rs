@@ -73,8 +73,8 @@ pub struct HostChannels {
     /// Each item carries an optional [`Job`] guard keeping [`Host::busy`]
     /// accurate until the frontend applies it.
     pub updates_rx: mpsc::UnboundedReceiver<(HostOut, Option<Job>)>,
-    /// Phone mirror channel (`heiko-phones`), if mirroring was wired.
-    pub mirrored: Option<crate::mirror::Mirrored>,
+    /// Phone mirror channel (`heiko-phones`).
+    pub mirrored: crate::mirror::Mirrored,
     /// Cancel to stop all host background loops cleanly.
     pub closed: tokio_util::sync::CancellationToken,
 }
@@ -781,15 +781,16 @@ fn start_on_host<F>(
 impl Host {
     /// Starts the pure-Tokio host event loop without any UI-toolkit dependency.
     ///
-    /// Returns the shared [`Arc<Host>`] and [`HostChannels`] (`events_tx` in,
-    /// `updates_rx` out, optional `mirrored`, and `closed` cancellation token).
-    pub fn drive(
-        mut self,
-        mut events: SessionEvents,
-    ) -> (Arc<Host>, HostChannels) {
-        let mirrored = self.mirrored.take();
-        let asked = self.asked.take();
-        let pushed = self.pushed.take();
+    /// Consumes both `self` and its one-shot [`HostWiring`], returning the
+    /// shared [`Arc<Host>`] and [`HostChannels`] (`events_tx` in, `updates_rx`
+    /// out, `mirrored`, and `closed` cancellation token).
+    pub fn drive(self, wiring: HostWiring) -> (Arc<Host>, HostChannels) {
+        let HostWiring {
+            mut events,
+            mut pushed,
+            mut asked,
+            mirrored,
+        } = wiring;
         let host = Arc::new(self);
         let closed = host.detach_token.clone();
 
@@ -936,7 +937,7 @@ impl Host {
         }
 
         // Plugin conversation asks (ADR 0037).
-        if let Some(mut asked) = asked {
+        {
             let (host_weak, out, closed) =
                 (Arc::downgrade(&host), out_tx.clone(), closed.clone());
             host.runtime.spawn(async move {
@@ -952,7 +953,7 @@ impl Host {
         }
 
         // Plugin host-half pushes.
-        if let Some(mut pushed) = pushed {
+        {
             let (host_weak, out, closed) =
                 (Arc::downgrade(&host), out_tx.clone(), closed.clone());
             host.runtime.spawn(async move {
@@ -1694,5 +1695,53 @@ mod tests {
             read_persisted_ui(&data_dir.join("crdt.cbor")),
             Some(json!("done"))
         );
+    }
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a test is a synchronous entry point (ADR 0028)"
+    )]
+    fn drive_consumes_host_wiring_and_wires_pushes_and_mirror() {
+        use heiko_agent::agent::Agent;
+        use heiko_testing::scripted::ScriptedModel;
+
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = multi_thread_runtime();
+        let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
+        let (host, wiring) = Host::with_agent_no_jobs(
+            runtime,
+            Agent::new(ScriptedModel::new()).name("coder"),
+            store,
+            test_host_config(dir.path()),
+        )
+        .unwrap();
+
+        let (host, mut channels) = host.drive(wiring);
+        // `HostChannels::mirrored` is non-optional and wired unconditionally.
+        let _mirrored: crate::mirror::Mirrored = channels.mirrored;
+
+        // Pushing through `host.pushes` reaches `channels.updates_rx`.
+        let url = "https://example.invalid/oauth".to_owned();
+        host.pushes.send(Push::OpenUrl(url.clone())).unwrap();
+
+        let deadline =
+            std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut saw_url = false;
+        while std::time::Instant::now() < deadline {
+            match channels.updates_rx.try_recv() {
+                Ok((HostOut::OpenUrl(got), _)) if got == url => {
+                    saw_url = true;
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+        channels.closed.cancel();
+        host.detach();
+        assert!(saw_url, "HostWiring::pushed must be wired by Host::drive");
     }
 }

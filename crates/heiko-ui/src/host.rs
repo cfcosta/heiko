@@ -153,7 +153,9 @@ pub struct Host {
     /// they did is shown.
     jobs: Arc<std::sync::atomic::AtomicUsize>,
     /// The jobs plugins started, which the host keeps past any window
-    /// (ADR 0044).
+    /// (ADR 0044). `None` only when background plugin jobs are disabled
+    /// ([`Host::with_agent_no_jobs`]); read on `&self` for the host's
+    /// lifetime.
     plugin_jobs: Option<heiko_ui_plugin::Jobs>,
     /// Cancelled when the attached workspace is released or [`Host::detach`]
     /// is called, waking attached channel receivers so their `Arc<Host>`
@@ -198,20 +200,19 @@ pub struct Host {
     catalog_done: std::sync::atomic::AtomicU64,
     /// The latest catalog the builder made, for the interface to show.
     catalog_feed: tokio::sync::watch::Sender<Option<Catalog>>,
-    /// What plugins' host halves tell the interface, and its receiving
-    /// end until [`Self::attach`] takes it.
+    /// What plugins' host halves tell the interface; the receiving end lives
+    /// in [`HostWiring`] until [`Host::drive`] consumes it.
     pushes: mpsc::UnboundedSender<heiko_ui_plugin::Push>,
-    pushed: Option<mpsc::UnboundedReceiver<heiko_ui_plugin::Push>>,
     /// What plugins' host halves ask of the host's conversations (ADR
-    /// 0037), and its receiving end until [`Self::attach`] takes it.
+    /// 0037); the receiving end lives in [`HostWiring`] until [`Host::drive`]
+    /// consumes it.
     asks: mpsc::UnboundedSender<conversations::Ask>,
-    asked: Option<mpsc::UnboundedReceiver<conversations::Ask>>,
     /// The window as phones mirror it, which plugins are given
-    /// ([`crate::mirror`]), and its window's half until attached.
+    /// ([`crate::mirror`]); the window's half lives in [`HostWiring`] until
+    /// [`Host::drive`] hands it to the frontend in [`HostChannels`].
     mirror: Arc<crate::mirror::Mirror>,
     /// The runs found cut off as this host started.
     interrupted: Vec<String>,
-    mirrored: Option<crate::mirror::Mirrored>,
     /// Requests the host has seen, so a repeated launch or message is not sent twice.
     request_ids: Mutex<HashSet<String>>,
     /// Kept last so Rust drops `hosted` and other runtime-dependent fields
@@ -351,7 +352,7 @@ impl Host {
     }
 
     /// Load the desktop or server host. Checkouts are acquired on demand.
-    pub fn new(config: HostConfig) -> anyhow::Result<(Self, SessionEvents)> {
+    pub fn new(config: HostConfig) -> anyhow::Result<(Self, HostWiring)> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .thread_name("heiko-host")
@@ -367,7 +368,7 @@ impl Host {
         agent: Agent,
         store: Store,
         config: HostConfig,
-    ) -> anyhow::Result<(Self, SessionEvents)> {
+    ) -> anyhow::Result<(Self, HostWiring)> {
         Self::open(
             runtime,
             config,
@@ -387,7 +388,7 @@ impl Host {
         agent: Agent,
         store: Store,
         config: HostConfig,
-    ) -> anyhow::Result<(Self, SessionEvents)> {
+    ) -> anyhow::Result<(Self, HostWiring)> {
         Self::open(
             runtime,
             config,
@@ -427,7 +428,7 @@ impl Host {
         runtime: Runtime,
         config: HostConfig,
         provided: Option<Provided>,
-    ) -> anyhow::Result<(Self, SessionEvents)> {
+    ) -> anyhow::Result<(Self, HostWiring)> {
         use anyhow::Context;
         let (list, mut settings, crdt, mut ui_state) =
             runtime.block_on(async {
@@ -506,16 +507,19 @@ impl Host {
             catalog_done: std::sync::atomic::AtomicU64::new(0),
             catalog_feed: tokio::sync::watch::Sender::new(None),
             pushes,
-            pushed: Some(pushed),
             asks,
-            asked: Some(asked),
             mirror,
-            mirrored: Some(mirrored),
             interrupted,
             request_ids: Mutex::default(),
         };
         host.host_plugins();
-        Ok((host, receiver))
+        let wiring = HostWiring {
+            events: receiver,
+            pushed,
+            asked,
+            mirrored,
+        };
+        Ok((host, wiring))
     }
 
     /// Claims delivery of `request`, returning false when the host already received it.
@@ -1640,6 +1644,34 @@ pub enum SessionEvent {
 }
 
 pub type SessionEvents = mpsc::UnboundedReceiver<SessionEvent>;
+
+/// One-shot receiver halves created alongside a [`Host`] and consumed once
+/// when the host's event loop starts ([`Host::drive`],
+/// [`Host::attach_headless`], or [`crate::serve::serve`]).
+///
+/// Keeping these receivers out of [`Host`] makes missing-receiver fallbacks
+/// and double-attach states unrepresentable at compile time.
+pub struct HostWiring {
+    events: SessionEvents,
+    pushed: mpsc::UnboundedReceiver<heiko_ui_plugin::Push>,
+    asked: mpsc::UnboundedReceiver<conversations::Ask>,
+    mirrored: crate::mirror::Mirrored,
+}
+
+impl HostWiring {
+    /// Borrows the underlying [`SessionEvents`] stream for tests that poll
+    /// session events directly without starting [`Host::drive`].
+    pub fn events_mut(&mut self) -> &mut SessionEvents {
+        &mut self.events
+    }
+
+    /// Attempts to receive the next [`SessionEvent`] without blocking.
+    pub fn try_recv(
+        &mut self,
+    ) -> Result<SessionEvent, mpsc::error::TryRecvError> {
+        self.events.try_recv()
+    }
+}
 
 struct Started(tokio::sync::oneshot::Receiver<Result<(), String>>);
 

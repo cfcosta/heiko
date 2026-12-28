@@ -71,7 +71,7 @@ fn environment() -> &'static Path {
 fn host(
     llm: ScriptedModel,
     envrc: &str,
-) -> (Host, heiko_ui::host::SessionEvents, PathBuf) {
+) -> (Host, heiko_ui::host::HostWiring, PathBuf) {
     environment();
     let checkout = own_dir();
     git(&checkout, &["init", "--quiet"]);
@@ -149,7 +149,7 @@ fn act(host: &Host, act: Act) {
 fn exec_output(
     host: &Host,
     run: &RunId,
-    events: &mut heiko_ui::host::SessionEvents,
+    events: &mut heiko_ui::host::HostWiring,
 ) -> String {
     let mut view = heiko_ui_state::view::RunView::new(
         run.clone(),

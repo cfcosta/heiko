@@ -100,7 +100,7 @@ pub(crate) struct HostScreen {
 impl HostScreen {
     pub(crate) fn new(
         host: Host,
-        events: heiko_ui::host::SessionEvents,
+        events: heiko_ui::host::HostWiring,
         route: Route,
     ) -> Self {
         let screen = host_screen(&host, route);

@@ -118,7 +118,7 @@ fn host_in(
     runtime: tokio::runtime::Runtime,
     store: Store,
     agent: Agent,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     install();
     Host::with_agent(runtime, agent, store, host_config(dir)).unwrap()
 }

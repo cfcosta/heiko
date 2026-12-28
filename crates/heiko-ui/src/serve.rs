@@ -323,10 +323,10 @@ pub fn list_paired_devices(
 )]
 pub fn run_serve_blocking(
     host: Host,
-    events: crate::host::SessionEvents,
+    wiring: crate::host::HostWiring,
     config: ServeConfig,
 ) -> anyhow::Result<()> {
-    let (host, channels) = host.drive(events);
+    let (host, channels) = host.drive(wiring);
     let handle = host.runtime_handle();
     let result =
         handle.block_on(serve_driven(Arc::clone(&host), channels, config));
@@ -338,10 +338,10 @@ pub fn run_serve_blocking(
 /// mirroring state through [`run_headless_mirror`].
 pub async fn serve(
     host: Host,
-    events: crate::host::SessionEvents,
+    wiring: crate::host::HostWiring,
     config: ServeConfig,
 ) -> anyhow::Result<()> {
-    let (host, channels) = host.drive(events);
+    let (host, channels) = host.drive(wiring);
     serve_driven(host, channels, config).await
 }
 

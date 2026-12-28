@@ -1901,7 +1901,7 @@ fn a_saved_name_cannot_be_reassigned_to_another_checkout() {
 fn reopen(
     data: &std::path::Path,
     model: ScriptedModel,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     let rt = runtime();
     let store = rt
         .block_on(heiko_store_sqlite::open(data.join("runs.db")))

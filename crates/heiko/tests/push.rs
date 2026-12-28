@@ -28,7 +28,7 @@ fn host(
     llm: ScriptedModel,
     forge: std::sync::Arc<FakeForge>,
     data: &Path,
-) -> (Host, heiko_ui::host::SessionEvents) {
+) -> (Host, heiko_ui::host::HostWiring) {
     let (host, events) = host_in_memory(data, llm);
     (host.with_forge(forge), events)
 }
@@ -36,7 +36,7 @@ fn host(
 /// Runs `run` on `prompt` to its end, as a message to it does.
 fn go_on(
     host: &Host,
-    events: &mut heiko_ui::host::SessionEvents,
+    events: &mut heiko_ui::host::HostWiring,
     run: &RunId,
     prompt: &str,
 ) {

@@ -161,16 +161,12 @@ pub fn drive_host_channels(
         hydrate_workspace(&mut ws, &host, now_wall().as_nanos());
     }
 
-    let publisher = mirrored
-        .map(|mirrored| {
-            mirrored.attach_headless(
-                Arc::clone(&workspace),
-                events_tx.clone(),
-                host.runtime.handle(),
-                closed.clone(),
-            )
-        })
-        .unwrap_or_default();
+    let publisher = mirrored.attach_headless(
+        Arc::clone(&workspace),
+        events_tx.clone(),
+        host.runtime.handle(),
+        closed.clone(),
+    );
 
     let host_bg = Arc::clone(&host);
     let ws_bg = Arc::clone(&workspace);
@@ -277,9 +273,9 @@ impl Host {
     /// [`Host::drive`], and the host's [`HostOut`] updates drive the workspace.
     pub fn attach_headless(
         self,
-        events: crate::host::SessionEvents,
+        wiring: crate::host::HostWiring,
     ) -> HeadlessHost {
-        let (host, channels) = self.drive(events);
+        let (host, channels) = self.drive(wiring);
         let effects = HeadlessEffects;
         let (workspace, events_tx, closed, _handle) =
             drive_host_channels(Arc::clone(&host), channels, effects);

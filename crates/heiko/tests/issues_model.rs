@@ -278,7 +278,7 @@ impl Disk {
     }
 
     /// A host started on what is on disk, as heiko starts, on `agent`.
-    fn start(&self, agent: Agent) -> (Host, heiko_ui::host::SessionEvents) {
+    fn start(&self, agent: Agent) -> (Host, heiko_ui::host::HostWiring) {
         install();
         let rt = runtime();
         let store = rt.block_on(heiko_store_sqlite::open(self.db())).unwrap();
@@ -307,7 +307,7 @@ impl Disk {
 /// Waits for `run`'s turn to end.
 fn wait_until_done(
     host: &Host,
-    events: &mut heiko_ui::host::SessionEvents,
+    events: &mut heiko_ui::host::HostWiring,
     run: &RunId,
 ) {
     let deadline = Instant::now() + WAIT;
@@ -344,7 +344,7 @@ struct Hosts {
     disk: Disk,
     llm: ScriptedModel,
     host: Option<Host>,
-    events: Option<heiko_ui::host::SessionEvents>,
+    events: Option<heiko_ui::host::HostWiring>,
     /// The main chat: never an issue, never heard.
     main: Known,
     chats: Vec<Known>,

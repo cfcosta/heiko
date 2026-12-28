@@ -51,10 +51,7 @@ impl Disk {
     }
 
     /// A host started on what is on disk, as heiko starts.
-    fn start(
-        &self,
-        llm: ScriptedModel,
-    ) -> (Host, heiko_ui::host::SessionEvents) {
+    fn start(&self, llm: ScriptedModel) -> (Host, heiko_ui::host::HostWiring) {
         let rt = runtime();
         let store = rt.block_on(heiko_store_sqlite::open(self.db())).unwrap();
         let root = self.dir.path();
@@ -83,7 +80,7 @@ impl Disk {
 /// A chat on `prompt` that writes and commits `file`.
 fn chat(
     host: &Host,
-    events: &mut heiko_ui::host::SessionEvents,
+    events: &mut heiko_ui::host::HostWiring,
     prompt: &str,
 ) -> RunId {
     start_and_finish(host, events, prompt)
