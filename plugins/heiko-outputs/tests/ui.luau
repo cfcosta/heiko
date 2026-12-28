@@ -11,7 +11,7 @@ local function page()
 	local r = t.run({ id = "r1", files = { ["reports/latency.md"] = "p99", ["reports/p99.png"] = "png" } })
 	r:tool("output", { path = "reports/latency.md", title = "Latency report" })
 	r:tool("output", { path = "reports/p99.png", title = "p99 by stage" })
-	r:action("save", { run = "r1", path = "reports/p99.png" })
+	r:action("save", { run = "r1", path = "reports/p99.png", version = 1 })
 	return r:page("outputs", {})
 end
 

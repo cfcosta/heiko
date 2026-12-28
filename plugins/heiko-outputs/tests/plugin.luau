@@ -33,7 +33,7 @@ end)
 t.case("handing a file over again is its next version, not saved yet", function()
 	local r = run()
 	r:tool("output", { path = REPORT })
-	r:action("save", { run = "r1", path = REPORT })
+	r:action("save", { run = "r1", path = REPORT, version = 1 })
 	r:tool("output", { path = REPORT })
 	local one = r.store[outputs.key("r1", REPORT)]
 	t.equal(one.version, 2)
@@ -61,11 +61,11 @@ end)
 t.case("Save writes the copy to Downloads, beside a file of that name", function()
 	local r = run()
 	r:tool("output", { path = REPORT })
-	r:action("save", { run = "r1", path = REPORT })
+	r:action("save", { run = "r1", path = REPORT, version = 1 })
 	t.equal(r.files["~/Downloads/latency.md"], "# p99 fell from 410 ms to 120 ms\n")
 	t.equal(r.store[outputs.key("r1", REPORT)].saved, "~/Downloads/latency.md")
 	t.equal(t.ui.has_text(r:view().inspector, "Saved to ~/Downloads/latency.md"), true)
-	r:action("save", { run = "r1", path = REPORT })
+	r:action("save", { run = "r1", path = REPORT, version = 1 })
 	t.equal(r.files["~/Downloads/latency (2).md"], "# p99 fell from 410 ms to 120 ms\n")
 	t.equal(r.files["~/Downloads/latency.md"], "# p99 fell from 410 ms to 120 ms\n", "never over it")
 end)
@@ -80,10 +80,23 @@ t.case("Save writes what was handed over, not what the file became", function()
 	t.equal(r.store[outputs.key("r1", REPORT)].blob.id, REPORT)
 end)
 
-t.case("Save of an output no longer kept says so", function()
+t.case("only the exact handed version can be saved", function()
 	local r = run()
-	r:action("save", { run = "r1", path = "gone.md" })
-	t.equal(r.interfaces[#r.interfaces].action, "alert")
+	r:tool("output", { path = REPORT })
+	r:tool("output", { path = REPORT })
+	for _, args in ipairs({
+		{ run = "r1", path = "gone.md", version = 2 },
+		{ run = "r2", path = REPORT, version = 2 },
+		{ run = "r1/reports", path = "latency.md", version = 2 },
+		{ run = "r1", path = REPORT },
+		{ run = "r1", path = REPORT, version = 1 },
+		{ run = "r1", path = REPORT, version = "2" },
+	}) do
+		local ok = pcall(r.action, r, "save", args)
+		t.equal(ok, false)
+		t.equal(r.files["~/Downloads/latency.md"], nil)
+		t.equal(r.store[outputs.key("r1", REPORT)].state, "handed")
+	end
 end)
 
 t.case("the project's page lists every run's outputs, each with its run", function()

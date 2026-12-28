@@ -34,7 +34,7 @@ local function row(one, opens)
 		table.insert(children, ui.toned(one.note, "neutral"))
 	end
 	local actions = {}
-	local args = { run = one.run, path = one.path }
+	local args = { run = one.run, path = one.path, version = one.version }
 	if one.saved ~= nil then
 		table.insert(actions, ui.toned("Saved to " .. outputs.shown(one.saved), "good"))
 		table.insert(actions, ui.button("Save again", "save", args, "ghost", nil, "small"))
@@ -106,7 +106,7 @@ return heiko.plugin({
 			kind = "people",
 			description = "Hand a file over to the person as an output of this run: a report, an export, an image, anything they asked you to make. "
 				.. "A copy is kept as it is now, and the person finds it under the run's Outputs and saves it from there. "
-				.. "Hand it over again after you change it. Code changes are not outputs: they land with the run.",
+				.. "Hand it over again after you change it. Use version control for code changes.",
 			parameters = {
 				type = "object",
 				properties = {
@@ -141,32 +141,25 @@ return heiko.plugin({
 	end,
 
 	actions = {
-		-- `{ run, path }`: writes the kept copy to the person's Downloads,
-		-- beside a file of that name rather than over it.
+		-- The owner supplies the store. Only the version on the button
+		-- can be saved, even if another handover has since arrived.
 		save = function(args, model, env)
-			local run = tostring(args.run or (env.run and env.run.id) or "")
-			local key = outputs.key(run, tostring(args.path))
+			local key = outputs.key(args.run, args.path)
 			local one = heiko.store.get(key)
-			if one == nil then
-				heiko.give(heiko.cmd.interface("alert", {
-					title = "Nothing to save",
-					message = "This output is no longer kept.",
-				}))
-				return nil
+			if one == nil or one.run ~= args.run or one.path ~= args.path then
+				error("This output is no longer kept.", 0)
 			end
-			local ok, saved = heiko.try(heiko.cmd.blobs.save(one.blob, outputs.FOLDER .. "/" .. one.name))
-			if not ok then
-				heiko.give(heiko.cmd.interface("alert", { title = "Could not save " .. one.name, message = tostring(saved) }))
-				return nil
+			if one.version ~= args.version then
+				error("The output changed. Review the new version before saving.", 0)
 			end
-			-- Only onto the record read: one handed over again meanwhile is
-			-- a new version, not saved yet.
+			local saved = heiko.await(heiko.cmd.blobs.save(one.blob, outputs.FOLDER .. "/" .. one.name))
 			local after = outputs.saved(one, saved)
-			heiko.store.commit({ expect = { [key] = one }, put = { [key] = after } })
-			if env.run ~= nil and env.run.id == run then
-				model.outputs = array(listed(heiko.store, run))
+			if not heiko.store.commit({ expect = { [key] = one }, put = { [key] = after } }) then
+				error("The copy was saved to " .. outputs.shown(saved) .. " but the output changed. Check Downloads.", 0)
 			end
-			return nil
+			if env.run ~= nil and env.run.id == one.run then
+				model.outputs = array(listed(heiko.store, one.run))
+			end
 		end,
 		open_run = function(args)
 			heiko.give(heiko.cmd.interface("open_run", { run = tostring(args.run) }))

@@ -2826,3 +2826,81 @@ fn plugin_steering_reaches_idle_and_live_sessions_without_a_frontend() {
     drop(channels);
     host.detach();
 }
+
+#[test]
+fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
+    use heiko_luau_plugins::{Act, NAME, names::OUTPUTS};
+    use heiko_ui_plugin::OwnerId;
+    use serde_json::json;
+    const FILE: &str = "summary  file.md";
+    let data = tempfile::tempdir().unwrap();
+    let downloads = data.path().join("home/Downloads");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::write(downloads.join(FILE), "mine").unwrap();
+    let publish = || common::script_call("output", &json!({"path": FILE}));
+    let llm = ScriptedModel::new()
+        .turn(|t| t.tool_call("write", write_x(FILE)))
+        .turn(move |t| t.tool_call("codemode", publish()))
+        .turn(|t| t.tool_call("write", json!({"path":FILE,"content":"new"})))
+        .turn(move |t| t.tool_call("codemode", publish()))
+        .turn(|t| t.text("ready"));
+    let (owner, run) = {
+        let (host, mut events) = reopen(data.path(), llm.clone());
+        let host = host
+            .with_repository(REPO, jj_repo(fresh_checkout()))
+            .unwrap();
+        let agent = register(&host, "reporter");
+        let repo = host.block_on(host.catalog()).repo(REPO).unwrap().id.clone();
+        let start = host
+            .block_on(host.start_as(
+                "hand over the report",
+                &ModelChoice::default(),
+                agent,
+                Some(&repo),
+                None,
+            ))
+            .unwrap();
+        finish_run(&host, &mut events, &start.id);
+        (agent.scope(), start.id)
+    };
+    llm.assert_exhausted();
+    let (host, _events) = reopen(data.path(), llm);
+    let outputs = |owner| {
+        host.block_on(host.catalog())
+            .project(&owner)
+            .unwrap()
+            .plugins[NAME]
+            .json()[OUTPUTS]["outputs"]
+            .clone()
+    };
+    let personal = OwnerId::Personal;
+    assert_eq!(outputs(personal), json!([]));
+    let rows = outputs(owner);
+    assert_eq!(rows[0]["path"], FILE, "{rows}");
+    assert_eq!(rows[0]["version"], 2);
+    let save = |scope: OwnerId, version: u32| {
+        let action = Act::PageAction {
+            plugin: OUTPUTS.into(),
+            scope: scope.into(),
+            action: "save".into(),
+            args: json!({"run":run,"path":FILE,"version":version}),
+        };
+        host.block_on(
+            host.plugin_act(NAME, serde_json::to_value(action).unwrap()),
+        )
+    };
+    assert!(save(personal, 2).is_err());
+    assert!(save(owner, 1).is_err());
+    assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 1);
+    save(owner, 2).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(downloads.join(FILE)).unwrap(),
+        "mine"
+    );
+    assert_eq!(
+        std::fs::read_to_string(downloads.join("summary  file (2).md"))
+            .unwrap(),
+        "new"
+    );
+    assert_eq!(outputs(owner)[0]["state"], "saved");
+}

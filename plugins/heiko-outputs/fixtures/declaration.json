@@ -18,7 +18,7 @@
   "tools": [
     {
       "name": "output",
-      "description": "Hand a file over to the person as an output of this run: a report, an export, an image, anything they asked you to make. A copy is kept as it is now, and the person finds it under the run's Outputs and saves it from there. Hand it over again after you change it. Code changes are not outputs: they land with the run.",
+      "description": "Hand a file over to the person as an output of this run: a report, an export, an image, anything they asked you to make. A copy is kept as it is now, and the person finds it under the run's Outputs and saves it from there. Hand it over again after you change it. Use version control for code changes.",
       "parameters": {
         "additionalProperties": false,
         "properties": {

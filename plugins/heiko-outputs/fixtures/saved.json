@@ -132,7 +132,8 @@
                   "action": "save",
                   "args": {
                     "path": "reports/latency.md",
-                    "run": "rerank-latency"
+                    "run": "rerank-latency",
+                    "version": 2
                   },
                   "kind": "primary",
                   "label": "Save to Downloads",
@@ -187,7 +188,8 @@
                   "action": "save",
                   "args": {
                     "path": "reports/p99.png",
-                    "run": "rerank-latency"
+                    "run": "rerank-latency",
+                    "version": 1
                   },
                   "kind": "ghost",
                   "label": "Save again",

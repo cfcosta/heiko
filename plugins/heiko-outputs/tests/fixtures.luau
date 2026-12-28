@@ -34,12 +34,12 @@ end)
 
 t.fixture("saved", function()
 	local r = demo()
-	r:action("save", { run = "rerank-latency", path = PLOT })
+	r:action("save", { run = "rerank-latency", path = PLOT, version = 1 })
 	return { state = r.state, view = r:view(), store = r.store }
 end)
 
 t.fixture("page", function()
 	local r = demo()
-	r:action("save", { run = "rerank-latency", path = PLOT })
+	r:action("save", { run = "rerank-latency", path = PLOT, version = 1 })
 	return { page = r:page("outputs", {}), project_data = r:project_data(), store = r.store }
 end)
