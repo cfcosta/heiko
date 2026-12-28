@@ -159,9 +159,7 @@ impl<'a> EventCtx<'a> {
         spawn_host_job(self.host, self.out, job, done, failed);
     }
 
-    /// Runs `job`, maps `Result<T, String>` into a single [`HostUpdate`] via
-    /// `build_update`, and sends it to `out` (eliminating duplicate success/error
-    /// cloning and constructors).
+    /// Successful publication already queued the new durable state.
     fn review_job<F>(
         &self,
         run: RunId,
@@ -187,6 +185,9 @@ impl<'a> EventCtx<'a> {
         );
     }
 
+    /// Runs `job`, maps `Result<T, String>` into a single [`HostUpdate`] via
+    /// `build_update`, and sends it to `out` (eliminating duplicate success/error
+    /// cloning and constructors).
     fn spawn_result<T, F>(
         &self,
         job: impl FnOnce(Arc<Host>) -> F + Send + 'static,

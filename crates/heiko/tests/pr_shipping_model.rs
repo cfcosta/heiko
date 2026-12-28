@@ -482,6 +482,7 @@ fn lost_creation_reply_recovers_the_original_pr_after_restart() {
     );
     // A delayed form submission must not overwrite a saved request.
     let before = m.forge.asked();
+    assert!(m.host().block_on(m.host().prepare_review(&run)).is_err());
     assert!(m.try_ship(&run, &draft, true, false).is_err());
     assert_eq!(m.forge.asked(), before);
     let recovered = m.try_ship(&run, &pending, false, true).unwrap();
@@ -1474,4 +1475,54 @@ fn a_replacement_draft_invalidates_the_original_even_on_the_same_revision() {
         m.try_ship(&run, &second, false, true).unwrap().id(),
         second.id()
     );
+}
+
+#[test]
+fn preparing_a_restored_checkout_publishes_its_revision_without_a_new_turn() {
+    use heiko_ui::host::HostOut;
+    use heiko_ui_state::{update::HostUpdate, workspace::WorkspaceEvent};
+    let mut m = PrShippingMachine::fixture(Destination::Local);
+    commit_file(&mut m, "prior.txt", "existing change\n");
+    assert!(m.restart_and_restore().is_empty());
+    let run = m.run.clone();
+    let (host, mut channels) = m.host.take().unwrap().drive(m.events);
+    host.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut revision = None;
+            let mut reviewed = None;
+            while let Some((event, _guard)) = channels.updates_rx.recv().await {
+                let HostOut::Update(update) = event else {
+                    continue;
+                };
+                match update {
+                    HostUpdate::History(_) => {
+                        channels.events_tx.send(WorkspaceEvent::PrepareReview {
+                            run: run.clone(),
+                        })
+                    }
+                    HostUpdate::Review { run: id, review } if id == run => {
+                        let ChangeReview::Local(local) = *review else {
+                            panic!("expected a local review")
+                        };
+                        reviewed = Some(local.revision);
+                    }
+                    HostUpdate::Revision {
+                        run: id,
+                        revision: head,
+                    } if id == run => revision = head,
+                    HostUpdate::ShipFailed { error, .. } => panic!("{error}"),
+                    _ => {}
+                }
+                if let (Some(head), Some(draft)) = (&revision, &reviewed) {
+                    assert_eq!(head, draft);
+                    return;
+                }
+            }
+            panic!("the driver closed without a review");
+        })
+        .await
+        .expect("both the review and its local revision");
+    });
+    channels.closed.cancel();
+    host.detach();
 }

@@ -891,36 +891,6 @@ impl Host {
             });
         }
 
-        // Forward durable review snapshots from publication and polling.
-        {
-            let mut pr_rx = host.review_tx.subscribe();
-            let out = out_tx.clone();
-            let closed = closed.clone();
-            host.runtime.spawn(async move {
-                loop {
-                    tokio::select! {
-                        biased;
-                        () = closed.cancelled() => return,
-                        msg = pr_rx.recv() => match msg {
-                            Ok((run,review))=>{
-                                if out
-                                    .send(HostOut::Update(HostUpdate::Review {
-                                        run,
-                                        review:Box::new(review),
-                                    }))
-                                    .is_err()
-                                {
-                                    return;
-                                }
-                            }
-                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
-                        }
-                    }
-                }
-            });
-        }
-
         // Coalesced keep-pushing worker triggered by both `TurnEnd` and
         // `on_commit` (including post-`RunEnd` `commit_pending` — issue #33).
         {
@@ -975,8 +945,8 @@ impl Host {
             });
         }
 
-        // Load past runs and shipped PR sets from SQLite, and start
-        // lifecycle-scoped PR watchers for all non-merged restored sets (#17).
+        // Load history first. A live review may advance while a checkout
+        // is being opened, so replay the session ID through the same queue.
         {
             let history = host.spawn(async move |host| {
                 let runs = host.history().await?;
@@ -1004,13 +974,7 @@ impl Host {
                                     },
                                 );
                             }
-                            send_update(
-                                &out,
-                                HostUpdate::Review {
-                                    run: run.clone(),
-                                    review: Box::new(review),
-                                },
-                            );
+                            host_watch.review_changed(&run);
                             if should_watch {
                                 ensure_pr_watcher(&host_watch, run);
                             }
@@ -1090,7 +1054,7 @@ impl Host {
             });
         }
 
-        // Agent RunEvent stream.
+        // One queue orders each session's input, output and review changes.
         {
             let (host_ref, out, closed) =
                 (host.clone(), out_tx, closed.clone());
@@ -1100,6 +1064,12 @@ impl Host {
                 {
                     let event = match event {
                         SessionEvent::Run(event) => event,
+                        SessionEvent::Review(run)=>{
+                            if let Some(review)=host_ref.review(&run){
+                                send_update(&out,HostUpdate::Review{run,review:Box::new(review)});
+                            }
+                            continue;
+                        }
                         SessionEvent::Resumed(resume) => {
                             send_update(&out, HostUpdate::Resumed(resume));
                             continue;

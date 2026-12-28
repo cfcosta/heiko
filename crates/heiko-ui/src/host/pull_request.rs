@@ -170,7 +170,7 @@ impl Host {
             _ => state.tracked().map(Tracked::issue),
         };
         self.checkpoint(run, state).await?;
-        let _ = self.review_tx.send((run.clone(), view.clone()));
+        self.review_changed(run);
         if finished {
             let local = self.run_table().entry(run).session.take();
             if let Some(local) = local {
@@ -229,6 +229,10 @@ impl Host {
         self.repository(&slot).await
     }
 
+    pub(super) fn review_changed(&self, run: &RunId) {
+        let _ = self.events.send(SessionEvent::Review(run.clone()));
+    }
+
     pub fn review(&self, run: &RunId) -> Option<ChangeReview> {
         self.publication(run).map(|state| state.view())
     }
@@ -277,8 +281,10 @@ impl Host {
                 .get_or_insert_with(|| Arc::new(previous));
         }
         let branch = match self.publication(run).as_deref() {
-            Some(p @ (Publication::Pushing(_) | Publication::Opening(_))) => {
-                return Ok(p.view());
+            Some(Publication::Pushing(_) | Publication::Opening(_)) => {
+                anyhow::bail!(
+                    "Resume the saved submission before preparing another review"
+                )
             }
             Some(Publication::Tracked(p)) if p.state() == PullState::Merged => {
                 format!("heiko/{}-{}", run.storage_key(), p.number())
@@ -385,7 +391,10 @@ impl Host {
                 body: answer,
             })
         };
-        self.report(run, proposal, None).await
+        let review = self.report(run, proposal, None).await?;
+        // A restored session can be reviewed before its first new commit.
+        self.notify_keep_push(run);
+        Ok(review)
     }
 
     /// Retry the saved submission exactly. Only a fresh proposal can take edits.

@@ -194,12 +194,6 @@ pub struct Host {
     keep_push_dirty: Arc<Mutex<HashSet<RunId>>>,
     /// Wakes the background coalescing keep-pushing worker in [`Host::drive`].
     keep_push_wanted: Arc<tokio::sync::Notify>,
-    /// Broadcasts live [`crate::pull_request::ChangeReview`] state transitions
-    /// (partial merge, push errors, keep-pushing updates) to attached loops.
-    review_tx: tokio::sync::broadcast::Sender<(
-        RunId,
-        crate::pull_request::ChangeReview,
-    )>,
     /// Fast PR poll interval while checks are `Checks::Running` (issue #17).
     pr_poll_fast: std::time::Duration,
     /// Idle PR poll interval while PRs are open/draft/closed (issue #17).
@@ -497,7 +491,6 @@ impl Host {
         let catalog_state =
             Arc::new(Mutex::new(repos::CatalogState::new(list)));
         let plugin_jobs = Self::plugin_jobs(&runtime, &config, &pushes);
-        let (review_tx, _) = tokio::sync::broadcast::channel(128);
         let host = Self {
             runtime: OwnedRuntime::new(runtime),
             base: agent,
@@ -531,7 +524,6 @@ impl Host {
             crdt_saving: Saving::default(),
             keep_push_dirty: Arc::default(),
             keep_push_wanted: Arc::default(),
-            review_tx,
             pr_poll_fast: std::time::Duration::from_secs(15),
             pr_poll_idle: std::time::Duration::from_secs(60),
             catalog_wanted: Arc::default(),
@@ -1695,11 +1687,12 @@ impl Drop for Claim {
     }
 }
 
-/// The host publishes accepted input on the same channel as its session.
+/// Ordered events from one host. A review points at the latest durable state.
 #[derive(Debug)]
 pub enum SessionEvent {
     Run(RunEvent),
     Resumed(Box<Resumption>),
+    Review(RunId),
 }
 
 pub type SessionEvents = mpsc::UnboundedReceiver<SessionEvent>;
