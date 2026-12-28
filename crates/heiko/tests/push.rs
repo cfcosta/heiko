@@ -168,7 +168,7 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
         "body missing Closes line: {}",
         draft.body
     );
-    let (shipped, _) = host
+    let shipped = host
         .block_on(host.ship_pull_requests(
             &run.id,
             &draft,

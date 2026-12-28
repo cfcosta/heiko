@@ -357,13 +357,6 @@ pub trait Forge: Send + Sync {
         pull: OpenPull,
     ) -> HostFuture<'_, anyhow::Result<Opened>>;
 
-    /// How the checks on the commit `head` of `full_name` stand.
-    fn checks<'a>(
-        &'a self,
-        full_name: &'a str,
-        head: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Checks>>;
-
     /// Reads the live state, head SHA, mergeability, review decision, and
     /// check standing of pull request `number` in `full_name` (ADR 0077).
     fn pull_status<'a>(
@@ -391,21 +384,6 @@ pub trait Forge: Send + Sync {
         let _ = (full_name, number, expected_head_sha, method);
         Box::pin(async move {
             anyhow::bail!("{name} does not implement `merge_pull`")
-        })
-    }
-
-    /// Updates the Markdown description of pull request `number` in
-    /// `full_name` (used to cross-link sibling PRs in a multi-repo batch).
-    fn update_pull_body<'a>(
-        &'a self,
-        full_name: &'a str,
-        number: u64,
-        body: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        let name = self.name().to_owned();
-        let _ = (full_name, number, body);
-        Box::pin(async move {
-            anyhow::bail!("{name} does not implement `update_pull`")
         })
     }
 

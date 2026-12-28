@@ -15,7 +15,6 @@ use heiko_ui_plugin::{
         Forge,
         MergeMethod,
         OpenPull,
-        Opened,
         PullState,
         ReviewDecision,
     },
@@ -649,7 +648,6 @@ pub enum ShipOutcome {
     },
     Opened {
         record: ShippedRecord,
-        first_opened: Option<(Opened, String)>,
         touched_repos: Vec<String>,
     },
 }
@@ -1123,7 +1121,7 @@ impl<'a> ShippingCoordinator<'a> {
             }
         }
 
-        let mut opened_prs: Vec<OpenPr> = progress
+        let opened_prs: Vec<OpenPr> = progress
             .into_iter()
             .filter_map(|p| match p.state {
                 RepoShipState::Opened(pr) => Some(*pr),
@@ -1133,51 +1131,9 @@ impl<'a> ShippingCoordinator<'a> {
         for pr in &opened_prs {
             touched_repo_names.push(pr.repo_name.clone());
         }
-        let first_opened = opened_prs.first().map(|pr| {
-            (
-                Opened {
-                    number: pr.number,
-                    url: pr.url.clone(),
-                },
-                pr.head.clone(),
-            )
-        });
-
-        // Phase 4: cross-link sibling PRs when 2+ PRs were opened together.
-        if opened_prs.len() >= 2 {
-            let links: Vec<(String, u64, String)> = opened_prs
-                .iter()
-                .map(|pr| (pr.forge_repo.clone(), pr.number, pr.url.clone()))
-                .collect();
-            for pr in &mut opened_prs {
-                let others: Vec<String> = links
-                    .iter()
-                    .filter(|(repo, num, _)| {
-                        *repo != pr.forge_repo || *num != pr.number
-                    })
-                    .map(|(repo, num, url)| format!("- {repo}#{num} ({url})"))
-                    .collect();
-                if !others.is_empty() {
-                    let cross = format!(
-                        "{}\n\n### Related pull requests\n{}",
-                        pr.body.trim_end(),
-                        others.join("\n")
-                    );
-                    if forge
-                        .update_pull_body(&pr.forge_repo, pr.number, &cross)
-                        .await
-                        .is_ok()
-                    {
-                        pr.body = cross;
-                    }
-                }
-            }
-        }
-
         let record = ShippedRecord::open(opened_prs, local_bookmarks);
         Ok(ShipOutcome::Opened {
             record,
-            first_opened,
             touched_repos: touched_repo_names,
         })
     }

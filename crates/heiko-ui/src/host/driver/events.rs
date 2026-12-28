@@ -405,7 +405,8 @@ pub(super) fn handle_workspace_event(
                     )
                     .await
                 },
-                move |(shipped, first_opened), out| {
+                move |shipped, out| {
+                    let watch = shipped.state.is_live();
                     let local_count = shipped.local_bookmarks.len();
                     send_update(
                         out,
@@ -414,7 +415,7 @@ pub(super) fn handle_workspace_event(
                             pr: Box::new(shipped),
                         },
                     );
-                    if first_opened.is_some() {
+                    if watch {
                         ensure_pr_watcher(&watcher_host, run, out.clone());
                     } else if local_count > 0 {
                         send_update(

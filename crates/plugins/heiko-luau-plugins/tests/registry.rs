@@ -634,7 +634,9 @@ return heiko.plugin { uses = { secrets = { "forge-token" } },
       return { { name = "me/heiko", description = "the agent", branch = "trunk" } }
     end,
     can_push = function(input, model, env) return input.repo == "me/heiko" end,
-    checks = function(input, model, env) return "passed" end,
+    pull_status = function(input, model, env)
+      return { state = "open", head_sha = "abc", mergeable = true, review = "none", checks = "passed" }
+    end,
   },
 }
 "#;
@@ -687,7 +689,9 @@ fn a_plugin_fills_the_forge_slot() {
     assert!(block_on_io(forge.can_push(&me)).unwrap());
     assert!(!block_on_io(forge.can_push(&"you/x".parse().unwrap())).unwrap());
     assert_eq!(
-        block_on_io(forge.checks("me/heiko", "abc")).unwrap(),
+        block_on_io(forge.pull_status("me/heiko", 1))
+            .unwrap()
+            .checks,
         Checks::Passed
     );
     // A hook it lacks says so.

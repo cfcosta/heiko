@@ -394,7 +394,6 @@ struct FakePr {
     repo: String,
     number: u64,
     branch: String,
-    body: String,
     state: PullState,
     head_sha: String,
     checks: ForgeChecks,
@@ -527,7 +526,6 @@ impl Forge for FakeShipForge {
                 repo: pull.repo,
                 number,
                 branch: pull.head,
-                body: pull.body,
                 state: if pull.draft {
                     PullState::Draft
                 } else {
@@ -540,14 +538,6 @@ impl Forge for FakeShipForge {
             Ok(Opened { number, url })
         })();
         Box::pin(async move { res })
-    }
-
-    fn checks<'a>(
-        &'a self,
-        _full_name: &'a str,
-        _head: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<ForgeChecks>> {
-        Box::pin(async { Ok(ForgeChecks::Passed) })
     }
 
     fn pull_status<'a>(
@@ -634,23 +624,6 @@ impl Forge for FakeShipForge {
             Ok(format!("merged-{number}"))
         })();
         Box::pin(async move { res })
-    }
-
-    fn update_pull_body<'a>(
-        &'a self,
-        full_name: &'a str,
-        number: u64,
-        body: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        let mut g = self.inner.lock().unwrap();
-        if let Some(pr) = g
-            .prs
-            .iter_mut()
-            .find(|p| p.repo == full_name && p.number == number)
-        {
-            pr.body = body.to_owned();
-        }
-        Box::pin(async { Ok(()) })
     }
 }
 

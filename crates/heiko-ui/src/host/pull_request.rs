@@ -7,7 +7,7 @@
 //! PR branches, while local-only repositories record `ship/*` bookmarks.
 
 use heiko_ui_plugin::{
-    forge::{Forge, MergeMethod, Opened},
+    forge::{Forge, MergeMethod},
     pr_draft::{PR_DRAFT, PrDraftInput},
     registry::HostFuture,
     vcs::ShipVcs,
@@ -30,7 +30,6 @@ use super::{
         ShippingCoordinator,
         ShippingPort,
         allocate_local_bookmark,
-        map_checks,
         restore_from_record,
         sanitize_branch_tail,
     },
@@ -511,7 +510,7 @@ impl Host {
         keep_pushing: bool,
         reviewers: &[String],
         sibling_edits: &[PrDraftEdit],
-    ) -> anyhow::Result<(PullRequest, Option<(Opened, String)>)> {
+    ) -> anyhow::Result<PullRequest> {
         let shipping_lock = self.shipping_lock(run);
         let _guard = shipping_lock.lock().await;
 
@@ -564,11 +563,10 @@ impl Host {
             ShipOutcome::LocalOnly { record, .. } => {
                 let shipped =
                     record.to_pull_request().unwrap_or_else(|| draft.clone());
-                Ok((shipped, None))
+                Ok(shipped)
             }
             ShipOutcome::Opened {
                 record,
-                first_opened,
                 touched_repos,
             } => {
                 self.store_shipped(run, &record).await?;
@@ -589,37 +587,9 @@ impl Host {
                 .await;
                 let shipped =
                     record.to_pull_request().expect("opened_prs is non-empty");
-                Ok((shipped, first_opened))
+                Ok(shipped)
             }
         }
-    }
-
-    /// Pushes `run`'s commits and opens the pull request(s), returning the
-    /// primary opened PR and pushed head SHA.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_pull_request(
-        &self,
-        run: &RunId,
-        draft: &PullRequest,
-        title: &str,
-        body: &str,
-        as_draft: bool,
-        keep_pushing: bool,
-        reviewers: &[String],
-    ) -> anyhow::Result<(Opened, String)> {
-        let (_, first) = self
-            .ship_pull_requests(
-                run,
-                draft,
-                title,
-                body,
-                as_draft,
-                keep_pushing,
-                reviewers,
-                &[],
-            )
-            .await?;
-        first.ok_or_else(|| anyhow::anyhow!("No forge pull request was opened"))
     }
 
     /// Pushes the commits `run` made since its pull request set's last
@@ -706,22 +676,6 @@ impl Host {
             }
         }
         count
-    }
-
-    /// How the checks on `run`'s primary opened pull request head stand.
-    pub async fn pull_request_checks(
-        &self,
-        run: &RunId,
-    ) -> anyhow::Result<Checks> {
-        let open = self
-            .run_table()
-            .get(run)
-            .and_then(|entry| entry.shipping.open_prs())
-            .and_then(|list| list.first().cloned())
-            .ok_or_else(|| anyhow::anyhow!("No pull request for the run"))?;
-        let forge = self.forge().ok_or_else(no_forge)?;
-        let checks = forge.checks(&open.forge_repo, &open.head).await?;
-        Ok(map_checks(checks))
     }
 
     /// Polls live status across

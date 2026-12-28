@@ -657,31 +657,6 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         })
     }
 
-    fn checks<'a>(
-        &'a self,
-        full_name: &'a str,
-        head: &'a str,
-    ) -> heiko_ui_plugin::registry::HostFuture<
-        'a,
-        anyhow::Result<heiko_ui_plugin::forge::Checks>,
-    > {
-        use heiko_ui_plugin::forge::Checks;
-        Box::pin(async move {
-            let answer = self
-                .ask("checks", json!({ "repo": full_name, "head": head }))
-                .await?;
-            Ok(match answer.as_str() {
-                Some("running") => Checks::Running,
-                Some("passed") => Checks::Passed,
-                Some("failed") => Checks::Failed,
-                Some("none") => Checks::None,
-                _ => anyhow::bail!(
-                    "`checks` answers \"running\", \"passed\", \"failed\" or \"none\""
-                ),
-            })
-        })
-    }
-
     fn pull_status<'a>(
         &'a self,
         full_name: &'a str,
@@ -757,27 +732,6 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
                 )
                 .await?;
             Ok(answer["sha"].as_str().unwrap_or_default().to_owned())
-        })
-    }
-
-    fn update_pull_body<'a>(
-        &'a self,
-        full_name: &'a str,
-        number: u64,
-        body: &'a str,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            let _ = self
-                .ask(
-                    "update_pull",
-                    json!({
-                        "repo": full_name,
-                        "number": number,
-                        "body": body,
-                    }),
-                )
-                .await?;
-            Ok(())
         })
     }
 

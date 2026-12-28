@@ -441,18 +441,6 @@ impl Forge for FakeForge {
         })
     }
 
-    fn checks<'a>(
-        &'a self,
-        full_name: &'a str,
-        head: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<Checks>> {
-        Box::pin(async move {
-            self.token()?;
-            self.ask(format!("checks {full_name} {head}"));
-            Ok(Checks::Passed)
-        })
-    }
-
     fn pull_status<'a>(
         &'a self,
         full_name: &'a str,
@@ -530,27 +518,6 @@ impl Forge for FakeForge {
                 stored.state = PullState::Merged;
             });
             Ok(target_sha)
-        })
-    }
-
-    fn update_pull_body<'a>(
-        &'a self,
-        full_name: &'a str,
-        number: u64,
-        body: &'a str,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move {
-            self.token()?;
-            self.ask(format!("update_pull {full_name} #{number}"));
-            let mut pulls = self.pulls.lock().unwrap();
-            let stored = pulls
-                .iter_mut()
-                .find(|s| s.pull.repo == full_name && s.number == number)
-                .ok_or_else(|| {
-                    anyhow::anyhow!("No pull #{number} in {full_name}")
-                })?;
-            stored.pull.body = body.to_owned();
-            Ok(())
         })
     }
 

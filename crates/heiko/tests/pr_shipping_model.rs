@@ -179,18 +179,16 @@ impl PrShippingMachine {
         as_draft: bool,
         keep_pushing: bool,
     ) -> anyhow::Result<PullRequest> {
-        self.host()
-            .block_on(self.host().ship_pull_requests(
-                run,
-                draft,
-                &draft.title,
-                &draft.body,
-                as_draft,
-                keep_pushing,
-                &[],
-                &[],
-            ))
-            .map(|(shipped, _)| shipped)
+        self.host().block_on(self.host().ship_pull_requests(
+            run,
+            draft,
+            &draft.title,
+            &draft.body,
+            as_draft,
+            keep_pushing,
+            &[],
+            &[],
+        ))
     }
 
     fn prepare_and_ship(
