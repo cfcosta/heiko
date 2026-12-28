@@ -2,6 +2,9 @@
 //! and workspace dispatch for Heiko's Rune interface (ADR 0045, ADR 0075).
 
 mod commands;
+pub(crate) mod submission;
+use submission::{Receipt, Save};
+type ComposerSave = Save<heiko_crdt::egwalker::DraftSlot>;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -28,7 +31,6 @@ pub use heiko_ui_shell::{
     SteeringDelivery,
 };
 pub(crate) use heiko_ui_shell::{
-    ComposerSave,
     WaitingInboxRun,
     default_agent,
     inbox_plugin_resolution_id,
@@ -96,7 +98,7 @@ pub struct RuneShellState {
     pub fetched_trees: FetchedTreeCache,
     /// Outgoing `PluginFetch` requests queued during `view()` / `plugin_tree()`.
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
-    pub(crate) triage: HashMap<(&'static str, heiko_ui_client::bridge::command::IssueTarget),crate::shell::luau_root::ui_dispatch::issues::Triage>,
+pub(crate) triage:crate::shell::luau_root::ui_dispatch::issues::TriageByIssue,
     pub(crate) issue_edits: crate::shell::luau_root::issue_editor::Saves,
 
     pub desktop_actions: Vec<DesktopAction>,
@@ -526,12 +528,19 @@ impl RuneShellState {
                 error,
             } => {
                 let err = error.as_deref();
-                self.finish_composer_save(plugin, request, err);
+                if let Ok(request) = request.parse() {
+                    let receipt = Receipt {
+                        plugin,
+                        request,
+                        error: err,
+                    };
+                    self.finish_composer_save(receipt);
+                    crate::shell::luau_root::issue_editor::finish(
+                        self, receipt,
+                    );
+                    crate::shell::finish_issue_triage(self, receipt);
+                }
                 crate::plugins::finish_plugin_save(self, plugin, request, err);
-                crate::shell::luau_root::issue_editor::finish(
-                    self, plugin, request, err,
-                );
-                crate::shell::finish_issue_triage(self, plugin, request, err);
                 crate::shell::luau_root::client_surfaces::notify_plugin_action_finished(
                     self, plugin, request, err,
                 );
@@ -1774,73 +1783,36 @@ impl RuneShellState {
         else {
             return;
         };
-        let Some(project) = self.with_workspace(|ws| {
-            matches!(ws.route(), Route::NewRun).then(|| ws.project)
-        }) else {
+        if self.route() != Route::NewRun {
+            return;
+        }
+        let owner = self.active_owner();
+        let Some((plugin, book)) =
+            crate::shell::luau_root::tracker::tracker(self, owner)
+        else {
             return;
         };
-        let at = heiko_ui_plugin::points::AtProject { project: project };
-        let Some((plugin, action)) = crate::plugins::contributions_by(
-            self,
-            heiko_ui_plugin::points::ISSUES,
-            &at,
-        )
-        .into_iter()
-        .find_map(|(plugin, book)| book.save.map(|action| (plugin, action))) else {
+        let Some(action) = book.save else {
             return;
         };
-        let mut origin = heiko_ui_state::plugins::Origin::default();
-        origin
-            .params
-            .insert("project".to_owned(), project.to_string());
-        let request = crate::plugins::dispatch_tracked_plugin_action(
+        let save = Save::send(
             self,
+            owner,
             plugin,
             &action,
-            &serde_json::json!({"text": text}),
-            &origin,
-            heiko_ui_client::operation::OperationId::new(),
-        )
-        .ok()
-        .map(|id| id.to_string());
-        let error = request
-            .is_none()
-            .then(|| "The issue save request was not sent.".to_owned());
-        self.composer_popover.close();
-        self.composer_saves.insert(
-            key,
-            ComposerSave {
-                plugin,
-                request,
-                draft,
-                error,
-            },
+            &serde_json::json!({"text":text}),
+            draft,
         );
+        self.composer_popover.close();
+        self.composer_saves.insert(key, save);
     }
 
-    fn finish_composer_save(
-        &mut self,
-        plugin: &str,
-        request: &str,
-        error: Option<&str>,
-    ) {
-        let Some(key) = self.composer_saves.iter().find_map(|(key, save)| {
-            (save.plugin == plugin && save.request.as_deref() == Some(request))
-                .then(|| key.clone())
-        }) else {
-            return;
-        };
-        if let Some(error) = error {
-            let save =
-                self.composer_saves.get_mut(&key).expect("matching save");
-            save.request = None;
-            save.error = Some(error.to_owned());
-        } else {
-            let save = self.composer_saves.remove(&key).expect("matching save");
+    fn finish_composer_save(&mut self, receipt: Receipt<'_>) {
+        if let Some((key, draft)) = receipt.finish(&mut self.composer_saves) {
             self.update_workspace(|ws| {
                 let event = ws.clear_saved_composer_draft(
                     key,
-                    &save.draft,
+                    &draft,
                     heiko_ui_state::class_a::now_nanos(),
                 );
                 ((), event.into_iter().collect())
@@ -1856,25 +1828,25 @@ impl RuneShellState {
         let Some(key) = self.composer_draft_key.as_ref() else {
             return;
         };
-        if self
+        let Some(save) = self
             .composer_saves
-            .get(key)
-            .is_none_or(ComposerSave::pending)
-        {
+            .extract_if(|id, save| id == key && !save.pending())
+            .next()
+            .map(|(_, save)| save)
+        else {
             return;
-        }
-        let save = self.composer_saves.remove(key).expect("failed save");
-        if restore && self.composer.text != save.submitted_text() {
+        };
+        let submitted = save.draft.as_str().unwrap_or_default();
+        if restore && self.composer.text != submitted {
             let text = if self.composer.text.is_empty() {
-                save.submitted_text().to_owned()
+                submitted.to_owned()
             } else {
-                format!("{}\n\n{}", self.composer.text, save.submitted_text())
+                format!("{}\n\n{}", self.composer.text, submitted)
             };
             self.set_composer_text(text);
         }
     }
 
-    /// Opens a composer for a plugin request from a page that has none.
     pub(crate) fn put_plugin_composer_text(&mut self, mut text: String) {
         let has_composer = self.with_workspace(|ws| {
             matches!(ws.route(), Route::Issue { .. })

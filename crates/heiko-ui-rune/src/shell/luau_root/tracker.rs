@@ -11,7 +11,7 @@ use heiko_ui_plugin::{
 use super::canonical_digest;
 use crate::{RuneShellState, plugins::contributions_by};
 
-pub(super) fn tracker(
+pub(crate) fn tracker(
     state: &RuneShellState,
     owner: OwnerId,
 ) -> Option<(&'static str, IssueBook)> {

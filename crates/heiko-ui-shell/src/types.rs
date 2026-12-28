@@ -234,25 +234,6 @@ pub struct RunAlert {
     pub message: String,
 }
 
-#[derive(Clone)]
-pub struct ComposerSave {
-    pub plugin: &'static str,
-    pub request: Option<String>,
-    pub draft: heiko_crdt::egwalker::DraftSlot,
-    pub error: Option<String>,
-}
-
-impl ComposerSave {
-    pub fn pending(&self) -> bool {
-        self.request.is_some()
-    }
-
-    pub fn submitted_text(&self) -> &str {
-        self.draft.as_str().unwrap_or_default()
-    }
-}
-
-/// Actions applied to shell state by UI handlers, keyboard shortcuts, or tests.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellAction {
     Navigate(Route),

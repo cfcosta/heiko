@@ -14,7 +14,6 @@ use heiko_ui_client::{
 use heiko_ui_plugin::points::{IssueBook, IssueHead};
 use heiko_ui_state::{
     launch::LaunchState,
-    plugins::Origin,
     route::{IssuesView, PROJECT_PARAM, Route},
 };
 use serde_json::{Value, json};
@@ -26,7 +25,10 @@ use super::super::{
     plugin_helpers::plugin_input_text,
     tracker::{linked_runs, moves, proposals, reason_key, tracker},
 };
-use crate::{RuneShellState, plugins::dispatch_tracked_plugin_action};
+use crate::{
+    RuneShellState,
+    state::submission::{self, Receipt},
+};
 
 /// Applies an Issues command against live shell state.
 pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
@@ -291,6 +293,9 @@ fn apply_detail_start_run(state: &mut RuneShellState, target: &IssueTarget) {
 // Issue Triage
 // ---------------------------------------------------------------------------
 
+pub(crate) type TriageByIssue =
+    std::collections::HashMap<(&'static str, IssueTarget), Triage>;
+
 /// At most one result per issue is visible. A newer action replaces the
 /// previous request and a delayed receipt can no longer match it.
 #[derive(Clone)]
@@ -333,17 +338,12 @@ fn dispatch_triage_action(
     if let Some(text) = &reason {
         args["reason"] = Value::String(text.trim().to_owned());
     }
-    let mut origin = Origin::default();
-    origin
-        .params
-        .insert(PROJECT_PARAM.to_owned(), target.owner.to_string());
-    let status = match dispatch_tracked_plugin_action(
+    let status = match submission::dispatch(
         state,
+        target.owner,
         plugin,
         action,
         &args,
-        &origin,
-        OperationId::new(),
     ) {
         Ok(request) => Triage::Pending {
             request,
@@ -453,13 +453,13 @@ fn apply_triage_proposal(
 
 pub(crate) fn finish_issue_triage(
     state: &mut RuneShellState,
-    plugin: &str,
-    request: &str,
-    error: Option<&str>,
+    receipt: Receipt<'_>,
 ) {
-    let Ok(request) = request.parse::<OperationId>() else {
-        return;
-    };
+    let Receipt {
+        plugin,
+        request,
+        error,
+    } = receipt;
     for ((provider, target), status) in &mut state.triage {
         let Triage::Pending {
             request: pending,

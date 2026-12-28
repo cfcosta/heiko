@@ -45,7 +45,7 @@ pub(crate) mod ui_dispatch;
 pub(crate) mod ui_state;
 
 pub(crate) mod issue_editor;
-mod tracker;
+pub(crate) mod tracker;
 use heiko_ui_plugin::client_surface::canonical_digest;
 
 fn client_run_header(

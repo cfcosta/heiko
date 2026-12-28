@@ -9,11 +9,7 @@ use heiko_ui_client::{
 };
 use heiko_ui_kit_rune::theme::Theme;
 use heiko_ui_plugin::points::IssueBook;
-use heiko_ui_state::{
-    plugins::Origin,
-    route::PROJECT_PARAM,
-    workspace::issue_form::{Draft, Field, Form, Subject},
-};
+use heiko_ui_state::workspace::issue_form::{Draft, Field, Form, Subject};
 use rune::{El, TextEdit, edit_access};
 use serde_json::json;
 
@@ -24,7 +20,8 @@ use super::{
 };
 use crate::{
     RuneShellState,
-    plugins::{dispatch_tracked_plugin_action, plugin_input_key},
+    plugins::plugin_input_key,
+    state::submission::{Receipt, Save, Status},
 };
 
 pub(super) const TITLE: &str = "issue-edit-title";
@@ -37,19 +34,7 @@ pub(super) struct Editor {
     action: String,
 }
 
-#[derive(Clone)]
-pub(crate) enum Save {
-    Pending {
-        request: OperationId,
-        submitted: Draft,
-    },
-    Failed {
-        draft: Draft,
-        message: String,
-    },
-}
-
-pub(crate) type Saves = HashMap<Form, Save>;
+pub(crate) type Saves = HashMap<Form, Save<Draft>>;
 
 pub(super) fn open(
     state: &mut RuneShellState,
@@ -99,16 +84,15 @@ impl Editor {
 
     pub(super) fn view(&self, state: &RuneShellState) -> IssueEditorState {
         let status = match state.issue_edits.get(&self.form) {
-            Some(Save::Pending { submitted, .. })
-                if submitted.id == self.draft.id =>
-            {
+            Some(save) if save.pending() && save.draft.id == self.draft.id => {
                 Submit::Saving
             }
-            Some(Save::Failed { draft, message }) if draft == &self.draft => {
-                Submit::Failed {
-                    message: message.clone(),
-                }
-            }
+            Some(Save {
+                draft,
+                status: Status::Failed(message),
+            }) if draft == &self.draft => Submit::Failed {
+                message: display_capped(message, 240),
+            },
             _ if self.draft.title.trim().is_empty() => Submit::MissingTitle,
             _ => Submit::Ready,
         };
@@ -190,27 +174,14 @@ pub(super) fn submit(state: &mut RuneShellState, id: OperationId) {
     if let Subject::Edit(target) = &form.subject {
         args["issue"] = json!(target.id);
     }
-    let mut origin = Origin::default();
-    origin
-        .params
-        .insert(PROJECT_PARAM.into(), form.subject.owner().to_string());
-    let save = match dispatch_tracked_plugin_action(
+    let save = Save::send(
         state,
+        form.subject.owner(),
         form.plugin,
         &action,
         &args,
-        &origin,
-        OperationId::new(),
-    ) {
-        Ok(request) => Save::Pending {
-            request,
-            submitted: draft,
-        },
-        Err(_) => Save::Failed {
-            draft,
-            message: "The issue could not be sent to the tracker.".into(),
-        },
-    };
+        draft,
+    );
     state.issue_edits.insert(form, save);
 }
 
@@ -235,35 +206,8 @@ pub(super) fn cancel(state: &mut RuneShellState, id: OperationId) {
     }
 }
 
-pub(crate) fn finish(
-    state: &mut RuneShellState,
-    plugin: &str,
-    request: &str,
-    error: Option<&str>,
-) {
-    let Ok(request) = request.parse::<OperationId>() else {
-        return;
-    };
-    let Some(form) = state.issue_edits.iter().find_map(|(form, save)| {
-        (form.plugin == plugin
-            && matches!(save,Save::Pending{request:id,..} if *id==request))
-        .then(|| form.clone())
-    }) else {
-        return;
-    };
-    let Some(Save::Pending { submitted, .. }) = state.issue_edits.remove(&form)
-    else {
-        return;
-    };
-    if let Some(error) = error {
-        state.issue_edits.insert(
-            form,
-            Save::Failed {
-                draft: submitted,
-                message: display_capped(error, 240),
-            },
-        );
-    } else {
-        close(state, &form, &submitted);
+pub(crate) fn finish(state: &mut RuneShellState, receipt: Receipt<'_>) {
+    if let Some((form, draft)) = receipt.finish(&mut state.issue_edits) {
+        close(state, &form, &draft);
     }
 }

@@ -870,10 +870,10 @@ fn draw_composer(
     let mut actions = Vec::new();
     if is_new && !layout.is_phone() {
         let save = s.composer_save();
-        let pending = save.is_some_and(crate::state::ComposerSave::pending);
+        let pending = save.is_some_and(|save| save.pending());
         let label = if pending {
             "Saving…"
-        } else if save.is_some_and(|save| save.error.is_some()) {
+        } else if save.is_some() {
             "Retry save"
         } else {
             "Save for later"
@@ -918,14 +918,14 @@ fn draw_composer(
 
     if is_new
         && let Some(save) = s.composer_save()
-        && let Some(error) = &save.error
+        && let crate::state::submission::Status::Failed(error) = &save.status
     {
         let mut recovery = row()
             .center_y()
             .flex_wrap()
             .gap(sp(1.0))
             .child(text(error).color(t.red).wrap());
-        if s.composer_text() != save.submitted_text() {
+        if s.composer_text() != save.draft.as_str().unwrap_or_default() {
             recovery = recovery.child(
                 pieces::btn(
                     "Restore submitted draft",
