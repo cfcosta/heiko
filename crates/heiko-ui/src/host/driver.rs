@@ -1136,20 +1136,6 @@ impl Host {
             });
         }
 
-        // A missing session record says nothing about the files in
-        // its workspace. Only publication can release a checkout.
-        let names: Vec<_> = host
-            .catalog_state()
-            .list
-            .repos
-            .iter()
-            .filter(|listed| !listed.hidden && listed.source.forge().is_some())
-            .map(|listed| listed.name.clone())
-            .collect();
-        for name in names {
-            update_in_background(&host, &name, false, None, &out_tx);
-        }
-
         // Incoming WorkspaceEvents (from desktop Rune or headless mirror).
         {
             let (host_weak, out, closed) =

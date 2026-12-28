@@ -15,6 +15,20 @@ pub mod screen;
 use heiko_ui::host::Host;
 use heiko_vcs::{Checkout, CheckoutRepo, Identity};
 
+/// Drain startup work, including outstanding frontend notifications.
+pub fn drive_until_idle(host: Host, events: heiko_ui::host::SessionEvents) {
+    let (host, mut channels) = host.drive(events);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while host.busy() {
+        while channels.updates_rx.try_recv().is_ok() {}
+        assert!(std::time::Instant::now() < until, "startup did not settle");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
+}
+
 /// Open the independent jj view of a saved clone for assertions.
 pub fn checkout(host: &Host, repo: &str) -> Checkout {
     let root = host.repo(repo).expect("the repository is listed").dir;

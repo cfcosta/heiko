@@ -854,6 +854,17 @@ fn github_repositories_clone_into_heiko() {
     std::fs::write(src.join("NEW.md"), "new\n").unwrap();
     git(&src, &["add", "NEW.md"]);
     git(&src, &["commit", "--quiet", "-m", "second"]);
+    let before = checkout.blocking().trunk().unwrap();
+    drop(host);
+    let (idle, events) = Host::new(config_on(data.path())).unwrap();
+    common::drive_until_idle(on_github(idle, remote.path()), events);
+    assert_eq!(
+        checkout.blocking().trunk().unwrap(),
+        before,
+        "startup fetched an idle repository"
+    );
+    let (host, _events) = Host::new(config_on(data.path())).unwrap();
+    let host = on_github(host, remote.path());
     let updated = host.block_on(host.update_repo("hello")).unwrap();
     assert!(updated.changed());
     assert_eq!(checkout.blocking().trunk().unwrap(), updated.after);

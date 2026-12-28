@@ -198,16 +198,7 @@ fn startup_preserves_a_workspace_missing_its_session_record() {
     // A missing row gives no authority to destroy files. This can
     // happen after a crash or while another host starts a session.
     let (host, events) = disk.start(ScriptedModel::new());
-    let (host, mut channels) = host.drive(events);
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while host.busy() {
-        while channels.updates_rx.try_recv().is_ok() {}
-        assert!(std::time::Instant::now() < until, "startup did not settle");
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    channels.closed.cancel();
-    drop(channels);
-    host.detach();
+    crate::common::drive_until_idle(host, events);
 
     assert!(
         checkout.workspaces().unwrap().contains(&name),
