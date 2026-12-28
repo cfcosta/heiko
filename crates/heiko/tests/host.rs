@@ -2302,11 +2302,11 @@ fn assert_sequential_say_burst(messages: &[String], hide: bool) {
             Ok(Some((HostOut::Update(HostUpdate::Resumed(resume)), _)))
                 if resume.run == seed.id =>
             {
-                let heiko_ui_state::update::Input::Person { prompt, .. } =
-                    resume.input
-                else {
-                    panic!("wrong speaker")
-                };
+                assert_eq!(
+                    resume.input.source,
+                    heiko_ai::message::InputSource::Person
+                );
+                let prompt = resume.input.prompt;
                 assert_eq!(completed_turns, accepted.len());
                 accepted.push(prompt);
             }

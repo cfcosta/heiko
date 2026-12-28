@@ -100,6 +100,8 @@ pub(super) struct RunEntry {
     pub(super) pr_watching: bool,
     /// Wakes an active PR watcher immediately after a push or state change.
     pub(super) pr_watch_wake: Arc<tokio::sync::Notify>,
+    /// Background results are persisted in arrival order even while the model is busy.
+    pub(super) completions: RunFollowUp<heiko_ui_plugin::Wake>,
     /// Messages waiting for a preceding turn.
     pub(super) follow_up: RunFollowUp<super::driver::Say>,
     /// Steering messages queued for this run that it has not read yet.

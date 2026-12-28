@@ -33,9 +33,7 @@ impl Built {
         view.project = self.run.owner.id();
         view.checkout = self.run.checkout.map(|repo| repo.id);
         view.issue = self.issue.map(Into::into);
-        if !prompt.text.trim().is_empty() {
-            view.push_user(prompt.text.clone());
-        }
+        view.push_input(prompt.source(), prompt.text.clone());
         view.push_pictures(prompt.images.iter().map(Picture::of).collect());
         view.set_base_plan(&self.plan);
         view

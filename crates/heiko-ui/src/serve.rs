@@ -551,7 +551,9 @@ mod tests {
                 access: "local".into(),
                 workspace: "here".into(),
             },
-            input: Input::Heiko("Check the build.".into()),
+            input: Input::from(&heiko_agent::agent::Prompt::heiko(
+                "Check the build.",
+            )),
         })));
         assert_eq!(
             headless.synced().runs[0].items,
@@ -1209,7 +1211,7 @@ mod tests {
                         "resumed",
                         HostUpdate::Resumed(Box::new(Resumption {
                             run: main_id.clone(),
-                            plan: heiko_ui_plugin::SessionPlan{choice:ModelChoice::new("gpt-6", Effort::Exact(heiko_ai::responses::request::ReasoningEffort::High)),window:Some(2048),access:"local".into(),workspace:"here".into()},input: Input::Person {
+                            plan: heiko_ui_plugin::SessionPlan{choice:ModelChoice::new("gpt-6", Effort::Exact(heiko_ai::responses::request::ReasoningEffort::High)),window:Some(2048),access:"local".into(),workspace:"here".into()},input: Input { source: heiko_ai::message::InputSource::Person,
                                 prompt: format!("follow-up {step}"),
                                 pictures: vec![Picture {
                                     key: Picture::key_for_bytes(b"pic"),
@@ -1254,7 +1256,11 @@ mod tests {
                                 access: "local".into(),
                                 workspace: "here".into(),
                             },
-                            input: Input::Heiko(format!("Check status {step}")),
+                            input: Input::from(
+                                &heiko_agent::agent::Prompt::heiko(format!(
+                                    "Check status {step}"
+                                )),
+                            ),
                         })),
                     );
                     h.end_run(
@@ -1285,7 +1291,11 @@ mod tests {
                                     access: "local".into(),
                                     workspace: "here".into(),
                                 },
-                                input: Input::Background(ended),
+                                input: Input::from(
+                                    &heiko_agent::agent::Prompt::background(
+                                        "finished",
+                                    ),
+                                ),
                             }))
                         },
                     );
@@ -1561,7 +1571,8 @@ mod tests {
                     access: "local".into(),
                     workspace: "here".into(),
                 },
-                input: Input::Person {
+                input: Input {
+                    source: heiko_ai::message::InputSource::Person,
                     prompt: "next turn".into(),
                     pictures: Vec::new(),
                 },

@@ -669,11 +669,14 @@ impl RuneShellState {
                 );
             }
             HostUpdate::Resumed(resume) => {
-                if let heiko_ui_state::update::Input::Person {
-                    prompt, ..
-                } = &resume.input
-                {
-                    self.resolve_resumed_steers(resume.run.0.as_ref(), prompt);
+                if matches!(
+                    resume.input.source,
+                    heiko_ai::message::InputSource::Person
+                ) {
+                    self.resolve_resumed_steers(
+                        resume.run.0.as_ref(),
+                        &resume.input.prompt,
+                    );
                 }
             }
             HostUpdate::SayFinished {

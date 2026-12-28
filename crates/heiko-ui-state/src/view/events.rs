@@ -23,7 +23,7 @@ use super::{
 
 impl RunView {
     /// The message's role belongs to the model protocol. Its source controls display.
-    pub(super) fn push_input(&mut self, source: &InputSource, text: String) {
+    pub fn push_input(&mut self, source: &InputSource, text: String) {
         match source {
             InputSource::Person => {
                 if !text.trim().is_empty() {

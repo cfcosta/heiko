@@ -552,7 +552,8 @@ fn steering_messages_unread_at_stop_follow_the_host() {
                 access: "local".into(),
                 workspace: "here".into(),
             },
-            input: heiko_ui_state::update::Input::Person {
+            input: heiko_ui_state::update::Input {
+                source: heiko_ai::message::InputSource::Person,
                 prompt: "same words\n\nsame words".into(),
                 pictures: Vec::new(),
             },

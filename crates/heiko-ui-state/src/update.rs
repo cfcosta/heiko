@@ -44,19 +44,27 @@ pub struct Resumption {
     minicbor::Encode,
     minicbor::Decode,
 )]
-pub enum Input {
+pub struct Input {
     #[n(0)]
-    Person {
-        #[n(0)]
-        prompt: String,
-        #[n(1)]
-        pictures: Vec<crate::view::Picture>,
-    },
+    pub source: heiko_ai::message::InputSource,
     #[n(1)]
-    Heiko(#[n(0)] String),
-    /// A background call completed. Its result belongs on the call's row.
+    pub prompt: String,
     #[n(2)]
-    Background(#[n(0)] heiko_ui_plugin::LaterEnd),
+    pub pictures: Vec<crate::view::Picture>,
+}
+
+impl From<&heiko_agent::agent::Prompt> for Input {
+    fn from(prompt: &heiko_agent::agent::Prompt) -> Self {
+        Self {
+            source: prompt.source().clone(),
+            prompt: prompt.text.clone(),
+            pictures: prompt
+                .images
+                .iter()
+                .map(crate::view::Picture::of)
+                .collect(),
+        }
+    }
 }
 
 #[derive(

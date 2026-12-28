@@ -141,9 +141,6 @@ pub struct Host {
     /// Notified whenever a run finishes ending and is removed from `runs`
     /// ([`Host::settle`]).
     settled: Arc<tokio::sync::Notify>,
-    /// Held while heiko wakes a run ([`heiko_ui_plugin::RunWake`]): one
-    /// wake at a time, so a second waits for the turn the first starts.
-    pub(crate) waking: tokio::sync::Mutex<()>,
     /// Exact count of entries in `run_table.unshown`, updated under
     /// `run_table`'s lock so [`Host::hold_unshown`] skips the mutex on the
     /// hot streaming path whenever no new chat is awaiting its initial view.
@@ -210,9 +207,6 @@ pub struct Host {
     /// end until [`Self::attach`] takes it.
     pushes: mpsc::UnboundedSender<heiko_ui_plugin::Push>,
     pushed: Option<mpsc::UnboundedReceiver<heiko_ui_plugin::Push>>,
-    /// The session that owns each background command and its completion.
-    wakes: mpsc::UnboundedSender<(RunId, heiko_ui_plugin::Wake)>,
-    woken: Option<mpsc::UnboundedReceiver<(RunId, heiko_ui_plugin::Wake)>>,
     /// What plugins' host halves ask of the host's conversations (ADR
     /// 0037), and its receiving end until [`Self::attach`] takes it.
     asks: mpsc::UnboundedSender<conversations::Ask>,
@@ -463,7 +457,6 @@ impl Host {
             runtime.block_on(Repositories::load(&config.repository_list))?;
         let (events, receiver) = mpsc::unbounded_channel();
         let (pushes, pushed) = mpsc::unbounded_channel();
-        let (wakes, woken) = mpsc::unbounded_channel();
         let (asks, asked) = mpsc::unbounded_channel();
         let (mirror, mirrored) = crate::mirror::Mirror::new();
         // Runs the last heiko left running were cut off as it closed: this
@@ -510,7 +503,6 @@ impl Host {
             background_jobs: true,
             detach_token: tokio_util::sync::CancellationToken::new(),
             settled: Arc::default(),
-            waking: tokio::sync::Mutex::new(()),
             events,
             hosted: Vec::new(),
             slots: Arc::default(),
@@ -532,8 +524,6 @@ impl Host {
             catalog_feed: tokio::sync::watch::Sender::new(None),
             pushes,
             pushed: Some(pushed),
-            wakes,
-            woken: Some(woken),
             asks,
             asked: Some(asked),
             mirror,
@@ -978,9 +968,10 @@ impl Host {
             instructions.push_str(clm_notice);
         }
         let wake = {
-            let (wakes, session) = (self.wakes.clone(), id.clone());
+            let (events, session) = (self.events.clone(), id.clone());
             heiko_ui_plugin::RunWake(Arc::new(move |wake| {
-                let _ = wakes.send((session.clone(), wake));
+                let _ = events
+                    .send(SessionEvent::ToolCompleted(session.clone(), wake));
             }))
         };
         services = services
@@ -1167,8 +1158,7 @@ impl Host {
         prompt: impl Into<Prompt>,
         choice: &ModelChoice,
     ) -> anyhow::Result<()> {
-        self.resume_as(run, prompt.into(), choice, Resumer::Person)
-            .await
+        self.resume_as(run, prompt.into(), choice, None).await
     }
 
     /// [`Host::resume`] with a message of heiko's, not the person's (a
@@ -1180,8 +1170,7 @@ impl Host {
         prompt: &str,
         choice: &ModelChoice,
     ) -> anyhow::Result<()> {
-        self.resume_as(run, Prompt::new(prompt), choice, Resumer::Heiko)
-            .await
+        self.resume(run, Prompt::heiko(prompt), choice).await
     }
 
     async fn resume_as(
@@ -1189,36 +1178,21 @@ impl Host {
         run: &RunId,
         prompt: Prompt,
         choice: &ModelChoice,
-        resumer: Resumer,
+        actor: Option<heiko_ui_plugin::agents::Actor>,
     ) -> anyhow::Result<()> {
         self.keep_uploads(&prompt.images).await;
         let _claim = self.claim_open(run).await?;
         let record = HostRecord::load(&self.store, &run.0).await?;
         let mut target = self.reopen(&record.origin)?;
-        if let Resumer::Delivery(actor) = &resumer {
-            target.deliver(*actor)?;
+        if let Some(actor) = actor {
+            target.deliver(actor)?;
         }
         self.stop_compacting(run).await;
         let choice = &self.models().fit(choice.clone());
         let built = self
             .agent_for_run(choice, &target, run, record.issue)
             .await?;
-        let (prompt, input) = match resumer {
-            Resumer::Person => {
-                let input = Input::Person {
-                    prompt: prompt.text.clone(),
-                    pictures: prompt.images.iter().map(Picture::of).collect(),
-                };
-                (prompt, input)
-            }
-            Resumer::Background(ended) => {
-                (Prompt::background(prompt.text), Input::Background(ended))
-            }
-            Resumer::Heiko | Resumer::Delivery(_) => (
-                Prompt::heiko(prompt.text.clone()),
-                Input::Heiko(prompt.text),
-            ),
-        };
+        let input = Input::from(&prompt);
         let resumed = built.agent.resume(run).start(prompt, &self.store);
         let (_, started) = self.track(resumed, &built, choice, Some(input));
         started.stored().await
@@ -1663,6 +1637,7 @@ pub enum SessionEvent {
     Run(RunEvent),
     Resumed(Box<Resumption>),
     Review(RunId),
+    ToolCompleted(RunId, heiko_ui_plugin::Wake),
 }
 
 pub type SessionEvents = mpsc::UnboundedReceiver<SessionEvent>;
@@ -1788,14 +1763,4 @@ mod tests {
             drop(owned);
         });
     }
-}
-
-/// Who goes on with a run ([`Host::resume_as`]).
-enum Resumer {
-    Delivery(heiko_ui_plugin::agents::Actor),
-    Person,
-    /// heiko, with a message of its own.
-    Heiko,
-    /// heiko, with a message whose record is stored already.
-    Background(heiko_ui_plugin::LaterEnd),
 }

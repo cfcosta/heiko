@@ -369,6 +369,11 @@ fn deliver(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
     let delivery = host.spawn(async move |host| {
         let where_to = host.steer(&job_run, prompt.clone()).await?;
         match where_to {
+            Delivery::Steered
+                if !matches!(
+                    prompt.source(),
+                    heiko_ai::message::InputSource::Person
+                ) => {}
             Delivery::Steered => {
                 send_update(
                     &sender,
@@ -452,38 +457,49 @@ pub(super) fn title_in_background(
 fn wake(
     host: &Arc<Host>,
     run: RunId,
-    heiko_ui_plugin::Wake { text, ended }: heiko_ui_plugin::Wake,
+    result: heiko_ui_plugin::Wake,
     out: &OutTx,
 ) {
-    let told = out.clone();
-    spawn_host_job(
-        host,
-        out,
-        async move |host| {
-            let _one_at_a_time = host.waking.lock().await;
-            host.record_call_end(&run, &ended).await?;
-            if let Some(text) = text
-                && matches!(
-                    host.steer(&run, Prompt::background(&text)).await?,
-                    Delivery::GoOn
-                )
-            {
-                let choice = host.choice_of(&run);
-                host.resume_as(
-                    &run,
-                    Prompt::new(text),
-                    &choice,
-                    Resumer::Background(ended),
-                )
-                .await?;
-            } else {
-                send_update(&told, HostUpdate::CallEnded { run, ended });
+    let Some(first) = host
+        .run_table()
+        .entry(&run)
+        .completions
+        .begin_or_queue(false, result)
+    else {
+        return;
+    };
+    let out = out.clone();
+    let job = host.job();
+    host.spawn(async move |host| {
+        let _job = job;
+        let mut next = Some(first);
+        while let Some(heiko_ui_plugin::Wake { ended, text }) = next {
+            match host.record_call_end(&run, &ended).await {
+                Ok(()) => {
+                    send_update(
+                        &out,
+                        HostUpdate::CallEnded {
+                            run: run.clone(),
+                            ended,
+                        },
+                    );
+                    if let Some(text) = text {
+                        let message = Say::client(
+                            Prompt::background(text),
+                            host.choice_of(&run),
+                        );
+                        submit(&host, run.clone(), message, &out);
+                    }
+                }
+                Err(error) => send_alert(
+                    &out,
+                    "Could not record the tool result",
+                    format!("{error:#}"),
+                ),
             }
-            Ok(())
-        },
-        |(), _| {},
-        |_, _| {},
-    );
+            next = host.run_table().entry(&run).completions.take_next();
+        }
+    });
 }
 
 /// Answers what a plugin's host half asked of the conversations (ADR 0037).
@@ -521,9 +537,9 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
                     );
                     host.resume_as(
                         &RunId(turn.run.into()),
-                        Prompt::new(turn.text),
+                        Prompt::heiko(turn.text),
                         &choice,
-                        Resumer::Delivery(turn.actor),
+                        Some(turn.actor),
                     )
                     .await
                 },
@@ -822,7 +838,6 @@ impl Host {
     ) -> (Arc<Host>, HostChannels) {
         let mirrored = self.mirrored.take();
         let asked = self.asked.take();
-        let woken = self.woken.take();
         let pushed = self.pushed.take();
         let host = Arc::new(self);
         let closed = host.detach_token.clone();
@@ -985,22 +1000,6 @@ impl Host {
             });
         }
 
-        // Background command wake notifications.
-        if let Some(mut woken) = woken {
-            let (host_weak, out, closed) =
-                (Arc::downgrade(&host), out_tx.clone(), closed.clone());
-            host.runtime.spawn(async move {
-                while let Some((run, woke)) =
-                    recv_until_closed(&mut woken, &closed).await
-                {
-                    let Some(host) = host_weak.upgrade() else {
-                        return;
-                    };
-                    wake(&host, run, woke, &out);
-                }
-            });
-        }
-
         // Plugin host-half pushes.
         if let Some(mut pushed) = pushed {
             let (host_weak, out, closed) =
@@ -1027,6 +1026,10 @@ impl Host {
                 {
                     let event = match event {
                         SessionEvent::Run(event) => event,
+                        SessionEvent::ToolCompleted(run, result) => {
+                            wake(&host_ref, run, result, &out);
+                            continue;
+                        }
                         SessionEvent::Review(run)=>{
                             if let Some(review)=host_ref.review(&run){
                                 send_update(&out,HostUpdate::Review{run,review:Box::new(review)});
@@ -1352,6 +1355,92 @@ mod tests {
         ));
         assert!(rx.try_recv().is_err());
         assert_eq!(host.models().settings, prior);
+    }
+
+    #[test]
+    fn a_finishing_session_does_not_block_another_sessions_tool_result() {
+        use heiko_agent::agent::Agent;
+        use heiko_testing::scripted::ScriptedModel;
+        use heiko_ui_plugin::{LaterEnd, Wake};
+        use tokio::time::{Duration, timeout};
+
+        let (_dir, host) = test_host();
+        let (out, mut rx) = out_channel(&host);
+        block_on(&host, async {
+            let agent = Agent::new(
+                ScriptedModel::new()
+                    .turn(|t| t.text("one"))
+                    .turn(|t| t.text("two")),
+            );
+            let first = agent.start("first", &host.store);
+            let busy = first.id();
+            let control = first.control();
+            first.outcome().await.unwrap();
+            let second = agent.start("second", &host.store);
+            let peer = second.id();
+            second.outcome().await.unwrap();
+
+            // Hold the first session between its RunEnd and the storage receipt.
+            {
+                let mut table = host.run_table();
+                let turn = &mut table.entry(&busy).turn;
+                turn.start(7, control);
+                turn.end(7);
+            }
+            let finished = |call: &str, text| Wake {
+                ended: LaterEnd {
+                    call: call.to_owned(),
+                    details: json!({"exit":0}),
+                },
+                text,
+            };
+            wake(
+                &host,
+                busy.clone(),
+                finished("first", Some("done".into())),
+                &out,
+            );
+            timeout(Duration::from_secs(3), async {
+                loop {
+                    let timeline = host.store.timeline(&busy.0).await.unwrap();
+                    if timeline.iter().any(|entry| match entry {
+                        Entry::Plugin { body, .. } => {
+                            serde_json::from_str::<LaterEnd>(body)
+                                .is_ok_and(|end| end.call == "first")
+                        }
+                        _ => false,
+                    }) {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("first result was never stored");
+
+            wake(&host, peer.clone(), finished("second", None), &out);
+            let received =
+                timeout(Duration::from_secs(3), async {
+                    while let Some((response, _)) = rx.recv().await {
+                        if let HostOut::Update(HostUpdate::CallEnded {
+                            run,
+                            ended,
+                        }) = response
+                            && run == peer
+                        {
+                            return ended.call;
+                        }
+                    }
+                    panic!("host disconnected")
+                })
+                .await;
+            host.run_table().entry(&busy).turn.finish(7);
+            host.settled.notify_waiters();
+            assert_eq!(
+                received.expect("first session held up its peer"),
+                "second"
+            );
+        });
     }
 
     #[test]

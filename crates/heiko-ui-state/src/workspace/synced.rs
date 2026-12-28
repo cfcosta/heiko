@@ -13,7 +13,7 @@ use crate::{
     class_a::ClassAState,
     pull_request::ChangeReview,
     update::HostUpdate,
-    view::{Item, RunStatus, RunView},
+    view::{RunStatus, RunView},
 };
 
 /// Role of a replica applying [`HostUpdate`]s and [`RunEvent`]s.
@@ -144,25 +144,14 @@ impl Synced {
     }
 
     fn resumed(&mut self, resume: &crate::update::Resumption) -> bool {
-        use crate::update::Input;
         let run = &resume.run;
         let Some(at) = self.runs.iter().position(|view| &view.id == run) else {
             return false;
         };
         let mut view = self.runs.remove(at);
         view.set_base_plan(&resume.plan);
-        match &resume.input {
-            Input::Person { prompt, pictures } => {
-                view.push_user(prompt.clone());
-                view.push_pictures(pictures.clone());
-            }
-            Input::Heiko(prompt) => {
-                view.items.push(Item::Heiko(prompt.clone()))
-            }
-            Input::Background(ended) => {
-                view.call_ended(ended);
-            }
-        }
+        view.push_input(&resume.input.source, resume.input.prompt.clone());
+        view.push_pictures(resume.input.pictures.clone());
         view.status = RunStatus::Planning;
         self.runs.insert(0, view);
         true
