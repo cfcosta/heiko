@@ -2,16 +2,37 @@
 
 use super::*;
 
+fn origin(entries: &[Entry], run: &str) -> anyhow::Result<Option<HostRecord>> {
+    let mut origins = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Plugin { plugin, body } if plugin == HOST_RECORD => {
+                Some(body.as_str())
+            }
+            _ => None,
+        })
+        .peekable();
+    // A failed start can reserve a row before writing the first turn.
+    if origins.peek().is_none() {
+        return Ok(None);
+    }
+    HostRecord::of(origins)
+        .map(Some)
+        .ok_or_else(|| anyhow::anyhow!("Invalid session record for {run}"))
+}
+
 /// One stored run, rebuilt as the interface shows it.
 pub(super) async fn stored_view(
     store: &Store,
     record: &heiko_store::RunRecord,
-) -> anyhow::Result<RunView> {
+) -> anyhow::Result<Option<RunView>> {
     // The messages, and in place among them what plugins recorded: the
     // effort each message ran at, the checks and verdicts on the calls.
-    let timeline: Vec<Stored> = store
-        .timeline(&record.id)
-        .await?
+    let entries = store.timeline(&record.id).await?;
+    let Some(start) = origin(&entries, &record.id)? else {
+        return Ok(None);
+    };
+    let timeline: Vec<Stored> = entries
         .into_iter()
         .filter_map(|entry| match entry {
             Entry::Message(message) => Some(Stored::Message(message)),
@@ -35,19 +56,26 @@ pub(super) async fn stored_view(
             _ => None,
         })
         .collect();
-    let prompt = first_prompt(store, &record.id).await?;
+    let title = record.title.clone().unwrap_or_else(|| {
+        let prompt = timeline
+            .iter()
+            .find_map(|row| match row {
+                Stored::Message(heiko_store::Message::User(user)) => {
+                    Some(crate::view::user_words(&user.content))
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        crate::titles::placeholder(&prompt)
+    });
     let mut view = RunView::from_timeline(
         RunId(record.id.clone().into()),
-        record
-            .title
-            .clone()
-            .unwrap_or_else(|| crate::titles::placeholder(&prompt)),
+        title,
         &record.agent,
         &record.model,
         &timeline,
     )
     .started(started(&record.created_at));
-    let start = stored_start(store, &record.id).await;
     let plugin_cost = store
         .plugin_costs(&record.id)
         .await?
@@ -67,20 +95,18 @@ pub(super) async fn stored_view(
         Some(stop) => view.finish_stored(stop, record.cost_usd, plugin_cost),
         None => view.interrupted_stored(record.cost_usd, plugin_cost),
     }
-    if let Some(start) = start {
-        view.project = start.origin.owner.scope();
-        view.checkout = start.origin.checkout;
-        view.issue = start.issue.map(Into::into);
-        if let Some(plan) = start.plan {
-            view.set_base_plan(&plan);
-        }
+    view.project = start.origin.owner.scope();
+    view.checkout = start.origin.checkout;
+    view.issue = start.issue.map(Into::into);
+    if let Some(plan) = start.plan {
+        view.set_base_plan(&plan);
     }
     view.ending = record
         .ending
         .as_deref()
         .map(serde_json::from_str)
         .transpose()?;
-    Ok(view)
+    Ok(Some(view))
 }
 
 /// The initial user message of a session.
@@ -95,13 +121,14 @@ pub(super) async fn first_prompt(
         .unwrap_or_default())
 }
 
-/// Past runs, rebuilt from their stored transcripts, each under the
-/// repository it recorded: the latest.
+/// Rebuild sessions with their recorded owners in most recent order.
 pub async fn history(store: &Store) -> anyhow::Result<Vec<RunView>> {
     let records = store.recent_runs(HISTORY).await?;
     let mut views = Vec::with_capacity(records.len());
     for record in &records {
-        views.push(stored_view(store, record).await?);
+        if let Some(view) = stored_view(store, record).await? {
+            views.push(view);
+        }
     }
     Ok(views)
 }
@@ -131,15 +158,6 @@ impl Host {
     /// Runs from earlier sessions, newest first, rebuilt from the store.
     pub async fn history(&self) -> anyhow::Result<Vec<RunView>> {
         let mut views = history(&self.store).await?;
-        // A failed start can leave a row before there is any user input or owner.
-        views.retain(|view| {
-            !(view.checkout.is_none()
-                && view.project.as_str().is_empty()
-                && !view
-                    .items
-                    .iter()
-                    .any(|item| matches!(item, crate::view::Item::User(_))))
-        });
         let models = self.models();
         for view in &mut views {
             self.fill_context_window(view, &models);
@@ -150,6 +168,71 @@ impl Host {
 }
 
 #[cfg(test)]
+async fn create(store: &Store, id: &str, entries: &[Entry]) {
+    store
+        .create_run(&heiko_store::NewRun {
+            id,
+            agent: "test",
+            model: "m",
+        })
+        .await
+        .unwrap();
+    if !entries.is_empty() {
+        store
+            .append_turn(id, entries, TurnUsage::default())
+            .await
+            .unwrap();
+    }
+}
+
+#[cfg(test)]
+fn personal() -> Entry {
+    Entry::Plugin {
+        plugin: HOST_RECORD.to_owned(),
+        body: serde_json::to_string(&heiko_ui_plugin::HostEntry::Session(
+            SessionOrigin {
+                owner: heiko_ui_plugin::SessionOwner::Personal,
+                checkout: None,
+            },
+        ))
+        .unwrap(),
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn only_sessions_with_an_origin_appear_in_history() {
+    let store = heiko_store_sqlite::memory().await.unwrap();
+    create(&store, "empty", &[]).await;
+    create(
+        &store,
+        "unspecified",
+        &[Entry::Message(heiko_store::Message::User(
+            heiko_store::UserMessage {
+                content: heiko_ai::message::UserContent::Text(
+                    "private".to_owned(),
+                ),
+                timestamp: 1,
+            },
+        ))],
+    )
+    .await;
+    create(&store, "unopened", &[personal()]).await;
+    let views = history(&store).await.unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(&*views[0].id.0, "unopened");
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn corrupt_origins_are_not_silently_read_as_personal() {
+    let store = heiko_store_sqlite::memory().await.unwrap();
+    create(&store, "corrupt", &[personal(), personal()]).await;
+    let error = history(&store).await.unwrap_err();
+    assert!(error.to_string().contains("corrupt"));
+}
+
+#[cfg(test)]
 #[tokio::test]
 async fn history_preserves_which_limit_stopped_a_session() {
     use heiko_agent::event::LimitKind;
@@ -157,14 +240,7 @@ async fn history_preserves_which_limit_stopped_a_session() {
     let store = heiko_store_sqlite::memory().await.unwrap();
     for kind in LimitKind::ALL {
         let id = kind.name();
-        store
-            .create_run(&heiko_store::NewRun {
-                id,
-                agent: "test",
-                model: "m",
-            })
-            .await
-            .unwrap();
+        create(&store, id, &[personal()]).await;
         store
             .finish_run(
                 id,
@@ -177,7 +253,7 @@ async fn history_preserves_which_limit_stopped_a_session() {
             .await
             .unwrap();
         let record = store.run(id).await.unwrap().unwrap();
-        let view = stored_view(&store, &record).await.unwrap();
+        let view = stored_view(&store, &record).await.unwrap().unwrap();
         assert_eq!(
             view.status,
             crate::view::RunStatus::Finished(StopReason::Limit(kind))
