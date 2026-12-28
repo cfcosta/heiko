@@ -292,12 +292,12 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
     assert_eq!(standing(&registry), Standing::Active);
     let act = |action: &str, state: serde_json::Value| {
         block_on_io(registry.action(heiko_luau_plugins::registry::ActionCall {
-            plugin: "greet",
+            target: &block_on_io(crate::common::action_target(
+                &registry, "greet", "r1", "scope", None, &state,
+            )),
             action,
             args: &serde_json::json!({ "times": 2 }),
-            session: Some(crate::common::action_session(
-                "r1", "scope", None, &state,
-            )),
+
             settings: Some(&serde_json::json!({ "step": 5 })),
             chats: None,
             decide: None,
@@ -1400,9 +1400,7 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
             vec![],
             Arc::new(|_| {}),
         );
-        let origin =
-            crate::common::action_session("r1", "scope", None, &json!({}))
-                .origin;
+        let origin = crate::common::action_origin("scope", None);
         root.scoped(HOST_RECORD, &[])
             .publish(&id, &json!(HostEntry::Session(origin)))
             .await
@@ -1984,10 +1982,11 @@ return heiko.plugin {
     for _ in 0..2 {
         let done = block_on_io(registry.action(
             heiko_luau_plugins::registry::ActionCall {
-                plugin: "greet",
+                target: &heiko_luau_plugins::registry::ActionTarget::standalone(
+                    "greet",
+                ),
                 action: "add",
                 args: &serde_json::json!({}),
-                session: None,
                 settings: None,
                 chats: None,
                 decide: None,
@@ -1997,4 +1996,64 @@ return heiko.plugin {
         assert_eq!(done.state["n"], 1);
         assert!(!done.changed);
     }
+}
+
+#[test]
+fn a_standalone_command_cannot_call_an_agent_only_action() {
+    use heiko_luau_plugins::registry::{ActionCall, ActionTarget};
+    let home = tempfile::tempdir().unwrap();
+    let registry = crate::common::registry_with_built_ins(
+        home.path(),
+        &[(
+            "private",
+            r#"
+local heiko=require("heiko")
+return heiko.plugin {
+  audience="agent",
+  tools={hello={description="Say hello.",call=function()return "hi" end}},
+  actions={bump=function(_,model) model.n=1 end},
+}
+"#,
+        )],
+    );
+    assert!(
+        block_on_io(registry.active()).iter().any(|active| active
+            .loaded
+            .declaration
+            .name
+            == "private")
+    );
+    let done = block_on_io(registry.action(ActionCall {
+        target: &ActionTarget::standalone("private"),
+        action: "bump",
+        args: &serde_json::json!({}),
+        settings: None,
+        chats: None,
+        decide: None,
+    }));
+    assert!(done.error.unwrap().1.contains("not active"));
+    assert!(done.state.get("n").is_none());
+    let origin = heiko_ui_plugin::SessionOrigin {
+        owner: heiko_ui_plugin::SessionOwner::Agent(
+            heiko_ui_plugin::agents::AgentId::allocate(),
+        ),
+        checkout: None,
+    };
+    let target = block_on_io(registry.target(
+        "private",
+        heiko_agent::tool::RunId("s".into()),
+        origin,
+        async { Ok(serde_json::json!({})) },
+    ))
+    .unwrap();
+    let allowed = block_on_io(registry.action(ActionCall {
+        target: &target,
+        action: "bump",
+        args: &serde_json::json!({}),
+        settings: None,
+        chats: None,
+        decide: None,
+    }));
+    assert_eq!(allowed.error, None);
+    assert_eq!(allowed.state["n"], 1);
 }

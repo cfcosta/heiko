@@ -163,12 +163,13 @@ fn ask(tool: &str, clicks: &[Click], cancel: bool) -> Asked {
             for click in clicks {
                 let done: ActionDone = registry
                     .action(ActionCall {
-                        plugin: "quiz",
+                        target: &crate::common::action_target(
+                            &registry, "quiz", &id.0, "scope", None, &state,
+                        )
+                        .await,
                         action: click.action,
                         args: &click.args,
-                        session: Some(crate::common::action_session(
-                            &id.0, "scope", None, &state,
-                        )),
+
                         settings: None,
                         chats: None,
                         decide: None,

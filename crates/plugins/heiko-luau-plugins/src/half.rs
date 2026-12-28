@@ -103,7 +103,7 @@ impl heiko_ui_plugin::luau::LuauPackages for LuauPackageRuntime {
 struct RunVersions {
     registry: crate::registry::Registry,
     settings: LuauSettings,
-    actor: Option<heiko_ui_plugin::agents::Actor>,
+    agent: bool,
 }
 
 #[async_trait::async_trait]
@@ -113,10 +113,8 @@ impl crate::agent::Versions for RunVersions {
             .active()
             .await
             .into_iter()
-            .filter(|active| match active.loaded.declaration.audience {
-                crate::Audience::All => true,
-                crate::Audience::Agent => self.actor.is_some(),
-                crate::Audience::Interactive => self.actor.is_none(),
+            .filter(|active| {
+                active.loaded.declaration.audience.includes(self.agent)
             })
             .map(|mut active| {
                 let name = &active.loaded.declaration.name;
@@ -185,7 +183,7 @@ impl HostHalf for LuauPluginsHost {
         let versions = RunVersions {
             registry: host.clone(),
             settings: settings.clone(),
-            actor: actor.map(|a| a.actor()),
+            agent: actor.is_some(),
         };
         let luau = crate::agent::LuauPlugins::live(
             std::sync::Arc::new(versions),
@@ -751,41 +749,36 @@ impl HostHalf for LuauPluginsHost {
                 args,
                 run,
             } => {
-                let mut opening = None;
-                let session = match &run {
+                let (target, settings): (_, LuauSettings) = match &run {
                     Some(id) => {
                         let record =
                             heiko_ui_plugin::HostRecord::load(&cx.store, &id.0)
                                 .await?;
-                        let guard = host.opening(&id.0, &plugin).await;
-                        if host.live(&id.0, &plugin).is_none() {
-                            opening = Some(guard);
-                        }
-                        let records = cx.records(id, crate::NAME).await?;
-                        let state = crate::last_states(&records)
-                            .remove(&plugin)
-                            .unwrap_or_else(|| serde_json::json!({}));
-                        Some(crate::registry::ActionSession {
-                            id: id.clone(),
-                            origin: record.origin,
-                            state,
-                        })
+                        let settings = cx.settings_in(
+                            crate::NAME,
+                            record.origin.owner.scope().as_str(),
+                        );
+                        let target = host
+                            .target(&plugin, id.clone(), record.origin, async {
+                                let records =
+                                    cx.records(id, crate::NAME).await?;
+                                Ok(crate::last_states(&records)
+                                    .remove(&plugin)
+                                    .unwrap_or_else(|| serde_json::json!({})))
+                            })
+                            .await?;
+                        (target, settings)
                     }
-                    None => None,
-                };
-                let settings: LuauSettings = match &session {
-                    Some(session) => cx.settings_in(
-                        crate::NAME,
-                        session.origin.owner.scope().as_str(),
+                    None => (
+                        crate::registry::ActionTarget::standalone(&plugin),
+                        cx.settings(crate::NAME),
                     ),
-                    None => cx.settings(crate::NAME),
                 };
                 let done = host
                     .action(crate::registry::ActionCall {
-                        plugin: &plugin,
+                        target: &target,
                         action: &action,
                         args: &args,
-                        session,
                         settings: settings.plugins.get(&plugin),
                         chats,
                         decide: host_decide(),
@@ -799,7 +792,7 @@ impl HostHalf for LuauPluginsHost {
                         .collect::<Result<Vec<_>, _>>()?;
                     cx.publish_all(run, &records).await?;
                 }
-                drop(opening);
+                drop(target);
                 return Ok(Some(serde_json::to_value(crate::ActionReply {
                     plugin,
                     run,

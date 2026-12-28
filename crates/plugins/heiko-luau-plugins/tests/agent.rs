@@ -662,15 +662,18 @@ impl AgentTool for Click {
         let done = self
             .registry
             .action(heiko_luau_plugins::registry::ActionCall {
-                plugin: "counter",
-                action: "set",
-                args: &json!({ "n": 10 }),
-                session: Some(crate::common::action_session(
+                target: &crate::common::action_target(
+                    &self.registry,
+                    "counter",
                     &ctx.run.0,
                     "scope",
                     None,
                     &json!({}),
-                )),
+                )
+                .await,
+                action: "set",
+                args: &json!({ "n": 10 }),
+
                 settings: None,
                 chats: None,
                 decide: None,

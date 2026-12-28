@@ -439,6 +439,12 @@ impl Inner {
         ctx: &PluginCtx,
     ) -> Result<Arc<Mailbox>, String> {
         let name = active.loaded.declaration.name.clone();
+        let slot = match &self.dispatch {
+            Some(dispatch) => {
+                Some(dispatch.registry.slot(&ctx.run, &name).await)
+            }
+            None => None,
+        };
         enum Lookup {
             Hit(Arc<Mailbox>),
             Reload {
@@ -503,7 +509,22 @@ impl Inner {
                 failures,
                 last_views,
                 live_turn,
-            } => (model, journal, failures, last_views, live_turn),
+            } => {
+                // An action may have committed between run planning and this
+                // plugin's first hook, including a lazily loaded tool.
+                let model = if slot.is_some()
+                    && !active.loaded.declaration.actions.is_empty()
+                {
+                    let records = ctx
+                        .records()
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    crate::last_states(&records).remove(&name).unwrap_or(model)
+                } else {
+                    model
+                };
+                (model, journal, failures, last_views, live_turn)
+            }
         };
         // A journal left open is taken again by the version that kept it;
         // another starts from the run's last model, and closes it.
@@ -545,6 +566,9 @@ impl Inner {
         {
             return Ok(existing.clone());
         }
+        if let Some(mut slot) = slot {
+            *slot = Arc::downgrade(&mailbox);
+        }
         state
             .mailboxes
             .insert(name, (active.loaded.digest.clone(), mailbox.clone()));
@@ -560,92 +584,25 @@ impl Inner {
         shared: &std::sync::Mutex<RunState>,
         ctx: &PluginCtx,
     ) {
-        let (to_build, failures, last_views, live_turn): (
-            Vec<(Active, Value)>,
-            Failures,
-            LastViews,
-            Arc<std::sync::atomic::AtomicU32>,
-        ) = {
+        let warm = {
             let state = shared.lock().expect("not poisoned");
-            let list = actives
+            actives
                 .iter()
-                .filter_map(|active| {
-                    let name = &active.loaded.declaration.name;
-                    let hooks = &active.loaded.declaration.hooks;
-                    if self.off(&state.failures, name)
-                        || (!hooks.view && !hooks.start)
-                        || state.mailboxes.contains_key(name)
-                        || state.journals.contains_key(name)
-                    {
-                        return None;
-                    }
-                    let model = state
-                        .models
-                        .get(name)
-                        .cloned()
-                        .unwrap_or_else(|| json!({}));
-                    Some((active.clone(), model))
+                .filter(|active| {
+                    let plugin = &active.loaded.declaration;
+                    (plugin.hooks.view || plugin.hooks.start)
+                        && !self.off(&state.failures, &plugin.name)
+                        && !state.mailboxes.contains_key(&plugin.name)
+                        && !state.journals.contains_key(&plugin.name)
                 })
-                .collect();
-            (
-                list,
-                state.failures.clone(),
-                state.last_views.clone(),
-                state.live_turn.clone(),
-            )
+                .collect::<Vec<_>>()
         };
-        if to_build.is_empty() {
-            return;
-        }
-        let built = futures_util::future::join_all(to_build.into_iter().map(
-            |(active, model)| async move {
-                let modules = active.loaded.modules.clone();
-                let name = active.loaded.declaration.name.clone();
-                let built_model = model.clone();
-                let actor = tokio::task::spawn_blocking(move || {
-                    Actor::new(&modules, "plugin", &built_model)
-                        .map(|actor| actor.named(&name))
-                })
-                .await
-                .map_err(|error| format!("the plugin's VM stopped: {error}"))
-                .and_then(|res| res);
-                (active, model, actor)
-            },
-        ))
+        // Subsequent hook dispatch reports failures in declaration order.
+        futures_util::future::join_all(
+            warm.into_iter()
+                .map(|active| self.mailbox(active, shared, ctx)),
+        )
         .await;
-        let mut ready = Vec::with_capacity(built.len());
-        for (active, model, actor) in built {
-            let Ok(actor) = actor else {
-                // Leave failed plugins out so the subsequent deterministic
-                // hook path surfaces and counts the error in order.
-                continue;
-            };
-            let mailbox = self.wrap_mailbox(
-                &active,
-                actor,
-                model,
-                failures.clone(),
-                last_views.clone(),
-                live_turn.clone(),
-                ctx,
-            );
-            ready.push((active, mailbox));
-        }
-        let mut state = shared.lock().expect("not poisoned");
-        for (active, mailbox) in ready {
-            let name = active.loaded.declaration.name.clone();
-            if state.mailboxes.contains_key(&name)
-                || state.journals.contains_key(&name)
-            {
-                continue;
-            }
-            if let Some(dispatch) = &self.dispatch {
-                dispatch.registry.hold_live(&ctx.run.0, &name, &mailbox);
-            }
-            state
-                .mailboxes
-                .insert(name, (active.loaded.digest.clone(), mailbox));
-        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -669,28 +626,6 @@ impl Inner {
                 pending: Vec::new(),
             }),
         })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn wrap_mailbox(
-        &self,
-        active: &Active,
-        actor: Actor,
-        model: Value,
-        failures: Failures,
-        last_views: LastViews,
-        live_turn: Arc<std::sync::atomic::AtomicU32>,
-        ctx: &PluginCtx,
-    ) -> Arc<Mailbox> {
-        let keep =
-            Self::make_keep(active, model, false, failures, last_views, ctx);
-        let mailbox = self.attach_view_drawer(
-            Mailbox::new(actor, keep),
-            active,
-            live_turn,
-            ctx,
-        );
-        Arc::new(mailbox)
     }
 
     fn attach_view_drawer(
@@ -790,9 +725,6 @@ impl Inner {
         let turn = live_turn.load(std::sync::atomic::Ordering::Relaxed);
         let mailbox =
             Arc::new(self.attach_view_drawer(mailbox, active, live_turn, ctx));
-        if let Some(dispatch) = &self.dispatch {
-            dispatch.registry.hold_live(&ctx.run.0, &name, &mailbox);
-        }
         // The hooks the journal had under way go on, each awaiting what
         // it awaited: what answers them now, they take.
         if replay.is_some() {

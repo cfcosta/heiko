@@ -371,15 +371,17 @@ return heiko.plugin {
         );
         let done = block_on_io(registry.action(
             heiko_luau_plugins::registry::ActionCall {
-                plugin: "rogue",
-                action,
-                args: &json!({}),
-                session: Some(crate::common::action_session(
+                target: &block_on_io(crate::common::action_target(
+                    &registry,
+                    "rogue",
                     "r1",
                     "home",
                     None,
                     &json!({}),
                 )),
+                action,
+                args: &json!({}),
+
                 settings: None,
                 chats: Some(chats.clone()),
                 decide: None,

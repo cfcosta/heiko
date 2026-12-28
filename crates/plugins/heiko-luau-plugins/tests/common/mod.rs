@@ -528,21 +528,33 @@ pub fn off_count(records: &[Record]) -> usize {
         .count()
 }
 
-/// An internal session action, with data a real dispatch reads from the host.
-pub fn action_session(
+pub fn action_origin(
+    scope: &str,
+    checkout: Option<&str>,
+) -> heiko_ui_plugin::SessionOrigin {
+    heiko_ui_plugin::SessionOrigin {
+        owner: heiko_ui_plugin::SessionOwner::Local(
+            heiko_ui_plugin::ProjectId(scope.to_owned()),
+        ),
+        checkout: checkout.map(|id| heiko_ui_plugin::RepoId(id.to_owned())),
+    }
+}
+
+pub async fn action_target<'a>(
+    registry: &Registry,
+    plugin: &'a str,
     run: &str,
     scope: &str,
     checkout: Option<&str>,
     state: &Value,
-) -> heiko_luau_plugins::registry::ActionSession {
-    heiko_luau_plugins::registry::ActionSession {
-        id: heiko_agent::tool::RunId(run.into()),
-        origin: heiko_ui_plugin::SessionOrigin {
-            owner: heiko_ui_plugin::SessionOwner::Local(
-                heiko_ui_plugin::ProjectId(scope.to_owned()),
-            ),
-            checkout: checkout.map(|id| heiko_ui_plugin::RepoId(id.to_owned())),
-        },
-        state: state.clone(),
-    }
+) -> heiko_luau_plugins::registry::ActionTarget<'a> {
+    registry
+        .target(
+            plugin,
+            RunId(run.into()),
+            action_origin(scope, checkout),
+            async { Ok(state.clone()) },
+        )
+        .await
+        .unwrap()
 }

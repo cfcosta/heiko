@@ -696,6 +696,14 @@ pub enum Audience {
 }
 
 impl Audience {
+    fn includes(self, agent: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Interactive => !agent,
+            Self::Agent => agent,
+        }
+    }
+
     fn is_all(&self) -> bool {
         matches!(self, Self::All)
     }

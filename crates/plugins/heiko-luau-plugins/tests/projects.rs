@@ -750,15 +750,17 @@ fn an_action_on_a_run_works_in_the_runs_repositories() {
     let act = |action: &'static str| {
         let done = block_on_io(registry.action(
             heiko_luau_plugins::registry::ActionCall {
-                plugin: "probe",
-                action,
-                args: &json!({}),
-                session: Some(crate::common::action_session(
+                target: &block_on_io(crate::common::action_target(
+                    &registry,
+                    "probe",
                     "r1",
                     "p-1",
                     Some("id-docs"),
                     &json!({}),
                 )),
+                action,
+                args: &json!({}),
+
                 settings: None,
                 chats: Some(chats.clone()),
                 decide: None,

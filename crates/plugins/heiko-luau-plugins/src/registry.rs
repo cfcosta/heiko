@@ -50,20 +50,10 @@ struct Shared {
     disabled_path: PathBuf,
     /// Held while trunk's plugins are read again or preferences are updated.
     reloading: tokio::sync::Mutex<()>,
-    /// The mailbox of each plugin in each run going on, by run and plugin
-    /// (ADR 0056): where an interface's action goes.
-    live: std::sync::Mutex<
-        std::collections::HashMap<
-            (String, String),
-            std::sync::Weak<crate::mailbox::Mailbox>,
-        >,
-    >,
-    /// Serializes creation and cold actions until the saved model is committed.
-    opening: std::sync::Mutex<
-        std::collections::HashMap<
-            RunPlugin,
-            std::sync::Weak<tokio::sync::Mutex<()>>,
-        >,
+    /// A cold session action and starting its live mailbox must agree on
+    /// the last committed model. Slots never keep a VM alive on their own.
+    slots: std::sync::Mutex<
+        std::collections::HashMap<RunPlugin, Arc<tokio::sync::Mutex<Live>>>,
     >,
     state: RwLock<State>,
     title_policy: RwLock<Option<String>>,
@@ -202,20 +192,37 @@ struct State {
 /// How long what `app` kept is drawn before it is read again.
 const APP_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Session data resolved by the host for a plugin action.
-#[derive(Clone)]
-pub struct ActionSession {
-    pub id: heiko_agent::tool::RunId,
-    pub origin: heiko_ui_plugin::SessionOrigin,
-    pub state: serde_json::Value,
-}
+type Live = std::sync::Weak<crate::mailbox::Mailbox>;
+type Slot = tokio::sync::OwnedMutexGuard<Live>;
 
-#[derive(Clone)]
+/// Bind the plugin and the session once. Keep the same mailbox alive or
+/// keep the slot locked through the final write of an idle action.
+pub struct ActionTarget<'a> {
+    plugin: &'a str,
+    session: Option<ActionSession>,
+}
+struct ActionSession {
+    id: heiko_agent::tool::RunId,
+    origin: heiko_ui_plugin::SessionOrigin,
+    state: serde_json::Value,
+    delivery: Delivery,
+}
+enum Delivery {
+    Live(Arc<crate::mailbox::Mailbox>),
+    Idle { _slot: Slot },
+}
+impl<'a> ActionTarget<'a> {
+    pub fn standalone(plugin: &'a str) -> Self {
+        Self {
+            plugin,
+            session: None,
+        }
+    }
+}
 pub struct ActionCall<'a> {
-    pub plugin: &'a str,
+    pub target: &'a ActionTarget<'a>,
     pub action: &'a str,
     pub args: &'a serde_json::Value,
-    pub session: Option<ActionSession>,
     pub settings: Option<&'a serde_json::Value>,
     pub chats: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
     pub decide: Option<Arc<dyn heiko_decide::Decider>>,
@@ -309,8 +316,7 @@ impl Registry {
             vcs: std::sync::OnceLock::new(),
             disabled_path,
             reloading: tokio::sync::Mutex::new(()),
-            live: Default::default(),
-            opening: Default::default(),
+            slots: Default::default(),
             state: RwLock::default(),
             title_policy: RwLock::default(),
             title_policy_settings: None,
@@ -1956,54 +1962,52 @@ impl Registry {
         }
     }
 
-    /// Holds `mailbox` as `plugin`'s in the run `run`, going on, for the
-    /// actions interfaces carry out on it while it lives.
-    pub fn hold_live(
+    pub(crate) async fn slot(
         &self,
-        run: &str,
+        run: &heiko_agent::tool::RunId,
         plugin: &str,
-        mailbox: &Arc<crate::mailbox::Mailbox>,
-    ) {
-        let key = (run.to_owned(), plugin.to_owned());
-        let mut live = self.0.live.lock().expect("not poisoned");
-        live.retain(|_, held| held.strong_count() > 0);
-        live.insert(key, Arc::downgrade(mailbox));
-    }
-
-    /// `plugin`'s mailbox in the run `run`, while the run goes on.
-    pub(crate) fn live(
-        &self,
-        run: &str,
-        plugin: &str,
-    ) -> Option<Arc<crate::mailbox::Mailbox>> {
-        self.0
-            .live
-            .lock()
-            .expect("not poisoned")
-            .get(&(run.to_owned(), plugin.to_owned()))
-            .and_then(std::sync::Weak::upgrade)
-    }
-
-    /// One per session and plugin. Release before running a live hook so
-    /// another action can answer a prompt the current one is awaiting.
-    pub(crate) async fn opening(
-        &self,
-        run: &str,
-        plugin: &str,
-    ) -> tokio::sync::OwnedMutexGuard<()> {
-        let lock = {
-            let mut opening = self.0.opening.lock().expect("not poisoned");
-            opening.retain(|_, weak| weak.strong_count() > 0);
-            let entry = opening
-                .entry((run.to_owned(), plugin.to_owned()))
-                .or_default();
-            entry.upgrade().unwrap_or_else(|| {
-                let lock = Arc::new(tokio::sync::Mutex::new(()));
-                *entry = Arc::downgrade(&lock);
-                lock
-            })
+    ) -> Slot {
+        let slot = {
+            let mut slots = self.0.slots.lock().expect("not poisoned");
+            slots.retain(|_, slot| {
+                Arc::strong_count(slot) > 1
+                    || slot.try_lock().is_ok_and(|live| live.strong_count() > 0)
+            });
+            Arc::clone(
+                slots.entry((run.clone(), plugin.to_owned())).or_default(),
+            )
         };
-        lock.lock_owned().await
+        slot.lock_owned().await
+    }
+
+    /// The caller supplies the storage read as a future. Poll it only
+    /// after taking the slot so concurrent idle actions always see the
+    /// preceding commit. Live callbacks may await another action.
+    pub async fn target<'a>(
+        &self,
+        plugin: &'a str,
+        id: heiko_agent::tool::RunId,
+        origin: heiko_ui_plugin::SessionOrigin,
+        stored: impl Future<Output = anyhow::Result<serde_json::Value>>,
+    ) -> anyhow::Result<ActionTarget<'a>> {
+        let slot = self.slot(&id, plugin).await;
+        let (delivery, state) = match slot.upgrade() {
+            Some(live) => {
+                drop(slot);
+                let model = live.model().await.map_err(anyhow::Error::msg)?;
+                (Delivery::Live(live), model)
+            }
+            None => (Delivery::Idle { _slot: slot }, stored.await?),
+        };
+        Ok(ActionTarget {
+            plugin,
+            session: Some(ActionSession {
+                id,
+                origin,
+                state,
+                delivery,
+            }),
+        })
     }
 
     /// Carries out `action` of `plugin`'s active version with `args`, on
@@ -2013,14 +2017,15 @@ impl Registry {
     pub async fn action(&self, call: ActionCall<'_>) -> crate::ActionDone {
         use crate::runtime::Hook;
         let ActionCall {
-            plugin,
+            target,
             action,
             args,
-            session,
             settings,
             chats,
             decide,
         } = call;
+        let plugin = target.plugin;
+        let session = &target.session;
         let run = session.as_ref().map(|session| &session.id);
         let owner =
             session.as_ref().map(|session| session.origin.owner.scope());
@@ -2042,12 +2047,18 @@ impl Registry {
             error: None,
             interface: None,
         };
+        let agent = session.as_ref().is_some_and(|s| {
+            matches!(s.origin.owner, heiko_ui_plugin::SessionOwner::Agent(_))
+        });
         let loaded = {
             let state = self.0.state.read().expect("not poisoned");
             state
                 .active
                 .iter()
-                .find(|active| active.loaded.declaration.name == plugin)
+                .find(|active| {
+                    let declared = &active.loaded.declaration;
+                    declared.name == plugin && declared.audience.includes(agent)
+                })
                 .map(|active| active.loaded.clone())
         };
         let Some(loaded) = loaded else {
@@ -2064,7 +2075,13 @@ impl Registry {
             ));
             return done;
         }
-        let live = run.and_then(|id| self.live(&id.0, plugin));
+        let live =
+            session
+                .as_ref()
+                .and_then(|session| match &session.delivery {
+                    Delivery::Live(live) => Some(live.clone()),
+                    Delivery::Idle { .. } => None,
+                });
         let at = project.map(|project| self.project_at(project));
         let mut info = serde_json::json!({ "id": run, "live": live.is_some(), "decide": decide.is_some() });
         if let Some(at) = &at {
@@ -2537,7 +2554,7 @@ impl Idle {
 }
 
 /// A run and a plugin of it, by name.
-type RunPlugin = (String, String);
+type RunPlugin = (heiko_agent::tool::RunId, String);
 
 /// Kept just for the duration of one action.
 struct Idle {
@@ -2564,6 +2581,44 @@ mod tests {
 
     use super::Registry;
     use crate::ui::LuauPluginsUi;
+
+    #[tokio::test]
+    async fn startup_waits_only_for_actions_on_its_own_plugin_and_session() {
+        use futures_util::FutureExt;
+        use heiko_agent::tool::RunId;
+        use heiko_ui_plugin::{ProjectId, SessionOrigin, SessionOwner};
+        let home = tempfile::tempdir().unwrap();
+        let registry = Registry::at(
+            home.path().join("plugins"),
+            home.path().join("disabled.json"),
+            || {},
+        );
+        let id = RunId("a".into());
+        let target = registry
+            .target(
+                "notes",
+                id.clone(),
+                SessionOrigin {
+                    owner: SessionOwner::Local(ProjectId("local".to_owned())),
+                    checkout: None,
+                },
+                async { Ok(serde_json::json!({})) },
+            )
+            .await
+            .unwrap();
+        let starting = registry.slot(&id, "notes");
+        tokio::pin!(starting);
+        assert!(starting.as_mut().now_or_never().is_none());
+        assert!(
+            registry
+                .slot(&RunId("b".into()), "notes")
+                .now_or_never()
+                .is_some()
+        );
+        assert!(registry.slot(&id, "other").now_or_never().is_some());
+        drop(target);
+        assert!(starting.now_or_never().is_some());
+    }
 
     #[tokio::test]
     async fn registry_open_receives_declared_skills_dir_service() {
