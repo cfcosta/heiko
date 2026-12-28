@@ -162,18 +162,16 @@ The hardest part is the WebSocket layer. It has to:
 
 ### M3: SQLite store (weeks 3–4)
 
-- [x] Migrations `0001_runs.sql` (see [`reference/storage.md`](reference/storage.md)).
+- [x] Shared `schema.sql` (see [`reference/storage.md`](reference/storage.md)).
 - [x] Writer pool with one connection and `BEGIN IMMEDIATE`, plus a
       read-only reader pool. WAL mode and `synchronous = NORMAL`.
 - [x] Atomic per-turn append: the turn's messages and the run totals
       commit together.
-- [x] Fork transcript as one `WITH RECURSIVE` query.
-- [x] Compaction records. Loading a run trims everything before the
-      latest compaction record.
+- [x] Transcript replay applies typed context edits in order.
 - [x] Offline metadata in `.sqlx/` is committed.
-- [x] CI runs `cargo sqlx prepare --check`.
+- [x] Signoff checks the metadata with `python3 scripts/prepare-sqlx.py --check`.
 - [x] Metric: time spent waiting for the writer connection
-      (`Store::writer_stats`).
+      (`SqliteStore::writer_stats`).
 - [x] The `heiko-store` properties from the testing inventory, including
       the store model test and the combined loop-and-store test (a
       cancel or a failed write leaves no partial turn).

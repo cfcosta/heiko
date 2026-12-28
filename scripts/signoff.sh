@@ -19,7 +19,6 @@ NO_POST=0
 STATUS_ONLY=0
 REPO_OVERRIDE=""
 SHA_OVERRIDE=""
-SQLX_TMPDIR=""
 
 usage() {
   cat <<'EOF'
@@ -51,13 +50,6 @@ Examples:
   ./scripts/signoff.sh --status --sha 25a19de2043895a12f97c247bf0cbdd02527f615
 EOF
 }
-
-cleanup() {
-  if [[ -n "$SQLX_TMPDIR" && -d "$SQLX_TMPDIR" ]]; then
-    rm -rf "$SQLX_TMPDIR"
-  fi
-}
-trap cleanup EXIT
 
 die() {
   printf 'error: %s\n' "$*" >&2
@@ -245,7 +237,7 @@ fi
 require_tools() {
   local missing=()
   local tool
-  for tool in cargo sqlx cargo-nextest cargo-deny; do
+  for tool in cargo cargo-sqlx cargo-nextest cargo-deny python3; do
     if ! command -v "$tool" >/dev/null 2>&1; then
       missing+=("$tool")
     fi
@@ -319,13 +311,7 @@ step_nextest() {
 }
 
 step_sqlx() {
-  SQLX_TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/heiko-signoff-sqlx.XXXXXX")
-  (
-    cd "$REPO_ROOT/crates/heiko-store-sqlite"
-    export DATABASE_URL="sqlite://${SQLX_TMPDIR}/heiko-store-ci.db"
-    sqlx database setup
-    cargo sqlx prepare --check -- -p heiko-store-sqlite
-  )
+  python3 "$REPO_ROOT/scripts/prepare-sqlx.py" --check
 }
 
 run_step 1 5 "Format (cargo fmt)" step_fmt

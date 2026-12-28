@@ -1,4 +1,4 @@
-CREATE TABLE runs (
+CREATE TABLE IF NOT EXISTS runs (
   id            TEXT PRIMARY KEY,           -- uuidv7
   owner         TEXT,                       -- assigned once when the host accepts the session
   checkout      TEXT CHECK (checkout IS NULL OR owner IS NOT NULL),
@@ -14,13 +14,13 @@ CREATE TABLE runs (
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 ) STRICT;
-CREATE INDEX runs_by_owner ON runs (owner, id) WHERE owner IS NOT NULL;
-CREATE INDEX sessions_by_activity ON runs (updated_at DESC, id DESC) WHERE owner IS NOT NULL;
+CREATE INDEX IF NOT EXISTS runs_by_owner ON runs (owner, id) WHERE owner IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sessions_by_activity ON runs (updated_at DESC, id DESC) WHERE owner IS NOT NULL;
 
 -- kind: message, or
 --   context: a context rewrite by `plugin`; the transcript restarts after it
 --   plugin:  a record `plugin` keeps with the run; never in the transcript
-CREATE TABLE messages (
+CREATE TABLE IF NOT EXISTS messages (
   run_id     TEXT    NOT NULL REFERENCES runs (id),
   seq        INTEGER NOT NULL,
   kind       TEXT    NOT NULL CHECK (kind IN ('message', 'context', 'plugin')),
@@ -33,7 +33,7 @@ CREATE TABLE messages (
 
 -- What each plugin charged to a run, part of the run's own totals: the
 -- usage of its side requests (a decider check, a summary).
-CREATE TABLE plugin_costs (
+CREATE TABLE IF NOT EXISTS plugin_costs (
   run_id        TEXT    NOT NULL REFERENCES runs (id),
   plugin        TEXT    NOT NULL,
   input_tokens  INTEGER NOT NULL DEFAULT 0,
@@ -44,22 +44,22 @@ CREATE TABLE plugin_costs (
 
 -- What a plugin's host half spent on the person's model outside any run
 -- (ADR 0044), one row per request, and when: its own, in no run's totals.
-CREATE TABLE plugin_usage (
+CREATE TABLE IF NOT EXISTS plugin_usage (
   plugin        TEXT    NOT NULL,
   at            TEXT    NOT NULL,
   input_tokens  INTEGER NOT NULL DEFAULT 0,
   output_tokens INTEGER NOT NULL DEFAULT 0,
   cost_usd      REAL    NOT NULL DEFAULT 0
 ) STRICT;
-CREATE INDEX plugin_usage_by_plugin ON plugin_usage (plugin, at);
+CREATE INDEX IF NOT EXISTS plugin_usage_by_plugin ON plugin_usage (plugin, at);
 
 -- What each write added to a run's tokens and cost, and when: the run's
 -- turns, its compactions and what its plugins charged. A day's use is a
 -- sum over it (an agent's daily cap, ADR 0037).
-CREATE TABLE spend (
+CREATE TABLE IF NOT EXISTS spend (
   run_id   TEXT NOT NULL REFERENCES runs (id),
   at       TEXT NOT NULL,
   tokens   INTEGER NOT NULL,
   cost_usd REAL NOT NULL
 ) STRICT;
-CREATE INDEX spend_by_run ON spend (run_id, at);
+CREATE INDEX IF NOT EXISTS spend_by_run ON spend (run_id, at);

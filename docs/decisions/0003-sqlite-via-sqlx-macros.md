@@ -27,15 +27,15 @@ We want stock sqlx macros on every query.
 
 - Use embedded SQLite, via the `sqlite` feature of `sqlx`, which bundles
   SQLite.
-- Every query goes through one of `sqlx::query!`, `query_as!` or
+- Fixed application queries use one of `sqlx::query!`, `query_as!` or
   `query_scalar!`.
-- Migrations run through `sqlx::migrate!`.
+- Initialize a database with `schema.sql` in a write transaction.
 - The offline query metadata in `.sqlx/` is committed, so crates that
   depend on `heiko-store-sqlite` build without a database.
 - Use WAL mode.
 - All writes go through a pool with a single connection and
   `BEGIN IMMEDIATE`.
-- All reads go through a separate read-only pool.
+- File-backed reads use a separate read-only pool.
 
 ## Consequences
 
@@ -43,8 +43,6 @@ We want stock sqlx macros on every query.
   batched into one transaction that takes milliseconds, while a turn
   takes seconds. We will measure time spent waiting for the writer
   connection from the start.
-- `WITH RECURSIVE` is available, so a fork's full transcript is a single
-  query.
 - Other processes can read the database while workflows run, on a local
   disk only.
 - Schema and workflow: [`../reference/storage.md`](../reference/storage.md).

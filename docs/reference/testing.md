@@ -46,19 +46,19 @@ every test must meet. It covers:
 
 ## Tools
 
-| Tool                           | Use                                                                   |
-| ------------------------------ | --------------------------------------------------------------------- |
-| `hegeltest` (lib name `hegel`) | Property-based tests: generators, shrinking, stateful model tests     |
-| `cargo nextest`                | Test runner, locally and in CI                                        |
-| `heiko-testing`                | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue          |
-| `heiko_ui_plugin::testing`     | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `ProjectValues`      |
-| `tokio::time::pause`           | Deterministic time for retries, timeouts, idle timers and rotation    |
-| `turmoil`                      | Deterministic simulated network and clock for the transport tests     |
-| `tempfile`                     | Filesystem fixtures for `heiko-tools-host`                            |
-| `cargo mutants`                | Test strength on the core modules                                     |
-| `cargo sqlx prepare --check`   | The committed `.sqlx/` metadata matches the queries                   |
-| `trybuild`                     | Compile-fail tests for the public API                                 |
-| `cargo bench`                  | `heiko-ai` `transport`, `http`, `input` and `heiko-tools-host` `grep` |
+| Tool                                      | Use                                                                   |
+| ----------------------------------------- | --------------------------------------------------------------------- |
+| `hegeltest` (lib name `hegel`)            | Property-based tests: generators, shrinking, stateful model tests     |
+| `cargo nextest`                           | Test runner, locally and in CI                                        |
+| `heiko-testing`                           | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue          |
+| `heiko_ui_plugin::testing`                | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `ProjectValues`      |
+| `tokio::time::pause`                      | Deterministic time for retries, timeouts, idle timers and rotation    |
+| `turmoil`                                 | Deterministic simulated network and clock for the transport tests     |
+| `tempfile`                                | Filesystem fixtures for `heiko-tools-host`                            |
+| `cargo mutants`                           | Test strength on the core modules                                     |
+| `python3 scripts/prepare-sqlx.py --check` | The committed `.sqlx/` metadata matches the queries                   |
+| `trybuild`                                | Compile-fail tests for the public API                                 |
+| `cargo bench`                             | `heiko-ai` `transport`, `http`, `input` and `heiko-tools-host` `grep` |
 
 All of these are in the dev shell, except the crates, which come
 through Cargo. `hegeltest` is declared once in
@@ -838,10 +838,10 @@ Seed the suite with these cases from pi at `2b0a123`:
 
 ## sqlx in tests
 
-- `heiko_store_sqlite::memory()` runs the migrations on `sqlite::memory:`.
+- `heiko_store_sqlite::memory()` applies the current schema to an isolated database.
 - The query macros check against the committed `.sqlx/` metadata, so
   tests need no `DATABASE_URL`.
-- CI runs `cargo sqlx prepare --check`.
+- Local signoff runs `python3 scripts/prepare-sqlx.py --check`.
 
 ## Reflinks on real filesystems
 
@@ -951,7 +951,7 @@ commit status for the verified `HEAD` SHA. It runs the following checks.
    clippy loop over the phone plugins, and `cargo check --locked -p heiko-ui-state`
 3. `cargo deny check`
 4. `cargo nextest run --cargo-profile ci-tests --workspace --no-fail-fast --profile ci`
-5. `sqlx database setup` and `cargo sqlx prepare --check -- -p heiko-store-sqlite`
+5. `python3 scripts/prepare-sqlx.py --check`
    against a temporary SQLite file
 
 Common invocations:
