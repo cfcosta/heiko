@@ -1330,26 +1330,25 @@ pub enum Act {
     },
 }
 
-/// What a plugin's action left, for the interface to record with the
-/// run it was carried out on: the state, the view drawn from it, the
-/// lines it logged, and why it failed, if it did.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Only the requested interface effect and an error cross the wire.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActionReply {
+    plugin: String,
+    run: Option<heiko_agent::tool::RunId>,
+    error: Option<String>,
+    interface: Option<Value>,
+}
+
+/// Host-local result. A live mailbox already persisted its model.
+#[derive(Debug)]
 pub struct ActionDone {
     pub plugin: String,
-    pub run: Option<heiko_agent::tool::RunId>,
-    /// The model it left (ADR 0056): on a run not going on, the model the
-    /// host's mailbox of it has, which every action of it went through.
     pub state: Value,
-    /// Whether the interface records that model. An action on a run going
-    /// on records nothing here: the run's mailbox kept what it did.
-    #[serde(default)]
     pub changed: bool,
     pub view: Option<Value>,
     pub logs: Vec<String>,
     pub error: Option<(String, String)>,
-    /// What the interface does once it is done (`heiko.interface`):
-    /// `{ action, args }`, one of heiko's button actions.
-    #[serde(default)]
     pub interface: Option<Value>,
 }
 

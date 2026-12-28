@@ -1205,30 +1205,45 @@ impl ScopedHostCx {
             .collect())
     }
 
-    /// Stores `body` as this plugin's record with `run`, and hands it to
-    /// the interface, which folds it as if the run had published it: an
-    /// interface's own change to a plugin's state (pause a goal).
+    /// Append to this session and deliver the committed record to subscribers.
     pub async fn publish(
         &self,
         run: &RunId,
         body: &Value,
     ) -> anyhow::Result<()> {
-        let entry = Entry::Plugin {
-            plugin: self.plugin.to_owned(),
-            body: body.to_string(),
-        };
+        self.publish_all(run, std::slice::from_ref(body)).await
+    }
+
+    /// A state change and its projections belong in a single transaction.
+    pub async fn publish_all(
+        &self,
+        run: &RunId,
+        bodies: &[Value],
+    ) -> anyhow::Result<()> {
+        if bodies.is_empty() {
+            return Ok(());
+        }
+        let entries: Vec<_> = bodies
+            .iter()
+            .map(|body| Entry::Plugin {
+                plugin: self.plugin.to_owned(),
+                body: body.to_string(),
+            })
+            .collect();
         self.store
-            .append_turn(&run.0, &[entry], TurnUsage::default())
+            .append_turn(&run.0, &entries, TurnUsage::default())
             .await?;
-        (self.push)(Push::Record {
-            run: run.clone(),
-            plugin: self.plugin.to_owned(),
-            body: body.clone(),
-        });
+        for body in bodies {
+            (self.push)(Push::Record {
+                run: run.clone(),
+                plugin: self.plugin.to_owned(),
+                body: body.clone(),
+            });
+        }
         Ok(())
     }
 
-    /// The runs heiko found cut off as it started.
+    /// Runs interrupted by the last shutdown.
     pub fn interrupted(&self) -> &[String] {
         self.services
             .get::<Interrupted>()

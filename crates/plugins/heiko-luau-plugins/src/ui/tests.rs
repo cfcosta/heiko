@@ -148,13 +148,9 @@ fn an_action_may_ask_the_interface_when_done() {
         NAME,
         Rc::new(move |_, request| sink.borrow_mut().push(request)),
     );
-    let done = ActionDone {
+    let done = ActionReply {
         plugin: "p".into(),
-        run: Some(heiko_agent::tool::RunId("r1".into())),
-        state: json!({ "answered": true }),
-        changed: true,
-        view: None,
-        logs: Vec::new(),
+        run: Some(RunId("r1".into())),
         error: None,
         interface: Some(json!({
             "action": "composer",
@@ -163,14 +159,7 @@ fn an_action_may_ask_the_interface_when_done() {
     };
     LuauPluginsUi.reply(serde_json::to_value(&done).unwrap(), &handle);
     let asked = asked.borrow();
-    assert!(
-        matches!(asked.first(), Some(Request::Record { .. })),
-        "{asked:?}"
-    );
-    assert_eq!(
-        asked.last(),
-        Some(&Request::Composer("about the note".into()))
-    );
+    assert_eq!(&**asked, &[Request::Composer("about the note".into())]);
 }
 
 /// The composer's place is one plugin's: the first by name whose
@@ -1336,9 +1325,9 @@ fn an_embedded_tree_is_the_plugin_s() {
 /// state, the log, the error, and the view drawn from the state.
 #[test]
 fn what_an_action_left_folds_into_the_run() {
+    use crate::ActionDone;
     let done = ActionDone {
         plugin: "p".into(),
-        run: Some(heiko_agent::tool::RunId("r1".into())),
         state: json!({ "n": 2 }),
         changed: true,
         view: Some(json!({ "status": { "text": "2" } })),

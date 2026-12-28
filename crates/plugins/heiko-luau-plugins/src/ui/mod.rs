@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Act,
-    ActionDone,
+    ActionReply,
     Declaration,
     EntryState,
     LuauSettings,
@@ -112,16 +112,8 @@ impl UiPlugin for LuauPluginsUi {
 
     /// What an action left.
     fn reply(&self, reply: Value, handle: &Handle) {
-        if let Ok(done) = serde_json::from_value::<ActionDone>(reply.clone()) {
-            // What an action left, with the run it was carried out on;
-            // a command typed outside a chat has none to keep it.
+        if let Ok(done) = serde_json::from_value::<ActionReply>(reply) {
             let run = done.run.as_ref();
-            if let Some(run) = run {
-                for record in done.records() {
-                    handle.record(run, record);
-                }
-            }
-            // What it asked the interface to do, on its run.
             if let Some(asked) = &done.interface {
                 let action = asked["action"].as_str().unwrap_or_default();
                 if open_own(

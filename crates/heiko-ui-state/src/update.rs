@@ -489,12 +489,7 @@ impl HostUpdate {
 
     /// An application-level failure encoded in a plugin's successful RPC reply.
     pub fn plugin_action_error(reply: &serde_json::Value) -> Option<String> {
-        let error = reply.get("error")?;
-        // Luau's ActionDone names the hook and then gives its error message.
-        error
-            .as_str()
-            .or_else(|| error.get(1)?.as_str())
-            .map(str::to_owned)
+        reply.get("error")?.as_str().map(str::to_owned)
     }
 
     pub fn catalog(catalog: Catalog) -> Self {

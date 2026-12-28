@@ -1352,12 +1352,21 @@ fn a_plugins_page_of_the_app_reads_what_is_typed_and_the_repositories() {
     assert!(step["tree"].to_string().contains("1 picked"), "{step}");
 }
 
-/// Actions on a run not going on, each on the model an interface folded
-/// before any: every one is kept (ADR 0056). They are messages to the
-/// host's one mailbox of the run, each taken on what the last left, where
-/// a copy of the model each would keep one.
+/// A disconnected client cannot lose state. Race two actions on the same
+/// idle session and resume from its committed model in a new registry.
 #[test]
-fn actions_on_a_run_not_going_on_are_all_kept() {
+fn action_state_survives_disconnects_and_host_restart() {
+    use heiko_agent::tool::RunId;
+    use heiko_luau_plugins::{LuauPluginsHost, NAME, Record};
+    use heiko_ui_plugin::{
+        HOST_RECORD,
+        HostEntry,
+        HostHalf,
+        Services,
+        UnscopedHostCx,
+    };
+    use serde_json::json;
+
     const SLOW: &str = r#"
 local heiko = require("heiko")
 return heiko.plugin { tools = { hello = { description = "Hello.", call = function() return "hi" end } },
@@ -1372,31 +1381,64 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
 "#;
     let home = tempfile::tempdir().unwrap();
     let registry = greet_registry(home.path(), SLOW, None);
-    let folded = serde_json::json!({ "n": 0 });
-    let act = || {
-        registry.action(heiko_luau_plugins::registry::ActionCall {
-            plugin: "greet",
-            action: "add",
-            args: &serde_json::Value::Null,
-            session: Some(crate::common::action_session(
-                "r1", "scope", None, &folded,
-            )),
-            settings: None,
-            chats: None,
-            decide: None,
-        })
-    };
+    let store = crate::common::memory_store();
+    let id = RunId("r1".into());
+    let cx = block_on_io(async {
+        store
+            .create_run(&heiko_store::NewRun {
+                id: &id.0,
+                agent: "me",
+                model: "m",
+            })
+            .await
+            .unwrap();
+        let root = UnscopedHostCx::new(
+            store.clone(),
+            tokio::runtime::Handle::current(),
+            Services::default(),
+            home.path().to_owned(),
+            vec![],
+            Arc::new(|_| {}),
+        );
+        let origin =
+            crate::common::action_session("r1", "scope", None, &json!({}))
+                .origin;
+        root.scoped(HOST_RECORD, &[])
+            .publish(&id, &json!(HostEntry::Session(origin)))
+            .await
+            .unwrap();
+        root.scoped(NAME, &[])
+    });
+    let request = |run: &str| json!({"act":"action","plugin":"greet","run":run,"action":"add","args":{}});
+    let act = || LuauPluginsHost.act(&registry, request("r1"), &cx);
     let (first, second) =
         block_on_io(async { futures_util::join!(act(), act()) });
-    assert_eq!((first.error.clone(), second.error.clone()), (None, None));
-    let mut left = [first.state["n"].clone(), second.state["n"].clone()];
-    left.sort_by_key(|n| n.as_i64());
-    assert_eq!(left, [serde_json::json!(1), serde_json::json!(2)]);
-    assert!(first.changed && second.changed);
-    // One after the other, an interface still showing the first model:
-    // the host's model is the one the action goes on.
-    let third = block_on_io(act());
-    assert_eq!(third.state["n"], serde_json::json!(3));
+    let states = || {
+        crate::common::plugin_records(&store, &id)
+            .into_iter()
+            .filter_map(|r| match r {
+                Record::State { plugin, state } if plugin == "greet" => {
+                    Some(state["n"].as_u64().unwrap())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let replies = [first.unwrap().unwrap(), second.unwrap().unwrap()];
+    assert_eq!(states(), [1, 2]);
+    for reply in replies {
+        assert!(reply["error"].is_null(), "{reply}");
+        assert!(reply.get("state").is_none(), "{reply}");
+    }
+    drop(registry);
+    let restarted = open_registry(home.path());
+    reload_greet(home.path(), &restarted, 2, SLOW, None);
+    assert!(
+        block_on_io(LuauPluginsHost.act(&restarted, request("unknown"), &cx))
+            .is_err()
+    );
+    block_on_io(LuauPluginsHost.act(&restarted, request("r1"), &cx)).unwrap();
+    assert_eq!(states(), [1, 2, 3]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1954,6 +1996,5 @@ return heiko.plugin {
         assert_eq!(done.error, None);
         assert_eq!(done.state["n"], 1);
         assert!(!done.changed);
-        assert!(done.run.is_none());
     }
 }

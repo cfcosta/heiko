@@ -1769,7 +1769,7 @@ mod tests {
                 plugin, request, error: Some(error),
             }) if plugin == "missing-issues-plugin" && request == "edit-request" && error.contains("No plugin")
         ));
-        let luau_reply = json!({"error": ["actions.edit", "cannot save"]});
+        let luau_reply = json!({"error":"cannot save"});
         assert_eq!(
             HostUpdate::plugin_action_error(&luau_reply).as_deref(),
             Some("cannot save")

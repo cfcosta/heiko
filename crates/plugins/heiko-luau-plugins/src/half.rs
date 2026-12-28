@@ -764,11 +764,16 @@ impl HostHalf for LuauPluginsHost {
                 args,
                 run,
             } => {
+                let mut opening = None;
                 let session = match &run {
                     Some(id) => {
                         let record =
                             heiko_ui_plugin::HostRecord::load(&cx.store, &id.0)
                                 .await?;
+                        let guard = host.opening(&id.0, &plugin).await;
+                        if host.live(&id.0, &plugin).is_none() {
+                            opening = Some(guard);
+                        }
                         let records = cx.records(id, crate::NAME).await?;
                         let state = crate::last_states(&records)
                             .remove(&plugin)
@@ -799,7 +804,21 @@ impl HostHalf for LuauPluginsHost {
                         decide: host_decide(),
                     })
                     .await;
-                return Ok(Some(serde_json::to_value(done)?));
+                if let Some(run) = &run {
+                    let records = done
+                        .records()
+                        .into_iter()
+                        .map(serde_json::to_value)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    cx.publish_all(run, &records).await?;
+                }
+                drop(opening);
+                return Ok(Some(serde_json::to_value(crate::ActionReply {
+                    plugin,
+                    run,
+                    error: done.error.map(|(_, message)| message),
+                    interface: done.interface,
+                })?));
             }
         }
         Ok(None)
@@ -844,13 +863,9 @@ fn interface_action_done(
     let Some(interface) = interface else {
         return Ok(None);
     };
-    let done = crate::ActionDone {
+    let done = crate::ActionReply {
         plugin,
         run: None,
-        state: serde_json::Value::Null,
-        changed: false,
-        view: None,
-        logs: Vec::new(),
         error: None,
         interface: Some(interface),
     };
