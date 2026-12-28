@@ -23,7 +23,7 @@ use super::DispatchCx;
 use crate::{
     RuneShellState,
     shell::luau_root::{plugin_helpers as ph, ui_state::agents as st},
-    state::submission::{Save, Status},
+    state::submission::{PendingSaves, Status},
 };
 
 const AGENTS_NEW_PAGE: &str = "new-agent";
@@ -110,7 +110,7 @@ pub(super) fn apply(
 
         C::AgentSectionOpen { agent, section } => {
             if state.with_workspace(|ws| panel_agent(ws, agent).is_some()) {
-                clear_wake_confirm(state);
+                state.cancellations.clear_confirm();
                 cx.nav_plugin(
                     AGENTS_PLUGIN,
                     st::AGENTS_OVERVIEW_PAGE,
@@ -136,7 +136,7 @@ pub(super) fn apply(
                     },
                 )
             }) {
-                clear_wake_confirm(state);
+                state.cancellations.clear_confirm();
                 if state.with_workspace(|ws| ws.can_go_back()) {
                     state.update_workspace(|ws| ((), ws.go_back()));
                 } else {
@@ -153,36 +153,18 @@ pub(super) fn apply(
         }
         C::AgentWakesRequestUnschedule { agent, schedule } => {
             let target = (agent, schedule);
-            if live_schedule(state, target)
-                && !matches!(
-                    state.cancellations.get(&target),
-                    Some(Cancellation::Pending { .. })
-                )
-            {
-                clear_wake_confirm(state);
-                state.cancellations.insert(target, Cancellation::Confirming);
+            if live_schedule(state, target) {
+                state.cancellations.request(target);
             }
         }
         C::AgentWakesCancelConfirm { agent, schedule } => {
-            let target = (agent, schedule);
-            if matches!(
-                state.cancellations.get(&target),
-                Some(Cancellation::Confirming)
-            ) {
-                state.cancellations.remove(&target);
-            }
+            state.cancellations.cancel_confirm((agent, schedule));
         }
         C::AgentWakesConfirmUnschedule { agent, schedule } => {
             let target = (agent, schedule);
-            if matches!(
-                state.cancellations.get(&target),
-                Some(Cancellation::Confirming)
-            ) && live_schedule(state, target)
+            if live_schedule(state, target)
+                && let Some(request) = state.cancellations.confirm(target)
             {
-                let request = OperationId::new();
-                state
-                    .cancellations
-                    .insert(target, Cancellation::Pending { request });
                 ph::emit_plugin_act_with_request(
                     state,
                     AGENTS_PLUGIN,
@@ -209,8 +191,7 @@ fn overview_agent(
 // 2. agents_notices
 // ---------------------------------------------------------------------------
 
-pub(crate) type NoticeSaves =
-    std::collections::HashMap<NoticeTarget, Save<Option<String>>>;
+pub(crate) type NoticeSaves = PendingSaves<NoticeTarget, Option<String>>;
 
 enum Reply {
     Dismiss,
@@ -257,16 +238,9 @@ fn submit_notice(
         _ => return,
     };
     let request = OperationId::new();
-    state.notice_saves.insert(
-        target,
-        Save {
-            draft,
-            status: Status::Pending {
-                plugin: AGENTS_PLUGIN,
-                request,
-            },
-        },
-    );
+    state
+        .notice_saves
+        .insert_pending(target, AGENTS_PLUGIN, request, draft);
     ph::emit_plugin_act_with_request(
         state,
         AGENTS_PLUGIN,
@@ -287,7 +261,63 @@ fn panel_agent(
 // ---------------------------------------------------------------------------
 
 type Target = (AgentId, ScheduleId);
-pub(crate) type Cancellations = BTreeMap<Target, Cancellation>;
+
+#[derive(Clone, Default)]
+pub(crate) struct Cancellations {
+    confirming: Option<Target>,
+    saves: PendingSaves<Target>,
+}
+
+impl Cancellations {
+    fn request(&mut self, target: Target) {
+        if self.saves.is_pending(&target) {
+            return;
+        }
+        self.saves.remove(&target);
+        self.confirming = Some(target);
+    }
+
+    fn clear_confirm(&mut self) {
+        self.confirming = None;
+    }
+
+    fn cancel_confirm(&mut self, target: Target) {
+        if self.confirming == Some(target) {
+            self.confirming = None;
+        }
+    }
+
+    fn confirm(&mut self, target: Target) -> Option<OperationId> {
+        if self.confirming != Some(target) {
+            return None;
+        }
+        self.confirming = None;
+        let request = OperationId::new();
+        self.saves
+            .insert_pending(target, AGENTS_PLUGIN, request, ());
+        Some(request)
+    }
+
+    pub(crate) fn get(&self, target: &Target) -> Option<Cancellation> {
+        if self.confirming.as_ref() == Some(target) {
+            return Some(Cancellation::Confirming);
+        }
+        match self.saves.status(target)? {
+            Status::Pending { request, .. } => {
+                Some(Cancellation::Pending { request: *request })
+            }
+            Status::Failed(error) => Some(Cancellation::Failed {
+                error: error.clone(),
+            }),
+        }
+    }
+
+    pub(crate) fn finish(&mut self, receipt: &PluginActionFinished) {
+        self.saves.finish_with_error(receipt, |message| {
+            crate::shell::luau_root::display_capped(message, 240)
+        });
+    }
+}
 
 fn live_schedule(state: &RuneShellState, (agent, schedule): Target) -> bool {
     state.with_workspace(|ws| {
@@ -295,12 +325,6 @@ fn live_schedule(state: &RuneShellState, (agent, schedule): Target) -> bool {
             live.id == agent && live.scheduled.iter().any(|s| s.id == schedule)
         })
     })
-}
-
-fn clear_wake_confirm(state: &mut RuneShellState) {
-    state
-        .cancellations
-        .retain(|_, c| !matches!(c, Cancellation::Confirming));
 }
 
 // ---------------------------------------------------------------------------
@@ -311,8 +335,7 @@ pub(crate) fn finish_notice_action(
     state: &mut RuneShellState,
     receipt: &PluginActionFinished,
 ) {
-    if let Some((target, Some(submitted))) =
-        Save::finish(&mut state.notice_saves, receipt)
+    if let Some((target, Some(submitted))) = state.notice_saves.finish(receipt)
     {
         let key = target.input_key();
         if state
@@ -329,20 +352,88 @@ pub(crate) fn finish_wake_action(
     state: &mut RuneShellState,
     receipt: &PluginActionFinished,
 ) {
-    if receipt.plugin != AGENTS_PLUGIN {
-        return;
+    state.cancellations.finish(receipt);
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+
+    fn target() -> Target {
+        (AgentId::allocate(), ScheduleId::allocate())
     }
-    state.cancellations.retain(|_, cancel| {
-        if let Cancellation::Pending { request } = cancel
-            && *request == receipt.request
-        {
-            let Some(message) = &receipt.error else {
-                return false;
-            };
-            *cancel = Cancellation::Failed {
-                error: crate::shell::luau_root::display_capped(message, 240),
-            };
+
+    fn receipt(
+        plugin: &str,
+        request: OperationId,
+        error: Option<&str>,
+    ) -> PluginActionFinished {
+        PluginActionFinished {
+            plugin: plugin.to_owned(),
+            request,
+            error: error.map(str::to_owned),
         }
-        true
-    });
+    }
+
+    #[test]
+    fn cancellations_enforce_single_confirm_and_match_receipts() {
+        let mut tracker = Cancellations::default();
+        let a = target();
+        let b = target();
+
+        tracker.request(a);
+        assert_eq!(tracker.get(&a), Some(Cancellation::Confirming));
+
+        // Requesting another target replaces the confirming slot.
+        tracker.request(b);
+        assert_eq!(tracker.get(&a), None);
+        assert_eq!(tracker.get(&b), Some(Cancellation::Confirming));
+
+        // Confirming transitions to Pending and emits a request id.
+        let req = tracker.confirm(b).expect("pending request");
+        assert_eq!(
+            tracker.get(&b),
+            Some(Cancellation::Pending { request: req })
+        );
+
+        // Re-requesting or cancelling while Pending is ignored.
+        tracker.request(b);
+        tracker.cancel_confirm(b);
+        assert_eq!(
+            tracker.get(&b),
+            Some(Cancellation::Pending { request: req })
+        );
+
+        // Error receipt transitions to Failed; re-request + cancel clears it.
+        tracker.finish(&receipt(AGENTS_PLUGIN, req, Some("host busy")));
+        assert_eq!(
+            tracker.get(&b),
+            Some(Cancellation::Failed {
+                error: "host busy".to_owned()
+            })
+        );
+        tracker.request(b);
+        assert_eq!(tracker.get(&b), Some(Cancellation::Confirming));
+        tracker.cancel_confirm(b);
+        assert_eq!(tracker.get(&b), None);
+    }
+
+    #[test]
+    fn cancellations_success_receipt_clears_entry() {
+        let mut tracker = Cancellations::default();
+        let a = target();
+        tracker.request(a);
+        let req = tracker.confirm(a).expect("pending request");
+
+        // Wrong plugin does not clear.
+        tracker.finish(&receipt("other", req, None));
+        assert!(matches!(
+            tracker.get(&a),
+            Some(Cancellation::Pending { .. })
+        ));
+
+        // Matching plugin + request clears.
+        tracker.finish(&receipt(AGENTS_PLUGIN, req, None));
+        assert_eq!(tracker.get(&a), None);
+    }
 }

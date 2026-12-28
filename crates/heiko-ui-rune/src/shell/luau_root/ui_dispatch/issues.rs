@@ -3,13 +3,10 @@
 
 use std::collections::BTreeSet;
 
-use heiko_ui_client::{
-    bridge::{
-        IssuesCommand as IssuesDispatchEvent,
-        command::{IssueTarget, MoveChoice},
-        state::issues::IssueFeedback,
-    },
-    operation::OperationId,
+use heiko_ui_client::bridge::{
+    IssuesCommand as IssuesDispatchEvent,
+    command::{IssueTarget, MoveChoice},
+    state::issues::IssueFeedback,
 };
 use heiko_ui_plugin::points::{IssueBook, IssueHead};
 use heiko_ui_state::{
@@ -290,30 +287,52 @@ fn apply_detail_start_run(state: &mut RuneShellState, target: &IssueTarget) {
 // Issue Triage
 // ---------------------------------------------------------------------------
 
-pub(crate) type TriageByIssue =
-    std::collections::HashMap<(&'static str, IssueTarget), Triage>;
+type TriageKey = (&'static str, IssueTarget);
+
+#[derive(Clone)]
+pub(crate) struct TriageDraft {
+    label: String,
+    reason: Option<String>,
+}
 
 /// At most one result per issue is visible. A newer action replaces the
 /// previous request and a delayed receipt can no longer match it.
-#[derive(Clone)]
-pub(crate) enum Triage {
-    Pending {
-        request: OperationId,
-        label: String,
-        reason: Option<String>,
-    },
-    Applied(String),
-    Failed(String),
+#[derive(Clone, Default)]
+pub(crate) struct TriageByIssue {
+    saves: submission::PendingSaves<TriageKey, TriageDraft>,
+    applied: std::collections::HashMap<TriageKey, String>,
 }
 
-impl Triage {
-    pub(crate) fn feedback(&self) -> IssueFeedback {
-        let (tone, message) = match self {
-            Self::Pending { label, .. } => ("info", format!("{label}…")),
-            Self::Applied(label) => ("good", format!("{label} applied.")),
-            Self::Failed(message) => ("bad", message.clone()),
+impl TriageByIssue {
+    fn record(&mut self, key: TriageKey, save: submission::Save<TriageDraft>) {
+        self.applied.remove(&key);
+        self.saves.insert(key, save);
+    }
+
+    pub(crate) fn feedback(&self, key: &TriageKey) -> Option<IssueFeedback> {
+        let (tone, message) = match self.saves.get(key) {
+            Some(submission::Save {
+                draft,
+                status: submission::Status::Pending { .. },
+            }) => ("info", format!("{}…", draft.label)),
+            Some(submission::Save {
+                status: submission::Status::Failed(message),
+                ..
+            }) => ("bad", message.clone()),
+            None => ("good", format!("{} applied.", self.applied.get(key)?)),
         };
-        IssueFeedback { tone, message }
+        Some(IssueFeedback { tone, message })
+    }
+
+    fn finish(
+        &mut self,
+        receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
+    ) -> Option<(TriageKey, TriageDraft)> {
+        let (key, draft) = self
+            .saves
+            .finish_with_error(receipt, |message| display(message, 240))?;
+        self.applied.insert(key.clone(), draft.label.clone());
+        Some((key, draft))
     }
 }
 
@@ -335,23 +354,16 @@ fn dispatch_triage_action(
     if let Some(text) = &reason {
         args["reason"] = Value::String(text.trim().to_owned());
     }
-    let status = match submission::dispatch(
+    let save = submission::Save::send_with_error(
         state,
         target.owner,
         plugin,
         action,
         &args,
-    ) {
-        Ok(request) => Triage::Pending {
-            request,
-            label,
-            reason,
-        },
-        Err(_) => {
-            Triage::Failed("The triage request could not be sent.".to_owned())
-        }
-    };
-    state.triage.insert((plugin, target.clone()), status);
+        TriageDraft { label, reason },
+        "The triage request could not be sent.",
+    );
+    state.triage.record((plugin, target.clone()), save);
 }
 
 fn apply_triage_set_priority(
@@ -452,36 +464,116 @@ pub(crate) fn finish_issue_triage(
     state: &mut RuneShellState,
     receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
 ) {
-    let plugin = receipt.plugin.as_str();
-    let request = receipt.request;
-    let error = receipt.error.as_deref();
-    for ((provider, target), status) in &mut state.triage {
-        let Triage::Pending {
-            request: pending,
-            label,
-            reason,
-        } = status
-        else {
-            continue;
-        };
-        if *provider != plugin || *pending != request {
-            continue;
-        }
-        *status = if let Some(message) = error {
-            Triage::Failed(display(message, 240))
-        } else {
-            if let Some(sent) = reason {
-                let key = reason_key(plugin, target);
-                if state
-                    .plugin_inputs
-                    .get(&key)
-                    .is_some_and(|draft| draft.text == *sent)
-                {
-                    state.plugin_inputs.remove(&key);
-                }
-            }
-            Triage::Applied(std::mem::take(label))
-        };
+    let Some(((plugin, target), draft)) = state.triage.finish(receipt) else {
         return;
+    };
+    if let Some(sent) = draft.reason {
+        let key = reason_key(plugin, &target);
+        if state
+            .plugin_inputs
+            .get(&key)
+            .is_some_and(|input| input.text == sent)
+        {
+            state.plugin_inputs.remove(&key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod triage_tests {
+    use heiko_ui_client::operation::OperationId;
+    use heiko_ui_plugin::{OwnerId, client_surface::PluginActionFinished};
+
+    use super::*;
+
+    fn target(id: &str) -> IssueTarget {
+        IssueTarget {
+            owner: OwnerId::Personal,
+            id: id.to_owned(),
+        }
+    }
+
+    fn receipt(
+        plugin: &str,
+        request: OperationId,
+        error: Option<&str>,
+    ) -> PluginActionFinished {
+        PluginActionFinished {
+            plugin: plugin.to_owned(),
+            request,
+            error: error.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn triage_tracker_transitions_pending_applied_failed_and_drops_stale() {
+        let mut tracker = TriageByIssue::default();
+        let key = ("linear", target("ISS-1"));
+        let req1 = OperationId::new();
+        tracker.record(
+            key.clone(),
+            submission::Save::pending_with(
+                "linear",
+                req1,
+                TriageDraft {
+                    label: "Accept".to_owned(),
+                    reason: Some("looks good".to_owned()),
+                },
+            ),
+        );
+        assert_eq!(
+            tracker.feedback(&key).map(|f| (f.tone, f.message)),
+            Some(("info", "Accept…".to_owned()))
+        );
+
+        // Newer action replaces previous pending request.
+        let req2 = OperationId::new();
+        tracker.record(
+            key.clone(),
+            submission::Save::pending_with(
+                "linear",
+                req2,
+                TriageDraft {
+                    label: "Priority P1".to_owned(),
+                    reason: None,
+                },
+            ),
+        );
+        // Delayed receipt for req1 is ignored.
+        assert!(tracker.finish(&receipt("linear", req1, None)).is_none());
+        assert_eq!(
+            tracker.feedback(&key).map(|f| (f.tone, f.message)),
+            Some(("info", "Priority P1…".to_owned()))
+        );
+
+        // Matching success transitions to Applied.
+        assert!(tracker.finish(&receipt("linear", req2, None)).is_some());
+        assert_eq!(
+            tracker.feedback(&key).map(|f| (f.tone, f.message)),
+            Some(("good", "Priority P1 applied.".to_owned()))
+        );
+
+        // New dispatch clears prior Applied and failure transitions to Failed.
+        let req3 = OperationId::new();
+        tracker.record(
+            key.clone(),
+            submission::Save::pending_with(
+                "linear",
+                req3,
+                TriageDraft {
+                    label: "Close".to_owned(),
+                    reason: None,
+                },
+            ),
+        );
+        assert!(
+            tracker
+                .finish(&receipt("linear", req3, Some("permission denied")))
+                .is_none()
+        );
+        assert_eq!(
+            tracker.feedback(&key).map(|f| (f.tone, f.message)),
+            Some(("bad", "permission denied".to_owned()))
+        );
     }
 }

@@ -411,12 +411,16 @@ pub(crate) fn local_plugin_page(
 }
 
 #[derive(Clone)]
-pub(crate) struct PendingPluginSave {
-    request: OperationId,
+pub(crate) struct PluginSaveDraft {
     drafts: Vec<(String, Option<Value>)>,
     status: String,
     abandoned: bool,
 }
+
+pub(crate) type PluginSaves = crate::state::submission::PendingSaves<
+    (&'static str, String),
+    PluginSaveDraft,
+>;
 
 fn local_draft(
     state: &RuneShellState,
@@ -439,7 +443,7 @@ fn set_local_ui(
     if value.is_none()
         && let Some(save) = state.plugin_saves.get_mut(&(plugin, key.clone()))
     {
-        save.abandoned = true;
+        save.draft.abandoned = true;
     }
     state
         .plugin_inputs
@@ -455,12 +459,8 @@ pub(crate) fn finish_plugin_save(
     state: &mut RuneShellState,
     receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
 ) {
-    let Some(((plugin, editor), save)) = state
-        .plugin_saves
-        .extract_if(|key, save| {
-            key.0 == receipt.plugin && save.request == receipt.request
-        })
-        .next()
+    let Some(((plugin, editor), save)) =
+        state.plugin_saves.take_matching(receipt)
     else {
         return;
     };
@@ -543,10 +543,11 @@ pub fn apply_plugin_request(
                 status.clone(),
                 Some(json!({"pending": true})),
             );
-            state.plugin_saves.insert(
+            state.plugin_saves.insert_pending(
                 key,
-                PendingPluginSave {
-                    request,
+                plugin,
+                request,
+                PluginSaveDraft {
                     drafts,
                     status,
                     abandoned: false,

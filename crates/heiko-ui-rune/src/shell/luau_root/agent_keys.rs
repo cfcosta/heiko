@@ -83,7 +83,8 @@ pub(super) fn capture(
         .collect();
     let has_entry_slot = offline_reason.is_none()
         && state
-            .agent_keys_entry
+            .secret_entries
+            .agent_keys
             .lock()
             .expect("agent key editor")
             .session()
@@ -146,8 +147,7 @@ impl EntryScope {
                     SecretName::try_from(plugin_input_text(state, name_field))?;
                 if state
                     .key_saves
-                    .get(&Target::Agent(scope.agent, name.clone()))
-                    .is_some_and(Save::pending)
+                    .is_pending(&Target::Agent(scope.agent, name.clone()))
                 {
                     return Err("A change to this key is still pending.");
                 }
@@ -206,7 +206,7 @@ pub(super) fn begin(
         intent,
     };
     if scope.matches(state) {
-        let entry = Arc::clone(&state.agent_keys_entry);
+        let entry = Arc::clone(&state.secret_entries.agent_keys);
         entry.lock().expect("agent key editor").open(
             state,
             scope,

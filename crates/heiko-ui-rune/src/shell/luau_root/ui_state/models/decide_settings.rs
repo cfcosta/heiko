@@ -100,7 +100,7 @@ pub(crate) fn open_entry(state: &mut RuneShellState) {
     if let Some(scope) =
         state.with_workspace(|ws| EntryScope::for_add(state, ws))
     {
-        Arc::clone(&state.decide_key_entry)
+        Arc::clone(&state.secret_entries.decide)
             .lock()
             .expect("decide key editor")
             .open(state, scope, [KEY_INPUT_PREFIX]);
@@ -130,7 +130,8 @@ pub(crate) fn capture(
     let placement = placement_for(ws.route())?;
     let has_key_slot = EntryScope::for_add(state, ws).is_some_and(|scope| {
         state
-            .decide_key_entry
+            .secret_entries
+            .decide
             .lock()
             .expect("decide key editor")
             .is_active_for(&scope)

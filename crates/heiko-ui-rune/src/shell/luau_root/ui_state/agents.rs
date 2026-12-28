@@ -43,7 +43,7 @@ use crate::{
         display_capped as display,
         plugin_helpers as ph,
     },
-    state::submission::{Save, Status},
+    state::submission::Status,
 };
 
 // ---------------------------------------------------------------------------
@@ -245,7 +245,7 @@ pub(crate) fn live_notice(
     state: &RuneShellState,
     target: NoticeTarget,
 ) -> Option<NoticeKind> {
-    if state.notice_saves.get(&target).is_some_and(Save::pending) {
+    if state.notice_saves.is_pending(&target) {
         return None;
     }
     state.with_workspace(|ws| {
@@ -284,14 +284,13 @@ fn capture_agents_notices_workspace(
                 agent: agent.id,
                 notice_id: notice.id,
             };
-            let (pending, error) =
-                match state.notice_saves.get(&target).map(|s| &s.status) {
-                    Some(Status::Pending { .. }) => (true, None),
-                    Some(Status::Failed(reason)) => {
-                        (false, Some(display(reason, 240)))
-                    }
-                    None => (false, None),
-                };
+            let (pending, error) = match state.notice_saves.status(&target) {
+                Some(Status::Pending { .. }) => (true, None),
+                Some(Status::Failed(reason)) => {
+                    (false, Some(display(reason, 240)))
+                }
+                None => (false, None),
+            };
             let body = match &notice.kind {
                 NoticeKind::Note => NoticeBody::Note,
                 NoticeKind::Choices { choices } => NoticeBody::Choices {
@@ -480,10 +479,7 @@ fn capture_agent_wakes(
             name: item.name.clone(),
             repeats: matches!(item.when, When::Repeat(_)),
             note: scheduled_note(item).map(|text| display(&text, 240)),
-            cancellation: state
-                .cancellations
-                .get(&(agent.id, item.id))
-                .cloned(),
+            cancellation: state.cancellations.get(&(agent.id, item.id)),
         })
         .collect();
     Some(AgentWakesState {

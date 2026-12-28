@@ -243,14 +243,7 @@ pub(crate) fn reconcile_account_slices(state: &mut RuneShellState) {
 
 fn sync_account_trackers(state: &mut RuneShellState) {
     oauth_adapter::OAuthTrackers::sync_all(state);
-    Arc::clone(&state.decide_key_entry)
-        .lock()
-        .expect("decide key editor")
-        .reconcile(state);
-    Arc::clone(&state.agent_keys_entry)
-        .lock()
-        .expect("agent key editor")
-        .reconcile(state);
+    secret_slot::SecretEntries::reconcile_all(state);
 }
 
 pub(super) fn prepare(
@@ -1393,12 +1386,14 @@ impl Live {
                 native_slots::models::draw_decide_key_entry(
                     state,
                     child_frame,
-                    &state.decide_key_entry,
+                    &state.secret_entries.decide,
                 )
             }
-            agent_keys::SLOT => {
-                agent_keys::draw(state, child_frame, &state.agent_keys_entry)
-            }
+            agent_keys::SLOT => agent_keys::draw(
+                state,
+                child_frame,
+                &state.secret_entries.agent_keys,
+            ),
             native_slots::widgets::ISSUE_TRIAGE_REASON_SLOT => {
                 let heiko_ui_state::route::Route::Issue { issue: id } =
                     state.route()

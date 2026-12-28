@@ -21,10 +21,31 @@ use rune::{El, TextEdit, col, edit_access, row, text, text_input};
 
 use crate::{
     RuneShellState,
-    state::submission::{Save, Status},
+    state::submission::{PendingSaves, Status},
 };
 
-pub(crate) type Saves = std::collections::HashMap<Target, Save<()>>;
+pub(crate) type Saves = PendingSaves<Target>;
+
+/// Trusted native secret-entry states held by [`RuneShellState`].
+#[derive(Clone, Default)]
+pub(crate) struct SecretEntries {
+    pub(crate) decide:
+        Arc<Mutex<super::ui_state::models::decide_settings::KeyEntryState>>,
+    pub(crate) agent_keys: Arc<Mutex<super::agent_keys::KeyEntryState>>,
+}
+
+impl SecretEntries {
+    pub(crate) fn reconcile_all(state: &mut RuneShellState) {
+        Arc::clone(&state.secret_entries.decide)
+            .lock()
+            .expect("decide key editor")
+            .reconcile(state);
+        Arc::clone(&state.secret_entries.agent_keys)
+            .lock()
+            .expect("agent key editor")
+            .reconcile(state);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -35,7 +56,7 @@ pub(super) enum Progress {
 }
 
 pub(super) fn progress(state: &RuneShellState, target: &Target) -> Progress {
-    match state.key_saves.get(target).map(|save| &save.status) {
+    match state.key_saves.status(target) {
         Some(Status::Pending { .. }) => Progress::Pending,
         Some(Status::Failed(_)) => Progress::Failed,
         None => Progress::Ready,
@@ -45,11 +66,8 @@ pub(super) fn progress(state: &RuneShellState, target: &Target) -> Progress {
 pub(super) fn submit(state: &mut RuneShellState, change: Edit) {
     let target = change.target();
     let request = OperationId::new();
-    let status = Status::Pending {
-        plugin: target.plugin(),
-        request,
-    };
-    state.key_saves.insert(target, Save { draft: (), status });
+    let plugin = target.plugin();
+    state.key_saves.insert_pending(target, plugin, request, ());
     state
         .pending_workspace_events
         .push(WorkspaceEvent::EditKey { change, request });
@@ -372,4 +390,93 @@ where
     ]);
 
     body.child(actions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct DesktopOnlyScope(bool);
+
+    impl SecretScope for DesktopOnlyScope {
+        fn matches(&self, state: &RuneShellState) -> bool {
+            self.0 && state.mode().is_desktop()
+        }
+    }
+
+    #[test]
+    fn secret_entry_lifecycle_wipes_buffers_and_rejects_stale_tickets() {
+        let mut state = RuneShellState::new_workspace(1280.0);
+        let mut entry: SecretEntryState<DesktopOnlyScope, 1> =
+            SecretEntryState::default();
+
+        let t1 = entry
+            .open(&mut state, DesktopOnlyScope(true), ["__test-secret-"])
+            .expect("ticket 1");
+        let k1 = entry.session().expect("session 1").field_keys[0].clone();
+        state
+            .plugin_inputs
+            .insert(k1.clone(), TextEdit::new("bad").secure());
+
+        // Validation failure keeps session open and records error.
+        let res: Option<String> =
+            entry.submit(&mut state, t1, |s, _, [field]| {
+                let raw = take_and_wipe_input(s, field);
+                if raw == "bad" {
+                    Err("invalid key")
+                } else {
+                    Ok(raw)
+                }
+            });
+        assert_eq!(res, None);
+        assert!(!state.plugin_inputs.contains_key(&k1));
+        assert_eq!(
+            entry.session().and_then(|s| s.error.as_deref()),
+            Some("invalid key")
+        );
+
+        // Opening a second session clears the first and invalidates t1.
+        let t2 = entry
+            .open(&mut state, DesktopOnlyScope(true), ["__test-secret-"])
+            .expect("ticket 2");
+        assert_ne!(t1, t2);
+        assert!(!entry.matches_ticket(&state, t1));
+        assert!(entry.matches_ticket(&state, t2));
+        assert!(!entry.cancel_ticket(&mut state, t1));
+
+        let k2 = entry.session().expect("session 2").field_keys[0].clone();
+        state
+            .plugin_inputs
+            .insert(k2.clone(), TextEdit::new("good-secret").secure());
+
+        // Valid submit extracts value, wipes buffer, and clears session.
+        let submitted = entry.submit(&mut state, t2, |s, _, [field]| {
+            Ok(take_and_wipe_input(s, field))
+        });
+        assert_eq!(submitted.as_deref(), Some("good-secret"));
+        assert!(entry.session().is_none());
+        assert!(!state.plugin_inputs.contains_key(&k2));
+    }
+
+    #[test]
+    fn reconcile_clears_session_and_wipes_buffer_when_scope_changes() {
+        let mut state = RuneShellState::new_workspace(1280.0);
+        let mut entry: SecretEntryState<DesktopOnlyScope, 1> =
+            SecretEntryState::default();
+
+        entry
+            .open(&mut state, DesktopOnlyScope(true), ["__test-secret-"])
+            .expect("ticket");
+        let key = entry.session().expect("session").field_keys[0].clone();
+        state
+            .plugin_inputs
+            .insert(key.clone(), TextEdit::new("ephemeral").secure());
+
+        // Switching to remote mode invalidates DesktopOnlyScope.
+        state.use_remote_shell();
+        entry.reconcile(&mut state);
+        assert!(entry.session().is_none());
+        assert!(!state.plugin_inputs.contains_key(&key));
+    }
 }

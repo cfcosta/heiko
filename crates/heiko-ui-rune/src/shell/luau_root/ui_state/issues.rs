@@ -538,10 +538,7 @@ fn capture_issue_triage(
         .iter()
         .any(|view| view.needs_reason)
         .then(|| reason_key(plugin, &target));
-    let feedback = state
-        .triage
-        .get(&(plugin, target.clone()))
-        .map(|status| status.feedback());
+    let feedback = state.triage.feedback(&(plugin, target.clone()));
     IssueTriageState {
         target,
         priority: display(&issue.priority, 32),

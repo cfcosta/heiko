@@ -1,8 +1,6 @@
 //! One editor for creating and updating issues. Only the submission
 //! is local to this client. Both fields belong to the synced workspace.
 
-use std::collections::HashMap;
-
 use heiko_ui_client::{
     bridge::state::issues::{IssueEditorState, Submit},
     operation::OperationId,
@@ -21,7 +19,7 @@ use super::{
 use crate::{
     RuneShellState,
     plugins::plugin_input_key,
-    state::submission::{Save, Status},
+    state::submission::{PendingSaves, Save, Status},
 };
 
 pub(super) const TITLE: &str = "issue-edit-title";
@@ -34,7 +32,7 @@ pub(super) struct Editor {
     action: String,
 }
 
-pub(crate) type Saves = HashMap<Form, Save<Draft>>;
+pub(crate) type Saves = PendingSaves<Form, Draft>;
 
 pub(super) fn open(
     state: &mut RuneShellState,
@@ -210,7 +208,7 @@ pub(crate) fn finish(
     state: &mut RuneShellState,
     receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
 ) {
-    if let Some((form, draft)) = Save::finish(&mut state.issue_edits, receipt) {
+    if let Some((form, draft)) = state.issue_edits.finish(receipt) {
         close(state, &form, &draft);
     }
 }

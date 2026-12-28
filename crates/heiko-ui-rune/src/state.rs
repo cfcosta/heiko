@@ -3,7 +3,7 @@
 
 mod commands;
 pub(crate) mod submission;
-use submission::Save;
+use submission::{PendingSaves, Save};
 type ComposerSave = Save<heiko_crdt::egwalker::DraftSlot>;
 
 use std::{
@@ -49,12 +49,10 @@ use rune::TextEdit;
 use crate::{
     machines::{ComposerPopover, ShellOverlay, SyncedEdit},
     shell::luau_root::{
-        agent_keys,
         issue_editor,
         oauth_adapter,
         secret_slot,
         ui_dispatch::{agents, issues},
-        ui_state::models,
     },
 };
 
@@ -273,8 +271,7 @@ pub struct RuneShellState {
         &'static str,
         std::collections::BTreeMap<String, serde_json::Value>,
     >,
-    pub(crate) plugin_saves:
-        HashMap<(&'static str, String), crate::plugins::PendingPluginSave>,
+    pub(crate) plugin_saves: crate::plugins::PluginSaves,
     pub plugin_inputs: HashMap<String, TextEdit>,
     /// Non-secret plugin inputs mapped from `"{plugin}:{key}"` to
     /// `(plugin, key)` so remote CRDT merges update already-mounted fields
@@ -287,7 +284,7 @@ pub struct RuneShellState {
     /// distinguish route/project/preview switches (`replace_text`) from
     /// in-place remote merges (`amend_text`, preserving caret position).
     pub(crate) composer_draft_key: Option<String>,
-    composer_saves: HashMap<String, ComposerSave>,
+    composer_saves: PendingSaves<String, heiko_crdt::egwalker::DraftSlot>,
     pub(crate) focus_plugin_composer: bool,
     /// Mutually exclusive full-shell overlay (`Search`, `PhoneDrawer`, or `Inspector`).
     pub overlay: ShellOverlay,
@@ -297,9 +294,7 @@ pub struct RuneShellState {
     /// Draft-keyed composer media store backing `Point::Composer` attachments.
     pub(crate) draft_media: crate::composer::media::DraftMediaStore,
     pub(crate) oauth_signins: oauth_adapter::OAuthTrackers,
-    pub(crate) decide_key_entry:
-        Arc<Mutex<models::decide_settings::KeyEntryState>>,
-    pub(crate) agent_keys_entry: Arc<Mutex<agent_keys::KeyEntryState>>,
+    pub(crate) secret_entries: secret_slot::SecretEntries,
     pub(crate) search_revision: u64,
     observation: ShellObservation,
 }
@@ -345,8 +340,8 @@ impl RuneShellState {
             mode: ShellMode::default(),
             fetched_trees: Arc::new(Mutex::new(HashMap::new())),
             pending_fetches: Arc::new(Mutex::new(Vec::new())),
-            triage: HashMap::new(),
-            issue_edits: HashMap::new(),
+            triage: Default::default(),
+            issue_edits: Default::default(),
             key_saves: Default::default(),
             notice_saves: Default::default(),
             cancellations: Default::default(),
@@ -385,12 +380,12 @@ impl RuneShellState {
             pair_code: TextEdit::new("").secure(),
             search_input: TextEdit::default(),
             local_plugin_ui: HashMap::new(),
-            plugin_saves: HashMap::new(),
+            plugin_saves: Default::default(),
             plugin_inputs: HashMap::new(),
             synced_plugin_inputs: HashMap::new(),
             pr_inputs: HashMap::new(),
             composer_draft_key: None,
-            composer_saves: HashMap::new(),
+            composer_saves: Default::default(),
             focus_plugin_composer: false,
             overlay: ShellOverlay::None,
             inspector_open: true,
@@ -398,8 +393,7 @@ impl RuneShellState {
             composer: TextEdit::default(),
             draft_media: crate::composer::media::DraftMediaStore::default(),
             oauth_signins: Default::default(),
-            decide_key_entry: Default::default(),
-            agent_keys_entry: Default::default(),
+            secret_entries: Default::default(),
             search_revision: 0,
             observation: ShellObservation::default(),
         };
@@ -605,7 +599,7 @@ impl RuneShellState {
                 );
             }
             HostUpdate::PluginActionFinished(receipt) => {
-                Save::finish(&mut self.key_saves, receipt);
+                self.key_saves.finish(receipt);
                 self.finish_composer_save(receipt);
                 issue_editor::finish(self, receipt);
                 crate::shell::finish_issue_triage(self, receipt);
@@ -1872,9 +1866,7 @@ impl RuneShellState {
         &mut self,
         receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
     ) {
-        if let Some((key, draft)) =
-            Save::finish(&mut self.composer_saves, receipt)
-        {
+        if let Some((key, draft)) = self.composer_saves.finish(receipt) {
             self.update_workspace(|ws| {
                 let event = ws.clear_saved_composer_draft(
                     key,
@@ -1894,12 +1886,7 @@ impl RuneShellState {
         let Some(key) = self.composer_draft_key.as_ref() else {
             return;
         };
-        let Some(save) = self
-            .composer_saves
-            .extract_if(|id, save| id == key && !save.pending())
-            .next()
-            .map(|(_, save)| save)
-        else {
+        let Some(save) = self.composer_saves.remove_if_not_pending(key) else {
             return;
         };
         let submitted = save.draft.as_str().unwrap_or_default();
