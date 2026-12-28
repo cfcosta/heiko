@@ -1078,9 +1078,10 @@ impl Host for TestHost {
                         .clone(),
                 }
             };
-            let call_name = format!("search_{op}");
-            return crate::search::dispatch_op(&index, op, args, &call_name)
-                .map(ToolReply::success);
+            let kind = crate::command_op::SearchOp::parse(op)
+                .ok_or_else(|| format!("unknown search operation `{op}`"))?;
+            let result = index.apply(index.prepare(kind, args)?)?;
+            return Ok(ToolReply::success(result.unwrap_or(Value::Null)));
         }
         if let (Some(driver), "hegel") = (&self.hegel, call.name.as_str()) {
             return crate::hegel::call(driver, &call.args)

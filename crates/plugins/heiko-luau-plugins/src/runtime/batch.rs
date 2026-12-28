@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use super::{Executor, JobRef, store_op};
 use crate::{
     actor::Command,
-    command_op::{CommandOp, DataScope, SearchOp, StoreOp},
-    search::SearchIndex,
+    command_op::{CommandOp, DataScope, StoreOp},
+    search::{SearchCall, SearchIndex},
     store::{Kv, Session},
 };
 
@@ -19,7 +19,7 @@ struct Slot(usize);
 
 enum Action<'a> {
     Store(Slot, StoreOp),
-    Search(Arc<SearchIndex>, SearchOp),
+    Search(Arc<SearchIndex>, SearchCall),
     Owners(&'a JobRef),
     Wake(&'a dyn heiko_ui_plugin::Conversations, &'a str, &'a str),
     Command(CommandOp),
@@ -90,7 +90,10 @@ impl<'a> Plan<'a> {
                         .ok_or("this host keeps no search indexes")?
                         .of(name, requested_owner(call)?)?,
                 };
-                Action::Search(index, kind)
+                let request = index
+                    .prepare(kind, &call.args)
+                    .map_err(|error| format!("`{}`: {error}", call.op))?;
+                Action::Search(index, request)
             }
             CommandOp::StoreOwners => Action::Owners(job()?),
             CommandOp::ChatWake => {
@@ -146,20 +149,15 @@ impl Batch {
                     .expect("session acquired by the plan");
                 store_op(session, kind, call).await?
             }
-            Action::Search(index, kind) => {
-                let out = crate::search::dispatch_op(
-                    &index,
-                    kind.as_str(),
-                    &call.args,
-                    &call.op,
-                )?;
-                if !kind.is_read()
-                    && !self.indexes.iter().any(|i| Arc::ptr_eq(i, &index))
-                {
-                    self.indexes.push(index);
+            Action::Search(index, request) => match index.apply(request)? {
+                Some(result) => result,
+                None => {
+                    if !self.indexes.iter().any(|i| Arc::ptr_eq(i, &index)) {
+                        self.indexes.push(index);
+                    }
+                    Value::Null
                 }
-                out
-            }
+            },
             Action::Owners(job) => {
                 json!(job.stores.owners_of(&host.declaration.name).await)
             }

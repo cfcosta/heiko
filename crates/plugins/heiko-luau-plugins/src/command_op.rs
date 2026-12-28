@@ -64,16 +64,6 @@ impl SearchOp {
         }
     }
 
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Upsert => "upsert",
-            Self::Delete => "delete",
-            Self::Clear => "clear",
-            Self::Reindex => "reindex",
-            Self::Query => "query",
-        }
-    }
-
     pub(crate) const fn is_read(self) -> bool {
         matches!(self, Self::Query)
     }

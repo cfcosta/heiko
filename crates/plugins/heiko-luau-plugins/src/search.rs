@@ -17,7 +17,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use serde_json::{Map, Value, json};
+use serde::Deserialize;
+use serde_json::{Map, Value};
 use tantivy::{
     Index,
     IndexReader,
@@ -49,9 +50,10 @@ use tantivy::{
         Token,
         TokenStream,
         Tokenizer,
-        TokenizerManager,
     },
 };
+
+use crate::command_op::SearchOp;
 
 /// Custom code-aware + English-stemmed tokenizer name registered on every
 /// [`SearchIndex`]. Splits non-alphanumeric boundaries AND `camelCase` /
@@ -142,24 +144,12 @@ const WRITER_HEAP_BYTES: usize = 15 * 1024 * 1024;
 /// Separator used inside composite exact-match terms (`doc_key`, `filter_kv`).
 const SEP: char = '\0';
 
-/// One search hit returned by [`SearchIndex::query`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct SearchHit {
-    pub id: String,
-    pub score: f32,
-    pub snippet: Option<String>,
-}
-
-impl SearchHit {
-    pub fn to_json(&self) -> Value {
-        let mut obj = Map::new();
-        obj.insert("id".into(), Value::String(self.id.clone()));
-        obj.insert("score".into(), json!(self.score));
-        if let Some(snippet) = &self.snippet {
-            obj.insert("snippet".into(), Value::String(snippet.clone()));
-        }
-        Value::Object(obj)
-    }
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct SearchHit {
+    id: String,
+    score: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snippet: Option<String>,
 }
 
 impl Drop for SearchIndex {
@@ -173,18 +163,17 @@ impl Drop for SearchIndex {
     }
 }
 
-/// Options for [`SearchIndex::query`].
-#[derive(Debug, Clone, Default)]
-pub struct QueryOpts<'a> {
+#[derive(Default)]
+struct QueryOpts<'a> {
     pub limit: Option<usize>,
     pub namespace: Option<&'a str>,
     pub fields: Option<&'a [String]>,
     pub filter: Option<&'a Map<String, Value>>,
 }
 
-/// Document input for [`SearchIndex::reindex`].
-#[derive(Debug, Clone)]
-pub struct ReindexDoc {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
     pub id: String,
     pub fields: Value,
 }
@@ -239,7 +228,6 @@ struct WriterState {
 
 /// One Tantivy full-text BM25 search index (persistent or RAM-backed).
 pub struct SearchIndex {
-    index: Index,
     reader: IndexReader,
     schema: SchemaFields,
     writer: Mutex<WriterState>,
@@ -249,6 +237,24 @@ impl std::fmt::Debug for SearchIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SearchIndex").finish_non_exhaustive()
     }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(data: Value) -> Result<T, String> {
+    serde_json::from_value(data).map_err(|e| e.to_string())
+}
+
+pub(crate) enum SearchCall {
+    Replace {
+        remove: Option<Term>,
+        documents: Vec<TantivyDocument>,
+    },
+    Read(Option<Read>),
+}
+
+pub(crate) struct Read {
+    query: BooleanQuery,
+    snippet_query: Option<Box<dyn Query>>,
+    limit: usize,
 }
 
 impl SearchIndex {
@@ -293,7 +299,6 @@ impl SearchIndex {
             .try_into()
             .map_err(|error| format!("cannot create search reader: {error}"))?;
         Ok(Self {
-            index,
             reader,
             schema: fields,
             writer: Mutex::new(WriterState {
@@ -303,127 +308,162 @@ impl SearchIndex {
         })
     }
 
-    fn body_tokenizer_name(&self) -> String {
-        let schema = self.index.schema();
-        match schema.get_field_entry(self.schema.body).field_type() {
-            tantivy::schema::FieldType::Str(opts) => opts
-                .get_indexing_options()
-                .map(|idx| idx.tokenizer().to_owned())
-                .unwrap_or_else(|| "default".to_owned()),
-            _ => "default".to_owned(),
+    /// Build the complete operation before the batch writes anything.
+    /// A replacement removes either its document, its namespace or the
+    /// whole index. Deleting and clearing add no documents afterwards.
+    pub(crate) fn prepare(
+        &self,
+        kind: SearchOp,
+        args: &Value,
+    ) -> Result<SearchCall, String> {
+        #[derive(Deserialize)]
+        struct Target {
+            namespace: Option<String>,
+            #[serde(rename = "owner")]
+            _owner: Option<serde::de::IgnoredAny>,
+            #[serde(flatten)]
+            data: Map<String, Value>,
         }
-    }
-
-    /// Upserts document `id` (scoped to `namespace`, default `""`) with
-    /// `fields` (a string or JSON object). Writes are buffered until
-    /// [`Self::commit`] or the next [`Self::query`].
-    pub fn upsert(
-        &self,
-        id: &str,
-        fields: &Value,
-        namespace: Option<&str>,
-    ) -> Result<(), String> {
-        let ns = validate_namespace(namespace)?;
-        validate_id(id)?;
-        let doc = build_document(self.schema, ns, id, fields)?;
-        let composite = composite_key(ns, id);
-        let mut guard = self.writer.lock().expect("search writer not poisoned");
-        guard.writer.delete_term(Term::from_field_text(
-            self.schema.doc_key,
-            &composite,
-        ));
-        guard.writer.add_document(doc).map_err(|error| {
-            format!("cannot index document `{id}`: {error}")
-        })?;
-        guard.dirty = true;
-        Ok(())
-    }
-
-    /// Deletes document `id` (scoped to `namespace`, default `""`).
-    pub fn delete(
-        &self,
-        id: &str,
-        namespace: Option<&str>,
-    ) -> Result<(), String> {
-        let ns = validate_namespace(namespace)?;
-        validate_id(id)?;
-        let composite = composite_key(ns, id);
-        let mut guard = self.writer.lock().expect("search writer not poisoned");
-        guard.writer.delete_term(Term::from_field_text(
-            self.schema.doc_key,
-            &composite,
-        ));
-        guard.dirty = true;
-        Ok(())
-    }
-
-    /// Clears either a single `namespace` (when `Some`) or the entire index
-    /// (when `None`).
-    pub fn clear(&self, namespace: Option<&str>) -> Result<(), String> {
-        let mut guard = self.writer.lock().expect("search writer not poisoned");
-        match namespace {
-            Some(raw) => {
-                let ns = validate_namespace(Some(raw))?;
-                guard.writer.delete_term(Term::from_field_text(
-                    self.schema.namespace,
-                    ns,
-                ));
-            }
-            None => {
-                guard.writer.delete_all_documents().map_err(|error| {
-                    format!("cannot clear search index: {error}")
-                })?;
-            }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Delete {
+            id: String,
         }
-        guard.dirty = true;
-        Ok(())
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Reindex {
+            docs: Vec<Document>,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Empty {}
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Terms {
+            query: String,
+            limit: Option<std::num::NonZeroUsize>,
+            fields: Option<Vec<String>>,
+            filter: Option<Map<String, Value>>,
+        }
+
+        let Target {
+            namespace, data, ..
+        } = Target::deserialize(args).map_err(|e| e.to_string())?;
+        let namespace = namespace.as_deref();
+        let ns = validate_namespace(namespace)?;
+        let key = |id: &str| {
+            Term::from_field_text(self.schema.doc_key, &composite_key(ns, id))
+        };
+        let all = || {
+            namespace.map(|ns| Term::from_field_text(self.schema.namespace, ns))
+        };
+        let data = Value::Object(data);
+        let (remove, docs) = match kind {
+            SearchOp::Upsert => {
+                let doc: Document = parse(data)?;
+                (Some(key(&doc.id)), vec![doc])
+            }
+            SearchOp::Delete => {
+                let Delete { id } = parse(data)?;
+                validate_id(&id)?;
+                (Some(key(&id)), vec![])
+            }
+            SearchOp::Clear => {
+                let Empty {} = parse(data)?;
+                (all(), vec![])
+            }
+            SearchOp::Reindex => {
+                let Reindex { docs } = parse(data)?;
+                (all(), docs)
+            }
+            SearchOp::Query => {
+                let Terms {
+                    query,
+                    limit,
+                    fields,
+                    filter,
+                } = parse(data)?;
+                return self
+                    .plan(
+                        &query,
+                        QueryOpts {
+                            limit: limit.map(Into::into),
+                            namespace,
+                            fields: fields.as_deref(),
+                            filter: filter.as_ref(),
+                        },
+                    )
+                    .map(SearchCall::Read);
+            }
+        };
+        let documents = self.documents(ns, &docs)?;
+        Ok(SearchCall::Replace { remove, documents })
     }
 
-    /// Atomically clears (scoped to `namespace` if `Some`, else the entire
-    /// index) and indexes all `docs` in one batch.
-    pub fn reindex(
+    fn documents(
         &self,
-        docs: &[ReindexDoc],
-        namespace: Option<&str>,
-    ) -> Result<(), String> {
+        ns: &str,
+        docs: &[Document],
+    ) -> Result<Vec<TantivyDocument>, String> {
         if docs.len() > MAX_REINDEX_DOCS {
             return Err(format!(
                 "search_reindex received {} documents; at most {MAX_REINDEX_DOCS}",
                 docs.len()
             ));
         }
-        let ns = validate_namespace(namespace)?;
-        // Validate and build every document before mutating the index so a bad
-        // document never leaves the index partially cleared.
-        let mut built = Vec::with_capacity(docs.len());
-        for item in docs {
-            validate_id(&item.id)?;
-            let doc = build_document(self.schema, ns, &item.id, &item.fields)?;
-            built.push((item.id.as_str(), doc));
+        let mut ids = BTreeSet::new();
+        docs.iter()
+            .map(|doc| {
+                validate_id(&doc.id)?;
+                if !ids.insert(&doc.id) {
+                    return Err(format!(
+                        "duplicate search document `{}`",
+                        doc.id
+                    ));
+                }
+                build_document(self.schema, ns, &doc.id, &doc.fields)
+            })
+            .collect()
+    }
+
+    pub(crate) fn apply(
+        &self,
+        call: SearchCall,
+    ) -> Result<Option<Value>, String> {
+        match call {
+            SearchCall::Read(query) => {
+                self.commit()?;
+                let hits = self.hits(self.reader.searcher(), query)?;
+                serde_json::to_value(hits)
+                    .map(Some)
+                    .map_err(|e| e.to_string())
+            }
+            SearchCall::Replace { remove, documents } => {
+                self.replace(remove, documents)?;
+                Ok(None)
+            }
         }
+    }
+
+    fn replace(
+        &self,
+        remove: Option<Term>,
+        documents: Vec<TantivyDocument>,
+    ) -> Result<(), String> {
         let mut guard = self.writer.lock().expect("search writer not poisoned");
-        match namespace {
-            Some(_) => {
-                guard.writer.delete_term(Term::from_field_text(
-                    self.schema.namespace,
-                    ns,
-                ));
-            }
-            None => {
-                guard.writer.delete_all_documents().map_err(|error| {
-                    format!("cannot clear search index: {error}")
-                })?;
-            }
+        if let Some(term) = remove {
+            guard.writer.delete_term(term);
+        } else {
+            guard
+                .writer
+                .delete_all_documents()
+                .map_err(|e| format!("cannot clear search index: {e}"))?;
         }
-        for (id, doc) in built {
-            let composite = composite_key(ns, id);
-            guard.writer.delete_term(Term::from_field_text(
-                self.schema.doc_key,
-                &composite,
-            ));
-            guard.writer.add_document(doc).map_err(|error| {
-                format!("cannot index document `{id}`: {error}")
-            })?;
+        for doc in documents {
+            guard
+                .writer
+                .add_document(doc)
+                .map_err(|e| format!("cannot index document: {e}"))?;
         }
         guard.dirty = true;
         Ok(())
@@ -439,21 +479,20 @@ impl SearchIndex {
             .writer
             .commit()
             .map_err(|error| format!("cannot commit search index: {error}"))?;
-        guard.dirty = false;
-        drop(guard);
+        // Publish the refreshed reader before another query can observe
+        // a clean writer. A failed reload leaves the refresh pending.
         self.reader
             .reload()
             .map_err(|error| format!("cannot reload search reader: {error}"))?;
+        guard.dirty = false;
         Ok(())
     }
 
-    /// Runs a BM25 full-text query against the index. Automatically flushes
-    /// buffered writes first so callers always read their own writes.
-    pub fn query(
+    fn plan(
         &self,
         text: &str,
         opts: QueryOpts<'_>,
-    ) -> Result<Vec<SearchHit>, String> {
+    ) -> Result<Option<Read>, String> {
         if text.len() > MAX_QUERY_BYTES {
             return Err(format!(
                 "search query is {} bytes; at most {MAX_QUERY_BYTES}",
@@ -469,15 +508,10 @@ impl SearchIndex {
             .unwrap_or(DEFAULT_SEARCH_LIMIT)
             .clamp(1, MAX_SEARCH_LIMIT);
 
-        // Flush buffered writes so queries always see prior upserts/deletes.
-        self.commit()?;
-
-        let tokenizer_name = self.body_tokenizer_name();
-        let tokens =
-            tokenize_query(self.index.tokenizers(), &tokenizer_name, text);
+        let tokens = tokenize_query(text);
         let has_filter = opts.filter.is_some_and(|f| !f.is_empty());
         if tokens.is_empty() && !has_filter {
-            return Ok(Vec::new());
+            return Ok(None);
         }
 
         // Build the text-matching clause (when text tokens are present) and
@@ -508,16 +542,32 @@ impl SearchIndex {
                     build_filter_clause(self.schema.filter_kv, key, value)?
                 else {
                     // Empty array filter (`tags = {}`) can match nothing.
-                    return Ok(Vec::new());
+                    return Ok(None);
                 };
                 clauses.push((Occur::Must, clause));
             }
         }
 
-        let final_query = BooleanQuery::new(clauses);
-        let searcher = self.reader.searcher();
-        // Fetch slightly more than `limit` only when needed? No, TopDocs(limit)
-        // is exact for top-k BM25 scores.
+        Ok(Some(Read {
+            query: BooleanQuery::new(clauses),
+            snippet_query,
+            limit,
+        }))
+    }
+
+    fn hits(
+        &self,
+        searcher: tantivy::Searcher,
+        query: Option<Read>,
+    ) -> Result<Vec<SearchHit>, String> {
+        let Some(Read {
+            query: final_query,
+            snippet_query,
+            limit,
+        }) = query
+        else {
+            return Ok(Vec::new());
+        };
         let top_docs = searcher
             .search(&final_query, &TopDocs::with_limit(limit).order_by_score())
             .map_err(|error| format!("search query failed: {error}"))?;
@@ -741,14 +791,8 @@ fn build_document(
     Ok(doc)
 }
 
-fn tokenize_query(
-    manager: &TokenizerManager,
-    tokenizer_name: &str,
-    text: &str,
-) -> Vec<String> {
-    let Some(mut analyzer) = manager.get(tokenizer_name) else {
-        return Vec::new();
-    };
+fn tokenize_query(text: &str) -> Vec<String> {
+    let mut analyzer = code_text_analyzer();
     let mut stream = analyzer.token_stream(text);
     let mut unique = BTreeSet::new();
     while stream.advance() {
@@ -915,118 +959,49 @@ impl SearchIndexes {
     }
 }
 
-/// Dispatches a single search command (`upsert`, `delete`, `clear`, `reindex`,
-/// `query`) against `index`. Used by production `PluginHost`, `JobReaches`,
-/// and the RAM-backed `TestHost` in `heiko-plugin test`.
-pub fn dispatch_op(
-    index: &SearchIndex,
-    op: &str,
-    args: &Value,
-    call_name: &str,
-) -> Result<Value, String> {
-    let text = |field: &str| -> Result<String, String> {
-        args[field].as_str().map(str::to_owned).ok_or_else(|| {
-            format!("`{call_name}` needs its `{field}`, a string")
-        })
-    };
-    let namespace = args["namespace"].as_str();
-    match op {
-        "upsert" => {
-            let id = text("id")?;
-            let fields = &args["fields"];
-            if fields.is_null() {
-                return Err(format!(
-                    "`{call_name}` needs `fields`, a string or table"
-                ));
-            }
-            index.upsert(&id, fields, namespace)?;
-            Ok(Value::Null)
-        }
-        "delete" => {
-            let id = text("id")?;
-            index.delete(&id, namespace)?;
-            Ok(Value::Null)
-        }
-        "clear" => {
-            index.clear(namespace)?;
-            Ok(Value::Null)
-        }
-        "reindex" => {
-            let arr = args["docs"].as_array().ok_or_else(|| {
-                format!(
-                    "`{call_name}` needs `docs`, a list of `{{ id, fields }}`"
-                )
-            })?;
-            let mut docs = Vec::with_capacity(arr.len());
-            for item in arr {
-                let id = item["id"].as_str().ok_or_else(|| {
-                    format!("`{call_name}` doc needs `id`, a string")
-                })?;
-                let fields = item["fields"].clone();
-                if fields.is_null() {
-                    return Err(format!(
-                        "`{call_name}` doc `{id}` needs `fields`"
-                    ));
-                }
-                docs.push(ReindexDoc {
-                    id: id.to_owned(),
-                    fields,
-                });
-            }
-            index.reindex(&docs, namespace)?;
-            Ok(Value::Null)
-        }
-        "query" => {
-            let query_text = args["query"].as_str().unwrap_or_default();
-            let limit = args["limit"].as_u64().map(|n| n as usize);
-            let fields_vec: Option<Vec<String>> = match &args["fields"] {
-                Value::Array(items) => {
-                    let mut out = Vec::with_capacity(items.len());
-                    for item in items {
-                        let s = item.as_str().ok_or_else(|| {
-                            format!(
-                                "`{call_name}` `fields` entries must be strings"
-                            )
-                        })?;
-                        out.push(s.to_owned());
-                    }
-                    Some(out)
-                }
-                Value::Null => None,
-                _ => {
-                    return Err(format!(
-                        "`{call_name}` `fields` must be a list of field names"
-                    ));
-                }
-            };
-            let filter_map = match &args["filter"] {
-                Value::Object(map) => Some(map),
-                Value::Null => None,
-                _ => {
-                    return Err(format!(
-                        "`{call_name}` `filter` must be a table of field filters"
-                    ));
-                }
-            };
-            let hits = index.query(
-                query_text,
-                QueryOpts {
-                    limit,
-                    namespace,
-                    fields: fields_vec.as_deref(),
-                    filter: filter_map,
-                },
-            )?;
-            Ok(Value::Array(
-                hits.into_iter().map(|hit| hit.to_json()).collect(),
-            ))
-        }
-        _ => Err(format!("unknown search operation `{op}`")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    impl SearchIndex {
+        fn upsert(
+            &self,
+            id: &str,
+            fields: &Value,
+            namespace: Option<&str>,
+        ) -> Result<(), String> {
+            self.apply(self.prepare(
+                SearchOp::Upsert,
+                &json!({"namespace":namespace,"id":id,"fields":fields}),
+            )?)
+            .map(drop)
+        }
+        fn delete(
+            &self,
+            id: &str,
+            namespace: Option<&str>,
+        ) -> Result<(), String> {
+            self.apply(self.prepare(
+                SearchOp::Delete,
+                &json!({"namespace":namespace,"id":id}),
+            )?)
+            .map(drop)
+        }
+        fn clear(&self, namespace: Option<&str>) -> Result<(), String> {
+            self.apply(
+                self.prepare(SearchOp::Clear, &json!({"namespace":namespace}))?,
+            )
+            .map(drop)
+        }
+        fn query(
+            &self,
+            text: &str,
+            opts: QueryOpts<'_>,
+        ) -> Result<Vec<SearchHit>, String> {
+            let query = self.plan(text, opts)?;
+            self.commit()?;
+            self.hits(self.reader.searcher(), query)
+        }
+    }
+
     use std::collections::{BTreeMap, BTreeSet};
 
     use hegel::generators as gs;

@@ -1023,3 +1023,63 @@ fn plugin_accent_loads_from_manifest_or_luau_and_rejects_unknown() {
     .unwrap_err();
     assert!(err.contains("accent `magenta`"), "{err}");
 }
+
+#[tokio::test]
+async fn malformed_search_batches_leave_the_index_untouched() {
+    use heiko_luau_plugins::{
+        actor::Command,
+        runtime::{Data, Executor},
+        search::SearchIndex,
+    };
+
+    let files = plugin_files(
+        "catalog",
+        r#"return require("heiko").plugin{uses={search=true}}"#,
+    );
+    let loaded = load("catalog", files).await.unwrap();
+    let data = Data {
+        store: None,
+        search: Some(Arc::new(SearchIndex::in_memory().unwrap())),
+    };
+    let executor = Executor::new(
+        &loaded,
+        &Context {
+            app: data,
+            ..Context::default()
+        },
+        Arc::new(NoReach),
+    );
+    let command = |op: &str, args| Command {
+        op: format!("search_{op}"),
+        args,
+    };
+    let query = command("query", json!({"query":"mango"}));
+    let write = command("upsert", json!({"id":"a","fields":"mango"}));
+
+    for invalid in [
+        command("reindex", json!({"docs":[{"fields":"no id"}]})),
+        command(
+            "reindex",
+            json!({"docs":[{"id":"z","fields":"x"},{"id":"z","fields":"y"}]}),
+        ),
+        command("upsert", json!({"id":"b","fields":false})),
+        command("delete", json!({"id":""})),
+        command("clear", json!({"namespace":4})),
+        command("query", json!({"query":"x","limit":-1})),
+        command("query", json!({"query":"x","limti":4})),
+        command("query", json!({"query":"x","filter":{"status":{}}})),
+    ] {
+        let err = executor
+            .give(&[write.clone(), invalid.clone()])
+            .await
+            .unwrap_err();
+        assert!(err.contains(&invalid.op), "{err}");
+        assert_eq!(
+            executor.run(query.clone()).await.unwrap(),
+            [json!([])],
+            "after {invalid:?}"
+        );
+    }
+    executor.give(&[write]).await.unwrap();
+    assert_eq!(executor.run(query).await.unwrap()[0][0]["id"], "a");
+}
