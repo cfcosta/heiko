@@ -202,6 +202,10 @@ impl Synced {
                 self.add_history(runs.clone());
                 out.runs_shape_changed = true;
             }
+            // A launch can be answered again after reconnect. Its original
+            // view predates every subsequent message on this replica.
+            HostUpdate::Launched { view, .. }
+                if self.runs.iter().any(|r| r.id == view.id) => {}
             HostUpdate::Run(run) | HostUpdate::Launched { view: run, .. } => {
                 self.push_run((**run).clone());
                 out.runs_shape_changed = true;

@@ -549,3 +549,23 @@ fn checkout_is_part_of_a_launch_and_never_chosen_from_the_current_catalog() {
     ws.edit_launch(request, 9).unwrap();
     assert_eq!(ws.new_run_checkout(), Some(&a));
 }
+
+#[test]
+fn delayed_launch_receipt_keeps_newer_transcript_and_current_screen() {
+    let mut ws = interface(1);
+    ws.navigate(Route::NewRun);
+    let request = launch(&mut ws, "start here", 10);
+    let reply = started_run("one", OwnerId::Personal, Some(&request));
+    ws.apply(&reply, 11);
+    let run = &mut ws.synced.runs[0];
+    run.push_user("second message after acceptance");
+    let items = run.items.clone();
+    ws.navigate(Route::NewRun);
+    ws.apply(&reply, 12);
+    assert_eq!(ws.route(), &Route::NewRun);
+    assert_eq!(ws.synced.runs.len(), 1);
+    assert_eq!(
+        ws.synced.runs[0].items, items,
+        "a repeated launch receipt must preserve later input"
+    );
+}
