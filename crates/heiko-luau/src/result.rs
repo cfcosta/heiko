@@ -305,7 +305,6 @@ impl Outcome {
             "calls": self.calls.iter().map(CallRow::to_json).collect::<Vec<_>>(),
             "complete": self.calls_total <= self.calls.len(),
             "output": output_details(&self.items),
-            "store": self.store,
             "usage": self.usage,
             "wall_ms": self.wall.as_millis() as u64,
             "final_artifact": self.final_artifact.as_ref().map(|artifact|artifact.reference()),

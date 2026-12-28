@@ -457,7 +457,7 @@ fn the_store_is_private_to_a_session() {
     block_on(async {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let agent = Agent::new(model(&[
-            "store('a', 1)",
+            "store('a', 0)\nstore('a', 1)\nstore('private_key', nil)",
             "store('b', load('a') + 1)\nreturn load('b')",
             "return { a = load('a') or 'none', b = load('b') or 'none' }",
             "store('c', 3)\nerror('boom')",
@@ -465,6 +465,9 @@ fn the_store_is_private_to_a_session() {
         ]))
         .plugin(Codemode::new(None));
         let id = agent.run("one", &store).await.unwrap().run;
+        let details = only_result(&store, &id.0).await.details.unwrap();
+        assert_eq!(details["store"], json!({ "saved": 1, "deleted": 1 }));
+        assert!(!details.to_string().contains("private_key"));
         agent.resume(&id).run("two", &store).await.unwrap();
         assert_eq!(items(&last_result(&store, &id.0).await), ["2"]);
 
@@ -476,7 +479,9 @@ fn the_store_is_private_to_a_session() {
         assert_eq!(value, json!({ "a": "none", "b": "none" }));
 
         agent.resume(&id).run("failed", &store).await.unwrap();
-        assert!(last_result(&store, &id.0).await.is_error);
+        let failure = last_result(&store, &id.0).await;
+        assert!(failure.is_error);
+        assert!(failure.details.unwrap().get("store").is_none());
         agent.resume(&id).run("after", &store).await.unwrap();
         let value: Value =
             serde_json::from_str(&items(&last_result(&store, &id.0).await)[0])

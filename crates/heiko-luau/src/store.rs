@@ -87,7 +87,27 @@ pub enum Record {
     },
 }
 
+/// Public counts for the final operation on each key of a committed script.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receipt {
+    pub saved: usize,
+    pub deleted: usize,
+}
+
 impl Writes {
+    pub fn receipt(&self) -> Receipt {
+        let saved = self
+            .changes
+            .values()
+            .filter(|value| value.is_some())
+            .count();
+        Receipt {
+            saved,
+            deleted: self.changes.len() - saved,
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty()
     }

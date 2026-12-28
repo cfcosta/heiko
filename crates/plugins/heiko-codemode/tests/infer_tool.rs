@@ -190,6 +190,9 @@ return { a.ok, a.value, b.ok, b.value.n, c.ok, c.value == json.null }
             traces.iter().filter(|r| r["phase"] == "finished").count(),
             3
         );
+        assert!(!events.seen.lock().unwrap().iter().any(|event|matches!(event,
+           RunEvent::PluginReport {plugin,body,..} if plugin.as_ref()==PLUGIN && body["kind"]=="inference"
+        )), "a private inference was published to the live run");
         for (body, _, _) in &calls {
             let id = body["trace_id"].as_str().expect("opaque trace ID");
             assert!(traces.iter().any(|r| r["phase"] == "finished"

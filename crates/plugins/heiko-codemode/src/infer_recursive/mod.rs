@@ -99,20 +99,15 @@ const RECURSIVE_SCRIPT_OUTPUT_TOKENS: u64 = 4000;
 /// preloaded in `load("context")`.
 pub const RECURSIVE_INLINE_CONTEXT_BYTES: usize = 2048;
 
-/// Store before reporting so a failed write never looks terminal in the UI.
-async fn publish_inference(
+/// Keep private records in the session store, outside UI reports.
+async fn record_inference(
     plugin: &PluginCtx,
     record: inference_trace::Record,
 ) -> Result<(), String> {
-    let record = store::Record::Inference(record);
     plugin
-        .record(&record)
+        .record(&store::Record::Inference(record))
         .await
-        .map_err(|error| error.to_string())?;
-    let body =
-        serde_json::to_value(&record).map_err(|error| error.to_string())?;
-    plugin.report(body);
-    Ok(())
+        .map_err(|e| e.to_string())
 }
 
 struct InferObserver {
@@ -144,7 +139,7 @@ impl AskObserver for InferObserver {
         // Noted before its record is written: a cancel during the write
         // leaves it listed as interrupted, whether or not the write landed.
         self.reservations.lock().unwrap().push(number);
-        publish_inference(
+        record_inference(
             &self.plugin,
             inference_trace::Record::Attempt {
                 trace_id: self.trace_id.clone(),
@@ -362,7 +357,7 @@ impl TraceSession {
             effort: reasoning
                 .map(|effort| format!("{effort:?}").to_lowercase()),
         };
-        if let Err(error) = publish_inference(plugin, started).await {
+        if let Err(error) = record_inference(plugin, started).await {
             return Err(Box::new(SingleOutcome::failed(
                 trace_id.to_string(),
                 format!(
@@ -434,7 +429,7 @@ impl TraceSession {
             attempts,
             total_usage: own_reported.clone(),
         };
-        if let Err(publish_error) = publish_inference(plugin, finished).await {
+        if let Err(publish_error) = record_inference(plugin, finished).await {
             let msg = format!(
                 "inference trace {} has no stored terminal record: {publish_error}; incomplete budget, start a new session",
                 self.trace_id
@@ -1807,7 +1802,7 @@ impl AgentTool for InferTool {
                         .map(|effort| format!("{effort:?}").to_lowercase()),
                 };
                 if let Err(publish_error) =
-                    publish_inference(&plugin, started).await
+                    record_inference(&plugin, started).await
                 {
                     return SingleOutcome {
                         value: Value::Null,
@@ -1840,7 +1835,7 @@ impl AgentTool for InferTool {
                     total_usage: Usage::default(),
                 };
                 if let Err(publish_error) =
-                    publish_inference(&plugin, finished).await
+                    record_inference(&plugin, finished).await
                 {
                     return SingleOutcome {
                         value: Value::Null,

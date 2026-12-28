@@ -1,12 +1,4 @@
-//! heiko-codemode's UI (`CodemodeCardSurface` + `State` fold): a card's calls
-//! project consistently live and from stored details, verdicts mark their
-//! rows, inference trace folds survive history replay, and script call values
-//! are not printed twice.
-
-#![allow(
-    clippy::disallowed_methods,
-    reason = "a test is a synchronous entry point (ADR 0028)"
-)]
+//! Codemode cards present live and stored calls, verdicts and printed values.
 
 use std::{
     collections::BTreeMap,
@@ -16,7 +8,6 @@ use std::{
 use async_trait::async_trait;
 use hegel::generators as gs;
 use heiko_agent::tool::{RunId, ToolOutput};
-use heiko_ai::message::{Usage, UsageCost};
 use heiko_codemode::{
     CancellationToken,
     Host,
@@ -27,18 +18,13 @@ use heiko_codemode::{
     ToolCall,
     ToolEntry,
     ToolReply,
-    inference_trace::{
-        Attempt,
-        AttemptOutcome,
-        Record as TraceRecord,
-        UsageProvenance,
-    },
+    inference_trace::Record as TraceRecord,
     options,
     printed::printed,
     result::Returned,
     run,
     store,
-    ui::{self, CodemodeCardSurface, CodemodeUi, State},
+    ui::{CodemodeCardSurface, CodemodeUi},
 };
 use heiko_decide::{Decider, fake::FakeDecider};
 use heiko_testing::block_on_io;
@@ -385,91 +371,35 @@ fn verdicts_mark_their_rows() {
     );
 }
 
-/// Source and restored folds expose the same inference statuses across replay.
 #[test]
-fn inference_trace_disclosure_survives_history_fold() {
-    let owner = RunId("r".into());
-    let start = TraceRecord::Started {
-        trace_id: "complete".into(),
-        owner: owner.clone(),
-        task: "exact task\nwith second line".into(),
-        context: json!({"private": [1, 2]}),
-        schema: Some(json!({"type": "string"})),
-        model: "model-a".into(),
-        effort: Some("high".into()),
-    };
-    let reserve = TraceRecord::Attempt {
-        trace_id: "complete".into(),
-        owner: owner.clone(),
-        number: 1,
-    };
-    let reported = Usage {
-        input: 3,
-        total_tokens: 3,
-        cost: UsageCost {
-            total: 0.3,
-            ..UsageCost::default()
-        },
-        ..Usage::default()
-    };
-    let finish = TraceRecord::Finished {
-        trace_id: "complete".into(),
-        owner: owner.clone(),
-        complete: true,
-        selected: Some(json!("selected")),
-        raw_output: Some("raw answer\nverbatim".into()),
-        raw_output_truncated: false,
-        error: None,
-        attempts: vec![Attempt {
-            number: 1,
-            outcome: AttemptOutcome::Finished,
-            reported_usage: reported.clone(),
-            usage_provenance: UsageProvenance::SdkReported,
-        }],
-        total_usage: reported,
-    };
-    let pending = TraceRecord::Started {
-        trace_id: "pending".into(),
-        owner: owner.clone(),
-        task: "unfinished".into(),
-        context: Value::Null,
-        schema: None,
-        model: "model-a".into(),
-        effort: None,
-    };
-    let records = vec![
-        start,
-        reserve,
-        finish,
-        pending,
-        TraceRecord::Attempt {
-            trace_id: "pending".into(),
-            owner,
-            number: 1,
-        },
-    ];
-    let live = State {
-        inference: records.clone(),
-        ..State::default()
-    };
+fn replay_keeps_script_data_out_of_the_ui_snapshot() {
     let registry = heiko_ui_plugin::Registry::new().with(CodemodeUi);
     let plugin = registry.get(PLUGIN).unwrap();
     let mut restored = heiko_ui_plugin::PluginValue::default();
-    for record in records {
+    let private = store::Record::Inference(TraceRecord::Started {
+        trace_id: "trace".into(),
+        owner: RunId("r".into()),
+        task: "private task".into(),
+        context: json!({"private":[1,2]}),
+        schema: None,
+        model: "model".into(),
+        effort: None,
+    });
+    let writes = store::Record::Store(store::Writes {
+        changes: [(
+            "private".into(),
+            Some(store::Stored::Inline(json!("value"))),
+        )]
+        .into(),
+    });
+    for record in [private, writes] {
         plugin.apply(
             &mut restored,
-            &serde_json::to_value(store::Record::Inference(record)).unwrap(),
+            &serde_json::to_value(record).unwrap(),
             &mut heiko_ui_plugin::testing::FakeRun::default(),
         );
+        assert!(restored.json().is_null());
     }
-    let history = restored.get::<State>();
-    assert_eq!(history.inference_statuses(), live.inference_statuses());
-    let history_traces = ui::inference_traces(history);
-    assert_eq!(history_traces["complete"].status(), "finished");
-    assert_eq!(
-        history_traces["pending"].status(),
-        "interrupted / incomplete"
-    );
 }
 
 #[hegel::test(test_cases = 60)]

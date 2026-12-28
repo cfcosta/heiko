@@ -1,76 +1,20 @@
 # heiko-codemode
 
-The interface half of Codemode. Codemode is a tool whose input is a Luau
-script: the script calls the run's other tools as functions. This crate
-holds what every interface needs to show those calls, and the records
-the plugin writes. It runs no Luau. A phone links it and draws the same
-cards the desktop does.
+Codemode runs a Luau script that can call the session's tools. The
+`host` feature enables execution. Desktop and phone both use
+`CodemodeUi` to render live calls and their stored results.
 
-## What it provides
+The host starts each script with the session's store, persists successful
+writes and tracks artifact grants. It also accounts for recursive
+inference across retries and restarts. These private records stay out of
+the card state. Cards use the public call data, nested tool events and
+result details. Only the counts of committed saves and deletions appear
+in the store receipt.
 
-| Item                    | What it is                                                    |
-| ----------------------- | ------------------------------------------------------------- |
-| `CodemodeUi`            | The `UiPlugin`: the card, the inspector, the plugin-list line |
-| `ui::inbox_items`       | A run's promotion requests that wait, as inbox items          |
-| `PLUGIN`                | The plugin's name, `heiko-codemode`                           |
-| `Outcome`, `Rendered`   | What a script returned, and what the model reads              |
-| `CallRow`, `CallStatus` | One nested call on the card, and its status                   |
-| `Failure`, `Item`       | Why a script failed; one output item                          |
-| `description`           | The `codemode` tool's fixed description text                  |
-| `store`                 | Values scripts keep: `Store`, `Writes`, `fold`                |
-| `modules`               | Module definitions, selections, tests and pins                |
-| `promotion`             | Requests to promote a module, and their decisions             |
-| `inference_trace`       | Records of nested `infer` calls; `restore_budget`             |
-| `live`                  | What a running call reports: `DecideUpdate`, `InferUpdate`    |
-| `format::formatted`     | A script laid out one statement a line, for the cards only    |
-| `outline`               | A script's output on its card, one line per item              |
-| `image`                 | `image()` payloads, typed by their bytes (`parse`, `sniff`)   |
+- [Codemode tools and script environment](../../../docs/reference/codemode.md)
+- [Inference and context](../../../docs/reference/codemode-inference.md)
+- [Restoring the inference budget](../../../docs/reference/codemode-inference-traces.md)
 
-The records and their folds are plain data. Live and stored runs fold
-them the same way, so a card drawn while a script runs matches the one
-drawn from the stored run.
-
-## How it fits
-
-This is the interface half (decisions 0006, 0017 and 0030). Its partner
-is `heiko-codemode-host`, which runs the scripts in a Luau sandbox, writes
-these records and re-exports `Outcome`, `CallRow` and the other shapes
-its API returns.
-
-It builds on `heiko-agent` (with `serde`), `heiko-ai`, `heiko-ui-plugin` and
-`heiko-ui-kit`; its views are trees the interface draws (ADR 0045).
-`format` lays scripts out for the cards from `tree-sitter-luau`'s syntax
-tree, changing only whitespace (and a table's trailing comma).
-
-Used by:
-
-- `heiko-codemode-host`, the host half;
-- `heiko-luau-plugins-host`, which loads a Luau plugin's files as codemode
-  module definitions;
-- `heiko-plugins`, which registers `CodemodeUi` in the plugin list;
-- `heiko-demo`, whose demo draws codemode cards;
-- `heiko-codemode-eval` (`crates/evals`).
-
-`CodemodeUi` is registered last in `heiko_plugins::plugins`. Codemode's
-`start` lists the signatures of the tools in the run's plan, so a plugin
-that adds tools in its own `start`, such as heiko-mcp, must come before it.
-
-## Testing
-
-```sh
-cargo nextest run --release -p heiko-codemode
-```
-
-`tests/store.rs` is a Hegel property test. It checks the fold against an
-independent model at every prefix of generated record histories. The workspace's
-`hegel.toml` sets the case counts. `tests/format.rs` checks that
-formatting keeps every token of generated scripts and of every shipped
-Luau file, and that it is idempotent. Nothing needs network or credentials.
-
-## Further reading
-
-- [Codemode reference](../../../docs/reference/codemode.md)
-- [Inference traces](../../../docs/reference/codemode-inference-traces.md)
-- [0017: Plugins bring their own UI](../../../docs/decisions/0017-plugins-bring-their-ui.md)
-- [0018: MCP servers and Codemode, as two plugins](../../../docs/decisions/0018-codemode-and-mcp.md)
-- [0030: Host halves are crates](../../../docs/decisions/0030-host-halves-are-crates.md)
+The tests in `tests/store.rs` compare every prefix of a generated write
+history with an independent map. The tests in `tests/ui.rs` check card
+rendering and replay. The inference tests use scripted providers.

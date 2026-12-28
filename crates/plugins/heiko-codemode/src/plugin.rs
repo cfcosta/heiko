@@ -401,7 +401,7 @@ impl AgentTool for CodemodeTool {
             },
             Some(bridge.clone()),
         ));
-        let mut outcome = run(
+        let outcome = run(
             host,
             Request {
                 call_id: ctx.call_id().to_owned(),
@@ -412,8 +412,7 @@ impl AgentTool for CodemodeTool {
             },
         )
         .await;
-        let store_writes = outcome.store.take();
-        let rendered = crate::artifact_bridge::render_outcome(
+        let mut rendered = crate::artifact_bridge::render_outcome(
             &outcome,
             max_output_tokens,
             &bridge,
@@ -422,14 +421,18 @@ impl AgentTool for CodemodeTool {
         let mut is_error = rendered.is_error;
         let mut content: Vec<InputBlock> =
             rendered.content.into_iter().map(block).collect();
-        if let Some(writes) = store_writes.filter(|writes| !writes.is_empty())
-            && let Err(error) =
-                plugin.try_publish(&store::Record::Store(writes)).await
+        if let Some(writes) = outcome.store.filter(|writes| !writes.is_empty())
         {
-            is_error = true;
-            content.push(InputBlock::text(format!(
-                "The script's store writes could not be kept: {error}"
-            )));
+            let receipt = writes.receipt();
+            match plugin.record(&store::Record::Store(writes)).await {
+                Ok(()) => rendered.details["store"] = json!(receipt),
+                Err(error) => {
+                    is_error = true;
+                    content.push(InputBlock::text(format!(
+                        "The script's store writes could not be kept: {error}"
+                    )));
+                }
+            }
         }
         let output = ToolOutput {
             content,
