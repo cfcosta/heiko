@@ -86,7 +86,7 @@ impl InboxPreview {
         plugin: Option<&scoped_plugin::Mounted>,
     ) -> Option<El> {
         match &self.target {
-            Target::Waiting { .. } | Target::Done(_) => {
+            Target::Waiting(_) | Target::Done(_) => {
                 Some(self.transcript(state, frame))
             }
             Target::Plugin { provider, item } => {

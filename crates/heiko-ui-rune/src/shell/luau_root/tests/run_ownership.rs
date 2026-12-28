@@ -380,6 +380,63 @@ fn clipboard_images_belong_to_one_draft_and_only_the_remaining_bytes_are_sent()
 }
 
 #[test]
+fn a_click_on_one_inbox_preview_cannot_follow_a_new_arrival() {
+    use heiko_ui_client::activation::Effect;
+    use heiko_ui_state::view::Item;
+
+    use super::super::ui_dispatch::apply;
+    let mut runner = run_composer();
+    runner.state_mut().update_workspace(|ws| {
+        let run = ws
+            .synced
+            .runs
+            .iter_mut()
+            .find(|run| run.id.0.as_ref() == "run-a")
+            .unwrap();
+        run.items.push(Item::Text("First".into()));
+        ((), vec![])
+    });
+    runner.open(Route::inbox());
+    let action = |kind: &str| {
+        let live = live_root(&runner);
+        let live = live.lock().unwrap();
+        live.rendered
+            .as_ref()
+            .unwrap()
+            .frame
+            .targets
+            .values()
+            .find_map(|effect| match effect {
+                Effect::Dispatch(value) if value["kind"] == kind => {
+                    Some(value.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {kind}"))
+    };
+    let send = action("inbox_preview_send");
+    let open = action("inbox_preview_open_run");
+    let state = runner.state_mut();
+    state.update_workspace(|ws| {
+        assert_eq!(ws.inbox_preview_run().unwrap().id.0.as_ref(), "run-a");
+        let mut new =
+            RunView::new(RunId("other".into()), "Other", "coder", "model");
+        new.project = ws.project;
+        new.items.push(Item::Text("New arrival".into()));
+        ws.synced.runs.insert(0, new);
+        assert_eq!(ws.inbox_preview_run().unwrap().id.0.as_ref(), "other");
+        ((), vec![])
+    });
+    state.set_composer_text("private draft");
+    state.take_workspace_events();
+    apply(state, send);
+    assert_eq!(state.composer_text(), "private draft");
+    assert!(state.take_workspace_events().is_empty());
+    apply(state, open);
+    assert_eq!(state.route(), Route::inbox());
+}
+
+#[test]
 fn a_done_answer_never_previews_another_owners_transcript() {
     use heiko_ui_state::view::Item;
 

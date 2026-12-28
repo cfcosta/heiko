@@ -100,17 +100,25 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
         NavDispatch::InboxPreview { row } => apply_inbox_row(state, &row, true),
         NavDispatch::InboxPreviewBack => state.apply(ShellAction::GoBack),
 
-        NavDispatch::InboxPreviewOpenRun => {
+        NavDispatch::InboxPreviewOpenRun { run } => {
             if let Some(preview) =
                 InboxPreview::capture(state, phone_layout(state))
-                && let Some(run) = preview.open_run()
+                && let Some(target) = preview.open_run()
+                && target.0.as_ref() == run
             {
-                state.apply(ShellAction::Navigate(Route::Run(run.clone())));
+                state.apply(ShellAction::Navigate(Route::Run(target.clone())));
             }
         }
-        NavDispatch::InboxPreviewSend => {
-            if InboxPreview::capture(state, phone_layout(state))
-                .is_some_and(|preview| preview.can_send(state))
+        NavDispatch::InboxPreviewSend { run } => {
+            if let Some(preview) =
+                InboxPreview::capture(state, phone_layout(state))
+                && let Some(target) = preview.waiting_run()
+                && target.0.as_ref() == run
+                && state.with_workspace(|ws| {
+                    ws.composer_target()
+                        .and_then(|target| target.run())
+                        .is_some_and(|row| &row.id == target)
+                })
             {
                 state.apply(ShellAction::SubmitPrompt);
             }

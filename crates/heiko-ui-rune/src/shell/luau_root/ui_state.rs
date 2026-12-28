@@ -124,7 +124,7 @@ pub(super) fn capture(
         insert_opt(
             &mut map,
             "inbox_preview",
-            page.preview.as_ref().map(|p| p.view(compact)),
+            page.preview.as_ref().map(|p| p.view()),
         );
     }
 

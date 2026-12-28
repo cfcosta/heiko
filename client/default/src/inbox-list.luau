@@ -23,8 +23,8 @@ local function render_preview(
 		}, "small")
 		else title
 	local top_row = leading
-	if preview.can_open_run then
-		local open = ui.style(ui.button("Open the run", kit.dispatch({kind = "inbox_preview_open_run"}), "open-run"), {
+	if preview.run then
+		local open = ui.style(ui.button("Open the run", kit.dispatch({kind = "inbox_preview_open_run", run = preview.run}), "open-run"), {
 			kbd = "↵", variant = "ghost",
 		})
 		top_row = if compact or narrow then kit.stack({leading, open}, "small")
@@ -54,7 +54,7 @@ local function render_preview(
 	end
 	local reply = children.composer
 	if reply then
-		local send_btn = ui.style(ui.button("Send", kit.dispatch({kind = "inbox_preview_send"}), "send"), {
+		local send_btn = ui.style(ui.button("Send", kit.dispatch({kind = "inbox_preview_send", run = preview.run}), "send"), {
 			variant = "primary",
 		})
 		table.insert(

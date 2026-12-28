@@ -31,10 +31,7 @@ pub(super) struct InboxPreview {
 
 #[derive(PartialEq)]
 pub(super) enum Target {
-    Waiting {
-        entry: WaitingInboxRun,
-        reply: bool,
-    },
+    Waiting(WaitingInboxRun),
     Done(ResolvedInboxItem),
     Plugin {
         provider: &'static str,
@@ -123,17 +120,10 @@ impl InboxPage {
                 None => wait.first(),
             }
             .cloned()
-            .map(|entry| {
-                let reply = state.with_workspace(|ws| {
-                    ws.composer_target()
-                        .and_then(|t| t.run())
-                        .is_some_and(|r| r.id == entry.run_id)
-                });
-                Target::Waiting { entry, reply }
-            })
+            .map(Target::Waiting)
         };
         let selected = target.as_ref().and_then(|t| match t {
-            Target::Waiting { entry, .. } => Some(entry.id.as_str()),
+            Target::Waiting(entry) => Some(entry.id.as_str()),
             Target::Done(e) => Some(e.id.as_str()),
             Target::Plugin { .. } => None,
         });
@@ -226,34 +216,25 @@ impl InboxPreview {
 
     pub(super) fn open_run(&self) -> Option<&RunId> {
         match &self.target {
-            Target::Waiting { entry, .. } => Some(&entry.run_id),
+            Target::Waiting(entry) => Some(&entry.run_id),
             Target::Done(entry) => entry.run_id.as_ref(),
             Target::Plugin { item, .. } => item.run.as_ref(),
         }
     }
 
-    pub(super) fn reply_run(&self) -> Option<&RunId> {
+    pub(super) fn waiting_run(&self) -> Option<&RunId> {
         match &self.target {
-            Target::Waiting { entry, reply: true } => Some(&entry.run_id),
+            Target::Waiting(entry) => Some(&entry.run_id),
             _ => None,
         }
     }
 
-    pub(super) fn can_send(&self, state: &RuneShellState) -> bool {
-        self.reply_run().is_some()
-            && (!state.composer_text().trim().is_empty()
-                || state.has_active_composer_images())
-    }
-
-    pub(super) fn view(&self, compact: bool) -> InboxPreviewState {
+    pub(super) fn view(&self) -> InboxPreviewState {
         let owner = self.scope.owner;
-        let (id, title, caption, answers) = match &self.target {
-            Target::Waiting { entry, .. } => {
-                (&entry.id, &entry.title, "", vec![])
-            }
-            Target::Done(entry) => (&entry.id, &entry.title, "", vec![]),
+        let (title, caption, answers) = match &self.target {
+            Target::Waiting(entry) => (&entry.title, "", vec![]),
+            Target::Done(entry) => (&entry.title, "", vec![]),
             Target::Plugin { provider, item } => (
-                &item.id,
                 &item.title,
                 item.prompt.as_str(),
                 choices(owner, provider, item)
@@ -265,19 +246,10 @@ impl InboxPreview {
                     .collect(),
             ),
         };
-        let run = self.open_run();
         InboxPreviewState {
-            revision: digest((
-                owner,
-                matches!(self.target, Target::Done(_)),
-                id,
-                run,
-                &answers,
-                compact,
-            )),
+            run: self.open_run().map(ToString::to_string),
             title: display(title, 156),
             caption: display(caption, 190),
-            can_open_run: run.is_some(),
             answers,
         }
     }

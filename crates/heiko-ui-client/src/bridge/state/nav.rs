@@ -140,10 +140,9 @@ pub struct InboxPreviewAnswer {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct InboxPreviewState {
-    pub revision: String,
     pub title: String,
     pub caption: String,
-    pub can_open_run: bool,
+    pub run: Option<String>,
     pub answers: Vec<InboxPreviewAnswer>,
 }
 

@@ -552,7 +552,7 @@ impl Input {
                 state,
                 inbox_preview_slot
                     .as_ref()
-                    .and_then(inbox::InboxPreview::reply_run),
+                    .and_then(inbox::InboxPreview::waiting_run),
             ),
             answers,
             inbox_slot,
