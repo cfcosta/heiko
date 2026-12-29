@@ -12,8 +12,11 @@ t.screen("client_cli_setup continues only after enabling a working CLI", functio
 		if app:root().platform == "phone" then return end
 		ui.click(app, "Get started")
 		ui.click(app, provider.label)
+		fixtures.publish_plugin(app, provider.plugin, provider.label, { state = "checking" })
+		app:assert_text("Checking")
+		ui.assert_button_absent(app, "Continue")
 		fixtures.publish_plugin(app, provider.plugin, provider.label, {
-			enabled = false, available = false, model_count = 0,
+			state = "disabled",
 		})
 		app:take_events()
 		ui.assert_button_absent(app, "Continue")
@@ -22,7 +25,7 @@ t.screen("client_cli_setup continues only after enabling a working CLI", functio
 
 		local missing = "`" .. provider.binary .. "` was not found on PATH"
 		fixtures.publish_plugin(app, provider.plugin, provider.label, {
-			enabled = true, available = false, model_count = 0, error = missing,
+			state = "unavailable", error = missing,
 		})
 		app:assert_text(missing)
 		ui.assert_button_absent(app, "Continue")
@@ -30,7 +33,7 @@ t.screen("client_cli_setup continues only after enabling a working CLI", functio
 		t.equal(ui.plugin_actions(app, provider.plugin), { { ["do"] = "refresh" } })
 
 		fixtures.publish_plugin(app, provider.plugin, provider.label, {
-			enabled = true, available = true, model_count = 3, binary_path = "/opt/" .. provider.binary,
+			state = "ready", model_count = 3, binary_path = "/opt/" .. provider.binary,
 		})
 		app:assert_text("3 models available")
 		ui.click(app, "Continue")

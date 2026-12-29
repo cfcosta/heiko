@@ -177,13 +177,17 @@ async fn a_disabled_provider_offers_nothing_and_can_be_turned_on_again() {
     assert!(provider.external_agent().is_none());
     // Its panel still shows it, off, with the CLI it found.
     let data = catalog(&host, &cx).await;
-    assert!(!data.enabled && data.available);
-    assert_eq!(data.model_count, 0);
+    assert!(matches!(
+        data,
+        CliData::Disabled {
+            binary_path: Some(_)
+        }
+    ));
 
     act(&host, &cx, json!({ "do": "set_enabled", "enabled": true })).await;
     assert!(provider.is_ready());
     assert!(!provider.models().is_empty());
-    assert!(catalog(&host, &cx).await.enabled);
+    assert!(catalog(&host, &cx).await.ready());
 }
 
 #[tokio::test]
@@ -198,7 +202,12 @@ async fn a_provider_saved_as_disabled_starts_off() {
     assert!(!host.provider().is_ready());
     assert_eq!(host.provider().models(), Vec::new());
     let data = catalog(&host, &cx).await;
-    assert!(!data.enabled && data.available);
+    assert!(matches!(
+        data,
+        CliData::Disabled {
+            binary_path: Some(_)
+        }
+    ));
 }
 
 // With no CLI where the host looks for them, as in every test's host
@@ -219,10 +228,10 @@ async fn a_configured_binary_is_probed_and_run_in_place_of_the_lookup() {
         .await
         .unwrap();
     let data = catalog(&host, &cx).await;
-    assert_eq!(data.error, None);
-    assert!(data.available && data.enabled);
-    assert_eq!(data.binary_path.as_deref(), configured.to_str());
-    assert_eq!(data.version.as_deref(), Some("1.2.3"));
+    assert_eq!(data.binary_path(), configured.to_str());
+    assert!(
+        matches!(data, CliData::Ready { version: Some(ver), .. } if ver == "1.2.3")
+    );
     assert!(provider.is_ready());
     assert!(!provider.models().is_empty());
     let agent = provider.external_agent().expect("ready");
@@ -275,13 +284,15 @@ async fn a_missing_configured_binary_is_reported_and_not_ready() {
     assert_eq!(provider.models(), Vec::new());
     assert!(provider.external_agent().is_none());
     let data = catalog(&host, &cx).await;
-    assert!(!data.available);
     assert_eq!(
-        data.error,
-        Some(format!(
-            "Configured binary `{}` was not found",
-            missing.display()
-        ))
+        data,
+        CliData::Unavailable {
+            binary_path: None,
+            error: format!(
+                "Configured binary `{}` was not found",
+                missing.display()
+            )
+        }
     );
 
     // A file that is there and cannot be run.
@@ -291,11 +302,14 @@ async fn a_missing_configured_binary_is_reported_and_not_ready() {
     let data = catalog(&host, &cx).await;
     assert!(!provider.is_ready());
     assert_eq!(
-        data.error,
-        Some(format!(
-            "Configured binary `{}` is not executable",
-            plain.display()
-        ))
+        data,
+        CliData::Unavailable {
+            binary_path: None,
+            error: format!(
+                "Configured binary `{}` is not executable",
+                plain.display()
+            )
+        }
     );
 }
 
@@ -320,8 +334,8 @@ async fn the_path_the_panel_saves_is_run_and_clearing_it_looks_the_name_up() {
         Some(json!({ "enabled": true, "binary": configured }))
     );
     let data = catalog(&host, &cx).await;
-    assert_eq!(data.error, None);
-    assert_eq!(data.binary_path.as_deref(), configured.to_str());
+    assert!(data.ready());
+    assert_eq!(data.binary_path(), configured.to_str());
     let agent = provider.external_agent().expect("ready");
     assert_eq!(answer(agent, dir.path()).await, "configured");
 
@@ -331,11 +345,8 @@ async fn the_path_the_panel_saves_is_run_and_clearing_it_looks_the_name_up() {
         Some(json!({ "enabled": true, "binary": null }))
     );
     let data = catalog(&host, &cx).await;
-    assert_eq!(data.error, None);
-    assert_eq!(
-        data.binary_path.as_deref(),
-        dir.path().join(CLI_BINARY).to_str()
-    );
+    assert!(data.ready());
+    assert_eq!(data.binary_path(), dir.path().join(CLI_BINARY).to_str());
     let agent = provider.external_agent().expect("ready");
     assert_eq!(answer(agent, dir.path()).await, "by name");
 
@@ -360,27 +371,30 @@ async fn a_bad_path_the_panel_saves_is_reported_under_its_field() {
     let gone = dir.path().join("gone");
     act(&host, &cx, json!({ "do": "set_binary", "binary": gone })).await;
     let data = catalog(&host, &cx).await;
-    assert!(!data.available);
-    assert_eq!(data.binary_path, None);
     assert_eq!(
-        data.error,
-        Some(format!(
-            "Configured binary `{}` was not found",
-            gone.display()
-        ))
+        data,
+        CliData::Unavailable {
+            binary_path: None,
+            error: format!(
+                "Configured binary `{}` was not found",
+                gone.display()
+            )
+        }
     );
 
     let plain = dir.path().join("plain");
     std::fs::write(&plain, "#!/bin/sh\necho 1.2.3\n").unwrap();
     act(&host, &cx, json!({ "do": "set_binary", "binary": plain })).await;
     let data = catalog(&host, &cx).await;
-    assert!(!data.available);
     assert_eq!(
-        data.error,
-        Some(format!(
-            "Configured binary `{}` is not executable",
-            plain.display()
-        ))
+        data,
+        CliData::Unavailable {
+            binary_path: None,
+            error: format!(
+                "Configured binary `{}` is not executable",
+                plain.display()
+            )
+        }
     );
 
     act(&host, &cx, json!({ "do": "set_enabled", "enabled": false })).await;

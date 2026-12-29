@@ -1450,13 +1450,13 @@ fn enabling_cli_providers_rechecks_path_and_persists_their_models() {
     for (plugin, name) in providers {
         let snapshot = host.catalog_now();
         let before = snapshot.plugin_data[plugin].get::<CliData>();
-        assert!(!before.enabled && !before.available);
+        assert_eq!(before, &CliData::Disabled { binary_path: None });
         fake_cli(bin.path(), name);
         toggle(&host, plugin, true);
         let catalog = host.catalog_now();
         let data = catalog.plugin_data[plugin].get::<CliData>();
         assert!(data.ready(), "{data:?}");
-        assert_eq!(data.binary_path.as_deref(), bin.path().join(name).to_str());
+        assert_eq!(data.binary_path(), bin.path().join(name).to_str());
         assert!(
             catalog
                 .models

@@ -17,56 +17,18 @@ use tokio_util::sync::CancellationToken;
 const MAX_STDERR_BYTES: usize = 16 * 1024;
 
 /// Result of probing a CLI binary on disk.
+pub type BinaryProbe = Result<Executable, ProbeFailure>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BinaryProbe {
-    /// Executable was resolved and answered `--version`.
-    Ready {
-        path: PathBuf,
-        version: Option<String>,
-    },
-    /// Executable was resolved on disk, but failed to answer `--version`.
-    Unhealthy { path: PathBuf, error: String },
-    /// Executable could not be resolved (not on `PATH`, missing, or not
-    /// executable).
-    Missing { error: String },
+pub struct Executable {
+    pub path: PathBuf,
+    pub version: Option<String>,
 }
 
-impl BinaryProbe {
-    /// Resolved executable path when the binary is ready to run.
-    pub fn ready_path(&self) -> Option<&Path> {
-        match self {
-            Self::Ready { path, .. } => Some(path),
-            Self::Unhealthy { .. } | Self::Missing { .. } => None,
-        }
-    }
-
-    /// Resolved executable path on disk, even if `--version` failed.
-    pub fn path(&self) -> Option<&Path> {
-        match self {
-            Self::Ready { path, .. } | Self::Unhealthy { path, .. } => {
-                Some(path)
-            }
-            Self::Missing { .. } => None,
-        }
-    }
-
-    /// Reported CLI version string, present only when ready.
-    pub fn version(&self) -> Option<&str> {
-        match self {
-            Self::Ready { version, .. } => version.as_deref(),
-            Self::Unhealthy { .. } | Self::Missing { .. } => None,
-        }
-    }
-
-    /// Probe error message, present whenever the binary is not ready.
-    pub fn error(&self) -> Option<&str> {
-        match self {
-            Self::Ready { .. } => None,
-            Self::Unhealthy { error, .. } | Self::Missing { error } => {
-                Some(error)
-            }
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeFailure {
+    pub path: Option<PathBuf>,
+    pub error: String,
 }
 
 /// Where the CLI providers look for a CLI by name: the directories the
@@ -132,28 +94,25 @@ pub async fn probe_binary(
     custom_path: Option<&str>,
     search: Option<&CliSearchPath>,
 ) -> BinaryProbe {
-    let resolved = match custom_path.map(str::trim).filter(|p| !p.is_empty()) {
+    let path = match custom_path.map(str::trim).filter(|p| !p.is_empty()) {
         Some(custom) => configured(custom),
         None => find(default_name, search)
             .ok_or_else(|| format!("`{default_name}` was not found on PATH")),
-    };
-
-    let path = match resolved {
-        Ok(path) => path,
-        Err(error) => return BinaryProbe::Missing { error },
-    };
-
-    match read_stdout(&path, &["--version"], Duration::from_secs(5)).await {
-        Ok(out) => {
-            let version = out
-                .lines()
-                .map(str::trim)
-                .find(|line| !line.is_empty())
-                .map(str::to_owned);
-            BinaryProbe::Ready { path, version }
-        }
-        Err(error) => BinaryProbe::Unhealthy { path, error },
     }
+    .map_err(|error| ProbeFailure { path: None, error })?;
+
+    let out = read_stdout(&path, &["--version"], Duration::from_secs(5))
+        .await
+        .map_err(|error| ProbeFailure {
+            path: Some(path.clone()),
+            error,
+        })?;
+    let version = out
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned);
+    Ok(Executable { path, version })
 }
 
 /// Runs a short-lived CLI command and returns its UTF-8 stdout.
@@ -323,12 +282,12 @@ impl NdjsonProcess {
 mod tests {
     use super::*;
 
-    /// A CLI named `name` in `dir` that answers `--version`.
+    /// A CLI that runs the given shell script.
     #[cfg(unix)]
-    fn cli(dir: &Path, name: &str) -> PathBuf {
+    fn cli(dir: &Path, script: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let path = dir.join(name);
-        std::fs::write(&path, "#!/bin/sh\necho 1.2.3\n").unwrap();
+        let path = dir.join("heiko-test-cli");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
         let mut permissions = std::fs::metadata(&path).unwrap().permissions();
         permissions.set_mode(0o755);
         std::fs::set_permissions(&path, permissions).unwrap();
@@ -342,13 +301,9 @@ mod tests {
     async fn a_cli_on_path_is_not_found_when_the_host_looks_nowhere() {
         assert!(which::which("sh").is_ok(), "`sh` is on PATH");
         let nowhere = CliSearchPath::nowhere();
-        let probe = probe_binary("sh", None, Some(&nowhere)).await;
-        assert_eq!(
-            probe,
-            BinaryProbe::Missing {
-                error: "`sh` was not found on PATH".to_owned(),
-            }
-        );
+        let probe = probe_binary("sh", None, Some(&nowhere)).await.unwrap_err();
+        assert_eq!(probe.path, None);
+        assert_eq!(probe.error, "`sh` was not found on PATH");
     }
 
     // A configured binary was looked for by name when no file was at
@@ -358,14 +313,11 @@ mod tests {
     async fn a_configured_binary_is_not_looked_for_by_name() {
         assert!(which::which("sh").is_ok(), "`sh` is on PATH");
         for search in [None, Some(CliSearchPath::nowhere())] {
-            let probe =
-                probe_binary("other", Some("sh"), search.as_ref()).await;
-            assert_eq!(
-                probe,
-                BinaryProbe::Missing {
-                    error: "Configured binary `sh` was not found".to_owned(),
-                }
-            );
+            let probe = probe_binary("other", Some("sh"), search.as_ref())
+                .await
+                .unwrap_err();
+            assert_eq!(probe.path, None);
+            assert_eq!(probe.error, "Configured binary `sh` was not found");
         }
     }
 
@@ -375,64 +327,54 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("heiko-test-cli");
         std::fs::write(&path, "#!/bin/sh\necho 1.2.3\n").unwrap();
-        let probe = probe_binary("other", path.to_str(), None).await;
+        let probe = probe_binary("other", path.to_str(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(probe.path, None);
         assert_eq!(
-            probe,
-            BinaryProbe::Missing {
-                error: format!(
-                    "Configured binary `{}` is not executable",
-                    path.display()
-                ),
-            }
+            probe.error,
+            format!("Configured binary `{}` is not executable", path.display())
         );
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_cli_that_fails_version_check_is_unhealthy_with_its_path() {
-        use std::os::unix::fs::PermissionsExt;
+    async fn failed_version_check_keeps_the_resolved_path() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("broken-cli");
-        std::fs::write(&path, "#!/bin/sh\necho boom >&2\nexit 1\n").unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&path, permissions).unwrap();
-
-        let probe = probe_binary("other", path.to_str(), None).await;
+        let path = cli(dir.path(), "echo unsupported >&2; exit 1");
+        let failure = probe_binary("other", path.to_str(), None)
+            .await
+            .unwrap_err();
         assert_eq!(
-            probe,
-            BinaryProbe::Unhealthy {
-                path: path.clone(),
-                error: format!("`{}` failed: boom", path.display()),
-            }
+            failure.error,
+            format!("`{}` failed: unsupported", path.display())
         );
-        assert_eq!(probe.ready_path(), None);
-        assert_eq!(probe.path(), Some(path.as_path()));
-        assert_eq!(probe.version(), None);
+        assert_eq!(failure.path, Some(path));
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn a_cli_is_found_in_the_directories_the_host_says() {
         let dir = tempfile::tempdir().unwrap();
-        let path = cli(dir.path(), "heiko-test-cli");
+        let path = cli(dir.path(), "echo 1.2.3");
         assert!(which::which("heiko-test-cli").is_err(), "not on PATH");
         let search = CliSearchPath(dir.path().as_os_str().to_owned());
-        let probe = probe_binary("heiko-test-cli", None, Some(&search)).await;
-        assert_eq!(
-            probe,
-            BinaryProbe::Ready {
-                path: path.clone(),
-                version: Some("1.2.3".to_owned()),
-            }
-        );
+        let probe = probe_binary("heiko-test-cli", None, Some(&search))
+            .await
+            .unwrap();
+        assert_eq!(probe.path, path);
+        assert_eq!(probe.version.as_deref(), Some("1.2.3"));
         // Without a host's word the process's `PATH` is searched.
-        let probe = probe_binary("heiko-test-cli", None, None).await;
-        assert!(matches!(probe, BinaryProbe::Missing { .. }));
+        let probe = probe_binary("heiko-test-cli", None, None)
+            .await
+            .unwrap_err();
+        assert_eq!(probe.path, None);
         // A configured file is taken as it is, wherever CLIs are looked for.
         let nowhere = CliSearchPath::nowhere();
-        let probe = probe_binary("other", path.to_str(), Some(&nowhere)).await;
-        assert_eq!(probe.ready_path(), Some(path.as_path()));
+        let probe = probe_binary("other", path.to_str(), Some(&nowhere))
+            .await
+            .unwrap();
+        assert_eq!(probe.path, path);
     }
 
     #[tokio::test]

@@ -10,14 +10,16 @@
 //! which the next catalog does. A run that started keeps the agent, and
 //! so the binary, it started with.
 
-use std::{marker::PhantomData, path::PathBuf, sync::Arc};
+use std::{marker::PhantomData, sync::Arc};
 
+use anyhow::Context as _;
 use heiko_agent::external::ExternalAgent;
 use heiko_ai::llm::Llm;
 use heiko_ui_plugin::{
     HostHalf,
     PluginHost,
     PluginInfo,
+    SavedSettings,
     ScopedHostCx,
     provider::{
         Lapse,
@@ -35,7 +37,7 @@ use serde_json::Value;
 
 use crate::{
     config::{CliAct, CliData, CliSettings},
-    process::{CliSearchPath, probe_binary},
+    process::{CliSearchPath, Executable, probe_binary},
     provider::CliProviderCore,
     runner::{CliAgent, CliBackend},
     ui::CliUi,
@@ -53,7 +55,7 @@ impl<P> Default for CliHost<P> {
 /// What a CLI provider plugin keeps on the host.
 pub struct Host<P> {
     provider: Arc<CliProvider<P>>,
-    cx: ScopedHostCx,
+    probing: tokio::sync::Mutex<()>,
 }
 
 impl<P: CliBackend> PluginHost for Host<P> {
@@ -63,11 +65,11 @@ impl<P: CliBackend> PluginHost for Host<P> {
             probe_binary(P::BINARY, binary.as_deref(), search(cx)).await;
         Ok(Self {
             provider: Arc::new(CliProvider {
-                core: CliProviderCore::new(probe, binary),
+                core: CliProviderCore::new(probe, binary, P::plan_models()),
                 cx: cx.clone(),
                 plugin: PhantomData,
             }),
-            cx: cx.clone(),
+            probing: tokio::sync::Mutex::new(()),
         })
     }
 }
@@ -86,19 +88,39 @@ impl<P: CliBackend> Host<P> {
     /// Looks for the CLI again: the binary the saved settings name, else
     /// the CLI by its name where the host looks for CLIs.
     async fn probe(&self) {
+        // Serialize refreshes without blocking readers of the previous catalog.
+        let _probing = self.probing.lock().await;
         let CliSettings { binary, .. } = self.provider.settings();
-        let probe =
-            probe_binary(P::BINARY, binary.as_deref(), search(&self.cx)).await;
-        let discovered = match probe.ready_path() {
-            Some(path) => P::discover_models(path).await.unwrap_or_default(),
-            None => Vec::new(),
+        let probe = probe_binary(
+            P::BINARY,
+            binary.as_deref(),
+            search(&self.provider.cx),
+        )
+        .await;
+        let discovered = match &probe {
+            Ok(exe) => P::discover_models(&exe.path).await.unwrap_or_default(),
+            Err(_) => Vec::new(),
         };
         self.provider.core.update_probe(probe, binary, discovered);
     }
 
+    async fn edit(
+        &self,
+        change: impl FnOnce(&mut CliSettings) + Send + 'static,
+    ) -> anyhow::Result<()> {
+        let cx = &self.provider.cx;
+        cx.services
+            .get::<SavedSettings>()
+            .context("This host saves no settings")?
+            .update_defaults(&CliUi::<P>::default(), change)
+            .await?;
+        cx.refresh();
+        Ok(())
+    }
+
     async fn refresh(&self) {
         self.probe().await;
-        self.cx.refresh();
+        self.provider.cx.refresh();
     }
 }
 
@@ -132,9 +154,7 @@ impl<P: CliBackend> HostHalf for CliHost<P> {
     }
 
     async fn data(&self, host: &Host<P>, _cx: &ScopedHostCx) -> CliData {
-        host.provider
-            .core
-            .data(&host.provider.settings(), P::plan_models().len())
+        host.provider.core.data(&host.provider.settings())
     }
 
     async fn act(
@@ -152,21 +172,14 @@ impl<P: CliBackend> HostHalf for CliHost<P> {
                 if enabled {
                     host.probe().await;
                 }
-                let settings = CliSettings {
-                    enabled,
-                    ..host.provider.settings()
-                };
-                host.cx.save_settings(&settings).await?;
+                host.edit(move |settings| settings.enabled = enabled)
+                    .await?;
             }
             CliAct::SetBinary { binary } => {
                 let binary = binary
                     .map(|path| path.trim().to_owned())
                     .filter(|path| !path.is_empty());
-                let settings = CliSettings {
-                    binary,
-                    ..host.provider.settings()
-                };
-                host.cx.save_settings(&settings).await?;
+                host.edit(move |settings| settings.binary = binary).await?;
             }
         }
         Ok(None)
@@ -186,7 +199,7 @@ impl<P: CliBackend> CliProvider<P> {
     }
 
     /// The CLI to run, when the provider is on and its CLI runs.
-    fn active_binary(&self) -> Option<PathBuf> {
+    fn active_binary(&self) -> Option<Arc<Executable>> {
         self.core.active_binary(&self.settings())
     }
 }
@@ -202,17 +215,17 @@ impl<P: CliBackend> Provider for CliProvider<P> {
 
     fn external_agent(&self) -> Option<Arc<dyn ExternalAgent>> {
         self.active_binary().map(|bin| {
-            Arc::new(CliAgent::<P>::new(bin)) as Arc<dyn ExternalAgent>
+            Arc::new(CliAgent::<P>::new(bin.path.clone()))
+                as Arc<dyn ExternalAgent>
         })
     }
 
     fn models(&self) -> Vec<ModelOption> {
-        self.core.models(&self.settings(), P::plan_models)
+        self.core.models(&self.settings())
     }
 
     fn not_ready(&self) -> Option<NotReady> {
-        let (reason, models) =
-            self.core.not_ready(&self.settings(), P::plan_models)?;
+        let (reason, models) = self.core.not_ready(&self.settings())?;
         Some(NotReady {
             label: P::LABEL.to_owned(),
             reason,
@@ -240,8 +253,8 @@ impl<P: CliBackend> Provider for CliProvider<P> {
             let Some(bin) = self.active_binary() else {
                 return Ok(false);
             };
-            let models = P::discover_models(&bin).await?;
-            Ok(self.core.update_discovered_models(models))
+            let models = P::discover_models(&bin.path).await?;
+            Ok(self.core.update_discovered_models(&bin, models))
         })
     }
 }

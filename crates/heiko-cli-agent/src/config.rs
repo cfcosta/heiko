@@ -1,6 +1,8 @@
 //! Shared UI/Host state, settings, actions, and small helpers for CLI-backed
 //! agent providers.
 
+use std::num::NonZeroUsize;
+
 use heiko_ai::responses::request::ReasoningEffort;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,25 +37,39 @@ pub const DISABLED: &str = "Disabled";
 
 /// What a CLI provider host half reports to its UI half.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub struct CliData {
-    /// Whether the CLI binary runs, even while the provider is disabled.
-    pub available: bool,
-    /// Resolved path to the CLI binary, if found.
-    pub binary_path: Option<String>,
-    /// Reported CLI version string, if probed.
-    pub version: Option<String>,
-    /// Number of models currently offered by this provider.
-    pub model_count: usize,
-    /// Last detection or execution error, if any.
-    pub error: Option<String>,
-    /// Whether the user has enabled this CLI provider (defaults to `true`).
-    pub enabled: bool,
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CliData {
+    /// Waiting for the first probe from the host.
+    #[default]
+    Checking,
+    Disabled {
+        binary_path: Option<String>,
+    },
+    Unavailable {
+        binary_path: Option<String>,
+        error: String,
+    },
+    Ready {
+        binary_path: String,
+        version: Option<String>,
+        model_count: NonZeroUsize,
+    },
 }
 
 impl CliData {
     /// Only a working, enabled CLI with models can finish setup.
     pub fn ready(&self) -> bool {
-        self.enabled && self.available && self.model_count > 0
+        matches!(self, Self::Ready { .. })
+    }
+
+    /// Resolved path to the CLI binary, if found.
+    pub fn binary_path(&self) -> Option<&str> {
+        match self {
+            Self::Checking => None,
+            Self::Disabled { binary_path }
+            | Self::Unavailable { binary_path, .. } => binary_path.as_deref(),
+            Self::Ready { binary_path, .. } => Some(binary_path),
+        }
     }
 }
 
@@ -86,4 +102,28 @@ pub enum CliAct {
     SetEnabled { enabled: bool },
     /// Run the CLI at this path; none looks its name up again.
     SetBinary { binary: Option<String> },
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::CliData;
+
+    #[test]
+    fn ready_requires_a_path_and_at_least_one_model() {
+        let ready = json!({"state": "ready", "binary_path": "/opt/fake", "model_count": 1});
+        assert!(
+            serde_json::from_value::<CliData>(ready)
+                .expect("valid probe")
+                .ready()
+        );
+        for invalid in [
+            json!({"state": "ready", "binary_path": "/opt/fake", "model_count": 0}),
+            json!({"state": "ready", "model_count": 1}),
+            json!({"state": "ready", "binary_path": "/opt/fake", "model_count": 1, "error": "failed"}),
+        ] {
+            assert!(serde_json::from_value::<CliData>(invalid).is_err());
+        }
+    }
 }

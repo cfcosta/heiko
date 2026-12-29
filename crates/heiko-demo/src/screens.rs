@@ -14,6 +14,7 @@ use heiko_ai::message::{
     UserContent,
     UserMessage,
 };
+use heiko_cli_agent::config::CliData;
 use heiko_luau_plugins::names as luau_names;
 use heiko_ui_plugin::{OwnerId, PluginValue, Scope, UiEvent};
 use heiko_ui_state::{
@@ -115,10 +116,9 @@ pub static SCREENS: &[(&str, Screen)] = &[
             ws,
             host,
             path,
-            heiko_cli_agent::config::CliData {
-                enabled: true,
-                error: Some(reason.clone()),
-                ..Default::default()
+            CliData::Unavailable {
+                binary_path: None,
+                error: reason.clone(),
             },
         );
         ws.synced.catalog.models.unready =
@@ -137,13 +137,13 @@ pub static SCREENS: &[(&str, Screen)] = &[
             ws,
             host,
             path,
-            heiko_cli_agent::config::CliData {
-                available: true,
-                binary_path: Some(path.to_owned()),
+            CliData::Ready {
+                binary_path: path.to_owned(),
                 version: Some("2.1.0".to_owned()),
-                model_count: heiko_claude_code::plan_models().len(),
-                error: None,
-                enabled: true,
+                model_count: heiko_claude_code::plan_models()
+                    .len()
+                    .try_into()
+                    .expect("Claude Code offers models"),
             },
         );
         let _ = ws.navigate(Route::Models);
@@ -457,7 +457,7 @@ fn cli_panel(
     ws: &mut HeadlessWorkspace,
     host: &DemoHost,
     path: &str,
-    data: heiko_cli_agent::config::CliData,
+    data: CliData,
 ) {
     let plugin = heiko_claude_code::NAME;
     pin_plugin_data(ws, host, plugin, PluginValue::typed(data));
