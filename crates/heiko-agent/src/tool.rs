@@ -72,7 +72,18 @@ impl ToolOutput {
 }
 
 /// Who sees a tool: the model, other tools, or both.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Default,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Exposure {
     /// Declared to the model, and callable from tools.
     #[default]

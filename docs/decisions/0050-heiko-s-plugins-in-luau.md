@@ -730,7 +730,7 @@ on. heiko-ask needed these things more, each any plugin's:
 
 - **`ctx.run.call`**, a tool call's id, so the state can say which
   call waits.
-- **A tool the model's alone**: `model_only = true` is
+- **A tool the model's alone**: `exposure = "model_only"` is
   `Exposure::ModelOnly`, as a call that waits ends with a script.
 - **Keys and focus in a view**: `ui.keys(id, keys, action, children, {
   through, focus })`, an input's `focus`, and `ui.card`, `ui.spacer`

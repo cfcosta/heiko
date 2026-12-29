@@ -79,8 +79,8 @@ type ToolEntry = {
 	subject: string?,
 	kind: ToolKind?,
 	when: string?,
-	model_only: boolean,
-	nested: boolean,
+	exposure: string,
+	output_schema: any?,
 }
 
 type GraphNodeEntry = {
@@ -1174,9 +1174,6 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 
 	local tools: { ToolEntry } = array({})
 	for name, tool in (plugin.tools or {}) :: { [string]: any } do
-		if tool.model_only == true and tool.nested == true then
-			error(`the tool \`{name}\` cannot set both \`model_only\` and \`nested\``, 0)
-		end
 		table.insert(tools, {
 			name = name,
 			description = tool.description or "",
@@ -1188,10 +1185,8 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 			kind = kind_of(name, tool.kind),
 			-- The boolean setting the tool is offered while it is on.
 			when = if tool.when then tostring(tool.when) else nil,
-			-- Only the model calls it, never a script.
-			model_only = tool.model_only == true,
-			-- Only scripts and tools call it, never the model directly.
-			nested = tool.nested == true,
+			exposure = tool.exposure or "direct",
+			output_schema = tool.output_schema,
 		})
 	end
 	table.sort(tools, function(a: ToolEntry, b: ToolEntry): boolean

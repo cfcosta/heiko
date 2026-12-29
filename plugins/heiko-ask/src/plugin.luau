@@ -228,7 +228,7 @@ return heiko.plugin({
 			parameters = PARAMETERS,
 			-- A script's call would end with the script, the person still
 			-- answering.
-			model_only = true,
+			exposure = "model_only",
 			call = function(args, model, env)
 				local questions, why = ask.read(args)
 				if questions == nil then

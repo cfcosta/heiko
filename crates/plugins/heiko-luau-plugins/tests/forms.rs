@@ -43,7 +43,7 @@ local ui = heiko.ui
 return heiko.plugin { tools = {
     quiz = {
       description = "Asks the person which.",
-      model_only = true,
+      exposure = "model_only",
       call = function(args, model, env)
         model.call = env.run.call
         local reply = heiko.await(heiko.cmd.ask {
@@ -69,7 +69,7 @@ return heiko.plugin { tools = {
     },
     helper = {
       description = "Script-only helper.",
-      nested = true,
+      exposure = "nested",
       call = function(args, model, env)
         return heiko.reply("ok", {})
       end,

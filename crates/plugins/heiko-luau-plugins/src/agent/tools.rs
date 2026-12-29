@@ -76,16 +76,12 @@ impl AgentTool for LuauTool {
         &self.spec.parameters
     }
 
-    /// A tool that waits for the person is the model's alone: a script's
-    /// call would end with the script, the person still answering.
     fn exposure(&self) -> heiko_agent::tool::Exposure {
-        if self.spec.model_only {
-            heiko_agent::tool::Exposure::ModelOnly
-        } else if self.spec.nested {
-            heiko_agent::tool::Exposure::Nested
-        } else {
-            heiko_agent::tool::Exposure::default()
-        }
+        self.spec.exposure
+    }
+
+    fn output_schema(&self) -> Option<&Value> {
+        self.spec.output_schema.as_ref()
     }
 
     async fn call(
@@ -178,6 +174,7 @@ impl AgentTool for LuauTool {
                 "step": step,
                 "kind": self.spec.kind,
             })),
+            structured: self.output_schema().map(|_| value),
             ..ToolOutput::text(text)
         })
     }

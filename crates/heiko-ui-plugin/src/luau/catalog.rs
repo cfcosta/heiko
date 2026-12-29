@@ -202,14 +202,12 @@ pub struct ToolSpec {
     /// it only then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
-    /// Only the model calls it, never a script: a call that waits for
-    /// the person (`heiko.ask`) would end with the script.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub model_only: bool,
-    /// Only scripts (`codemode`) and other tools call it, never the
-    /// model directly.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub nested: bool,
+    /// One audience for each tool, shared with the agent loop.
+    #[serde(default)]
+    pub exposure: heiko_agent::tool::Exposure,
+    /// Codemode gets the typed value when the author declares a result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<Value>,
 }
 
 impl ToolSpec {

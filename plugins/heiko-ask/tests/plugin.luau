@@ -142,7 +142,7 @@ end)
 t.case("only the model calls ask, with the limits the check holds", function()
 	local plugin = t.load()
 	local tool = plugin.tools.ask
-	t.equal(tool.model_only, true)
+	t.equal(tool.exposure, "model_only")
 	local schema = tool.parameters.properties.questions
 	t.equal({ schema.minItems, schema.maxItems }, { 1, ask.MAX_QUESTIONS })
 	local question = schema.items.properties

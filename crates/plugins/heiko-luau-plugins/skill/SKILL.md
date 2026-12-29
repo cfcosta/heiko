@@ -92,12 +92,17 @@ call, each with its arguments' JSON Schema, its `call` and, to say
 what a call did on its line, its `step`; `subject` names the argument a
 call is about, shown while it runs, and `kind` (look, search, change,
 run, reach or people) colors its name. A tool with `when = "on"` is offered only while the
-boolean setting `on` is on. One with `model_only = true` is the model's
-alone, never a script's: a tool whose call waits for the person
-(`heiko.cmd.ask`) should be, as a script's call ends with the script. One
-with `nested = true` is callable only from scripts (`codemode`) and other
-tools, never declared directly to the model. In a
-tool's `call`, `env.run.call` is the call's id.
+boolean setting `on` is on.
+
+Set `exposure` to choose who can call the tool. The default `"direct"`
+allows both the model and its scripts. Use `"model_only"` for tools
+that wait for a person, since a call from a script ends with the script.
+Use `"nested"` to offer a tool only to scripts and other tools.
+
+A tool with an `output_schema` (JSON Schema) returns structured data to
+Codemode. For `heiko.reply(text, data)` the script gets `data`. A tool
+without a result schema returns text. In a tool's `call`, `env.run.call`
+is the call's id.
 
 ### Hooks
 
