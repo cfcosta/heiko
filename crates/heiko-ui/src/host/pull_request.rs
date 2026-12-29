@@ -450,7 +450,6 @@ impl Host {
                 title: composed.title,
                 body: composed.body,
                 summary: composed.summary,
-                tests: composed.tests,
                 draft: composed.draft,
                 keep_pushing: view.owner == OwnerId::Personal
                     && composed.keep_pushing,

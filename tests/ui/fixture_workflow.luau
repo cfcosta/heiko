@@ -8,13 +8,13 @@ local families = {
 	Runs = "runs",
 	Run = "run agent background-commands ask ask-note ask-review outputs outputs-saved "
 		.. "run-investigating "
-		.. "status log show diff commit push pushed uploads scheduled scheduled-composing codemode scheduled-rescheduling "
-		.. "skill todo",
+		.. "status log show diff commit push pushed uploads codemode "
+		.. "skill",
 	Repositories = "repositories repository-open",
 	Active = "active",
 	History = "history",
 	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-import-banner "
-		.. "suggestions skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones",
+		.. "skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones",
 	Plugins = "plugins",
 	Models = "models",
 	Accounts = "accounts",

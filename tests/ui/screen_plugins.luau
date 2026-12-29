@@ -288,7 +288,6 @@ t.screen("plugin feature pages fit on desktop and phone", function(app)
 		"memory-note",
 		"memory-import-setup",
 		"memory-import-banner",
-		"suggestions",
 		"mcp",
 		"skills",
 		"plugins-memory",
@@ -304,7 +303,7 @@ t.screen("plugin feature pages fit on desktop and phone", function(app)
 	end
 
 	app:phone()
-	for _, name in ipairs({ "memory", "suggestions", "mcp", "skills" }) do
+	for _, name in ipairs({ "memory", "mcp", "skills" }) do
 		app:open(name)
 		app:assert_layout_clean()
 	end

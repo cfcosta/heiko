@@ -1,4 +1,0 @@
-name = "heiko-suggestions"
-version = "0.1.0"
-description = "Suggests follow-up prompts after a run finishes and surfaces the latest suggestion in the empty composer."
-entry = "src/plugin.luau"

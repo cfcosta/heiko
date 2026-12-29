@@ -824,13 +824,12 @@ impl Hook {
     }
 }
 
-/// A job can wake chats with `uses.chats`. Access to the plugin's
+/// Jobs with `uses.chats` can address owners. Access to their
 /// per-owner databases and indexes also requires `uses.store` or `uses.search`.
 #[derive(Clone)]
 pub struct JobRef {
     pub stores: Arc<crate::store::Stores>,
     pub searches: Option<Arc<crate::search::SearchIndexes>>,
-    pub conversations: Option<Arc<dyn heiko_ui_plugin::Conversations>>,
 }
 
 impl std::fmt::Debug for JobRef {
@@ -1982,7 +1981,6 @@ mod tests {
             job: Some(JobRef {
                 stores,
                 searches: None,
-                conversations: None,
             }),
         }
     }

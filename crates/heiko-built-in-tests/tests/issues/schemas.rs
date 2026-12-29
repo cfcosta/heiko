@@ -1,4 +1,4 @@
-//! Every `heiko-issues` and `heiko-todo` tool's schema is one a provider
+//! Every local issue tool has a schema that a provider
 //! takes (ADR 0048, "6. Oracles"): made strict, each object is closed and
 //! fully required, and drawn arguments the schema accepts, filled in with
 //! nulls, the strict one accepts too. So no run is refused for a schema
@@ -132,21 +132,11 @@ fn every_tool_is_named_for_the_plugin_and_has_a_strict_schema() {
             .unwrap_or_else(|why| panic!("{}: {why:?}", tool.name));
         closed_and_required(&strict);
     }
-
-    let todo = Plugin::named(heiko_luau_plugins::names::TODO).tools();
-    assert_eq!(todo.len(), 2, "2 todo_* tools");
-    for tool in &todo {
-        assert!(tool.name.starts_with("todo_"), "{}", tool.name);
-        let strict = to_strict(&tool.parameters)
-            .unwrap_or_else(|why| panic!("{}: {why:?}", tool.name));
-        closed_and_required(&strict);
-    }
 }
 
 #[hegel::test(test_cases = 300)]
 fn what_a_schema_takes_its_strict_form_takes(tc: TestCase) {
-    let mut tools = Plugin::named(heiko_luau_plugins::names::ISSUES).tools();
-    tools.extend(Plugin::named(heiko_luau_plugins::names::TODO).tools());
+    let tools = Plugin::named(heiko_luau_plugins::names::ISSUES).tools();
     let at: usize = tc.draw(gs::integers().max_value(tools.len() - 1));
     let tool = &tools[at];
     let args = draw(&tc, &tool.parameters);

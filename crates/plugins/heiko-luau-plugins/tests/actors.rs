@@ -1392,7 +1392,6 @@ return heiko.plugin({
             "infer_turn",
             "transcript",
             "hegel",
-            "chat_wake",
             "desktop_notice",
             "store_get",
             "store_put",
@@ -1617,7 +1616,7 @@ return heiko.plugin({{
                     .pop()
                     .unwrap();
                 assert_eq!(due.id(), "probe/tick");
-                block_on_io(due.run(None, Default::default())).unwrap();
+                block_on_io(due.run(Default::default())).unwrap();
                 let saved: serde_json::Value = serde_json::from_slice(
                     &std::fs::read(dir.join("probe.tick.json")).unwrap(),
                 )

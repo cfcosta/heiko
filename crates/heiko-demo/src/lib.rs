@@ -269,7 +269,6 @@ fn rotation_jitter() -> RunView {
             0,
         ),
     );
-    s.test_stats("j4", 52, 52);
     s.end_turn(102_000, 800, 0.05);
     s.turn();
     s.say(
@@ -547,7 +546,6 @@ fn retry_proposal() -> Proposal {
         onto: "d0702ad".into(),
         revision: AGENT_HEAD.into(),
         summary: "Handle retry delays in the HTTP client".into(),
-        tests: Some("14 tests passed, 4 new".into()),
         title: "Honor retry-after on 429 and 503".into(),
         body: "The retry loop ignored `retry-after`. It now overrides the \
                backoff on\n429 and 503, as seconds or an HTTP date, capped at \
@@ -627,7 +625,6 @@ pub fn mutants_pull_request() -> ChangeReview {
         Proposal {
             branch: "heiko/is-b3e9".into(),
             summary: "4 files over 20 turns".into(),
-            tests: Some("64 tests passed, 9 new".into()),
             title: "Add tests for every surviving mutant in heiko-ai".into(),
             body: "Covers surviving boundary mutants in retry and backoff."
                 .into(),
@@ -778,7 +775,6 @@ pub fn models() -> heiko_ui_state::models::Models {
         infer_plugins: [
             (n::TITLES, "Titles"),
             (n::MEMORY, "Memory"),
-            (n::SUGGESTIONS, "Suggestions"),
             (n::COMPACTION, "Compaction"),
         ]
         .into_iter()
@@ -958,22 +954,6 @@ impl Script {
                 delta: text.into(),
             },
         );
-    }
-
-    fn test_stats(&mut self, call_id: &str, passed: u64, total: u64) {
-        let tone = if passed == total { "neutral" } else { "bad" };
-        let fixture = json!({
-            "state": { "order": [call_id], "stats": { call_id: { "passed": passed, "total": total } } },
-            "view": { "calls": { call_id: { "stat": {
-                "name": "tests passed",
-                "state": format!("{passed} of {total}"),
-                "tone": tone,
-            }}}}
-        });
-        self.report_luau(luau_records(
-            heiko_luau_plugins::names::TEST_STATS,
-            &fixture,
-        ));
     }
 
     fn rewrote(&mut self, before: u64, after: u64) {
@@ -1942,7 +1922,6 @@ pub fn script() -> Vec<Step> {
     log.push_str(&summary);
     s.term_chunk(300, "c11", &log);
     s.end_tool(300, "c11", term_output(&log, 0));
-    s.test_stats("c11", 14, 14);
     s.tool(200, LOG_CALL, "vcs_log", json!({}), change_log());
     s.tool(
         200,

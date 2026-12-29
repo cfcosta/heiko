@@ -21,7 +21,6 @@ enum Action<'a> {
     Store(Slot, StoreOp),
     Search(Arc<SearchIndex>, SearchCall),
     Owners(&'a JobRef),
-    Wake(&'a dyn heiko_ui_plugin::Conversations, &'a str, &'a str),
     Command(CommandOp),
 }
 
@@ -96,18 +95,6 @@ impl<'a> Plan<'a> {
                 Action::Search(index, request)
             }
             CommandOp::StoreOwners => Action::Owners(job()?),
-            CommandOp::ChatWake => {
-                let conversations = job()?
-                    .conversations
-                    .as_deref()
-                    .ok_or("this host wakes no chats")?;
-                let text = |field: &str| {
-                    call.args[field].as_str().ok_or_else(|| {
-                        format!("`chat_wake` needs its `{field}`, a string")
-                    })
-                };
-                Action::Wake(conversations, text("run")?, text("text")?)
-            }
             other => Action::Command(other),
         };
         self.steps.push((call, action));
@@ -160,18 +147,6 @@ impl Batch {
             },
             Action::Owners(job) => {
                 json!(job.stores.owners_of(&host.declaration.name).await)
-            }
-            Action::Wake(chats, run, text) => {
-                self.flush().await?;
-                let waking = chats
-                    .wake(run, text.to_owned())
-                    .await
-                    .map_err(|error| format!("{error:#}"))?;
-                json!(match waking {
-                    heiko_ui_plugin::Waking::Started => "started",
-                    heiko_ui_plugin::Waking::Busy => "busy",
-                    heiko_ui_plugin::Waking::Gone => "gone",
-                })
             }
             Action::Command(op) => return host.command(op, call).await,
         };

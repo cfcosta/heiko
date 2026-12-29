@@ -1,4 +1,0 @@
-name = "heiko-schedule"
-version = "0.1.0"
-description = "Lets chats schedule a future wake-up reminder to continue work later."
-entry = "src/plugin.luau"

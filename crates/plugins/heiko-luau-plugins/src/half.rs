@@ -214,7 +214,6 @@ impl HostHalf for LuauPluginsHost {
         };
         let dir = cx.plugin_dir(crate::NAME).join("jobs");
         let weak_registry = host.downgrade();
-        let conversations = cx.conversations();
         let refresh = cx.refresher();
         let task = cx.runtime.spawn(async move {
             let shutdown = tokio_util::sync::CancellationToken::new();
@@ -226,12 +225,11 @@ impl HostHalf for LuauPluginsHost {
                 };
                 for due in schedule.due_at(&registry, crate::jobs::now()).await
                 {
-                    let conversations = conversations.clone();
                     if due.is_tick() {
                         let refresh = refresh.clone();
                         let cancel = shutdown.child_token();
                         tokio::spawn(async move {
-                            match due.run(conversations, cancel).await {
+                            match due.run(cancel).await {
                                 Ok(true) => refresh(),
                                 Ok(false) => {}
                                 Err(error) => {
@@ -244,9 +242,7 @@ impl HostHalf for LuauPluginsHost {
                         &due.id(),
                         due.label(),
                         move |cx| async move {
-                            due.run(conversations, cx.cancel_token().clone())
-                                .await
-                                .map(|_| ())
+                            due.run(cx.cancel_token().clone()).await.map(|_| ())
                         },
                     ) {
                         eprintln!("{}: {error:#}", crate::NAME);

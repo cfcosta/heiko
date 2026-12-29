@@ -90,8 +90,6 @@ pub struct PrDraftOutput {
     pub body: String,
     #[n(2)]
     pub summary: String,
-    #[n(3)]
-    pub tests: Option<String>,
     #[n(4)]
     pub draft: bool,
     #[n(5)]

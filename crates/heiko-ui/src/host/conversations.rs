@@ -40,11 +40,6 @@ pub(super) enum Ask {
         turn: Turn,
         done: oneshot::Sender<anyhow::Result<Waking>>,
     },
-    Wake {
-        run: RunId,
-        text: String,
-        done: oneshot::Sender<anyhow::Result<Waking>>,
-    },
     Repositories {
         agent: AgentId,
         inbox: RunId,
@@ -264,33 +259,6 @@ impl Conversations for HostConversations {
 
     fn turn(&self, turn: Turn) -> HostFuture<'_, anyhow::Result<Waking>> {
         self.ask(move |done| Ask::Turn { turn, done })
-    }
-
-    /// A chat with a turn going is busy here; the interface starts the
-    /// others, as it does an agent's turns.
-    fn wake(
-        &self,
-        run: &str,
-        text: String,
-    ) -> HostFuture<'_, anyhow::Result<Waking>> {
-        let run = RunId(run.into());
-        if self
-            .run_table
-            .lock()
-            .expect("not poisoned")
-            .get(&run)
-            .is_some_and(|entry| entry.turn.control().is_some())
-        {
-            return Box::pin(async { Ok(Waking::Busy) });
-        }
-        let (done, answer) = oneshot::channel();
-        let sent = self.asks.send(Ask::Wake { run, text, done });
-        Box::pin(async move {
-            sent.map_err(|_| anyhow::anyhow!("heiko is closing"))?;
-            answer.await.map_err(|_| {
-                anyhow::anyhow!("heiko's window closed before it answered")
-            })?
-        })
     }
 
     fn agent_repositories(

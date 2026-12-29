@@ -599,13 +599,11 @@ stands (`SetupView::link`), which the handshake above it draws.
   in a warning or danger tone; counts, measures and stamps that say all
   is well are not drawn there. A Luau plugin's view lays the same
   fields over a call's step, live, with `calls[call_id] = { subject,
-  receipt, action, waits, line }` (`heiko-todo`'s receipt that
-  says an issue was undone, and its undo on the issue's last call), and
+  receipt, action, waits, line }` and
   draws `badge` beside any call's line and `body` under it. `line =
   false` takes the line away: only the `body` shows, a note in the
   call's place, and with no `body` the call draws nothing at all, nor
-  does reasoning without words right before it (`heiko-todo`'s calls
-  that set a run's steps). The composer under a live run stays where
+  does reasoning without words right before it. The composer under a live run stays where
   it is; a plugin that waits on the person's own words has it answer
   instead of steering the run (`points::COMPOSER_ANSWER`, a
   `ComposerAnswer { placeholder, action, args }`): the composer says
@@ -1134,31 +1132,6 @@ Built: `plugins/heiko-ask`, a Luau plugin heiko comes with (ADR
   `heiko.answer`, and its `answered` action takes them in the run.
 - **Audience.** This plugin declares `audience = "interactive"`.
   Named agents use the Inbox tools in heiko-agents-tools.
-
-### `heiko-schedule`: a chat wakes itself later
-
-Built: `plugins/heiko-schedule`, a Luau plugin heiko comes with (ADR 0050).
-Its decision is [0039](../decisions/0039-chats-wake-themselves-later.md).
-
-- **Tools.** Enable heiko-schedule for interactive sessions to use
-  `schedule { name, note, in | on }`, `scheduled {}` and
-  `unschedule { name }`. Each reads its chat from `env.run.id`.
-  Named agents have their own scheduling tools with repeating timers
-  and model-free reminders.
-- **Waking.** The `wake` job checks each owner's store every second
-  with `heiko.store.owners()` and `heiko.store.of(owner)`. It wakes each due chat
-  through `cmd.chats.wake` with one message of heiko's holding every note
-  due. A busy chat waits for the turn to finish. A closed chat loses its
-  pending notes. A turn that failed to start is retried after thirty seconds.
-- **At least once:** a wake-up leaves the store once its chat's turn
-  started, and what the job wrote is kept as each wake starts a turn.
-  heiko closed before a turn started wakes the chat as it starts again, so
-  no wake-up is missed; heiko closed after it started and before the job
-  kept that it went wakes it once more, on the same note.
-- **State:** the owner's store, `wake/<chat>/<name>` each, and the
-  chat's state, which each turn's `start` reads again from the store:
-  its inspector's Scheduled section, and the cards of the messages it
-  woke on.
 
 ## What changed in heiko-agent
 

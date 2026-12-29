@@ -1,7 +1,6 @@
 local t = require("heiko").test
 local ui = require("ui")
 local click_search_result = ui.click_search_result
-local g = t.gen
 
 local click = ui.click
 
@@ -246,93 +245,3 @@ t.screen("clicking the agent suggestion opens the same form without a run", func
 	app:assert_hittable("new-agent-purpose")
 	actions(app, "heiko-agents", 0)
 end)
-
-local function open_schedule_inspector(app)
-	if not ui.find_button(app, "Follow-ups") then
-		ui.click_button(app, "Details")
-	end
-	ui.click_button(app, "Follow-ups")
-end
-
-t.screen_property("schedule workflow targets the displayed run with the selected delay", function(draw, app)
-	local phone = draw(g.booleans())
-	local delay = draw(g.sampled_from({ "In 1 hour", "In 3 hours", "Tomorrow" }))
-	local seconds = { ["In 1 hour"] = 3600, ["In 3 hours"] = 10800, Tomorrow = 86400 }
-	local note = draw(g.sampled_from({ "review", "check π and 🚀" }))
-	if phone then app:phone() else app:desktop() end
-	app:open("scheduled-composing")
-	open_schedule_inspector(app, phone)
-	app:take_events()
-	click(app, "plugin-input-heiko-luau-plugins-heiko-schedule/heiko-schedule-note.draft")
-	app:type(note)
-	click(app, delay)
-	local act = actions(app, "heiko-luau-plugins", 1)
-	t.equal(act.plugin, "heiko-schedule")
-	t.equal(act.action, "create")
-	t.equal(act.owner, nil, "The host resolves the tracker from the session")
-	t.equal(act.run, "scheduled-review")
-	t.equal(act.args.seconds, seconds[delay])
-	t.equal(act.args.drafts["heiko-schedule-note"], note)
-end, { cases = 12 })
-
--- A plugin draft can survive visually while the Save action reads the
--- original value. Compare the actual payload to the edited field as well.
-local function field(app, key)
-	for _, el in ipairs(app:elements()) do
-		if el.id == key then return el.text end
-	end
-	error("missing plugin field " .. key)
-end
-
-local function editAcrossNavigation(app, phone, step)
-	local plugin = "heiko-schedule"
-	local input = "heiko-schedule-note"
-	local key = "plugin-input-heiko-luau-plugins-" .. plugin .. "/" .. input .. ".draft"
-	local run = "scheduled-review"
-	local run_title = "Retry jitter fix"
-	if phone then app:phone() else app:desktop() end
-	app:open("scheduled-composing")
-	open_schedule_inspector(app, phone)
-	click(app, key)
-	app:type("EDIT-MARKER")
-	local draft = field(app, key)
-	t.equal(draft:find("EDIT-MARKER", 1, true) ~= nil, true)
-	if step == "resize" then
-		phone = not phone
-		if phone then app:phone() else app:desktop() end
-	else
-		if phone then app:key("escape") end
-		if step == "return" then
-			ui.click_button(app, "Inbox")
-			ui.click_button(app, "Search")
-			app:type(run)
-			click_search_result(app, run_title)
-		else
-			ui.click_button(app, "Search")
-			app:type("docbert")
-			app:key("escape")
-		end
-	end
-	open_schedule_inspector(app, phone)
-	t.equal(field(app, key), draft)
-	click(app, key)
-	app:type("MORE")
-	draft = field(app, key)
-	t.equal(draft:find("MORE", 1, true) ~= nil, true)
-	app:take_events()
-	click(app, "In 1 hour")
-	local act = actions(app, "heiko-luau-plugins", 1)
-	t.equal(act.plugin, plugin)
-	t.equal(act.action, "create")
-	t.equal(act.run, run)
-	t.equal(act.owner, nil, "The host resolves the tracker from the session")
-	t.equal(act.args.drafts[input], draft)
-end
-
-for _, mode in ipairs({ "desktop", "phone" }) do
-	for _, step in ipairs({ "resize", "return", "search" }) do
-		t.screen(mode .. " schedule draft workflow across " .. step, function(app)
-			editAcrossNavigation(app, mode == "phone", step)
-		end)
-	end
-end

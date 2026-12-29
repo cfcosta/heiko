@@ -433,14 +433,6 @@ impl<'a> Screen<'a> {
                     removed: c.removed,
                 })
                 .collect();
-            if let Some(tests) = p.tests.as_deref().filter(|t| !t.is_empty()) {
-                validations.push(validation(
-                    "Tests",
-                    tests,
-                    Some(&p.revision),
-                    self.run.revision.as_deref(),
-                ));
-            }
         }
         let mut review_label_text = None;
         if let Some(p) = self.review.and_then(ChangeReview::pull)

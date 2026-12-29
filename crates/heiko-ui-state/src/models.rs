@@ -561,7 +561,7 @@ mod tests {
             pinned("gemini-2.5-flash")
         );
         assert_eq!(
-            settings.resolve_plugin_model("heiko-suggestions"),
+            settings.resolve_plugin_model("heiko-compaction"),
             Some(InferenceOverride::Off)
         );
 

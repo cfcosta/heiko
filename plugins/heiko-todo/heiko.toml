@@ -1,4 +1,0 @@
-name = "heiko-todo"
-version = "0.1.0"
-description = "Displays a live per-chat checklist of steps above the composer as the agent works."
-entry = "src/plugin.luau"

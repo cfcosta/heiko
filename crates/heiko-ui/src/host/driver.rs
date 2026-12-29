@@ -486,9 +486,6 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
         conversations::Ask::Turn { turn, done } => {
             reply(host, out, done, async move |host| host.receive(turn).await);
         }
-        conversations::Ask::Wake { run, text, done } => {
-            wake_chat(host, run, text, done, out);
-        }
         conversations::Ask::Repositories { agent, inbox, done } => {
             reply(host, out, done, async move |host| {
                 host.agent_repositories(agent, &inbox).await
@@ -578,36 +575,6 @@ fn start_for_plugin(
                 title_in_background(&titler, &run, &title, out);
             }
         },
-        move |error, _| failed.send(Err(anyhow::anyhow!(error))),
-    );
-}
-
-/// Starts a turn of `run` on heiko's `text`, on the model it last ran on.
-fn wake_chat(
-    host: &Arc<Host>,
-    run: RunId,
-    text: String,
-    done: oneshot::Sender<anyhow::Result<heiko_ui_plugin::Waking>>,
-    out: &OutTx,
-) {
-    use heiko_ui_plugin::Waking;
-    let answer = Answer::new(done);
-    let failed = answer.clone();
-    spawn_host_job(
-        host,
-        out,
-        async move |host| {
-            if host.is_running(&run) {
-                return Ok(Waking::Busy);
-            }
-            if !host.wakeable(&run).await? {
-                return Ok(Waking::Gone);
-            }
-            let choice = host.choice_of(&run);
-            host.resume_by_heiko(&run, &text, &choice).await?;
-            Ok(Waking::Started)
-        },
-        move |waking, _| answer.send(Ok(waking)),
         move |error, _| failed.send(Err(anyhow::anyhow!(error))),
     );
 }

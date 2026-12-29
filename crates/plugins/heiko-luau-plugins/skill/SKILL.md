@@ -390,7 +390,7 @@ The commands, in `heiko.cmd`:
 | `cmd.secrets.has(name)`; `cmd.secrets.forget(name)`                                                                            | whether a secret is set, awaited; emptying it, given (below)                                                                                                                                                                        |
 | `cmd.notice{ title, body }`                                                                                                    | in `notify`: a notice on the desktop, whose click opens its chat; given                                                                                                                                                             |
 | `cmd.owners()`, `cmd.stores(owner)`, `cmd.searches(owner)`                                                                     | Jobs with `uses.chats` also need `uses.store` for owner stores or `uses.search` for indexes.                                                                                                                                        |
-| `cmd.chats.wake`, `start`, `steer`                                                                                             | With `uses.chats`, jobs can wake sessions. Hooks with an owner can request a new session or steer one within that workspace.                                                                                                        |
+| `cmd.chats.start`, `steer` | With `uses.chats`, hooks with an owner can request a new session or steer one within that workspace. |
 | `cmd.agents.*`                                                                                                                 | with `uses.agents`: autonomous-agent control (`notify`, `ask`, `waiting`, `send`, `handoff`, `receipt`, `schedule`, `scheduled`, `unschedule`) for the current agent; awaited                                                       |
 | `cmd.allow{ title, text? }`                                                                                                    | in a tool's `call`: asks the person Allow/Deny, awaiting `{ allowed, reason }`                                                                                                                                                      |
 | `cmd.ask{ questions }`, `cmd.answer{ call, answers?, declined? }`                                                              | in a tool's `call` / UI action: asks a 1..4-question form and delivers the person's response                                                                                                                                        |
@@ -823,13 +823,10 @@ model across invocations. Intervals below one minute run in the background.
 Longer jobs appear in the jobs list. Jobs run at app scope, with access to
 the plugin's declared HTTP hosts and, with `uses.model`, inference.
 
-A job with `uses.chats` can send a message to an existing session with
-`heiko.await(cmd.chats.wake(run, text))`. The result is `"started"`,
-`"busy"` or `"gone"`. Starting a turn can incur model costs. With
+A job with `uses.chats` can address owner-scoped stores. With
 `uses.store` as well, `heiko.await(cmd.owners())` lists owners whose stores
 the plugin has created and `cmd.stores(owner)` selects one. A job with
-`uses.chats` and `uses.search` can use `cmd.searches(owner)`. Writes before
-a wake are visible to the receiving turn.
+`uses.chats` and `uses.search` can use `cmd.searches(owner)`.
 
 A plugin with `nav`, `{ label, icon? }`, has an entry in the sidebar that
 opens its page; `icon` names one of the interface's icons.
@@ -1189,7 +1186,6 @@ t.case("what it checks", function()
     secrets = { github = true },   -- which secrets are set
     offset = 3 * 3600,             -- the host's seconds from UTC, else 0
     stores = { other = { ... } },  -- a job's cmd.stores, keyed by owner ID
-    wake = "started",              -- what cmd.chats.wake answers: a value, or a function of run and text
     job_state = { ... },           -- a job's own model, else {}
     files = { ["plot.png"] = { size = 120, image = { mime = "image/png", width = 4, height = 3 } },
               ["notes.md"] = "text" },  -- what cmd.files reads, by path; a blob is its path
@@ -1230,8 +1226,7 @@ end)
   `run.folders` the folders it made; `run.infers` each round
   `infer{ tools }` asked, with the `turns` before it.
 - `run.state` is the model as the last hook left it; `run.logs` its log
-  lines; `run.job_state` a job's model; `run.woken` each `{ run, text }`
-  a job woke; `run.secrets` which secrets are set.
+  lines, `run.job_state` a job’s model and `run.secrets` the secrets that are set.
 - `t.equal(got, want, what)` compares tables by what they hold;
   `t.contains(haystack, needle, what)`, `t.starts_with(text, prefix, what)`,
   `t.ends_with(text, suffix, what)` assert plain substring/prefix/suffix

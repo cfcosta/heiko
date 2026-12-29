@@ -71,7 +71,7 @@ same same crates/heiko-plugin/tests/cli.rs
 same same crates/heiko-plugin/tests/main.rs
 same same crates/heiko-phone/README.md
 different different client/default/src/layout.luau
-same same plugins/heiko-todo/src/plugin.luau
+same same plugins/heiko-issues/src/plugin.luau
 same different crates/heiko-phone/android/app/build.gradle.kts
 different different crates/heiko-phone/src/qr.rs
 different different crates/heiko-ui-client-luau/src/sdk.luau

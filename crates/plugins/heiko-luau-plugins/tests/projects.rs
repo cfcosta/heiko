@@ -251,7 +251,7 @@ fn a_job_reads_each_owners_independent_store() {
         .pop()
         .unwrap();
     assert_eq!(due.id(), "probe/sweep");
-    block_on_io(due.run(None, Default::default())).unwrap();
+    block_on_io(due.run(Default::default())).unwrap();
     let kept: Value = serde_json::from_slice(
         &std::fs::read(dir.join("probe.sweep.json")).unwrap(),
     )
@@ -630,13 +630,6 @@ return heiko.plugin({
     start = function(args) return heiko.await(cmd.chats.start(args)) end,
   },
   jobs = {
-    wake = {
-      every = 3600,
-      run = function()
-        heiko.await(cmd.chats.wake("r1", "go"))
-        heiko.give(cmd.stores("other").put("awake", true))
-      end,
-    },
     sweep = {
       every = 3600,
       run = function(_, model, env)
@@ -729,18 +722,6 @@ t.case("a fake run tells the plugin of runs that start and publish", function()
   local change = { kind = "bookmark", repo = "shop", bookmark = "ship/r2" }
   run:published({ run = "r2", change = change })
   t.equal(run.store["published/r2"], change)
-end)
-t.case("a session cannot borrow a suspended job's store access", function()
-  local run
-  local entered = false
-  run = t.run({ stores = { other = {} }, wake = function()
-    entered = true
-    t.errors(function() run:begin_tool("write_other") end, "only a job")
-  end })
-  run:job("wake")
-  t.equal(entered, true)
-  t.equal(run.stores.other.crossed, nil)
-  t.equal(run.stores.other.awake, true)
 end)
 t.case("only store commands select the owner", function()
   t.equal(heiko.cmd.owners().op, "owner_stores")

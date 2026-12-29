@@ -9,7 +9,6 @@ use std::{
 };
 
 use anyhow::Context as _;
-use heiko_ui_plugin::Conversations;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -215,11 +214,10 @@ impl Due {
 
     pub async fn run(
         mut self,
-        conversations: Option<Arc<dyn Conversations>>,
         cancel: CancellationToken,
     ) -> anyhow::Result<bool> {
         let started = std::time::Instant::now();
-        let result = self.advance(conversations, cancel).await;
+        let result = self.advance(cancel).await;
         self.slot.retry = if result.is_err()
             && (self.is_tick() || matches!(self.slot.next, Next::Save { .. }))
         {
@@ -241,7 +239,6 @@ impl Due {
 
     async fn advance(
         &mut self,
-        conversations: Option<Arc<dyn Conversations>>,
         cancel: CancellationToken,
     ) -> anyhow::Result<bool> {
         loop {
@@ -259,7 +256,6 @@ impl Due {
                     let reach = JobRef {
                         stores: self.registry.stores(),
                         searches: Some(self.registry.searches()),
-                        conversations: conversations.clone(),
                     };
                     let mut cx =
                         self.registry.context(&active, Site::Job(reach)).await;

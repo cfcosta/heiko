@@ -90,7 +90,6 @@ pub(crate) enum CommandOp {
     Http,
     SecretHas,
     SecretForget,
-    ChatWake,
     Infer,
     Transcript,
     FilesRead,
@@ -122,7 +121,6 @@ impl CommandOp {
             "decide" => Some(Self::Decide),
             "tool_call" => Some(Self::ToolCall),
             "owner_stores" => Some(Self::StoreOwners),
-            "chat_wake" => Some(Self::ChatWake),
             "http" => Some(Self::Http),
             "secret_has" => Some(Self::SecretHas),
             "secret_forget" => Some(Self::SecretForget),
@@ -163,7 +161,6 @@ impl CommandOp {
             | Self::ToolCall
             | Self::Http
             | Self::SecretForget
-            | Self::ChatWake
             | Self::Infer
             | Self::FilesWrite
             | Self::BlobsWrite
@@ -179,7 +176,7 @@ impl CommandOp {
             Self::Infer => "uses.infer",
             Self::Decide => "uses.decide",
             Self::Transcript => "uses.transcript",
-            Self::Chat | Self::ChatWake => "uses.chats",
+            Self::Chat => "uses.chats",
             Self::Agents => "uses.agents",
             Self::FilesWrite => "uses.writes",
             Self::FilesRead | Self::BlobsWrite => "uses.files",
@@ -243,7 +240,6 @@ mod tests {
             "decide",
             "tool_call",
             "chat_start",
-            "chat_wake",
             "agents_notify",
         ] {
             let parsed = CommandOp::parse(op)

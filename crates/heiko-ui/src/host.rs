@@ -362,7 +362,7 @@ impl Host {
     }
 
     /// Like [`Self::with_agent`], but omits periodic background plugin jobs
-    /// (such as `heiko-memory` import / `heiko-github` / `heiko-schedule`
+    /// (such as `heiko-memory` import / `heiko-github`
     /// ticks) so stateful tests stay hermetic and fast.
     pub fn with_agent_no_jobs(
         runtime: Runtime,

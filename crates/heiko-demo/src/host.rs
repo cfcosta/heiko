@@ -254,7 +254,6 @@ impl DemoHost {
             let mut values: BTreeMap<String, Value> = [
                 heiko_luau_plugins::names::MEMORY,
                 heiko_luau_plugins::names::ISSUES,
-                heiko_luau_plugins::names::SUGGESTIONS,
             ]
             .into_iter()
             .filter_map(|plugin| {
@@ -473,7 +472,7 @@ fn luau_page(
             plugin: luau,
             scope: heiko_ui_plugin::Scope::Owner(owner),
             ..
-        } if luau == names::ISSUES || luau == names::SUGGESTIONS => {
+        } if luau == names::ISSUES => {
             let demo = crate::luau_fixture(&luau, "demo");
             let repo = &owner.to_string();
             let tree = &demo["pages"][repo];

@@ -41,8 +41,7 @@ pub struct Uses {
     /// The run's conversation, read whole (`ctx.transcript()`).
     #[serde(default)]
     pub transcript: bool,
-    /// Its jobs wake chats (`ctx.chats.wake`), and reach its store in
-    /// every workspace (ADR 0050, gap D).
+    /// May start or steer its owner's chats and address per-owner job stores.
     #[serde(default)]
     pub chats: bool,
     /// Reaches autonomous-agent runtime control (`cmd.agents.*`, ADR 0071).

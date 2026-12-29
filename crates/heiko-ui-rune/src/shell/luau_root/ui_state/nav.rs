@@ -1199,18 +1199,6 @@ mod tests {
         assert_eq!(nav.tab, "more");
 
         state.navigate_workspace(Route::Plugin {
-            plugin: MANAGER.to_owned(),
-            page: MANAGER_PAGE.to_owned(),
-            params: BTreeMap::from([(
-                ENTRY.to_owned(),
-                "heiko-suggestions".to_owned(),
-            )]),
-        });
-        let nav = capture_phone_navigation(&state, 0);
-        assert_eq!(nav.title, "Suggestions");
-        assert_eq!(nav.tab, "more");
-
-        state.navigate_workspace(Route::Plugin {
             plugin: "heiko-mcp".to_owned(),
             page: "servers".to_owned(),
             params: BTreeMap::from([(

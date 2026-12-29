@@ -2,11 +2,8 @@
 plugins = [
   "heiko-agents-file",
   "heiko-issues",
-  "heiko-todo",
   "heiko-titles",
-  "heiko-suggestions",
   "heiko-ask",
-  "heiko-schedule",
   "heiko-outputs",
   "heiko-skills",
   "heiko-github",
@@ -14,7 +11,6 @@ plugins = [
   "heiko-agents-tools",
   "heiko-memory",
   "heiko-notify",
-  "heiko-test-stats",
   "heiko-observability",
   "heiko-compaction",
 ]
@@ -22,7 +18,3 @@ plugins = [
 # Packages whose files are parts of the `heiko` module every plugin
 # requires (ADR 0058): tested as the plugins are, loaded as none.
 libraries = ["heiko-std"]
-
-# Built-in plugins shipped disabled by default on a fresh install:
-# still listed on the Plugins screen and toggleable at any time.
-default_disabled = ["heiko-schedule", "heiko-suggestions"]

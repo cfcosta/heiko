@@ -32,7 +32,7 @@ plugin_path=$(jq -r .plugins "$work/before.json")
 test "$(nix eval --no-write-lock-file --raw "$bundle" \
   --override-input nixpkgs "path:$work/empty-nixpkgs")" = "$plugin_path"
 test -f "$plugin_path/built-in.toml"
-test ! -d "$plugin_path/heiko-todo/tests"
+test ! -d "$plugin_path/heiko-issues/tests"
 
 root="$work/source/client/default"
 joined=$(nix build --out-link "$work/joined" --print-out-paths "$flake#heiko")
@@ -74,7 +74,7 @@ done <<MATRIX
 phone-guide crates/heiko-phone/README.md # ,
 phone-qr crates/heiko-phone/src/qr.rs // ,
 sdk crates/heiko-plugin/examples/client-sdk/commands.txt # ,
-plugin plugins/heiko-todo/src/plugin.luau -- joined,plugins
+plugin plugins/heiko-issues/src/plugin.luau -- joined,plugins
 layout client/default/src/layout.luau -- bin,joined,rustUnits
 fixture crates/heiko-ui-client-luau/tests/fixtures/route-types.luau -- ,
 cli-test-body crates/heiko-plugin/tests/cli.rs // ,

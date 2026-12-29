@@ -844,7 +844,7 @@ function test.run(spec)
 		return stores[args.owner]
 	end
 	local files, folders_made = spec.files or {}, {}
-	local secrets, notices, infers, woken = spec.secrets or {}, array({}), {}, {}
+	local secrets, notices, infers = spec.secrets or {}, array({}), {}
 	local chats_asked, agents_asked = array({}), array({})
 	local allows_asked, asks_asked, answers_given, interfaces_asked = array({}), array({}), array({}), array({})
 	local allowed_tools = make_set(uses.tools)
@@ -997,14 +997,6 @@ function test.run(spec)
 				return search_id(store_of(args), args.owner)
 			end, job_only)
 		end
-		fakes.chat_wake = job_only(function(args)
-			table.insert(woken, { run = args.run, text = args.text })
-			local answer = spec.wake
-			if type(answer) == "function" then
-				answer = answer(args.run, args.text)
-			end
-			return answer or "started"
-		end)
 		local next_chat = 0
 		fakes.chat_start = function(args, site)
 			if not has_owner(site) then error("starting work requires an owner", 0) end
@@ -1072,7 +1064,7 @@ function test.run(spec)
 
 	local run = {
 		store = kept, app_store = app_kept, stores = stores,
-		files = files, folders = folders_made, infers = infers, woken = woken,
+		files = files, folders = folders_made, infers = infers,
 		chats = chats_asked, agents = agents_asked, allows = allows_asked,
 		asks = asks_asked, answers = answers_given, interfaces = interfaces_asked,
 		job_state = spec.job_state or {}, state = spec.state or {},

@@ -1098,7 +1098,6 @@ fn open_rich_demo_screen(
                 state.toggle_card("retry-after", heiko_demo::COMMIT_CALL);
             }
             "skill" => state.toggle_card("retry-after", "call_skill"),
-            "scheduled" => state.inspector_open = true,
             "outputs" | "outputs-saved" => {
                 state.select_inspector_tab("Outputs");
             }

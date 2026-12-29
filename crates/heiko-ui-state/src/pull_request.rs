@@ -70,8 +70,6 @@ pub struct Proposal {
     pub body: String,
     #[n(9)]
     pub summary: String,
-    #[n(10)]
-    pub tests: Option<String>,
     #[n(11)]
     pub commits: Vec<PrCommit>,
     #[n(12)]

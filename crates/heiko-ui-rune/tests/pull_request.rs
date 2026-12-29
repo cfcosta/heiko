@@ -52,7 +52,6 @@ fn draft() -> Proposal {
         keep_pushing: true,
         revision: "rev-api".into(),
         summary: "".into(),
-        tests: None,
         commits: vec![],
     }
 }

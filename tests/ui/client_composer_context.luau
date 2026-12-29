@@ -54,15 +54,6 @@ t.screen("client_composer_context_issue_pick_answer_and_goal_band", function(app
 	local target_ask = acts[1].plugin == "heiko-ask" or acts[1].plugin == "heiko-luau-plugins"
 	t.equal(target_ask, true, "PluginAct must target heiko-ask")
 	app:assert_layout_clean()
-
-	-- 3. Contributed COMPOSER_BAND (heiko-todo) renders cleanly on desktop and phone.
-	for _, size in ipairs({ "desktop", "phone" }) do
-		app:open("client-inbox")
-		app:open("todo")
-		app[size](app)
-		app:assert_visible("composer-input")
-		app:assert_layout_clean()
-	end
 end)
 
 t.screen("client_composer_context_reorder_remove_resolved_and_run_switch", function(app)

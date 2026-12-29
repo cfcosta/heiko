@@ -930,7 +930,7 @@ fn tick(
     registry: &Registry,
     at: u64,
 ) -> anyhow::Result<bool> {
-    block_on_io(claim(schedule, registry, at).run(None, Default::default()))
+    block_on_io(claim(schedule, registry, at).run(Default::default()))
 }
 
 #[test]
@@ -1138,7 +1138,7 @@ return heiko.plugin {
     let (v2, trunk2) = checkout(home.path(), 2, source_v2, None);
     block_on_io(registry.reload(&v2, &trunk2));
     // A previously selected invocation must not run replacement code.
-    assert!(!block_on_io(stale.run(None, Default::default())).unwrap());
+    assert!(!block_on_io(stale.run(Default::default())).unwrap());
     for at in [7, 8] {
         assert!(tick(&mut schedule, &registry, at).unwrap());
     }

@@ -883,7 +883,6 @@ mod tests {
                     title: format!("PR {step}"),
                     body: String::new(),
                     summary: String::new(),
-                    tests: None,
                     commits: Vec::new(),
                     draft: false,
                     keep_pushing: false,

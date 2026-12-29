@@ -12,10 +12,9 @@
 mod binaries;
 mod github;
 mod handoff;
+mod issues;
 mod package;
-mod schedule;
 mod skills;
-mod todo;
 
 /// A tool turn on the real hook boundary, independent of any checkout.
 fn turn(

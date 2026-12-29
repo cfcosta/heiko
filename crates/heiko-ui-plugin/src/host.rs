@@ -487,18 +487,6 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { anyhow::bail!("This host has no agent inboxes") })
     }
 
-    /// Starts a turn of the chat `run` on heiko's message `text`, on the
-    /// model it last ran on, unless a turn of it is going or it takes no
-    /// more messages. A host that wakes no chats refuses.
-    fn wake(
-        &self,
-        run: &str,
-        text: String,
-    ) -> crate::registry::HostFuture<'_, anyhow::Result<Waking>> {
-        let _ = (run, text);
-        Box::pin(async { anyhow::bail!("This host wakes no chats") })
-    }
-
     /// The bridge supplies the real calling session. Only the owner's
     /// active Inbox can select repositories for a new issue.
     fn agent_repositories(

@@ -146,14 +146,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
             .unwrap();
         luau_page(ws, luau_names::MEMORY, "notes", owner.into())
     }),
-    ("suggestions", |ws, _| {
-        luau_page(
-            ws,
-            luau_names::SUGGESTIONS,
-            "suggested",
-            OwnerId::Personal.into(),
-        )
-    }),
     ("mcp", |ws, _| {
         nav(
             ws,
@@ -333,16 +325,8 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("push", open_run),
     ("pushed", open_run),
     ("uploads", |ws, _| open_uploads(ws)),
-    ("scheduled", |ws, _| open_scheduled(ws, "scheduled")),
-    ("scheduled-composing", |ws, _| {
-        open_scheduled(ws, "composing")
-    }),
-    ("scheduled-rescheduling", |ws, _| {
-        open_scheduled(ws, "rescheduling")
-    }),
     ("codemode", |ws, _| open_codemode(ws)),
     ("skill", |ws, _| open_skill(ws)),
-    ("todo", |ws, _| open_todo(ws)),
 ];
 
 fn propose_move(ws: &mut HeadlessWorkspace, host: &DemoHost) {
@@ -1032,81 +1016,6 @@ fn open_uploads(ws: &mut HeadlessWorkspace) {
     nav(ws, Route::Run(run));
 }
 
-fn open_scheduled(ws: &mut HeadlessWorkspace, name: &str) {
-    let run = rid("scheduled-review");
-    let mut fixture = luau_fixture(luau_names::SCHEDULE, name);
-    let shift =
-        heiko_agents::shown::now() - fixture["now"].as_i64().unwrap_or(0);
-    for wake in fixture["state"]["waiting"]
-        .as_array_mut()
-        .into_iter()
-        .flatten()
-    {
-        for field in ["at", "made"] {
-            wake[field] = json!(wake[field].as_i64().unwrap_or(0) + shift);
-        }
-    }
-    shift_due(&mut fixture["view"], shift * 1000);
-    let woken = fixture["state"]["cards"]
-        .as_object()
-        .and_then(|cards| cards.keys().next().cloned())
-        .unwrap_or_default();
-
-    let messages = [
-        user_msg(
-            "Open a PR for the retry jitter fix and keep an eye on its review.",
-        ),
-        assistant_msg(
-            MODEL,
-            "Opened #415. Reviews here take a few hours, so I scheduled myself a look at 14:00.",
-        ),
-        user_msg(woken),
-        assistant_msg(
-            MODEL,
-            "One approval, and a question on the jitter's upper bound: I answered with the numbers from the backoff test and pushed a comment on the constant. CI is running; I will look again in two hours.",
-        ),
-    ];
-    let mut view = RunView::from_messages(
-        run.clone(),
-        "Retry jitter fix",
-        "coder",
-        MODEL,
-        &messages,
-    )
-    .with_checkout(heiko_ui_plugin::RepoId("heiko-agent".into()));
-    view.status = RunStatus::Running;
-    view.context = ContextWindow {
-        used: 28_400,
-        window: Some(272_000),
-        before: None,
-    };
-    view.plugins = vec![PluginStatus {
-        name: "workspace".into(),
-        state: "a commit per turn".into(),
-        tone: Tone::Quiet,
-    }];
-    let _ = ws.apply(&HostUpdate::Run(Box::new(view)), 0);
-    apply_luau_folds(ws, &run, luau_records_of(luau_names::SCHEDULE, &fixture));
-    nav(ws, Route::Run(run));
-}
-
-fn shift_due(node: &mut Value, shift: i64) {
-    match node {
-        Value::Object(fields) => {
-            if fields.get("piece").and_then(Value::as_str) == Some("due")
-                && let Some(at) = fields.get("at").and_then(Value::as_i64)
-            {
-                fields.insert("at".into(), json!(at + shift));
-            }
-            fields.values_mut().for_each(|c| shift_due(c, shift));
-        }
-        Value::Array(items) => {
-            items.iter_mut().for_each(|i| shift_due(i, shift))
-        }
-        _ => {}
-    }
-}
-
 fn has_tool_call(ws: &HeadlessWorkspace, run: &RunId, call_id: &str) -> bool {
     ws.synced.runs.iter().any(|r| {
         &r.id == run
@@ -1337,57 +1246,6 @@ fn open_skill(ws: &mut HeadlessWorkspace) {
             },
             false,
         );
-    }
-    nav(ws, Route::Run(run));
-}
-
-fn open_todo(ws: &mut HeadlessWorkspace) {
-    ensure_retry_after(ws);
-    let run = run_id();
-    if !has_tool_call(ws, &run, "call_todo_1") {
-        ensure_empty_seeded(ws, &run, 1, 15_400, None);
-        let calls = [
-            (
-                "call_todo_3",
-                "todo_write",
-                json!({
-                    "items": [
-                        { "text": "Find where the loop reads the header", "status": "done" },
-                        { "text": "Pass the parsed header to the retry policy", "status": "doing" },
-                        { "text": "Cap the wait at the policy's longest delay", "status": "todo" },
-                        { "text": "Add tests against the fake server", "status": "todo" },
-                    ]
-                }),
-                "4 items (1 done, 1 in progress)",
-            ),
-            (
-                "call_todo_1",
-                "issue_create",
-                json!({ "title": "Log malformed headers once per run" }),
-                "Created is-4974: Log malformed headers once per run",
-            ),
-            (
-                "call_todo_2",
-                "issue_propose",
-                json!({ "id": "is-4974", "to": "blocked", "reason": "is-0cad" }),
-                "Asked to move is-4974 to Blocked",
-            ),
-        ];
-        for (call, tool, args, text) in calls {
-            apply_tool_call(
-                ws,
-                &run,
-                call,
-                tool,
-                args,
-                heiko_agent::tool::ToolOutput::text(text.to_owned()),
-                false,
-            );
-        }
-        for plugin in [luau_names::ISSUES, luau_names::TODO] {
-            let fixture = luau_fixture(plugin, "note");
-            apply_luau_folds(ws, &run, luau_records_of(plugin, &fixture));
-        }
     }
     nav(ws, Route::Run(run));
 }

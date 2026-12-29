@@ -322,9 +322,6 @@ function cmd.notice(notice)
 end
 
 cmd.chats = {
-	wake = function(run, text)
-		return command("chat_wake", { run = tostring(run), text = tostring(text) })
-	end,
 	start = function(chat)
 		return command("chat_start", chat)
 	end,
