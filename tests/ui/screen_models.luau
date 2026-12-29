@@ -195,11 +195,19 @@ for _, layout in { "desktop", "short", "narrow", "phone" } do
 			id = "atlas", name = "Atlas", context = 200000, reasoning = false,
 			provider = "alpha", provider_label = "Alpha", efforts = fixtures.empty, speeds = fixtures.empty,
 		} }
-		models.infer_plugins = { { id = "notes", title = "Notes" } }
+		models.infer_plugins = {
+			{ id = "heiko-notes", title = "Notes" },
+			{ id = "heiko-memory", title = "Memory" },
+			{ id = "memory", title = "Memory" },
+		}
 		app:host_update(catalog)
 		if (layout == "narrow" or layout == "phone") and app:root().platform ~= "phone" then
 			ui.click_button(app, "Accounts")
 		end
+
+		ui.assert_not_text(app, "heiko-notes")
+		app:assert_text("Memory · heiko-memory")
+		app:assert_text("Memory · memory")
 
 		local function choose(current, option)
 			app:take_events()
@@ -210,13 +218,13 @@ for _, layout in { "desktop", "short", "narrow", "phone" } do
 			t.equal(#app:take_events(), 1, "one settings change")
 		end
 
-		choose("App / background model: Auto (plugin default)", "Off")
+		choose("Background model: Automatic", "Off")
 		choose("Notes: App default (Off)", "Atlas")
 		ui.assert_button_hittable(app, "Notes: Atlas")
-		choose("App / background model: Off", "Auto (plugin default)")
-		ui.assert_button_hittable(app, "App / background model: Auto (plugin default)")
-		choose("Notes: Atlas", "App default (Auto (plugin default))")
-		ui.assert_button_hittable(app, "Notes: App default (Auto (plugin default))")
+		choose("Background model: Off", "Automatic")
+		ui.assert_button_hittable(app, "Background model: Automatic")
+		choose("Notes: Atlas", "App default (Automatic)")
+		ui.assert_button_hittable(app, "Notes: App default (Automatic)")
 		if layout == "narrow" then ui.click_button(app, "Back to models") end
 		if layout ~= "phone" then app:assert_hittable("Atlas · atlas") end
 		app:assert_layout_clean()

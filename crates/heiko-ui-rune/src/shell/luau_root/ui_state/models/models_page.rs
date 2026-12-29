@@ -51,7 +51,7 @@ struct Selectors<'a> {
 }
 
 impl<'a> Selectors<'a> {
-    const AUTO: &'static str = "Auto (plugin default)";
+    const AUTO: &'static str = "Automatic";
 
     fn new(models: &'a Models, open: Option<&'a InferenceTarget>) -> Self {
         Self {
@@ -90,7 +90,7 @@ impl<'a> Selectors<'a> {
         let (default, help, disable) = match &target {
             InferenceTarget::App => (
                 Self::AUTO.to_owned(),
-                Some("Let each plugin choose its tier"),
+                Some("Let each plugin choose its model"),
                 "Disable background & plugin model calls",
             ),
             InferenceTarget::Plugin(_) => (
@@ -193,7 +193,7 @@ fn capture_selectors(
 ) -> Vec<ModelSelector> {
     let selectors = Selectors::new(models, open);
     let mut rows =
-        vec![selectors.render(InferenceTarget::App, "App / background model")];
+        vec![selectors.render(InferenceTarget::App, "Background model")];
     rows.extend(
         models
             .infer_plugins

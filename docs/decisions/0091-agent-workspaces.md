@@ -90,7 +90,7 @@ without making a model request.
 For Luau plugins that declare `uses.infer`, open **Models and accounts**
 and find **App & plugin models** under **Accounts**. A plugin follows
 the app until you choose **Off** or a specific model for that plugin.
-**App default** removes that override. **Auto (plugin default)** lets
+**App default** removes that override. **Automatic** lets
 each plugin use its own requested model or tier.
 
 For example, you can turn off background inference at the app level

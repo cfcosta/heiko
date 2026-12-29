@@ -3,7 +3,9 @@
 local heiko = require("@heiko")
 local kit = require("./ui-kit")
 
-local function render(selector: heiko.ModelSelector, compact: boolean, page: "models" | "detail"): heiko.Piece
+type Placement = { kind: "accounts", title: string } | { kind: "detail", compact: boolean }
+
+local function render(selector: heiko.ModelSelector, placement: Placement): heiko.Piece
 	local target = selector.target
 	local key = if target.kind == "app" then "app" else "plugin:" .. target.plugin
 	local options: { kit.SelectOption } = {}
@@ -22,16 +24,16 @@ local function render(selector: heiko.ModelSelector, compact: boolean, page: "mo
 		})
 	end
 	return kit.select({
-		title = if page == "detail" then "Model" else selector.title,
-		description = if page == "detail" then "Defaults to the app / background model"
-			elseif target.kind == "plugin" then target.plugin
-			else "Used by background jobs and plugins unless overridden",
+		title = if placement.kind == "detail" then "Model" else placement.title,
+		description = if placement.kind == "detail" then "Uses the background model by default"
+			elseif target.kind == "app" then "Used by plugins unless you choose another model below"
+			else nil,
 		current_label = selector.current_label,
 		open = selector.options ~= nil,
 		toggle_action = kit.dispatch({ kind = "models_toggle_selector", target = target }),
 		key = key,
-		compact = compact,
-		heading = page == "detail",
+		compact = placement.kind == "accounts" or placement.compact,
+		heading = placement.kind == "detail",
 		options = options,
 	})
 end

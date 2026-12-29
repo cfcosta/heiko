@@ -390,7 +390,7 @@ local function render_detail(
 
 	if active_tab == "settings" and has_settings then
 		if model_selector ~= nil then
-			table.insert(body_items, kit.card({ selector_ui.render(model_selector, compact, "detail") }))
+			table.insert(body_items, kit.card({ selector_ui.render(model_selector, { kind = "detail", compact = compact }) }))
 		end
 		if settings_slot ~= nil then
 			table.insert(body_items, ui.style(ui.stack({ settings_slot }), { surface = "card", spacing = "none" }))

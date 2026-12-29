@@ -35,11 +35,21 @@ local function model_row(model: heiko.ModelsPageRow): heiko.Piece
 	return kit.stack({ choose, kit.caption(detail) }, "none")
 end
 
-local function append_selectors(cards: { heiko.Piece }, selectors: { heiko.ModelSelector }, compact: boolean)
+-- The accounts rail stays narrow even in a wide desktop window.
+-- Keep the selector below its label here and on the phone page.
+local function append_selectors(cards: { heiko.Piece }, selectors: { heiko.ModelSelector })
 	if #selectors == 0 then return end
 	local items = { kit.heading("App & plugin models") }
+	local counts: { [string]: number } = {}
 	for _, selector in selectors do
-		table.insert(items, selector_ui.render(selector, compact, "models"))
+		counts[selector.title] = (counts[selector.title] or 0) + 1
+	end
+	for _, selector in selectors do
+		local title, target = selector.title, selector.target
+		if target.kind == "plugin" and counts[title] > 1 then
+			title ..= " · " .. target.plugin
+		end
+		table.insert(items, selector_ui.render(selector, { kind = "accounts", title = title }))
 	end
 	table.insert(cards, kit.card({ kit.stack(items, "small") }))
 end
@@ -92,7 +102,7 @@ local function render(models: heiko.ModelsPage, window: heiko.Window, nav: heiko
 		}, "normal", "center")
 		body = ui.with_header(open, body)
 	else
-		append_selectors(accounts, models.selectors, compact)
+		append_selectors(accounts, models.selectors)
 		if #accounts == 0 then return ui.with_header(heading, body) end
 		local stacked = if #accounts == 1 then accounts[1] else kit.stack(accounts, "normal")
 		body = ui.split(ui.with_header(kit.heading("Accounts"), stacked), body, 360)
@@ -109,7 +119,7 @@ local function render_accounts(view: heiko.ModelAccounts, window: heiko.Window, 
 			else { kit.button("Back to models", kit.dispatch({ kind = "back" }), "back-to-models", "ghost") },
 	})
 	local accounts = account_cards(window, nav, children, view.has_accounts)
-	append_selectors(accounts, view.selectors, true)
+	append_selectors(accounts, view.selectors)
 	if #accounts == 0 then
 		return ui.with_header(heading, ui.text("No accounts to sign in to here."))
 	end
