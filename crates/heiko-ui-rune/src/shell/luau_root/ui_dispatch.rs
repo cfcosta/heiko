@@ -89,10 +89,10 @@ fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
                 "active" => Some(Route::Active),
                 _ => None,
             };
-            // The accounts' own page is the phone layout's, opened
-            // from the Models screen that keeps them behind a row.
             let accounts = route == "accounts"
-                && super::phone_layout(state)
+                && super::ui_state::models::models_page::separate_accounts(
+                    state,
+                )
                 && state.with_workspace(|ws| ws.route() == &Route::Models);
             let target = target.or(accounts.then_some(Route::Accounts));
             if let Some(target) = target {

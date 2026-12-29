@@ -2,6 +2,7 @@
 local heiko = require("heiko")
 local t = heiko.test
 local ui = require("ui")
+local fixtures = require("fixtures")
 
 t.screen("Models shows provider and model labels", function(app)
 	app:desktop()
@@ -177,6 +178,50 @@ t.screen("client_models_page desktop keeps the accounts and the CLI panels besid
 	app:assert_hittable("Shared label · model-first")
 	app:assert_layout_clean()
 end)
+
+for _, layout in { "desktop", "short", "narrow", "phone" } do
+	t.screen("client_inference_picker " .. layout .. " resets app and plugin choices independently", function(app)
+		if layout == "narrow" then app:resize(920, 640)
+		elseif layout == "short" then app:resize(1100, 640)
+		else app[layout](app) end
+		app:open("client-models")
+		local catalog = fixtures.catalog()
+		local models = catalog.Catalog.models
+		models.access = {
+			label = "Alpha", signed_in = true,
+			providers = { { id = "alpha", label = "Alpha", signed_in = true, supports_infer = true } },
+		}
+		models.options = { {
+			id = "atlas", name = "Atlas", context = 200000, reasoning = false,
+			provider = "alpha", provider_label = "Alpha", efforts = fixtures.empty, speeds = fixtures.empty,
+		} }
+		models.infer_plugins = { { id = "notes", title = "Notes" } }
+		app:host_update(catalog)
+		if (layout == "narrow" or layout == "phone") and app:root().platform ~= "phone" then
+			ui.click_button(app, "Accounts")
+		end
+
+		local function choose(current, option)
+			app:take_events()
+			for _, label in { current, option } do
+				app:scroll_into_view(assert(ui.button_id(app, label), label))
+				ui.click_button(app, label)
+			end
+			t.equal(#app:take_events(), 1, "one settings change")
+		end
+
+		choose("App / background model: Auto (plugin default)", "Off")
+		choose("Notes: App default (Off)", "Atlas")
+		ui.assert_button_hittable(app, "Notes: Atlas")
+		choose("App / background model: Off", "Auto (plugin default)")
+		ui.assert_button_hittable(app, "App / background model: Auto (plugin default)")
+		choose("Notes: Atlas", "App default (Auto (plugin default))")
+		ui.assert_button_hittable(app, "Notes: App default (Auto (plugin default))")
+		if layout == "narrow" then ui.click_button(app, "Back to models") end
+		if layout ~= "phone" then app:assert_hittable("Atlas · atlas") end
+		app:assert_layout_clean()
+	end)
+end
 
 -- A provider that is set up on the computer and cannot run there (turned
 -- off, or its configured binary missing or not executable) keeps its models

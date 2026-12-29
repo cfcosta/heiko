@@ -91,9 +91,9 @@ fn dispatch_oauth_common<P: OAuthProvider>(
 pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
     match event {
         ModelsDispatchEvent::ModelsSelect { row } => {
-            let phone = super::super::phone_layout(state);
+            let separate = models_page::separate_accounts(state);
             if let Some(index) = state.with_workspace(|ws| {
-                models_page::Index::capture(ws, 0, phone, None)
+                models_page::Index::capture(ws, 0, separate, None)
             }) {
                 index.select_row(state, &row);
             }

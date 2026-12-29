@@ -163,16 +163,14 @@ pub(crate) struct View {
     pub(crate) plugin_models: Vec<PluginModelSelector>,
     /// How many panels plugins drew for the accounts' native slot.
     pub(crate) native_accounts: usize,
-    /// The accounts are on a page of their own ([`Route::Accounts`]),
-    /// behind one row of this one: the phone's layout.
+    /// Narrow windows and phones open accounts on [`Route::Accounts`].
     pub(crate) accounts_page: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<String>,
 }
 
-/// The accounts' own page, as the phone's layout has it: the cards the
-/// Models screen has beside its models in a wider window, the models
-/// the app and its plugins use among them.
+/// The same account controls and model selectors that sit beside the
+/// model list in a wide window.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct AccountsView {
     pub(crate) has_accounts: bool,
@@ -218,6 +216,13 @@ fn capture_selectors(
     (app_model, plugin_models)
 }
 
+/// The accounts and the list each need their own scrolling pane.
+pub(crate) fn separate_accounts(state: &RuneShellState) -> bool {
+    state.phone_preview
+        || crate::ShellLayout::from_width(state.window_size.0)
+            != crate::ShellLayout::Desktop
+}
+
 /// Where the accounts of the Models screen are drawn on `route`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Screen {
@@ -229,11 +234,9 @@ pub(crate) enum Screen {
 }
 
 impl Screen {
-    /// The screen `route` draws in a layout that is the phone's or not.
-    /// Only the phone's has the accounts' own page: a wider window on
-    /// its route draws the Models screen, accounts and all.
-    pub(crate) fn of(route: &Route, phone: bool) -> Option<Self> {
-        match (route, phone) {
+    /// Widening an open Accounts page brings back both panes.
+    pub(crate) fn of(route: &Route, separate: bool) -> Option<Self> {
+        match (route, separate) {
             (Route::Models, accounts_page) => {
                 Some(Self::Models { accounts_page })
             }
@@ -273,16 +276,14 @@ pub(crate) struct Index {
 }
 
 impl Index {
-    /// The Models screen's rows, in a layout that is the `phone`'s or
-    /// not.
     pub(crate) fn capture(
         workspace: &HeadlessWorkspace,
         accounts: usize,
-        phone: bool,
+        separate: bool,
         open_selector: Option<&str>,
     ) -> Option<Self> {
         let Screen::Models { accounts_page } =
-            Screen::of(workspace.route(), phone)?
+            Screen::of(workspace.route(), separate)?
         else {
             return None;
         };

@@ -228,11 +228,8 @@ local function render(models_arg: ModelsPageView, window: heiko.Window, nav: hei
 	})
 	local paged: boolean = models.accounts_page == true
 	local accounts = account_cards(window, nav, children, models.has_accounts and not paged)
-	-- A phone has the height for the models alone: the accounts are on a
-	-- page of their own, behind one row that counts them, and the models
-	-- the app and its plugins use are with them. The plugins' own panels
-	-- are not mounted here, only counted. With no account, as on a phone
-	-- itself, there is no such page.
+	-- Narrow windows and phones share one pane between two pages.
+	-- Count native panels here and mount them only on their own page.
 	local count = #accounts + (models.native_accounts or 0)
 	paged = paged and count > 0
 	if not paged then
@@ -249,14 +246,19 @@ local function render(models_arg: ModelsPageView, window: heiko.Window, nav: hei
 		body = ui.with_header(open, body)
 	elseif #accounts > 0 then
 		local stacked = if #accounts == 1 then accounts[1] else kit.stack(accounts, "normal")
-		body = if window.viewport.width >= 1100 then ui.split(stacked, body, 360) else ui.with_header(stacked, body)
+		body = ui.split(ui.with_header(kit.heading("Accounts"), stacked), body, 360)
 	end
 	return ui.with_header(heading, body)
 end
 
---- The accounts' own page, which a phone opens from the Models screen.
+--- The accounts page in narrow windows and on phones.
 local function render_accounts(view: AccountsView, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local heading = kit.page_header({ title = "Accounts", compact = window.viewport.width < 520 })
+	local heading = kit.page_header({
+		title = "Accounts",
+		compact = window.viewport.width < 520,
+		actions = if window.state.phone_navigation then nil
+			else { kit.button("Back to models", kit.dispatch({ kind = "back" }), "back-to-models", "ghost") },
+	})
 	local accounts = account_cards(window, nav, children, view.has_accounts)
 	-- The models the app and its plugins use are beside the accounts in a
 	-- wider window, and with them here.

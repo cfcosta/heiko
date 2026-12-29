@@ -72,19 +72,19 @@ pub(super) fn populate(
     let accounts = account_rows
         .as_ref()
         .map_or(0, models_page::Accounts::count);
-    let phone = super::super::phone_layout(state);
+    let separate = models_page::separate_accounts(state);
     if let Some(view) = state.with_workspace(|ws| {
         models_page::Index::capture(
             ws,
             accounts,
-            phone,
+            separate,
             state.open_model_selector.as_deref(),
         )
         .map(|index| index.full_view(state.models_page_error))
     }) {
         insert_view(map, "models_page", view);
     }
-    if models_page::Screen::of(&route, phone)
+    if models_page::Screen::of(&route, separate)
         == Some(models_page::Screen::Accounts)
     {
         let view = state.with_workspace(|ws| {

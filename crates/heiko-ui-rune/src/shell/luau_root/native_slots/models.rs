@@ -50,20 +50,15 @@ pub(crate) fn draw_accounts(
             ))
         },
     );
-    let mut list = rune::col()
+    // Provider panels share the accounts pane's scroll position. A nested
+    // full-height scroller pushes the controls below the measured page.
+    rune::col()
         .key("model-account-panels")
         .w_full()
         .min_w(0.)
-        .min_h(0.)
+        .shrink_by(0.)
         .px(heiko_ui_kit_rune::theme::sp(2.0))
-        .scroll(Default::default())
-        .children(panels);
-    list = if wide {
-        list.h_full()
-    } else {
-        list.max_h(280.0)
-    };
-    list
+        .children(panels)
 }
 
 pub(crate) fn draw_decide_key_entry(
