@@ -293,7 +293,7 @@ local function render_panel(
 			body = ui.with_header(require("./tool-artifacts").render_inspector(artifacts, nav, children), body)
 		end
 	else
-		body = (if insp.has_panel_body then children["native/inspector-panel"] else nil) or kit.caption("Panel unavailable.")
+		body = children["native/inspector-panel"] or kit.caption("Panel unavailable.")
 	end
 
 	if header ~= nil then

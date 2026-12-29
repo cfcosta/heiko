@@ -5,6 +5,7 @@ pub(in crate::shell::luau_root) mod transcript;
 
 use heiko_agent::tool::RunId;
 use heiko_crdt::canonical;
+use heiko_ui_client::bridge::state::run::InspectorTabView;
 use heiko_ui_plugin::{
     points::{self, AtRun},
     tree::Node,
@@ -12,7 +13,10 @@ use heiko_ui_plugin::{
 use heiko_ui_state::view::{Item, RunView};
 use serde_json::{Map, Value};
 
-use super::super::display_capped as capped;
+use super::super::{
+    display_capped as capped,
+    native_slots::inspector::Inspector,
+};
 use crate::RuneShellState;
 
 pub(crate) const TRANSCRIPT_LIST_KEY: &str = "run-transcript";
@@ -25,7 +29,7 @@ pub(super) fn insert(
     viewport: (f32, f32),
     inspector_drawer_open: bool,
     position: TranscriptPosition,
-) -> Option<transcript::Native> {
+) -> (Option<transcript::Native>, Option<Inspector>) {
     let allows_inspector = !state.phone_preview()
         && crate::ShellLayout::from_width(viewport.0).allows_inspector();
 
@@ -78,10 +82,10 @@ pub(crate) fn logical_item_id(
     format!("item:{index}:{}", &hex[..16])
 }
 
-pub(crate) fn inspector_tab_ids(
+pub(crate) fn inspector_tabs(
     state: &RuneShellState,
     live_run: &RunView,
-) -> Vec<(String, String, &'static str, &'static str)> {
+) -> Vec<(InspectorTabView, Node)> {
     let at_run = AtRun {
         run: live_run.info(),
     };
@@ -90,27 +94,35 @@ pub(crate) fn inspector_tab_ids(
         (&'static str, &'static str),
         usize,
     > = std::collections::BTreeMap::new();
-    let mut push = |prefix: &'static str,
-                    point: &'static str,
+    let mut push = |point: &'static str,
                     owner: &'static str,
-                    title: String| {
+                    title: String,
+                    body: Node| {
         if tabs.len() >= MAX_INSPECTOR_PANELS {
             return;
         }
-        let occ = counts.entry((prefix, owner)).or_insert(0);
+        let occ = counts.entry((point, owner)).or_insert(0);
         let id = if *occ == 0 {
-            format!("{prefix}:{owner}")
+            format!("{point}:{owner}")
         } else {
-            format!("{prefix}:{owner}:{}", *occ)
+            format!("{point}:{owner}:{}", *occ)
         };
         *occ += 1;
-        tabs.push((id, title, owner, point));
+        tabs.push((
+            InspectorTabView {
+                id,
+                title,
+                owner,
+                point,
+            },
+            body,
+        ));
     };
     for (owner, node) in
         crate::plugins::contributions_by(state, points::INSPECTOR, &at_run)
     {
         let title = inspector_node_title(&node, owner);
-        push("inspector", "inspector", owner, title);
+        push("inspector", owner, title, node);
     }
     for (owner, pane) in
         crate::plugins::contributions_by(state, points::PANE, &at_run)
@@ -120,7 +132,7 @@ pub(crate) fn inspector_tab_ids(
         } else {
             capped(pane.title.trim(), 64)
         };
-        push("pane", "pane", owner, title);
+        push("pane", owner, title, pane.body);
     }
     tabs
 }

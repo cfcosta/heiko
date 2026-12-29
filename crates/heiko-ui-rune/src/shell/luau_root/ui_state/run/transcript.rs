@@ -8,7 +8,6 @@ use heiko_ui_client::bridge::state::run::{
     InspectorEventRow,
     InspectorLimitView,
     InspectorState,
-    InspectorTabView,
     TranscriptPageItem,
     TranscriptPageRow,
     TranscriptPageState,
@@ -27,7 +26,7 @@ use super::{
     RICH_TRANSCRIPT_LIMIT,
     TranscriptPosition,
     display_owner,
-    inspector_tab_ids,
+    inspector_tabs,
     logical_item_id,
 };
 use crate::{
@@ -38,6 +37,7 @@ use crate::{
         canonical_digest as digest,
         display_capped as capped,
         native_slots::{
+            inspector::Inspector,
             transcript_text::TranscriptText,
             transcript_tools::{TranscriptTools, project_tool},
         },
@@ -61,8 +61,8 @@ pub(super) fn insert(
     allows_inspector: bool,
     inspector_drawer_open: bool,
     position: TranscriptPosition,
-) -> Option<Native> {
-    let (run, checkout) = state.with_workspace(|workspace| {
+) -> (Option<Native>, Option<Inspector>) {
+    let Some((run, checkout)) = state.with_workspace(|workspace| {
         let Route::Run(_) = workspace.route() else {
             return None;
         };
@@ -72,7 +72,9 @@ pub(super) fn insert(
             .as_ref()
             .map(|id| capped(workspace.synced.catalog.checkout_name(id), 128));
         Some((run, checkout))
-    })?;
+    }) else {
+        return (None, None);
+    };
     let mut native = (run.items.len() <= RICH_TRANSCRIPT_LIMIT).then(|| {
         let scope = Scope::new(state, Route::Run(run.id.clone()), run.owner);
         Native {
@@ -82,18 +84,15 @@ pub(super) fn insert(
     });
     let page = capture_transcript_page(state, &run, position, &mut native);
     insert_view(map, "transcript_page", page);
-    insert_view(
-        map,
-        "inspector",
-        capture_inspector(
-            state,
-            &run,
-            checkout,
-            allows_inspector,
-            inspector_drawer_open,
-        ),
+    let (inspector, panel) = capture_inspector(
+        state,
+        &run,
+        checkout,
+        allows_inspector,
+        inspector_drawer_open,
     );
-    native
+    insert_view(map, "inspector", inspector);
+    (native, panel)
 }
 
 fn retry_parts(
@@ -343,7 +342,7 @@ fn capture_inspector(
     checkout: Option<String>,
     allows_inspector: bool,
     inspector_drawer_open: bool,
-) -> InspectorState {
+) -> (InspectorState, Option<Inspector>) {
     let placement = if allows_inspector { "pane" } else { "drawer" };
     let open = if allows_inspector {
         state.inspector_open
@@ -362,26 +361,25 @@ fn capture_inspector(
     let mut tabs = Vec::new();
     let mut details = None;
     let mut events = Vec::new();
-    let mut has_panel_body = false;
-    let active_selected;
+    let mut panel = None;
+    let mut active_selected = DETAILS_SECTION.to_owned();
 
     if open {
-        let candidates = inspector_tab_ids(state, live_run);
-        active_selected = selected_section
-            .filter(|sec| candidates.iter().any(|(id, _, _, _)| id == *sec))
-            .unwrap_or(DETAILS_SECTION)
-            .to_owned();
-        for (id, title, owner, point) in candidates {
-            has_panel_body |= id == active_selected;
-            tabs.push(InspectorTabView {
-                id,
-                title,
-                owner: owner.to_owned(),
-                point: point.to_owned(),
-            });
+        for (tab, body) in inspector_tabs(state, live_run) {
+            if selected_section == Some(tab.id.as_str()) {
+                active_selected = tab.id.clone();
+                panel = Some(Inspector::new(
+                    state,
+                    live_run,
+                    allows_inspector,
+                    &tab,
+                    body,
+                ));
+            }
+            tabs.push(tab);
         }
 
-        if active_selected == DETAILS_SECTION {
+        if panel.is_none() {
             let status = RunDisplay::of(live_run).word();
             let turns = live_run
                 .items
@@ -481,35 +479,34 @@ fn capture_inspector(
                     .collect();
             }
         }
-    } else {
-        active_selected = DETAILS_SECTION.to_owned();
     }
 
     let run_str = live_run.id.0.as_ref();
-    InspectorState {
-        revision: digest((
-            live_run.owner,
-            run_str,
+    (
+        InspectorState {
+            revision: digest((
+                live_run.owner,
+                run_str,
+                placement,
+                open,
+                &active_selected,
+                tabs.len(),
+                events_open,
+                event_count,
+                events.len(),
+            )),
+            run: run_str.to_owned(),
             placement,
             open,
-            &active_selected,
-            tabs.len(),
+            selected: active_selected,
+            tabs,
+            details,
             events_open,
             event_count,
-            events.len(),
-            has_panel_body,
-        )),
-        run: run_str.to_owned(),
-        placement,
-        open,
-        selected: active_selected,
-        tabs,
-        details,
-        events_open,
-        event_count,
-        events,
-        has_panel_body,
-    }
+            events,
+        },
+        panel,
+    )
 }
 
 fn format_meter_ratio(share: f32) -> String {

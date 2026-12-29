@@ -217,8 +217,8 @@ pub struct FallbackSummary {
 pub struct InspectorTabView {
     pub id: String,
     pub title: String,
-    pub owner: String,
-    pub point: String,
+    pub owner: &'static str,
+    pub point: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -263,7 +263,6 @@ pub struct InspectorState {
     pub events_open: bool,
     pub event_count: usize,
     pub events: Vec<InspectorEventRow>,
-    pub has_panel_body: bool,
 }
 
 #[cfg(test)]

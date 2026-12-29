@@ -1475,15 +1475,13 @@ impl RuneShellState {
         else {
             return;
         };
-        if let Some((id, _, _, _)) =
-            crate::shell::luau_root::ui_state::run::inspector_tab_ids(
-                self, &run,
-            )
-            .into_iter()
-            .find(|(_, tab_title, _, _)| tab_title == title)
+        if let Some((tab, _)) =
+            crate::shell::luau_root::ui_state::run::inspector_tabs(self, &run)
+                .into_iter()
+                .find(|(tab, _)| tab.title == title)
         {
             self.inspector_open = true;
-            self.inspector_selected = Some((run.id, id));
+            self.inspector_selected = Some((run.id, tab.id));
         }
     }
 

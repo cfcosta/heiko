@@ -440,7 +440,6 @@ impl Input {
             viewport
         };
         let layout = crate::ShellLayout::from_width(viewport.0);
-        let allows_inspector = layout.allows_inspector();
         let compact = layout.is_phone();
         let (route, selected_run_id) = state.with_workspace(|workspace| {
             (
@@ -450,21 +449,11 @@ impl Input {
         });
         let plugin_details_settings =
             native_slots::agents::PluginDetailsSettingsSlot::capture(state);
-        let selected_inspector_section = state
-            .inspector_selected
-            .as_ref()
-            .filter(|(run_id, _)| selected_run_id.as_ref() == Some(run_id))
-            .map(|(_, section)| section.as_str());
-        let inspector_slot = native_slots::inspector::Inspector::capture(
-            state,
-            allows_inspector,
-            inspector_drawer_open,
-            selected_inspector_section,
-        );
         let client_surfaces =
             client_surfaces::CapturedClientSurfaces::capture(state);
         let ui_state::Captured {
             snapshot: mut ui_state,
+            inspector_slot,
             transcript,
             models,
             inbox,
@@ -591,9 +580,7 @@ impl Input {
             (self.inbox_slot.is_some(), native_slots::inbox::PLUGIN_ROWS),
             (self.composer.is_some(), crate::composer::SLOT),
             (
-                self.inspector_slot
-                    .as_ref()
-                    .is_some_and(|s| s.has_panel_body()),
+                self.inspector_slot.is_some(),
                 native_slots::inspector::PANEL_SLOT,
             ),
             (
