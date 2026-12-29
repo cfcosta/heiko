@@ -151,7 +151,7 @@ impl<'a> Open<'a> {
         if plugin != NAME || page != PAGE || host.plugin_scope_denied(NAME) {
             return None;
         }
-        let (owner, _) = host.active_owner_data(NAME);
+        let owner = host.active_owner();
         if params.get("owner")? != &owner.to_string() {
             return None;
         }

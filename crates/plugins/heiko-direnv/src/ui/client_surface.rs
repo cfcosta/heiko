@@ -369,11 +369,8 @@ mod tests {
         ) -> Option<heiko_ui_plugin::step::Step> {
             None
         }
-        fn active_owner_data(
-            &self,
-            _: &str,
-        ) -> (OwnerId, Option<serde_json::Value>) {
-            (OwnerId::Personal, None)
+        fn active_owner(&self) -> OwnerId {
+            OwnerId::Personal
         }
         fn catalog_plugin_data(&self, _: &str) -> Option<PluginValue> {
             self.data.clone()

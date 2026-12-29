@@ -126,9 +126,14 @@ pub(crate) struct OutputsRouteContext {
 }
 
 fn output_context(host: &dyn ClientSurfaceHost) -> OutputsRouteContext {
-    let (owner, data) = host.active_owner_data(PLUGIN);
-    let plugin_meta = data.filter(|_| !host.plugin_scope_denied(PLUGIN));
-    OutputsRouteContext { owner, plugin_meta }
+    OutputsRouteContext {
+        owner: host.active_owner(),
+        plugin_meta: if host.plugin_scope_denied(PLUGIN) {
+            None
+        } else {
+            host.active_owner_data(PLUGIN)
+        },
+    }
 }
 
 pub(crate) fn outputs_route_context(

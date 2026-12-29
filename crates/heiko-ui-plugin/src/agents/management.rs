@@ -1,7 +1,11 @@
 //! Parse the active team page once for rendering and action routing.
 //! The trusted key editor uses the same selection as the plugin.
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize,
+    Serialize,
+    de::value::{Error, MapDeserializer},
+};
 
 use super::{AgentId, NAME};
 use crate::{
@@ -70,11 +74,12 @@ impl AgentPage {
         if host.plugin_scope_denied(NAME) {
             return None;
         }
-        let owner = || host.active_owner_data(NAME).0;
         Some(match host.route() {
-            SurfaceRoute::Inbox { done: false } => Self::Inbox(owner()),
+            SurfaceRoute::Inbox { done: false } => {
+                Self::Inbox(host.active_owner())
+            }
             SurfaceRoute::Run(run) => {
-                let active = owner();
+                let active = host.active_owner();
                 if host.open_run_owner(&run)? != active {
                     return None;
                 }
@@ -85,18 +90,13 @@ impl AgentPage {
                 page,
                 params,
             } if plugin == NAME && page == OVERVIEW => {
-                match Params::deserialize(serde::de::value::MapDeserializer::<
-                    _,
-                    serde::de::value::Error,
-                >::new(
-                    params.into_iter()
-                ))
-                .ok()?
-                {
+                let params =
+                    MapDeserializer::<_, Error>::new(params.into_iter());
+                match Params::deserialize(params).ok()? {
                     Params::Section {
                         owner: target,
                         section,
-                    } if owner() == target => Self::Section {
+                    } if host.active_owner() == target => Self::Section {
                         agent: target.agent()?,
                         section,
                     },

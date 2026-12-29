@@ -67,7 +67,7 @@ fn selected<'a>(
     if host.plugin_scope_denied(NAME) {
         return None;
     }
-    let (owner, _) = host.active_owner_data(NAME);
+    let owner = host.active_owner();
     match host.route() {
         SurfaceRoute::Inbox { .. } | SurfaceRoute::Issues => (),
         SurfaceRoute::Plugin {
