@@ -21,12 +21,9 @@ fn management_catalog(digest: &str) -> Catalog {
         }],
         ..Catalog::default()
     };
-    catalog.models.settings.set_default(
-        "coder",
-        ModelChoice::new(
-            "model-to-keep",
-            heiko_ui_state::models::Effort::default(),
-        ),
+    catalog.models.settings.composer = ModelChoice::new(
+        "model-to-keep",
+        heiko_ui_state::models::Effort::default(),
     );
     catalog.plugin_data.insert(
         "heiko-decide".into(),

@@ -19,7 +19,6 @@ use heiko_ui_plugin::{
     tree::Node,
 };
 use heiko_ui_state::{
-    models::{Effort, ModelChoice},
     plugins::{Origin, intern, registry},
     route::Route,
     setup::SetupStep,
@@ -583,7 +582,7 @@ pub fn apply_plugin_request(
         }
         Request::Send { run, text } => {
             state.update_workspace(|ws| {
-                let model = default_model_for_ws(ws);
+                let model = ws.synced.catalog.models.composer_choice();
                 let ev = match run {
                     Some(run)
                         if ws
@@ -606,7 +605,7 @@ pub fn apply_plugin_request(
                     return ((), Vec::new());
                 }
                 let owner = ws.owner;
-                let model = default_model_for_ws(ws);
+                let model = ws.synced.catalog.models.composer_choice();
                 ((), vec![new_run_event(text, model, owner, Some(checkout))])
             });
         }
@@ -652,31 +651,6 @@ pub fn apply_plugin_request(
         | Request::OpenPane
         | Request::Submit
         | Request::Note(_) => {}
-    }
-}
-
-fn default_model_for_ws(
-    ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
-) -> ModelChoice {
-    let agent = if ws.synced.catalog.agent.is_empty() {
-        "coder"
-    } else {
-        ws.synced.catalog.agent.as_str()
-    };
-    let choice = ws.synced.catalog.models.default_for(agent);
-    if choice.model.is_empty() {
-        ModelChoice::new(
-            ws.synced
-                .catalog
-                .models
-                .options
-                .first()
-                .map(|o| o.id.clone())
-                .unwrap_or_default(),
-            Effort::default(),
-        )
-    } else {
-        choice
     }
 }
 

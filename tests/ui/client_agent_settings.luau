@@ -10,14 +10,10 @@ local LONG_MODEL = "provider-namespace/very-long-reasoning-model-identifier-2026
 
 local function make_catalog(models, default_model, global_settings, person)
 	local catalog = {
-		agent = "coder",
 		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
 		owners = fixtures.owners({
 			{ id = "personal", name = "heiko" },
 		}),
-		repos = empty,
-		store = { path = "", size = "", sample_query = "" },
-		pull_requests = false,
 		plugin_data = {
 			["heiko-agents"] = {
 				agents = empty,
@@ -25,15 +21,9 @@ local function make_catalog(models, default_model, global_settings, person)
 				default_model = default_model,
 			},
 		},
-		settings = { plugins = {
+		settings = { overrides = {}, defaults = {
 			["heiko-agents"] = global_settings,
 		} },
-		models = {
-			options = empty,
-			settings = { hidden = empty },
-			agents = empty,
-			access = { label = "", signed_in = false },
-		},
 	}
 	if person ~= nil then
 		catalog.plugin_data["heiko-agents"].agents = {
@@ -54,7 +44,7 @@ local function make_catalog(models, default_model, global_settings, person)
 			},
 		}
 	end
-	return { Catalog = catalog }
+	return fixtures.catalog(catalog)
 end
 
 for _, mode in ipairs({ "desktop", "phone" }) do

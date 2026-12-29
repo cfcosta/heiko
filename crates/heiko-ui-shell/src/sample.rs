@@ -50,7 +50,6 @@ fn catalog() -> Catalog {
         ..Repo::new("docs", "/sample/docs")
     };
     Catalog {
-        agent: "heiko".into(),
         person: "you".into(),
         owners: Some(OwnerCatalog::new([
             (OwnerId::Personal, "Personal"),

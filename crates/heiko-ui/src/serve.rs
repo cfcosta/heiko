@@ -1246,7 +1246,6 @@ mod tests {
                         );
                     } else {
                         delta.set_model_default(
-                            "coder",
                             ModelChoice::new("gpt-6-mini", Effort::default()),
                             remote_rep,
                             stamp,

@@ -15,6 +15,7 @@ use heiko_agent::event::{RequestId, RunEvent};
 use heiko_crdt::dot::ReplicaId;
 use heiko_ui_client::bridge::state::run::RunControls;
 use heiko_ui_plugin::{OwnerId, RepoId};
+pub(crate) use heiko_ui_shell::WaitingInboxRun;
 pub use heiko_ui_shell::{
     BuiltInSlashCommand,
     ComposerImage,
@@ -30,7 +31,6 @@ pub use heiko_ui_shell::{
     ShellLayout,
     SteeringDelivery,
 };
-pub(crate) use heiko_ui_shell::{WaitingInboxRun, default_agent};
 use heiko_ui_state::{
     models::{ModelChoice, Speed},
     pull_request::{ChangeReview, DraftId},
@@ -718,11 +718,7 @@ impl RuneShellState {
         }) {
             self.repo_row_menu = None;
         }
-        let default_choice = ws
-            .synced
-            .catalog
-            .models
-            .default_for(default_agent(&ws.synced.catalog));
+        let default_choice = ws.synced.catalog.models.composer_choice();
         self.selected_effort = default_choice.effort;
         self.selected_speed = default_choice.speed;
         self.cancelling_runs.retain(|run_id| {
@@ -992,8 +988,7 @@ impl RuneShellState {
     pub fn composer_speeds(&self) -> impl Iterator<Item = Speed> {
         let offered: Vec<Speed> = self.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
-            let active =
-                catalog.models.default_for(default_agent(catalog)).model;
+            let active = catalog.models.composer_choice().model;
             let option = catalog.models.options.iter().find(|o| o.id == active);
             Speed::ALL
                 .into_iter()
@@ -1009,22 +1004,16 @@ impl RuneShellState {
     fn set_default_model(
         &mut self,
         catalog_provider: Option<&str>,
-        build: impl FnOnce(&heiko_ui_state::models::Models, &str) -> ModelChoice,
+        build: impl FnOnce(&heiko_ui_state::models::Models) -> ModelChoice,
     ) {
         self.update_workspace(|ws| {
-            let agent = default_agent(&ws.synced.catalog).to_owned();
-            let choice = build(&ws.synced.catalog.models, &agent);
+            let choice = build(&ws.synced.catalog.models);
             if catalog_provider.is_none() {
-                ws.synced
-                    .catalog
-                    .models
-                    .settings
-                    .set_default(&agent, choice.clone());
+                ws.synced.catalog.models.settings.composer = choice.clone();
             }
             (
                 (),
                 vec![WorkspaceEvent::Command(HostCommand::SetDefaultModel {
-                    agent,
                     choice,
                     catalog_provider: catalog_provider.map(str::to_owned),
                     class_a: None,
@@ -1043,7 +1032,7 @@ impl RuneShellState {
         self.models_page_error = None;
         let effort = self.selected_effort;
         let speed = self.selected_speed;
-        self.set_default_model(catalog_provider, |models, _| {
+        self.set_default_model(catalog_provider, |models| {
             models.fit(ModelChoice::new(model_id, effort).with_speed(speed))
         });
     }
@@ -1103,10 +1092,8 @@ impl RuneShellState {
 
     /// Active model, reasoning effort, and generation speed for a turn.
     pub fn active_model_choice(&self) -> ModelChoice {
-        let mut choice = self.with_workspace(|ws| {
-            let agent = default_agent(&ws.synced.catalog);
-            ws.synced.catalog.models.default_for(agent)
-        });
+        let mut choice = self
+            .with_workspace(|ws| ws.synced.catalog.models.composer_choice());
         choice.effort = self.selected_effort;
         choice.speed = self.selected_speed;
         choice
@@ -1354,8 +1341,8 @@ impl RuneShellState {
             ShellAction::SetEffort(effort) => {
                 self.selected_effort = effort;
                 self.composer_popover.close();
-                self.set_default_model(None, |models, agent| {
-                    let mut choice = models.default_for(agent);
+                self.set_default_model(None, |models| {
+                    let mut choice = models.composer_choice();
                     choice.effort = effort;
                     choice
                 });
@@ -1366,8 +1353,8 @@ impl RuneShellState {
                     return;
                 }
                 self.selected_speed = speed;
-                self.set_default_model(None, |models, agent| {
-                    models.default_for(agent).with_speed(speed)
+                self.set_default_model(None, |models| {
+                    models.composer_choice().with_speed(speed)
                 });
             }
             ShellAction::SelectCheckout(id) => {

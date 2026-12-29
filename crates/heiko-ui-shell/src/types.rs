@@ -9,7 +9,6 @@ use std::{
 
 use heiko_ui_data::theme::{NARROW_MAX_PX, PHONE_MAX_PX};
 use heiko_ui_state::{
-    catalog::Catalog,
     models::Speed,
     route::{InboxSelection, Route},
     run_display::RunDisplay,
@@ -17,15 +16,6 @@ use heiko_ui_state::{
 use serde::{Deserialize, Serialize};
 
 use crate::machines::ComposerPopover;
-
-/// Returns the active default agent name from the catalog, falling back to `"coder"`.
-pub fn default_agent(catalog: &Catalog) -> &str {
-    if catalog.agent.is_empty() {
-        "coder"
-    } else {
-        catalog.agent.as_str()
-    }
-}
 
 /// Stable identifier for a run.
 pub type RunId = String;

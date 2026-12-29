@@ -1035,7 +1035,7 @@ mod tests {
         tc: TestCase,
     ) {
         let mut base = Synced::default();
-        base.catalog.agent = "coder".into();
+        base.catalog.person = "Alex".into();
         for i in 0..4 {
             base.runs.push(sample_run(&format!("run-{i}"), "init"));
         }
@@ -1058,7 +1058,7 @@ mod tests {
             host_synced.runs.push(sample_run("run-added", "new"));
         }
         if tc.draw(gs::booleans()) {
-            host_synced.catalog.agent = "writer".into();
+            host_synced.catalog.person = "Lee".into();
         }
 
         let host = ClassBMerkle::from_synced(&host_synced);

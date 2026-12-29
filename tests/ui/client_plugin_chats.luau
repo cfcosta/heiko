@@ -14,7 +14,6 @@ local function publish(app, source_available, with_manager)
 		}
 	end
 	app:host_update(fixtures.catalog({
-		agent_source = "/home/alice/.config/heiko/agent-secret-cfg.toml",
 		plugins = plugins,
 		slots = empty,
 		owners = fixtures.owners({
@@ -87,10 +86,6 @@ t.screen(
 			assert(
 				string.find(detail_text, "/home/alice/secret/heiko-plugins", 1, true) == nil,
 				"private workspace path leaked"
-			)
-			assert(
-				string.find(detail_text, "agent-secret-cfg.toml", 1, true) == nil,
-				"private agent config leaked"
 			)
 
 			app:click(button(app, "Acme API", size[1] >= 720 and 244 or nil))

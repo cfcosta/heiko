@@ -1498,10 +1498,8 @@ mod tests {
             owners: Some(OwnerCatalog::new([(OwnerId::Personal, "Personal")])),
             ..Catalog::default()
         };
-        catalog.models.settings.set_default(
-            "coder",
-            ModelChoice::new("before", Effort::default()),
-        );
+        catalog.models.settings.composer =
+            ModelChoice::new("before", Effort::default());
         let mut state = build_live_state(&Args::default(), Some(catalog), true);
         install_default_root(&mut state);
         for id in ["a", "b"] {

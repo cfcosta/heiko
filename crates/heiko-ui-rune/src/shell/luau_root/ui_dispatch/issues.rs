@@ -171,22 +171,7 @@ fn resolve_live_issue(
 }
 
 fn launch_issue_run(state: &mut RuneShellState, issue_id: String, title: &str) {
-    let mut model = state.with_workspace(|ws| {
-        let agent = if ws.synced.catalog.agent.is_empty() {
-            "coder"
-        } else {
-            ws.synced.catalog.agent.as_str()
-        };
-        let mut choice = ws.synced.catalog.models.default_for(agent);
-        if choice.model.is_empty()
-            && let Some(first) = ws.synced.catalog.models.options.first()
-        {
-            choice.model = first.id.clone();
-        }
-        choice
-    });
-    model.effort = state.selected_effort;
-    model.speed = state.selected_speed;
+    let model = state.active_model_choice();
     let launch_title = if title.is_empty() {
         issue_id.clone()
     } else {

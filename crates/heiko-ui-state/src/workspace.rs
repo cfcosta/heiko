@@ -197,19 +197,17 @@ pub enum HostCommand {
         #[n(0)]
         run: RunId,
     },
-    /// Make `choice` `agent`'s model when a run does not pick one.
+    /// Save the composer choice for new work.
     #[n(10)]
     SetDefaultModel {
         #[n(0)]
-        agent: String,
-        #[n(1)]
         choice: ModelChoice,
         /// If selected from the live Models page, require this provider at dispatch.
         #[serde(skip_serializing_if = "Option::is_none")]
-        #[n(2)]
+        #[n(1)]
         catalog_provider: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        #[n(3)]
+        #[n(2)]
         class_a: Option<ClassAEdit>,
     },
     /// Leave the model out of the picker, or show it again.

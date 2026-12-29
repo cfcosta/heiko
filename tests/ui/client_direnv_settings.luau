@@ -13,7 +13,7 @@ local function make_catalog(repos, decisions, installed)
 		plugin_data = {
 			["heiko-direnv"] = { repos = repos, direnv = installed ~= false },
 		},
-		settings = { plugins = {
+		settings = { overrides = {}, defaults = {
 			["heiko-direnv"] = { repos = decisions },
 		} },
 	})

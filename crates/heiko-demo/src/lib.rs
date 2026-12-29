@@ -688,8 +688,6 @@ pub fn catalog() -> Catalog {
                 "homelab",
             ),
         ])),
-        agent: "coder".into(),
-        agent_source: Some("ChatGPT plan".into()),
         person: "cfcosta".into(),
         repos: vec![
             repo("heiko-agent", 2, Some("main")),
@@ -775,10 +773,7 @@ pub fn models() -> heiko_ui_state::models::Models {
                 supports_infer: true,
             }],
         },
-        agents: vec![(
-            "coder".into(),
-            "Runs you start from the composer.".into(),
-        )],
+
         infer_plugins: [
             (n::TITLES, "Titles"),
             (n::MEMORY, "Memory"),

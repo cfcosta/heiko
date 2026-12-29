@@ -6,8 +6,7 @@ local slot = "heiko.provider"
 
 local function publish(app, entries, choices)
 	local empty = json.decode("[]")
-	app:host_update({Catalog = {
-		agent = "coder",
+	app:host_update(fixtures.catalog({
 		plugins = {
 			{name = "workspace", description = "Workspace engine", ui = false},
 			{name = "heiko-luau-plugins", description = "Luau plugins", ui = true},
@@ -16,11 +15,7 @@ local function publish(app, entries, choices)
 		plugin_data = {["heiko-luau-plugins"] = {plugins = entries, source = "heiko-plugins"}},
 		owners = fixtures.owners({ {id = "personal", name = "Acme"} }),
 		repos = { { id = "heiko-plugins", kind = "plugins", name = "heiko-plugins", path = "/fixture/plugins" } },
-		store = {path = "", size = "", sample_query = ""},
-		pull_requests = false,
-		models = {options = empty, settings = {hidden = empty}, agents = empty,
-			access = {label = "", signed_in = false}},
-	}})
+	}))
 end
 
 local function entry(name, kind, version)

@@ -35,7 +35,6 @@ fn init_sample() -> RuneShellState {
         Repo::new("home", "/sample/home"),
     ];
     let catalog = Catalog {
-        agent: "heiko".into(),
         owners: Some(OwnerCatalog::new([
             (heiko_ui_plugin::OwnerId::Personal, "Personal"),
             (

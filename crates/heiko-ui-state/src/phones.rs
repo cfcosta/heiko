@@ -128,9 +128,7 @@ impl HostCommand {
                 (format!("Screen of {}", event.plugin), None)
             }
             Self::CloneRepo { name, .. } => (format!("Clone {name}"), None),
-            Self::SetDefaultModel { agent, .. } => {
-                (format!("Default model of {agent}"), None)
-            }
+            Self::SetDefaultModel { .. } => ("Composer model".into(), None),
             Self::SetAppModel { .. } => {
                 ("App background model".to_owned(), None)
             }

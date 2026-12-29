@@ -18,24 +18,17 @@ pub struct ModelSyncReport {
 impl Host {
     /// Syncs live model catalogs across all registered providers concurrently.
     ///
-    /// Passes all user-configured/saved model IDs (agent defaults and hidden
+    /// Passes all user-configured/saved model IDs (the composer and hidden
     /// models) so filtered providers like OpenRouter can refresh metadata for
     /// user-referenced models too. Broadcasts a catalog update whenever any
     /// provider's model list changes.
     pub async fn sync_models(&self) -> ModelSyncReport {
         let saved_ids: Vec<String> = {
             let settings = self.settings.lock().expect("not poisoned");
-            let mut ids: Vec<String> = settings
-                .models
-                .defaults
-                .iter()
-                .map(|(_, choice)| choice.model.clone())
-                .filter(|id| !id.is_empty())
-                .collect();
-            for hidden in &settings.models.hidden {
-                if !hidden.is_empty() && !ids.contains(hidden) {
-                    ids.push(hidden.clone());
-                }
+            let mut ids = settings.models.hidden.clone();
+            let current = &settings.models.composer.model;
+            if !current.is_empty() && !ids.contains(current) {
+                ids.push(current.clone());
             }
             ids
         };
@@ -91,19 +84,6 @@ impl Host {
                 })
                 .and_then(|(_, provider)| provider.stopped()),
             None => self.stopped(),
-        }
-    }
-
-    pub(super) fn access_label(&self) -> String {
-        let labels: Vec<String> = self
-            .providers()
-            .into_iter()
-            .filter_map(|(_, provider)| provider.label())
-            .collect();
-        if labels.is_empty() {
-            "signed out".to_owned()
-        } else {
-            labels.join(" + ")
         }
     }
 
@@ -172,10 +152,7 @@ impl Host {
                 signed_in: any_signed_in,
                 providers,
             },
-            agents: vec![(
-                "coder".into(),
-                "Runs you start from the composer.".into(),
-            )],
+
             infer_plugins,
         }
     }

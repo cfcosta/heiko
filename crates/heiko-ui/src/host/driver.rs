@@ -1334,7 +1334,6 @@ mod tests {
         handle_workspace_event(
             &host,
             WorkspaceEvent::Command(HostCommand::SetDefaultModel {
-                agent: "coder".into(),
                 choice: heiko_ui_state::models::ModelChoice::new(
                     "retired-model",
                     heiko_ui_state::models::Effort::default(),

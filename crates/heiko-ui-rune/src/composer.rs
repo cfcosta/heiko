@@ -35,10 +35,7 @@ fn composer_model_name(s: &RuneShellState) -> String {
     // This is the model for the next turn, not the model of the last reply.
     s.with_workspace(|ws| {
         let catalog = &ws.synced.catalog;
-        let active = catalog
-            .models
-            .default_for(crate::state::default_agent(catalog))
-            .model;
+        let active = catalog.models.composer_choice().model;
         catalog
             .models
             .options
@@ -521,10 +518,7 @@ fn draw_composer(
     if s.composer_popover == ComposerPopover::Model {
         let models: Vec<(String, String, bool)> = s.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
-            let active_model = catalog
-                .models
-                .default_for(crate::state::default_agent(catalog))
-                .model;
+            let active_model = catalog.models.composer_choice().model;
             catalog
                 .models
                 .options
@@ -581,9 +575,7 @@ fn draw_composer(
         let mut picker = popover_box("effort-picker-popover", None, t);
         let efforts = s.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
-            let choice = catalog
-                .models
-                .default_for(crate::state::default_agent(catalog));
+            let choice = catalog.models.composer_choice();
             catalog.models.efforts(&choice.model)
         });
         for effort in efforts {

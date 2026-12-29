@@ -878,14 +878,11 @@ fn models_follow_the_sign_in_and_settings_persist() {
     let (host, _events) = Host::new(config_on(data.path())).unwrap();
     let models = host.models();
     // No settings yet: coder runs on the model the host was given.
-    assert_eq!(models.default_for("coder").model, "gpt-6-luna");
+    assert_eq!(models.composer_choice().model, "gpt-6-luna");
     let mut settings = models.settings.clone();
-    settings.set_default(
-        "coder",
-        ModelChoice::new(
-            "gpt-6-astra",
-            Effort::Exact(heiko_ai::responses::request::ReasoningEffort::Low),
-        ),
+    settings.composer = ModelChoice::new(
+        "gpt-6-astra",
+        Effort::Exact(heiko_ai::responses::request::ReasoningEffort::Low),
     );
     settings.set_hidden("gpt-5.6-terra", true);
     host.block_on(host.save_settings(settings.clone())).unwrap();
@@ -1351,10 +1348,7 @@ fn a_cli_provider_is_ready_only_where_the_host_looks_for_its_cli() {
     assert_eq!(ready_providers(&found), [heiko_claude_code::NAME]);
     let models = found.models();
     assert!(
-        models
-            .default_for("coder")
-            .model
-            .starts_with("claude-code/"),
+        models.composer_choice().model.starts_with("claude-code/"),
         "{:?}",
         models.options
     );
@@ -1396,7 +1390,7 @@ fn a_cli_provider_turned_off_in_its_settings_fits_no_run() {
     let catalog = save(serde_json::json!({ "enabled": false }));
     assert_eq!(ready_providers(&host), [] as [&str; 0]);
     assert!(catalog.models.options.is_empty());
-    let fitted = catalog.models.default_for("coder").model;
+    let fitted = catalog.models.composer_choice().model;
     assert!(!fitted.starts_with("claude-code/"), "{fitted}");
 
     let catalog = save(serde_json::json!({ "enabled": true }));
@@ -1404,7 +1398,7 @@ fn a_cli_provider_turned_off_in_its_settings_fits_no_run() {
     assert!(
         catalog
             .models
-            .default_for("coder")
+            .composer_choice()
             .model
             .starts_with("claude-code/")
     );
@@ -1440,7 +1434,7 @@ fn a_cli_provider_runs_the_binary_its_settings_name() {
     assert!(
         catalog
             .models
-            .default_for("coder")
+            .composer_choice()
             .model
             .starts_with("claude-code/")
     );
@@ -1466,7 +1460,7 @@ fn a_cli_provider_runs_the_binary_its_settings_name() {
     assert!(model.starts_with("claude-code/"), "{model}");
     assert_eq!(catalog.clone().for_phones().models, catalog.models);
     assert!(!catalog.models.admits_default(&unready.id, &model));
-    let fitted = catalog.models.default_for("coder").model;
+    let fitted = catalog.models.composer_choice().model;
     assert!(!fitted.starts_with("claude-code/"), "{fitted}");
 }
 

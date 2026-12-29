@@ -624,19 +624,19 @@ impl Host {
     }
 
     /// The model runs use when nothing else is chosen: the one the
-    /// person said (`--model`), else the coder's default among the
+    /// person said (`--model`), else the composer choice among the
     /// provider's models.
     pub(crate) fn default_model(&self) -> String {
         match self.config.model.clone() {
             Some(model) => model,
-            None => self.models().default_for("coder").model,
+            None => self.models().composer_choice().model,
         }
     }
 
     /// Default [`ModelChoice`] used when starting a run without an explicit
     /// UI picker selection (e.g. plugin-initiated chats or headless mode).
     pub(crate) fn default_choice(&self) -> ModelChoice {
-        let mut choice = self.models().default_for("coder");
+        let mut choice = self.models().composer_choice();
         if let Some(model) = self.config.model.clone() {
             choice.model = model;
         }
@@ -823,7 +823,6 @@ impl Host {
             rewrites_keep_transcript: false,
             accent: None,
         }];
-        let source = self.access_label();
         let (checkouts, list, maintenance) = {
             let cat = self.catalog_state();
             (
@@ -875,8 +874,6 @@ impl Host {
             person,
             plugin_data,
             settings,
-            agent: "coder".into(),
-            agent_source: Some(source.to_owned()),
             plugins,
             owners: Some(owners),
             repos,

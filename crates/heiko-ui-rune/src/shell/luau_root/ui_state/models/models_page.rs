@@ -287,13 +287,8 @@ impl Index {
             return None;
         };
         let catalog = &workspace.synced.catalog;
-        let agent = if catalog.agent.is_empty() {
-            "coder"
-        } else {
-            &catalog.agent
-        };
         let models = &catalog.models;
-        let saved = models.default_for(agent);
+        let saved = models.composer_choice();
         let mut unique = BTreeSet::new();
         let ambiguous = models
             .options

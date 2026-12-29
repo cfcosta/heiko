@@ -58,7 +58,7 @@ fn merge_incoming(
 }
 
 pub(super) enum ModelEdit {
-    Default { agent: String, choice: ModelChoice },
+    Default(ModelChoice),
     Visibility { id: String, hidden: bool },
 }
 
@@ -243,17 +243,17 @@ impl Host {
         let mut guard = self.crdt.lock().expect("not poisoned");
         let mut delta =
             merge_incoming(&mut guard, incoming, |s, r, t| match &event {
-                ModelEdit::Default { agent, choice, .. } => {
-                    s.set_model_default(agent, choice.clone(), r, t)
+                ModelEdit::Default(choice) => {
+                    s.set_model_default(choice.clone(), r, t)
                 }
                 ModelEdit::Visibility { id, hidden, .. } => {
                     s.set_model_hidden(id, *hidden, r, t)
                 }
             });
         let winner = match &event {
-            ModelEdit::Default { agent, .. } => ClassAState {
-                model_defaults: CausalLwwMap::from_delta(
-                    guard.state.model_defaults.entry_delta(agent),
+            ModelEdit::Default(_) => ClassAState {
+                composer: CausalLwwMap::from_delta(
+                    guard.state.composer.entry_delta(&()),
                 ),
                 ..ClassAState::default()
             },

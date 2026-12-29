@@ -208,10 +208,8 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
         )),
         ..Catalog::default()
     };
-    catalog
-        .models
-        .settings
-        .set_default("coder", ModelChoice::new("one", Effort::default()));
+    catalog.models.settings.composer =
+        ModelChoice::new("one", Effort::default());
     shell.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
     seed(&mut shell, 0);
     seed(&mut shell, 1);

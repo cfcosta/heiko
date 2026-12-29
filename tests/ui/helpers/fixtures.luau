@@ -57,16 +57,27 @@ end
 function fixtures.catalog(fields)
 	return {
 		Catalog = with({
-			agent = "coder",
+			person = "",
 			plugins = empty,
+			slots = empty,
+			jobs = empty,
+			maintenance = {},
+			plugin_data = {},
+			settings = { defaults = {}, overrides = {} },
 			repos = empty,
 			store = { path = "", size = "", sample_query = "" },
 			pull_requests = false,
 			models = {
 				options = empty,
-				settings = { hidden = empty },
-				agents = empty,
-				access = { label = "", signed_in = false },
+				settings = {
+					composer = { model = "", effort = "auto", speed = "standard" },
+					hidden = empty,
+					app_model = { kind = "auto" },
+					plugin_models = {},
+				},
+				infer_plugins = empty,
+				unready = empty,
+				access = { label = "", signed_in = false, providers = empty },
 			},
 		}, fields),
 	}

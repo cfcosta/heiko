@@ -374,10 +374,8 @@ impl StoredSettings {
             .await?
             .unwrap_or_else(|| {
                 let mut settings = Self::default();
-                settings.models.set_default(
-                    "coder",
-                    ModelChoice::new(config.default_model(), Effort::default()),
-                );
+                settings.models.composer =
+                    ModelChoice::new(config.default_model(), Effort::default());
                 settings
             }))
     }

@@ -10,7 +10,7 @@
 //!   by Eg-walker ([`heiko_crdt::EgText`]), keeping concurrent edits on a
 //!   shared draft while resolving concurrent fresh creations/clears by [`Hlc`].
 //! - `closed`: per-run closed toggle `run_id -> bool` (`CloseRun` vs `Say`).
-//! - `model_defaults`: per-agent default model `agent -> ModelChoice`.
+//! - `composer`: the model choice shared by the composer.
 //! - `model_hidden`: per-model hidden toggle `model_id -> bool`.
 //!   `(run_id, plugin, subkey) -> Value` so stale offline edits never
 //!   overwrite newer ones.
@@ -111,7 +111,7 @@ pub struct ClassAState {
     #[n(2)]
     pub closed: CausalLwwMap<RunId, bool>,
     #[n(3)]
-    pub model_defaults: CausalLwwMap<String, ModelChoice>,
+    pub composer: CausalLwwMap<(), ModelChoice>,
     #[n(4)]
     pub model_hidden: CausalLwwMap<String, bool>,
 }
@@ -125,11 +125,11 @@ impl ClassAState {
         self.ui.is_empty()
             && self.drafts.is_empty()
             && self.closed.is_empty()
-            && self.model_defaults.is_empty()
+            && self.composer.is_empty()
             && self.model_hidden.is_empty()
             && self.ui.context().is_empty()
             && self.closed.context().is_empty()
-            && self.model_defaults.context().is_empty()
+            && self.composer.context().is_empty()
             && self.model_hidden.context().is_empty()
     }
 
@@ -140,7 +140,7 @@ impl ClassAState {
             self.ui.max_hlc(),
             self.drafts.values().filter_map(DraftSlot::max_hlc).max(),
             self.closed.max_hlc(),
-            self.model_defaults.max_hlc(),
+            self.composer.max_hlc(),
             self.model_hidden.max_hlc(),
         ]
         .into_iter()
@@ -232,19 +232,16 @@ impl ClassAState {
         }
     }
 
-    /// Mutates one agent's default model choice and returns the minimal delta.
+    /// Changes the composer choice and returns the minimal delta.
     pub fn set_model_default(
         &mut self,
-        agent: impl Into<String>,
         choice: ModelChoice,
         replica: ReplicaId,
         stamp: Hlc,
     ) -> Self {
-        let delta =
-            self.model_defaults
-                .set(agent.into(), choice, replica, stamp);
+        let delta = self.composer.set((), choice, replica, stamp);
         Self {
-            model_defaults: CausalLwwMap::from_delta(delta),
+            composer: CausalLwwMap::from_delta(delta),
             ..Self::default()
         }
     }
@@ -305,8 +302,8 @@ impl ClassAState {
 
     /// Projects all CRDT model default & hidden entries into `target`.
     pub fn project_model_settings(&self, target: &mut ModelSettings) {
-        for (agent, choice) in self.model_defaults.iter() {
-            target.set_default(agent, choice.clone());
+        if let Some(choice) = self.composer.get(&()) {
+            target.composer = choice.clone();
         }
         for (id, &hidden) in self.model_hidden.iter() {
             target.set_hidden(id, hidden);
@@ -337,7 +334,7 @@ impl JoinSemilattice for ClassAState {
             }
         }
         self.closed.join(other.closed);
-        self.model_defaults.join(other.model_defaults);
+        self.composer.join(other.composer);
         self.model_hidden.join(other.model_hidden);
     }
 }
@@ -376,6 +373,27 @@ mod tests {
         assert_eq!(read.ui_value("p", "null"), Some(None));
         assert_eq!(read.ui_value("p", "view"), Some(Some(&view)));
         assert_eq!(state.root_hash(), read.root_hash());
+    }
+
+    #[test]
+    fn a_late_composer_delta_cannot_restore_the_previous_choice() {
+        let mut phone = ClassAState::new();
+        let mut clock = HlcClock::new(replica(1));
+        let mut send = |model| {
+            let delta = phone.set_model_default(
+                ModelChoice::new(model, Effort::default()),
+                clock.replica(),
+                clock.tick(WallNanos::from_nanos(1)),
+            );
+            minicbor::decode(&minicbor::to_vec(&delta).unwrap()).unwrap()
+        };
+        let first = send("fast");
+        let last = send("deep");
+        let host = joined(last, first);
+        assert_eq!(host, phone);
+        let mut settings = ModelSettings::default();
+        host.project_model_settings(&mut settings);
+        assert_eq!(settings.composer.model, "deep");
     }
 
     fn apply_random_ops(
@@ -436,7 +454,6 @@ mod tests {
                         "m2".to_owned(),
                     ]));
                     state.set_model_default(
-                        "coder",
                         ModelChoice::new(model, Effort::default()),
                         rep,
                         stamp,

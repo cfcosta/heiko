@@ -28,7 +28,6 @@ pub use types::{
     ShellEvent,
     ShellLayout,
     WaitingInboxRun,
-    default_agent,
 };
 
 #[cfg(test)]

@@ -48,8 +48,8 @@ local function publish(app, models, active, beta, connected)
 		default_model = active,
 		chatgpt_connected = connected,
 		providers = {
-			{ id = "Alpha", label = "Alpha", signed_in = true },
-			{ id = "Beta", label = "Beta", signed_in = beta },
+			{ id = "Alpha", label = "Alpha", signed_in = true, supports_infer = true },
+			{ id = "Beta", label = "Beta", signed_in = beta, supports_infer = true },
 		},
 	})
 end
@@ -197,15 +197,19 @@ for _, layout in ipairs({ "desktop", "phone" }) do
 				models = { first },
 				default_model = first.id,
 				providers = {
-					{ id = "Alpha", label = "Alpha", signed_in = true },
-					{ id = "cli", label = "signed out", signed_in = false },
+					{ id = "Alpha", label = "Alpha", signed_in = true, supports_infer = true },
+					{ id = "cli", label = "signed out", signed_in = false, supports_infer = false },
 				},
 				unready = {
 					{
 						id = "cli",
 						label = "Some CLI",
 						reason = reason,
-						models = { { id = "cli/sonnet", name = "Sonnet", context = 200000, reasoning = false } },
+						models = { {
+							id = "cli/sonnet", name = "Sonnet", context = 200000, reasoning = false,
+							provider = "cli", provider_label = "Some CLI",
+							efforts = json.decode("[]"), speeds = json.decode("[]"),
+						} },
 					},
 				},
 			})

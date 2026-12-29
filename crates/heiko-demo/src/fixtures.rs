@@ -19,7 +19,6 @@ use serde::Deserialize;
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CatalogSeed {
-    agent: Option<String>,
     signed_in: bool,
     pull_requests: bool,
     chatgpt_connected: bool,
@@ -73,7 +72,6 @@ impl From<Model> for ModelOption {
 impl From<CatalogSeed> for Catalog {
     fn from(seed: CatalogSeed) -> Self {
         let mut catalog = Catalog {
-            agent: seed.agent.unwrap_or_else(|| "coder".to_owned()),
             pull_requests: seed.pull_requests,
             owners: seed.owners,
             ..Default::default()
@@ -93,10 +91,8 @@ impl From<CatalogSeed> for Catalog {
             seed.models.into_iter().map(ModelOption::from).collect();
         if let Some(first) = catalog.models.options.first() {
             let id = seed.default_model.unwrap_or_else(|| first.id.clone());
-            catalog.models.settings.set_default(
-                &catalog.agent,
-                ModelChoice::new(id, Effort::default()),
-            );
+            catalog.models.settings.composer =
+                ModelChoice::new(id, Effort::default());
         }
         for checkout in seed.repos {
             let mut repo = Repo::new(checkout.name, "");

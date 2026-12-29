@@ -576,12 +576,9 @@ fn handle_command(
             ctx.confirm_now();
         }
         HostCommand::SetDefaultModel {
-            agent,
-            choice,
-            class_a,
-            ..
+            choice, class_a, ..
         } => {
-            ctx.model(crdt::ModelEdit::Default { agent, choice }, class_a);
+            ctx.model(crdt::ModelEdit::Default(choice), class_a);
         }
         HostCommand::HideModel {
             id,

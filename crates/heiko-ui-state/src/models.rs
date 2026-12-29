@@ -76,6 +76,7 @@ pub enum PluginModelChoice {
 
 /// What the user decided about models. Saved by the host.
 #[derive(
+    Default,
     Debug,
     Clone,
     PartialEq,
@@ -86,9 +87,9 @@ pub enum PluginModelChoice {
 )]
 #[serde(deny_unknown_fields)]
 pub struct ModelSettings {
-    /// Each agent's model when a run does not pick one, by agent name.
+    /// Starting choice for the composer. Named agents own their model settings.
     #[n(0)]
-    pub defaults: Vec<(String, ModelChoice)>,
+    pub composer: ModelChoice,
     /// Models the picker leaves out.
     #[n(1)]
     pub hidden: Vec<String>,
@@ -102,25 +103,7 @@ pub struct ModelSettings {
     pub plugin_models: std::collections::BTreeMap<String, PluginModelChoice>,
 }
 
-impl Default for ModelSettings {
-    fn default() -> Self {
-        Self {
-            defaults: vec![("coder".into(), ModelChoice::default())],
-            hidden: Vec::new(),
-            app_model: AppModel::Auto,
-            plugin_models: Default::default(),
-        }
-    }
-}
-
 impl ModelSettings {
-    pub fn set_default(&mut self, agent: &str, choice: ModelChoice) {
-        match self.defaults.iter_mut().find(|(name, _)| name == agent) {
-            Some((_, current)) => *current = choice,
-            None => self.defaults.push((agent.to_owned(), choice)),
-        }
-    }
-
     pub fn set_app_model(&mut self, choice: AppModel) {
         self.app_model = match choice {
             AppModel::Model(id) if id.trim().is_empty() => AppModel::Auto,
@@ -286,15 +269,12 @@ pub struct Models {
     pub settings: ModelSettings,
     #[n(2)]
     pub access: AccessInfo,
-    /// The agents a default can be set for, with what they do.
-    #[n(3)]
-    pub agents: Vec<(String, String)>,
     /// Active plugins declaring `uses.infer = true`, for per-plugin model
     /// selectors on the Models and plugin settings pages.
-    #[n(4)]
+    #[n(3)]
     pub infer_plugins: Vec<InferPlugin>,
     /// The providers that are set up and cannot run now, with why.
-    #[n(5)]
+    #[n(4)]
     pub unready: Vec<UnreadyProvider>,
 }
 
@@ -404,7 +384,7 @@ impl Models {
         Effort::offered(self.efforts_of(model))
     }
 
-    /// `choice` as it can run: no model named takes the coder's default,
+    /// `choice` as it can run: no model named takes the composer choice,
     /// and an effort the model does not take goes to auto. A model the
     /// provider does not list keeps its effort. An unadvertised speed falls
     /// back to Standard.
@@ -413,7 +393,7 @@ impl Models {
             ModelChoice {
                 effort: choice.effort,
                 speed: choice.speed,
-                ..self.default_for("coder")
+                ..self.composer_choice()
             }
         } else {
             choice
@@ -422,16 +402,9 @@ impl Models {
         self.fit_speed(choice.fitted(&efforts))
     }
 
-    /// `agent`'s default, or [`ModelChoice::default`]. A saved model the
-    /// provider no longer offers falls back to the first it does. The saved
-    /// speed is only effective while the model advertises it.
-    pub fn default_for(&self, agent: &str) -> ModelChoice {
-        let saved = self
-            .settings
-            .defaults
-            .iter()
-            .find(|(name, _)| name == agent)
-            .map_or_else(ModelChoice::default, |(_, choice)| choice.clone());
+    /// Fall back to a live option without losing the saved preference.
+    pub fn composer_choice(&self) -> ModelChoice {
+        let saved = self.settings.composer.clone();
         if self.find(&saved.model).is_some() {
             return self.fit_speed(saved);
         }
@@ -477,7 +450,7 @@ mod tests {
     /// fitting twice is fitting once, a choice that runs already is
     /// left as it is, and what comes out runs at an effort its model
     /// takes. The provider offers some of the plan's models, or models
-    /// that take few efforts or none; the coder's saved default may be
+    /// that take few efforts or none; the saved composer preference may be
     /// one it no longer offers; the choice may name no model, one the
     /// provider does not list, or an effort its model does not take.
     #[hegel::test(test_cases = 500)]
@@ -515,7 +488,7 @@ mod tests {
                 tc.draw(gs::sampled_from(names.clone())),
                 tc.draw(efforts()),
             );
-            models.settings.set_default("coder", saved);
+            models.settings.composer = saved;
         }
         let choice = ModelChoice::new(
             tc.draw(gs::sampled_from(names)),
@@ -638,18 +611,13 @@ mod tests {
             }],
             ..Models::default()
         };
-        models.settings.set_default(
-            "coder",
-            ModelChoice::new(
-                "cli/one",
-                Effort::Exact(
-                    heiko_ai::responses::request::ReasoningEffort::Low,
-                ),
-            ),
+        models.settings.composer = ModelChoice::new(
+            "cli/one",
+            Effort::Exact(heiko_ai::responses::request::ReasoningEffort::Low),
         );
         assert!(!models.admits_default("cli", "cli/one"));
         assert_eq!(models.find("cli/one"), None);
-        assert_eq!(models.default_for("coder").model, "pro");
+        assert_eq!(models.composer_choice().model, "pro");
         assert_eq!(models.fit(ModelChoice::default()).model, "pro");
         assert!(models.shown("cli").is_empty());
 
@@ -685,8 +653,10 @@ mod tests {
             Effort::Exact(heiko_ai::responses::request::ReasoningEffort::Low),
         )
         .with_speed(Speed::Ultrafast);
-        let mut settings = ModelSettings::default();
-        settings.set_default("coder", choice.clone());
+        let settings = ModelSettings {
+            composer: choice.clone(),
+            ..ModelSettings::default()
+        };
         let saved = serde_json::to_string(&settings).unwrap();
         let mut models = Models {
             options: vec![ModelOption {
@@ -696,10 +666,10 @@ mod tests {
             settings: serde_json::from_str(&saved).unwrap(),
             ..Models::default()
         };
-        assert_eq!(models.default_for("coder"), choice);
+        assert_eq!(models.composer_choice(), choice);
         models.options[0].speeds = vec![Speed::Fast];
         assert_eq!(
-            models.default_for("coder"),
+            models.composer_choice(),
             choice.clone().with_speed(Speed::Standard)
         );
         assert_eq!(

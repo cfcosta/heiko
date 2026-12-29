@@ -24,8 +24,7 @@ end
 
 local function publish_roles(app, names, title_policy)
 	local empty = json.decode("[]")
-	app:host_update({ Catalog = {
-		agent = "coder",
+	app:host_update(fixtures.catalog({
 		plugins = {
 			{ name = chatgpt, description = "Provider", ui = true },
 			{ name = openrouter, description = "Provider", ui = true },
@@ -43,12 +42,7 @@ local function publish_roles(app, names, title_policy)
 				title_policy = title_policy,
 			},
 		} else nil,
-		repos = empty,
-		store = { path = "", size = "", sample_query = "" },
-		pull_requests = false,
-		models = { options = empty, settings = { hidden = empty }, agents = empty,
-			access = { label = "", signed_in = false } },
-	} })
+	}))
 end
 
 local function press_role(app, name)
@@ -395,8 +389,7 @@ end)
 local function open_plugins_yours_writable(app)
 	local empty = json.decode("[]")
 	app:open("plugins-yours")
-	app:host_update({ Catalog = {
-		agent = "coder",
+	app:host_update(fixtures.catalog({
 		plugins = {
 			{ name = "heiko-luau-plugins", description = "Luau plugins", ui = true },
 		},
@@ -420,11 +413,7 @@ local function open_plugins_yours_writable(app)
 			},
 		},
 		repos = { { id = "heiko-plugins", name = "heiko-plugins", kind = "plugins", path = "/plugins" } },
-		store = { path = "", size = "", sample_query = "" },
-		pull_requests = false,
-		models = { options = empty, settings = { hidden = empty }, agents = empty,
-			access = { label = "", signed_in = false } },
-	} })
+	}))
 end
 
 for _, mode in ipairs({ "desktop", "phone" }) do

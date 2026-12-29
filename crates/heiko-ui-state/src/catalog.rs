@@ -15,62 +15,49 @@ use serde::{Deserialize, Serialize};
 )]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
-    /// The agent the plugin screen describes.
-    #[n(0)]
-    pub agent: String,
-    /// Where the agent is defined, for the header.
-    #[n(1)]
-    pub agent_source: Option<String>,
     /// In registration order.
-    #[n(2)]
+    #[n(0)]
     pub plugins: Vec<PluginInfo>,
     /// A cold client cannot launch until the host supplies its owner catalog.
-    #[n(3)]
+    #[n(1)]
     pub owners: Option<OwnerCatalog>,
     /// Available checkouts and those retained for history.
-    #[n(4)]
+    #[n(2)]
     pub repos: Vec<Repo>,
-    #[n(7)]
+    #[n(3)]
     pub store: StoreInfo,
     /// Whether the host can open pull requests from runs: the forge is
     /// signed in.
-    #[n(8)]
+    #[n(4)]
     pub pull_requests: bool,
     /// What the forge is called, for labels: `GitHub`. `None` when no
     /// plugin fills the forge's slot.
-    #[n(9)]
-    #[serde(default)]
+    #[n(5)]
     pub forge: Option<String>,
     /// The person's name, as the host knows it: their account on the
     /// forge, else their user on the host's machine. Empty when the
     /// host knows neither. Their mark is its initial
     /// ([`Catalog::person_initial`]).
-    #[n(10)]
-    #[serde(default)]
+    #[n(6)]
     pub person: String,
     /// Each slot some plugin can fill, with those plugins in the slot's
     /// order (ADR 0045): the first fills it until the person picks
     /// another, which the UI state keeps (`heiko_ui_plugin::slots::PICKS`).
-    #[n(11)]
-    #[serde(default)]
+    #[n(7)]
     pub slots: Vec<SlotInfo>,
     /// Only one maintenance operation may be active on a repository.
-    #[n(12)]
-    #[serde(default)]
+    #[n(8)]
     pub maintenance:
         std::collections::BTreeMap<RepoId, crate::workspace::RepoAction>,
     /// The models the picker offers, and the user's choices about them.
-    #[n(14)]
+    #[n(9)]
     pub models: crate::models::Models,
     /// Each plugin's data across owners, by plugin (`UiPlugin::data`).
-    #[n(15)]
-    #[serde(default)]
+    #[n(10)]
     pub plugin_data: std::collections::BTreeMap<String, PluginValue>,
-    #[n(16)]
-    #[serde(default)]
+    #[n(11)]
     pub settings: heiko_ui_plugin::PluginSettings,
-    #[n(18)]
-    #[serde(default)]
+    #[n(12)]
     pub jobs: Vec<heiko_ui_plugin::JobInfo>,
 }
 
