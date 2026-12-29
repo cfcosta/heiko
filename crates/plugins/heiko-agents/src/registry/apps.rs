@@ -193,7 +193,7 @@ pub(crate) struct Proposal {
 
 /// A trial always runs on a copy and cannot switch the live target.
 struct Trial {
-    package: Package<Passed>,
+    package: Package<Passed<()>>,
     data: Data,
     view: View,
 }
@@ -208,7 +208,7 @@ impl Trial {
             .compile(registry)
             .await
             .map_err(rejected)?
-            .test()
+            .test(())
             .await
             .map_err(rejected)?;
         let runtime = Runtime::new(registry, package.stage.code.as_ref());

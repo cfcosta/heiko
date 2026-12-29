@@ -3065,6 +3065,27 @@ return tools.program_publish({base=program.version,files=files})
 }
 
 #[test]
+fn republishing_the_live_program_preserves_its_edition_and_unpublished_work() {
+    let f = Fixture::with(QUIET);
+    let _: Value = script(
+        &f,
+        "greet",
+        r#"
+        local active = tools.program_read({})
+        local draft = tools.workspace_read({})
+        draft.change.files["programs/helper.luau"] = "return {}"
+        local saved = tools.workspace_save(draft)
+        local again = tools.program_publish({base=active.version, files=active.files})
+        assert(again.version == active.version)
+        local current = tools.workspace_read({})
+        assert(current.stamp == saved.stamp)
+        assert(current.change.base == saved.change.base)
+        return tools.program_publish(saved.change)
+    "#,
+    );
+}
+
+#[test]
 fn a_first_install_can_be_undone_without_reopening_the_original_edit() {
     let f = Fixture::with(QUIET);
     block_on_io(f.agents.roster().create(

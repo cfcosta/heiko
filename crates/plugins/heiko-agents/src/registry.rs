@@ -288,11 +288,11 @@ impl Registry {
         let mut read = Read::default();
         if let History::Installed { version, code, .. } = selection.history {
             let source = Package::open(self, code).await?;
-            let (tested, declared) = self
+            let tested = self
                 .try_package(source)
                 .await
                 .map_err(|rejection| anyhow::anyhow!(rejection.error))?;
-            Change::Install(tested.agent(declared, version)).apply(&mut read);
+            Change::Install(tested.agent(version)).apply(&mut read);
         }
         if let Some(rejection) = selection.rejected {
             Change::Reject(rejection).apply(&mut read);
@@ -318,10 +318,9 @@ impl Registry {
     ) -> anyhow::Result<Version> {
         let edit = Edit::begin(self, id).await?;
         match self.try_package(Package::new(source)?).await {
-            Ok((package, declared)) => edit
-                .publish(package, declared)
-                .await
-                .map(|(_, version)| version),
+            Ok(package) => {
+                edit.publish(package).await.map(|(_, version)| version)
+            }
             Err(failure) => edit.reject(failure).await,
         }
     }
@@ -329,7 +328,7 @@ impl Registry {
     async fn try_package(
         &self,
         source: Package<Source>,
-    ) -> Result<(Package<Passed>, Declared), Rejection> {
+    ) -> Result<Package<Passed<Declared>>, Rejection> {
         let compiled = source.compile(self).await?;
         let reject = compiled.revision().reject();
         let package = &compiled.stage;
@@ -348,17 +347,17 @@ impl Registry {
             .map_err(reject)?;
         let declared: Declared = serde_json::from_value(value)
             .map_err(|e| reject(format!("{}: {e}", package.entry())))?;
-        Ok((compiled.test().await?, declared))
+        compiled.test(declared).await
     }
 }
 
-impl Package<Passed> {
-    fn agent(self, declared: Declared, edition: Edition) -> Arc<Live> {
+impl Package<Passed<Declared>> {
+    fn agent(self, edition: Edition) -> Arc<Live> {
         Arc::new(Live {
             edition,
             revision: self.revision(),
             tests: self.stage.tests,
-            declared,
+            declared: self.stage.declared,
             package: self.stage.code,
         })
     }

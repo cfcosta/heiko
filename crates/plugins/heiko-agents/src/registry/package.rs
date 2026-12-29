@@ -43,7 +43,8 @@ pub(super) struct Package<S> {
     pub stage: S,
 }
 
-pub(super) struct Passed {
+pub(super) struct Passed<D> {
+    pub declared: D,
     pub code: Arc<dyn CompiledPackage>,
     pub tests: Vec<TestResult>,
 }
@@ -108,7 +109,10 @@ impl Revision {
 }
 
 impl Package<Arc<dyn CompiledPackage>> {
-    pub(super) async fn test(self) -> Result<Package<Passed>, Rejection> {
+    pub(super) async fn test<D>(
+        self,
+        declared: D,
+    ) -> Result<Package<Passed<D>>, Rejection> {
         let entry = self.stage.entry();
         let tests = self.stage.run_tests(entry, CancellationToken::new()).await;
         let failed = tests.iter().filter(|test| !test.passed).count();
@@ -126,6 +130,7 @@ impl Package<Arc<dyn CompiledPackage>> {
         Ok(Package {
             archive: self.archive,
             stage: Passed {
+                declared,
                 code: self.stage,
                 tests,
             },
@@ -133,7 +138,7 @@ impl Package<Arc<dyn CompiledPackage>> {
     }
 }
 
-impl Package<Passed> {
+impl<D> Package<Passed<D>> {
     pub(super) async fn save(
         &self,
         registry: &Registry,

@@ -191,6 +191,16 @@ impl Edit {
         tokio::spawn(async move {
             let slot = registry.0.store.slot(id);
             let _guard = slot.publishing.lock().await;
+            // A repeat of the active revision keeps watcher cursors, draft
+            // bases and undo history. A missing runtime still needs repair.
+            if let Change::Install(candidate) = &change
+                && before.rejected.is_none()
+                && let Some(active) = registry.live(id)
+                && Some(active.edition) == before.active()
+                && active.revision == candidate.revision
+            {
+                return Ok(before.history);
+            }
             registry
                 .0
                 .store
@@ -255,11 +265,10 @@ impl Edit {
 
     pub(super) async fn publish(
         self,
-        package: Package<Passed>,
-        declared: Declared,
+        package: Package<Passed<Declared>>,
     ) -> anyhow::Result<(History, Version)> {
         package.save(&self.registry).await?;
-        let live = package.agent(declared, Edition::fresh());
+        let live = package.agent(Edition::fresh());
         let version = live.version();
         let history = self.commit(Change::Install(live)).await?;
         Ok((history, version))
@@ -287,10 +296,10 @@ impl Edit {
     async fn prepare(
         &self,
         package: Package<super::Source>,
-    ) -> anyhow::Result<(Package<Passed>, Declared)> {
-        let (package, declared) =
+    ) -> anyhow::Result<Package<Passed<Declared>>> {
+        let package =
             self.registry.try_package(package).await.map_err(rejected)?;
-        for trigger in &declared.triggers {
+        for trigger in &package.stage.declared.triggers {
             let allowed = match &trigger.kind {
                 TriggerKind::Schedule(_)
                 | TriggerKind::Command { .. }
@@ -315,7 +324,7 @@ impl Edit {
                 trigger.name
             );
         }
-        Ok((package, declared))
+        Ok(package)
     }
 
     async fn revert(self, version: Edition) -> anyhow::Result<History> {
@@ -329,10 +338,8 @@ impl Edit {
             }
             | History::Removed { previous: code, .. } => {
                 let source = Package::open(&self.registry, code).await?;
-                let (passed, declared) = self.prepare(source).await?;
-                self.publish(passed, declared)
-                    .await
-                    .map(|(history, _)| history)
+                let passed = self.prepare(source).await?;
+                self.publish(passed).await.map(|(history, _)| history)
             }
             History::Installed { code, .. } => {
                 self.commit(Change::Remove {
@@ -358,17 +365,15 @@ impl Registry {
                 if base.is_some() {
                     edit.before.history.expect(base)?;
                 }
-                let (package, declared) =
-                    edit.prepare(Package::new(files)?).await?;
+                let stage = edit.prepare(Package::new(files)?).await?.stage;
                 let triggers: Vec<_> =
-                    declared.triggers.iter().map(|t| &t.name).collect();
-                Ok(json!({"tests":package.stage.tests,"triggers":triggers}))
+                    stage.declared.triggers.iter().map(|t| &t.name).collect();
+                Ok(json!({"tests":stage.tests,"triggers":triggers}))
             }
             Command::Publish(ProgramEdit { base, files }) => {
                 edit.before.history.expect(base)?;
-                let (package, declared) =
-                    edit.prepare(Package::new(files)?).await?;
-                Ok(edit.publish(package, declared).await?.0.summary())
+                let package = edit.prepare(Package::new(files)?).await?;
+                Ok(edit.publish(package).await?.0.summary())
             }
             Command::Revert { version } => {
                 Ok(edit.revert(version).await?.summary())
