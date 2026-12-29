@@ -526,8 +526,15 @@ end)
 
 t.case("a transcript opens with its summary only when its text is the summary's", function()
 	local record = { summary = "s" }
-	t.equal(compaction.summarized({ user(compaction.message("s")) }, record), 1)
-	t.equal(compaction.summarized({ user(compaction.message("t")) }, record), 0)
+	local summary = user(compaction.message("s"))
+	summary.source = "heiko"
+	local receipt = user("archive")
+	t.equal(compaction.summarized({ summary, receipt }, record), 1)
+	receipt.source = "context_archive"
+	t.equal(compaction.summarized({ summary, receipt }, record), 2)
+	t.equal(compaction.summarized({ user(compaction.message("s")) }, record), 0)
+	summary.text = compaction.message("t")
+	t.equal(compaction.summarized({ summary, receipt }, record), 0)
 	t.equal(compaction.summarized({ said(compaction.message("s")) }, record), 0)
 	t.equal(compaction.summarized({ user(compaction.message("s")) }, nil), 0)
 	t.equal(compaction.summarized({}, record), 0)

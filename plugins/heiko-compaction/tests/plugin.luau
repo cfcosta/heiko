@@ -19,8 +19,8 @@ local function settings_with(overrides)
 	return out
 end
 
-local function user(text, tokens)
-	return { role = "user", text = text, tokens = tokens or 1 }
+local function user(text, tokens, source)
+	return { role = "user", text = text, tokens = tokens or 1, source = source or "person" }
 end
 
 local function assistant(text, tokens)
@@ -147,7 +147,8 @@ t.case("a second compaction updates the first summary and carries its files", fu
 	local first = run:rewrite_context(view(first_run()))
 	local opening = first.rewrite.insert[1].text
 	local second = {
-		user(opening),
+		user(opening, 1, "heiko"),
+		user("archive receipt", 1, "context_archive"),
 		user("and then this"),
 		read("c2", "b.rs"),
 		result("c2", "contents of b.rs"),
@@ -162,6 +163,18 @@ t.case("a second compaction updates the first summary and carries its files", fu
 	local last = rewrite.rewrite.insert[1].text
 	t.contains(last, "second summary")
 	t.contains(last, "<read-files>\nb.rs\nsrc/lib.rs\n</read-files>", last)
+end)
+
+t.case("an archive receipt alone never triggers another summary", function()
+	local run, asked = compacting({ "first summary" })
+	local first = run:rewrite_context(view(first_run()))
+	local messages = {
+		user(first.rewrite.insert[1].text, 1, "heiko"),
+		user("archive receipt", 1, "context_archive"),
+		user("keep this"),
+	}
+	t.equal(run:rewrite_context(view(messages, { turn = 2 })), nil)
+	t.equal(#asked, 1)
 end)
 
 t.case("a transcript another rewrite replaced is summarized afresh", function()
@@ -233,7 +246,7 @@ t.case("an idle chat is summarized in its own conversation", function()
 	t.equal(rewrite.rewrite.says, "Compacted while idle")
 	t.contains(rewrite.rewrite.insert[1].text, "idle summary")
 	-- The next one updates the summary the conversation opens with.
-	local next = { user(rewrite.rewrite.insert[1].text), assistant("done"), user("next"), assistant("again") }
+	local next = { user(rewrite.rewrite.insert[1].text, 1, "heiko"), assistant("done"), user("next"), assistant("again") }
 	run:rewrite_context(view(next, { trigger = "idle" }))
 	t.equal(asked[2].task, compaction.in_context_request(true))
 	t.equal(asked[2].conversation, 3)

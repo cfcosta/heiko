@@ -3,7 +3,7 @@
 //! half among them. An idle chat is compacted in its own conversation,
 //! from its connection's cache; a message stops it; and a long chat left
 //! idle compacts by itself before its cache lapses; and a large output
-//! is pruned into heiko's archive for the repository.
+//! is saved in the session's archive.
 
 #![allow(
     clippy::disallowed_methods,
@@ -58,8 +58,9 @@ fn an_idle_chat_is_compacted_from_its_cache() {
         OpenAi::with_connector(LocalConnector(address), Limits::default())
     };
     let agent = Agent::new(client.clone()).name("coder");
-    let root = tempfile::tempdir().unwrap().keep();
-    let (host, mut events) = host_of(runtime, store, agent, &root);
+    let root = tempfile::tempdir().unwrap();
+    let (host, mut events) =
+        host_of(runtime, store.clone(), agent, root.path());
 
     let chat = start_and_finish(&host, &mut events, "read the first");
     resume_and_finish(&host, &mut events, &chat, "read the second");
@@ -106,7 +107,22 @@ fn an_idle_chat_is_compacted_from_its_cache() {
 
     resume_and_finish(&host, &mut events, &chat, "back");
     let next = fake.received().last().unwrap().body.to_string();
-    assert!(next.contains("Read two long texts."), "{next}");
+    assert!(next.contains("Read two long texts."));
+    let records = host
+        .block_on(
+            store.records(&chat.0, heiko_agent::symbolic_io::RECORD_PLUGIN),
+        )
+        .unwrap();
+    let [receipt] = records.as_slice() else {
+        panic!("Expected one archive for the idle rewrite")
+    };
+    let archive: heiko_agent::symbolic_io::ExternalizedHandle =
+        serde_json::from_str(receipt).unwrap();
+    assert_eq!(archive.source, "context_archive");
+    assert!(
+        next.contains(&archive.handle),
+        "missing archive in resumed chat"
+    );
     assert!(next.contains("second second"));
     assert!(!next.contains("first first"));
     let history = host.block_on(host.history()).unwrap();
@@ -129,6 +145,80 @@ fn an_idle_chat_is_compacted_from_its_cache() {
             .contains("Read two long texts."),
         "expected compaction Spine card body in history: {luau}"
     );
+}
+
+#[test]
+fn a_second_compaction_updates_the_summary_and_keeps_the_archive_readable() {
+    use heiko_ai::message::{InputSource, Message};
+    use heiko_luau_plugins::names::{COMPACTION, MEMORY};
+    use serde_json::json;
+
+    // Each reply crosses the threshold on the next resume. Keep only
+    // the new prompt, so both rewrites replace a complete exchange.
+    let llm = ScriptedModel::new()
+        .turn(|t| t.text("first detail").usage(90_000, 5))
+        .turn(|t| t.text("First checkpoint"))
+        .turn(|t| t.text("nothing to keep")) // memory
+        .turn(|t| t.text("second detail").usage(90_000, 5))
+        .turn(|t| t.text("Updated checkpoint"))
+        .turn(|t| t.text("nothing to keep"))
+        .turn_for(|messages, t| {
+            let handle = messages.iter().find_map(|message| {
+                let Message::User(user) = message else {
+                    return None;
+                };
+                if user.source != InputSource::ContextArchive {
+                    return None;
+                }
+                let text = user.content.text();
+                let receipt = text.strip_prefix("[Archived messages: ")?;
+                Some(receipt.split_once('.')?.0.to_owned())
+            });
+            let Some(handle) = handle else {
+                return t.text("missing receipt");
+            };
+            let code = format!(
+                "return artifacts.read_range({handle:?}, 0, 65536, 'utf8').data"
+            );
+            t.tool_call("codemode", json!({ "code": code }))
+        })
+        .turn(|t| t.text("done"));
+    let (host, mut events) = host(llm.clone());
+    let host = host.with_plugin_settings(
+        heiko_luau_plugins::NAME,
+        json!({ "plugins": {
+            MEMORY: { "after_each_run": false },
+            COMPACTION: { "window": 80_000, "keep_recent_tokens": 1 }
+        }}),
+    );
+    let chat = start_and_finish(&host, &mut events, "first");
+    resume_and_finish(&host, &mut events, &chat, "second");
+    resume_and_finish(&host, &mut events, &chat, "read the archive");
+
+    let requests = llm.requests();
+    let update = "<previous-summary>\nFirst checkpoint\n</previous-summary>";
+    assert!(
+        requests[4].transcript.iter().any(|message| {
+            matches!(message, Message::User(m) if m.content.text().contains(update))
+        }),
+        "expected an update prompt"
+    );
+    let last = &requests.last().unwrap().transcript;
+    let Some(Message::User(summary)) = last.first() else {
+        panic!("missing summary");
+    };
+    assert_eq!(
+        summary.content.text(),
+        "The conversation history before this point was compacted into the following summary:\n\n\
+         <summary>\nUpdated checkpoint\n</summary>"
+    );
+    let Some(Message::ToolResult(result)) = last.last() else {
+        panic!("missing archive read");
+    };
+    assert!(!result.is_error, "{:?}", result.content);
+    assert!(result.content.iter().any(|block| {
+        block.as_text().is_some_and(|s| s.contains("second detail"))
+    }));
 }
 
 /// A message for a chat being compacted while idle stops the

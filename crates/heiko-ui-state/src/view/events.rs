@@ -34,7 +34,7 @@ impl RunView {
                 self.items.push(Item::Events(card.clone()))
             }
             InputSource::Heiko => self.items.push(Item::Heiko(text)),
-            InputSource::Background => {}
+            InputSource::Background | InputSource::ContextArchive => {}
             InputSource::Continuation(plugin) => self.continued(plugin, &text),
         }
     }

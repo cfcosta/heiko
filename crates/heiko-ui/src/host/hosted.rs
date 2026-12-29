@@ -515,28 +515,74 @@ pub(super) struct Registered {
     provided: Services,
 }
 
+/// One selection of the provider and its capabilities for the session.
+pub(super) struct Bound {
+    pub(super) agent: Agent,
+    pub(super) run: RunCtx,
+    pub(super) window: Option<u64>,
+    pub(super) access: String,
+}
+
 impl Registered {
-    pub(super) fn run(
+    /// Use one model snapshot and the same archive on every entry point.
+    /// A compaction needs neither a checkout nor the active run's tools.
+    pub(super) async fn bind(
         &self,
+        host: &Host,
+        id: &RunId,
         choice: &ModelChoice,
         services: Services,
-    ) -> RunCtx {
-        RunCtx {
+    ) -> anyhow::Result<Bound> {
+        let external = host.is_external_model(&choice.model);
+        anyhow::ensure!(
+            !external || self.owner.actor().is_none(),
+            "An autonomous session needs an in-process model"
+        );
+        let window = model_window(&self.models, &choice.model);
+        let effort = choice.effort.reasoning();
+        let mut agent = host
+            .base_agent()
+            .instructions(self.instructions(external))
+            .model(&choice.model)
+            .context_window(window)
+            .speed(choice.speed);
+        if let Some(effort) = effort {
+            agent = agent.reasoning(effort);
+        }
+        let root = host.config.shared_dir();
+        let dir = id.artifact_dir(&root);
+        let artifacts = tokio::task::spawn_blocking(move || {
+            heiko_artifacts::Bytes::new(dir, heiko_artifacts::Quotas::default())
+        })
+        .await??;
+        let services = services.offer(names::ARTIFACTS, artifacts.clone());
+        let services = if external {
+            services.offer(names::EXTERNAL_AGENT, heiko_ui_plugin::ExternalRun)
+        } else {
+            agent = agent.context_mirror_dir(root.join("context")).symbolic_io(
+                heiko_agent::symbolic_io::SymbolicIoConfig::new(artifacts),
+            );
+            services
+        };
+        let run = RunCtx {
             owner: self.owner.clone(),
             checkout: self.checkout.clone(),
             model: choice.model.clone(),
             tier: self.models.tier(&choice.model),
-            effort: choice
-                .effort
-                .reasoning()
-                .map(|effort| effort.as_str().to_owned()),
+            effort: effort.map(|e| e.as_str().to_owned()),
             services: services.and(&self.provided),
-        }
+        };
+        Ok(Bound {
+            agent,
+            run,
+            window,
+            access: self.models.provider_label_for(&choice.model).to_owned(),
+        })
     }
 
     /// Keep the same identity and work scope on a turn and its compaction.
     /// Enabled plugins supply the guidance for their own capabilities.
-    pub(super) fn instructions(&self, external: bool) -> String {
+    fn instructions(&self, external: bool) -> String {
         use heiko_ui_plugin::agents::SessionOwner;
 
         let identity = match &self.owner {

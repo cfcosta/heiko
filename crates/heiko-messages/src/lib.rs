@@ -91,6 +91,9 @@ pub enum InputSource {
     /// The host delivered a batch to a named agent's inbox session.
     #[n(4)]
     Events(#[n(0)] Box<EventCard>),
+    /// The runner recorded where to recover material removed by a context edit.
+    #[n(5)]
+    ContextArchive,
 }
 
 /// The model reads the text. The transcript keeps a bounded preview with

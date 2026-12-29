@@ -69,6 +69,7 @@ fn summarize_message(at: usize, message: &Message) -> Value {
             json!({ "text": user.content.text(), "source": match &user.source {
                 InputSource::Person => "person",
                 InputSource::Heiko => "heiko",
+                InputSource::ContextArchive => "context_archive",
                 InputSource::Background => "background",
                 InputSource::Continuation(_) => "continuation",
                 InputSource::Events(_) => "events",

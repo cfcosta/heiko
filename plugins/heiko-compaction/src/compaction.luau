@@ -19,6 +19,7 @@ export type ToolCall = {
 
 export type Message = {
 	role: string,
+	source: string?,
 	text: string?,
 	name: string?,
 	call: string?,
@@ -116,7 +117,7 @@ end
 compaction.find_cut_point = heiko.compaction.cut_tail
 
 -- Which messages a compaction summarizes and which it keeps, when the
--- first `summarized` (0 or 1) are an earlier summary, never summarized
+-- first `summarized` are an earlier summary and any receipt, never summarized
 -- again: `history` and, for a split turn, `turn_prefix`, each `{ from,
 -- to }`, and `kept_from`. `nil` when the cut keeps everything.
 function compaction.plan(messages: { Message }, summarized: number, keep: number): CompactionPlan?
@@ -426,14 +427,15 @@ function compaction.message(summary: string): string
 	return `{compaction.SUMMARY_PREFIX}{summary}{compaction.SUMMARY_SUFFIX}`
 end
 
--- How many of `messages` are `record`'s summary: 1 when they open with
--- it, 0 when another rewrite replaced it since.
+-- Only the host can mark a summary or its archive receipt. A person
+-- pasting either into a message still contributes ordinary history.
 function compaction.summarized(messages: { Message }, record: CompactionRecord?): number
 	local first = messages[1]
-	if record ~= nil and first ~= nil and first.role == "user" and first.text == compaction.message(record.summary) then
-		return 1
+	if record == nil or first == nil or first.source ~= "heiko" or first.text ~= compaction.message(record.summary) then
+		return 0
 	end
-	return 0
+	local second = messages[2]
+	return if second ~= nil and second.source == "context_archive" then 2 else 1
 end
 
 -- Whether `text` is already a Pass 1 elision tombstone or dedup pointer.

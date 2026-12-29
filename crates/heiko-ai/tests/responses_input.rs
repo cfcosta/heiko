@@ -50,6 +50,7 @@ fn user_text_item_shape() {
     for source in [
         InputSource::Person,
         InputSource::Heiko,
+        InputSource::ContextArchive,
         InputSource::Background,
         InputSource::Continuation("review".into()),
         InputSource::Events(Box::new(heiko_ai::message::EventCard {

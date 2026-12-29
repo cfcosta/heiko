@@ -138,7 +138,7 @@ local function planned(view: ContextView, model: CompactionModel, env: Compactio
 	local record = model.compacted
 	local summarized: number = compaction.summarized(view.messages, record)
 	local plan = compaction.plan(view.messages, summarized, env.settings.keep_recent_tokens)
-	local files = compaction.files(if summarized == 1 then record else nil)
+	local files = compaction.files(if summarized > 0 then record else nil)
 	return summarized, plan, files
 end
 
@@ -150,7 +150,7 @@ local function compact(view: ContextView, model: CompactionModel, env: Compactio
 	if plan == nil then
 		return nil, nil
 	end
-	local previous: string? = if summarized == 1 then model.compacted.summary else nil
+	local previous: string? = if summarized > 0 then model.compacted.summary else nil
 	local history = compaction.slice(view.messages, plan.history)
 	compaction.extract(files, history)
 	local summary: string? = previous or "No prior history."
@@ -183,7 +183,7 @@ local function compact_in_context(view: ContextView, model: CompactionModel, env
 	end
 	compaction.extract(files, compaction.slice(view.messages, { summarized + 1, plan.kept_from - 1 }))
 	local answer = heiko.infer({
-		task = compaction.in_context_request(summarized == 1),
+		task = compaction.in_context_request(summarized > 0),
 		conversation = plan.kept_from - 1,
 	})
 	local summary, why = compaction.summary_of(answer)

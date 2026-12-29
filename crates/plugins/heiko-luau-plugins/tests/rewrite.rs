@@ -224,6 +224,7 @@ fn the_inference_role_does_not_identify_the_speaker() {
     for (source, name) in [
         (InputSource::Person, "person"),
         (InputSource::Heiko, "heiko"),
+        (InputSource::ContextArchive, "context_archive"),
         (InputSource::Background, "background"),
         (
             InputSource::Continuation("private plugin".into()),

@@ -428,11 +428,7 @@ impl Host {
             let rt = self.run_table();
             let entry = rt.get(run)?.idle.as_ref()?;
             let model_id = entry.model()?.to_owned();
-            let window = self
-                .models()
-                .find(&model_id)
-                .map(|m| m.context)
-                .or_else(|| find(&model_id).map(|m| m.context_window))?;
+            let window = model_window(&self.models(), &model_id)?;
             let worth = entry.generation() == generation
                 && policy.worth_compacting(entry.tokens(), window);
             (model_id, worth)
@@ -507,20 +503,10 @@ impl Host {
         let choice =
             ModelChoice::new(request.model.clone(), self.choice_of(run).effort);
         let registered = self.registered(&target);
-        let window = self
-            .models()
-            .find(&choice.model)
-            .map(|option| option.context)
-            .or_else(|| find(&choice.model).map(|model| model.context_window));
-        // The run's own instructions, so it reads the run's prompt cache.
-        let agent = {
-            let base = self.base_agent().instructions(
-                registered.instructions(self.is_external_model(&choice.model)),
-            );
-            for_model(base, &choice, window)
-        };
-        let ctx = registered.run(&choice, Services::default());
-        let agent = registered.agent_plugins(agent, &ctx).await?;
+        let bound = registered
+            .bind(self, run, &choice, Services::default())
+            .await?;
+        let agent = registered.agent_plugins(bound.agent, &bound.run).await?;
         // Its events go where a run's do; a stopped compaction's failures
         // are only that it stopped.
         let (sender, mut receiver) = mpsc::channel(64);

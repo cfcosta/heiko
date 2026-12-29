@@ -301,36 +301,29 @@ impl Runner {
                     serde_json::json!(&handle.handle),
                 );
             }
-            let notice = format!(
-                "[Archived messages: {}. Use artifacts.search or artifacts.read_range.]",
-                handle.handle
-            );
-            if trigger == Trigger::Model {
-                let batch = rewrite.slots.iter().rposition(|slot| {
+            // A rewrite owns its inserted text. Preserve it verbatim so
+            // the plugin can recognize its last summary on the next turn.
+            let at = if trigger == Trigger::Model {
+                rewrite.slots.iter().rposition(|slot| {
                     matches!(slot, Slot::Keep(i) if matches!(transcript[*i], Message::Assistant(_)))
-                });
-                if let Some(at) = batch {
-                    rewrite.slots.insert(
-                        at,
-                        Slot::insert(Message::User(self.sink.user(notice))),
-                    );
-                }
-            } else if let Some(text) =
-                rewrite.slots.iter_mut().find_map(|slot| {
-                    let Slot::Insert(message) = slot else {
-                        return None;
-                    };
-                    match message.as_mut() {
-                        Message::User(heiko_ai::message::UserMessage {
-                            content: UserContent::Text(text),
-                            ..
-                        }) => Some(text),
-                        _ => None,
-                    }
                 })
-            {
-                text.push_str("\n\n");
-                text.push_str(&notice);
+            } else {
+                rewrite.slots.iter().position(|slot| {
+                    matches!(slot, Slot::Insert(message) if matches!(message.as_ref(), Message::User(_)))
+                }).map(|i| i + 1)
+            };
+            if let Some(at) = at {
+                let receipt = UserMessage {
+                    source: heiko_ai::message::InputSource::ContextArchive,
+                    timestamp: (self.sink.clock)(),
+                    content: UserContent::Text(format!(
+                        "[Archived messages: {}. Use artifacts.search or artifacts.read_range.]",
+                        handle.handle
+                    )),
+                };
+                rewrite
+                    .slots
+                    .insert(at, Slot::insert(Message::User(receipt)));
             }
             transcript.projection(&rewrite.slots)?
         } else {

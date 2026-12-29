@@ -6,14 +6,9 @@
 //! the workspace drains on the UI thread. Steering and cancelling go the
 //! other way through each run's [`RunControl`].
 //!
-//! Repositories are cloned from the forge (`heiko.forge`'s plugin), or
-//! added from the person's folders: the VCS (`heiko.vcs`'s plugin) makes
-//! each a checkout under `$XDG_DATA_HOME/heiko/v2/repos`, and
-//! each run gets a workspace there from the VCS ([`heiko_ui_plugin::vcs::SessionCheckout`]) with
-//! a commit per turn. The
-//! repositories heiko lists, and which the sidebar shows open, are kept in
-//! `repositories.json`; each run records its repository ([`RunTag`]), so past
-//! runs come back from the store under theirs.
+//! A session belongs to the personal workspace or a named agent.
+//! When it has a checkout, the VCS allocates an isolated worktree for
+//! that session. All sessions have their own transcript and artifacts.
 
 use std::{
     collections::HashSet,
@@ -99,16 +94,11 @@ impl Saving {
     }
 }
 
-/// Apply the fitted choice to a model invocation.
-fn for_model(base: Agent, choice: &ModelChoice, window: Option<u64>) -> Agent {
-    let mut agent = base
-        .model(&choice.model)
-        .context_window(window)
-        .speed(choice.speed);
-    if let Some(effort) = choice.effort.reasoning() {
-        agent = agent.reasoning(effort);
-    }
-    agent
+fn model_window(models: &Models, id: &str) -> Option<u64> {
+    models
+        .find(id)
+        .map(|option| option.context)
+        .or_else(|| find(id).map(|model| model.context_window))
 }
 
 /// Supply both session dependencies together, without opening desktop storage.
@@ -918,20 +908,6 @@ impl Host {
             mut services,
             plugins,
         } = target.open(self, id).await?;
-        let artifacts_dir = id.artifact_dir(&self.config.shared_dir());
-        let artifacts = tokio::task::spawn_blocking(move || {
-            heiko_artifacts::Bytes::new(
-                artifacts_dir,
-                heiko_artifacts::Quotas::default(),
-            )
-        })
-        .await??;
-        let is_external = self.is_external_model(&choice.model);
-        anyhow::ensure!(
-            !is_external || target.owner.actor().is_none(),
-            "An autonomous session needs an in-process model"
-        );
-        let instructions = registered.instructions(is_external);
         let wake = {
             let (events, session) = (self.events.clone(), id.clone());
             heiko_ui_plugin::RunWake(Arc::new(move |wake| {
@@ -944,22 +920,17 @@ impl Host {
                 names::WORKSPACE_DIR,
                 heiko_ui_plugin::WorkspaceDir(dir.clone()),
             )
-            .offer(names::ARTIFACTS, artifacts.clone())
             .offer(names::RUN_WAKE, wake);
-        if is_external {
-            services = services
-                .offer(names::EXTERNAL_AGENT, heiko_ui_plugin::ExternalRun);
-        }
-        let mut run = registered.run(choice, services);
-        let models = self.models();
-        let window = models
-            .find(&choice.model)
-            .map(|option| option.context)
-            .or_else(|| find(&choice.model).map(|model| model.context_window));
+        let hosted::Bound {
+            agent,
+            mut run,
+            window,
+            access,
+        } = registered.bind(self, id, choice, services).await?;
         let tracking = self.tracking(&mut run, issue.as_ref());
         let plan = SessionPlan {
             choice: choice.clone(),
-            access: models.provider_label_for(&choice.model).to_owned(),
+            access,
             workspace: dir.display().to_string(),
             window,
         };
@@ -968,22 +939,7 @@ impl Host {
             activation: target.activation(plan.clone()),
             tracking: tracking.clone(),
         };
-        let agent = for_model(
-            self.base_agent().instructions(instructions),
-            choice,
-            window,
-        )
-        .plugin(tag)
-        .working_dir(dir.clone());
-        let agent = if is_external {
-            agent
-        } else {
-            agent
-                .context_mirror_dir(self.config.shared_dir().join("context"))
-                .symbolic_io(heiko_agent::symbolic_io::SymbolicIoConfig::new(
-                    artifacts,
-                ))
-        };
+        let agent = agent.plugin(tag).working_dir(dir.clone());
         let agent = registered.with_tools(agent, &run, plugins).await?;
         Ok(entering::Built {
             tracking,
