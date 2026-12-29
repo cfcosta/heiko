@@ -1799,6 +1799,7 @@ fn workspace_context_survives_restart_and_only_appears_on_its_owners_page() {
     }
 }
 
+mod live;
 mod workspace;
 
 fn tool_registry(
