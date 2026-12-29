@@ -4,7 +4,7 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-type Field = "model" | "effort" | "daily_cap" | "window_secs" | "repositories"
+type Field = "model" | "effort" | "daily_cap" | "window_secs" | "repositories" | "github"
 type Choice = { id: string, label: string, active: boolean }
 type Row = { field: Field, label: string, caption: string, choices: { Choice } }
 type View = {
@@ -38,14 +38,14 @@ local function render_choices(row: Row): heiko.Piece
 		table.insert(buttons, render_choice(row.field, choice))
 	end
 
-	if row.field == "model" or row.field == "repositories" then
+	if row.field == "model" or row.field == "repositories" or row.field == "github" then
 		return kit.stack(buttons, "small")
 	end
 	return kit.row(buttons, "small")
 end
 
 local function render_row(row: Row): heiko.Piece
-	if row.field == "repositories" then
+	if row.field == "repositories" or row.field == "github" then
 		return kit.stack({
 			kit.body(row.label),
 			kit.caption(row.caption, "neutral"),

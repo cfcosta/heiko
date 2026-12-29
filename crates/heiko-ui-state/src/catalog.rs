@@ -223,11 +223,10 @@ pub struct Repo {
     /// Where its clone is.
     #[n(3)]
     pub path: String,
-    /// Where it came from on the forge, as its full name
-    /// (`owner/name`), when it did.
+    /// The forge and repository that supplied this clone.
     #[n(4)]
     #[serde(default)]
-    pub forge: Option<String>,
+    pub origin: Option<heiko_ui_plugin::forge::CloneSource>,
     /// A hidden checkout remains available to existing sessions.
     #[n(5)]
     #[serde(default)]

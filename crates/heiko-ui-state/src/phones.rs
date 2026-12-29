@@ -131,15 +131,17 @@ impl HostCommand {
             Self::Ui { event, .. } => {
                 (format!("Screen of {}", event.plugin), None)
             }
-            Self::AgentRepository(change) => (
-                if change.allow {
-                    "Grant repository access"
-                } else {
-                    "Revoke repository access"
-                }
-                .into(),
-                None,
-            ),
+            Self::AgentRepository(change) => {
+                use heiko_ui_plugin::agents::work::RepositoryPermission;
+                let action = if change.allow { "Grant" } else { "Revoke" };
+                let permission = match change.permission {
+                    RepositoryPermission::Checkout => "checkout access",
+                    RepositoryPermission::GithubRead => {
+                        "read-only GitHub access"
+                    }
+                };
+                (format!("{action} {permission}"), None)
+            }
             Self::CloneRepo { name, .. } => (format!("Clone {name}"), None),
             Self::SetDefaultModel { .. } => ("Composer model".into(), None),
             Self::SetAppModel { .. } => {

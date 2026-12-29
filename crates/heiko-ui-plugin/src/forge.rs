@@ -87,9 +87,22 @@ impl<'b, C> minicbor::Decode<'b, C> for RepositoryName {
 }
 
 /// A forge's namespace underneath the host's repository cache.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, Deserialize, minicbor::Encode,
+)]
 #[serde(try_from = "String")]
-pub struct ForgeId(String);
+#[cbor(transparent)]
+pub struct ForgeId(#[n(0)] String);
+
+impl<'b, C> minicbor::Decode<'b, C> for ForgeId {
+    fn decode(
+        d: &mut minicbor::Decoder<'b>,
+        _: &mut C,
+    ) -> Result<Self, minicbor::decode::Error> {
+        Self::try_from(d.str()?.to_owned())
+            .map_err(minicbor::decode::Error::message)
+    }
+}
 
 impl TryFrom<String> for ForgeId {
     type Error = &'static str;
@@ -104,8 +117,37 @@ impl TryFrom<String> for ForgeId {
 }
 
 impl ForgeId {
+    pub fn is_github(&self) -> bool {
+        self.0 == "github"
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// The forge and repository that supplied a registered clone.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(deny_unknown_fields)]
+pub struct CloneSource {
+    #[n(0)]
+    pub forge: ForgeId,
+    #[n(1)]
+    pub remote: RepositoryName,
+}
+
+impl CloneSource {
+    pub fn github(&self) -> Option<&RepositoryName> {
+        self.forge.is_github().then_some(&self.remote)
     }
 }
 
@@ -486,6 +528,17 @@ mod tests {
     }
 
     #[test]
+    fn clone_source_checks_both_components_in_storage_and_on_the_wire() {
+        for (forge, remote) in [("../cache", "org/repo"), ("github", "org/..")]
+        {
+            let record = serde_json::json!({"forge": forge, "remote": remote});
+            assert!(serde_json::from_value::<CloneSource>(record).is_err());
+            let wire = minicbor::to_vec((forge, remote)).unwrap();
+            assert!(minicbor::decode::<CloneSource>(&wire).is_err());
+        }
+    }
+
+    #[test]
     fn forge_names_have_the_same_grammar_at_every_boundary() {
         for invalid in [
             "../repo",
@@ -531,6 +584,10 @@ mod tests {
         );
         for id in [".", "..", "../cache", "foo/bar", "local", ".git", ".jj"] {
             assert!(ForgeId::try_from(id.to_owned()).is_err());
+            assert!(
+                minicbor::decode::<ForgeId>(&minicbor::to_vec(id).unwrap())
+                    .is_err()
+            );
         }
     }
 }

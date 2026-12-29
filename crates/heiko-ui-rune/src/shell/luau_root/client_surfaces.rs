@@ -254,18 +254,23 @@ impl ClientSurfaceHost for RuneShellState {
         agent: heiko_ui_plugin::agents::AgentId,
     ) -> Vec<heiko_ui_plugin::agents::work::RepositoryChoice> {
         self.with_workspace(|ws| {
-            ws.synced
-                .catalog
-                .repos
-                .iter()
-                .filter_map(|repo| {
-                    Some(
-                        repo.agent_access
-                            .as_ref()?
-                            .choice(&repo.id, &repo.name, agent),
-                    )
-                })
-                .collect()
+            let mut choices = Vec::new();
+            for repo in ws.synced.catalog.listed() {
+                let Some(access) = &repo.agent_access else {
+                    continue;
+                };
+                choices.push(access.choice(&repo.id, &repo.name, agent));
+                if let Some(remote) =
+                    repo.origin.as_ref().and_then(|origin| origin.github())
+                {
+                    choices.push(access.github_choice(
+                        &repo.id,
+                        remote.as_str(),
+                        agent,
+                    ));
+                }
+            }
+            choices
         })
     }
 

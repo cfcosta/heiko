@@ -260,12 +260,14 @@ impl Host {
         }
         let title = assignment.ready()?.to_owned();
         let model = self.conversation_choice(owner, None)?;
-        let repo = self
+        let (repo, grant) = self
             .catalog_state()
             .list
             .manageable(&repository)
-            .filter(|repo| repo.allows(agent))
-            .cloned()
+            .and_then(|repo| {
+                repo.checkout_grant(agent)
+                    .map(|grant| (repo.clone(), grant))
+            })
             .ok_or_else(|| {
                 anyhow::anyhow!("Choose a repository granted in Agent settings")
             })?;
@@ -289,7 +291,8 @@ impl Host {
                     .catalog_state()
                     .list
                     .repo_by_id(&repository)
-                    .is_some_and(|repo| repo.allows(agent)),
+                    .and_then(|repo| repo.checkout_grant(agent))
+                    == Some(grant),
             "Inbox or repository access changed before work could start"
         );
         let mut prompt = Prompt::heiko(

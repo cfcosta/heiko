@@ -141,7 +141,8 @@ t.screen("client_agent_settings grants and revokes one agent's repository access
 				agent_access = {
 					registration = "32847871-aa92-43fa-84e6-2ff3eca73f24",
 					version = version,
-					allowed = allowed,
+					checkout = allowed,
+					github_read = {},
 				},
 			},
 		}
@@ -151,27 +152,81 @@ t.screen("client_agent_settings grants and revokes one agent's repository access
 	local initial = "8b984bd1-2325-4f28-a310-d6c26507c4fc"
 	local granted = "14afd492-a059-4b88-8225-c4ec08278bdc"
 	app:open("client-inbox")
-	refresh(initial, empty)
+	refresh(initial, {})
 	app:open("page:heiko-agents/settings?owner=" .. fixtures.scope("alpha"))
 	app:take_events()
 	require_client_root(app)
 	app:assert_layout_clean()
 
+	t.equal(has_text(app, "GitHub", 244), false)
 	click_button(app, "acme/api", 244)
 	t.equal(ui.events(app, "AgentRepository"), {
-		{ agent = agent, repo = "repo-1", version = initial, allow = true },
+		{ agent = agent, repo = "repo-1", permission = "checkout", version = initial, allow = true },
 	})
 
-	refresh(granted, { agent })
+	refresh(granted, { [agent] = "497c3364-985f-4b3c-ba19-96dc9afa2dd0" })
 	click_button(app, "✓ acme/api", 244)
 	t.equal(ui.events(app, "AgentRepository"), {
-		{ agent = agent, repo = "repo-1", version = granted, allow = false },
+		{ agent = agent, repo = "repo-1", permission = "checkout", version = granted, allow = false },
 	})
 
-	refresh("256a4251-5d53-4065-8cee-c76dde8bb53c", empty)
+	refresh("256a4251-5d53-4065-8cee-c76dde8bb53c", {})
 	t.equal(has_text(app, "✓ acme/api", 244), false)
 	t.equal(has_text(app, "acme/api", 244), true)
 end)
+
+for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen("client_agent_settings " .. mode .. " controls GitHub reads independently of checkouts", function(app)
+		app[mode](app)
+		local min_x = mode == "desktop" and 244 or nil
+		local agent = fixtures.actor("alpha")
+		local settings = { model = "gpt-6-luna", effort = "low", daily_cap = 1000000, window_secs = 30 }
+		local function refresh(version, readers, forge_id)
+			local update = make_catalog({ settings.model }, settings.model, settings, settings)
+			update.Catalog.repos = {
+				{
+					id = "repo-1",
+					name = "api",
+					path = "/work/api",
+					origin = { forge = forge_id or "github", remote = "acme/api" },
+					agent_access = {
+						registration = "32847871-aa92-43fa-84e6-2ff3eca73f24",
+						version = version,
+						checkout = { [agent] = "38e80a48-898b-4afe-93bb-eb249763348c" },
+						github_read = readers,
+					},
+				},
+			}
+			app:host_update(update)
+		end
+		local initial = "8b984bd1-2325-4f28-a310-d6c26507c4fc"
+		local granted = "14afd492-a059-4b88-8225-c4ec08278bdc"
+		app:open("client-inbox")
+		refresh(initial, {}, "another")
+		app:open("page:heiko-agents/settings?owner=" .. fixtures.scope("alpha"))
+		app:take_events()
+		require_client_root(app)
+		t.equal(has_text(app, "GitHub", min_x), false)
+		t.equal(has_text(app, "acme/api", min_x), false)
+		t.equal(has_text(app, "✓ api", min_x), true)
+		refresh(initial, {})
+		app:assert_layout_clean()
+		local function toggle(label, version, allow)
+			t.equal(has_text(app, "✓ api", min_x), true)
+			app:scroll_into_view(assert(ui.button_id(app, label, min_x)))
+			click_button(app, label, min_x)
+			t.equal(ui.events(app, "AgentRepository"), {
+				{ agent = agent, repo = "repo-1", permission = "github_read", version = version, allow = allow },
+			})
+		end
+		toggle("acme/api", initial, true)
+		refresh(granted, { [agent] = "497c3364-985f-4b3c-ba19-96dc9afa2dd0" })
+		toggle("✓ acme/api", granted, false)
+		refresh("256a4251-5d53-4065-8cee-c76dde8bb53c", {})
+		t.equal(has_text(app, "acme/api", min_x), true)
+		t.equal(has_text(app, "✓ api", min_x), true)
+	end)
+end
 
 t.screen("client_agent_settings edits one agent and ignores stale failure for another change", function(app)
 	app:desktop()

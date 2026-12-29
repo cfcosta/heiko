@@ -1,5 +1,7 @@
 //! The sender owns a request key. The recipient's tracker owns the receipt.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use super::{AgentId, MessageText};
@@ -51,9 +53,30 @@ pub enum CheckoutResult {
     Limit,
 }
 
+/// Reading GitHub and starting a local checkout are independent decisions.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
+pub enum RepositoryPermission {
+    #[n(0)]
+    Checkout,
+    #[n(1)]
+    GithubRead,
+}
+
 /// A client may act on one repository as it appeared in Agent settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RepositoryChoice {
+    pub permission: RepositoryPermission,
     pub id: RepoId,
     pub name: String,
     pub granted: bool,
@@ -72,6 +95,8 @@ pub struct RepositoryGrant {
     #[n(2)]
     pub version: RequestId,
     #[n(3)]
+    pub permission: RepositoryPermission,
+    #[n(4)]
     pub allow: bool,
 }
 
@@ -93,8 +118,25 @@ pub struct RepositoryGrant {
 #[cbor(transparent)]
 pub struct RepositoryRegistration(#[n(0)] RequestId);
 
-/// Admission for new changes only. The registration owns this set so that
-/// hiding and re-adding a checkout cannot restore permissions by accident.
+/// A request keeps the exact permission it started with. Editing another
+/// permission does not invalidate it. Removing and regranting it does.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(transparent)]
+#[cbor(transparent)]
+pub struct RepositoryGrantId(#[n(0)] RequestId);
+
+/// The registration owns all grants. Hiding and re-adding a checkout
+/// cannot restore permissions.
 #[derive(
     Debug,
     Clone,
@@ -110,24 +152,30 @@ pub struct RepositoryAccess {
     #[n(0)]
     version: RequestId,
     #[n(1)]
-    allowed: std::collections::BTreeSet<AgentId>,
+    checkout: BTreeMap<AgentId, RepositoryGrantId>,
     #[n(2)]
     pub registration: RepositoryRegistration,
+    #[n(3)]
+    github_read: BTreeMap<AgentId, RepositoryGrantId>,
 }
 
 impl Default for RepositoryAccess {
     fn default() -> Self {
         Self {
             version: RequestId::fresh(),
-            allowed: Default::default(),
+            checkout: Default::default(),
+            github_read: Default::default(),
             registration: RepositoryRegistration(RequestId::fresh()),
         }
     }
 }
 
 impl RepositoryAccess {
-    pub fn allows(&self, agent: AgentId) -> bool {
-        self.allowed.contains(&agent)
+    pub fn checkout_grant(&self, agent: AgentId) -> Option<RepositoryGrantId> {
+        self.checkout.get(&agent).copied()
+    }
+    pub fn github_grant(&self, agent: AgentId) -> Option<RepositoryGrantId> {
+        self.github_read.get(&agent).copied()
     }
     pub fn choice(
         &self,
@@ -136,14 +184,33 @@ impl RepositoryAccess {
         agent: AgentId,
     ) -> RepositoryChoice {
         RepositoryChoice {
+            permission: RepositoryPermission::Checkout,
             id: id.clone(),
             name: name.to_owned(),
-            granted: self.allows(agent),
+            granted: self.checkout_grant(agent).is_some(),
+            version: self.version,
+        }
+    }
+    pub fn github_choice(
+        &self,
+        id: &RepoId,
+        remote: &str,
+        agent: AgentId,
+    ) -> RepositoryChoice {
+        RepositoryChoice {
+            permission: RepositoryPermission::GithubRead,
+            id: id.clone(),
+            name: remote.to_owned(),
+            granted: self.github_grant(agent).is_some(),
             version: self.version,
         }
     }
     pub fn apply(&mut self, change: &RepositoryGrant) -> anyhow::Result<()> {
-        if self.allows(change.agent) == change.allow {
+        let allowed = match change.permission {
+            RepositoryPermission::Checkout => &mut self.checkout,
+            RepositoryPermission::GithubRead => &mut self.github_read,
+        };
+        if allowed.contains_key(&change.agent) == change.allow {
             return Ok(());
         }
         anyhow::ensure!(
@@ -151,9 +218,9 @@ impl RepositoryAccess {
             "Repository access changed. Choose again."
         );
         if change.allow {
-            self.allowed.insert(change.agent);
+            allowed.insert(change.agent, RepositoryGrantId(RequestId::fresh()));
         } else {
-            self.allowed.remove(&change.agent);
+            allowed.remove(&change.agent);
         }
         self.version = RequestId::fresh();
         Ok(())

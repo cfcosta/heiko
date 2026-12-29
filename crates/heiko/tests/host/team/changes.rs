@@ -5,6 +5,7 @@ use heiko_ui_plugin::agents::work::{
     CheckoutResult,
     CheckoutStatus,
     RepositoryGrant,
+    RepositoryPermission,
 };
 
 use super::*;
@@ -54,6 +55,7 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
         let repo = catalog.repo(REPO).unwrap();
         let access = repo.agent_access.as_ref().unwrap();
         host.block_on(host.set_agent_repository(RepositoryGrant {
+            permission: RepositoryPermission::Checkout,
             agent: milo,
             repo: repo.id.clone(),
             allow: true,
@@ -209,6 +211,7 @@ fn a_known_repository_id_grants_nothing_to_an_inbox_or_direct_chat() {
     wait_until_done(&host, &inbox);
     assert_tools_succeeded(&model, "needs a grant");
     host.block_on(host.set_agent_repository(RepositoryGrant {
+        permission: RepositoryPermission::Checkout,
         agent: milo,
         repo: selected.id,
         version: selected.version,

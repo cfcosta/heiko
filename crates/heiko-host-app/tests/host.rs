@@ -843,7 +843,10 @@ fn a_listed_repository_keeps_its_id() {
     assert_eq!(unique.len(), 3, "{listed:?}");
     let ctx = host.repo("proj").unwrap();
     assert_eq!(ctx.id, a.id);
-    assert_eq!(a.forge.as_deref(), Some("a/proj"));
+    assert_eq!(
+        a.origin.as_ref().map(|source| source.remote.as_str()),
+        Some("a/proj")
+    );
     assert_eq!(ctx.checkout, ctx.dir.join("main"));
     assert!(ctx.checkout.join(".jj").is_dir());
     assert_eq!(ctx.purpose, heiko_ui_plugin::RepoPurpose::Code);
@@ -858,7 +861,12 @@ fn a_listed_repository_keeps_its_id() {
     assert_eq!(ids(&host), listed);
     assert_eq!(host.repo("proj-2").unwrap().id, b.id);
     assert_eq!(
-        host.catalog_now().repo("proj-2").unwrap().forge.as_deref(),
+        host.catalog_now()
+            .repo("proj-2")
+            .unwrap()
+            .origin
+            .as_ref()
+            .map(|source| source.remote.as_str()),
         Some("b/proj")
     );
     host.block_on(host.remove_repo("proj")).unwrap();

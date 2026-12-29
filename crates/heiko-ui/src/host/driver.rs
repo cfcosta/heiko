@@ -1360,7 +1360,10 @@ mod tests {
 
     #[test]
     fn delayed_repository_removal_cannot_retire_a_new_registration() {
-        use heiko_ui_plugin::agents::{AgentId, work::RepositoryGrant};
+        use heiko_ui_plugin::agents::{
+            AgentId,
+            work::{RepositoryGrant, RepositoryPermission},
+        };
 
         use crate::host::config::RepoSource;
 
@@ -1396,6 +1399,7 @@ mod tests {
         host.catalog_state()
             .list
             .grant(&RepositoryGrant {
+                permission: RepositoryPermission::Checkout,
                 agent,
                 repo: second.id.clone(),
                 version: choice.version,

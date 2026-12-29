@@ -1,5 +1,7 @@
 //! Import repositories, acquire checkouts and activate sessions.
 
+use heiko_ui_plugin::forge::CloneSource;
+
 use super::*;
 
 /// Each accepted input records its plan, including a model change on resume.
@@ -178,7 +180,7 @@ impl Host {
                             })?;
                         Open::OrInit((plugin.first_files)())
                     }
-                    RepoSource::Existing | RepoSource::Clone { .. } => {
+                    RepoSource::Existing | RepoSource::Clone(_) => {
                         Open::Existing
                     }
                 };
@@ -359,19 +361,24 @@ impl Host {
         full_name: heiko_ui_plugin::forge::RepositoryName,
     ) -> anyhow::Result<Repo> {
         let forge = self.forge().ok_or_else(no_forge)?;
-        let dir = self.config.forge_dir(&forge.id()?).join(full_name.as_str());
+        let origin = CloneSource {
+            forge: forge.id()?,
+            remote: full_name,
+        };
+        let dir = self
+            .config
+            .forge_dir(&origin.forge)
+            .join(origin.remote.as_str());
         let gate = self.catalog_state().importing(&dir);
         let _turn = gate.lock().await;
-        let remote = forge.remote(&full_name).await?;
+        let remote = forge.remote(&origin.remote).await?;
         let vcs = self.vcs().ok_or_else(no_vcs)?;
         if !vcs.is_checkout(&dir) {
             vcs.clone_repository(remote, &dir).await?;
         }
         let dir = tokio::fs::canonicalize(dir).await?;
         self.edit_catalog(move |catalog| {
-            catalog
-                .list
-                .register(&dir, RepoSource::Clone { remote: full_name })
+            catalog.list.register(&dir, RepoSource::Clone(origin))
         })
         .await
     }

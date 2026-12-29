@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use heiko_ui_plugin::{
-    agents::work::{RepositoryChoice, RepositoryGrant},
+    agents::work::{RepositoryChoice, RepositoryGrant, RepositoryPermission},
     client_surface::{
         ClientActionHost,
         ClientSurface,
@@ -60,13 +60,28 @@ struct Row {
     choices: Vec<Choice>,
 }
 
-fn repositories(agent: AgentId, options: Vec<RepositoryChoice>) -> Option<Row> {
-    if options.is_empty() {
-        return None;
-    }
-    let choices = options
-        .into_iter()
-        .map(|repo| Choice {
+fn repositories(
+    agent: AgentId,
+    options: Vec<RepositoryChoice>,
+) -> impl Iterator<Item = Row> {
+    let mut checkouts = Row {
+        field: "repositories",
+        label: "Repositories",
+        caption: "Choose where this agent can start new local changes. Existing changes keep their checkout.",
+        choices: Vec::new(),
+    };
+    let mut github = Row {
+        field: "github",
+        label: "GitHub",
+        caption: "Allow read-only access to issues and pull requests on GitHub.",
+        choices: Vec::new(),
+    };
+    for repo in options {
+        let row = match repo.permission {
+            RepositoryPermission::Checkout => &mut checkouts,
+            RepositoryPermission::GithubRead => &mut github,
+        };
+        row.choices.push(Choice {
             id: digest(("repository", agent, &repo)),
             label: repo.name,
             active: repo.granted,
@@ -74,16 +89,14 @@ fn repositories(agent: AgentId, options: Vec<RepositoryChoice>) -> Option<Row> {
                 agent,
                 repo: repo.id,
                 version: repo.version,
+                permission: repo.permission,
                 allow: !repo.granted,
             }),
-        })
-        .collect();
-    Some(Row {
-        field: "repositories",
-        label: "Repositories",
-        caption: "Choose where this agent can start new local changes. Existing changes keep their checkout.",
-        choices,
-    })
+        });
+    }
+    [checkouts, github]
+        .into_iter()
+        .filter(|row| !row.choices.is_empty())
 }
 
 const CREATE: &str = "registration";
@@ -519,8 +532,9 @@ mod tests {
     #[test]
     fn repository_choices_bind_the_owner_listing_and_current_permission() {
         let agent = AgentId::allocate();
-        assert!(repositories(agent, vec![]).is_none());
+        assert!(repositories(agent, vec![]).next().is_none());
         let original = RepositoryChoice {
+            permission: RepositoryPermission::Checkout,
             id: RepoId("first".into()),
             name: "tracker".into(),
             granted: false,
@@ -528,6 +542,7 @@ mod tests {
         };
         let choice = |owner, repo| {
             repositories(owner, vec![repo])
+                .next()
                 .unwrap()
                 .choices
                 .pop()
@@ -545,6 +560,18 @@ mod tests {
         assert_eq!(grant.repo, original.id);
         assert_eq!(grant.version, original.version);
         assert!(grant.allow);
+        assert_eq!(grant.permission, RepositoryPermission::Checkout);
+        let github = choice(
+            agent,
+            RepositoryChoice {
+                permission: RepositoryPermission::GithubRead,
+                ..original.clone()
+            },
+        );
+        assert_ne!(first.id, github.id);
+        assert!(
+            matches!(github.change, Change::Repository(g) if g.permission == RepositoryPermission::GithubRead)
+        );
 
         assert_ne!(first.id, choice(AgentId::allocate(), original.clone()).id);
         let mut other = original.clone();

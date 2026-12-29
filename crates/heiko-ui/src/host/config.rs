@@ -1,6 +1,13 @@
 //! Where the host keeps its files, and the repositories it lists.
 
-use heiko_ui_plugin::agents::work::RepositoryRegistration;
+use heiko_ui_plugin::{
+    agents::work::{
+        RepositoryGrantId,
+        RepositoryPermission,
+        RepositoryRegistration,
+    },
+    forge::{CloneSource, RepositoryName},
+};
 
 use super::*;
 
@@ -126,9 +133,7 @@ pub(super) struct Listed {
 pub(super) enum RepoSource {
     /// A caller supplied an existing jj repository.
     Existing,
-    Clone {
-        remote: heiko_ui_plugin::forge::RepositoryName,
-    },
+    Clone(CloneSource),
     Local {
         push: PushTo,
     },
@@ -143,13 +148,15 @@ impl RepoSource {
         }
     }
 
-    pub(super) fn forge(
-        &self,
-    ) -> Option<&heiko_ui_plugin::forge::RepositoryName> {
+    fn origin(&self) -> Option<&CloneSource> {
         match self {
-            Self::Clone { remote } => Some(remote),
+            Self::Clone(origin) => Some(origin),
             _ => None,
         }
+    }
+
+    pub(super) fn forge(&self) -> Option<&RepositoryName> {
+        Some(&self.origin()?.remote)
     }
 }
 
@@ -182,11 +189,28 @@ impl Listed {
             .filter(|_| self.source != RepoSource::Plugins)
     }
 
+    pub(super) fn checkout_grant(
+        &self,
+        agent: heiko_ui_plugin::agents::AgentId,
+    ) -> Option<RepositoryGrantId> {
+        self.access()?.checkout_grant(agent)
+    }
+
     pub(super) fn allows(
         &self,
         agent: heiko_ui_plugin::agents::AgentId,
     ) -> bool {
-        self.access().is_some_and(|access| access.allows(agent))
+        self.checkout_grant(agent).is_some()
+    }
+
+    pub(super) fn github_grant(
+        &self,
+        agent: heiko_ui_plugin::agents::AgentId,
+    ) -> Option<(&RepositoryName, RepositoryGrantId)> {
+        Some((
+            self.source.origin()?.github()?,
+            self.access()?.github_grant(agent)?,
+        ))
     }
 
     pub(super) fn describe(&self) -> Repo {
@@ -196,7 +220,7 @@ impl Listed {
             path: self.path.display().to_string(),
             kind: (self.source == RepoSource::Plugins)
                 .then(|| "plugins".to_owned()),
-            forge: self.source.forge().map(ToString::to_string),
+            origin: self.source.origin().cloned(),
             hidden: !self.registered(),
             agent_access: self.access().cloned(),
             ..Repo::default()
@@ -224,6 +248,17 @@ impl Repositories {
 
     pub(super) fn entries(&self) -> &[Listed] {
         &self.0
+    }
+    pub(super) fn github_repos(
+        &self,
+        agent: heiko_ui_plugin::agents::AgentId,
+    ) -> Vec<RepositoryName> {
+        self.entries()
+            .iter()
+            .filter_map(|repo| {
+                repo.github_grant(agent).map(|(remote, _)| remote.clone())
+            })
+            .collect()
     }
     pub(super) fn repo(&self, name: &str) -> Option<&Listed> {
         self.0.iter().find(|repo| repo.name == name)
@@ -330,8 +365,14 @@ impl Repositories {
         &mut self,
         change: &heiko_ui_plugin::agents::work::RepositoryGrant,
     ) -> anyhow::Result<()> {
-        self.editable(&change.repo)?
-            .registration
+        let repo = self.editable(&change.repo)?;
+        if change.permission == RepositoryPermission::GithubRead {
+            anyhow::ensure!(
+                repo.source.origin().and_then(CloneSource::github).is_some(),
+                "GitHub access requires a GitHub clone"
+            );
+        }
+        repo.registration
             .as_mut()
             .ok_or_else(|| anyhow::anyhow!("Repository removed"))?
             .apply(change)
@@ -426,7 +467,126 @@ impl StoredSettings {
 
 #[cfg(test)]
 mod tests {
+    use heiko_ui_plugin::{
+        agents::{AgentId, work::RepositoryGrant},
+        forge::ForgeId,
+    };
+
     use super::*;
+
+    #[test]
+    fn github_read_is_independent_revocable_and_bound_to_one_registration() {
+        let agent = AgentId::allocate();
+        let other = AgentId::allocate();
+        let source = RepoSource::Clone(CloneSource {
+            forge: ForgeId::try_from("github".to_owned()).unwrap(),
+            remote: "acme/core".parse().unwrap(),
+        });
+        let mut list = Repositories::default();
+        let path = Path::new("core");
+        let view = list.register(path, source.clone()).unwrap();
+        let id = &view.id;
+        let grant = |list: &Repositories, permission, allow| {
+            let repo = list.repo_by_id(id).unwrap();
+            let choice =
+                repo.access().unwrap().github_choice(id, "acme/core", agent);
+            RepositoryGrant {
+                agent,
+                repo: id.clone(),
+                version: choice.version,
+                permission,
+                allow,
+            }
+        };
+        let check = |list: &Repositories, checkout, github| {
+            let repo = list.repo_by_id(id).unwrap();
+            assert_eq!(repo.allows(agent), checkout);
+            let expected = source.forge().filter(|_| github).cloned();
+            assert_eq!(list.github_repos(agent), expected.as_slice());
+            assert!(list.github_repos(other).is_empty());
+        };
+        check(&list, false, false);
+        let read = grant(&list, RepositoryPermission::GithubRead, true);
+        let wire = minicbor::to_vec(&read).unwrap();
+        assert_eq!(minicbor::decode::<RepositoryGrant>(&wire).unwrap(), read);
+        list.grant(&read).unwrap();
+        list = serde_json::from_value(serde_json::to_value(&list).unwrap())
+            .unwrap();
+        check(&list, false, true);
+        let observed =
+            list.repo_by_id(id).unwrap().github_grant(agent).unwrap().1;
+        list.grant(&grant(&list, RepositoryPermission::Checkout, true))
+            .unwrap();
+        check(&list, true, true);
+        assert_eq!(
+            list.repo_by_id(id).unwrap().github_grant(agent).unwrap().1,
+            observed
+        );
+        let checkout =
+            list.repo_by_id(id).unwrap().checkout_grant(agent).unwrap();
+        list.grant(&grant(&list, RepositoryPermission::GithubRead, false))
+            .unwrap();
+        check(&list, true, false);
+        list.grant(&grant(&list, RepositoryPermission::GithubRead, true))
+            .unwrap();
+        assert_ne!(
+            list.repo_by_id(id).unwrap().github_grant(agent).unwrap().1,
+            observed
+        );
+        list.grant(&grant(&list, RepositoryPermission::GithubRead, false))
+            .unwrap();
+        assert!(list.grant(&read).is_err());
+        assert_eq!(
+            list.repo_by_id(id).unwrap().checkout_grant(agent),
+            Some(checkout)
+        );
+        list.grant(&grant(&list, RepositoryPermission::Checkout, false))
+            .unwrap();
+        list.grant(&grant(&list, RepositoryPermission::Checkout, true))
+            .unwrap();
+        assert_ne!(
+            list.repo_by_id(id).unwrap().checkout_grant(agent),
+            Some(checkout)
+        );
+        let stale = grant(&list, RepositoryPermission::GithubRead, true);
+        list.hide(id, view.agent_access.unwrap().registration)
+            .unwrap();
+        list.register(path, source.clone()).unwrap();
+        assert!(list.grant(&stale).is_err());
+        check(&list, false, false);
+    }
+
+    #[test]
+    fn forged_github_grants_fail_even_for_local_push_targets() {
+        let agent = AgentId::allocate();
+        for source in [
+            RepoSource::Existing,
+            RepoSource::Clone(CloneSource {
+                forge: ForgeId::try_from("another".to_owned()).unwrap(),
+                remote: "acme/core".parse().unwrap(),
+            }),
+            RepoSource::Local {
+                push: PushTo::Forge("acme/core".parse().unwrap()),
+            },
+            RepoSource::Plugins,
+        ] {
+            let mut list = Repositories::default();
+            let view = list.register(Path::new("core"), source).unwrap();
+            let repo = list.repo_by_id(&view.id).unwrap();
+            let access = repo.registration.as_ref().unwrap();
+            let forged = RepositoryGrant {
+                agent,
+                version: access.choice(&view.id, &view.name, agent).version,
+                permission: RepositoryPermission::GithubRead,
+                repo: view.id.clone(),
+                allow: true,
+            };
+            let original = list.clone();
+            assert!(list.grant(&forged).is_err());
+            assert_eq!(list, original);
+            assert!(list.github_repos(agent).is_empty());
+        }
+    }
 
     #[test]
     fn stored_preferences_require_complete_current_sections() {
@@ -456,12 +616,22 @@ mod tests {
      {
         let mut list = Repositories::default();
         let path = Path::new("source");
-        let source = RepoSource::Clone {
+        let source = RepoSource::Clone(CloneSource {
+            forge: ForgeId::try_from("github".to_owned()).unwrap(),
             remote: "me/source".parse().unwrap(),
-        };
+        });
         let first = list.register(path, source.clone()).unwrap();
         let saved = list.clone();
         assert!(list.register(path, RepoSource::Plugins).is_err());
+        let other = RepoSource::Clone(CloneSource {
+            forge: ForgeId::try_from("another".to_owned()).unwrap(),
+            remote: "me/source".parse().unwrap(),
+        });
+        assert!(list.register(path, other).is_err());
+        let wire = minicbor::to_vec(&first).unwrap();
+        let projected = minicbor::decode::<Repo>(&wire).unwrap();
+        let origin = projected.origin.unwrap();
+        assert_eq!(origin.github().unwrap().as_str(), "me/source");
         assert_eq!(list, saved);
         assert_eq!(list.register(path, source).unwrap(), first);
         assert_eq!(list, saved);

@@ -180,7 +180,10 @@ fn a_message_can_build_and_reopen_an_app_without_a_repository() {
 
 #[test]
 fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
-    use heiko_ui_plugin::agents::work::RepositoryGrant;
+    use heiko_ui_plugin::agents::work::{
+        RepositoryGrant,
+        RepositoryPermission,
+    };
 
     let home = tempfile::tempdir().unwrap();
     let remote = tempfile::tempdir().unwrap();
@@ -206,6 +209,7 @@ fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
         let selected = choice(&host, milo);
         assert!(!selected.granted);
         let grant = RepositoryGrant {
+            permission: RepositoryPermission::Checkout,
             agent: milo,
             repo: selected.id,
             version: selected.version,

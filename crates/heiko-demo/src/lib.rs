@@ -670,7 +670,10 @@ pub fn catalog() -> Catalog {
         r.agent_access = Some(Default::default());
         r.open_prs = prs;
         r.trunk = trunk.map(str::to_owned);
-        r.forge = Some(format!("cfcosta/{name}"));
+        r.origin = Some(heiko_ui_plugin::forge::CloneSource {
+            forge: "github".to_owned().try_into().unwrap(),
+            remote: format!("cfcosta/{name}").parse().unwrap(),
+        });
         r
     };
     Catalog {
