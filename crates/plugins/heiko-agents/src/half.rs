@@ -302,13 +302,10 @@ impl Agents {
                 key,
                 brief,
                 app,
-            } => {
-                json!(
-                    self.handoff(actor, to.as_str(), key, brief, app)
-                        .await
-                        .map_err(|e| format!("{e:#}"))?
-                )
-            }
+            } => self
+                .handoff(actor, to.as_str(), key, brief, app)
+                .await
+                .map_err(|e| format!("{e:#}"))?,
             Command::Reply { request, summary } => {
                 self.send_answer(
                     actor,
@@ -319,13 +316,10 @@ impl Agents {
                 .map_err(|e| format!("{e:#}"))?;
                 json!({"submitted":true})
             }
-            Command::Receipt { key } => {
-                json!(
-                    self.receipt(agent, &key)
-                        .await
-                        .map_err(|e| format!("{e:#}"))?
-                )
-            }
+            Command::Receipt { key } => self
+                .receipt(agent, &key)
+                .await
+                .map_err(|e| format!("{e:#}"))?,
             Command::Schedule { plan } => {
                 let made = self.schedule(agent, plan).await?;
                 let s = made.scheduled;

@@ -704,9 +704,8 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
     })
 }
 
-// The tracker output is in a separate SQLite store. Reopen with the last
-// sender snapshot from *before* the acknowledgement, leaving the recipient
-// and its board untouched, then replay the request.
+// Fail the work commit after the tracker has filed the issue. Then lose
+// the acknowledgement after the recipient actually consumed the event.
 #[test]
 fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
     use heiko_ui_plugin::agents::{AgentsControl, Command};
@@ -736,8 +735,21 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
     assert!(block_on_io(control.call(Actor::direct(to), receipt())).is_err());
     assert!(f.tick_past_window().is_empty());
     assert_eq!(call(receipt()).unwrap(), first);
-    let before = f.home.path().join(format!("state/agents/{from}.json"));
-    let pending = std::fs::read(&before).unwrap();
+    let db = block_on_io(
+        sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(f.home.path().join("state/work/work.sqlite")),
+            ),
+    )
+    .unwrap();
+    let fault = |sql: &'static str| {
+        block_on_io(sqlx::raw_sql(sql).execute(&db)).unwrap();
+    };
+    fault(
+        "CREATE TRIGGER lose_filing BEFORE INSERT ON pending BEGIN SELECT RAISE(ABORT,'interrupted'); END;",
+    );
     f.act(
         AgentAction::Rename("moved".to_owned().try_into().unwrap())
             .for_agent(to),
@@ -752,6 +764,11 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
     assert!(call(command("Fix login")).is_err());
     f.act(AgentAction::Delivery(DeliveryControl::Resume).for_agent(to))
         .unwrap();
+    block_on_io(f.agents.tick());
+    assert_eq!(call(receipt()).unwrap(), first);
+    assert_eq!(f.agent("moved").queued, 0);
+    fault("DROP TRIGGER lose_filing;
+           CREATE TRIGGER lose_ack BEFORE DELETE ON pending BEGIN SELECT RAISE(IGNORE); END;");
     block_on_io(f.agents.tick());
     let answer = call(receipt()).unwrap();
     assert_eq!(answer["recipient"], json!(to));
@@ -769,7 +786,15 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
     assert_ne!(turns[0].actor.id, other);
     drop(f.agents);
 
-    std::fs::write(&before, pending).unwrap();
+    let pending = || {
+        block_on_io(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM pending")
+                .fetch_one(&db),
+        )
+        .unwrap()
+    };
+    assert_eq!(pending(), 1);
+    fault("DROP TRIGGER lose_ack;");
     let restored = block_on_io(f.host.open(f.home.path(), f.clock.clone()));
     for _ in 0..2 {
         f.clock.advance(60);
@@ -778,5 +803,6 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
     let replay =
         block_on_io(restored.downgrade().call(actor, receipt())).unwrap();
     assert_eq!(replay, answer);
+    assert_eq!(pending(), 0);
     assert!(f.host.conversation.turns.lock().unwrap().is_empty());
 }

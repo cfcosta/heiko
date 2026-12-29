@@ -55,10 +55,10 @@ pub(crate) mod talk;
 mod apps;
 mod changes;
 mod jobs;
-pub(crate) mod outbox;
 mod polling;
 mod resources;
 mod watchers;
+mod work;
 use jobs::Jobs;
 use watchers::Watch;
 
@@ -98,6 +98,7 @@ struct Inner {
     env: Arc<dyn Env>,
     clock: Arc<dyn Clock>,
     store: Arc<Store>,
+    work: work::WorkStore,
     /// The tokens each agent used today, as last counted, and when.
     used: std::sync::Mutex<BTreeMap<AgentId, Usage>>,
     /// At most one negative receipt per agent, never persisted across restart.
@@ -214,6 +215,7 @@ impl Agents {
     ) -> anyhow::Result<Self> {
         let roster = Roster::open(dir.join("roster.json")).await?;
         let store = Arc::new(Store::at(dir.join("agents")));
+        let work = work::WorkStore::open(&dir.join("work")).await?;
         let refresher = env.clone();
         let registry = Registry::at(
             dir.join("packages"),
@@ -232,6 +234,7 @@ impl Agents {
                 env,
                 clock,
                 store,
+                work,
                 used: std::sync::Mutex::default(),
                 missed: Default::default(),
                 polling: Jobs::default(),
@@ -376,6 +379,7 @@ impl Agents {
         }
         changed |= self.dispatch_work(name, now).await?;
         changed |= self.collect_changes(name, now).await?;
+        changed |= self.deliver_work(name).await?;
         let since = clock::midnight(self.0.clock.as_ref(), now);
         let old = self.usage(name, since);
         let current = old.as_ref().filter(|sample| {
@@ -750,7 +754,15 @@ impl Agents {
                     (Vec::new(), Some(format!("Cannot load apps: {error}")))
                 }
             };
+            let work_error = match self.0.work.handoffs(name).await {
+                Ok(orders) => {
+                    handoffs.extend(orders);
+                    None
+                }
+                Err(error) => Some(format!("Cannot load handoffs: {error:#}")),
+            };
             let error = inbox_error
+                .or(work_error)
                 .or(apps_error)
                 .or(usage_error)
                 .or_else(|| read.error().map(str::to_owned));
@@ -769,7 +781,6 @@ impl Agents {
                     .collect()
             });
             let scheduled = kept.timers();
-            handoffs.extend(kept.transfers.handoffs(name));
             agents.push(Agent {
                 apps,
                 chat: kept.chat.clone(),

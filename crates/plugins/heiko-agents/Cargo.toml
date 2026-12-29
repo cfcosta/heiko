@@ -20,6 +20,7 @@ host = [
   "dep:heiko-ui-client",
   "dep:sha2",
   "dep:hex",
+  "dep:sqlx",
   "dep:tokio",
   "dep:tokio-util",
   "dep:which",
@@ -53,6 +54,7 @@ heiko-net = { workspace = true, optional = true }
 # What an `mcp` trigger read last, as a digest.
 sha2 = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
+sqlx = { workspace = true, optional = true, features = ["json"] }
 tokio = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 which = { workspace = true, optional = true }

@@ -43,7 +43,8 @@ pub struct Kept {
     /// Each checkout waits here until its outcome joins the Inbox.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) checkouts: Vec<Checkout>,
-    pub(crate) transfers: crate::agents::outbox::Transfers,
+    /// Highest consecutive work delivery saved with this Inbox.
+    pub(crate) delivered_work: i64,
     pub(crate) cursors: crate::registry::Cursors,
     /// When each trigger last fired, by trigger.
     pub fired: BTreeMap<String, i64>,
