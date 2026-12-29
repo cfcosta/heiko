@@ -508,8 +508,10 @@ impl ClientSurface for AppSurface {
             return false;
         };
         let mut session: Session = host.local_ui(NAME, &key);
-        if !matches!(session.state(), State::Form {save} if matches!(save.receipt(request),Some(Release::Export(_))))
-        {
+        if !matches!(
+            session.state().submission().receipt(request),
+            Some(Release::Export(_))
+        ) {
             return false;
         }
         if let Effect::Save(document) = session::step(

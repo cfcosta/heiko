@@ -10,7 +10,7 @@ use heiko_ui_plugin::client_surface::{
 };
 use serde::{Deserialize, Serialize};
 use statig::{
-    Outcome::{self, Handled, Transition},
+    Outcome::{self, Handled, Super, Transition},
     blocking::StateMachine,
     state_machine,
 };
@@ -80,8 +80,67 @@ fn send(effect: &mut Effect, act: Act, release: Release) -> Outcome<State> {
     visibility = "pub(super)"
 )]
 impl Panel {
-    #[state]
+    #[state(superstate = "receiving")]
     fn form(
+        save: &mut Save,
+        event: &Event<'_>,
+        context: &mut Effect,
+    ) -> Outcome<State> {
+        match event {
+            _ if save.pending() => Super,
+            Event::Select(page) => {
+                *context = Effect::Select((*page).clone());
+                Handled
+            }
+            Event::Invalid(reason) if save.request().is_none() => {
+                Transition(State::form(Save::failed(reason)))
+            }
+            Event::Press(agent, submit, drafts) => send(
+                context,
+                AgentAction::SubmitApp(submit.clone()).for_agent(*agent),
+                Release::Fields(drafts.clone()),
+            ),
+            Event::Export(agent, export) => send(
+                context,
+                AgentAction::ExportApp(export.clone()).for_agent(*agent),
+                Release::Export(export.target.app.clone()),
+            ),
+            Event::AskToRestore(version) => {
+                Transition(State::confirming(*version, std::mem::take(save)))
+            }
+            _ => Super,
+        }
+    }
+
+    #[state(superstate = "receiving")]
+    fn confirming(
+        version: &mut ViewVersion,
+        save: &mut Save,
+        event: &Event<'_>,
+        context: &mut Effect,
+    ) -> Outcome<State> {
+        match event {
+            Event::Cancel => Transition(State::form(std::mem::take(save))),
+            Event::Restore(agent, target) if target.version == *version => {
+                send(
+                    context,
+                    AgentAction::RevertApp(target.clone()).for_agent(*agent),
+                    Release::Fields(Vec::new()),
+                )
+            }
+            Event::Restore(..) if save.request().is_none() => {
+                Transition(State::form(Save::failed(
+                    "This app changed. Review it again before restoring.",
+                )))
+            }
+            Event::Restore(..) => Transition(State::form(std::mem::take(save))),
+            _ => Super,
+        }
+    }
+
+    // Changing tabs or opening a confirmation never supersedes a send.
+    #[superstate]
+    fn receiving(
         save: &mut Save,
         event: &Event<'_>,
         context: &mut Effect,
@@ -119,60 +178,20 @@ impl Panel {
                 });
                 Transition(State::form(Save::tracking(NAME, local, None)))
             }
-            _ if save.pending() => Handled,
-            Event::Select(page) => {
-                *context = Effect::Select((*page).clone());
-                Transition(State::form(Save::default()))
-            }
-            Event::Invalid(reason) => {
-                Transition(State::form(Save::failed(reason)))
-            }
-            Event::Press(agent, submit, drafts) => send(
-                context,
-                AgentAction::SubmitApp(submit.clone()).for_agent(*agent),
-                Release::Fields(drafts.clone()),
-            ),
-            Event::Export(agent, export) => send(
-                context,
-                AgentAction::ExportApp(export.clone()).for_agent(*agent),
-                Release::Export(export.target.app.clone()),
-            ),
-            Event::AskToRestore(version) => {
-                Transition(State::confirming(*version))
-            }
-            _ => Handled,
-        }
-    }
-
-    #[state]
-    fn confirming(
-        version: &mut ViewVersion,
-        event: &Event<'_>,
-        context: &mut Effect,
-    ) -> Outcome<State> {
-        match event {
-            Event::Cancel => Transition(State::form(Save::default())),
-            Event::Restore(agent, target) if target.version == *version => {
-                send(
-                    context,
-                    AgentAction::RevertApp(target.clone()).for_agent(*agent),
-                    Release::Fields(Vec::new()),
-                )
-            }
-            Event::Restore(..) => Transition(State::form(Save::failed(
-                "This app changed. Review it again before restoring.",
-            ))),
             _ => Handled,
         }
     }
 }
 
 impl State {
-    fn request(&self) -> Option<OperationId> {
+    pub(super) fn submission(&self) -> &Save {
         match self {
-            State::Form { save } => save.request(),
-            State::Confirming { .. } => None,
+            State::Form { save } | State::Confirming { save, .. } => save,
         }
+    }
+
+    fn request(&self) -> Option<OperationId> {
+        self.submission().request()
     }
 }
 
@@ -205,10 +224,11 @@ fn resync_during_a_local_file_dialog_keeps_waiting_for_its_own_result() {
     use heiko_ui_plugin::client_surface::submission::Resolution;
     let mut session = Session::default();
     let mut effect = Effect::None;
-    let export = serde_json::from_value(serde_json::json!({
+    let export: Export = serde_json::from_value(serde_json::json!({
         "target":{"app":"stock","version":"0199b283-f06a-722b-8c75-476700ee0200"},
         "page":1,"download":1
     })).unwrap();
+    let version = export.target.version;
     session.handle_with_context(
         &Event::Export(AgentId::allocate(), export),
         &mut effect,
@@ -227,6 +247,12 @@ fn resync_during_a_local_file_dialog_keeps_waiting_for_its_own_result() {
     assert_eq!(session.state().request(), Some(remote));
     let mut session: Session =
         serde_json::from_value(serde_json::to_value(session).unwrap()).unwrap();
+    let other = Label::try_from("Orders".to_string()).unwrap();
+    session.handle_with_context(&Event::Select(&other), &mut effect);
+    assert!(matches!(effect, Effect::Select(ref title) if title == &other));
+    assert_eq!(session.state().request(), Some(remote));
+    session.handle_with_context(&Event::AskToRestore(version), &mut effect);
+    assert_eq!(session.state().request(), Some(remote));
     let table = serde_json::json!({"columns":["Item"],"rows":[["Pen"]]});
     session.handle_with_context(&Event::Table(remote, &table), &mut effect);
     let Effect::Save(dialog) = effect else {
