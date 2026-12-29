@@ -233,7 +233,7 @@ local function start_chat(model, at, id, opts)
 end
 
 -- Why a run with no issue has no move of its own to propose (ADR 0075).
-local NO_ISSUE = "this run works on no issue: name the issue to move by its id, or open this run's with issue_open once its work changes code"
+local NO_ISSUE = "this run works on no issue: name the issue to move by its id"
 
 local function string_list(desc)
 	return { type = "array", items = { type = "string" }, description = desc }
@@ -428,7 +428,10 @@ local tools = {
 			local all = issues.all(store)
 			local id = opt(args.id) or issues.of_run(store, env.run.id)
 			if id == nil then
-				return { none = "this run works on no issue yet: open one with issue_open once its work turns to changing code" }
+				local hint = if opt(env.run.checkout)
+					then "Use issue_open when changing code in this checkout."
+					else "Use issue_show with an id to read a specific issue."
+				return { none = "this run works on no issue yet. " .. hint }
 			end
 			return { issue = whole(all, issues.find(all, id), issues.move_of(store, id)) }
 		end,
@@ -478,7 +481,7 @@ local tools = {
 			line = { type = "string" },
 			undo = object({ forget = ID }, { "forget" }),
 		}, { "issue", "line", "undo" }),
-		description = "File a persistent local issue. Work discovered during this session links back to its current issue. Use blocked_by for prerequisites and issue_dispatch to ask someone to start work.",
+		description = "File a local issue without assigning this run. Use this for new work that needs a separate checkout. Discoveries link back to the current issue. Use blocked_by for prerequisites.",
 		parameters = object({
 			title = { type = "string" },
 			description = { type = "string", description = "Markdown." },
@@ -545,7 +548,7 @@ local tools = {
 	},
 	issue_open = {
 		kind = "change",
-		description = "Opens this run's issue, once its work turns to changing code: the title names the work, the description says what you found (the root cause, and what you will change). It is yours, made in this run, In progress, with this run as its run. With id instead, this run joins that issue, when one there is fits the work. Investigating needs no issue; a run has one.",
+		description = "For code changes in this checkout, open an issue with a title or join one by id. This assigns the current run and prevents a separate checkout. Never use in an agent Inbox. Investigation needs no issue.",
 		parameters = object({
 			id = { type = "string", description = "An issue there is, to join instead of opening a new one." },
 			title = { type = "string", description = "A short line that names the work." },

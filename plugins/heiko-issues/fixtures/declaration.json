@@ -65,7 +65,7 @@
     },
     {
       "name": "issue_create",
-      "description": "File a persistent local issue. Work discovered during this session links back to its current issue. Use blocked_by for prerequisites and issue_dispatch to ask someone to start work.",
+      "description": "File a local issue without assigning this run. Use this for new work that needs a separate checkout. Discoveries link back to the current issue. Use blocked_by for prerequisites.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -283,7 +283,7 @@
     },
     {
       "name": "issue_open",
-      "description": "Opens this run's issue, once its work turns to changing code: the title names the work, the description says what you found (the root cause, and what you will change). It is yours, made in this run, In progress, with this run as its run. With id instead, this run joins that issue, when one there is fits the work. Investigating needs no issue; a run has one.",
+      "description": "For code changes in this checkout, open an issue with a title or join one by id. This assigns the current run and prevents a separate checkout. Never use in an agent Inbox. Investigation needs no issue.",
       "parameters": {
         "additionalProperties": false,
         "properties": {

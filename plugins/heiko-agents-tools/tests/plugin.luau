@@ -117,6 +117,35 @@ t.case("schedule, scheduled, and unschedule format local times", function()
 	t.equal(run:tool("unschedule", { name = "recheck" }), "Nothing is scheduled as `recheck`.")
 end)
 
+t.case("a checkout uses the granted repository ID and returns the host's change", function()
+	local run = agent_run({
+		repositories = function(args)
+			t.equal(args, {})
+			return { repositories = { { id = "repo-a", name = "api" } } }
+		end,
+		change = function(args)
+			t.equal(args, { issue = "is-abc1", repository = "repo-a" })
+			return { run = "run-change", issue = args.issue, repository = args.repository }
+		end,
+	})
+	local repo = run:tool("agent_repositories", {}).repositories[1]
+	t.equal(repo.name, "api")
+	local change = run:tool("agent_change", { issue = "is-abc1", repository = repo.id })
+	t.equal(change, { run = "run-change", issue = "is-abc1", repository = "repo-a" })
+end)
+
+t.case("agent_change reports a refused checkout without starting other work", function()
+	local run = agent_run({
+		change = function()
+			error("Issue is blocked", 0)
+		end,
+	})
+	local ok, why = pcall(run.tool, run, "agent_change", { issue = "is-abc1", repository = "repo-a" })
+	t.equal(ok, false)
+	t.contains(tostring(why), "Issue is blocked")
+	t.equal(#run.agents, 1)
+end)
+
 t.case("a handoff sends the explicit brief and reads the host receipt", function()
 	local brief = { title = "Fix login", criteria = { "Reject expired tokens" } }
 	local run = agent_run({

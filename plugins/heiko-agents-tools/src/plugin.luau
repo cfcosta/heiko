@@ -35,13 +35,19 @@ return heiko.plugin({
 	audience = "agent",
 	uses = { agents = true, files = { { "skills", write = true } } },
 
-	start = function()
+	start = function(_, _, env)
+		local work = if heiko.values.opt(env.run.checkout)
+			then "Work in this checkout. Read your assigned issue with tools.issue_show({}) and report results on it."
+			else "Only your Inbox can start a requested code change. Reuse a ready issue with no runs or file one with issue_create. "
+				.. "Never use issue_open in the Inbox. Match the requested repository in agent_repositories before calling agent_change. "
+				.. "In a direct chat, ask the person to send the request to your Inbox."
 		return heiko.start({ instructions = [[
-Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-agents for triggers and delegation.
+Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-agents for triggers, delegation and repository work.
 - Find draft app IDs with tools.workspace_list({}).apps. Read copied apps with tools.workspace_read({app=id}) and your program with tools.workspace_read({}).
 - Test and publish draft.change directly, or save edits first with tools.workspace_save(draft) and use its change. Saving alone leaves the live version running. Publish requested apps before testing a program that polls them.
 - Use tools.save_skill for procedures, tools.memory_context for your brief, tools.agent_peers to find teammates and tools.agent_handoff to delegate.
-- Return work with tools.agent_reply and the event's request. Use tools.app_propose for shared apps.]] })
+- Return work with tools.agent_reply and the event's request. Use tools.app_propose for shared apps.
+- ]] .. work })
 	end,
 
 	tools = {
@@ -161,6 +167,42 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 					table.insert(lines, "- " .. tostring(notice.id) .. " · " .. kind .. " · " .. tostring(notice.text) .. suffix)
 				end
 				return table.concat(lines, "\n")
+			end,
+		},
+
+		agent_repositories = {
+			kind = "look",
+			description = "Inbox only. List repositories the person granted you. Use the returned ID with agent_change.",
+			parameters = author.empty,
+			output_schema = author.object({
+				repositories = {
+					type = "array",
+					items = author.object({
+						id = { type = "string" },
+						name = { type = "string" },
+					}, { "id", "name" }),
+				},
+			}, { "repositories" }),
+			call = function()
+				return heiko.await(cmd.agents.repositories({}))
+			end,
+		},
+
+		agent_change = {
+			kind = "change",
+			description = "Inbox only. Start one checkout for a ready, unblocked local issue with no runs. File new work with issue_create. "
+				.. "Retry the same issue and repository to recover its run ID. No shell or push. Follow results with issue_show.",
+			parameters = author.object({
+				issue = { type = "string", description = "Your local issue ID." },
+				repository = { type = "string", description = "Exact repository ID from agent_repositories." },
+			}, { "issue", "repository" }),
+			output_schema = author.object({
+				run = { type = "string" },
+				issue = { type = "string" },
+				repository = { type = "string" },
+			}, { "run", "issue", "repository" }),
+			call = function(args)
+				return heiko.await(cmd.agents.change(args))
 			end,
 		},
 

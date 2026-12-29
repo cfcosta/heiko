@@ -1,6 +1,6 @@
 ---
 name: heiko-agents
-description: Set up or revise how a named Heiko agent works across sessions. Load before changing triggers, adding a recurring check, or delegating work to a teammate.
+description: Set up or revise how a named Heiko agent works across sessions. Load before starting a checkout for an issue, changing triggers, adding a recurring check, or delegating work to a teammate.
 ---
 
 # Working as a named agent
@@ -8,6 +8,20 @@ description: Set up or revise how a named Heiko agent works across sessions. Loa
 Your identity, inbox, local issues, programs and apps survive the conversation. A work session can end when its job is done. Heiko listens for events between sessions while the host runs.
 
 Start with the outcome. Use a timer for a fixed reminder and a poll for a reminder that depends on current data. If the person wants you to respond to new events, write a trigger. If they want to work with records or buttons, load the `heiko-apps` skill. Acquire a checkout only for work that needs one.
+
+## Work on a repository issue
+
+Only your Inbox can start a checkout. In a direct chat, ask the person to send the code request to your Inbox. In an existing change, read the assignment with `tools.issue_show({})` and work in that checkout.
+
+For a requested code change in your Inbox, use Codemode.
+
+1. Find matching work with `issue_ready` and check its scope with `issue_show({id = issueId})`. It must be ready, unblocked and have no runs. For new work, use `issue_create` with a title, description and criteria. Keep the returned `issue.id`. Never use `issue_open` here. It assigns the Inbox to the issue and prevents checkout.
+2. Match the requested repository by name in `tools.agent_repositories({}).repositories`. If the target is unclear, ask which repository. If missing, ask the person to grant it in Agent settings.
+3. Use the matched entry's exact ID in `tools.agent_change({issue = issue.id, repository = repo.id})`.
+
+The result identifies the run, issue and repository. Each issue can start one change. Retry with the same two IDs to recover the same run. The checkout is a separate session under your name. It can edit files and commit locally, with no shell, automatic push or implicit credentials.
+
+Follow results with `tools.issue_show({id = issue.id})`. Direct the person to the linked change to review it and decide whether to publish.
 
 ## Your workspace
 
