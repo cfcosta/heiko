@@ -133,9 +133,7 @@ impl ResolvedBody {
     }
 
     #[cfg(test)]
-    fn into_fallback(
-        self,
-    ) -> Option<FallbackSummary> {
+    fn into_fallback(self) -> Option<FallbackSummary> {
         match self {
             Self::Collapsible {
                 content: StepBody::Fallback(summary),
@@ -1227,9 +1225,14 @@ mod tests {
         assert_eq!(receipt.plugin_owner(), None);
     }
 
-    fn project(state: &RuneShellState, card: &ToolCard) -> (TranscriptToolRow, BTreeMap<String, ToolSlot>) {
+    fn project(
+        state: &RuneShellState,
+        card: &ToolCard,
+    ) -> (TranscriptToolRow, BTreeMap<String, ToolSlot>) {
         let run = RunView::new(RunId("run-1".into()), "test", "coder", "m");
-        let scope = state.with_workspace(|ws| scoped_plugin::Scope::new(state, ws.route().clone(), ws.owner));
+        let scope = state.with_workspace(|ws| {
+            scoped_plugin::Scope::new(state, ws.route().clone(), ws.owner)
+        });
         let mut tools = TranscriptTools::new(scope, run.id.clone());
         let row = project_tool(state, &run.info(), card, Some(&mut tools));
         (row, tools.slots)
@@ -1264,7 +1267,11 @@ mod tests {
         };
 
         let (collapsed, collapsed_slots) = project(&state, &card);
-        assert!(collapsed.has_body && !collapsed.expanded && collapsed.fallback.is_none());
+        assert!(
+            collapsed.has_body
+                && !collapsed.expanded
+                && collapsed.fallback.is_none()
+        );
         assert!(matches!(
             collapsed_slots.get("native/tool-receipt/call-fb"),
             Some(ToolSlot::Receipt {

@@ -5,8 +5,6 @@
 
 use std::collections::BTreeSet;
 
-use crate::details::CommandStatus;
-
 use heiko_agent::tool::RunId;
 use heiko_ui_data::{format::size as format_bytes, theme::ToolKind};
 use heiko_ui_plugin::{
@@ -48,6 +46,7 @@ use super::{
     },
     listing::DirListing,
 };
+use crate::details::CommandStatus;
 
 const UI_NAMESPACE: &str = "heiko-tool-output";
 const PAGE_PREFIX: &str = "page:";
@@ -536,7 +535,9 @@ enum ParsedCall {
     },
 }
 
-fn command_status(data: &CallData) -> Result<Option<CommandStatus>, &'static str> {
+fn command_status(
+    data: &CallData,
+) -> Result<Option<CommandStatus>, &'static str> {
     if let Some(details) = data.later.as_ref().and_then(Later::ended) {
         return match CommandStatus::parse(details)? {
             end @ CommandStatus::Exited { .. } => Ok(Some(end)),
@@ -596,7 +597,13 @@ impl ParsedCall {
 
         let status = match command_status(data) {
             Ok(status) => status,
-            Err(reason) => return Self::Unavailable { subject, process_id: arg_pid, reason },
+            Err(reason) => {
+                return Self::Unavailable {
+                    subject,
+                    process_id: arg_pid,
+                    reason,
+                };
+            }
         };
         let process_id = status.and_then(CommandStatus::process).or(arg_pid);
         Self::Ready(ParsedTool::Command(ParsedCommand {
@@ -907,7 +914,8 @@ impl ParsedCommand {
             } else {
                 TreeTone::Good
             };
-            let mut receipt = vec![Receipt::stamp(format!("exit {code}"), tone)];
+            let mut receipt =
+                vec![Receipt::stamp(format!("exit {code}"), tone)];
             receipt.push(Receipt::measure(took(elapsed_ms)));
             return Step {
                 receipt,
@@ -915,25 +923,26 @@ impl ParsedCommand {
                 ..base
             };
         }
-    
+
         let mut lines = self.output_lines;
-    
+
         if self.result_text.is_none()
             || matches!(self.status, Some(CommandStatus::Running { .. }))
         {
             let mut receipt = Vec::new();
             if self.kind == CommandKind::WriteStdin {
                 if let Some(res) = self.result_text.as_deref() {
-                    let out = res
-                        .split_once("\n\n[process")
-                        .map_or(res, |(o, _)| o);
+                    let out =
+                        res.split_once("\n\n[process").map_or(res, |(o, _)| o);
                     let n = match out {
                         "(no new output)" | "(no output)" => 0,
                         o => o.lines().count(),
                     };
                     receipt.push(Receipt::count(n, "new line"));
                 }
-            } else if let Some(CommandStatus::Running { process: pid, .. }) = self.status
+            } else if let Some(CommandStatus::Running {
+                process: pid, ..
+            }) = self.status
             {
                 receipt.push(Receipt::measure(format!("process {pid}")));
             }
@@ -942,11 +951,14 @@ impl ParsedCommand {
                 body: (!lines.is_empty()).then(|| Body::output(lines)),
                 going: self.kind == CommandKind::ExecCommand
                     && !self.has_later
-                    && matches!(self.status, Some(CommandStatus::Running { .. })),
+                    && matches!(
+                        self.status,
+                        Some(CommandStatus::Running { .. })
+                    ),
                 ..base
             };
         }
-    
+
         let code = match self.status {
             Some(CommandStatus::Exited { exit_code, .. }) => Some(exit_code),
             _ => None,
@@ -981,10 +993,11 @@ impl ParsedCommand {
         if let Some(c) = code {
             foot.push(format!("exit {c}"));
         }
-        if let Some(CommandStatus::Exited { elapsed_ms: ms, .. }) = self.status {
+        if let Some(CommandStatus::Exited { elapsed_ms: ms, .. }) = self.status
+        {
             foot.push(format!("{:.1} s", ms as f64 / 1000.0));
         }
-    
+
         Step {
             receipt,
             body: (!lines.is_empty()).then(|| Body::Output {
@@ -1668,7 +1681,10 @@ mod tests {
         // A successful foreground command has no host-supplied footer.
         // Preserve even program output that looks like an exit message.
         assert_eq!(cards_json[0]["lines"].as_array().unwrap().len(), 3);
-        assert_eq!(cards_json[0]["lines"][2]["text"], "Command exited with code 0");
+        assert_eq!(
+            cards_json[0]["lines"][2]["text"],
+            "Command exited with code 0"
+        );
         assert_eq!(cards_json[0]["foot"], json!(["exit 0", "1.5 s"]));
         assert_eq!(cards_json[0]["copy_allowed"], true);
         assert!(cards_json[0].get("unavailable_reason").is_none());
@@ -1715,7 +1731,9 @@ mod tests {
             json!({"cmd": "sleep 5", "notify": true}),
             ok_result(
                 "started",
-                Some(json!({"term": {"status": "running", "process": 9, "elapsedMs": 1}})),
+                Some(
+                    json!({"term": {"status": "running", "process": 9, "elapsedMs": 1}}),
+                ),
             ),
         );
         std::sync::Arc::make_mut(&mut bg_ended.data).later =
@@ -1734,7 +1752,9 @@ mod tests {
             json!({"cmd": "tail -f log", "notify": true}),
             ok_result(
                 "line 1",
-                Some(json!({"term": {"status": "running", "process": 12, "elapsedMs": 1}})),
+                Some(
+                    json!({"term": {"status": "running", "process": 12, "elapsedMs": 1}}),
+                ),
             ),
         );
 
@@ -1744,7 +1764,9 @@ mod tests {
             json!({"process_id": 12, "chars": "hi\n"}),
             ok_result(
                 "a\nb\n\n[process 12 still running]",
-                Some(json!({"term": {"status": "running", "process": 12, "elapsedMs": 1}})),
+                Some(
+                    json!({"term": {"status": "running", "process": 12, "elapsedMs": 1}}),
+                ),
             ),
         );
 
@@ -1867,7 +1889,9 @@ mod tests {
             json!({"cmd": "seq 70"}),
             ok_result(
                 &many_lines,
-                Some(json!({"term": {"status": "exited", "exitCode": 0, "elapsedMs": 15}})),
+                Some(
+                    json!({"term": {"status": "exited", "exitCode": 0, "elapsedMs": 15}}),
+                ),
             ),
         );
         let tree_card = make_card(

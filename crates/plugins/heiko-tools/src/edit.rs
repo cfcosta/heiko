@@ -161,7 +161,9 @@ struct EditBatch {
 }
 
 impl EditBatch {
-    fn from_args(EditArgs { path, edits }: EditArgs) -> Result<Self, ToolError> {
+    fn from_args(
+        EditArgs { path, edits }: EditArgs,
+    ) -> Result<Self, ToolError> {
         let total = edits.len();
         if total == 0 {
             return Err(ToolError::from(

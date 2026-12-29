@@ -298,4 +298,3 @@ t.case("a run of the same name in two owners is each workspace's own", function(
 	t.equal(run_in(w, "alpha-2", 1, "r2"):started({ run = "r2", issue = b, text = "Fix tag:alpha-2:3" }), nil)
 	t.equal(run_in(w, "beta", 1):tool("issue_show", { id = b }).issue.runs, { "r1" })
 end)
-

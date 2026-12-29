@@ -91,9 +91,7 @@ impl<T> Save<T> {
     ) -> Self {
         match dispatch(state, owner, plugin, action, args) {
             Ok(request) => Self::started(plugin, request, draft),
-            Err(_) => {
-                Self::failed(send_error, draft)
-            }
+            Err(_) => Self::failed(send_error, draft),
         }
     }
     pub fn pending(&self) -> bool {
@@ -102,9 +100,8 @@ impl<T> Save<T> {
     pub fn error(&self) -> Option<&str> {
         self.status.error()
     }
-
 }
- 
+
 /// Keyed tracker for in-flight and failed plugin-action submissions matched by
 /// `(plugin, OperationId)` receipts.
 #[derive(Clone)]
@@ -177,11 +174,18 @@ impl<K: Eq + Hash, T> PendingSaves<K, T> {
     }
 
     /// Editors projecting failure separately consume all matching results.
-    pub fn take_matching(&mut self, receipt: &ActionResult<'_>) -> Option<(K, T)> {
+    pub fn take_matching(
+        &mut self,
+        receipt: &ActionResult<'_>,
+    ) -> Option<(K, T)> {
         self.take_if(receipt, |reply| !matches!(reply, Reply::Unrelated))
     }
 
-    fn take_if(&mut self, receipt: &ActionResult<'_>, take: impl Fn(Reply<()>) -> bool) -> Option<(K,T)> {
+    fn take_if(
+        &mut self,
+        receipt: &ActionResult<'_>,
+        take: impl Fn(Reply<()>) -> bool,
+    ) -> Option<(K, T)> {
         self.entries
             .extract_if(|_, save| take(save.status.finish(receipt, || ())))
             .next()
@@ -233,10 +237,7 @@ mod tests {
         assert!(!saves.contains_key(&"a"));
 
         // Matching failure transitions to Failed and preserves the draft.
-        assert_eq!(
-            saves.finish(&receipt("beta", req_b, Some("boom"))),
-            None
-        );
+        assert_eq!(saves.finish(&receipt("beta", req_b, Some("boom"))), None);
         assert!(!saves.is_pending(&"b"));
         let failed = saves.get(&"b").expect("failed save kept");
         assert_eq!(failed.draft, "draft-b");

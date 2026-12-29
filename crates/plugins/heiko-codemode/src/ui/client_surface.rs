@@ -550,7 +550,6 @@ fn extract_printed_lines(details: &CodemodeDetails) -> Vec<String> {
     lines
 }
 
-
 fn project_card(
     host: &dyn ClientSurfaceHost,
     run: &SurfaceRun,

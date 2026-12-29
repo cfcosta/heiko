@@ -40,7 +40,7 @@ Legacy contributions retain their registered provider as action owner. Rune orde
 | `heiko.owner.issues`        | `OwnerId`    | `IssueBook`      | ordered contributions                     | Owner issue books and their actions                               | compatibility adapter                       |
 | `heiko.status.activity`     | `AtApp`      | `Node`           | ordered contributions                     | Reserved desktop status bar items                                 | declared with no mounted reader             |
 | `heiko.setup.step`          | `AtSetup`    | `SetupView`      | ordered contributions                     | Desktop setup steps grouped by setup position, built-in Luau only | compatibility adapter                       |
-| `heiko.run.pane`            | `AtRun`      | `PaneView`       | ordered contributions                     | Run inspector tabs after inspector sections                        | compatibility adapter                       |
+| `heiko.run.pane`            | `AtRun`      | `PaneView`       | ordered contributions                     | Run inspector tabs after inspector sections                       | compatibility adapter                       |
 
 The [default client](../../client/default/src/inspector.luau) offers up to eight plugin tabs across `heiko.run.inspector` and `heiko.run.pane`. Only the selected tab of the open inspector mounts its body. Closing the phone drawer releases that mount.
 

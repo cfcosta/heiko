@@ -484,7 +484,14 @@ impl LuauForge {
         name: &str,
         input: serde_json::Value,
     ) -> anyhow::Result<T> {
-        call_slot(&self.registry, &self.active, &Hook::Forge(name.to_owned()), input, None).await
+        call_slot(
+            &self.registry,
+            &self.active,
+            &Hook::Forge(name.to_owned()),
+            input,
+            None,
+        )
+        .await
     }
 }
 

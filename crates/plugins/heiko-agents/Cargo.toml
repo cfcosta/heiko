@@ -69,11 +69,7 @@ heiko-testing.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }
 regex.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = [
-  "macros",
-  "rt-multi-thread",
-  "time",
-] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 
 [[test]]
 name = "tests"

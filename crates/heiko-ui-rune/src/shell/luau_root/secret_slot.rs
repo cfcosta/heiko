@@ -19,7 +19,10 @@ use heiko_ui_plugin::{
 use heiko_ui_state::WorkspaceEvent;
 use rune::{El, TextEdit, col, edit_access, row, text, text_input};
 
-use crate::{RuneShellState, state::submission::{Save, PendingSaves}};
+use crate::{
+    RuneShellState,
+    state::submission::{PendingSaves, Save},
+};
 
 pub(crate) type Saves = PendingSaves<Target>;
 

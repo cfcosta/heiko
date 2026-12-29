@@ -9,7 +9,7 @@ and the state of each process.
 
 | Item                          | What it is                                                                     |
 | ----------------------------- | ------------------------------------------------------------------------------ |
-| `ToolsUi`                     | The plugin’s implementation of the coding tool cards                          |
+| `ToolsUi`                     | The plugin’s implementation of the coding tool cards                           |
 | `ui::NAME`                    | `"heiko-tools"`, the name both halves go by                                    |
 | `ui::State`                   | The fold of the run's artifact grants, the same live and reloaded              |
 | `ui::Action`, `ActionReply`   | What a card asks the host half (a range of a granted artifact), and the answer |

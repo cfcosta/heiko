@@ -251,7 +251,9 @@ impl TriageByIssue {
 
     pub(crate) fn feedback(&self, key: &TriageKey) -> Option<IssueFeedback> {
         let (tone, message) = match self.saves.get(key) {
-            Some(save) if save.pending() => ("info", format!("{}…", save.draft.label)),
+            Some(save) if save.pending() => {
+                ("info", format!("{}…", save.draft.label))
+            }
             Some(save) => ("bad", display(save.error()?, 240)),
             None => ("good", format!("{} applied.", self.applied.get(key)?)),
         };
@@ -262,9 +264,7 @@ impl TriageByIssue {
         &mut self,
         receipt: &heiko_ui_plugin::client_surface::ActionResult<'_>,
     ) -> Option<(TriageKey, TriageDraft)> {
-        let (key, draft) = self
-            .saves
-            .finish(receipt)?;
+        let (key, draft) = self.saves.finish(receipt)?;
         self.applied.insert(key.clone(), draft.label.clone());
         Some((key, draft))
     }

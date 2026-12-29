@@ -2124,9 +2124,7 @@ return heiko.plugin {
     block_on_io(registry.reload(&repo, &trunk));
 
     let forge = forge_source(&registry)().unwrap();
-    let err = block_on_io(forge.repos())
-        .unwrap_err()
-        .to_string();
+    let err = block_on_io(forge.repos()).unwrap_err().to_string();
     assert!(err.contains("`repos`"), "{err}");
     assert!(err.contains("invalid reply"), "{err}");
 

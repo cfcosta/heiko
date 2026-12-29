@@ -95,7 +95,8 @@ pub(super) fn capture(state: &RuneShellState) -> Option<View> {
             .collect();
         let has_entry_slot = offline_reason.is_none()
             && state
-                .secret_entries.agent_keys
+                .secret_entries
+                .agent_keys
                 .lock()
                 .expect("agent key editor")
                 .session()
