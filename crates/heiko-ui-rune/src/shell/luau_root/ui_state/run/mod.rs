@@ -25,7 +25,7 @@ pub(super) fn insert(
     viewport: (f32, f32),
     inspector_drawer_open: bool,
     position: TranscriptPosition,
-) {
+) -> Option<transcript::Native> {
     let allows_inspector = !state.phone_preview()
         && crate::ShellLayout::from_width(viewport.0).allows_inspector();
 
@@ -36,7 +36,7 @@ pub(super) fn insert(
         allows_inspector,
         inspector_drawer_open,
         position,
-    );
+    )
 }
 
 pub(crate) const RICH_TRANSCRIPT_LIMIT: usize = 64;

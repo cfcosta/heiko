@@ -1,10 +1,13 @@
 // Native projection and scoped plugin mounts for transcript tool steps while
 // retaining plugin ownership of `points::CARD`, `points::CARD_BADGE`,
 // `points::CARD_BODY`, and `points::CARD_STAT`.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::binding::MountId;
+use heiko_ui_client::{
+    binding::MountId,
+    bridge::state::run::{FallbackSummary, TranscriptToolRow},
+};
 use heiko_ui_data::theme::{Palette, ToolKind};
 use heiko_ui_kit_rune::{
     assets::{Icon, State, icon},
@@ -23,14 +26,14 @@ use heiko_ui_kit_rune::{
 };
 use heiko_ui_plugin::{
     PluginStatus,
+    RunInfo,
     points::{self, AtCard},
     step::{Body, Receipt, Step},
     tree::{Node, Tone as TreeTone},
 };
 use heiko_ui_state::{
     plugins::Origin,
-    route::Route,
-    view::{Item, RunView, ToolCard, ToolState},
+    view::{ToolCard, ToolState},
 };
 use rune::{El, col, row, text};
 
@@ -50,14 +53,6 @@ pub(crate) const FETCH_PREFIX: &str = "heiko-transcript-tools/";
 
 const MAX_SUMMARY_BYTES: usize = 2048;
 const MAX_PLUGIN_SLOTS_PER_POINT: usize = 8;
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub(in crate::shell::luau_root) struct FallbackSummary {
-    args: Option<String>,
-    output: Option<String>,
-    output_is_error: bool,
-    error: Option<String>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::shell::luau_root) enum BodyDisplay {
@@ -137,7 +132,8 @@ impl ResolvedBody {
         }
     }
 
-    pub(in crate::shell::luau_root) fn into_fallback(
+    #[cfg(test)]
+    fn into_fallback(
         self,
     ) -> Option<FallbackSummary> {
         match self {
@@ -161,43 +157,16 @@ pub(in crate::shell::luau_root) struct PluginAction {
     pub(in crate::shell::luau_root) node: Node,
 }
 
-pub(in crate::shell::luau_root) struct ResolvedToolStep {
-    pub(in crate::shell::luau_root) at: AtCard,
-    pub(in crate::shell::luau_root) kind: Option<ToolKind>,
-    pub(in crate::shell::luau_root) subject: Option<String>,
-    pub(in crate::shell::luau_root) action: Option<PluginAction>,
-    pub(in crate::shell::luau_root) mark_state: Option<State>,
-    pub(in crate::shell::luau_root) mark: String,
-    pub(in crate::shell::luau_root) receipt: String,
-    pub(in crate::shell::luau_root) body: ResolvedBody,
-}
-
-impl ResolvedToolStep {
-    pub(in crate::shell::luau_root) fn is_working(&self) -> bool {
-        matches!(self.mark_state, Some(State::Working))
-    }
-}
-
-pub(in crate::shell::luau_root) fn select_tool_items(
-    items: &[Item],
-    range: std::ops::Range<usize>,
-) -> impl Iterator<Item = (usize, &ToolCard)> {
-    let mut calls = BTreeSet::new();
-    range.filter_map(move |idx| match &items[idx] {
-        Item::Tool(card) if calls.insert(card.call_id.as_str()) => {
-            Some((idx, card.as_ref()))
-        }
-        _ => None,
-    })
-}
-
-pub(in crate::shell::luau_root) fn resolve_tool_step(
+/// Resolve each contribution once. The row only names mounts actually installed
+/// for this call. Virtual rows keep their text and tool-specific client views.
+pub(crate) fn project_tool(
     state: &RuneShellState,
-    run: &RunView,
+    run: &RunInfo,
     card: &ToolCard,
-) -> ResolvedToolStep {
+    native: Option<&mut TranscriptTools>,
+) -> TranscriptToolRow {
     let at = AtCard {
-        run: run.info(),
+        run: run.clone(),
         call_id: card.call_id.clone(),
         tool: card.tool.clone(),
         keys: card.anchors.iter().map(|(_, k)| k.clone()).collect(),
@@ -265,6 +234,7 @@ pub(in crate::shell::luau_root) fn resolve_tool_step(
     };
     let receipt = capped(&raw_receipt, MAX_LABEL_BYTES);
 
+    let bodies = contributions_by(state, points::CARD_BODY, &at);
     let expanded = state
         .expanded_cards
         .contains(&(run.id.0.to_string(), card.call_id.clone()));
@@ -277,8 +247,7 @@ pub(in crate::shell::luau_root) fn resolve_tool_step(
             expanded,
         },
         None => {
-            let has_card_body =
-                !contributions_by(state, points::CARD_BODY, &at).is_empty();
+            let has_card_body = !bodies.is_empty();
             if has_card_body {
                 ResolvedBody::None
             } else {
@@ -293,16 +262,123 @@ pub(in crate::shell::luau_root) fn resolve_tool_step(
         }
     };
 
-    ResolvedToolStep {
-        at,
-        kind: step.kind,
-        subject: step.subject,
-        action,
-        mark_state,
-        mark,
+    let body_display = body.display();
+    let content = body.into_expanded_content();
+    let call_id = &card.call_id;
+    let mut row = TranscriptToolRow {
+        call_id: call_id.clone(),
+        tool: capped(&card.tool, MAX_LABEL_BYTES),
+        subject: capped(
+            step.subject.as_deref().unwrap_or(&card.summary),
+            MAX_LABEL_BYTES,
+        ),
         receipt,
-        body,
+        mark,
+        expanded: body_display.is_expanded(),
+        has_body: body_display.has_body(),
+        always_open: body_display.always_open(),
+        mark_slot: None,
+        receipt_slot: None,
+        body_slot: None,
+        action_slot: None,
+        badge_slots: vec![],
+        card_body_slots: vec![],
+        stat_slots: vec![],
+        fallback: match &content {
+            Some(StepBody::Fallback(summary)) => Some(summary.clone()),
+            _ => None,
+        },
+    };
+    let Some(native) = native else {
+        return row;
+    };
+    let mut mount = |suffix: String, slot| {
+        let name = format!("native/tool-{suffix}");
+        native.slots.insert(name.clone(), slot);
+        name
+    };
+    row.mark_slot = Some(mount(
+        format!("mark/{call_id}"),
+        ToolSlot::Mark {
+            call_id: call_id.clone(),
+            tool: card.tool.clone(),
+            mark_text: row.mark.clone(),
+            kind: step.kind,
+        },
+    ));
+    if !row.receipt.is_empty() || body_display.is_collapsible() {
+        row.receipt_slot = Some(mount(
+            format!("receipt/{call_id}"),
+            ToolSlot::Receipt {
+                call_id: call_id.clone(),
+                text: row.receipt.clone(),
+                body_display,
+            },
+        ));
     }
+    if let Some(content) = content {
+        row.body_slot = Some(mount(
+            format!("body/{call_id}"),
+            ToolSlot::StepBody {
+                call_id: call_id.clone(),
+                card: card.clone(),
+                content,
+            },
+        ));
+    }
+    if let Some(PluginAction { owner, node }) = action {
+        row.action_slot = Some(mount(
+            format!("action/{call_id}"),
+            ToolSlot::PluginNode {
+                dom_suffix: format!("{owner}-card-{call_id}-action"),
+                owner,
+                node,
+            },
+        ));
+    }
+    for (entries, kind, suffix, dest) in [
+        (
+            contributions_by(state, points::CARD_BADGE, &at),
+            "badge",
+            "badge",
+            &mut row.badge_slots,
+        ),
+        (bodies, "card-body", "body", &mut row.card_body_slots),
+    ] {
+        for (index, (owner, node)) in entries
+            .into_iter()
+            .take(MAX_PLUGIN_SLOTS_PER_POINT)
+            .enumerate()
+        {
+            dest.push(mount(
+                format!("{kind}/{call_id}/{index}"),
+                ToolSlot::PluginNode {
+                    dom_suffix: format!(
+                        "{owner}-card-{call_id}-{suffix}-{index}"
+                    ),
+                    owner,
+                    node,
+                },
+            ));
+        }
+    }
+    for (index, (owner, stat)) in
+        contributions_by(state, points::CARD_STAT, &at)
+            .into_iter()
+            .take(MAX_PLUGIN_SLOTS_PER_POINT)
+            .enumerate()
+    {
+        row.stat_slots.push(mount(
+            format!("stat/{call_id}/{index}"),
+            ToolSlot::CardStat {
+                call_id: call_id.clone(),
+                index,
+                owner,
+                stat,
+            },
+        ));
+    }
+    row
 }
 
 #[derive(PartialEq)]
@@ -406,33 +482,16 @@ pub(crate) struct TranscriptTools {
 }
 
 impl TranscriptTools {
-    pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
-        let (route, owner, run) = state.with_workspace(|workspace| {
-            let Route::Run(_) = workspace.route() else {
-                return None;
-            };
-            let run = workspace.selected_client_run()?;
-            if run.items.len()
-                > super::super::ui_state::run::RICH_TRANSCRIPT_LIMIT
-            {
-                return None;
-            }
-            let run = run.clone();
-            let owner = workspace.owner;
-            Some((workspace.route().clone(), owner, run))
-        })?;
-        let scope = scoped_plugin::Scope::new(state, route, owner);
-
-        let mut slots = BTreeMap::new();
-        for (_, card) in select_tool_items(&run.items, 0..run.items.len()) {
-            populate_tool_slots(state, &run, card, &mut slots);
-        }
-
-        Some(Self {
-            run_id: run.id,
+    pub(crate) fn new(scope: scoped_plugin::Scope, run_id: RunId) -> Self {
+        Self {
+            run_id,
             scope,
-            slots,
-        })
+            slots: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.slots.len()
     }
 
     pub(crate) fn reconcile(
@@ -441,7 +500,6 @@ impl TranscriptTools {
         installation: u64,
         mounts: &mut Mounts,
     ) {
-        mounts.sync_slots(Some(self));
         mounts.plugins.retain(|slot_name, mounted| {
             self.slots
                 .get(slot_name)
@@ -577,107 +635,6 @@ impl TranscriptTools {
                 )
             }
         }
-    }
-}
-
-fn populate_tool_slots(
-    state: &RuneShellState,
-    run: &RunView,
-    card: &ToolCard,
-    slots: &mut BTreeMap<String, ToolSlot>,
-) {
-    let ResolvedToolStep {
-        at,
-        kind,
-        action,
-        mark,
-        receipt,
-        body,
-        ..
-    } = resolve_tool_step(state, run, card);
-
-    let call_id = &card.call_id;
-    slots.insert(
-        format!("native/tool-mark/{call_id}"),
-        ToolSlot::Mark {
-            call_id: call_id.clone(),
-            tool: card.tool.clone(),
-            mark_text: mark,
-            kind,
-        },
-    );
-
-    let body_display = body.display();
-    if !receipt.is_empty() || body_display.is_collapsible() {
-        slots.insert(
-            format!("native/tool-receipt/{call_id}"),
-            ToolSlot::Receipt {
-                call_id: call_id.clone(),
-                text: receipt,
-                body_display,
-            },
-        );
-    }
-
-    if let Some(content) = body.into_expanded_content() {
-        slots.insert(
-            format!("native/tool-body/{call_id}"),
-            ToolSlot::StepBody {
-                call_id: call_id.clone(),
-                card: card.clone(),
-                content,
-            },
-        );
-    }
-
-    if let Some(PluginAction { owner, node }) = action {
-        slots.insert(
-            format!("native/tool-action/{call_id}"),
-            ToolSlot::PluginNode {
-                dom_suffix: format!("{owner}-card-{call_id}-action"),
-                owner,
-                node,
-            },
-        );
-    }
-
-    for (point, slot_kind, dom_kind) in [
-        (points::CARD_BADGE, "tool-badge", "badge"),
-        (points::CARD_BODY, "tool-card-body", "body"),
-    ] {
-        for (index, (owner, node)) in contributions_by(state, point, &at)
-            .into_iter()
-            .take(MAX_PLUGIN_SLOTS_PER_POINT)
-            .enumerate()
-        {
-            slots.insert(
-                format!("native/{slot_kind}/{call_id}/{index}"),
-                ToolSlot::PluginNode {
-                    dom_suffix: format!(
-                        "{owner}-card-{call_id}-{dom_kind}-{index}"
-                    ),
-                    owner,
-                    node,
-                },
-            );
-        }
-    }
-
-    for (index, (owner, stat)) in
-        contributions_by(state, points::CARD_STAT, &at)
-            .into_iter()
-            .take(MAX_PLUGIN_SLOTS_PER_POINT)
-            .enumerate()
-    {
-        slots.insert(
-            format!("native/tool-stat/{call_id}/{index}"),
-            ToolSlot::CardStat {
-                call_id: call_id.clone(),
-                index,
-                owner,
-                stat,
-            },
-        );
     }
 }
 
@@ -1087,6 +1044,7 @@ fn render_fallback_summary(fb: &FallbackSummary, t: &Theme) -> El {
 #[cfg(test)]
 mod tests {
     use heiko_ui_plugin::run::Dropped;
+    use heiko_ui_state::view::RunView;
     use serde_json::json;
 
     use super::*;
@@ -1260,23 +1218,25 @@ mod tests {
         assert_eq!(receipt.plugin_owner(), None);
     }
 
+    fn project(state: &RuneShellState, card: &ToolCard) -> (TranscriptToolRow, BTreeMap<String, ToolSlot>) {
+        let run = RunView::new(RunId("run-1".into()), "test", "coder", "m");
+        let scope = state.with_workspace(|ws| scoped_plugin::Scope::new(state, ws.route().clone(), ws.owner));
+        let mut tools = TranscriptTools::new(scope, run.id.clone());
+        let row = project_tool(state, &run.info(), card, Some(&mut tools));
+        (row, tools.slots)
+    }
+
     #[test]
     fn resolve_tool_step_ignores_stale_expansion_when_card_has_no_body() {
         let mut state = RuneShellState::new_workspace(1280.0);
-        let run = RunView::new(RunId("run-1".into()), "test", "coder", "m");
         let mut card = ToolCard::new("call-empty", "unknown_tool", json!({}));
         card.state = ToolState::Done { summary: None };
         state
             .expanded_cards
             .insert(("run-1".into(), "call-empty".into()));
 
-        let resolved = resolve_tool_step(&state, &run, &card);
-        assert_eq!(resolved.body, ResolvedBody::None);
-        assert_eq!(resolved.body.display(), BodyDisplay::None);
-        assert!(resolved.action.is_none());
-
-        let mut slots = BTreeMap::new();
-        populate_tool_slots(&state, &run, &card, &mut slots);
+        let (row, slots) = project(&state, &card);
+        assert!(!row.has_body && !row.expanded && row.action_slot.is_none());
         assert!(slots.contains_key("native/tool-mark/call-empty"));
         assert!(!slots.contains_key("native/tool-receipt/call-empty"));
         assert!(!slots.contains_key("native/tool-body/call-empty"));
@@ -1285,7 +1245,6 @@ mod tests {
     #[test]
     fn resolve_tool_step_uses_collapsible_fallback_and_populates_slots() {
         let mut state = RuneShellState::new_workspace(1280.0);
-        let run = RunView::new(RunId("run-1".into()), "test", "coder", "m");
         let mut card = ToolCard::new(
             "call-fb",
             "custom_tool",
@@ -1295,21 +1254,8 @@ mod tests {
             summary: Some("1 match".into()),
         };
 
-        let collapsed = resolve_tool_step(&state, &run, &card);
-        assert_eq!(
-            collapsed.body.display(),
-            BodyDisplay::Collapsible { expanded: false }
-        );
-        assert!(matches!(
-            collapsed.body,
-            ResolvedBody::Collapsible {
-                content: StepBody::Fallback(_),
-                expanded: false,
-            }
-        ));
-
-        let mut collapsed_slots = BTreeMap::new();
-        populate_tool_slots(&state, &run, &card, &mut collapsed_slots);
+        let (collapsed, collapsed_slots) = project(&state, &card);
+        assert!(collapsed.has_body && !collapsed.expanded && collapsed.fallback.is_none());
         assert!(matches!(
             collapsed_slots.get("native/tool-receipt/call-fb"),
             Some(ToolSlot::Receipt {
@@ -1322,14 +1268,8 @@ mod tests {
         state
             .expanded_cards
             .insert(("run-1".into(), "call-fb".into()));
-        let expanded = resolve_tool_step(&state, &run, &card);
-        assert_eq!(
-            expanded.body.display(),
-            BodyDisplay::Collapsible { expanded: true }
-        );
-
-        let mut expanded_slots = BTreeMap::new();
-        populate_tool_slots(&state, &run, &card, &mut expanded_slots);
+        let (expanded, expanded_slots) = project(&state, &card);
+        assert!(expanded.expanded && expanded.fallback.is_some());
         assert!(matches!(
             expanded_slots.get("native/tool-body/call-fb"),
             Some(ToolSlot::StepBody {
@@ -1342,7 +1282,6 @@ mod tests {
     #[test]
     fn resolve_tool_step_dropped_card_produces_no_body_or_action() {
         let mut state = RuneShellState::new_workspace(1280.0);
-        let run = RunView::new(RunId("run-1".into()), "test", "coder", "m");
         let mut card = ToolCard::new(
             "call-drop",
             "custom_tool",
@@ -1353,8 +1292,7 @@ mod tests {
             .expanded_cards
             .insert(("run-1".into(), "call-drop".into()));
 
-        let resolved = resolve_tool_step(&state, &run, &card);
-        assert_eq!(resolved.body, ResolvedBody::None);
-        assert!(resolved.action.is_none());
+        let (row, _) = project(&state, &card);
+        assert!(!row.has_body && row.action_slot.is_none());
     }
 }

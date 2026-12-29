@@ -1,5 +1,6 @@
-//! Direct-bridge `window.state` projections for `transcript_page`,
-//! `transcript_text`, `transcript_tools`, and `inspector`.
+//! Project the selected transcript window together with its native controls.
+
+use std::collections::BTreeSet;
 
 use heiko_ui_client::bridge::state::run::{
     EventLine,
@@ -11,22 +12,17 @@ use heiko_ui_client::bridge::state::run::{
     TranscriptPageItem,
     TranscriptPageRow,
     TranscriptPageState,
-    TranscriptTextKind,
-    TranscriptTextRow,
-    TranscriptTextState,
-    TranscriptToolRow,
-    TranscriptToolsState,
 };
-use heiko_ui_plugin::points::{self, AtAnchor, AtCard, AtMessage, AtRun};
+use heiko_ui_plugin::RunInfo;
 use heiko_ui_state::{
     route::Route,
     run_display::RunDisplay,
-    view::{Item, RunStatus as ViewRunStatus, RunView, ToolCard, ToolState},
+    view::{Item, RunStatus as ViewRunStatus, RunView, ToolState},
 };
 use serde_json::{Map, Value};
 
 use super::{
-    super::{insert_opt, insert_view},
+    super::insert_view,
     DETAILS_SECTION,
     RICH_TRANSCRIPT_LIMIT,
     TranscriptPosition,
@@ -37,24 +33,27 @@ use super::{
 use crate::{
     RuneShellState,
     format::{format_retry_label, format_stop_notice, format_tokens},
-    plugins::contributions_by,
     shell::luau_root::{
         MAX_LABEL_BYTES,
         canonical_digest as digest,
         display_capped as capped,
-        native_slots::transcript_tools::{
-            ResolvedToolStep,
-            resolve_tool_step,
-            select_tool_items,
+        native_slots::{
+            transcript_text::TranscriptText,
+            transcript_tools::{TranscriptTools, project_tool},
         },
+        scoped_plugin::Scope,
     },
 };
 
+#[derive(PartialEq)]
+pub(crate) struct Native {
+    pub text: TranscriptText,
+    pub tools: TranscriptTools,
+}
+
 const MAX_TEXT_BYTES: usize = 4096;
-const MAX_PLUGIN_SLOTS_PER_POINT: usize = 8;
 const MAX_EVENTS: usize = 64;
 const METER_TICKS: usize = 24;
-const CONTEXT_SLOT: &str = "native/transcript-context";
 
 pub(super) fn insert(
     map: &mut Map<String, Value>,
@@ -62,8 +61,8 @@ pub(super) fn insert(
     allows_inspector: bool,
     inspector_drawer_open: bool,
     position: TranscriptPosition,
-) {
-    let Some((run, checkout)) = state.with_workspace(|workspace| {
+) -> Option<Native> {
+    let (run, checkout) = state.with_workspace(|workspace| {
         let Route::Run(_) = workspace.route() else {
             return None;
         };
@@ -73,21 +72,16 @@ pub(super) fn insert(
             .as_ref()
             .map(|id| capped(workspace.synced.catalog.checkout_name(id), 128));
         Some((run, checkout))
-    }) else {
-        return;
-    };
-    let range = position.window(run.items.len());
-    insert_view(
-        map,
-        "transcript_page",
-        capture_transcript_page(state, &run, position, range.clone()),
-    );
-    insert_opt(map, "transcript_text", capture_transcript_text(state, &run));
-    insert_view(
-        map,
-        "transcript_tools",
-        capture_transcript_tools(state, &run, range),
-    );
+    })?;
+    let mut native = (run.items.len() <= RICH_TRANSCRIPT_LIMIT).then(|| {
+        let scope = Scope::new(state, Route::Run(run.id.clone()), run.owner);
+        Native {
+            text: TranscriptText::new(scope.clone()),
+            tools: TranscriptTools::new(scope, run.id.clone()),
+        }
+    });
+    let page = capture_transcript_page(state, &run, position, &mut native);
+    insert_view(map, "transcript_page", page);
     insert_view(
         map,
         "inspector",
@@ -99,6 +93,7 @@ pub(super) fn insert(
             inspector_drawer_open,
         ),
     );
+    native
 }
 
 fn retry_parts(
@@ -127,8 +122,11 @@ fn capture_transcript_page(
     state: &RuneShellState,
     run: &RunView,
     position: TranscriptPosition,
-    range: std::ops::Range<usize>,
+    native: &mut Option<Native>,
 ) -> TranscriptPageState {
+    let range = position.window(run.items.len());
+    let info = run.info();
+    let mut calls = BTreeSet::new();
     let count = run.items.len();
     let ended = run.ending.is_some();
     let follow_tail = position == TranscriptPosition::Tail;
@@ -139,25 +137,52 @@ fn capture_transcript_page(
         .map(|(_, item)| item.as_str());
     let start = range.start;
     let mut rows = Vec::with_capacity(range.len());
-    let mut row_ids = Vec::with_capacity(range.len());
     for idx in range {
         let item = &run.items[idx];
         let id = logical_item_id(&run.id, idx, item);
         let row_selected = selected_item == Some(id.as_str());
-        row_ids.push(id.clone());
+        let item = match item {
+            Item::Tool(card) if calls.insert(card.call_id.as_str()) => {
+                TranscriptPageItem::Tool(Box::new(project_tool(
+                    state,
+                    &info,
+                    card,
+                    native.as_mut().map(|n| &mut n.tools),
+                )))
+            }
+            _ => project_item(
+                item,
+                ended,
+                state,
+                &info,
+                &id,
+                idx,
+                native.as_mut().map(|n| &mut n.text),
+            ),
+        };
         rows.push(TranscriptPageRow {
             id,
             selected: row_selected,
-            item: owner_page_row_kind(item, ended),
+            item,
         });
     }
 
+    let context_slot =
+        native.as_mut().and_then(|n| n.text.context(state, info));
+    // Reserve space for layout, composer and inspector controls. A tool may
+    // supply several mounts, so the row count alone cannot bound this cost.
+    if native.as_ref().is_some_and(|n| {
+        n.text.len() + n.tools.len()
+            > heiko_ui_client::plan::Limits::default().nodes / 2
+    }) {
+        *native = None;
+    }
     let revision = digest((
         run.owner,
         run.id.0.as_ref(),
         count,
         start,
-        &row_ids,
+        &rows,
         follow_tail,
         selected_item,
         ended,
@@ -169,11 +194,21 @@ fn capture_transcript_page(
         count,
         start,
         follow_tail,
+        inline: native.is_some(),
+        context_slot: context_slot.filter(|_| native.is_some()),
         rows,
     }
 }
 
-fn owner_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
+fn project_item(
+    item: &Item,
+    ended: bool,
+    state: &RuneShellState,
+    run: &RunInfo,
+    id: &str,
+    idx: usize,
+    native: Option<&mut TranscriptText>,
+) -> TranscriptPageItem {
     match item {
         Item::Events(card) => TranscriptPageItem::Events {
             span: card.span.clone(),
@@ -192,12 +227,15 @@ fn owner_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
             omitted: card.omitted,
         },
         Item::User(body) => TranscriptPageItem::User {
+            slot: native.and_then(|n| n.user(state, run, id, idx, body)),
             text: capped(body, MAX_TEXT_BYTES),
         },
         Item::Text(body) | Item::Heiko(body) => TranscriptPageItem::Assistant {
+            slot: native.map(|n| n.assistant(id, idx, body)),
             text: capped(body, MAX_TEXT_BYTES),
         },
         Item::Plugin(note) => TranscriptPageItem::Assistant {
+            slot: native.map(|n| n.assistant(id, idx, &note.text)),
             text: capped(&note.text, MAX_TEXT_BYTES),
         },
         Item::Tool(card) => {
@@ -214,7 +252,7 @@ fn owner_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
                     (format!("flagged by {plugin}"), "waits_on_you")
                 }
             };
-            TranscriptPageItem::Tool {
+            TranscriptPageItem::DuplicateTool {
                 verb: capped(&card.tool, MAX_LABEL_BYTES),
                 subject: capped(&card.summary, MAX_LABEL_BYTES),
                 receipt: capped(&receipt, MAX_LABEL_BYTES),
@@ -231,7 +269,7 @@ fn owner_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
                 label,
                 detail,
                 error: false,
-                retry: None,
+                retry: true,
             }
         }
         Item::Stop { stop, .. } => {
@@ -241,7 +279,7 @@ fn owner_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
                     label,
                     detail,
                     error,
-                    retry: None,
+                    retry: false,
                 }
             } else {
                 TranscriptPageItem::Other {
@@ -253,8 +291,13 @@ fn owner_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
         Item::Pictures(pictures) => TranscriptPageItem::Pictures {
             count: pictures.len(),
         },
-        Item::Anchor { plugin, key, .. } => TranscriptPageItem::Anchor {
-            plugin: capped(plugin, MAX_LABEL_BYTES),
+        Item::Anchor { plugin, key, by } => TranscriptPageItem::Anchor {
+            source_label: display_owner(
+                by.as_deref().unwrap_or(plugin),
+                "Plugin",
+                MAX_LABEL_BYTES,
+            ),
+            slot: native.and_then(|n| n.anchor(state, run, id, idx, key)),
             key: capped(key, MAX_LABEL_BYTES),
         },
         Item::Thinking { secs, .. } => TranscriptPageItem::Other {
@@ -291,257 +334,6 @@ fn owner_page_row_kind(item: &Item, ended: bool) -> TranscriptPageItem {
                 label: capped(&label, MAX_LABEL_BYTES),
             }
         }
-    }
-}
-
-fn capture_transcript_text(
-    state: &RuneShellState,
-    run: &RunView,
-) -> Option<TranscriptTextState> {
-    if run.items.len() > RICH_TRANSCRIPT_LIMIT {
-        return None;
-    }
-    let run_info = run.info();
-    let ended = run.ending.is_some();
-    let mut rows = Vec::new();
-    let mut row_ids = Vec::new();
-    let mut push_row =
-        |id: String, rev_key: Option<String>, kind: TranscriptTextKind| {
-            row_ids.push(rev_key.unwrap_or_else(|| id.clone()));
-            rows.push(TranscriptTextRow {
-                id,
-                revision: String::new(),
-                kind,
-            });
-        };
-
-    for (idx, item) in run.items.iter().enumerate() {
-        let id = logical_item_id(&run.id, idx, item);
-        match item {
-            Item::User(body) if !body.trim().is_empty() => {
-                let at_msg = AtMessage {
-                    run: run_info.clone(),
-                    index: idx,
-                    text: body.clone(),
-                };
-                let mount_slot =
-                    (!contributions_by(state, points::USER_MESSAGE, &at_msg)
-                        .is_empty())
-                    .then(|| format!("native/transcript-user/{id}"));
-                push_row(
-                    id,
-                    None,
-                    TranscriptTextKind::User {
-                        text: capped(body, MAX_TEXT_BYTES),
-                        mount_slot,
-                    },
-                );
-            }
-            Item::Text(_) | Item::Heiko(_) | Item::Plugin(_) => {
-                let rich_slot = format!("native/transcript-rich/{id}");
-                push_row(id, None, TranscriptTextKind::Assistant { rich_slot });
-            }
-            Item::Retry {
-                attempt,
-                delay,
-                error,
-            } => {
-                let (label, detail) = retry_parts(*attempt, *delay, error);
-                push_row(
-                    id,
-                    None,
-                    TranscriptTextKind::Notice {
-                        label,
-                        detail,
-                        error: false,
-                        retry: Some(true),
-                    },
-                );
-            }
-            Item::Stop { stop, .. } => {
-                if let Some((label, detail, error)) =
-                    stop_notice_parts(stop, ended)
-                {
-                    push_row(
-                        id,
-                        None,
-                        TranscriptTextKind::Notice {
-                            label,
-                            detail,
-                            error,
-                            retry: Some(false),
-                        },
-                    );
-                }
-            }
-            Item::Anchor { plugin, key, by } => {
-                let at_anchor = AtAnchor {
-                    run: run_info.clone(),
-                    key: key.clone(),
-                    index: idx,
-                };
-                let entries =
-                    contributions_by(state, points::TRANSCRIPT, &at_anchor);
-                let anchor_revision =
-                    digest((&id, idx, plugin, key, by, &entries));
-                let slot = format!("native/transcript-anchor/{id}");
-                let label = display_owner(
-                    by.as_deref().unwrap_or(plugin),
-                    "Plugin",
-                    MAX_LABEL_BYTES,
-                );
-                push_row(
-                    id,
-                    Some(anchor_revision.clone()),
-                    TranscriptTextKind::Anchor {
-                        plugin: capped(plugin, MAX_LABEL_BYTES),
-                        key: capped(key, MAX_LABEL_BYTES),
-                        source_label: label,
-                        mount_slot: slot,
-                        anchor_revision,
-                    },
-                );
-            }
-            _ => {}
-        }
-    }
-
-    if matches!(run.status, ViewRunStatus::Interrupted)
-        && !matches!(run.items.last(), Some(Item::Stop { .. }))
-    {
-        push_row(
-            format!("notice:interrupted:{}", run.id.0),
-            None,
-            TranscriptTextKind::Notice {
-                label: "Run interrupted".to_owned(),
-                detail: Some("Send a message to continue.".to_owned()),
-                error: false,
-                retry: Some(false),
-            },
-        );
-    }
-
-    let at_run = AtRun { run: run_info };
-    let has_context =
-        !contributions_by(state, points::CONTEXT, &at_run).is_empty();
-    let revision =
-        digest((run.owner, run.id.0.as_ref(), ended, &row_ids, has_context));
-    for row in &mut rows {
-        row.revision.clone_from(&revision);
-    }
-
-    Some(TranscriptTextState {
-        run: run.id.0.to_string(),
-        revision,
-        rows,
-        context_slot: has_context.then(|| CONTEXT_SLOT.to_owned()),
-        has_context,
-    })
-}
-
-fn capture_transcript_tools(
-    state: &RuneShellState,
-    run: &RunView,
-    range: std::ops::Range<usize>,
-) -> TranscriptToolsState {
-    let mut rows = Vec::new();
-    let mut row_digests = Vec::new();
-    for (idx, card) in select_tool_items(&run.items, range) {
-        let id = logical_item_id(&run.id, idx, &run.items[idx]);
-        rows.push(project_tool_row(state, run, card, &id));
-        row_digests.push((id, card.call_id.as_str()));
-    }
-
-    let run_str = run.id.0.as_ref();
-    TranscriptToolsState {
-        run: run_str.to_owned(),
-        revision: digest((run.owner, run_str, &row_digests)),
-        rows,
-    }
-}
-
-fn plugin_slots<Out: 'static>(
-    state: &RuneShellState,
-    point: heiko_ui_plugin::Point<AtCard, Out>,
-    at: &AtCard,
-    call_id: &str,
-    prefix: &str,
-) -> Vec<String> {
-    let count = contributions_by(state, point, at)
-        .len()
-        .min(MAX_PLUGIN_SLOTS_PER_POINT);
-    (0..count)
-        .map(|i| format!("native/{prefix}/{call_id}/{i}"))
-        .collect()
-}
-
-fn project_tool_row(
-    state: &RuneShellState,
-    run: &RunView,
-    card: &ToolCard,
-    id: &str,
-) -> TranscriptToolRow {
-    let resolved = resolve_tool_step(state, run, card);
-    let loading = resolved.is_working();
-    let ResolvedToolStep {
-        at,
-        kind: _,
-        subject,
-        action,
-        mark_state: _,
-        mark,
-        receipt,
-        body,
-    } = resolved;
-    let body_display = body.display();
-    let subject = capped(
-        subject.as_deref().unwrap_or(card.summary.as_str()),
-        MAX_LABEL_BYTES,
-    );
-
-    TranscriptToolRow {
-        id: id.to_owned(),
-        call_id: card.call_id.clone(),
-        tool: capped(&card.tool, MAX_LABEL_BYTES),
-        subject,
-        receipt: receipt.clone(),
-        mark,
-        loading,
-        expanded: body_display.is_expanded(),
-        has_body: body_display.has_body(),
-        always_open: body_display.always_open(),
-        mark_slot: format!("native/tool-mark/{}", card.call_id),
-        receipt_slot: (!receipt.is_empty() || body_display.is_collapsible())
-            .then(|| format!("native/tool-receipt/{}", card.call_id)),
-        body_slot: body_display
-            .is_expanded()
-            .then(|| format!("native/tool-body/{}", card.call_id)),
-        action_slot: action
-            .map(|_| format!("native/tool-action/{}", card.call_id)),
-        badge_slots: plugin_slots(
-            state,
-            points::CARD_BADGE,
-            &at,
-            &card.call_id,
-            "tool-badge",
-        ),
-        card_body_slots: plugin_slots(
-            state,
-            points::CARD_BODY,
-            &at,
-            &card.call_id,
-            "tool-card-body",
-        ),
-        stat_slots: plugin_slots(
-            state,
-            points::CARD_STAT,
-            &at,
-            &card.call_id,
-            "tool-stat",
-        ),
-        fallback: body
-            .into_fallback()
-            .map(|f| serde_json::to_value(f).expect("fallback summary")),
     }
 }
 

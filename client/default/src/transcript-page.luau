@@ -4,7 +4,6 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 local header = require("./run-header")
-local transcript_text = require("./transcript-text")
 local transcript_tools = require("./transcript-tools")
 local direnv_contributions = require("./direnv-contributions")
 local agent_panel = require("./agent-panel")
@@ -12,45 +11,50 @@ local agent_panel = require("./agent-panel")
 local LIST_KEY = "run-transcript"
 local ROW_HEIGHT = 56
 
-type Notice = { kind: "notice", label: string, detail: string?, error: boolean }
-type Item = agent_panel.EventCard | Notice
-	| { kind: "user" | "assistant", text: string }
-	| { kind: "tool", verb: string, subject: string, receipt: string, status: string }
+type Item = agent_panel.EventCard | transcript_tools.ToolRow
+	| { kind: "notice", label: string, detail: string?, error: boolean, retry: boolean }
+	| { kind: "user" | "assistant", text: string, slot: string? }
+	| { kind: "duplicate_tool", verb: string, subject: string, receipt: string, status: string }
 	| { kind: "turn_end", turn: number }
 	| { kind: "pictures", count: number }
-	| { kind: "anchor", plugin: string, key: string }
+	| { kind: "anchor", source_label: string, key: string, slot: string? }
 	| { kind: "other", label: string }
 type Row = { id: string, selected: boolean, item: Item }
-export type Page = { run: string, revision: string, count: number, start: number, follow_tail: boolean, rows: { Row } }
-type TextRow = {
-	id: string,
-	kind: Notice | { kind: "user", text: string, mount_slot: string? } | { kind: "assistant", rich_slot: string }
-		| { kind: "anchor", plugin: string, key: string, source_label: string, mount_slot: string },
+export type Page = {
+	run: string, revision: string, count: number, start: number, follow_tail: boolean, rows: { Row },
+	inline: boolean, context_slot: string?,
 }
-type Details = { text: { [string]: TextRow }, tools: { [string]: transcript_tools.ToolRow } }
 
 local function render_row(
 	row: Row,
-	details: Details,
 	window: heiko.Window,
 	nav: heiko.Navigation,
-	children: heiko.RootChildren
+	mounts: heiko.RootChildren?
 ): heiko.Piece
 	local item = row.item
 	if item.kind == "events" then
 		return agent_panel.render_event_card(item)
-	elseif item.kind == "tool" and details.tools[row.id] then
-		return transcript_tools.render_row(details.tools[row.id], nav, children, window)
-	elseif details.text[row.id] then
-		return transcript_text.render_row(details.text[row.id], nav, children)
+	elseif item.kind == "tool" then
+		return transcript_tools.render_row(item, nav, mounts or {}, window)
 	elseif item.kind == "user" or item.kind == "assistant" then
+		if mounts and item.slot then return mounts[item.slot] end
 		local fallback = if item.kind == "user" then "Message" else "Assistant"
-		local label = if type(item.text) == "string" and #item.text > 0 then item.text else fallback
+		local label = kit.non_empty(item.text) or fallback
+		if mounts and item.kind == "user" then
+			return ui.style({
+				piece = "row",
+				key = "transcript-user-" .. row.id,
+				children = {
+					ui.style(ui.badge("C"), { tone = "info" }),
+					ui.style(ui.stack({ ui.prose(label) }), { surface = "card", grow = true }),
+				},
+			}, { spacing = "small", align = "start" })
+		end
 		return ui.style(
 			ui.button(label, { kind = "transcript_select", item = row.id }, "select"),
 			{ selected = row.selected, accessible_name = label }
 		)
-	elseif item.kind == "tool" then
+	elseif item.kind == "duplicate_tool" then
 		local title = if type(item.subject) == "string" and #item.subject > 0
 			then item.verb .. " " .. item.subject
 			else item.verb
@@ -60,7 +64,7 @@ local function render_row(
 		return ui.style(
 			ui.stack({
 				ui.style(
-					ui.button(title, { kind = "transcript_select", item = row.id }, "select"),
+					ui.button(title, { kind = "transcript_select", item = row.id }, "select-" .. row.id),
 					{ selected = row.selected, accessible_name = title }
 				),
 				kit.caption(receipt),
@@ -69,18 +73,19 @@ local function render_row(
 		)
 	elseif item.kind == "notice" then
 		local lines: { heiko.Piece } = {
-			kit.body(item.label, if item.error then "bad" else "neutral"),
+			kit.body(item.label, if item.error then "bad" elseif item.retry then "warn" else "neutral"),
 		}
 		if type(item.detail) == "string" and #item.detail > 0 then
 			table.insert(lines, kit.caption(item.detail))
 		end
-		return kit.stack(lines, "none")
+		return { piece = "stack", key = "transcript-notice-" .. row.id, children = lines }
 	elseif item.kind == "turn_end" then
 		return kit.caption("Turn " .. tostring(item.turn) .. " ended")
 	elseif item.kind == "pictures" then
 		return kit.caption(string.format("%d image attachment(s)", item.count))
 	elseif item.kind == "anchor" then
-		return kit.caption(item.plugin .. " · " .. item.key)
+		if mounts and item.slot then return mounts[item.slot] end
+		return kit.caption(item.source_label .. " · " .. item.key)
 	else
 		return kit.caption(item.label)
 	end
@@ -106,15 +111,6 @@ local function render(page: Page, window: heiko.Window, nav: heiko.Navigation, c
 	local state = window.state
 	local compact = window.viewport.width < 720
 	local chrome = state.run_chrome
-	local text_state: { rows: { TextRow }, has_context: boolean, context_slot: string? }? = state.transcript_text
-	local tools_state: { rows: { transcript_tools.ToolRow } }? = state.transcript_tools
-	local details: Details = { text = {}, tools = {} }
-	if text_state then
-		for _, row in text_state.rows do details.text[row.id] = row end
-	end
-	if tools_state then
-		for _, row in tools_state.rows do details.tools[row.id] = row end
-	end
 	local run_header = render_run_header(page, chrome, compact)
 
 	local content: heiko.Piece
@@ -125,10 +121,10 @@ local function render(page: Page, window: heiko.Window, nav: heiko.Navigation, c
 		end
 		table.insert(empty_items, kit.caption("No messages yet."))
 		content = ui.style(ui.stack(empty_items), { spacing = "large", max_width = 760 })
-	elseif text_state ~= nil then
+	elseif page.inline then
 		local row_items: { heiko.Piece } = {}
 		for _, entry in page.rows do
-			table.insert(row_items, render_row(entry, details, window, nav, children))
+			table.insert(row_items, render_row(entry, window, nav, children))
 		end
 		if run_header ~= nil then
 			content = ui.style(
@@ -142,27 +138,6 @@ local function render(page: Page, window: heiko.Window, nav: heiko.Navigation, c
 			content = ui.style(ui.stack(row_items), { spacing = "normal", max_width = 760 })
 		end
 	else
-		local no_mounts: heiko.RootChildren = {}
-		local source: heiko.VirtualSource = {
-			key = LIST_KEY,
-			count = page.count,
-			revision = page.revision,
-			row_height = ROW_HEIGHT,
-			locate = function(_)
-				return nil
-			end,
-			read_rows = function(start, length)
-				local rows: { heiko.VirtualRow } = {}
-				for index = start, start + length - 1 do
-					local entry = page.rows[index - page.start + 1]
-					table.insert(
-						rows,
-						{ id = entry.id, content = render_row(entry, details, window, nav, no_mounts) }
-					)
-				end
-				return { revision = page.revision, rows = rows }
-			end,
-		}
 		local viewport: heiko.VirtualViewport? = window.virtual_lists[LIST_KEY]
 		if page.follow_tail then
 			local tail: heiko.VirtualViewport = {
@@ -175,10 +150,14 @@ local function render(page: Page, window: heiko.Window, nav: heiko.Navigation, c
 			}
 			viewport = tail
 		end
-		content = ui.virtual_list(source, viewport)
+		content = kit.virtual_list({
+			key = LIST_KEY, count = page.count, revision = page.revision, row_height = ROW_HEIGHT,
+			rows = page.rows, start = page.start, viewport = viewport, id = kit.row_id,
+			render_row = function(entry: Row) return render_row(entry, window, nav, nil) end,
+		})
 	end
 
-	local context = transcript_text.render_context(text_state, children)
+	local context = if page.context_slot then children[page.context_slot] else nil
 	if context ~= nil then
 		content = ui.with_header(context, content)
 	end

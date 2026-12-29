@@ -551,3 +551,100 @@ fn a_done_answer_never_previews_another_owners_transcript() {
         );
     }
 }
+
+#[test]
+fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
+    use heiko_ui_client::PackageId;
+    use heiko_ui_client_luau::{Program, root::Root};
+    use heiko_ui_plugin::agents::{AgentId, NAME, NoticeId};
+    use heiko_ui_state::{
+        catalog::OwnerCatalog,
+        view::{Item, ToolCard, ToolState},
+    };
+    use serde_json::json;
+
+    let root = Root::load(
+        Program::v1(PackageId::new("default"), default_root_modules()),
+        "client".into(),
+    )
+    .unwrap();
+    let agent = AgentId::allocate();
+    let question = NoticeId::allocate();
+    for width in [1280., 390.] {
+        let mut state = seeded_run_state(width, 800., width < 720.);
+        let run = RunId("run-b".into());
+        state.update_workspace(|ws| {
+            ws.synced.catalog.owners = Some(OwnerCatalog::new([(agent.scope(), "Milo")]));
+            ws.synced.catalog.plugin_data.insert(NAME.into(),json!({"agents":[{
+                "id":agent, "name":"Milo", "purpose":"Plan the week", "chat":"run-b",
+                "status":{"state":"waiting"}, "triggers":[], "versions":[],
+                "used_today":0, "grant":{"since":86400,"tokens":0}, "queued":0,
+                "notices":[{"id":question,"at":1,"kind":"free_text","text":"Which day?"}]
+            }]}).into());
+            let active = ws.synced.runs.iter_mut().find(|r| r.id == run).unwrap();
+            active.owner = agent.scope();
+            active.checkout = None;
+            ((), vec![])
+        });
+        state.navigate_workspace(Route::Run(run.clone()));
+        let mut slots = SliceMounts::default();
+        let mut render = |items: Vec<Item>| {
+            state.update_workspace(|ws| {
+                ws.synced
+                    .runs
+                    .iter_mut()
+                    .find(|r| r.id == run)
+                    .unwrap()
+                    .items = items;
+                ((), vec![])
+            });
+            let input = Input::capture(
+                &state,
+                (width, 800.),
+                false,
+                Default::default(),
+            );
+            let mounts = input.mounts(&mut slots);
+            assert!(mounts.contains_key("composer"));
+            assert!(mounts.contains_key(&format!(
+                "native/agent-notice-answer/{agent}/{question}"
+            )));
+            root.render_window(
+                &input.window_props(),
+                &mounts,
+                &Default::default(),
+            )
+            .unwrap();
+            mounts
+        };
+        let rich = render(vec![Item::Text("Check in".into()); 64]);
+        assert_eq!(
+            rich.keys()
+                .filter(|k| k.starts_with("native/transcript-rich/"))
+                .count(),
+            64
+        );
+        let mut cards = (0..32)
+            .map(|i| {
+                let mut card =
+                    ToolCard::new(format!("lookup-{i}"), "lookup", json!({}));
+                card.state = ToolState::Done {
+                    summary: Some("Found".into()),
+                };
+                Item::Tool(Box::new(card))
+            })
+            .collect::<Vec<_>>();
+        cards.push(cards[0].clone());
+        let tools = render(cards);
+        assert_eq!(
+            tools
+                .keys()
+                .filter(|k| k.starts_with("native/tool-receipt/"))
+                .count(),
+            32
+        );
+        let window = render(vec![Item::Text("Check in".into()); 65]);
+        assert!(!window.keys().any(|k| k.starts_with("native/tool-")
+            || k.starts_with("native/transcript-")));
+    }
+}

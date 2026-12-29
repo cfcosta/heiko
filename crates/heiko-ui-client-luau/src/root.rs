@@ -181,7 +181,9 @@ impl Root {
         self.collection.render(id, Cancellation::default(), |lua| {
             let (render, _) = self.collection.root(id);
             let (sealed, mut lower) = Lower::seal(lua)?;
-            if children.len() > 64
+            // A mounted child consumes one plan node. Rows can have multiple
+            // native children alongside the window's own controls.
+            if children.len() > Limits::default().nodes
                 || children
                     .values()
                     .collect::<std::collections::BTreeSet<_>>()

@@ -256,10 +256,10 @@ impl SliceMounts {
         mounts.extend(self.agents_notices.mounts_from_state(&input.answers));
         mounts.extend(
             self.transcript_text
-                .sync_mounts(input.transcript_text_slot.as_ref()),
+                .sync_mounts(input.transcript.as_ref().map(|n| &n.text)),
         );
         self.transcript_tools
-            .sync_slots(input.transcript_tools_slot.as_ref());
+            .sync_slots(input.transcript.as_ref().map(|n| &n.tools));
         mounts.extend(self.transcript_tools.slot_mounts());
         mounts.extend(self.client_surfaces.sync_mounts(&input.client_surfaces));
     }
@@ -277,7 +277,7 @@ impl SliceMounts {
             .draw_mount(mount, state, frame.theme)
             .or_else(|| {
                 let slot = self.transcript_text.slot_name(mount)?;
-                input?.transcript_text_slot.as_ref()?.draw_slot(
+                input?.transcript.as_ref()?.text.draw_slot(
                     slot,
                     state,
                     child_frame,
@@ -286,7 +286,7 @@ impl SliceMounts {
                 )
             })
             .or_else(|| {
-                input?.transcript_tools_slot.as_ref()?.draw_mount(
+                input?.transcript.as_ref()?.tools.draw_mount(
                     state,
                     child_frame,
                     &self.transcript_tools,
@@ -355,9 +355,7 @@ struct Input {
     inbox_preview_slot: Option<inbox::InboxPreview>,
     inspector_slot: Option<native_slots::inspector::Inspector>,
     phones_pairing_slot: Option<native_slots::phones_management::PairingSlot>,
-    transcript_text_slot: Option<native_slots::transcript_text::TranscriptText>,
-    transcript_tools_slot:
-        Option<native_slots::transcript_tools::TranscriptTools>,
+    transcript: Option<ui_state::run::transcript::Native>,
     client_surfaces: client_surfaces::CapturedClientSurfaces,
     viewport: heiko_ui_client::bridge::ViewportState,
     ui_state: heiko_ui_client::bridge::UiStateSnapshot,
@@ -450,10 +448,6 @@ impl Input {
                 workspace.selected_client_run().map(|run| run.id.clone()),
             )
         });
-        let transcript_text_slot =
-            native_slots::transcript_text::TranscriptText::capture(state);
-        let transcript_tools_slot =
-            native_slots::transcript_tools::TranscriptTools::capture(state);
         let plugin_details_settings =
             native_slots::agents::PluginDetailsSettingsSlot::capture(state);
         let selected_inspector_section = state
@@ -471,6 +465,7 @@ impl Input {
             client_surfaces::CapturedClientSurfaces::capture(state);
         let ui_state::Captured {
             snapshot: mut ui_state,
+            transcript,
             models,
             inbox,
             editor: issue_editor,
@@ -538,8 +533,7 @@ impl Input {
             inbox_preview_slot,
             inspector_slot,
             phones_pairing_slot,
-            transcript_text_slot,
-            transcript_tools_slot,
+            transcript,
             client_surfaces,
             viewport: heiko_ui_client::bridge::ViewportState {
                 width: viewport.0,
@@ -905,11 +899,11 @@ impl Live {
         self.mounts.transcript_text.reconcile_plugins(
             state,
             inst,
-            input.and_then(|i| i.transcript_text_slot.as_ref()),
+            input.and_then(|i| i.transcript.as_ref().map(|n| &n.text)),
             &rendered_mounts,
         );
         if let Some(tools) =
-            input.and_then(|i| i.transcript_tools_slot.as_ref())
+            input.and_then(|i| i.transcript.as_ref().map(|n| &n.tools))
         {
             tools.reconcile(state, inst, &mut self.mounts.transcript_tools);
         } else {

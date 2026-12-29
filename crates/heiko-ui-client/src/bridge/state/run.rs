@@ -121,11 +121,16 @@ pub enum TranscriptPageItem {
     },
     User {
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        slot: Option<String>,
     },
     Assistant {
         text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        slot: Option<String>,
     },
-    Tool {
+    Tool(Box<TranscriptToolRow>),
+    DuplicateTool {
         verb: String,
         subject: String,
         receipt: String,
@@ -136,8 +141,7 @@ pub enum TranscriptPageItem {
         #[serde(skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
         error: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        retry: Option<bool>,
+        retry: bool,
     },
     TurnEnd {
         turn: u32,
@@ -146,8 +150,10 @@ pub enum TranscriptPageItem {
         count: usize,
     },
     Anchor {
-        plugin: String,
+        source_label: String,
         key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        slot: Option<String>,
     },
     Other {
         label: String,
@@ -169,66 +175,23 @@ pub struct TranscriptPageState {
     pub start: usize,
     pub follow_tail: bool,
     pub rows: Vec<TranscriptPageRow>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum TranscriptTextKind {
-    User {
-        text: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        mount_slot: Option<String>,
-    },
-    Assistant {
-        rich_slot: String,
-    },
-    Notice {
-        label: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
-        error: bool,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        retry: Option<bool>,
-    },
-    Anchor {
-        plugin: String,
-        key: String,
-        source_label: String,
-        mount_slot: String,
-        anchor_revision: String,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct TranscriptTextRow {
-    pub id: String,
-    pub revision: String,
-    pub kind: TranscriptTextKind,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct TranscriptTextState {
-    pub run: String,
-    pub revision: String,
-    pub rows: Vec<TranscriptTextRow>,
+    pub inline: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_slot: Option<String>,
-    pub has_context: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TranscriptToolRow {
-    pub id: String,
     pub call_id: String,
     pub tool: String,
     pub subject: String,
     pub receipt: String,
     pub mark: String,
-    pub loading: bool,
     pub expanded: bool,
     pub has_body: bool,
     pub always_open: bool,
-    pub mark_slot: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark_slot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub receipt_slot: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -239,14 +202,15 @@ pub struct TranscriptToolRow {
     pub card_body_slots: Vec<String>,
     pub stat_slots: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub fallback: Option<serde_json::Value>,
+    pub fallback: Option<FallbackSummary>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct TranscriptToolsState {
-    pub run: String,
-    pub revision: String,
-    pub rows: Vec<TranscriptToolRow>,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FallbackSummary {
+    pub args: Option<String>,
+    pub output: Option<String>,
+    pub output_is_error: bool,
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

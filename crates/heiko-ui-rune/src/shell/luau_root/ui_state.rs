@@ -36,6 +36,7 @@ pub(super) fn insert_opt(
 }
 
 pub(super) struct Captured {
+    pub transcript: Option<run::transcript::Native>,
     pub snapshot: UiStateSnapshot,
     pub models: models::Panels,
     pub inbox: Option<super::inbox::InboxPage>,
@@ -125,11 +126,13 @@ pub(super) fn capture(
         );
     }
 
-    run::insert(&mut map, state, viewport, inspector_drawer_open, position);
+    let transcript =
+        run::insert(&mut map, state, viewport, inspector_drawer_open, position);
     let answers = agents::insert(state, &mut map);
     plugin_details::insert(state, &mut map);
     let domains: BTreeMap<String, Value> = map.into_iter().collect();
     Captured {
+        transcript,
         models,
         snapshot: UiStateSnapshot {
             route,

@@ -11,8 +11,8 @@ local codemode_card = require("./codemode-card")
 
 type Fallback = { args: string?, output: string?, output_is_error: boolean, error: string? }
 export type ToolRow = {
-	id: string, call_id: string, tool: string, subject: string, receipt: string, mark: string, expanded: boolean,
-	has_body: boolean, always_open: boolean, mark_slot: string, receipt_slot: string?, body_slot: string?,
+	kind: "tool", call_id: string, tool: string, subject: string, receipt: string, mark: string, expanded: boolean,
+	has_body: boolean, always_open: boolean, mark_slot: string?, receipt_slot: string?, body_slot: string?,
 	action_slot: string?, badge_slots: { string }, card_body_slots: { string }, stat_slots: { string },
 	fallback: Fallback?,
 }
@@ -75,16 +75,16 @@ local function render_row(
 	end
 	local left_parts: { heiko.Piece } = {}
 
-	local mark_mount: heiko.Piece? = if type(row.mark_slot) == "string" and #row.mark_slot > 0
+	local mark_mount: heiko.Piece? = if row.mark_slot
 		then children[row.mark_slot]
 		else nil
 	if mark_mount ~= nil then
 		table.insert(left_parts, mark_mount)
-	elseif type(row.mark) == "string" and row.mark ~= "none" and #row.mark > 0 then
+	elseif row.mark ~= "none" then
 		table.insert(left_parts, ui.style(ui.badge(row.mark), { tone = tool_output.tone_for_mark(row.mark) }))
 	end
 
-	local has_subject = type(row.subject) == "string" and #row.subject > 0
+	local has_subject = #row.subject > 0
 	local title = if has_subject then row.tool .. " " .. row.subject else row.tool
 	if row.has_body and not row.always_open then
 		table.insert(
@@ -111,16 +111,16 @@ local function render_row(
 	end
 
 	local right_parts: { heiko.Piece } = {}
-	local receipt_mount: heiko.Piece? = if type(row.receipt_slot) == "string" and #row.receipt_slot > 0
+	local receipt_mount: heiko.Piece? = if row.receipt_slot
 		then children[row.receipt_slot]
 		else nil
 	if receipt_mount ~= nil then
 		table.insert(right_parts, receipt_mount)
-	elseif type(row.receipt) == "string" and #row.receipt > 0 then
+	elseif #row.receipt > 0 then
 		table.insert(right_parts, kit.caption(row.receipt))
 	end
 
-	local action_mount: heiko.Piece? = if type(row.action_slot) == "string" and #row.action_slot > 0
+	local action_mount: heiko.Piece? = if row.action_slot
 		then children[row.action_slot]
 		else nil
 	if action_mount ~= nil then
@@ -130,34 +130,17 @@ local function render_row(
 	local header_row = kit.with_trailing(left_parts, right_parts)
 	local sections: { heiko.Piece } = { header_row }
 
-	if #row.badge_slots > 0 then
-		local badges: { heiko.Piece } = {}
-		for _, slot in row.badge_slots do
+	for _, slots in {row.badge_slots, row.stat_slots} do
+		local items: { heiko.Piece } = {}
+		for _, slot in slots do
 			local mount = children[slot]
-			if mount ~= nil then
-				table.insert(badges, mount)
-			end
+			if mount then table.insert(items, mount) end
 		end
-		if #badges > 0 then
-			table.insert(sections, ui.style(ui.row(badges), { spacing = "small", align = "center" }))
-		end
-	end
-
-	if #row.stat_slots > 0 then
-		local stats: { heiko.Piece } = {}
-		for _, slot in row.stat_slots do
-			local mount = children[slot]
-			if mount ~= nil then
-				table.insert(stats, mount)
-			end
-		end
-		if #stats > 0 then
-			table.insert(sections, ui.style(ui.row(stats), { spacing = "small", align = "center" }))
-		end
+		if #items > 0 then table.insert(sections, kit.row(items, "small", "center")) end
 	end
 
 	if row.expanded then
-		local body_mount: heiko.Piece? = if type(row.body_slot) == "string" and #row.body_slot > 0
+		local body_mount: heiko.Piece? = if row.body_slot
 			then children[row.body_slot]
 			else nil
 		if body_mount ~= nil then
@@ -167,13 +150,9 @@ local function render_row(
 		end
 	end
 
-	if #row.card_body_slots > 0 then
-		for _, slot in row.card_body_slots do
-			local mount = children[slot]
-			if mount ~= nil then
-				table.insert(sections, mount)
-			end
-		end
+	for _, slot in row.card_body_slots do
+		local mount = children[slot]
+		if mount then table.insert(sections, mount) end
 	end
 
 	return kit.stack(sections, "none")

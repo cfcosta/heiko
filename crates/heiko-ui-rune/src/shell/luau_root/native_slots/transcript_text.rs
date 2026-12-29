@@ -6,10 +6,11 @@ use heiko_ui_client::binding::MountId;
 use heiko_ui_data::theme::Palette;
 use heiko_ui_kit_rune::{pieces, theme::sp};
 use heiko_ui_plugin::{
+    RunInfo,
     points::{self, AtAnchor, AtMessage, AtRun},
     tree::Node,
 };
-use heiko_ui_state::{plugins::Origin, route::Route, view::Item};
+use heiko_ui_state::plugins::Origin;
 use heiko_ui_tree_rune::prose::draw_markdown_prose_with_links;
 use rune::col;
 
@@ -30,18 +31,6 @@ use crate::{
 pub(crate) const FETCH_PREFIX: &str = "heiko-transcript-text/";
 
 const CONTEXT_SLOT: &str = "native/transcript-context";
-
-fn user_slot(id: &str) -> String {
-    format!("native/transcript-user/{id}")
-}
-
-fn rich_slot(id: &str) -> String {
-    format!("native/transcript-rich/{id}")
-}
-
-fn anchor_slot(id: &str) -> String {
-    format!("native/transcript-anchor/{id}")
-}
 
 #[derive(PartialEq)]
 struct RichSlot {
@@ -157,118 +146,111 @@ impl SlotMounts {
     }
 }
 
-fn push_assistant_slot(
-    id: String,
-    body: &str,
-    index: usize,
-    rich_slots: &mut BTreeMap<String, RichSlot>,
-) {
-    rich_slots.insert(
-        rich_slot(&id),
-        RichSlot {
-            row_id: id,
-            body: body.to_owned(),
-            index,
-        },
-    );
-}
-
 impl TranscriptText {
-    pub(crate) fn capture(state: &RuneShellState) -> Option<Self> {
-        let (route, owner_id, run) = state.with_workspace(|workspace| {
-            let Route::Run(_) = workspace.route() else {
-                return None;
-            };
-            let run = workspace.selected_client_run()?;
-            if run.items.len() > RICH_TRANSCRIPT_LIMIT {
-                return None;
-            }
-            let run = run.clone();
-            let owner_id = workspace.owner;
-            Some((workspace.route().clone(), owner_id, run))
-        })?;
-        let scope = scoped_plugin::Scope::new(state, route, owner_id);
-        let run_info = run.info();
-
-        let mut rich_slots = BTreeMap::new();
-        let mut plugin_slots = BTreeMap::new();
-
-        for (idx, item) in run.items.iter().enumerate() {
-            let id = logical_item_id(&run.id, idx, item);
-            match item {
-                Item::User(body) if !body.trim().is_empty() => {
-                    let at_msg = AtMessage {
-                        run: run_info.clone(),
-                        index: idx,
-                        text: body.clone(),
-                    };
-                    let entries =
-                        contributions_by(state, points::USER_MESSAGE, &at_msg);
-                    if !entries.is_empty() {
-                        let slot = user_slot(&id);
-                        let slot_rev = digest((&id, idx, &entries));
-                        plugin_slots.insert(
-                            slot,
-                            PluginSlot {
-                                revision: slot_rev,
-                                origin: Origin::at(&at_msg),
-                                entries,
-                            },
-                        );
-                    }
-                }
-                Item::Text(body) | Item::Heiko(body) => {
-                    push_assistant_slot(id, body, idx, &mut rich_slots);
-                }
-                Item::Plugin(note) => {
-                    push_assistant_slot(id, &note.text, idx, &mut rich_slots);
-                }
-                Item::Anchor { plugin, key, by } => {
-                    let at_anchor = AtAnchor {
-                        run: run_info.clone(),
-                        key: key.clone(),
-                        index: idx,
-                    };
-                    let entries =
-                        contributions_by(state, points::TRANSCRIPT, &at_anchor);
-                    let anchor_revision =
-                        digest((&id, idx, plugin, key, by, &entries));
-                    let slot = anchor_slot(&id);
-                    if !entries.is_empty() {
-                        plugin_slots.insert(
-                            slot,
-                            PluginSlot {
-                                revision: anchor_revision,
-                                origin: Origin::at(&at_anchor),
-                                entries,
-                            },
-                        );
-                    }
-                }
-                _ => {}
-            }
-        }
-
-        let at_run = AtRun { run: run_info };
-        let context_entries = contributions_by(state, points::CONTEXT, &at_run);
-        let has_context = !context_entries.is_empty();
-        if has_context {
-            let ctx_rev = digest((run.id.0.as_ref(), &context_entries));
-            plugin_slots.insert(
-                CONTEXT_SLOT.to_owned(),
-                PluginSlot {
-                    revision: ctx_rev,
-                    origin: Origin::at(&at_run),
-                    entries: context_entries,
-                },
-            );
-        }
-
-        Some(Self {
+    pub(crate) fn new(scope: scoped_plugin::Scope) -> Self {
+        Self {
             scope,
-            rich_slots,
-            plugin_slots,
-        })
+            rich_slots: BTreeMap::new(),
+            plugin_slots: BTreeMap::new(),
+        }
+    }
+
+    pub(crate) fn assistant(
+        &mut self,
+        id: &str,
+        index: usize,
+        body: &str,
+    ) -> String {
+        let slot = format!("native/transcript-rich/{id}");
+        self.rich_slots.insert(
+            slot.clone(),
+            RichSlot {
+                row_id: id.into(),
+                body: body.into(),
+                index,
+            },
+        );
+        slot
+    }
+
+    pub(crate) fn user(
+        &mut self,
+        state: &RuneShellState,
+        run: &RunInfo,
+        id: &str,
+        index: usize,
+        body: &str,
+    ) -> Option<String> {
+        if body.trim().is_empty() {
+            return None;
+        }
+        let at = AtMessage {
+            run: run.clone(),
+            index,
+            text: body.into(),
+        };
+        let entries = contributions_by(state, points::USER_MESSAGE, &at);
+        self.plugin(
+            format!("native/transcript-user/{id}"),
+            Origin::at(&at),
+            entries,
+        )
+    }
+
+    pub(crate) fn anchor(
+        &mut self,
+        state: &RuneShellState,
+        run: &RunInfo,
+        id: &str,
+        index: usize,
+        key: &str,
+    ) -> Option<String> {
+        let at = AtAnchor {
+            run: run.clone(),
+            index,
+            key: key.into(),
+        };
+        let entries = contributions_by(state, points::TRANSCRIPT, &at);
+        self.plugin(
+            format!("native/transcript-anchor/{id}"),
+            Origin::at(&at),
+            entries,
+        )
+    }
+
+    pub(crate) fn context(
+        &mut self,
+        state: &RuneShellState,
+        run: RunInfo,
+    ) -> Option<String> {
+        let at = AtRun { run };
+        let entries = contributions_by(state, points::CONTEXT, &at);
+        self.plugin(CONTEXT_SLOT.into(), Origin::at(&at), entries)
+    }
+
+    fn plugin(
+        &mut self,
+        slot: String,
+        origin: Origin,
+        entries: Vec<(&'static str, Node)>,
+    ) -> Option<String> {
+        if entries.is_empty() {
+            return None;
+        }
+        let revision = digest((&slot, &entries));
+        self.plugin_slots.insert(
+            slot.clone(),
+            PluginSlot {
+                revision,
+                origin,
+                entries,
+            },
+        );
+        Some(slot)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.rich_slots.len() + self.plugin_slots.len()
     }
 
     fn slot_names(&self) -> impl Iterator<Item = &str> {
