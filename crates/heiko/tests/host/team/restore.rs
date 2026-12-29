@@ -16,53 +16,23 @@ use super::*;
 #[test]
 fn interrupted_peer_work_keeps_its_limit_until_a_new_human_request() {
     use heiko_agent::agent::Prompt;
-    use heiko_ai::message::{EventCard, EventInput};
-    use heiko_ui_plugin::{
-        HostRecord,
-        Turn,
-        Waking,
-        agents::{Actor, Hop},
-    };
+    use heiko_ui_plugin::{HostRecord, agents::Hop};
 
     let home = tempfile::tempdir().unwrap();
-    let via = Some(Hop::try_from(Hop::LIMIT).unwrap());
+    let depth_limit = Hop::try_from(Hop::LIMIT).unwrap();
+    let via = Some(depth_limit);
     let model = ScriptedModel::new()
         .turn(|t| t.text("Received"))
         .turn(|t| t.text("Resumed"))
         .turn(|t| t.text("Checked"))
         .turn(|t| t.text("New request"));
     let run = {
-        let (host, events) = reopen(home.path(), model.clone());
-        let id = register(&host, "milo");
-        let (host, channels) = host.drive(events);
-        let chat = host
-            .block_on(host.plugin_act(
-                NAME,
-                json!({"act":"for","agent":id,"operation":"chat"}),
-            ))
-            .unwrap()
-            .unwrap();
-        let run = RunId(chat["run"].as_str().unwrap().into());
-        let turn = Turn {
-            request: RequestId::fresh(),
-            run: run.0.to_string(),
-            input: EventInput {
-                text: "Finish the report".into(),
-                card: EventCard {
-                    span: "Today".into(),
-                    events: Vec::new(),
-                    omitted: 1,
-                },
-            },
-            actor: Actor { id, via },
-            model: "gpt-6-sol".into(),
-            effort: ReasoningEffort::High,
-        };
-        assert_eq!(
-            host.block_on(host.conversations().turn(turn)).unwrap(),
-            Waking::Started
+        let (host, channels, turn) = super::super::scheduled_inbox(
+            home.path(),
+            model.clone(),
+            heiko_agents::event::Kind::Message(depth_limit),
         );
-        wait_until_done(&host, &run);
+        let run = RunId(turn.run.into());
         // Leave the activation durable without a terminal outcome.
         host.block_on(host.host_cx().store.reopen_run(&run.0, "gpt-6-sol"))
             .unwrap();

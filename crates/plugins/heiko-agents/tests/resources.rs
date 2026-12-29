@@ -57,15 +57,20 @@ impl Fixture {
 
     /// The agents on `home`, as heiko starts them.
     async fn agents(home: &Path, host: &Arc<Host>) -> Agents {
-        Agents::at(
-            home.to_owned(),
-            home.join("state"),
-            host.clone(),
-            Arc::new(FakeClock::new(MONDAY_EIGHT, 0)),
+        host.bind(
+            Agents::at(
+                home.to_owned(),
+                home.join("state"),
+                host.clone(),
+                Arc::new(FakeClock::new(MONDAY_EIGHT, 0)),
+            )
+            .await
+            .unwrap()
+            .with_watch_waits(
+                Duration::from_millis(20),
+                Duration::from_millis(100),
+            ),
         )
-        .await
-        .unwrap()
-        .with_watch_waits(Duration::from_millis(20), Duration::from_millis(100))
     }
 
     /// heiko closes, and starts again on what it kept.
@@ -219,15 +224,17 @@ async fn a_server_that_could_not_subscribe_is_tried_again_when_it_changes() {
     let mut f = Fixture::new(server.clone()).await;
     // The longest wait is longer than the test.
     f.agents.close_watches().await;
-    f.agents = Agents::at(
-        f.home.path().to_owned(),
-        f.home.path().join("state"),
-        f.host.clone(),
-        Arc::new(FakeClock::new(1_791_792_000, 0)),
-    )
-    .await
-    .unwrap()
-    .with_watch_waits(Duration::from_millis(20), Duration::from_secs(600));
+    f.agents = f.host.bind(
+        Agents::at(
+            f.home.path().to_owned(),
+            f.home.path().join("state"),
+            f.host.clone(),
+            Arc::new(FakeClock::new(1_791_792_000, 0)),
+        )
+        .await
+        .unwrap()
+        .with_watch_waits(Duration::from_millis(20), Duration::from_secs(600)),
+    );
     f.until("it says why", || async {
         f.trigger().await.unwrap().error().is_some()
     })

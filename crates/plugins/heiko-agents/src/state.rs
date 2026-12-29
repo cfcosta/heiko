@@ -413,6 +413,20 @@ impl Kept {
         (elapsed >= window).then_some(Ready::Open)
     }
 
+    pub(crate) fn pending(
+        &self,
+        actor: heiko_ui_plugin::agents::Actor,
+        run: &str,
+        request: RequestId,
+    ) -> bool {
+        self.chat.as_deref() == Some(run)
+            && self.offered.as_ref().is_some_and(|offer| {
+                offer.request == request
+                    && offer.run == run
+                    && offer.batch.actor(actor.id) == actor
+            })
+    }
+
     pub(crate) fn offer(
         &mut self,
         run: String,
@@ -461,6 +475,32 @@ impl Kept {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_pending_request_can_start_with_its_original_peer_depth() {
+        use heiko_ui_plugin::agents::{Actor, Hop};
+        let mut kept = Kept {
+            chat: Some("inbox".into()),
+            ..Kept::default()
+        };
+        kept.enqueue(Event {
+            trigger: "message".into(),
+            kind: crate::event::Kind::Message(
+                Hop::try_from(Hop::LIMIT).unwrap(),
+            ),
+            id: "message-1".into(),
+            at: 20,
+            data: serde_json::Value::Null,
+        });
+        let offer = kept.offer("inbox".into(), 0).unwrap();
+        let actor = offer.batch.actor(AgentId::allocate());
+        assert!(kept.pending(actor, "inbox", offer.request));
+        assert!(!kept.pending(Actor::direct(actor.id), "inbox", offer.request));
+        assert!(!kept.pending(actor, "inbox", RequestId::fresh()));
+        kept.chat = Some("new".into());
+        assert!(!kept.pending(actor, "inbox", offer.request));
+        assert!(!kept.pending(actor, "new", offer.request));
+    }
 
     #[test]
     fn a_checkout_result_cannot_consume_an_identically_named_poll() {

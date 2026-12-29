@@ -64,13 +64,7 @@ impl Fixture {
         let home = tempfile::tempdir().unwrap();
         let clock = Arc::new(FakeClock::new(NOW, 0));
         let host = Host::new(&home.path().join("config"));
-        let agents = block_on_io(Agents::at(
-            home.path().to_owned(),
-            home.path().join("state"),
-            host.clone(),
-            clock.clone(),
-        ))
-        .unwrap();
+        let agents = block_on_io(host.open(home.path(), clock.clone()));
         for (name, source) in [("triage", LISTENS), ("digest", DEAF)] {
             block_on_io(common::register(
                 &agents,
@@ -426,13 +420,7 @@ fn a_chain_of_messages_stops_after_its_hops() {
             block_on_io(f.agents.send(Actor::direct(f.id("digest")), to, "Hi"))
                 .unwrap();
             drop(f.agents);
-            f.agents = block_on_io(Agents::at(
-                f.home.path().to_owned(),
-                f.home.path().join("state"),
-                f.host.clone(),
-                f.clock.clone(),
-            ))
-            .unwrap();
+            f.agents = block_on_io(f.host.open(f.home.path(), f.clock.clone()));
         }
         let turns = f.tick_past_window();
         assert_eq!(turns.len(), 1);
@@ -614,13 +602,7 @@ fn an_unreadable_inbox_is_left_intact_and_can_be_repaired_while_running() {
     // Corrupt the file while the host is closed.
     for broken in ["{", r#"{"other":"foreign data"}"#] {
         std::fs::write(&path, broken).unwrap();
-        f.agents = block_on_io(Agents::at(
-            f.home.path().to_owned(),
-            f.home.path().join("state"),
-            f.host.clone(),
-            f.clock.clone(),
-        ))
-        .unwrap();
+        f.agents = block_on_io(f.host.open(f.home.path(), f.clock.clone()));
 
         assert!(
             block_on_io(
@@ -697,14 +679,7 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
             .await
             .unwrap();
         assert_ne!(original.id, new.id);
-        let agents = Agents::at(
-            f.home.path().to_owned(),
-            f.home.path().join("state"),
-            f.host.clone(),
-            f.clock.clone(),
-        )
-        .await
-        .unwrap();
+        let agents = f.host.open(f.home.path(), f.clock.clone()).await;
         let view = agents.overview().await;
         let reviewer = view.agent("reviewer").unwrap();
         assert_eq!(reviewer.id, original.id);
@@ -805,13 +780,7 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
     drop(f.agents);
 
     std::fs::write(&before, pending).unwrap();
-    let restored = block_on_io(Agents::at(
-        f.home.path().to_owned(),
-        f.home.path().join("state"),
-        f.host.clone(),
-        f.clock.clone(),
-    ))
-    .unwrap();
+    let restored = block_on_io(f.host.open(f.home.path(), f.clock.clone()));
     for _ in 0..2 {
         f.clock.advance(60);
         block_on_io(restored.tick());

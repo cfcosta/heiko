@@ -74,7 +74,7 @@ impl Fixture {
         let home = tempfile::tempdir().unwrap();
         let clock = Arc::new(FakeClock::new(MONDAY_EIGHT, 0));
         let host = Host::new(&home.path().join("config"));
-        let agents = open(home.path(), &clock, &host);
+        let agents = block_on_io(host.open(home.path(), clock.clone()));
         let id = block_on_io(common::register(
             &agents,
             "greet",
@@ -103,7 +103,7 @@ impl Fixture {
 
     /// The same agents as heiko opened again.
     fn restarted(&self) -> Agents {
-        open(self._home.path(), &self.clock, &self.host)
+        block_on_io(self.host.open(self._home.path(), self.clock.clone()))
     }
 
     /// A tick, and the polls it started, to their end.
@@ -1993,6 +1993,46 @@ return heiko.agent { triggers = {
 "#;
 
 #[test]
+fn a_charge_during_setup_blocks_the_offer_until_more_is_allowed() {
+    let f = Fixture::with(COMMAND_ONLY);
+    f.configure(Settings {
+        daily_cap: 1_000,
+        ..Settings::default()
+    });
+    f.command("late charge");
+    f.clock.advance(30);
+    let delay = f.host.conversation.delay.get_or_init(Delay::default);
+    let counts = || f.host.counts.load(Ordering::SeqCst);
+    block_on_io(async {
+        let charge = async {
+            delay.entered.notified().await;
+            assert_eq!(counts(), 0, "setup must not pre-authorize a start");
+            f.host.charge(f.id(), MONDAY_EIGHT, 1_000);
+            delay.resume.notify_one();
+        };
+        tokio::join!(f.agents.tick(), charge);
+    });
+    assert_eq!(f.agent().status, Status::AtCap);
+    f.clock.advance(1);
+    f.tick();
+    assert_eq!(counts(), 1);
+    assert!(f.turns().is_empty());
+    assert_eq!(f.agent().queued, 1);
+    block_on_io(f.agents.act(f.allow_more())).unwrap();
+    f.tick();
+    assert_eq!(counts(), 2);
+    assert_eq!(f.agent().queued, 0);
+    assert_eq!(f.turns().len(), 1);
+    // Identical words may still start a distinct, independently queued turn.
+    f.command("late charge");
+    f.clock.advance(30);
+    f.tick();
+    let turns = f.turns();
+    assert_eq!(turns.len(), 2);
+    assert_ne!(turns[0].request, turns[1].request);
+}
+
+#[test]
 fn blocked_work_uses_display_ttl_but_a_start_always_counts_again() {
     let f = Fixture::with(COMMAND_ONLY);
     f.configure(Settings {
@@ -2171,20 +2211,21 @@ impl AgentsLifecycleMachine {
         let waited = oldest.is_some_and(|at| now >= at + self.window_secs);
         let retry_ok = self.retry_at.is_none_or(|at| now >= at);
         let ready = waited && retry_ok && !self.paused && !self.running;
-        if self.counted_at.is_none_or(|at| now - at >= 30)
-            || (ready && self.observed_used < self.cap_today)
-        {
+        let stale = self.counted_at.is_none_or(|at| now - at >= 30);
+        let should_try =
+            ready && (stale || self.observed_used < self.cap_today);
+        let admission = should_try && !self.no_chat && !self.refuse;
+        if admission || (stale && !should_try) {
             self.observed_used = self.charged_today;
             self.counted_at = Some(now);
         }
-        let should_try = ready && self.observed_used < self.cap_today;
 
         let turns = self.fixture.turns();
         if should_try && !self.no_chat {
             // Once submitted, a retry can only acknowledge that prefix.
             self.offered.get_or_insert(self.queue.len());
         }
-        if should_try && !self.refuse && !self.no_chat {
+        if admission && self.observed_used < self.cap_today {
             assert_eq!(
                 turns.len(),
                 before + 1,
@@ -2400,7 +2441,7 @@ fn a_stalled_turn_leaves_peers_free_across_clock_ticks() {
         .await
         .expect("a stalled agent blocked peer delivery");
         f.agents.tick().await;
-        assert_eq!(f.turns().len(), 3);
+        assert_eq!(f.turns().len(), 2);
         let overview = f.agents.overview().await;
         let greet = overview
             .agents
@@ -2409,8 +2450,8 @@ fn a_stalled_turn_leaves_peers_free_across_clock_ticks() {
             .unwrap();
         assert_eq!(greet.status, Status::Paused);
         assert_eq!(
-            greet.queued, 1,
-            "an acknowledgement can only consume the delivered prefix"
+            greet.queued, 2,
+            "a pause during setup must preserve the entire queue"
         );
     });
 }
@@ -2427,6 +2468,10 @@ fn an_unreadable_usage_ledger_cannot_authorize_another_turn() {
         f.turns().is_empty(),
         "a cached count is not an authorization"
     );
+    let failed = f.host.counts.load(Ordering::SeqCst);
+    f.clock.advance(1);
+    f.tick();
+    assert_eq!(f.host.counts.load(Ordering::SeqCst), failed);
     let blocked = f.agent();
     assert_eq!(blocked.queued, 1);
     assert_eq!(

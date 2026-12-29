@@ -138,6 +138,20 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
         })
     }
 
+    fn admit_inbox<'a>(
+        &'a self,
+        actor: heiko_ui_plugin::agents::Actor,
+        run: &'a str,
+        request: heiko_ui_plugin::host::RequestId,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move {
+            self.upgrade()
+                .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?
+                .admit_inbox(actor, run, request)
+                .await
+        })
+    }
+
     fn request_repository(
         &self,
         agent: crate::AgentId,

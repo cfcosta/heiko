@@ -388,7 +388,7 @@ impl Agents {
                 kept.chat.as_deref().is_some_and(|run| chats.running(run));
             let cap = kept.allowance(since, settings.daily_cap).limit();
             let capped = current
-                .is_some_and(|s| matches!(s.count, Ok(used) if used >= cap));
+                .is_some_and(|s| !matches!(s.count, Ok(used) if used < cap));
             Some((ready, chats, kept.paused() || running || capped))
         });
         // A receipt retires an accepted batch even when another turn
@@ -406,13 +406,13 @@ impl Agents {
             Some((ready, chats, false)) => Some((ready, chats)),
             _ => None,
         };
-        if current.is_none() || start.is_some() {
+        if let Some((ready, chats)) = start {
+            changed |= self.deliver(name, now, ready, chats, settings).await?;
+            changed |= old.map(|sample| sample.count)
+                != self.usage(name, since).map(|sample| sample.count);
+        } else if current.is_none() {
             let sample = self.measure_usage(name, now, since).await;
-            changed |=
-                old.as_ref().map(|usage| &usage.count) != Some(&sample.count);
-            if let Some((ready, chats)) = start {
-                changed |= self.deliver(name, sample, ready, chats).await?;
-            }
+            changed |= old.map(|old| old.count) != Some(sample.count);
         }
         Ok(changed)
     }
@@ -581,8 +581,37 @@ impl Agents {
             .map(|(_, changed)| changed)
     }
 
-    /// Starts a turn of `agent` on the events that waited long enough,
-    /// if it may take one now. Whether anything changed.
+    /// The host has claimed the run and finished preparing it. A prior display
+    /// count can defer an attempt but never grants permission for a new turn.
+    pub(crate) async fn admit_inbox(
+        &self,
+        actor: heiko_ui_plugin::agents::Actor,
+        run: &str,
+        request: RequestId,
+    ) -> anyhow::Result<bool> {
+        let clock = self.0.clock.as_ref();
+        let now = clock.now();
+        let since = clock::midnight(clock, now);
+        let sample = self.measure_usage(actor.id, now, since).await;
+        self.0
+            .store
+            .read(actor.id, |kept| {
+                anyhow::ensure!(
+                    kept.pending(actor, run, request),
+                    "Inbox delivery is no longer pending"
+                );
+                let settings = self
+                    .roster()
+                    .settings(actor.id)
+                    .context("Unknown agent")?;
+                let cap = kept.allowance(since, settings.daily_cap).limit();
+                Ok(!kept.paused()
+                    && clock::midnight(clock, clock.now()) == since
+                    && sample.count.is_ok_and(|used| used < cap))
+            })
+            .await?
+    }
+
     async fn finish_delivery(
         &self,
         agent: AgentId,
@@ -602,36 +631,11 @@ impl Agents {
     async fn deliver(
         &self,
         agent: AgentId,
-        sample: Usage,
+        now: i64,
         ready: Ready<'_>,
         conversations: Arc<dyn Conversations>,
+        settings: Settings,
     ) -> anyhow::Result<bool> {
-        let Usage {
-            since,
-            measured: now,
-            count,
-        } = sample;
-        let Ok(used) = count else { return Ok(false) };
-        let settings =
-            self.roster().settings(agent).context("unknown agent")?;
-        let status = self
-            .0
-            .store
-            .read(agent, |kept| {
-                let running = kept
-                    .chat
-                    .as_deref()
-                    .is_some_and(|run| conversations.running(run));
-                kept.status(
-                    running,
-                    used,
-                    kept.allowance(since, settings.daily_cap).limit(),
-                )
-            })
-            .await?;
-        if status != Status::Waiting {
-            return Ok(false);
-        }
         let retry = Delivery::RetryAt(now.saturating_add(30));
         let offer = match ready {
             Ready::Retry(offer) => Box::new(offer.clone()),
@@ -678,6 +682,7 @@ impl Agents {
             })
             .await;
         match result {
+            Ok(Waking::Busy) => Ok(false),
             Ok(outcome) => self.finish_delivery(agent, outcome, now).await,
             Err(error) => {
                 eprintln!(
@@ -939,7 +944,18 @@ impl Agents {
             AgentAction::Delivery(control) => {
                 let delivery = match control {
                     DeliveryControl::Pause => Delivery::Paused,
-                    DeliveryControl::Resume => Delivery::Open,
+                    DeliveryControl::Resume => {
+                        // An explicit retry can probe the meter immediately.
+                        let mut used =
+                            self.0.used.lock().expect("not poisoned");
+                        if used
+                            .get(&agent)
+                            .is_some_and(|sample| sample.count.is_err())
+                        {
+                            used.remove(&agent);
+                        }
+                        Delivery::Open
+                    }
                 };
                 self.0
                     .store

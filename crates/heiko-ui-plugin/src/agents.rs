@@ -168,6 +168,16 @@ pub trait AgentsControl: Send + Sync {
         agent: AgentId,
     ) -> HostFuture<'_, anyhow::Result<Option<heiko_agent::tool::RunId>>>;
 
+    /// After async setup, admit only the still-pending automatic delivery.
+    fn admit_inbox<'a>(
+        &'a self,
+        _actor: Actor,
+        _run: &'a str,
+        _request: crate::host::RequestId,
+    ) -> HostFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async { anyhow::bail!("Inbox delivery is unavailable") })
+    }
+
     /// Only the host can bind a remote to a snapshot of its local listing.
     fn request_repository(
         &self,

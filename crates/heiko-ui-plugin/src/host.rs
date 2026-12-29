@@ -455,7 +455,7 @@ pub struct Turn {
 pub enum Waking {
     /// The input was accepted, including a retry of a stored batch.
     Started,
-    /// A turn of it is going: what woke it waits for that turn to end.
+    /// The run is busy or admission is blocked. Keep the same offer pending.
     Busy,
     /// The session closed or disappeared before accepting this input.
     Gone,

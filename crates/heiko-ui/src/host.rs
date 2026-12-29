@@ -1140,6 +1140,7 @@ impl Host {
         };
         self.activate(claim, target, record.issue, prompt, choice)
             .await
+            .map(drop)
     }
 
     /// [`Host::resume`] with a message of heiko's, not the person's (a
@@ -1192,8 +1193,7 @@ impl Host {
             Prompt::from(turn.input),
             &choice,
         )
-        .await?;
-        Ok(Waking::Started)
+        .await
     }
 
     async fn activate(
@@ -1203,7 +1203,7 @@ impl Host {
         issue: Option<IssueId>,
         prompt: Prompt,
         choice: &ModelChoice,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<heiko_ui_plugin::Waking> {
         let run = &claim.run;
         if target.checkout().is_some()
             && let OwnerId::Agent(id) = target.owner.id()
@@ -1216,9 +1216,23 @@ impl Host {
         let choice = &self.models().fit(choice.clone());
         let built = self.agent_for_run(choice, &target, run, issue).await?;
         let input = Input::from(&prompt);
+        if let Some(request) = target.delivery() {
+            let actor = target
+                .owner
+                .actor()
+                .ok_or_else(|| anyhow::anyhow!("Inbox owner missing"))?;
+            if !self
+                .agent_control()?
+                .admit_inbox(actor, &run.0, request)
+                .await?
+            {
+                return Ok(heiko_ui_plugin::Waking::Busy);
+            }
+        }
         let resumed = built.agent.resume(run).start(prompt, &self.store);
         let (_, started) = self.track(resumed, &built, choice, Some(input));
-        started.stored().await
+        started.stored().await?;
+        Ok(heiko_ui_plugin::Waking::Started)
     }
 
     pub(crate) async fn title_of(&self, run: &RunId) -> anyhow::Result<String> {

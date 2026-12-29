@@ -2971,57 +2971,115 @@ fn rejected_resume_emits_no_turn_and_keeps_the_last_model() {
     finish_run(&host, &mut events, &id);
 }
 
+/// Restore a queued event and return the delivery the scheduler actually made.
+fn scheduled_inbox(
+    data: &Path,
+    model: ScriptedModel,
+    kind: heiko_agents::event::Kind,
+) -> (
+    std::sync::Arc<Host>,
+    heiko_ui::host::HostChannels,
+    heiko_ui_plugin::Turn,
+) {
+    use heiko_agents::{
+        clock::{Clock, SystemClock},
+        event::{Batch, Event},
+    };
+    use heiko_ui_plugin::{HOST_RECORD, HostEntry};
+
+    let event = Event {
+        trigger: "triage".into(),
+        kind,
+        id: "r:12".into(),
+        at: 3600,
+        data: serde_json::json!({"args":"check the queue"}),
+    };
+    let id = {
+        let (host, _events) = reopen(data, model.clone());
+        let id = register(&host, "reader");
+        host.detach();
+        let store = heiko_agents::state::Store::at(
+            host.plugin_dir(heiko_agents::NAME).join("agents"),
+        );
+        host.block_on(
+            store.update(id, |state| state.waiting.push(event.clone())),
+        )
+        .unwrap();
+        id
+    };
+    let (host, events) = reopen(data, model);
+    let (host, channels) = host.drive(events);
+    let chat = host
+        .block_on(host.plugin_act(
+            heiko_agents::NAME,
+            serde_json::json!({"act":"for", "agent":id, "operation":"chat"}),
+        ))
+        .unwrap()
+        .unwrap();
+    let run = chat["run"].as_str().unwrap().to_owned();
+    let request = host.block_on(async {
+        tokio::time::timeout(WAIT, async {
+            loop {
+                let rows = host
+                    .host_cx()
+                    .store
+                    .records(&run, HOST_RECORD)
+                    .await
+                    .unwrap();
+                for row in rows {
+                    if let HostEntry::Delivered { request, .. } =
+                        serde_json::from_str(&row).unwrap()
+                    {
+                        return request;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap()
+    });
+    wait_until_done(&host, &RunId(run.clone().into()));
+    let batch = Batch::from(event);
+    let turn = heiko_ui_plugin::Turn {
+        request,
+        run,
+        actor: batch.actor(id),
+        input: batch.input(SystemClock.offset(SystemClock.now())),
+        model: ModelChoice::default().model,
+        effort: heiko_ai::responses::request::ReasoningEffort::Low,
+    };
+    (host, channels, turn)
+}
+
 #[test]
 fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
     let data = tempfile::tempdir().unwrap();
     let model = ScriptedModel::new()
         .turn(|t| t.text("accepted"))
         .turn(|t| t.text("answer"))
-        .turn(|t| t.text("direct"))
-        .turn(|t| t.text("next"));
+        .turn(|t| t.text("direct"));
     let (event, peer, direct) = {
-        let (host, events) = reopen(data.path(), model.clone());
-        let id = register(&host, "reader");
-        let peer = register(&host, "writer");
-        let (host, channels) = host.drive(events);
-        let service = host.conversations();
-        let chat = host
-            .block_on(host.plugin_act(
-                heiko_agents::NAME,
-                serde_json::json!({"act":"for", "agent":id, "operation":"chat"}),
-            ))
-            .unwrap()
-            .unwrap();
-        let run = chat["run"].as_str().unwrap().to_owned();
-        let event = heiko_ui_plugin::Turn {
-            request: heiko_ui_plugin::host::RequestId::fresh(),
-            run: run.clone(),
-            actor: heiko_ui_plugin::agents::Actor::direct(id),
-            input: heiko_agents::event::Batch::from(
-                heiko_agents::event::Event {
-                    trigger: "triage".into(),
-                    kind: heiko_agents::event::Kind::Command,
-                    id: "r:12".into(),
-                    at: 3600,
-                    data: serde_json::json!({"args":"check the queue"}),
-                },
-            )
-            .input(0),
-            model: ModelChoice::default().model,
-            effort: heiko_ai::responses::request::ReasoningEffort::Low,
-        };
-        assert_eq!(
-            host.block_on(service.turn(event.clone())).unwrap(),
-            heiko_ui_plugin::Waking::Started
+        let (host, channels, event) = scheduled_inbox(
+            data.path(),
+            model.clone(),
+            heiko_agents::event::Kind::Command,
         );
-        let run = RunId(run.into());
-        wait_until_done(&host, &run);
+        let id = event.actor.id;
+        let peer = register(&host, "writer");
+        let service = host.conversations();
+        let run = RunId(event.run.clone().into());
         assert!(model.requests()[0].transcript.iter().any(
                 |message| matches!(
                     message, heiko_ai::message::Message::User(user)
                         if heiko_ui_state::view::user_words(&user.content) == event.input.text
                 )
             ));
+        // Pausing automatic deliveries must not block the person.
+        host.block_on(host.plugin_act(
+            heiko_agents::NAME,
+            serde_json::json!({"act":"for","agent":id,"operation":{"delivery":"pause"}}),
+        )).unwrap();
         // Identical words from the person must stay an ordinary message.
         host.block_on(host.resume(
             &run,
@@ -3107,17 +3165,12 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         "an acknowledged delivery ran twice"
     );
 
-    // Identical text can be an independent wake.
+    // A fresh request ID alone does not prove there is a pending delivery.
     let next = heiko_ui_plugin::Turn {
         request: heiko_ui_plugin::host::RequestId::fresh(),
         ..event
     };
-    assert_eq!(
-        host.block_on(service.turn(next)).unwrap(),
-        heiko_ui_plugin::Waking::Started
-    );
-    wait_until_done(&host, &run);
-    assert_eq!(model.requests().len(), 4);
+    assert!(host.block_on(service.turn(next)).is_err());
     model.assert_exhausted();
     channels.closed.cancel();
     drop(channels);

@@ -44,6 +44,7 @@ pub struct Github {
 
 #[derive(Default)]
 pub struct Conversation {
+    control: Mutex<Option<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>>,
     pub github: Mutex<Github>,
     pub delay: std::sync::OnceLock<Delay>,
     pub running: AtomicBool,
@@ -164,26 +165,36 @@ impl Conversations for Conversation {
         turn: Turn,
     ) -> HostFuture<'_, anyhow::Result<heiko_ui_plugin::Waking>> {
         assert_eq!(turn.run, format!("chat-of-{}", turn.actor.id));
-        self.attempts.fetch_add(1, Ordering::SeqCst);
-        if let Some(delay) = self.delay.get() {
-            if self.primary.get() == Some(&turn.actor.id) {
-                return Box::pin(async move {
-                    delay.attempts.fetch_add(1, Ordering::SeqCst);
-                    delay.entered.notify_one();
-                    delay.resume.notified().await;
-                    self.turns.lock().unwrap().push(turn);
-                    Ok(heiko_ui_plugin::Waking::Started)
-                });
-            }
-            delay.peer_started.notify_one();
-        }
         Box::pin(async move {
+            if let Some(delay) = self.delay.get() {
+                if self.primary.get() == Some(&turn.actor.id) {
+                    if delay.attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                        delay.entered.notify_one();
+                        delay.resume.notified().await;
+                    }
+                } else {
+                    delay.peer_started.notify_one();
+                }
+            }
             use heiko_ui_plugin::Waking;
             if self.no_chat.load(Ordering::SeqCst)
                 || self.refuse.load(Ordering::SeqCst)
             {
                 anyhow::bail!("the run is unavailable");
             }
+            let control = self
+                .control
+                .lock()
+                .unwrap()
+                .clone()
+                .expect("bind test host");
+            if !control
+                .admit_inbox(turn.actor, &turn.run, turn.request)
+                .await?
+            {
+                return Ok(Waking::Busy);
+            }
+            self.attempts.fetch_add(1, Ordering::SeqCst);
             let mut turns = self.turns.lock().unwrap();
             if let Some(accepted) = turns
                 .iter()
@@ -275,6 +286,29 @@ pub struct Host {
 }
 
 impl Host {
+    pub fn bind(&self, agents: heiko_agents::Agents) -> heiko_agents::Agents {
+        *self.conversation.control.lock().unwrap() =
+            Some(Arc::new(agents.downgrade()));
+        agents
+    }
+
+    pub async fn open(
+        self: &Arc<Self>,
+        home: &Path,
+        clock: Arc<heiko_agents::clock::FakeClock>,
+    ) -> heiko_agents::Agents {
+        self.bind(
+            heiko_agents::Agents::at(
+                home.to_owned(),
+                home.join("state"),
+                self.clone(),
+                clock,
+            )
+            .await
+            .unwrap(),
+        )
+    }
+
     pub fn new(config: &Path) -> Arc<Self> {
         Self::with_server(config, Server::new(false))
     }

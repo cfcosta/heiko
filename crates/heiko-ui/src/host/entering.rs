@@ -198,6 +198,13 @@ impl Target {
         }
     }
 
+    pub(super) fn delivery(&self) -> Option<heiko_ui_plugin::host::RequestId> {
+        match self.work {
+            Work::Inbox(request) => request,
+            _ => None,
+        }
+    }
+
     pub(super) fn checkout(&self) -> Option<&Listed> {
         match &self.work {
             Work::Direct(repo) => repo.as_ref(),
@@ -212,10 +219,8 @@ impl Target {
     ) -> heiko_ui_plugin::HostEntry {
         use heiko_ui_plugin::HostEntry;
         let via = self.owner.actor().and_then(|actor| actor.via);
-        match self.work {
-            Work::Inbox(Some(request)) => {
-                HostEntry::Delivered { request, plan, via }
-            }
+        match self.delivery() {
+            Some(request) => HostEntry::Delivered { request, plan, via },
             _ => match via {
                 Some(via) => HostEntry::Peer { plan, via },
                 None => HostEntry::Activated(plan),
