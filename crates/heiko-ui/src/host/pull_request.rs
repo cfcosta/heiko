@@ -815,7 +815,14 @@ impl Host {
             None
         };
         pull.observe(status);
-        if pull.state() == PullState::Merged {
+        // A replacement head can be merged by someone else while our
+        // guarded merge fails. Keep the local change available for follow-up.
+        let confirmed = pull.head() == pull.published.push.commit
+            || matches!(
+                snapshot.as_ref(),
+                Publication::Merging(job) if job.head() == pull.head()
+            );
+        if pull.state() == PullState::Merged && confirmed {
             let Some(claim) = self.try_claim(run) else {
                 return Ok(Some(snapshot.view()));
             };
@@ -876,7 +883,6 @@ impl Host {
             published_all(vcs.as_ref(), run, pull).await?,
             "Push the local changes before merging {run}"
         );
-        let mut pull = pull.clone();
         let expected = match by {
             Publisher::Person => None,
             Publisher::Inbox(_) => Some(heiko_ui_plugin::forge::ExpectedPull {
@@ -885,18 +891,23 @@ impl Host {
                 sha: &pull.published.push.commit,
             }),
         };
-        let status = source
-            .forge
-            .pull_status(source.remote.as_str(), pull.number(), expected)
-            .await?;
+        let checked_status = async || -> anyhow::Result<PullStatus> {
+            let status = source
+                .forge
+                .pull_status(source.remote.as_str(), pull.number(), expected)
+                .await?;
+            anyhow::ensure!(
+                status.head_sha == target.head,
+                "The review head changed. Refresh before merging."
+            );
+            Ok(status)
+        };
+        let status = checked_status().await?;
+        let mut pull = pull.clone();
         if status.state == PullState::Merged {
             pull.observe(status);
             return self.finish_review(&claim, pull, &source).await;
         }
-        anyhow::ensure!(
-            status.head_sha == pull.head(),
-            "The review head changed. Refresh before merging."
-        );
         let approved = matches!(by, Publisher::Person)
             || (status.review
                 == heiko_ui_plugin::forge::ReviewDecision::Approved
@@ -923,7 +934,7 @@ impl Host {
             .await;
         // A lost response can have succeeded. The intent stays durable if
         // the confirming read fails as well.
-        let status = source.status(&pull).await?;
+        let status = checked_status().await?;
         pull.observe(status);
         if pull.state() != PullState::Merged {
             self.report(run, Publication::Tracked(pull)).await?;

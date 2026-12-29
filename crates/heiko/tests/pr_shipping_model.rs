@@ -896,6 +896,36 @@ fn a_status_outage_cannot_reopen_a_closed_pull_or_authorize_a_merge() {
 }
 
 #[test]
+fn a_merged_replacement_head_cannot_confirm_the_requested_merge() {
+    let mut m = PrShippingMachine::new();
+    commit_file(&mut m, "change.txt", "reviewed\n");
+    let run = m.run.clone();
+    let shipped = m.prepare_and_ship(&run, false, false);
+    let host = Arc::new(m.host.take().unwrap());
+    let (entered, release) = m.forge.hold_next_merge();
+    let target = shipped.target();
+    let task = host.spawn(move |host| async move {
+        host.merge_pull_request(&run, &target, MergeMethod::Squash)
+            .await
+    });
+    host.block_on(entered.notified());
+    // Another writer replaces the branch before our guarded PUT.
+    let branch = format!("refs/heads/{}", shipped.proposal.branch);
+    git(&m.upstream, &["update-ref", &branch, &m.original_main]);
+    m.forge.set_pull_state(
+        "cfcosta/api",
+        shipped.pull.number.get(),
+        PullState::Merged,
+    );
+    release.notify_one();
+    assert!(host.block_on(task).unwrap().is_err());
+    let observed = host.block_on(host.refresh_review(&m.run)).unwrap().unwrap();
+    assert_eq!(observed.pull().unwrap().head, m.original_main);
+    assert_eq!(observed.pull().unwrap().state, PrState::FollowUp);
+    assert_eq!(host.block_on(host.ending_of(&m.run)).unwrap(), None);
+}
+
+#[test]
 fn merge_reserves_the_session_until_the_forge_replies() {
     let mut m = PrShippingMachine::new();
     commit_file(&mut m, "change.txt", "merge me\n");
