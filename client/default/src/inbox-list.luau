@@ -19,26 +19,16 @@ type Preview = {
 
 local function render_preview(
 	preview: Preview,
-	compact: boolean,
 	narrow: boolean,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local title = kit.heading(preview.title)
-	local leading: heiko.Piece = if compact
-		then kit.row({
-			ui.style(ui.button("Back", kit.dispatch({kind = "inbox_preview_back"}), "back"), {
-				icon = "back",
-				variant = "ghost",
-			}),
-			title,
-		}, "small")
-		else title
+	local leading = kit.heading(preview.title)
 	local top_row = leading
 	if preview.run then
 		local open = ui.style(ui.button("Open the run", kit.dispatch({kind = "inbox_preview_open_run", run = preview.run}), "open-run"), {
 			kbd = "↵", variant = "ghost",
 		})
-		top_row = if compact or narrow then kit.stack({leading, open}, "small")
+		top_row = if narrow then kit.stack({leading, open}, "small")
 			else ui.style(ui.row({ui.style(ui.stack({leading}), {grow = true}), open}), {justify = "between"})
 	end
 	local header: heiko.Piece = if #preview.caption > 0
@@ -61,7 +51,7 @@ local function render_preview(
 			)
 			table.insert(answer_buttons, btn)
 		end
-		table.insert(footer_items, if compact or narrow then kit.stack(answer_buttons, "small") else kit.row(answer_buttons, "small"))
+		table.insert(footer_items, if narrow then kit.stack(answer_buttons, "small") else kit.row(answer_buttons, "small"))
 	end
 	local reply = children.composer
 	if reply then
@@ -114,9 +104,9 @@ end
 local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local state = window.state
 	local preview_view: Preview? = state.inbox_preview
-	local compact = window.viewport.width < 720
+	local compact = state.phone_navigation ~= nil
 	if compact and preview_view then
-		return render_preview(preview_view, true, true, children)
+		return render_preview(preview_view, true, children)
 	end
 	local function tab(label: string, count: number, done: boolean): heiko.Piece
 		local key = if done then "done" else "waiting"
@@ -184,7 +174,7 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 	if not split then
 		return list
 	end
-	local preview = if preview_view then render_preview(preview_view, false, window.viewport.width < 960, children) else nil
+	local preview = if preview_view then render_preview(preview_view, window.viewport.width < 960, children) else nil
 	return ui.split(list, preview or apps or ui.text("Select an item to preview."), if window.viewport.width >= 1100 then 320 else 256)
 end
 

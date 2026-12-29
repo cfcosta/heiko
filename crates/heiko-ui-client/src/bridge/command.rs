@@ -287,7 +287,6 @@ pub enum NavCommand {
     InboxPreview {
         row: String,
     },
-    InboxPreviewBack,
     InboxPreviewOpenRun {
         run: String,
     },

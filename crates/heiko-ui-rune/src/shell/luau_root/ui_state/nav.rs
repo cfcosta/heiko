@@ -745,7 +745,8 @@ fn capture_phone_navigation(
                 .map(|owner| owner.name.clone());
             (
                 ws.route().clone(),
-                ws.can_go_back(),
+                ws.can_go_back()
+                    || matches!(ws.route(), Route::Inbox { item: Some(_), .. }),
                 name,
                 ws.pairing.unsent.len(),
                 active,

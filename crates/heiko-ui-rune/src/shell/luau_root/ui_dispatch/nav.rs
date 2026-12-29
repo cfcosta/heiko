@@ -94,7 +94,6 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
         }
         NavDispatch::InboxSelect { row } => apply_inbox_row(state, &row, false),
         NavDispatch::InboxPreview { row } => apply_inbox_row(state, &row, true),
-        NavDispatch::InboxPreviewBack => state.apply(ShellAction::GoBack),
 
         NavDispatch::InboxPreviewOpenRun { run } => {
             if let Some(preview) =
