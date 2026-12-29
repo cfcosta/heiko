@@ -3,7 +3,8 @@
 
 use std::{collections::BTreeMap, marker::PhantomData};
 
-use heiko_identity::RequestId;
+use heiko_crdt::canonical;
+use heiko_identity::{AgentId, AppId, RequestId};
 use serde::{Deserialize, Serialize};
 
 use crate::luau::{ModuleName, Root};
@@ -140,6 +141,13 @@ impl<E: Entry> Files<E> {
         &self.main
     }
 
+    pub fn matches(&self, modules: &Modules) -> bool {
+        modules.len() == 1 + self.libs.len() + self.tests.len()
+            && self.paths().all(|(path, text)| {
+                modules.get(&path).is_some_and(|value| value == text)
+            })
+    }
+
     pub fn to_modules(&self) -> Modules {
         self.paths().map(|(k, v)| (k, v.to_owned())).collect()
     }
@@ -168,44 +176,101 @@ impl<E: Entry> Serialize for Files<E> {
     }
 }
 
-/// A working tree may be edited without replacing a running revision.
-/// Its content stamp prevents simultaneous file edits from clobbering
-/// each other. Only an explicit publish can activate the result.
+/// A program always edits the owner's root. An app always has an id.
+/// Select the layout before parsing files so errors name the offending path.
 #[derive(Debug, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(try_from = "Request")]
 pub enum Workspace {
+    List,
+    Program(Edit<Program>),
+    Application(AppId, Edit<Application>),
+}
+
+#[derive(Debug)]
+pub enum Edit<E> {
+    Read,
+    Save {
+        stamp: Stamp,
+        base: Option<Edition>,
+        files: Files<E>,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
     List {},
-    Read { app: Option<super::apps::AppId> },
-    Save { stamp: Stamp, change: Edit },
+    Read { app: Option<AppId> },
+    Save { stamp: Stamp, change: Draft },
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-pub enum Edit {
-    Application(super::apps::Publish),
-    Program(ProgramEdit),
+/// Reads can return unfinished files from a local editor. Only a parsed
+/// `Files<E>` can cross back into a save, test or publication.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Draft {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<AppId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<Edition>,
+    pub files: Modules,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(try_from = "String")]
-pub struct Stamp(String);
+impl Draft {
+    fn save<E: Entry>(self, stamp: Stamp) -> Result<Edit<E>, String> {
+        Ok(Edit::Save {
+            stamp,
+            base: self.base,
+            files: self.files.try_into()?,
+        })
+    }
+}
+
+impl TryFrom<Request> for Workspace {
+    type Error = String;
+    fn try_from(request: Request) -> Result<Self, String> {
+        use Request::{List, Read, Save};
+        Ok(match request {
+            List {} => Self::List,
+            Read { app: None } => Self::Program(Edit::Read),
+            Read { app: Some(id) } => Self::Application(id, Edit::Read),
+            Save { stamp, mut change } => match change.app.take() {
+                None => Self::Program(change.save(stamp)?),
+                Some(id) => Self::Application(id, change.save(stamp)?),
+            },
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Stamp(canonical::Hash);
 
 impl TryFrom<String> for Stamp {
     type Error = &'static str;
     fn try_from(s: String) -> Result<Self, Self::Error> {
-        if s.len() == 64
-            && s.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
-        {
-            Ok(Self(s))
-        } else {
-            Err("Read the workspace to get its current stamp")
-        }
+        canonical::hex_decode(&s)
+            .map(Self)
+            .ok_or("Read the workspace to get its current stamp")
+    }
+}
+
+impl From<Stamp> for String {
+    fn from(stamp: Stamp) -> Self {
+        canonical::hex_encode(&stamp.0)
     }
 }
 
 impl Stamp {
-    pub fn as_str(&self) -> &str {
-        &self.0
+    /// Include the base even for an unchanged tree. A stale writer cannot
+    /// update just the edition to overwrite edits after a rollback.
+    pub fn of(
+        owner: AgentId,
+        app: Option<&AppId>,
+        base: Option<Edition>,
+        files: &Modules,
+    ) -> Result<Self, canonical::CanonicalError> {
+        canonical::hash_serde(&(owner, app, base, files)).map(Self)
     }
 }
 
@@ -217,7 +282,7 @@ pub struct ProgramEdit {
 }
 
 /// A version is the receipt for one activation, independent of its files.
-/// Reverting and republishing identical source invalidate stale edits.
+/// Reverting and then republishing the same source invalidates stale edits.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
@@ -230,6 +295,22 @@ pub enum Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn saving_uses_one_layout_and_reports_its_file_error() {
+        let mut request = serde_json::json!({
+            "op": "save", "stamp": "a".repeat(64),
+            "change": { "app": "notes", "files": {"agent.luau": "return {}"} },
+        });
+        let err =
+            serde_json::from_value::<Workspace>(request.clone()).unwrap_err();
+        assert!(err.to_string().contains("Include app.luau"), "{err}");
+        request["change"].as_object_mut().unwrap().remove("app");
+        assert!(matches!(
+            serde_json::from_value::<Workspace>(request),
+            Ok(Workspace::Program(Edit::Save { .. }))
+        ));
+    }
+
     #[test]
     fn the_workspace_is_the_archive_and_the_tool_format() {
         let program = serde_json::json!({

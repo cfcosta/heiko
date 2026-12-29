@@ -563,9 +563,8 @@ impl Registry {
     ) -> anyhow::Result<App> {
         let registry = self.clone();
         // Finish the durable selection and refresh even if the caller goes away.
-        tokio::spawn(async move {
-            let slot = registry.0.apps.slot(owner);
-            let _guard = slot.publishing.lock().await;
+        let slot = registry.0.apps.slot(owner);
+        slot.publish(async move {
             let host = &registry;
             let (app, _) = registry
                 .0
@@ -594,6 +593,6 @@ impl Registry {
             (registry.0.refresh)();
             Ok(app)
         })
-        .await?
+        .await
     }
 }

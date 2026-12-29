@@ -17,6 +17,7 @@ use heiko_ui_plugin::agents::{
     apps::AppId,
     authored::{
         Application,
+        Draft,
         Edit,
         Edition,
         Entry,
@@ -30,7 +31,6 @@ use heiko_ui_plugin::agents::{
     },
 };
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::{Package, Registry, Revision};
 
@@ -261,11 +261,14 @@ impl Registry {
             None => E::initial(),
         };
         tokio::task::spawn_blocking(move || {
-            let tree=Tree::<E>::open(&home,&key)?;
-            if next.to_modules()==tree.files {
+            let tree = Tree::<E>::open(&home, &key)?;
+            if next.matches(&tree.files) {
                 return Ok(());
             }
-            ensure!(tree.files==baseline, "The workspace has unpublished edits. Read them with workspace_read before replacing them.");
+            ensure!(
+                tree.files == baseline,
+                "The workspace has unpublished edits. Read them with workspace_read before replacing them."
+            );
             tree.replace(next).map(drop)
         }).await?
     }
@@ -296,40 +299,32 @@ impl Registry {
     }
 }
 
-/// Edits and reads describe the same object. `change` can go straight to
-/// a test or publication tool. A stamp belongs to one owner's exact tree.
-struct Save<E> {
-    stamp: Stamp,
-    base: Option<Edition>,
-    files: Files<E>,
-}
-
+/// A fresh read and a successful write return the same shape. Its change
+/// can go straight to a test or publication tool.
 async fn edit<E: Layout>(
     path: PathBuf,
     owner: AgentId,
     key: E::Key,
     base: Option<Edition>,
-    save: Option<Save<E>>,
+    edit: Edit<E>,
 ) -> anyhow::Result<Value> {
     tokio::task::spawn_blocking(move || {
-        let app=E::app(&key).cloned();
-        let tree=Tree::<E>::open(&path,&key)?;
-        let stamp=|files:&Modules|->anyhow::Result<String>{
-            let bytes=serde_json::to_vec(&(owner,&app,files))?;
-            Ok(hex::encode(Sha256::digest(bytes)))
-        };
-        let files=match save {
-            None=>tree.files,
-            Some(save)=>{
-                ensure!(save.base==base && save.stamp.as_str()==stamp(&tree.files)?,
-                    "The draft or its active version changed. Read the workspace again.");
-                tree.replace(save.files)?
+        let tree = Tree::<E>::open(&path, &key)?;
+        let app = E::app(&key);
+        let stamp = |files: &Modules| Stamp::of(owner, app, base, files);
+        let files = match edit {
+            Edit::Read => tree.files,
+            Edit::Save { stamp: expected, base: previous, files } => {
+                ensure!(
+                    previous == base && stamp(&tree.files)? == expected,
+                    "The draft or its active version changed. Read the workspace again."
+                );
+                tree.replace(files)?
             }
         };
-        let mut change=json!({"files":files});
-        if let Some(app)=&app { change["app"]=json!(app); }
-        if let Some(base)=base { change["base"]=json!(base); }
-        Ok(json!({"stamp":stamp(&files)?,"change":change}))
+        let stamp = stamp(&files)?;
+        let change = Draft { app: app.cloned(), base, files };
+        Ok(json!({ "stamp": stamp, "change": change }))
     }).await?
 }
 
@@ -341,97 +336,43 @@ impl Registry {
     ) -> anyhow::Result<Value> {
         let path = self.workspace(owner)?;
         let registry = self.clone();
-        // Finish a started write while still owning the publication lock.
-        tokio::spawn(async move {
-            match command {
-                Workspace::List {} => {
-                    tokio::task::spawn_blocking(move || {
-                        let apps = open_home(&path)?
-                            .child("apps")?
-                            .entries()?
-                            .into_iter()
-                            .filter(|(_, is_directory)| *is_directory)
-                            .filter_map(|(name, _)| AppId::try_from(name).ok())
-                            .collect::<Vec<_>>();
-                        Ok(json!({"apps":apps}))
-                    })
-                    .await?
-                }
-                Workspace::Read { app: None } => {
-                    registry.program_files(owner, path, None).await
-                }
-                Workspace::Read { app: Some(app) } => {
-                    registry.app_files(owner, path, app, None).await
-                }
-                Workspace::Save {
-                    stamp,
-                    change: Edit::Program(change),
-                } => {
-                    registry
-                        .program_files(
-                            owner,
-                            path,
-                            Some(Save {
-                                stamp,
-                                base: change.base,
-                                files: change.files,
-                            }),
-                        )
-                        .await
-                }
-                Workspace::Save {
-                    stamp,
-                    change: Edit::Application(change),
-                } => {
-                    registry
-                        .app_files(
-                            owner,
-                            path,
-                            change.app,
-                            Some(Save {
-                                stamp,
-                                base: change.base,
-                                files: change.files,
-                            }),
-                        )
-                        .await
-                }
+        match command {
+            Workspace::List => {
+                tokio::task::spawn_blocking(move || {
+                    let apps = open_home(&path)?
+                        .child("apps")?
+                        .entries()?
+                        .into_iter()
+                        .filter(|(_, is_directory)| *is_directory)
+                        .filter_map(|(name, _)| AppId::try_from(name).ok())
+                        .collect::<Vec<_>>();
+                    Ok(json!({"apps":apps}))
+                })
+                .await?
             }
-        })
-        .await?
-    }
-
-    async fn program_files(
-        &self,
-        owner: AgentId,
-        path: PathBuf,
-        save: Option<Save<Program>>,
-    ) -> anyhow::Result<Value> {
-        let slot = self.0.store.slot(owner);
-        let _guard = slot.publishing.lock().await;
-        let base = self
-            .0
-            .store
-            .read(owner, |kept| kept.definition.history.version())
-            .await?;
-        edit(path, owner, (), base, save).await
-    }
-
-    async fn app_files(
-        &self,
-        owner: AgentId,
-        path: PathBuf,
-        app: AppId,
-        save: Option<Save<Application>>,
-    ) -> anyhow::Result<Value> {
-        let slot = self.0.apps.slot(owner);
-        let _guard = slot.publishing.lock().await;
-        let base = self
-            .0
-            .apps
-            .read(owner, |apps| apps.get(&app).map(|a| a.edition))
-            .await?;
-        edit(path, owner, app, base, save).await
+            Workspace::Program(request) => {
+                let slot = self.0.store.slot(owner);
+                slot.publish(async move {
+                    let store = &registry.0.store;
+                    let base = store
+                        .read(owner, |k| k.definition.history.version())
+                        .await?;
+                    edit(path, owner, (), base, request).await
+                })
+                .await
+            }
+            Workspace::Application(app, request) => {
+                let slot = self.0.apps.slot(owner);
+                slot.publish(async move {
+                    let apps = &registry.0.apps;
+                    let base = apps
+                        .read(owner, |all| all.get(&app).map(|a| a.edition))
+                        .await?;
+                    edit(path, owner, app, base, request).await
+                })
+                .await
+            }
+        }
     }
 }
 

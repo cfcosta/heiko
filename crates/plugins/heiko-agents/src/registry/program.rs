@@ -188,9 +188,8 @@ impl Edit {
             before,
         } = self;
         let id = profile.id;
-        tokio::spawn(async move {
-            let slot = registry.0.store.slot(id);
-            let _guard = slot.publishing.lock().await;
+        let slot = registry.0.store.slot(id);
+        slot.publish(async move {
             // A repeat of the active revision keeps watcher cursors, draft
             // bases and undo history. A missing runtime still needs repair.
             if let Change::Install(candidate) = &change
@@ -251,7 +250,7 @@ impl Edit {
             registry.show(id, read);
             Ok(history)
         })
-        .await?
+        .await
     }
 
     pub(super) async fn reject(

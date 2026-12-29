@@ -48,9 +48,15 @@ fn workspace_drafts_are_real_files_but_activation_is_explicit() {
         &f,
         who,
         r#"
-        local change=tools.workspace_read({app="notes"}).change
-        assert(tools.app_test(change).view.title=="Notes")
-        return tools.app_publish(change).target
+        local draft = tools.workspace_read({app="notes"})
+        assert(tools.app_test(draft.change).view.title=="Notes")
+        local target = tools.app_publish(draft.change).target
+        -- Publication kept identical files. Copying just the live version
+        -- onto a stale read must still fail.
+        draft.change.base = target.version
+        local ok, why = pcall(tools.workspace_save, draft)
+        assert(not ok and tostring(why):find("changed"))
+        return target
     "#,
     );
     let entry = notes.join("app.luau");

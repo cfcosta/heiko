@@ -26,7 +26,7 @@ use heiko_ui_plugin::{
         AgentsControl,
         Command,
         ServerAccess,
-        authored::{Edit, Workspace},
+        authored::Workspace,
     },
     registry::HostFuture,
 };
@@ -75,12 +75,7 @@ impl AgentsControl for AppsOnly {
             match command {
                 Command::App(_)
                 | Command::Workspace(
-                    Workspace::List {}
-                    | Workspace::Read { app: Some(_) }
-                    | Workspace::Save {
-                        change: Edit::Application(_),
-                        ..
-                    },
+                    Workspace::List | Workspace::Application(..),
                 ) => self.0.downgrade().call(actor, command).await,
                 _ => Err("Only local apps are enabled for this session".into()),
             }

@@ -153,6 +153,21 @@ pub(crate) struct Slot<D> {
     pub(crate) publishing: tokio::sync::Mutex<()>,
 }
 
+impl<D: Send + 'static> Slot<D> {
+    /// A caller can close its chat at any await. Keep the publication lock
+    /// with the task that finishes writing the draft and live selection.
+    pub(crate) async fn publish<T: Send + 'static>(
+        self: Arc<Self>,
+        work: impl Future<Output = anyhow::Result<T>> + Send + 'static,
+    ) -> anyhow::Result<T> {
+        tokio::spawn(async move {
+            let _guard = self.publishing.lock().await;
+            work.await
+        })
+        .await?
+    }
+}
+
 #[derive(Debug)]
 pub struct Documents<D> {
     dir: PathBuf,
