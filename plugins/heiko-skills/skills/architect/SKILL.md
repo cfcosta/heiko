@@ -21,29 +21,27 @@ Design it twice. Require at least two structurally distinct candidates before yo
 
 A candidate is a design package: the caller's usage written first, then the type sketch derived from it (types, signatures, a module map, bodies that only raise a "not implemented" error, in whatever form the repository's language uses), and a rationale shaped by `references/rationale-template.md`.
 
-All candidates come from the same family of models, so the difference has to come from the briefs. Give each candidate a different starting point, for example: one owns the state in a single type and exposes operations on it; one models the domain as data and keeps the operations as pure functions; one starts from the smallest change to the existing modules. Tell each to commit to its shape and not hedge toward the others.
+Write both briefs before sketching. Use `references/runner-prompt.md` and give each a distinct starting point, such as one type that owns state versus data transformed by pure functions. Keep candidate sketches in your notes.
 
-**On the main chat**, load the `arena` skill and run it with the design-sketch task. Pass `references/runner-prompt.md` from this skill's folder as each candidate's brief, with its distinct starting point, the Phase A explanation, and its output path. Arena spawns the candidates with `land: false`, so each may sketch in the real place the code will live; you take the base's files with `vcs_restore` and nothing of the others lands. Arena returns one synthesized design. Its synthesis decision fills the rationale's "Synthesis decision" section.
-
-**On a chat or a sub-agent**, `spawn` is refused. Write two sketches yourself, one after another, each under its own path and from its own brief. Write both briefs before either sketch. Then compare them as below and graft.
+When available, use Codemode for parallel read-only sketches of larger designs with `tools.infer({batch = briefs})`. Each item has a `task` with the filled brief and `context` with the same constraints and relevant source. Use `depth = 1` for read-only exploration when a repository tree is available. Check every result and sketch any missing candidate yourself.
 
 Screen every candidate against `references/design-red-flags.md` before you choose. Assume the next contributor is an agent that sees only the files it opened, copies the nearest example, and takes the shortest path that compiles. Prefer the design where a change that looks right from one file is right for the whole repository.
 
-Compare the viable candidates on interface depth. Prefer the design that hides more complexity behind a smaller, simpler public interface. A rich interface can keep call chains short by concentrating capability instead of scattering it across layers.
+Check each sketch against real callers in the current checkout. Compare the viable candidates on interface depth. Prefer the design that hides more complexity behind a smaller, simpler public interface. A rich interface can keep call chains short by concentrating capability instead of scattering it across layers.
 
 ## Phase C: Agree
 
 By default, go straight to implementation with the synthesized design.
 
-Use `ask` for a checkpoint when the person asked for one ("show me before you implement"), or when the candidates differ on a tradeoff only the person can weigh, such as a product behaviour or a public API that others will build on. Give each candidate as an option with one line on what it costs, your recommended one first, labelled "(Recommended)". On a sub-agent, which cannot ask, choose, and say in your answer what you chose and why.
+Pause when the person requested a checkpoint or only they can weigh a product or API tradeoff. Give each option and its cost, with your recommendation first.
 
-The synthesized sketch can land as its own commit either way, scaffolding the types and signatures first. Planned breakage while you fill it in is fine. For adversarial pressure on the design before you implement, load the `interrogate` skill and run it on the sketch.
+Record the synthesis decision in the rationale. For adversarial review before implementation, run the `interrogate` skill on the sketch.
 
 If the person pushes back on the shape, at a checkpoint or later, treat that as Phase A evidence. Ground again and run Phase B again before you write more code.
 
 ## Phase D: Implement against the sketch
 
-Replace unimplemented bodies with code and pseudocode with logic. The sketch is the contract. A deviation from it is a signal to report, not friction to absorb quietly. If a function needs a parameter the sketch did not foresee, ask yourself whether the sketch was wrong, the requirement was missed, or the implementation is overreaching. Say which in your reply or commit message.
+Implement the chosen design and run its checks in the current checkout. Compare the result with the sketch. If a function needs a parameter the sketch did not foresee, ask yourself whether the sketch was wrong, the requirement was missed, or the implementation is overreaching. Say which in your reply or commit message.
 
 ## Phase E: Scrap when the architecture is wrong
 

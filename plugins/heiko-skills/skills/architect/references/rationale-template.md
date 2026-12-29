@@ -16,7 +16,7 @@ _The recommended architecture. Data structures first. Then how data flows throug
 
 ## Synthesis decision
 
-_Filled in by the `arena` run, or by your own comparison when you wrote the candidates yourself. Which candidate became the base and why, what was taken from each of the others, and what was rejected and why._
+_Which candidate became the base and why, what was taken from each of the others, and what was rejected and why._
 
 ## Tradeoffs accepted
 
@@ -24,7 +24,7 @@ _One bullet per tradeoff the chosen shape makes, in the form "we accept X in exc
 
 ## Alternatives considered
 
-_Required. Name at least one concrete alternative shape, with one line on why it lost. Judge each alternative on interface depth, not implementation simplicity alone: name the complexity it exposes to callers and the complexity it hides. Two or three alternatives belong here when the design space had real contenders. One is fine when the constraints forced the answer, phrased as "this was the only viable shape because...". Avoid listing flavours of the same shape. This section covers design alternatives the chosen shape rejected, not the other arena candidates._
+_Required. Name at least one concrete alternative shape, with one line on why it lost. Judge each alternative on interface depth, not implementation simplicity alone: name the complexity it exposes to callers and the complexity it hides. Two or three alternatives belong here when the design space had real contenders. One is fine when the constraints forced the answer, phrased as "this was the only viable shape because...". Avoid listing flavours of the same shape. Focus on concrete differences between viable designs._
 
 ## Open questions and risks
 

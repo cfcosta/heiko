@@ -1,6 +1,6 @@
 ---
 name: interrogate
-description: 'Load for "interrogate", "adversarial review", "challenge this", "stress test this", "find blind spots" or "tear this apart". Makes you review a commit stack through separate lenses (correctness, structure, verification and security) and sort findings into Act on, Consider, Noted, Dismissed.'
+description: 'Load for "interrogate", "adversarial review", "challenge this", "stress test this", "find blind spots" or "tear this apart". Makes you review changes through separate lenses (correctness, structure, verification and security) and sort findings into Act on, Consider, Noted, Dismissed.'
 ---
 
 # Interrogate
@@ -9,21 +9,15 @@ Review a set of changes adversarially, through two or three lenses, then judge t
 
 ## Step 1: Scope
 
-The scope is the commit stack under review.
-
-- If the person names commits, files or a change, use that.
-- Otherwise, use `vcs_log` to find the commits of the current work: the rows above the first `(immutable)` one, or the commits this conversation made. Read each with `vcs_show`, and use `vcs_diff {change, paths}` to look at one file in one commit.
-- If the work under review is not committed yet, commit it first. Reviewers read commits, and `spawn` refuses while `@` holds changes.
-
-Write down the change ids, oldest first, and the files they touch.
+Use the commits, files or sketch the person names. Otherwise inspect the working copy with `vcs_diff` and identify relevant commits with `vcs_log` and `vcs_show` where available. Record the change IDs oldest first, the affected files and any uncommitted work in scope. Leave the checkout unchanged.
 
 ## Step 2: Intent
 
-State the intent in one clear paragraph, from the person's message, the commit descriptions and the code. If two readings of the intent are both plausible and would lead to different reviews, put them to the person with `ask`, your best reading first, labelled "(Recommended)". Otherwise, state your reading and go on. On a sub-agent, which cannot ask, state the reading you chose and why.
+Summarize the intended outcome and any settled constraints in one paragraph. Ask for clarification only if different readings would materially change the review.
 
 ## Step 3: Review through the lenses
 
-Read `references/reviewer-prompt.md`, `references/rubric.md` and `references/code-quality-review.md` from this skill's folder. Fill the reviewer template once per lens, with the intent, the change ids and files, the full rubric and the full code quality lens. The filled template is all a spawned reviewer sees. If the conversation settled something the code alone does not show (a design decision, a known limitation, a constraint from the person), add it to the intent paragraph. Use two or three of these lenses:
+Read `references/reviewer-prompt.md`, `references/rubric.md` and `references/code-quality-review.md`. Fill the template for each lens with the same intent and scope.
 
 - **A. Correctness and root cause.** The rubric's Correctness and Root Causes vs. Symptoms sections. Trace execution paths. Ask whether the change fixes the real problem or a symptom.
 - **B. Structure, the "code judo" lens.** The code quality lens and the rubric's Structural Integrity and Complexity Budget sections. Look for the restructuring that makes branches, helpers or layers disappear.
@@ -31,15 +25,11 @@ Read `references/reviewer-prompt.md`, `references/rubric.md` and `references/cod
 
 Use all three for anything beyond a small change. For a small, local fix, A and C are enough.
 
-**On the main chat**, spawn one reviewer per lens with `spawn {task, fresh: true, land: false}`, all in one turn, then end the turn. Fresh, so each reviewer judges the commits without your conversation's account of them, and the lenses stay independent of you and of each other. `land: false`, so nothing a reviewer touches lands. The template opens with "Do not edit files. Commit nothing." Keep it: there is no read-only flag. You may give lens A a higher `effort`. Each review arrives in a later turn. When one arrives and others are still running, note it and end the turn again.
-
-**On a chat or a sub-agent**, `spawn` is refused. Run the lenses yourself, one after another. Finish each lens's findings in the template's output format before you start the next, and do not soften an earlier lens's findings when a later one disagrees. Say in the output that one run reviewed through all lenses, so agreement between them is weaker evidence.
+Review each lens separately. For a broad change, use Codemode's `tools.infer({batch = reviews})` when available. Each item has a `task` with its filled brief and `context` with the diff or sketch and supporting source. Include uncommitted changes explicitly. Set `depth = 1` for read-only repository exploration when a tree is available. Check each result and cover any failed lens yourself.
 
 ## Step 4: Synthesize
 
-Parse every review. Merge findings that describe the same issue in different words, and note which lenses raised each one. A finding raised under two or more lenses is the highest signal. Read a finding from one lens on its merits, and weight it as one voice. Note disagreements: when one lens flags something and another says the opposite, that is context for the verdict.
-
-Check every finding you will put under Act on yourself. Read the code it points at and trace the call chain. Run the test or script that would show it, when that is cheap.
+Merge duplicate findings and record disagreements. Check each proposed blocker against the current source or sketch yourself. Trace the call chain and run a focused check in the current checkout when feasible. Identify anything you could not verify.
 
 ## Step 5: Lead judgment
 
@@ -58,11 +48,11 @@ You are the lead reviewer, a pragmatic senior engineer, not a neutral aggregator
 
 ### Scope
 
-The change ids reviewed and the files they touch.
+The changes or sketch reviewed and the files in scope.
 
 ### Reviewers
 
-One line per lens: the lens, whether a spawned reviewer or you ran it, and its number of findings.
+List each lens, how you reviewed it and the finding count.
 
 ### Act on
 

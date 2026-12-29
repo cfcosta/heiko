@@ -1,6 +1,6 @@
 ---
 name: verification-skill
-description: "Load when a repository has no scripted way to drive its real app and prove behavior, or when asked to create, audit, or update its verify-<app> skill. Create mode writes that skill from the repository; maintain mode drives every feature live and lands proven fixes."
+description: "Load when a repository has no scripted way to drive its real app and prove behavior, or when asked to create, audit, or update its verify-<app> skill. Create mode writes the skill from the repository. Maintain mode drives every feature live and verifies corrections."
 ---
 
 # Verification skill
@@ -19,19 +19,16 @@ Look for an existing verification skill: a `verify-*` folder in the repository's
 
 ## Where the skill lives
 
-Put it in the repository's own skills location: the folder its instructions name, or an existing `.agents/skills/`, `.claude/skills/`, or `skills/` folder at the root. If the repository has none, create `skills/verify-<app>/` at its root. heiko reads skills from `~/.agents/skills`, so tell the person they can link it there, with the exact command:
+Use the repository's documented skills folder or the folder with its other skills. If it has none, create `skills/verify-<app>/`. Keep the feature map and helpers alongside the guide. A checkout doesn't install skills automatically.
 
-```
-ln -s <repository>/skills/verify-<app> ~/.agents/skills/verify-<app>
-```
-
-Do not create the link yourself. It is outside the repository.
+- In a personal session, the person can link the verified folder from a stable checkout into `~/.agents/skills/`. Leave the choice to them. A temporary run directory is a poor link target.
+- A named agent can remember its own procedure with `save_skill`. Follow the `heiko-agents` skill. Keep it self-contained and point to checkout-relative paths for the full map and helpers. The private skill becomes available in the agent's next session.
 
 The generated `SKILL.md` has frontmatter with only `name: verify-<app>` and a `description` that starts with when to load it ("Load when you need to prove a change to <app>'s <web UI, CLI, or API> works...") and names the app and what a person uses it through. Without frontmatter the skill is never listed.
 
 ## Create mode
 
-Write the steps below as a numbered checklist in your notes and work through them.
+Work in the current checkout. Check the available tools first. A named agent may have file and VCS access without a shell. Use a granted test harness if one exists. Report which steps you could run and what still needs a compatible environment.
 
 ### 1. Interview the repository, not the person
 
@@ -53,7 +50,7 @@ For a desktop GUI app on Linux, the generated skill runs the app inside a headle
 
 ### 3. Seed the feature map
 
-Create `features/README.md` in the skill's folder, plus one file per user-facing feature you can identify. Start with the top three to five, from routes, commands, menus, or docs. Follow the shape in `references/feature-map-example/` in this skill's folder: a README index with baseline preconditions, driving conventions, and proof rules, then one file per feature. Each feature file answers, from the person's point of view: what the feature is, how to reach it, how to drive it with the harness, and what observable end state proves it works. It has exactly four H2 sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with <harness>`, and `Gotchas`.
+Create `features/README.md` in the skill's folder, plus one file per user-facing feature you can identify. Start with the top three to five, from routes, commands, menus, or docs. Follow the shape in `references/feature-map-example/README.md` and `references/feature-map-example/create-note.md`: a README index with baseline preconditions, driving conventions, and proof rules, then one file per feature. Each feature file answers, from the person's point of view: what the feature is, how to reach it, how to drive it with the harness, and what observable end state proves it works. It has exactly four H2 sections: `Sub-features`, `How to get to it (user POV)`, `Driving it with <harness>`, and `Gotchas`.
 
 If the seed data lacks a precondition a journey needs, the journey reports a failure and the reason goes in that feature's `Gotchas`. Never weaken the journey to make it pass. The map is the repository's maintained verification source. A proof that drives one convenient entry point is incomplete when the map lists others.
 
@@ -63,10 +60,12 @@ Run its own instructions end to end once: launch, doctor, drive one mapped featu
 
 Fix what fails, and run the generated cleanup after every failed attempt too, so broken attempts do not strand processes and ports. A generated skill that was never run is a draft. If you proved it in a stand-in for the real target (a container instead of a fresh machine, a local stack instead of a remote one), list every setup step the stand-in did that the target will not. Those steps stay unverified.
 
-### 5. Commit and hand over
+### 5. Hand over the verified skill
 
-Commit the skill with `vcs_commit` (for example `feat(verify): add verify-notes skill with create and search features`). On a chat, finish with `vcs_land`. Tell the person where the skill is, how to link it if it is outside `~/.agents/skills`, and that this skill's maintain mode keeps the map honest. Suggest a cadence only if they ask.
+Review the changes in the current checkout. Follow repository instructions for commits, scoping any `vcs_commit` to the verified skill files. Tell the person where the skill lives, how to load it in their session and what you proved.
+
+If the person has agreed that a named teammate should own ongoing maintenance and `tools.agent_handoff` is available, follow the `heiko-agents` skill to open a local issue with the scope and acceptance criteria. Keep the current verification pass here.
 
 ## Maintain mode
 
-A feature map rots the moment the app changes. Read `references/maintain.md` in this skill's folder and follow its pass: index hygiene, a source wave with one read-only sub-agent per feature file, reconcile, a mandatory live pass that drives every feature, triage of each finding as doc drift, harness gap, or product gap, and one landed set of commits of proven corrections. Edit only the verification skill's own folder. Never edit product code in this mode.
+Follow `references/maintain.md`. Check the index, review every feature against source, then drive each one live. Correct proven documentation and harness issues only within the verification skill's folder. Report product defects separately.

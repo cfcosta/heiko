@@ -1,56 +1,30 @@
 ---
 name: figure-it-out
-description: "Load for a large migration, an ambitious multi-part change, or work the person will review after stepping away. Makes you design a rigorous workflow first, and run each unit as an experiment."
+description: "Use for a large migration, an ambitious multi-part change or work the person will review later. Define success, verify each step and keep a short decision trail."
 ---
 
 # Figure it out
 
-For a large or cross-cutting effort, or work the person will review after stepping away, the first deliverable before any code is the workflow itself: phases that scale rigor to the task, run each unit as an experiment, and leave a trail the person can audit.
+## Define success
 
-## Start
+Inspect the current behavior and the instructions for this workspace. Describe the deliverable in observable terms. For example, name the test suite that must pass and the old API calls that must disappear. Record the baseline, scope, constraints and biggest unknown. Use `blast-radius` when a small edit may affect distant consumers.
 
-Write a numbered checklist in your working notes with phases A to E below as items. A step you do not do stays in the list as `skip: <reason>`.
+State assumptions and proceed with authorized work. Ask for a decision when the person must choose a tradeoff or authorize a consequential action. Explain the options, recommendation and what can proceed independently. Respect limits on cost, access and side effects.
 
-## Phase A: Frame
+## Plan the work
 
-Ground yourself first (load the `how` skill over the code the task touches), then commit to a frame. Do not start the run until you can state these.
+- Split the task into independently verifiable steps. Start with the riskiest unknown. Define how to check each step and how to undo your own changes without losing other edits.
+- When the design matters, use `arena` to compare alternatives against written criteria. For mechanical work, use a representative example to validate the method before repeating it.
+- Work locally by default. For independent analysis, Codemode's `tools.infer({batch = requests})` can evaluate several explicit briefs concurrently. Use `recursive-decomposition` for large inputs. Inference can propose a change. You still need to implement and verify it with the tools available in this session.
+- Only delegate when the person authorizes a named peer to own a separate issue and your session offers `agent_handoff`. Follow `heiko-agents`. Choose the current recipient with `agent_peers`, share a minimal brief and acceptance criteria, reuse the same key on retry and inspect `agent_receipt` for the result. Keep private records and credentials out of the brief. A `queued` handoff still awaits delivery. A `filed` handoff has a local issue. Read `answer` for a reply or proposal and verify the result before using it.
 
-- Done, as a falsifiable condition. A command and its expected result, a measurable threshold, or an observable state on the real product. "Works well" is not a condition; "`<test command>` passes and no call site of `old_api` remains (`grep` finds none)" is.
-- Scope, quantified. Rough units of work and effort, and the blockers that grounding found.
-- The rigor level, biased high. One-way doors and a wide blast radius get more. Reversible, low-stakes steps get less. Rigor means gates and artifacts, not trying harder. Load the `blast-radius` skill when you cannot tell what the change touches.
+## Run and record each step
 
-Offer the person the done condition as a goal they can type, with the exact text, for example `/goal <test command> passes and grep finds no call to old_api`, with the repository's real test command in place of `<test command>`. You cannot set a goal yourself. Once set, heiko sends you back at each stop until it holds.
+1. Write down the hypothesis and the result that would refute it. Make the smallest useful change within scope.
+2. Check the real artifact. If a test passes unexpectedly, verify that it exercises the changed path. For performance claims, keep the workload fixed, repeat trials and report variation.
+3. Keep improvements that meet the check. Correct or undo failed experiments without disturbing unrelated work. Record what blocked an inconclusive check and continue independent steps.
+4. Keep a short chronological trail in working notes. For each decision, include the reason, relevant path or revision, check and outcome. When evidence overturns a decision, record the correction.
 
-Reversible work proceeds without approval. A run of several hours earns one checkpoint. If the frame holds a choice only the person can make (cutting scope, a one-way door, spending real money or time), `ask` with concrete options and your recommendation first. Otherwise state your assumptions and start. Never end a turn with a question in prose.
+## Finish
 
-## Phase B: Design the workflow
-
-- Split the work into atomic units, each landable on its own. Put the riskiest unknown first. Put scaffold and verification before features.
-- Build the verification harness before the work. Capture the baseline from the code as it is now, so each check reads as "old value, new value". If the repository has a `verify-*` skill, use it; if driving the real surface needs one, load `verification-skill` to make it.
-- For a one-way-door design decision, load the `architect` skill, which runs `arena`. Skip it for mechanical work whose shape is already clear. A second arena over a settled design is waste.
-- Decide what fans out. Parallelize only across real seams, where units touch disjoint files. Do not over-fan. On the main chat you may `spawn` up to 8 sub-agents, each with its own workspace, an `effort` that fits its job, and a brief that names its paths, its data shape, and its check. Commit before you spawn, spawn every unit that can start now, then end the turn; their commits land on yours and start your next turn. On a chat or a sub-agent, run the units yourself one after another.
-
-Then execute the design. Add its units to the checklist between Phase C and Phase D. Run each under the Phase C loop, and append a Phase D row as each unit lands, not all at the end.
-
-## Phase C: Run the loop
-
-Each unit is an experiment. State the hypothesis. Make the smallest change. Measure it against the done condition on the real artifact. Keep it if it advanced, revert it if it did not (`vcs_restore` for uncommitted work). Verify each unit before you start the next, and commit each one when it is green with a Conventional Commits message.
-
-- Verify by inspecting the artifact, never by a self-report. When something passes too easily, suspect the way you observed it before you trust the system.
-- Treat work a sub-agent landed as claims to verify. Read its commits with `vcs_show` and rerun its checks yourself. If it gamed the check, reset its work and tighten the brief. If the check itself is wrong, fix the check in its own commit instead of routing around it. A sub-agent that forked your conversation shares your blind spots. When you need an independent check, spawn a reviewer with `fresh: true` and `land: false`, and write into its task everything it needs: the done condition, the commit ids, the check to run, and "Do not edit files. Commit nothing."
-- A verdict is VERIFIED, NOT VERIFIED, or INCONCLUSIVE. Inconclusive is not a pass. Do not hide a negative result.
-- If you report or act on a number, explain what workload dimensions move it and confirm the gap holds across trials.
-
-## Phase D: Keep the decision trail
-
-Keep the trail whenever the run is long or the person will review it later, which is the usual case here. Append a row each time a unit lands or a decision changes the plan. Columns: time, phase, decision, why, evidence, result. Evidence is a pointer you can follow again: a commit id, a file path, a command and its outcome. The trail is append-only. When a later finding overturns an earlier row, add a row that supersedes it and leave the old one.
-
-## Phase E: Verify and hand back
-
-Check the whole against the Phase A condition on the real product, not only the harness. If a correction recurred during the run, encode it as a check, a lint, a test, or a script, in its own commit. Commit everything. On a chat, finish with `vcs_land`. On the main chat, commit and you are done. On a sub-agent, commit, and your commits land on the caller when you end.
-
-## Reply
-
-Load the `humanizer` skill for the reply. Short declarative sentences, no em dashes. Every claim carries its evidence or a label in the same sentence: measured, inferred, or guess. Never cite what you did not read or produce in this run, and never hand the person a check you could run. For each assumption you made instead of asking, say what you assumed and why.
-
-Content: the workflow you designed. The rigor level and why. The `/goal` condition you offered. What is VERIFIED against the done condition, and what is still open.
+Run the original completion check on the integrated result. Inspect the final diff when available. Follow the person's instructions for commits, publication and external actions. Report what changed, the evidence, important assumptions and any gaps. Distinguish verified outcomes from untested expectations.

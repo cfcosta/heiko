@@ -1,14 +1,10 @@
 # Architect candidate brief
 
-Each Phase B candidate gets this brief. Fill in the variable parts around it: the task, the Phase A explanation, the candidate's starting point, and its output path. On the main chat it is the `spawn` task of a candidate spawned with `land: false`, and the output path can be where the code will really live, since only the chosen sketch is taken. On a chat, it is the brief you follow yourself for one sketch, with its own scratch path, since you write the sketches in sequence.
+Prepare one brief per candidate. Include the task, the Phase A evidence and the rationale template.
 
 ---
 
-You are producing one candidate design in the `architect` skill's Phase B. You are working inside that skill's workflow. Produce a candidate design package: the caller's usage, a type sketch, function signatures, a module map, and a rationale shaped by the `architect` skill's `references/rationale-template.md`.
-
-Write only under `{OUTPUT_PATH}`. Do not edit any other file. Bodies stay unimplemented: each one only raises a "not implemented" error, in whatever form the repository's language uses. Commit your package under that path with `vcs_commit` before you end.
-
-Your starting point: {STARTING_POINT}. Commit to it. The other candidates start elsewhere.
+Design for {TASK} starting from {STARTING_POINT}. Use the supplied evidence and constraints. Return the caller’s usage, types, signatures, module map and rationale as text. Use pseudocode or unimplemented bodies. Leave files unchanged.
 
 Apply the following discipline. The candidates are compared on these axes to pick a base.
 
@@ -23,6 +19,6 @@ Apply the following discipline. The candidates are compared on these axes to pic
 - **Idempotent state transitions** where they apply. Ask what happens if the operation runs twice or crashes halfway.
 - **Short call chains.** If tracing the flow needs more than three files, flatten the hierarchy.
 
-You are one of several candidates, each from a different starting point. Produce the best design you can from yours. Don't hedge against the others. The differences between candidates are the signal used to pick a base and graft. Converging on a safe-looking middle defeats the exploration.
+Develop this starting point fully. Explain the tradeoffs that would make you reject it.
 
-End with the arena report contract: `PASS` with what you checked (for example, that every call site in the usage type-checks against the sketch, by building it where you can or by tracing it by hand where you can't), `ISSUES` with each problem you can prove, or `BLOCKED` with what stopped you. Add a short note on the alternatives you considered and rejected.
+Trace the sample calls through the proposed signatures. Report any mismatch, missing evidence and checks the implementer still needs to run.
