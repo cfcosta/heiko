@@ -11,10 +11,9 @@ use std::{path::Path, sync::Arc};
 use heiko_agents::{
     AgentId,
     Settings,
-    TriggerKind,
     clock::FakeClock,
     event::{Event, Kind},
-    registry::{Registry, Source, VERSION_TRIGGER},
+    registry::{Registry, Rule, Source, VERSION_TRIGGER},
     roster::Roster,
     state::Store,
 };
@@ -133,7 +132,7 @@ fn a_failed_test_keeps_the_last_working_program_after_a_restart() {
         assert_eq!(f.triggers(), ["evening", "hello"]);
         assert_eq!(
             f.registry.live(f.id).unwrap().declared.triggers[1].kind,
-            TriggerKind::Command {
+            Rule::Command {
                 command: "hello".into(),
                 hint: None
             }

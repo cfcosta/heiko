@@ -1351,7 +1351,6 @@ local function trigger_kind(name: string, trigger: any): { [string]: any }
 			end
 			return {
 				kind = "poll",
-				source = `tool {poll.tool}`,
 				every = trigger.every,
 				poll = { tool = { name = poll.tool, args = poll.args or {} } },
 			}
@@ -1360,7 +1359,7 @@ local function trigger_kind(name: string, trigger: any): { [string]: any }
 			error(`trigger \`{name}\`: \`http\` is a request, \`\{ url = ..., headers = ... \}\``, 0)
 		end
 		-- The whole request, secrets' markers and all: the host makes it.
-		return { kind = "poll", source = poll.http.url, every = trigger.every, poll = { http = poll.http } }
+		return { kind = "poll", every = trigger.every, poll = { http = poll.http } }
 	end
 	if trigger.stream ~= nil then
 		local stream = trigger.stream

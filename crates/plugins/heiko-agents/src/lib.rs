@@ -29,17 +29,12 @@ pub use heiko_ui_plugin::{
         NoticeId,
         NoticeKind,
         Overview,
-        Poll,
-        PollSource,
         Purpose,
-        Resource,
         ScheduleId,
         Scheduled,
         SecretName,
         Settings,
         Status,
-        Stream,
-        StreamVia,
         TimerAction,
         Trigger,
         TriggerKind,
@@ -60,6 +55,8 @@ mod half;
 pub mod poll;
 #[cfg(feature = "host")]
 pub mod registry;
+#[cfg(feature = "host")]
+pub use registry::{Poll, PollSource, Resource, Stream, StreamVia};
 #[cfg(feature = "host")]
 pub mod resource;
 #[cfg(feature = "host")]
@@ -325,11 +322,13 @@ mod tests {
         assert_eq!(overview.default_model(), "gemini-2.5-flash");
     }
 
+    #[cfg(feature = "host")]
     #[test]
-    fn trigger_kind_wire_json_roundtrips_and_rejects_invalid_shapes() {
+    fn program_rules_roundtrip_and_reject_invalid_shapes() {
+        use crate::registry::Rule;
         let cases = [
             (
-                TriggerKind::Schedule(ScheduleCadence::Every {
+                Rule::Schedule(ScheduleCadence::Every {
                     every: "15m".parse().unwrap(),
                 }),
                 serde_json::json!({
@@ -338,7 +337,7 @@ mod tests {
                 }),
             ),
             (
-                TriggerKind::Schedule(ScheduleCadence::DailyAt {
+                Rule::Schedule(ScheduleCadence::DailyAt {
                     at: "09:00".parse().unwrap(),
                     days: vec![Weekday::Mon, Weekday::Fri],
                 }),
@@ -350,8 +349,7 @@ mod tests {
                 }),
             ),
             (
-                TriggerKind::Poll(Poll {
-                    source: "tool list".into(),
+                Rule::Poll(Poll {
                     every: "5m".parse().unwrap(),
                     poll: PollSource::Tool {
                         name: "list".into(),
@@ -360,14 +358,12 @@ mod tests {
                 }),
                 serde_json::json!({
                     "kind": "poll",
-                    "source": "tool list",
                     "every": "5m",
                     "poll": {"tool": {"name": "list", "args": { "limit": 10 }}},
                 }),
             ),
             (
-                TriggerKind::Poll(Poll {
-                    source: "https://example.com".into(),
+                Rule::Poll(Poll {
                     every: "5m".parse().unwrap(),
                     poll: PollSource::Http(
                         serde_json::json!({ "url": "https://example.com" }),
@@ -375,7 +371,6 @@ mod tests {
                 }),
                 serde_json::json!({
                     "kind": "poll",
-                    "source": "https://example.com",
                     "every": "5m",
                     "poll": {"http": { "url": "https://example.com" }},
                 }),
@@ -384,7 +379,7 @@ mod tests {
         for (kind, expected_json) in cases {
             assert_eq!(serde_json::to_value(&kind).unwrap(), expected_json);
             assert_eq!(
-                serde_json::from_value::<TriggerKind>(expected_json).unwrap(),
+                serde_json::from_value::<Rule>(expected_json).unwrap(),
                 kind
             );
         }
@@ -392,19 +387,18 @@ mod tests {
             serde_json::json!({ "kind": "schedule" }),
             serde_json::json!({ "kind": "schedule", "cadence": "every", "every": "1h", "at": "09:00" }),
             serde_json::json!({ "kind": "schedule", "cadence": "every", "every": "1h", "days": ["Mon"] }),
-            serde_json::json!({ "kind": "poll", "source": "s", "every": "5m" }),
-            serde_json::json!({ "kind": "poll", "source": "s", "every": "1s", "poll":{"tool":{"name":"t"}} }),
-            serde_json::json!({ "kind": "poll", "source": "s", "every": "2m", "poll":{"tool":{"name":"t"},"http":{}} }),
+            serde_json::json!({ "kind": "poll", "every": "5m" }),
+            serde_json::json!({ "kind": "poll", "every": "1s", "poll":{"tool":{"name":"t"}} }),
+            serde_json::json!({ "kind": "poll", "every": "2m", "poll":{"tool":{"name":"t"},"http":{}} }),
             serde_json::json!({
                 "kind": "poll",
-                "source": "s",
                 "every": "5m",
                 "tool": "t",
                 "poll": {"http": { "url": "https://example.com" }},
             }),
         ] {
             assert!(
-                serde_json::from_value::<TriggerKind>(invalid.clone()).is_err(),
+                serde_json::from_value::<Rule>(invalid.clone()).is_err(),
                 "expected invalid wire shape to fail: {invalid}"
             );
         }

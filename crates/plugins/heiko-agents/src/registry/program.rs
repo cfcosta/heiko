@@ -8,8 +8,6 @@ use heiko_ui_plugin::agents::{
     AgentId,
     Directory,
     Identity,
-    PollSource,
-    TriggerKind,
     authored::{Command, Edition, ProgramEdit},
     mcp_namespace,
 };
@@ -21,11 +19,13 @@ use super::{
     Live,
     Package,
     Passed,
+    PollSource,
     Program,
     Read,
     Registry,
     Rejection,
     Revision,
+    Rule,
     Selection,
     Version,
     add_version,
@@ -300,13 +300,13 @@ impl Edit {
             self.registry.try_package(package).await.map_err(rejected)?;
         for trigger in &package.stage.declared.triggers {
             let allowed = match &trigger.kind {
-                TriggerKind::Schedule(_)
-                | TriggerKind::Command { .. }
-                | TriggerKind::Message => true,
-                TriggerKind::Mcp(resource) => {
+                Rule::Schedule(_) | Rule::Command { .. } | Rule::Message => {
+                    true
+                }
+                Rule::Mcp(resource) => {
                     self.profile.servers.contains(&resource.server)
                 }
-                TriggerKind::Poll(poll) => match &poll.poll {
+                Rule::Poll(poll) => match &poll.poll {
                     PollSource::Tool { name, .. } => {
                         self.profile.servers.iter().any(|server| {
                             name.strip_prefix(&mcp_namespace(server))
@@ -315,7 +315,7 @@ impl Edit {
                     }
                     PollSource::Http(_) => false,
                 },
-                TriggerKind::Stream(_) => false,
+                Rule::Stream(_) => false,
             };
             ensure!(
                 allowed,

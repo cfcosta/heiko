@@ -273,7 +273,7 @@ impl Fixture {
 
     async fn watching(&self) {
         self.until("it watches", || async {
-            self.trigger().await.unwrap().live == Some(true)
+            self.trigger().await.unwrap().live() == Some(true)
         })
         .await;
     }
@@ -383,23 +383,23 @@ async fn a_server_that_could_not_subscribe_is_tried_again_when_it_changes() {
     .unwrap()
     .with_watch_waits(Duration::from_millis(20), Duration::from_secs(600));
     f.until("it says why", || async {
-        f.trigger().await.unwrap().error.is_some()
+        f.trigger().await.unwrap().error().is_some()
     })
     .await;
     // It is not watching, says a poll can read it instead, and hears
     // nothing.
     let trigger = f.trigger().await.unwrap();
-    assert_eq!(trigger.live, Some(false));
-    assert!(trigger.error.unwrap().contains("poll"));
+    assert_eq!(trigger.live(), Some(false));
+    assert!(trigger.error().unwrap().contains("poll"));
     assert!(f.heard().is_empty());
     // It learns to, and its connection says so.
     server.subscribes.store(true, Ordering::SeqCst);
     server.reconnected.notify_one();
     f.until("it watches", || async {
-        f.trigger().await.unwrap().live == Some(true)
+        f.trigger().await.unwrap().live() == Some(true)
     })
     .await;
-    assert_eq!(f.trigger().await.unwrap().error, None);
+    assert_eq!(f.trigger().await.unwrap().error(), None);
     f.agents.close_watches().await;
 }
 

@@ -38,105 +38,44 @@ pub fn default_model_in(models: &[crate::provider::ModelOption]) -> String {
         .unwrap_or_else(default_model)
 }
 
-/// What wakes an agent, as its `agent.luau` declares it, with when it
-/// last fired and when it fires next.
+/// A trigger as shown to a person. Only the host receives instructions
+/// for invoking tools or connecting to a service.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Trigger {
-    /// Its key in `triggers`: what events from it are named by.
     pub name: String,
     pub kind: TriggerKind,
-    /// When it last fired, in seconds since the epoch.
-    #[serde(default)]
+    /// The last firing, in seconds since the epoch.
     pub last: Option<i64>,
-    /// When it fires next, for a schedule or a poll.
-    #[serde(default)]
-    pub next: Option<i64>,
-    /// Why it did not fire when it last tried: a poll whose request or
-    /// whose `key` failed, a stream that lost its connection or whose
-    /// `parse` failed.
-    #[serde(default)]
-    pub error: Option<String>,
-    /// For a stream, whether its connection is open now.
-    #[serde(default)]
-    pub live: Option<bool>,
 }
 
-/// What a poll trigger calls on each interval.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum PollSource {
-    /// A tool call, with optional JSON arguments.
-    Tool {
-        name: String,
-        args: Option<serde_json::Value>,
-    },
-    /// An HTTP request spec, its secrets as markers (`{ "$secret": name }`).
-    Http(serde_json::Value),
-}
-
-/// A poll has one source and one bounded interval. Only this variant can
-/// be scheduled for polling or held in the poll cursor.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Poll {
-    pub source: String,
-    pub every: Interval,
-    pub poll: PollSource,
-}
-
-/// A stream declaration and the credentials to resolve when it opens.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Stream {
-    pub url: String,
-    #[serde(default)]
-    pub via: StreamVia,
-    /// Sent as it opens. Secrets are markers (`{ "$secret": name }`).
-    pub headers: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Resource {
-    pub server: String,
-    pub uri: String,
-}
-
-/// What wakes an agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TriggerKind {
-    /// Every interval (`every = "15m"`), or at a local time
-    /// (`at = "09:00"`) on some days of the week.
-    Schedule(ScheduleCadence),
-    /// `/<command> args` in any composer.
+    Schedule {
+        cadence: ScheduleCadence,
+        next: Option<i64>,
+    },
     Command {
         command: String,
         hint: Option<String>,
     },
-    /// A tool or an HTTP request, every interval, once per new item.
-    /// `source` names it for a person; `poll` is what the host calls.
-    Poll(Poll),
-    /// A stream it keeps open: server-sent events or a websocket. Its
-    /// `parse` turns each frame into an event, or into nothing.
-    Stream(Stream),
-    /// An MCP server's resource, through `resources/subscribe`.
-    Mcp(Resource),
-    /// Another agent's messages.
     Message,
-}
-
-/// What a stream trigger reads.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum StreamVia {
-    /// Server-sent events (`text/event-stream`), over HTTP.
-    #[default]
-    Sse,
-    /// A websocket's messages.
-    Websocket,
+    Poll {
+        source: String,
+        every: Interval,
+        next: Option<i64>,
+        error: Option<String>,
+    },
+    Stream {
+        live: bool,
+        error: Option<String>,
+    },
+    Mcp {
+        server: String,
+        live: bool,
+        error: Option<String>,
+    },
 }
 
 /// A tested program revision or a rejected candidate. The diagnostic
@@ -415,7 +354,7 @@ impl Agent {
     pub fn next(&self) -> Option<i64> {
         self.triggers
             .iter()
-            .filter_map(|trigger| trigger.next)
+            .filter_map(Trigger::next)
             .chain(self.scheduled.iter().map(|scheduled| scheduled.next))
             .min()
     }
@@ -447,33 +386,55 @@ impl Trigger {
     /// `/triage:milo <number>`.
     pub fn label(&self, agent: &str) -> String {
         match &self.kind {
-            TriggerKind::Schedule(cadence) => cadence.label(),
+            TriggerKind::Schedule { cadence, .. } => cadence.label(),
             TriggerKind::Command { command, hint } => match hint {
                 Some(hint) => format!("/{command}:{agent} {hint}"),
                 None => format!("/{command}:{agent}"),
             },
-            TriggerKind::Poll(Poll { source, every, .. }) => {
+            TriggerKind::Poll { source, every, .. } => {
                 format!("{source} every {every}")
             }
-            TriggerKind::Stream(stream) => stream.url.clone(),
-            TriggerKind::Mcp(Resource { server, uri }) => {
-                format!("{server} {uri}")
-            }
+            TriggerKind::Stream { .. } => "event stream".into(),
+            TriggerKind::Mcp { server, .. } => format!("{server} resource"),
             TriggerKind::Message => "messages from agents".to_owned(),
         }
     }
 
-    /// For a stream, whether it is open, in a word: `open` or `closed`;
-    /// for an `mcp` trigger, whether its server is watched for changes:
-    /// `watching` or `not watching`.
+    pub fn next(&self) -> Option<i64> {
+        match self.kind {
+            TriggerKind::Schedule { next, .. }
+            | TriggerKind::Poll { next, .. } => next,
+            _ => None,
+        }
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        match &self.kind {
+            TriggerKind::Poll { error, .. }
+            | TriggerKind::Stream { error, .. }
+            | TriggerKind::Mcp { error, .. } => error.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn live(&self) -> Option<bool> {
+        match self.kind {
+            TriggerKind::Stream { live, .. }
+            | TriggerKind::Mcp { live, .. } => Some(live),
+            _ => None,
+        }
+    }
+
     pub fn connection(&self) -> Option<&'static str> {
-        let watch = matches!(self.kind, TriggerKind::Mcp(_));
-        self.live.map(|open| match (watch, open) {
-            (false, true) => "open",
-            (false, false) => "closed",
-            (true, true) => "watching",
-            (true, false) => "not watching",
-        })
+        match self.kind {
+            TriggerKind::Stream { live, .. } => {
+                Some(if live { "open" } else { "closed" })
+            }
+            TriggerKind::Mcp { live, .. } => {
+                Some(if live { "watching" } else { "not watching" })
+            }
+            _ => None,
+        }
     }
 
     /// Its kind, as a tag says it.
@@ -481,9 +442,9 @@ impl Trigger {
         match self.kind {
             TriggerKind::Schedule { .. } => "schedule",
             TriggerKind::Command { .. } => "command",
-            TriggerKind::Poll(_) => "poll",
-            TriggerKind::Stream(_) => "stream",
-            TriggerKind::Mcp(_) => "mcp",
+            TriggerKind::Poll { .. } => "poll",
+            TriggerKind::Stream { .. } => "stream",
+            TriggerKind::Mcp { .. } => "mcp",
             TriggerKind::Message => "message",
         }
     }

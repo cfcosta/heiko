@@ -17,8 +17,7 @@ local function agent_entry(name, purpose, status, chat, used_today, daily_cap)
 		triggers = {
 			{
 				name = "tick",
-				kind = { kind = "schedule", cadence = "every", every = "15m" },
-				next = 1800000000,
+				kind = { kind = "schedule", cadence = { cadence = "every", every = "15m" }, next = 1800000000 },
 			},
 		},
 		versions = empty,

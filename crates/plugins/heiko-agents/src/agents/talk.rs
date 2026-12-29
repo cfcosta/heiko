@@ -9,8 +9,8 @@ use super::{AgentId, Agents};
 use crate::{
     Last,
     Notice,
-    TriggerKind,
     event::{Event, Kind},
+    registry::Rule,
 };
 
 /// Ordinary notes roll over. Questions wait for an answer and reminders
@@ -208,7 +208,7 @@ impl Agents {
                 .declared
                 .triggers
                 .iter()
-                .find(|trigger| matches!(trigger.kind, TriggerKind::Message))
+                .find(|trigger| matches!(trigger.kind, Rule::Message))
                 .ok_or_else(|| format!("{to} hears no messages: its package declares no message trigger"))?.name.clone(),
             None => "message".to_owned(),
         };

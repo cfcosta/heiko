@@ -15,12 +15,7 @@
 //! stream a live version declares, and so are watches on MCP resources
 //! (`resources`), one per `mcp` trigger.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use heiko_ui_plugin::{
@@ -43,13 +38,11 @@ use crate::{
     Overview,
     Settings,
     Status,
-    Trigger,
-    TriggerKind,
     clock::{self, Clock, SystemClock},
     env::{Env, HostEnv},
     event::{Batch, Event, Kind},
     poll::{self, Polled},
-    registry::{Live, Read, Registry},
+    registry::{Live, Read, Registry, Rule},
     roster::Roster,
     state::{Delivery, Kept, Offer, Ready, Store},
 };
@@ -343,19 +336,19 @@ impl Agents {
             .flat_map(|live| live.declared.triggers.iter().cloned())
         {
             match trigger.kind {
-                TriggerKind::Stream(stream) => {
+                Rule::Stream(stream) => {
                     streams.insert(trigger.name, stream);
                 }
-                TriggerKind::Mcp(resource) => {
+                Rule::Mcp(resource) => {
                     resources.insert(trigger.name, resource);
                 }
-                TriggerKind::Poll(poll) => {
+                Rule::Poll(poll) => {
                     polls.insert(trigger.name, poll);
                 }
-                TriggerKind::Schedule(cadence) => {
+                Rule::Schedule(cadence) => {
                     schedules.insert(trigger.name, cadence);
                 }
-                TriggerKind::Command { .. } | TriggerKind::Message => {}
+                Rule::Command { .. } | Rule::Message => {}
             }
         }
         let (due, mut changed) = self
@@ -802,8 +795,6 @@ impl Agents {
         let now = self.0.clock.now();
         let since = clock::midnight(self.0.clock.as_ref(), now);
         let conversations = self.0.env.conversations();
-        let open = self.0.streams.open();
-        let watching = self.0.resources.open();
         let live_models = self.live_models();
         let mut agents = Vec::new();
         let mut handoffs = Vec::new();
@@ -860,46 +851,13 @@ impl Agents {
                 },
                 None => kept.status(running, used, allowance.limit()),
             };
-            let triggers = read
-                .live()
-                .into_iter()
-                .flat_map(|live| &live.declared.triggers)
-                .map(|declared| Trigger {
-                    name: declared.name.clone(),
-                    kind: declared.kind.clone(),
-                    last: kept.fired.get(&declared.name).copied(),
-                    next: kept
-                        .schedules
-                        .get(&declared.name)
-                        .map(|due| due.next)
-                        .or_else(|| {
-                            kept.polls
-                                .get(&declared.name)
-                                .and_then(|polled| polled.next)
-                        }),
-                    error: kept
-                        .polls
-                        .get(&declared.name)
-                        .and_then(Polled::error)
-                        .map(str::to_owned)
-                        .or_else(|| {
-                            kept.streams
-                                .get(&declared.name)
-                                .and_then(|streamed| streamed.error.clone())
-                        })
-                        .or_else(|| {
-                            kept.resources
-                                .get(&declared.name)
-                                .and_then(|watched| watched.error.clone())
-                        }),
-                    live: match declared.kind {
-                        TriggerKind::Stream(_) => Some(&open),
-                        TriggerKind::Mcp(_) => Some(&watching),
-                        _ => None,
-                    }
-                    .map(|open| open.contains(&(name, declared.name.clone()))),
-                })
-                .collect();
+            let triggers = read.live().map_or_else(Vec::new, |live| {
+                live.declared
+                    .triggers
+                    .iter()
+                    .map(|rule| self.present(name, live.edition, &kept, rule))
+                    .collect()
+            });
             let mut scheduled: Vec<_> =
                 kept.scheduled.values().cloned().collect();
             scheduled.sort_by(|a, b| (a.next, &a.name).cmp(&(b.next, &b.name)));
@@ -1113,7 +1071,7 @@ impl Agents {
                     .find(|trigger| {
                         matches!(
                             &trigger.kind,
-                            TriggerKind::Command { command: named, .. }
+                            Rule::Command { command: named, .. }
                                 if *named == command
                         )
                     })

@@ -196,7 +196,7 @@ fn capture_agents_overview(
             .map(|t| AgentWakeChip {
                 kind: t.kind_label(),
                 label: display(&t.label(&agent.name), 120),
-                error: t.error.is_some(),
+                error: t.error().is_some(),
             })
             .collect();
         let last_line = agent.last.as_ref().map(|l| display(&l.line, 160));
@@ -462,10 +462,10 @@ fn capture_agent_wakes(
             kind_label: t.kind_label(),
             label: clipped(&t.label(&agent.name), room),
             connection: t.connection(),
-            live: t.live,
-            next_ms: t.next.map(secs_to_ms),
+            live: t.live(),
+            next_ms: t.next().map(secs_to_ms),
             last_ms: t.last.map(secs_to_ms),
-            error: t.error.as_deref().map(|e| display(e, 200)),
+            error: t.error().map(|e| display(e, 200)),
         });
     }
 

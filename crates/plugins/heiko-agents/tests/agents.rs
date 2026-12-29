@@ -439,7 +439,7 @@ fn a_schedule_fires_and_its_turn_hears_it_after_the_window() {
             .iter()
             .find(|trigger| trigger.name == name)
             .unwrap()
-            .next
+            .next()
     };
     assert_eq!(next("hourly"), Some(MONDAY_EIGHT + 3600));
     assert_eq!(next("morning"), Some(MONDAY_EIGHT + 3600));
@@ -928,6 +928,58 @@ fn pulls(numbers: &[u64]) -> Result<Value, String> {
 }
 
 #[test]
+fn the_catalog_only_publishes_the_current_trigger_status() {
+    let f = Fixture::with(
+        r#"
+local heiko = require("heiko")
+return heiko.agent {
+    triggers = {
+        feed = { stream = { sse = "https://example.org/sensitive_url",
+            headers = { authorization = "sensitive_header" } },
+            parse = function(frame) return frame end },
+        jobs = { poll = { http = { url = "https://example.org/sensitive_http" } }, every = "1h", key = "id" },
+        repo = { poll = { tool = "mcp__github__pulls", args = { repo = "sensitive_repo" } }, every = "5m", key = "id" },
+        docs = { mcp = { server = "documents", uri = "files://sensitive_doc" } },
+    }
+}
+"#,
+    );
+    let overview = block_on_io(f.agents.overview());
+    assert_eq!(overview.agents[0].triggers.len(), 4);
+    let catalog = serde_json::to_string(&overview).unwrap();
+    assert!(!catalog.contains("sensitive_"), "{catalog}");
+    assert_eq!(
+        serde_json::from_str::<heiko_agents::Overview>(&catalog).unwrap(),
+        overview
+    );
+    let f = Fixture::new();
+    f.host
+        .answer("mcp__github__list_pull_requests", Err("outage".into()));
+    f.tick();
+    assert!(f.trigger("pulls").next().is_some());
+    assert_eq!(f.trigger("pulls").error(), Some("outage"));
+    let replace = |rule: &str| {
+        let source = format!(
+            "local heiko = require('heiko') return heiko.agent {{ triggers = {{pulls={rule}}} }}"
+        );
+        let version = block_on_io(
+            f.agents
+                .registry()
+                .install(f.id(), crate::common::program(&source)),
+        )
+        .unwrap();
+        assert!(version.active(), "{version:?}");
+        let changed = f.trigger("pulls");
+        assert_eq!(changed.next(), None);
+        assert_eq!(changed.error(), None);
+    };
+    replace(
+        "{ poll = { tool = 'mcp__github__other' }, every = '5m', key = 'id' }",
+    );
+    replace("{ message = true }");
+}
+
+#[test]
 fn a_late_poll_cannot_wake_or_advance_a_replacement_program() {
     let f = Fixture::new();
     let tool = "mcp__github__list_pull_requests";
@@ -961,7 +1013,7 @@ fn a_late_poll_cannot_wake_or_advance_a_replacement_program() {
         f.agents.polls_settled().await;
     });
     assert_eq!(f.agent().queued, 0);
-    assert_eq!(f.trigger("pulls").next, Some(MONDAY_EIGHT + 600));
+    assert_eq!(f.trigger("pulls").next(), Some(MONDAY_EIGHT + 600));
     f.host.answer(tool, pulls(&[1, 3]));
     f.tick();
     assert_eq!(f.agent().queued, 1);
@@ -991,8 +1043,8 @@ fn a_poll_records_what_is_there_then_fires_what_is_new() {
     assert_eq!(called[0].1, tool);
     assert_eq!(called[0].2, json!({ "state": "open" }));
     assert_eq!(f.agent().queued, 0);
-    assert_eq!(f.trigger("pulls").next, Some(MONDAY_EIGHT + 600));
-    assert_eq!(f.trigger("pulls").error, None);
+    assert_eq!(f.trigger("pulls").next(), Some(MONDAY_EIGHT + 600));
+    assert_eq!(f.trigger("pulls").error(), None);
 
     // Not due yet: no call.
     f.clock.advance(300);
@@ -1032,7 +1084,7 @@ fn every_poll_runs_at_once_when_heiko_starts_and_keeps_what_it_saw() {
     let tool = "mcp__github__list_pull_requests";
     f.host.answer(tool, pulls(&[1]));
     f.tick();
-    assert_eq!(f.trigger("pulls").next, Some(MONDAY_EIGHT + 600));
+    assert_eq!(f.trigger("pulls").next(), Some(MONDAY_EIGHT + 600));
 
     // heiko starts again two minutes on: the poll is not due, but runs.
     f.clock.advance(120);
@@ -1052,14 +1104,14 @@ fn a_poll_that_fails_says_why_and_waits_longer_after_three() {
     f.host.answer(tool, Err("the server is down".into()));
     f.tick();
     let trigger = f.trigger("pulls");
-    assert_eq!(trigger.error.as_deref(), Some("the server is down"));
-    assert_eq!(trigger.next, Some(MONDAY_EIGHT + 600));
+    assert_eq!(trigger.error(), Some("the server is down"));
+    assert_eq!(trigger.next(), Some(MONDAY_EIGHT + 600));
     for n in 1..=2 {
         f.clock.set(MONDAY_EIGHT + 600 * n);
         f.tick();
     }
     // Three failures in a row: four intervals, not one.
-    assert_eq!(f.trigger("pulls").next, Some(MONDAY_EIGHT + 1200 + 2400));
+    assert_eq!(f.trigger("pulls").next(), Some(MONDAY_EIGHT + 1200 + 2400));
     assert_eq!(f.agent().queued, 0);
     // One that works starts over, and only records: what waits is the
     // two schedules due at 09:00 too.
@@ -1067,8 +1119,8 @@ fn a_poll_that_fails_says_why_and_waits_longer_after_three() {
     f.host.answer(tool, pulls(&[7]));
     f.tick();
     let trigger = f.trigger("pulls");
-    assert_eq!(trigger.error, None);
-    assert_eq!(trigger.next, Some(MONDAY_EIGHT + 3600 + 600));
+    assert_eq!(trigger.error(), None);
+    assert_eq!(trigger.next(), Some(MONDAY_EIGHT + 3600 + 600));
     assert_eq!(f.agent().queued, 2);
     assert_eq!(f.trigger("pulls").last, None);
 }
@@ -1096,12 +1148,12 @@ return heiko.agent { triggers = {
     let tool = "mcp__github__list_pull_requests";
     f.host.answer(tool, pulls(&[1]));
     f.tick();
-    assert_eq!(f.trigger("pulls").error, None);
+    assert_eq!(f.trigger("pulls").error(), None);
     // Due: 3 is new and has a key, but 2's fails.
     f.clock.set(MONDAY_EIGHT + 600);
     f.host.answer(tool, pulls(&[1, 3, 2]));
     f.tick();
-    let error = f.trigger("pulls").error.unwrap();
+    let error = f.trigger("pulls").error().unwrap().to_owned();
     assert!(error.contains("no key here"), "{error}");
     assert_eq!(f.agent().queued, 0);
     f.clock.advance(30);
@@ -1111,7 +1163,7 @@ return heiko.agent { triggers = {
     f.clock.set(MONDAY_EIGHT + 1200);
     f.host.answer(tool, pulls(&[1, 3]));
     f.tick();
-    assert_eq!(f.trigger("pulls").error, None);
+    assert_eq!(f.trigger("pulls").error(), None);
     assert_eq!(f.agent().queued, 1);
 }
 
@@ -1187,7 +1239,7 @@ fn an_http_poll_sends_its_secret_and_fires_what_is_new() {
     block_on_io(f.host.secrets(f.id()).set("github", "tok-value-1234"))
         .unwrap();
     f.tick();
-    assert_eq!(f.trigger("releases").error, None);
+    assert_eq!(f.trigger("releases").error(), None);
     let sent = server.seen.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
     assert!(
@@ -1219,7 +1271,7 @@ fn an_http_poll_that_fails_says_why_without_its_secret() {
     block_on_io(f.host.secrets(f.id()).set("github", "tok-value-1234"))
         .unwrap();
     f.tick();
-    let error = f.trigger("releases").error.unwrap();
+    let error = f.trigger("releases").error().unwrap().to_owned();
     assert!(error.contains("500"), "{error}");
     assert!(error.contains("[secret:github]"), "{error}");
     assert!(!error.contains("tok-value-1234"), "{error}");
@@ -1383,7 +1435,7 @@ fn the_ui_reads_every_timer_from_the_live_agent_overview() {
         .triggers
         .iter()
         .filter_map(|trigger| match &trigger.kind {
-            TriggerKind::Schedule(c) => Some(c.label()),
+            TriggerKind::Schedule { cadence, .. } => Some(cadence.label()),
             _ => None,
         })
         .collect();

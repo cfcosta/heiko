@@ -102,17 +102,22 @@ impl Default for WatcherPool {
 }
 
 impl WatcherPool {
-    pub(super) fn open(&self) -> BTreeSet<(AgentId, String)> {
-        let going = self.going.lock().expect("not poisoned");
-        going
-            .iter()
-            .flat_map(|(agent, triggers)| {
-                triggers
-                    .iter()
-                    .filter(|(_, task)| task.status.0.load(Ordering::Relaxed))
-                    .map(|(name, _)| (*agent, name.clone()))
+    pub(super) fn is_open(
+        &self,
+        agent: AgentId,
+        edition: Edition,
+        name: &str,
+    ) -> bool {
+        self.going
+            .lock()
+            .expect("not poisoned")
+            .get(&agent)
+            .and_then(|all| all.get(name))
+            .is_some_and(|task| {
+                task.edition == edition
+                    && !task.task.is_finished()
+                    && task.status.0.load(Ordering::Relaxed)
             })
-            .collect()
     }
 
     pub(super) fn close(&self) {
@@ -177,5 +182,70 @@ pub(super) fn sync<K: PartialEq + Clone, V>(
     for (name, kind) in declared {
         map.entry(name.clone())
             .or_insert_with(|| make(kind.clone()));
+    }
+}
+
+use crate::{PollSource, Trigger, TriggerKind, registry::Declaration};
+
+impl Agents {
+    /// A new trigger can reuse a name before the next tick replaces the
+    /// old cursor. Only carry status forward for the same declaration.
+    pub(super) fn present(
+        &self,
+        owner: AgentId,
+        edition: Edition,
+        kept: &Kept,
+        declared: &Declaration,
+    ) -> Trigger {
+        let name = &declared.name;
+        let kind = match &declared.kind {
+            Rule::Message => TriggerKind::Message,
+            Rule::Command { command, hint } => TriggerKind::Command {
+                command: command.clone(),
+                hint: hint.clone(),
+            },
+            Rule::Schedule(cadence) => TriggerKind::Schedule {
+                cadence: cadence.clone(),
+                next: kept
+                    .schedules
+                    .get(name)
+                    .filter(|s| &s.cadence == cadence)
+                    .map(|s| s.next),
+            },
+            Rule::Poll(poll) => {
+                let state = kept.polls.get(name).filter(|p| &p.kind == poll);
+                TriggerKind::Poll {
+                    source: match &poll.poll {
+                        PollSource::Tool { name, .. } => format!("tool {name}"),
+                        PollSource::Http(_) => "HTTP request".into(),
+                    },
+                    every: poll.every,
+                    next: state.and_then(|p| p.next),
+                    error: state.and_then(|p| p.error()).map(str::to_owned),
+                }
+            }
+            Rule::Stream(stream) => TriggerKind::Stream {
+                live: self.0.streams.is_open(owner, edition, name),
+                error: kept
+                    .streams
+                    .get(name)
+                    .filter(|s| &s.kind == stream)
+                    .and_then(|s| s.error.clone()),
+            },
+            Rule::Mcp(resource) => TriggerKind::Mcp {
+                server: resource.server.clone(),
+                live: self.0.resources.is_open(owner, edition, name),
+                error: kept
+                    .resources
+                    .get(name)
+                    .filter(|r| &r.kind == resource)
+                    .and_then(|r| r.error.clone()),
+            },
+        };
+        Trigger {
+            name: name.clone(),
+            kind,
+            last: kept.fired.get(name).copied(),
+        }
     }
 }

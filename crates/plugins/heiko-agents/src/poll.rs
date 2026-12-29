@@ -173,7 +173,6 @@ mod tests {
 
     fn poll() -> Polled {
         Polled::new(Poll {
-            source: "s".into(),
             every: "10m".parse().unwrap(),
             poll: crate::PollSource::Tool {
                 name: "t".into(),

@@ -30,9 +30,8 @@ local function trigger_entry(name, source, every)
 			kind = "poll",
 			source = source,
 			every = every,
-			poll = { tool = { name = source } },
+			next = 1700000300,
 		},
-		next = 1700000300,
 		last = 1700000000,
 	}
 end

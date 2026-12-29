@@ -16,9 +16,6 @@ fn trigger(kind: TriggerKind) -> Trigger {
         name: "t".into(),
         kind,
         last: None,
-        next: None,
-        error: None,
-        live: None,
     }
 }
 
@@ -41,9 +38,12 @@ fn every_command_trigger_is_a_composer_command() {
                         command: "triage".into(),
                         hint: Some("<number>".into()),
                     }),
-                    trigger(TriggerKind::Schedule(ScheduleCadence::Every {
-                        every: "1h".parse().unwrap(),
-                    })),
+                    trigger(TriggerKind::Schedule {
+                        cadence: ScheduleCadence::Every {
+                            every: "1h".parse().unwrap(),
+                        },
+                        next: None,
+                    }),
                 ],
             ),
             agent(

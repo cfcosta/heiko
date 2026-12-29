@@ -194,10 +194,10 @@ async fn server_sent_events_come_back_from_the_last_id_and_fire_once() {
     assert!(heads[1].contains("last-event-id: 2"), "{}", heads[1]);
     // Open now, and the `parse` failure is behind it.
     f.until("the stream shows open", || async {
-        f.trigger("feed").await.unwrap().live == Some(true)
+        f.trigger("feed").await.unwrap().live() == Some(true)
     })
     .await;
-    assert_eq!(f.trigger("feed").await.unwrap().error, None);
+    assert_eq!(f.trigger("feed").await.unwrap().error(), None);
 
     // A new version without the stream closes it.
     let version=f.agents.registry().install(f.agents.identity("watch").unwrap().id,        crate::common::program("local heiko = require(\"heiko\")\n\
@@ -244,8 +244,8 @@ async fn a_failing_stream_says_why_without_its_secret_and_tries_again() {
     })
     .await;
     let trigger = f.trigger("feed").await.unwrap();
-    assert_eq!(trigger.live, Some(false));
-    let error = trigger.error.unwrap();
+    assert_eq!(trigger.live(), Some(false));
+    let error = trigger.error().unwrap();
     assert!(error.contains("401"), "{error}");
     assert!(!error.contains(VALUE), "{error}");
     assert!(f.heard().is_empty());

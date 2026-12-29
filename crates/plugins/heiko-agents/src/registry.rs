@@ -23,7 +23,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     TestResult,
-    TriggerKind,
     Version,
     VersionState,
     clock::Clock,
@@ -39,8 +38,10 @@ pub const VERSION_TRIGGER: &str = crate::ENTRY;
 mod apps;
 pub(crate) use apps::{Proposal, SharedApp};
 mod program;
+mod triggers;
 mod workspace;
 use program::{Change, Edit, History};
+pub use triggers::{Poll, PollSource, Resource, Rule, Stream, StreamVia};
 mod package;
 pub type Source = Files<AgentEntry>;
 use package::{Package, Passed, Revision};
@@ -96,7 +97,7 @@ pub struct Declared {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Declaration {
     pub name: String,
-    pub kind: TriggerKind,
+    pub kind: Rule,
 }
 
 /// The functions that interpret an event and the edition that may
