@@ -710,16 +710,34 @@ fn plan_desktop_action(
     }
 }
 
+impl LaunchCommand {
+    fn run(self) -> Result<(), String> {
+        // Arguments can include an OAuth URL with login hints. Only the
+        // launcher name and the OS error or exit status may be reported.
+        let status = std::process::Command::new(&self.program)
+            .args(self.args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|err| format!("cannot run {}: {err}", self.program))?;
+        if !status.success() {
+            return Err(format!("{} failed ({status})", self.program));
+        }
+        Ok(())
+    }
+}
+
 fn execute_desktop_action(action: &DesktopAction) {
     let command = plan_desktop_action(action, DesktopPlatform::current());
-    if let Err(err) = std::process::Command::new(command.program)
-        .args(command.args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        eprintln!("heiko: failed to execute {action:?}: {err}");
+    // Some desktop launchers wait for the application to exit. Reap the
+    // process off the Rune thread so the window remains responsive.
+    if let Err(err) = std::thread::Builder::new().spawn(move || {
+        if let Err(err) = command.run() {
+            eprintln!("heiko: desktop launch failed: {err}");
+        }
+    }) {
+        eprintln!("heiko: cannot start desktop launcher thread: {err}");
     }
 }
 
@@ -1487,6 +1505,23 @@ mod tests {
     use heiko_ui_state::models::ModelChoice;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn desktop_launcher_reports_failure_without_disclosing_authorization_url() {
+        let url = "https://example.invalid/?id_token_hint=secret&state=nonce";
+        let mut command = platform_open_command(DesktopPlatform::Linux, url);
+        assert_eq!(command.args, [url]);
+        command.program = "/dev/null/missing-opener".into();
+        let error = command.clone().run().unwrap_err();
+        assert!(error.contains("cannot run"));
+        assert!(!error.contains("secret"));
+
+        command.program = "false".into();
+        let error = command.run().unwrap_err();
+        assert!(error.contains("false failed"));
+        assert!(!error.contains("secret"));
+    }
 
     fn parse_cli(args: &[&str]) -> Result<Args, clap::Error> {
         Args::try_parse_from(
