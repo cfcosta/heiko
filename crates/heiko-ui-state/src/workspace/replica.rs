@@ -151,6 +151,7 @@ impl HeadlessWorkspace {
                 )))
             },
             out @ (RemoteOut::PhoneName(_)
+            | RemoteOut::Unconfirmed { .. }
             | RemoteOut::StartPairing(_)
             | RemoteOut::NavigateBack
             | RemoteOut::Alert { .. }) => {

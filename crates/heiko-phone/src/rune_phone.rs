@@ -287,6 +287,17 @@ impl PhoneBridge {
             RemoteOut::Alert { title, message } => {
                 self.last_alert = Some((title, message));
             }
+            RemoteOut::Unconfirmed { plugin, request } => {
+                use heiko_ui_plugin::client_surface::{
+                    ActionResult,
+                    submission::Resolution,
+                };
+                shell.complete_action(&ActionResult {
+                    plugin: &plugin,
+                    request,
+                    outcome: Resolution::Unconfirmed,
+                });
+            }
             RemoteOut::ClientScopeChanged(scope) => {
                 shell.bind_client(scope);
             }
@@ -1292,27 +1303,42 @@ mod tests {
         let route = phone.shell.route();
         phone.shell.take_workspace_events();
         click_phone_button(&mut phone, "Restock");
-        let actions: Vec<_> = phone
-            .shell
-            .take_workspace_events()
-            .into_iter()
-            .filter_map(|event| match event {
-                WorkspaceEvent::Command(HostCommand::PluginAct {
-                    plugin,
-                    action,
-                    request: Some(_),
-                    ..
-                }) if plugin == NAME => Some(action),
-                _ => None,
-            })
-            .collect();
+        let submissions = |phone: &mut PhoneRuneState| {
+            phone
+                .shell
+                .take_workspace_events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    WorkspaceEvent::Command(HostCommand::PluginAct {
+                        plugin,
+                        action,
+                        request: Some(request),
+                        ..
+                    }) if plugin == NAME => Some((request, action)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let sent = submissions(&mut phone);
+        let [(request, action)] = sent.as_slice() else {
+            panic!("expected one app submission")
+        };
         assert_eq!(
-            actions,
-            [json!({
+            action,
+            &json!({
                 "act": "submit_app", "agent": agent,
                 "submit": {"target": target, "page": 1, "button": 1, "fields": {}}
-            })]
+            })
         );
+
+        phone.apply_remote_out(RemoteOut::Unconfirmed {
+            plugin: NAME.into(),
+            request: *request,
+        });
+        assert!(submissions(&mut phone).is_empty());
+        click_phone_button(&mut phone, "Restock");
+        assert!(matches!(submissions(&mut phone).as_slice(), [(next, retry)]
+            if next != request && retry == action));
 
         // Even replaying the same route against the cached catalog must
         // not restore controls once the pairing is gone.

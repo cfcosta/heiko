@@ -1396,6 +1396,113 @@ mod outbox_view_tests {
         )
     }
 
+    #[test]
+    fn a_new_baseline_releases_only_acknowledged_actions_without_a_receipt() {
+        use heiko_remote::{FeedCursor, Payload};
+        use heiko_ui_client::operation::OperationId;
+
+        use crate::update::HostUpdate;
+
+        let mut machine = boot(Outbox::with_replica(replica(9)));
+        connect(&mut machine, 1);
+        let lost = OperationId::new();
+        let replayed = OperationId::new();
+        let waiting = OperationId::new();
+        for request in [replayed, lost, waiting] {
+            handle(
+                &mut machine,
+                MachineEvent::Workspace(WorkspaceEvent::Command(
+                    HostCommand::PluginAct {
+                        plugin: "tracker".into(),
+                        action: serde_json::json!({"edit":1}),
+                        setup_scope: None,
+                        request: Some(request),
+                    },
+                )),
+            );
+        }
+        let uncertain = |step: MachineStep| {
+            step.outs
+                .into_iter()
+                .filter_map(|out| match out {
+                    RemoteOut::Unconfirmed { plugin, request } => {
+                        Some((plugin, request))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        // The second acknowledgement was lost. The host identifies that
+        // operation as executed at handshake. No retry, even before replay.
+        assert!(uncertain(ack(&mut machine, 1)).is_empty());
+        disconnect(&mut machine);
+        let from = From::Session(machine.session_gen());
+        handle(&mut machine, MachineEvent::SessionRetryReady { from });
+        let from = From::Session(machine.session_gen());
+        let mut executed = DotContext::new();
+        for id in [1, 2] {
+            executed
+                .insert(heiko_remote::Dot::new(machine.outbox().replica(), id));
+        }
+        let connected = handle(
+            &mut machine,
+            MachineEvent::SessionConnected {
+                from,
+                conn_id: 2,
+                executed,
+            },
+        );
+        assert!(uncertain(connected).is_empty());
+        let mut receive = |seq, down| {
+            uncertain(handle(
+                &mut machine,
+                MachineEvent::SessionDown {
+                    from,
+                    cursor: Some(FeedCursor {
+                        feed: replica(7),
+                        seq,
+                    }),
+                    down,
+                },
+            ))
+        };
+        for (seq, plugin, request) in
+            [(1, "other", lost), (2, "tracker", replayed)]
+        {
+            let receipt = HostUpdate::plugin_action_finished(
+                plugin.into(),
+                request,
+                None,
+            );
+            assert!(
+                receive(
+                    seq,
+                    Down::Message {
+                        seq,
+                        body: Payload::encode(&receipt).unwrap()
+                    }
+                )
+                .is_empty()
+            );
+        }
+        let snapshot = |seq| Down::Snapshot {
+            seq,
+            bodies: vec![
+                Payload::encode(&HostUpdate::Snapshot(Box::default())).unwrap(),
+            ],
+        };
+        assert_eq!(receive(5, snapshot(5)), [("tracker".to_owned(), lost)]);
+        assert!(receive(6, snapshot(6)).is_empty());
+        assert_eq!(
+            machine
+                .outbox()
+                .entries()
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>(),
+            [3]
+        );
+    }
+
     /// The last list of waiting requests `step` tells the interface.
     fn told(step: &MachineStep) -> Option<Vec<Waiting>> {
         step.outs.iter().rev().find_map(|out| match out {

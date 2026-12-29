@@ -175,10 +175,15 @@ impl Panel {
                 Transition(State::sending(local, vec![]))
             }
             Event::Finished(done) if done.request == *request => {
-                let error =
-                    done.error().map(String::from).unwrap_or_else(|| {
+                let error = match done.outcome {
+                    Resolution::Unconfirmed => {
+                        return Transition(State::unconfirmed());
+                    }
+                    Resolution::Rejected(message) => message.into(),
+                    Resolution::Applied => {
                         "The export did not arrive. Try again.".into()
-                    });
+                    }
+                };
                 Transition(State::rejected(error))
             }
             _ => Handled,
@@ -208,4 +213,40 @@ impl Panel {
             _ => Handled,
         }
     }
+}
+
+#[test]
+fn resync_during_a_local_file_dialog_keeps_waiting_for_its_own_result() {
+    let mut session = Session::default();
+    let mut effect = Effect::None;
+    let export = serde_json::from_value(serde_json::json!({
+        "target":{"app":"stock","version":"0199b283-f06a-722b-8c75-476700ee0200"},
+        "page":1,"download":1
+    })).unwrap();
+    session.handle_with_context(
+        &Event::Export(AgentId::allocate(), export),
+        &mut effect,
+    );
+    let Effect::Send(remote, _) = effect else {
+        panic!("missing export request")
+    };
+    let table = serde_json::json!({"columns":["Item"],"rows":[["Pen"]]});
+    session.handle_with_context(&Event::Table(remote, &table), &mut effect);
+    let Effect::Save(dialog) = effect else {
+        panic!("missing save dialog")
+    };
+    let mut finish = |request, outcome| {
+        session.handle_with_context(
+            &Event::Finished(&ActionResult {
+                plugin: NAME,
+                request,
+                outcome,
+            }),
+            &mut Effect::None,
+        );
+        matches!(session.state(), State::Sending{request,..} if *request == dialog.request)
+    };
+    assert!(finish(remote, Resolution::Unconfirmed));
+    assert!(!finish(dialog.request, Resolution::Applied));
+    assert!(matches!(session.state(), State::Ready {}));
 }

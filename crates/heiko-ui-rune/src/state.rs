@@ -601,11 +601,6 @@ impl RuneShellState {
                 ReplicaRole::Computer
             };
             let applied = ws.apply_as(role, update, now_nanos);
-            if self.remote_connection.is_some()
-                && matches!(update, HostUpdate::Snapshot(_))
-            {
-                agents::resync_repository_notices(&mut self.notice_saves, &ws);
-            }
             (applied.events, applied.mirror_updates)
         };
         match update {

@@ -235,7 +235,7 @@ fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
 }
 
 #[test]
-fn phone_snapshot_reopens_a_repository_decision_but_keeps_text_pending() {
+fn phone_snapshot_keeps_submissions_pending_until_their_own_result() {
     use heiko_ui_client::bridge::state::agents::NoticeTarget;
     use heiko_ui_plugin::agents::{AgentId, NAME, NoticeId};
 
@@ -277,18 +277,41 @@ fn phone_snapshot_reopens_a_repository_decision_but_keeps_text_pending() {
     assert_eq!(state.notice_saves.len(), 2);
 
     state.apply_host_update(&catalog, 2);
-    state.take_workspace_events();
+    let request = state
+        .take_workspace_events()
+        .into_iter()
+        .find_map(|event| match event {
+            WorkspaceEvent::Command(HostCommand::PluginAct {
+                action,
+                request,
+                ..
+            }) if action["act"] == "repository" => request,
+            _ => None,
+        })
+        .unwrap();
     ui_dispatch::apply(&mut state, allow.clone());
     assert!(state.take_workspace_events().is_empty());
 
     state.apply_host_update(&HostUpdate::Snapshot(Box::new(snapshot)), 3);
+    state.take_workspace_events();
+    ui_dispatch::apply(&mut state, allow.clone());
+    assert!(state.take_workspace_events().is_empty());
+    use heiko_ui_plugin::client_surface::{
+        ActionResult,
+        submission::Resolution,
+    };
+    state.complete_action(&ActionResult {
+        plugin: NAME,
+        request,
+        outcome: Resolution::Unconfirmed,
+    });
+    assert!(state.take_workspace_events().is_empty());
     assert!(state.notice_saves[&text].pending());
     assert_eq!(state.plugin_inputs[&text.input_key()].text, "Login");
-    state.take_workspace_events();
     ui_dispatch::apply(&mut state, allow);
     assert!(matches!(state.take_workspace_events().as_slice(),
-        [WorkspaceEvent::Command(HostCommand::PluginAct { action, .. })]
-            if action == &json!({"act":"repository","agent":agent,"notice":repository,"decision":"allow"})
+        [WorkspaceEvent::Command(HostCommand::PluginAct { action, request:Some(next), .. })]
+            if *next != request && action == &json!({"act":"repository","agent":agent,"notice":repository,"decision":"allow"})
     ));
 }
 

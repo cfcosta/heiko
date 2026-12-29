@@ -27,7 +27,10 @@
 //!   computer never saw (#67, #84).
 //! - Class A CRDT and Class B BLAKE3 Merkle anti-entropy sync trigger routing.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use heiko_remote::{
     Address,
@@ -44,6 +47,7 @@ use heiko_remote::{
     Up,
     outbox::{ClientScope, Outbox},
 };
+use heiko_ui_client::operation::OperationId;
 use statig::blocking::{IntoStateMachineExt as _, StateMachine};
 
 pub use self::{
@@ -363,6 +367,12 @@ pub enum RemoteOut {
     NavigateBack,
     /// Host state update from the paired computer.
     Host(HostUpdate),
+    /// The request left the outbox, but a new baseline replaced its
+    /// completion. Never infer success or silently resubmit it.
+    Unconfirmed {
+        plugin: String,
+        request: OperationId,
+    },
     /// Host root digest heartbeat trigger for Class A CRDT + Class B BLAKE3
     /// Merkle anti-entropy reconciliation.
     RootHeartbeat {
@@ -1432,6 +1442,9 @@ pub struct RemoteMachine {
     /// Times this session sent each waiting request, by number: what
     /// tells the person which request the computer keeps refusing.
     sends: std::collections::BTreeMap<u64, u32>,
+    /// Only actions issued by this phone. Local file pickers and events
+    /// still waiting in the frontend cannot be mistaken for lost replies.
+    receipts: BTreeMap<(String, OperationId), u64>,
     durability: OutboxDurability,
     pairing: StateMachine<PairingFlow>,
     session: StateMachine<SessionFlow>,
@@ -1460,7 +1473,8 @@ impl RemoteMachine {
             phone_name: phone_name.into(),
             durability: OutboxDurability::stored(&outbox),
             outbox,
-            sends: std::collections::BTreeMap::new(),
+            sends: BTreeMap::new(),
+            receipts: BTreeMap::new(),
             pairing: PairingFlow::default().state_machine(),
             session: SessionFlow::default().state_machine(),
             client_scope: None,
@@ -1713,6 +1727,7 @@ impl RemoteMachine {
                     }
                     PairRequest::Discard(id) => {
                         if self.outbox.discard(id) {
+                            self.unconfirmed(&mut step, |seq| seq == id);
                             self.request_save(&mut step);
                         }
                         step.outs.push(unsent_changed());
@@ -1835,6 +1850,7 @@ impl RemoteMachine {
             self.durability.failures = 0;
             self.durability.retry_waiting = false;
             step.outs.push(RemoteOut::ClientScopeChanged(scope.clone()));
+            self.receipts.clear();
             self.client_scope = scope;
         }
     }
@@ -1947,10 +1963,47 @@ impl RemoteMachine {
         };
         self.session.handle_with_context(input, &mut ctx);
         self.outbox = ctx.outbox;
+        let mut snapshot = false;
+        for out in &ctx.outs {
+            match out {
+                RemoteOut::Host(HostUpdate::PluginActionFinished(done)) => {
+                    self.receipts.remove(&(done.plugin.clone(), done.request));
+                }
+                RemoteOut::Host(HostUpdate::Snapshot(_)) => {
+                    snapshot = matches!(
+                        input,
+                        SessionInput::Down {
+                            down: Down::Snapshot { .. },
+                            ..
+                        }
+                    );
+                }
+                _ => {}
+            }
+        }
         step.outs.extend(ctx.outs);
+        // Ordinary reconnects replay the original receipt. Only a complete,
+        // accepted snapshot can establish that the old feed was replaced.
+        if snapshot && !self.receipts.is_empty() {
+            let waiting: BTreeSet<_> =
+                self.outbox.entries().map(|(id, _)| id).collect();
+            self.unconfirmed(step, |id| !waiting.contains(&id));
+        }
         step.commands.extend(ctx.commands);
         if ctx.save {
             self.request_save(step);
+        }
+    }
+
+    fn unconfirmed(
+        &mut self,
+        step: &mut MachineStep,
+        lost: impl Fn(u64) -> bool,
+    ) {
+        for ((plugin, request), _) in
+            self.receipts.extract_if(.., |_, seq| lost(*seq))
+        {
+            step.outs.push(RemoteOut::Unconfirmed { plugin, request });
         }
     }
 
@@ -1978,7 +2031,16 @@ impl RemoteMachine {
             }
             return;
         }
-        self.outbox.push(body);
+        let queued = self.outbox.push(body);
+        if let PhoneUp::Command(crate::HostCommand::PluginAct {
+            plugin,
+            request: Some(request),
+            ..
+        }) = up
+            && let Up::Up { id, .. } = queued
+        {
+            self.receipts.insert((plugin, request), id);
+        }
         self.request_save(step);
         if emit_unsent {
             step.outs.push(unsent_changed());

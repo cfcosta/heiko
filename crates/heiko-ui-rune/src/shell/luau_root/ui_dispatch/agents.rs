@@ -194,21 +194,6 @@ fn overview_agent(
 
 pub(crate) type NoticeSaves = PendingSaves<NoticeTarget, Option<String>>;
 
-/// A phone can get a fresh snapshot after losing the action receipt.
-/// Offer another decision only for a request the host still lists.
-pub(crate) fn resync_repository_notices(
-    saves: &mut NoticeSaves,
-    ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
-) {
-    saves.retain(|target, save| {
-        !save.pending()
-            || !matches!(
-                st::notice_kind(ws, *target),
-                Some(NoticeKind::Repository { .. })
-            )
-    });
-}
-
 enum Reply {
     Dismiss,
     Choose(String),
