@@ -1108,6 +1108,85 @@ mod tests {
     }
 
     #[test]
+    fn a_paired_phone_submits_an_agent_app_and_unpairing_revokes_its_controls()
+    {
+        use heiko_ui_plugin::agents::{AgentId, NAME};
+        use heiko_ui_state::catalog::OwnerCatalog;
+        use serde_json::json;
+
+        let mut phone = PhoneRuneState::new_with_embedded_client("phone");
+        phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope(1))));
+        let agent = AgentId::allocate();
+        let target = json!({
+            "app": "stock", "version": "0199b283-f06a-722b-8c75-476700ee0200"
+        });
+        let mut catalog = Catalog::default();
+        catalog.owners = Some(OwnerCatalog::new([(agent.scope(), "Milo")]));
+        catalog.plugin_data.insert(NAME.into(), json!({"agents": [{
+            "id": agent, "name": "Milo", "purpose": "Track inventory",
+            "status": {"state": "waiting"}, "triggers": [], "versions": [],
+            "used_today": 0, "grant": {"since": 86400, "tokens": 0}, "queued": 0,
+            "apps": [{
+                "installation": "0199b283-f06a-722b-8c75-476700ee0210",
+                "target": target, "can_revert": false,
+                "view": {"title": "Inventory", "pages": [{
+                    "title": "Supplies", "body": {
+                        "piece": "button", "label": "Restock", "action": "order"
+                    }
+                }]}
+            }]
+        }]}).into());
+        let update = HostUpdate::catalog(catalog).for_phones().unwrap();
+        phone.apply_remote_out(RemoteOut::Host(update));
+        phone.shell.select_owner(agent.scope());
+        phone.shell.navigate_workspace(Route::inbox());
+        click_phone_button(&mut phone, "More");
+        click_phone_button(&mut phone, "Inventory");
+        let route = phone.shell.route();
+        phone.shell.take_workspace_events();
+        click_phone_button(&mut phone, "Restock");
+        let actions: Vec<_> = phone
+            .shell
+            .take_workspace_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                WorkspaceEvent::Command(HostCommand::PluginAct {
+                    plugin,
+                    action,
+                    request: Some(_),
+                    ..
+                }) if plugin == NAME => Some(action),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            actions,
+            [json!({
+                "act": "submit_app", "agent": agent,
+                "submit": {"target": target, "page": 1, "button": 1, "fields": {}}
+            })]
+        );
+
+        // Even replaying the same route against the cached catalog must
+        // not restore controls once the pairing is gone.
+        phone.apply_remote_out(RemoteOut::ClientScopeChanged(None));
+        phone.shell.navigate_workspace(route.clone());
+        assert_eq!(phone.shell.route(), route);
+        assert_eq!(phone.shell.active_owner(), agent.scope());
+        with_phone_runner(&mut phone.shell, |runner| {
+            let nodes = runner.elements();
+            assert!(nodes.iter().any(|node| {
+                node.key.as_deref() == Some("luau-window-root")
+            }));
+            assert!(
+                nodes
+                    .iter()
+                    .all(|node| node.label.as_deref() != Some("Restock"))
+            );
+        });
+    }
+
+    #[test]
     fn projects_host_catalog_and_alerts_onto_phone_workspace() {
         let mut phone = PhoneRuneState::new("Pixel 9");
         let mut catalog = Catalog::default();
