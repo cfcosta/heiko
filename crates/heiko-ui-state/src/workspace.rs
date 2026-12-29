@@ -370,4 +370,6 @@ pub struct RepoOperation {
     pub action: RepoAction,
     #[cbor(n(2), with = "heiko_crdt::canonical::cbor::uuid")]
     pub request: uuid::Uuid,
+    #[n(3)]
+    pub registration: heiko_ui_plugin::agents::work::RepositoryRegistration,
 }

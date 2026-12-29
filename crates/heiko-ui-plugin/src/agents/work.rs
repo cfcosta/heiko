@@ -75,6 +75,24 @@ pub struct RepositoryGrant {
     pub allow: bool,
 }
 
+/// Identifies one listing of a checkout. Grant edits leave it unchanged.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(transparent)]
+#[cbor(transparent)]
+pub struct RepositoryRegistration(#[n(0)] RequestId);
+
 /// Admission for new changes only. The registration owns this set so that
 /// hiding and re-adding a checkout cannot restore permissions by accident.
 #[derive(
@@ -93,6 +111,8 @@ pub struct RepositoryAccess {
     version: RequestId,
     #[n(1)]
     allowed: std::collections::BTreeSet<AgentId>,
+    #[n(2)]
+    pub registration: RepositoryRegistration,
 }
 
 impl Default for RepositoryAccess {
@@ -100,6 +120,7 @@ impl Default for RepositoryAccess {
         Self {
             version: RequestId::fresh(),
             allowed: Default::default(),
+            registration: RepositoryRegistration(RequestId::fresh()),
         }
     }
 }

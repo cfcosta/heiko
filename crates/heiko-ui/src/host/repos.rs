@@ -325,7 +325,7 @@ impl Host {
             OwnerId::Agent(_) => cat.list.manageable(id),
         }
         .cloned()
-        .ok_or_else(|| anyhow::anyhow!("No available repository {}", id.0))
+        .ok_or_else(|| anyhow::anyhow!("This repository is no longer available. Choose another checkout."))
     }
 
     pub(super) fn checkout_by_id(&self, id: &RepoId) -> anyhow::Result<Listed> {
@@ -581,17 +581,21 @@ impl Host {
 
     /// Hide the checkout from new sessions and keep it available to existing changes.
     pub async fn remove_repo(&self, name: &str) -> anyhow::Result<()> {
-        let id = self
+        let (id, registration) = self
             .catalog_state()
             .list
             .repo(name)
-            .map(|slot| slot.id.clone())
+            .and_then(|slot| Some((slot.id.clone(), slot.registration()?)))
             .ok_or_else(|| anyhow::anyhow!("No repository {name}"))?;
-        self.remove_listed(id).await
+        self.remove_listed(id, registration).await
     }
 
-    pub(super) async fn remove_listed(&self, id: RepoId) -> anyhow::Result<()> {
-        self.edit_catalog(move |catalog| catalog.list.hide(&id))
+    pub(super) async fn remove_listed(
+        &self,
+        id: RepoId,
+        registration: heiko_ui_plugin::agents::work::RepositoryRegistration,
+    ) -> anyhow::Result<()> {
+        self.edit_catalog(move |catalog| catalog.list.hide(&id, registration))
             .await
     }
 }

@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use heiko_ui_plugin::RepoId;
+use heiko_ui_plugin::{RepoId, agents::work::RepositoryRegistration};
 use heiko_ui_state::{
     RequestId,
     catalog::{Catalog, Repo},
@@ -135,9 +135,18 @@ pub(crate) fn finish(
     };
 }
 
+/// A queued click must still refer to the listing the person saw.
+pub(crate) fn row_key(repo: &Repo) -> String {
+    crate::shell::luau_root::canonical_digest((&repo.id, registration(repo)))
+}
+
+fn registration(repo: &Repo) -> Option<RepositoryRegistration> {
+    repo.agent_access.as_ref().map(|access| access.registration)
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct RepositoryOperations {
-    rows: BTreeMap<RepoId, Operation>,
+    rows: BTreeMap<RepositoryRegistration, Operation>,
 }
 
 #[derive(Clone)]
@@ -148,8 +157,9 @@ enum Operation {
 
 impl RepositoryOperations {
     pub(crate) fn reconcile(&mut self, catalog: &Catalog) {
-        self.rows
-            .retain(|id, _| catalog.listed().any(|repo| &repo.id == id));
+        self.rows.retain(|id, _| {
+            catalog.listed().any(|repo| registration(repo) == Some(*id))
+        });
     }
 
     pub(crate) fn finish(
@@ -157,7 +167,7 @@ impl RepositoryOperations {
         scope: &RepoOperation,
         error: Option<&str>,
     ) {
-        let Some(current) = self.rows.get_mut(&scope.repository) else {
+        let Some(current) = self.rows.get_mut(&scope.registration) else {
             return;
         };
         if !matches!(&*current, Operation::Pending(op) if op == scope) {
@@ -166,24 +176,24 @@ impl RepositoryOperations {
         if let Some(error) = error {
             *current = Operation::Failed(capped(error, 240));
         } else {
-            self.rows.remove(&scope.repository);
+            self.rows.remove(&scope.registration);
         }
     }
 
     pub(crate) fn begin(
         &mut self,
         repository: RepoId,
+        registration: RepositoryRegistration,
         action: RepoAction,
     ) -> WorkspaceEvent {
         let scope = RepoOperation {
             repository,
+            registration,
             action,
             request: uuid::Uuid::new_v4(),
         };
-        self.rows.insert(
-            scope.repository.clone(),
-            Operation::Pending(scope.clone()),
-        );
+        self.rows
+            .insert(registration, Operation::Pending(scope.clone()));
         WorkspaceEvent::Command(HostCommand::Repository { scope })
     }
 
@@ -192,7 +202,7 @@ impl RepositoryOperations {
         catalog: &Catalog,
         repo: &Repo,
     ) -> Option<&'static str> {
-        let action = match self.rows.get(&repo.id) {
+        let action = match self.rows.get(&registration(repo)?) {
             Some(Operation::Pending(op)) => op.action,
             _ => *catalog.maintenance.get(&repo.id)?,
         };
@@ -203,7 +213,7 @@ impl RepositoryOperations {
     }
 
     pub(crate) fn error(&self, repo: &Repo) -> Option<String> {
-        match self.rows.get(&repo.id) {
+        match self.rows.get(&registration(repo)?) {
             Some(Operation::Failed(error)) => Some(error.clone()),
             _ => None,
         }

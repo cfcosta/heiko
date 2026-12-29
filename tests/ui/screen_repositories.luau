@@ -179,6 +179,7 @@ local function command(app, action, id)
 	t.equal(event.scope.action, action)
 	t.equal(event.scope.repository, id)
 	t.equal(type(event.scope.request), "string")
+	t.equal(type(event.scope.registration), "string")
 	return event
 end
 
@@ -187,6 +188,25 @@ local function complete(app, event, error)
 end
 
 for _, layout in ipairs({"desktop", "phone"}) do
+	t.screen("client_repository_rows " .. layout .. " retires pending removal on re-registration", function(app)
+		app[layout](app)
+		app:open("client-repositories")
+		publish(app, false)
+		click(app, "source-repo")
+		click(app, "Remove")
+		local first = command(app, "Remove", "source-id")
+		app:seed_catalog({ repos = { other } })
+		publish(app, false)
+		click(app, "source-repo")
+		click(app, "Remove")
+		local second = command(app, "Remove", "source-id")
+		t.equal(first.scope.registration == second.scope.registration, false)
+		complete(app, first, "Old registration")
+		app:assert_text("Removing…")
+		complete(app, second)
+		app:assert_hittable("Remove")
+	end)
+
 	t.screen("client_repository_rows " .. layout .. " keeps the selected repository across a reorder", function(app)
 		app[layout](app)
 		app:open("client-repositories")

@@ -272,26 +272,28 @@ fn apply_repo_row(
     repository: &str,
     action: Option<RepoAction>,
 ) {
-    let Some(id) = state.with_workspace(|workspace| {
+    let Some((id, registration)) = state.with_workspace(|workspace| {
         if workspace.route() != &Route::Repositories {
             return None;
         }
         let catalog = &workspace.synced.catalog;
-        let repo = catalog.listed().find(|r| r.id.0.as_str() == repository)?;
+        let repo = catalog
+            .listed()
+            .find(|r| repository_add::row_key(r) == repository)?;
         if action.is_some()
             && (state.repo_row_menu.as_ref() != Some(&repo.id)
                 || state.repository_operations.pending(catalog, repo).is_some())
         {
             return None;
         }
-        Some(repo.id.clone())
+        Some((repo.id.clone(), repo.agent_access.as_ref()?.registration))
     }) else {
         return;
     };
     match action {
         Some(action) => state
             .pending_workspace_events
-            .push(state.repository_operations.begin(id, action)),
+            .push(state.repository_operations.begin(id, registration, action)),
         None => {
             state.repo_row_menu =
                 (state.repo_row_menu.as_ref() != Some(&id)).then_some(id)

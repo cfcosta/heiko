@@ -277,10 +277,8 @@ fn capture_repository_rows(
         .repo_row_menu
         .as_ref()
         .and_then(|id| repos.iter().find(|repo| &repo.id == id).copied());
-    let revision =
-        digest(repos.iter().map(|repo| &repo.id).collect::<Vec<_>>());
     let build_row = |repo: &Repo| RepositoryRow {
-        id: repo.id.0.to_string(),
+        id: repository_add::row_key(repo),
         name: capped(&repo.name, 120),
         branch: capped(repo.trunk.as_deref().unwrap_or("main"), 120),
         open_prs: repo.open_prs,
@@ -289,6 +287,7 @@ fn capture_repository_rows(
         error: operations.error(repo),
     };
     let rows = repos.iter().map(|repo| build_row(repo)).collect::<Vec<_>>();
+    let revision = digest(rows.iter().map(|row| &row.id).collect::<Vec<_>>());
     Some(RepositoryRowsState {
         revision,
         count: rows.len(),

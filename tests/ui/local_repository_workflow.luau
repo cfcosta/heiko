@@ -45,6 +45,7 @@ t.screen_property("local repository workflow binds chooser, failed imports and r
 	if draw(g.booleans()) then
 		app:assert_hittable("docbert")
 		app:click("docbert")
+		app:click("More")
 		app:assert_hittable("Repositories")
 		app:click("Repositories")
 		t.equal(#app:take_events(), 0)

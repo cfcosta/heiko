@@ -626,7 +626,7 @@ impl<T> Answer<T> {
 struct Maintenance {
     host: Arc<Host>,
     repo: super::config::Listed,
-    action: RepoAction,
+    scope: RepoOperation,
 }
 
 impl Maintenance {
@@ -639,6 +639,7 @@ impl Maintenance {
             let repo = catalog
                 .list
                 .manageable(&scope.repository)
+                .filter(|repo| repo.registration() == Some(scope.registration))
                 .ok_or("The repository is no longer available.")?
                 .clone();
             match catalog.maintenance.entry(repo.id.clone()) {
@@ -654,19 +655,24 @@ impl Maintenance {
         let claim = Self {
             host: host.clone(),
             repo,
-            action: scope.action,
+            scope: scope.clone(),
         };
         host.catalog_changed();
         Ok(claim)
     }
 
     async fn perform(self) -> anyhow::Result<()> {
-        match self.action {
+        match self.scope.action {
             RepoAction::Update => {
                 self.host.update_listed(&self.repo).await.map(drop)
             }
             RepoAction::Remove => {
-                self.host.remove_listed(self.repo.id.clone()).await
+                self.host
+                    .remove_listed(
+                        self.repo.id.clone(),
+                        self.scope.registration,
+                    )
+                    .await
             }
         }
     }
@@ -1153,7 +1159,15 @@ mod tests {
         assert!(host.acquire(agent, &plugins).is_err());
         assert!(host.acquire(OwnerId::Personal, &plugins).is_ok());
         assert!(host.acquire(agent, &ordinary).is_ok());
-        host.catalog_state().list.hide(&ordinary).unwrap();
+        let registration = host
+            .acquire(agent, &ordinary)
+            .unwrap()
+            .registration()
+            .unwrap();
+        host.catalog_state()
+            .list
+            .hide(&ordinary, registration)
+            .unwrap();
         assert!(host.acquire(agent, &ordinary).is_err());
     }
 
@@ -1345,6 +1359,68 @@ mod tests {
     }
 
     #[test]
+    fn delayed_repository_removal_cannot_retire_a_new_registration() {
+        use heiko_ui_plugin::agents::{AgentId, work::RepositoryGrant};
+
+        use crate::host::config::RepoSource;
+
+        let (dir, host) = test_host();
+        let path = dir.path().join("checkout");
+        let register = || {
+            host.catalog_state()
+                .list
+                .register(&path, RepoSource::Existing)
+                .unwrap()
+        };
+        let first = register();
+        let scope = RepoOperation {
+            repository: first.id.clone(),
+            registration: first.agent_access.unwrap().registration,
+            action: RepoAction::Remove,
+            request: uuid::Uuid::new_v4(),
+        };
+        // A phone can deliver its command after the desktop has re-added
+        // the folder. Even a removal already claimed must check at commit.
+        let bytes = minicbor::to_vec(HostCommand::Repository {
+            scope: scope.clone(),
+        })
+        .unwrap();
+        let pending = Maintenance::claim(&host, &scope).unwrap();
+        block_on(&host, host.remove_repo(&first.name)).unwrap();
+        let second = register();
+        assert_eq!(second.id, first.id);
+        let agent = AgentId::allocate();
+        let access = second.agent_access.unwrap();
+        assert_ne!(access.registration, scope.registration);
+        let choice = access.choice(&second.id, &second.name, agent);
+        host.catalog_state()
+            .list
+            .grant(&RepositoryGrant {
+                agent,
+                repo: second.id.clone(),
+                version: choice.version,
+                allow: true,
+            })
+            .unwrap();
+        assert!(block_on(&host, pending.perform()).is_err());
+
+        let (out, mut rx) = out_channel(&host);
+        let command = minicbor::decode(&bytes).unwrap();
+        handle_workspace_event(
+            &host,
+            WorkspaceEvent::Command(command),
+            &out,
+            None,
+        );
+        assert!(matches!(recv_out(&host, &mut rx),
+            HostOut::Update(HostUpdate::RepositoryFinished { scope: rejected, error: Some(_) }) if rejected == scope));
+        let catalog = host.catalog_state();
+        let repo = catalog.list.manageable(&second.id).unwrap();
+        assert!(repo.allows(agent));
+        assert_eq!(repo.registration(), Some(access.registration));
+    }
+
+    #[test]
     fn repository_operations_claim_exact_ids_and_roll_back_failed_removals() {
         let (dir, host) = test_host();
         let repository = host
@@ -1358,6 +1434,11 @@ mod tests {
             .unwrap();
         let original = host.catalog_state().list.clone();
         let scope = RepoOperation {
+            registration: original
+                .manageable(&repository)
+                .unwrap()
+                .registration()
+                .unwrap(),
             repository,
             action: RepoAction::Remove,
             request: uuid::Uuid::new_v4(),

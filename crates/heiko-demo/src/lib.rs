@@ -667,6 +667,7 @@ pub fn catalog() -> Catalog {
     use heiko_ui_state::catalog::OwnerCatalog;
     let repo = |name: &str, prs: u32, trunk: Option<&str>| {
         let mut r = Repo::new(name, format!("~/Code/cfcosta/{name}"));
+        r.agent_access = Some(Default::default());
         r.open_prs = prs;
         r.trunk = trunk.map(str::to_owned);
         r.forge = Some(format!("cfcosta/{name}"));

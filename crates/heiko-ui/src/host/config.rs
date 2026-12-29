@@ -1,5 +1,7 @@
 //! Where the host keeps its files, and the repositories it lists.
 
+use heiko_ui_plugin::agents::work::RepositoryRegistration;
+
 use super::*;
 
 /// What the host needs to start.
@@ -168,6 +170,10 @@ impl Listed {
         self.registration.is_some()
     }
 
+    pub(super) fn registration(&self) -> Option<RepositoryRegistration> {
+        self.access().map(|access| access.registration)
+    }
+
     fn access(
         &self,
     ) -> Option<&heiko_ui_plugin::agents::work::RepositoryAccess> {
@@ -331,11 +337,17 @@ impl Repositories {
             .apply(change)
     }
 
-    pub(super) fn hide(&mut self, id: &RepoId) -> anyhow::Result<()> {
-        self.editable(id)?
-            .registration
-            .take()
-            .ok_or_else(|| anyhow::anyhow!("Repository already removed"))?;
+    pub(super) fn hide(
+        &mut self,
+        id: &RepoId,
+        expected: RepositoryRegistration,
+    ) -> anyhow::Result<()> {
+        let repo = self.editable(id)?;
+        anyhow::ensure!(
+            repo.registration() == Some(expected),
+            "Repository registration changed"
+        );
+        repo.registration = None;
         Ok(())
     }
 }
@@ -501,7 +513,8 @@ mod tests {
             assert_eq!(*original, added);
             *hidden = tc.draw(gs::booleans());
             if *hidden {
-                list.hide(&added.id).unwrap();
+                list.hide(&added.id, added.agent_access.unwrap().registration)
+                    .unwrap();
             }
             list = serde_json::from_slice(&serde_json::to_vec(&list).unwrap())
                 .unwrap();

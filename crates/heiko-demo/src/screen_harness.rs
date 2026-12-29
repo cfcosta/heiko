@@ -978,7 +978,20 @@ impl RuneSession {
                         ((), Vec::new())
                     });
                 }
-                state.apply_host_update(&HostUpdate::catalog(seed.into()), 0);
+                let mut catalog: crate::Catalog = seed.into();
+                state.with_workspace(|ws| {
+                    for repo in &mut catalog.repos {
+                        // Reordering keeps a listing. Re-adding starts fresh.
+                        repo.agent_access = Some(
+                            ws.synced
+                                .catalog
+                                .repo_by_id(&repo.id)
+                                .and_then(|old| old.agent_access.clone())
+                                .unwrap_or_default(),
+                        );
+                    }
+                });
+                state.apply_host_update(&HostUpdate::catalog(catalog), 0);
                 self.settle();
                 Ok(Value::Null)
             }

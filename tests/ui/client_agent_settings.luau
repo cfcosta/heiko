@@ -138,7 +138,11 @@ t.screen("client_agent_settings grants and revokes one agent's repository access
 				id = "repo-1",
 				name = "acme/api",
 				path = "/work/api",
-				agent_access = { version = version, allowed = allowed },
+				agent_access = {
+					registration = "32847871-aa92-43fa-84e6-2ff3eca73f24",
+					version = version,
+					allowed = allowed,
+				},
 			},
 		}
 		app:host_update(update)
