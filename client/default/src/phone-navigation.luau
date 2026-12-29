@@ -6,7 +6,7 @@ local sidebar = require("./sidebar")
 local ui = heiko.ui
 local DRAWER = "phone-drawer"
 
-type Tab = "inbox" | "issues" | "runs" | "more"
+type Tab = heiko.Tab
 type Phone = {
 	title: string, tab: Tab, owner: string?, back: boolean, drawer_open: boolean,
 	attention: number, unsent: number, details: boolean,
@@ -35,7 +35,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 			icon = "search",
 			variant = "ghost",
 		}),
-		ui.style(ui.button("", kit.dispatch({ kind = "navigate", route = "new_run" }), "phone-new-run"), {
+		ui.style(ui.button("", kit.dispatch({ kind = "navigate_route", route = { route = "new_run" } }), "phone-new-run"), {
 			accessible_name = "New run",
 			icon = "plus",
 			variant = "ghost",
@@ -81,7 +81,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		else primary_row
 
 	local tabs: {heiko.Piece} = {}
-	local labels: {Tab} = {"inbox", "issues", "runs", "more"}
+	local labels: {Tab} = {"inbox", "issues", "chats", "more"}
 	for _, tab in labels do
 		local name = string.upper(string.sub(tab, 1, 1)) .. string.sub(tab, 2)
 		local action = if tab == "more"
@@ -91,7 +91,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		local tab_style: heiko.Style = {
 			accessible_name = name,
 			selected = selected,
-			icon = tab,
+			icon = if tab == "chats" then "chat" else tab,
 		}
 		if tab == "inbox" and phone.attention > 0 then
 			tab_style.badge = tostring(phone.attention)

@@ -179,9 +179,8 @@ tagged!(Route, "route" {
     0 => Inbox = "inbox" { 0 => done: bool, 1 => item: Option<InboxSelection> },
     1 => Run = "run" { 0 => run: String },
     2 => NewRun = "new_run",
-    3 => Runs = "runs",
+    3 => Conversations = "conversations",
     4 => More = "more",
-    6 => History = "history",
     7 => Plugins = "plugins",
     8 => Setup = "setup" { 0 => step: SetupStep },
     9 => Pair = "pair" { 0 => step: PairStep },
@@ -199,7 +198,7 @@ tagged!(SetupStep, "kind" {
     0 => Welcome = "welcome",
     1 => Repos = "repos",
     2 => Plugin = "plugin" { 0 => package: PackageId, 1 => step: String },
-    3 => Ready = "ready",
+    3 => Cloning = "cloning",
 });
 
 choice!(PairStep {
@@ -210,20 +209,22 @@ choice!(PairStep {
     4 => Unreachable = "unreachable",
 });
 
-tagged!(
-    #[derive(Copy)]
-    IssuesView, "kind" {
-        0 => Board = "board",
-        1 => List = "list",
-    }
-);
+choice!(IssuesView {
+    0 => Board = "board",
+    1 => List = "list",
+});
 
 choice!(Tab {
     0 => Inbox = "inbox",
     1 => Issues = "issues",
-    2 => Runs = "runs",
+    2 => Chats = "chats",
     3 => More = "more",
 });
+
+impl Tab {
+    pub const ALL: [Self; 4] =
+        [Self::Inbox, Self::Issues, Self::Chats, Self::More];
+}
 
 pub const LUAU_TYPES: &[&str] = &[
     PageAddress::LUAU,

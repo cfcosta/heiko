@@ -1,5 +1,5 @@
 //! Direct-bridge `window.state` capture for Nav, Lists & Discovery screens:
-//! `active_work`, `history`, `sidebar`, `phone_drawer`, `phone_navigation`,
+//! `active_work`, `conversations`, `sidebar`, `phone_drawer`, `phone_navigation`,
 //! `inbox_list`, `inbox_preview`, and `plugin_directory`.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,9 +8,8 @@ use heiko_ui_client::bridge::state::nav::{
     ActiveWorkLane,
     ActiveWorkRow,
     ActiveWorkState,
-    HistoryRow,
-    HistoryState,
-    PhoneListState,
+    ConversationRow,
+    ConversationsState,
     PhoneNavigationState,
     PluginDirectoryItem,
     PluginDirectoryRow,
@@ -28,7 +27,7 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{
     plugins::registry,
-    route::{Route, Tab as WorkspaceTab},
+    route::Route,
     run_display::RunDisplay,
     view::RunView,
     workspace::headless::HeadlessWorkspace,
@@ -38,7 +37,6 @@ use serde_json::{Map, Value};
 use super::{insert_opt, insert_view};
 use crate::{
     RuneShellState,
-    format::format_tokens,
     plugins::{contributions_by, link_to_route, plugin_roles},
     shell::luau_root::{
         canonical_digest as digest,
@@ -64,17 +62,18 @@ pub(super) fn populate(
     attention: usize,
 ) {
     let compact = phone_layout(state);
-    let (active_work, history, plugin_directory) = state.with_workspace(|ws| {
-        (
-            capture_active_work(state, ws),
-            capture_history(ws, state.history_focus.as_ref()),
-            capture_plugin_directory(state, ws),
-        )
-    });
+    let (active_work, conversations, plugin_directory) =
+        state.with_workspace(|ws| {
+            (
+                capture_active_work(state, ws),
+                capture_conversations(ws, state.conversation_focus.as_ref()),
+                capture_plugin_directory(state, ws),
+            )
+        });
     insert_opt(map, "active_work", active_work);
-    insert_opt(map, "history", history);
+    insert_opt(map, "conversations", conversations);
     let nav = menu(state, owner, compact, attention);
-    insert_opt(map, "phone_list", nav.list(route));
+    insert_opt(map, "more", nav.more(route));
     let sidebar = nav.sidebar(compact);
     if compact {
         insert_view(map, "phone_drawer", sidebar);
@@ -218,37 +217,31 @@ fn capture_active_work(
     })
 }
 
-fn capture_history(
+fn capture_conversations(
     workspace: &HeadlessWorkspace,
     focus: Option<&heiko_agent::tool::RunId>,
-) -> Option<HistoryState> {
-    if workspace.route() != &Route::History {
+) -> Option<ConversationsState> {
+    if workspace.route() != &Route::Conversations {
         return None;
     }
     let catalog = &workspace.synced.catalog;
     let scoped: Vec<_> = workspace.owner_runs().collect();
-    let rows: Vec<HistoryRow> = scoped
+    let rows: Vec<ConversationRow> = scoped
         .iter()
-        .map(|run| {
-            let tokens_used = run.context.used.max(run.usage.tokens);
-            let subtitle = match &run.checkout {
-                None => run.model.clone(),
-                Some(id) => {
-                    format!("{} · {}", catalog.checkout_name(id), run.model)
-                }
-            };
-            HistoryRow {
-                id: run.id.0.to_string(),
-                title: display(&run.title, 120),
-                subtitle: display(&subtitle, 160),
-                tokens: format_tokens(tokens_used),
-                status: RunDisplay::of(run).word(),
-            }
+        .map(|run| ConversationRow {
+            id: run.id.0.to_string(),
+            title: display(&run.title, 120),
+            subtitle: match &run.checkout {
+                Some(id) => display(catalog.checkout_name(id), 160),
+                None if run.owner.agent().is_some() => "Inbox".into(),
+                None => "Personal".into(),
+            },
+            status: RunDisplay::of(run).word(),
         })
         .collect();
     let anchor_index =
         focus.and_then(|id| scoped.iter().position(|run| &run.id == id));
-    Some(HistoryState {
+    Some(ConversationsState {
         revision: digest((
             workspace.owner,
             scoped.iter().map(|run| &run.id).collect::<Vec<_>>(),
@@ -404,18 +397,17 @@ impl Menu<'_> {
         )
     }
 
-    fn list(
+    fn more(
         &self,
         route: &heiko_ui_client::route::Route,
-    ) -> Option<PhoneListState> {
+    ) -> Option<SidebarPageState> {
         use Section::*;
         use heiko_ui_client::route::Route as Screen;
-        let (kind, key, sections): (_, _, &[Section]) = match route {
-            Screen::Runs => ("runs", "phone-runs", &[Sessions]),
+        let sections: &[Section] = match route {
             Screen::More if phone_layout(self.state) => {
-                ("more", "phone-more", &[Apps, Activity, Extra, Footer])
+                &[Apps, Activity, Extra, Footer]
             }
-            Screen::More => ("more", "phone-more", &[Extra, Footer, Devices]),
+            Screen::More => &[Extra, Footer, Devices],
             _ => return None,
         };
         let rows = self
@@ -426,10 +418,7 @@ impl Menu<'_> {
             })
             .map(|(_, r)| r.clone())
             .collect();
-        Some(PhoneListState {
-            kind,
-            page: page(key, self.owner, rows, vec![]),
-        })
+        Some(page("phone-more", self.owner, rows, vec![]))
     }
 }
 
@@ -534,15 +523,17 @@ fn menu(
         SidebarTarget::Search,
         Some("Ctrl+K".into()),
     );
-    if !compact && owner.agent().is_some() {
+    if !compact {
         m.link(
             Main,
             "nav-conversations",
             "Conversations",
             Icon::Chat,
-            Go(Route::Runs),
+            Go(Route::Conversations),
             None,
         );
+    }
+    if !compact && owner.agent().is_some() {
         m.link(
             Main,
             "nav-more",
@@ -581,14 +572,6 @@ fn menu(
         None,
     );
     m.link(
-        Footer,
-        "nav-history",
-        "History",
-        Icon::History,
-        Go(Route::History),
-        None,
-    );
-    m.link(
         Devices,
         "nav-pairing",
         "Phones",
@@ -605,16 +588,13 @@ fn menu(
         None,
     );
     m.extensions(Footer, contributions_by(state, points::EVERYWHERE, &AtApp));
+    if !compact && owner.agent().is_some() {
+        return m;
+    }
     state.with_workspace(|ws| {
-        for (index, run) in ws
-            .synced
-            .runs
-            .iter()
-            .filter(|r| r.owner == owner)
-            .enumerate()
-        {
+        for (index, run) in ws.recent_runs().enumerate() {
             if index == 0 {
-                m.heading(Sessions, "heading-runs", "Runs");
+                m.heading(Sessions, "heading-runs", "Recent conversations");
             }
             let id = address_id("nav-run", run.id.0.as_ref());
             let route = Route::Run(run.id.clone());
@@ -707,18 +687,6 @@ fn phone_plugin_title(
     crate::shell::active_route_title(state)
 }
 
-fn phone_tab_for_route(route: &Route) -> &'static str {
-    match route {
-        Route::Plugin { .. } | Route::Repositories => "more",
-        _ => match route.tab() {
-            WorkspaceTab::Inbox => "inbox",
-            WorkspaceTab::Issues => "issues",
-            WorkspaceTab::Runs => "runs",
-            WorkspaceTab::More => "more",
-        },
-    }
-}
-
 fn capture_phone_navigation(
     state: &RuneShellState,
     attention: usize,
@@ -741,7 +709,7 @@ fn capture_phone_navigation(
                 heiko_ui_client::route::Route::from(ws.route()),
             )
         });
-    let tab_str = phone_tab_for_route(&ws_route);
+    let tab = ws_route.tab();
     let run = state.active_run_id();
     let title = match &ws_route {
         Route::Plugin {
@@ -777,7 +745,7 @@ fn capture_phone_navigation(
             active,
             run,
             &title,
-            tab_str,
+            tab,
             &owner_name,
             back,
             attention,
@@ -786,7 +754,7 @@ fn capture_phone_navigation(
             has_run_banners,
         )),
         title,
-        tab: tab_str,
+        tab,
         owner: owner_name,
         back,
         drawer_open: false,
@@ -1149,7 +1117,7 @@ mod tests {
         });
         let nav = capture_phone_navigation(&state, 0);
         assert_eq!(nav.title, "Memory");
-        assert_eq!(nav.tab, "more");
+        assert_eq!(nav.tab, heiko_ui_client::route::Tab::More);
 
         state.navigate_workspace(Route::Plugin {
             plugin: "heiko-mcp".to_owned(),
@@ -1161,11 +1129,11 @@ mod tests {
         });
         let nav = capture_phone_navigation(&state, 0);
         assert_eq!(nav.title, "Servers");
-        assert_eq!(nav.tab, "more");
+        assert_eq!(nav.tab, heiko_ui_client::route::Tab::More);
 
         state.navigate_workspace(Route::Repositories);
         let nav = capture_phone_navigation(&state, 0);
-        assert_eq!(nav.tab, "more");
+        assert_eq!(nav.tab, heiko_ui_client::route::Tab::More);
 
         let mut run = RunView::new(
             RunId("retry-after".into()),
@@ -1182,7 +1150,7 @@ mod tests {
         state.navigate_workspace(Route::Run(RunId("retry-after".into())));
         let nav = capture_phone_navigation(&state, 0);
         assert_eq!(nav.title, "retry-after");
-        assert_eq!(nav.tab, "runs");
+        assert_eq!(nav.tab, heiko_ui_client::route::Tab::Chats);
         assert!(!nav.has_run_banners);
     }
 
@@ -1192,14 +1160,13 @@ mod tests {
         state.navigate_workspace(Route::More);
         let route = heiko_ui_client::route::Route::More;
         let list = menu(&state, state.active_owner(), true, 0)
-            .list(&route)
+            .more(&route)
             .expect("phone more list");
         assert!(
-            !list
-                .page
-                .rows
-                .iter()
-                .any(|row| row.label.eq_ignore_ascii_case("Issues")),
+            !list.rows.iter().any(|row| matches!(
+                row.label.as_str(),
+                "Conversations" | "Issues"
+            )),
             "phone More list must not duplicate the Issues bottom tab"
         );
     }

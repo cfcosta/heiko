@@ -80,37 +80,34 @@ fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
             super::agent_keys::begin(state, agent, intent)
         }
         ShellCommand::Back => state.workspace_back(),
-        ShellCommand::Navigate { route } => {
-            let target = match route.as_str() {
-                "new_run" => Some(Route::NewRun),
-                "models" => Some(Route::Models),
-                "plugins" => Some(Route::Plugins),
-                "history" => Some(Route::History),
-                "repositories" => Some(Route::Repositories),
-                "active" => Some(Route::Active),
-                _ => None,
-            };
-            let accounts = route == "accounts"
-                && super::ui_state::models::models_page::separate_accounts(
-                    state,
-                )
-                && state.with_workspace(|ws| ws.route() == &Route::Models);
-            let target = target.or(accounts.then_some(Route::Accounts));
-            if let Some(target) = target {
-                state.navigate_workspace(target);
-            }
-        }
-        ShellCommand::NavigateRoute { route } => {
-            let steps: Vec<_> = crate::plugins::plugin_setup_meta(state)
-                .into_iter()
-                .filter(|s| !s.disabled)
-                .map(|s| heiko_ui_state::setup::SetupStep::Plugin(s.page))
-                .collect();
-            if let Ok(target) = Route::from_client(route, &steps) {
-                state.apply(ShellAction::Navigate(target));
-            }
-        }
+        ShellCommand::NavigateRoute { route } => navigate(state, route),
         ShellCommand::OpenOverlay { .. }
         | ShellCommand::DismissOverlay { .. } => {}
+    }
+}
+
+/// Both scripted navigation effects and direct buttons enter here.
+pub(super) fn navigate(
+    state: &mut RuneShellState,
+    route: heiko_ui_client::route::Route,
+) {
+    use heiko_ui_client::route::Route as Destination;
+    let steps = match &route {
+        Destination::Accounts
+            if !super::ui_state::models::models_page::separate_accounts(
+                state,
+            ) || !matches!(state.route(), Route::Models) =>
+        {
+            return;
+        }
+        Destination::Setup { .. } => crate::plugins::plugin_setup_meta(state)
+            .into_iter()
+            .filter(|step| !step.disabled)
+            .map(|step| heiko_ui_state::setup::SetupStep::Plugin(step.page))
+            .collect(),
+        _ => Vec::new(),
+    };
+    if let Ok(target) = Route::from_client(route, &steps) {
+        state.apply(ShellAction::Navigate(target));
     }
 }

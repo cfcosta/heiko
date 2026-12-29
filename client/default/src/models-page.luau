@@ -91,7 +91,7 @@ local function render(models: heiko.ModelsPage, window: heiko.Window, nav: heiko
 	if models.accounts_page and count > 0 then
 		local open = kit.between({
 			kit.body(if count == 1 then "1 account or provider" else tostring(count) .. " accounts and providers"),
-			kit.button("Accounts", kit.dispatch({ kind = "navigate", route = "accounts" }), "accounts", "secondary"),
+			kit.button("Accounts", kit.dispatch({ kind = "navigate_route", route = { route = "accounts" } }), "accounts", "secondary"),
 		}, "normal", "center")
 		body = ui.with_header(open, body)
 	else

@@ -48,13 +48,12 @@ t.screen("client_nav_ownership_active_owner_search_resize_more", function(app)
 	t.equal(app:active_owner(), fixtures.scope("beta"), "owner stays proj-b after Search")
 	app:root()
 
-	-- 4. Resize to phone and return via More drawer to History, then Active work.
+	-- 4. Resize to phone and open Conversations from Chats, then Active work.
 	app:resize(390, 844)
 	app:take_events()
-	app:click("More")
-	app:click("History")
-	t.equal(app:route(), "History", "More drawer navigates to History on phone")
-	t.equal(app:active_owner(), fixtures.scope("beta"), "owner stays proj-b on phone History")
+	app:click("Chats")
+	t.equal(app:route(), "Conversations", "Chats navigates to conversations on phone")
+	t.equal(app:active_owner(), fixtures.scope("beta"), "owner stays proj-b on phone Conversations")
 	app:root()
 	app:assert_layout_clean()
 

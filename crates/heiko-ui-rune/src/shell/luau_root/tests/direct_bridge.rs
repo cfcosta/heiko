@@ -22,7 +22,7 @@ return ui.root {
             .. ":" .. tostring(window.viewport.compact)
         return ui.stack({
             ui.text(summary, "state-summary"),
-            ui.button("Open Models", { kind = "navigate", route = "models" }, "open-models"),
+            ui.button("Open Models", { kind = "navigate_route", route = { route = "models" } }, "open-models"),
             ui.button("Go Back", { kind = "back" }, "go-back"),
         })
     end,

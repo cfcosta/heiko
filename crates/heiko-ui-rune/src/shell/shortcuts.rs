@@ -399,7 +399,7 @@ return h.ui.button("Select Home", nav.owner("agent-0199b283-f06a-722b-8c75-47670
      {
         let mut roots = Catalog::default();
         let src = r#"
-local items = { h.ui.button("Open History", nav.go({route="history"}), "history") }
+local items = { h.ui.button("Open Conversations", nav.go({route="conversations"}), "history") }
 if children.composer ~= nil then
     table.insert(items, children.composer)
 end
@@ -424,14 +424,20 @@ return h.ui.stack(items)
         )
         .unwrap();
         key_eight(&mut run, true, false);
-        assert_eq!(run.state().route(), heiko_ui_state::route::Route::History);
+        assert_eq!(
+            run.state().route(),
+            heiko_ui_state::route::Route::Conversations
+        );
         run.open(heiko_ui_state::route::Route::NewRun);
         run.choose_root(&roots, &second).unwrap();
         key_eight(&mut run, true, true);
         assert_eq!(run.state().route(), heiko_ui_state::route::Route::NewRun);
         key_eight(&mut run, false, false);
         key_eight(&mut run, true, false);
-        assert_eq!(run.state().route(), heiko_ui_state::route::Route::History);
+        assert_eq!(
+            run.state().route(),
+            heiko_ui_state::route::Route::Conversations
+        );
         key_eight(&mut run, false, false);
 
         run.open(heiko_ui_state::route::Route::NewRun);
@@ -468,7 +474,7 @@ return h.ui.stack(items)
     fn client_shortcut_sdk_rejects_duplicate_reserved_and_ambiguous_declarations()
      {
         let mut roots = Catalog::default();
-        let content = r#"return h.ui.button("Open History", nav.go({route="history"}), "target")"#;
+        let content = r#"return h.ui.button("Open Conversations", nav.go({route="conversations"}), "target")"#;
         for (name, spec, reason) in [
             (
                 "duplicate",
@@ -577,8 +583,8 @@ return h.ui.stack({
             );
             by_key.send_key(key(Key::Escape));
             assert!(!by_key.state().overlay.is_search());
-            by_key.open(heiko_ui_state::route::Route::History);
-            by_click.open(heiko_ui_state::route::Route::History);
+            by_key.open(heiko_ui_state::route::Route::Conversations);
+            by_click.open(heiko_ui_state::route::Route::Conversations);
             by_click.send_key(key(Key::Escape));
             let new_run = live_button(&by_click, "New run");
             by_key.send_key(press('N', cmd));
@@ -600,7 +606,7 @@ return h.ui.stack({
             });
             assert_eq!(
                 by_key.state().route(),
-                heiko_ui_state::route::Route::History
+                heiko_ui_state::route::Route::Conversations
             );
             assert!(by_key.state().overlay == ShellOverlay::None);
             assert!(!handle(by_key.state_mut(), &key(Key::Right)));
@@ -615,7 +621,7 @@ return h.ui.stack({
             "keys",
             r#"{ { chord = "x", control = "history" } }"#,
             r#"
-local items = { h.ui.button("Open History", nav.go({route="history"}), "history") }
+local items = { h.ui.button("Open Conversations", nav.go({route="conversations"}), "history") }
 if children.composer ~= nil then
     table.insert(items, children.composer)
 end
@@ -659,11 +665,11 @@ return h.ui.stack(items)
             == Some("composer-input")
             && el.focused));
 
-        window.open(heiko_ui_state::route::Route::Runs);
+        window.open(heiko_ui_state::route::Route::More);
         window.send_key(key(Key::Text("x".to_owned())));
         assert_eq!(
             window.state().route(),
-            heiko_ui_state::route::Route::History
+            heiko_ui_state::route::Route::Conversations
         );
     }
 }

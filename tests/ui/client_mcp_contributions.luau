@@ -78,7 +78,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 			-- Open run with two same-named tools (`search`) on different servers (`alpha` structured JSON, `beta` error).
 			if mode == "phone" then
-				click_button(app, "Runs")
+				click_button(app, "Chats")
 			end
 			click_button(app, "MCP tool run")
 			require_client_root(app)

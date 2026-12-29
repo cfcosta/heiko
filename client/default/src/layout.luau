@@ -22,8 +22,8 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		return require("./models-page").render_accounts(state.model_accounts, window, navigation, children)
 	elseif state.plugin_directory then
 		return require("./plugin-directory").render(state.plugin_directory, window.virtual_lists["plugin-directory"], children["native/client-releases"], window.viewport.width >= 720)
-	elseif state.phone_list then
-		return require("./phone-lists").render(window, navigation)
+	elseif state.more then
+		return require("./more").render(window, navigation)
 	elseif state.issues_board then
 		if not kit.enabled(window, "heiko-issues") then return unavailable() end
 		return require("./issues-board").render(state.issues_board, window, navigation, children)
@@ -31,8 +31,8 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		return require("./review-status").render(state.review_status, window, navigation, children)
 	elseif state.active_work then
 		return require("./active-work").render(state.active_work, window, navigation)
-	elseif state.history then
-		return require("./history").render(state.history, window, navigation)
+	elseif state.conversations then
+		return require("./conversations").render(state.conversations, window, navigation)
 	elseif state.issue_detail then
 		if not kit.enabled(window, "heiko-issues") then return unavailable() end
 		return require("./issue-detail").render(state.issue_detail, window, navigation, children)

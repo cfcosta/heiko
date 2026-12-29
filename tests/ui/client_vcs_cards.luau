@@ -37,7 +37,7 @@ local function seed_vcs_run(app, mode, run_id)
 		prompt = "Inspect repo diff and log",
 	})
 	if mode == "phone" then
-		click_button(app, "Runs")
+		click_button(app, "Chats")
 		click_button(app, "VCS cards run")
 	else
 		click_button(app, "VCS cards run", 244)

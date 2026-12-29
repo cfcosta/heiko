@@ -88,7 +88,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
         );
     }),
     // Phone top-level tabs & runs
-    ("runs", |ws, _| nav(ws, Route::Runs)),
     ("more", |ws, _| nav(ws, Route::More)),
     ("run", open_run),
     ("repositories", open_repositories),
@@ -98,7 +97,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
         ensure_retry_after(ws);
         nav(ws, Route::Active);
     }),
-    ("history", |ws, _| nav(ws, Route::History)),
+    ("conversations", |ws, _| nav(ws, Route::Conversations)),
     ("plugins", |ws, _| nav(ws, Route::Plugins)),
     ("plugins-memory", |ws, _| luau_entry(ws, luau_names::MEMORY)),
     ("plugins-compaction", |ws, _| {

@@ -226,14 +226,14 @@ fn returning_to_personal_work_cannot_open_an_agents_recent_session() {
     assert_eq!(state.route(), Route::run_id(recent[0].run.clone()));
 
     state.select_owner(peer);
-    state.navigate_workspace(Route::History);
+    state.navigate_workspace(Route::Conversations);
     click(&mut state, "new_run_open_recent_run", &recent[0].run);
-    click(&mut state, "history_open", "mine");
-    assert_eq!(state.route(), Route::History);
-    assert!(state.history_focus.is_none());
+    click(&mut state, "conversation_open", "mine");
+    assert_eq!(state.route(), Route::Conversations);
+    assert!(state.conversation_focus.is_none());
 
-    click(&mut state, "history_open", "peer-0");
+    click(&mut state, "conversation_open", "peer-0");
     assert_eq!(state.route(), Route::run_id("peer-0"));
     state.select_owner(heiko_ui_plugin::OwnerId::Personal);
-    assert!(state.history_focus.is_none());
+    assert!(state.conversation_focus.is_none());
 }

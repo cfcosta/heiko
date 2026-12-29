@@ -5,14 +5,13 @@ local ui = require("ui")
 local families = {
 	Inbox = "inbox agents-home inbox-ask inbox-move inbox-pr inbox-done",
 	More = "more",
-	Runs = "runs",
 	Run = "run agent background-commands ask ask-note ask-review outputs outputs-saved "
 		.. "run-investigating "
 		.. "status log show diff commit push pushed uploads codemode "
 		.. "skill",
 	Repositories = "repositories repository-open",
 	Active = "active",
-	History = "history",
+	Conversations = "conversations",
 	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-import-banner "
 		.. "skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones",
 	Plugins = "plugins",

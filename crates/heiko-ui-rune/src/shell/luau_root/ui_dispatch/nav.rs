@@ -1,14 +1,11 @@
 //! Direct-bridge dispatch handler for Nav, Lists & Discovery screens:
-//! `active_work`, `history`, `sidebar`, `phone_navigation`, `inbox_list`,
+//! `active_work`, `conversations`, `sidebar`, `phone_navigation`, `inbox_list`,
 //! `inbox_preview`, and `plugin_directory`.
 
 use heiko_agent::tool::RunId;
-use heiko_ui_client::bridge::NavCommand as NavDispatch;
+use heiko_ui_client::bridge::{NavCommand as NavDispatch, PhoneAction};
 use heiko_ui_plugin::{luau::Act, points};
-use heiko_ui_state::{
-    pairing::PairStep,
-    route::{Route, Tab as WorkspaceTab},
-};
+use heiko_ui_state::{pairing::PairStep, route::Route};
 
 use crate::{
     RuneShellState,
@@ -65,27 +62,19 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 });
             }
         }
-        NavDispatch::HistoryOpen { run } => {
+        NavDispatch::ConversationOpen { run } => {
             let id = RunId(run.into());
             if state.with_workspace(|ws| {
-                ws.route() == &Route::History && ws.owned_run(&id).is_some()
+                ws.route() == &Route::Conversations
+                    && ws.owned_run(&id).is_some()
             }) {
-                state.history_focus = Some(id.clone());
+                state.conversation_focus = Some(id.clone());
                 state.apply(ShellAction::Navigate(Route::Run(id)));
             }
         }
         NavDispatch::SidebarOpen { row } => apply_sidebar(state, &row),
-        NavDispatch::PhoneNav { action } => apply_phone_nav(state, &action),
-        NavDispatch::PhoneTab { tab } => {
-            let target = match tab.as_str() {
-                "inbox" => WorkspaceTab::Inbox,
-                "issues" => WorkspaceTab::Issues,
-                "runs" => WorkspaceTab::Runs,
-                "more" => WorkspaceTab::More,
-                _ => return,
-            };
-            state.switch_workspace_tab(target);
-        }
+        NavDispatch::PhoneNav { action } => apply_phone_nav(state, action),
+        NavDispatch::PhoneTab { tab } => state.switch_workspace_tab(tab),
         NavDispatch::InboxTab { done } => {
             state.apply(ShellAction::SetInboxDone(done));
         }
@@ -206,16 +195,16 @@ fn apply_sidebar(state: &mut RuneShellState, row: &str) {
     }
 }
 
-fn apply_phone_nav(state: &mut RuneShellState, action: &str) {
+fn apply_phone_nav(state: &mut RuneShellState, action: PhoneAction) {
     if !phone_layout(state) {
         return;
     }
     match action {
-        "search" => state.apply(ShellAction::OpenSearch),
-        "details" if state.active_run_id().is_some() => {
+        PhoneAction::Search => state.apply(ShellAction::OpenSearch),
+        PhoneAction::Details if state.active_run_id().is_some() => {
             state.apply(ShellAction::ToggleInspector);
         }
-        "outbox" => {
+        PhoneAction::Outbox => {
             let step = state.with_workspace(|ws| {
                 (!ws.pairing.unsent.is_empty()).then_some(
                     if ws.pairing.tries > 0 {
@@ -229,7 +218,7 @@ fn apply_phone_nav(state: &mut RuneShellState, action: &str) {
                 state.navigate_workspace(Route::Pair(step));
             }
         }
-        _ => {}
+        PhoneAction::Details => {}
     }
 }
 

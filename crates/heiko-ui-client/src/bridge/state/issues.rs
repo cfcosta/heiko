@@ -39,20 +39,23 @@ pub struct IssueCardView {
     pub activity: Option<IssueActivity>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct IssuesBoardState {
-    pub revision: String,
-    pub mode: &'static str,
-    pub has_book: bool,
-    pub proposals: Vec<IssueTriageProposal>,
-    pub can_create_issue: bool,
-    pub total_count: usize,
-    pub filtered_count: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub selected_column: Option<String>,
-    pub columns: Vec<IssueColumnView>,
-    pub filters: Vec<IssueFilterView>,
-    pub issues: Vec<IssueCardView>,
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IssuesBoardState {
+    Unavailable,
+    Ready {
+        revision: String,
+        mode: crate::route::IssuesView,
+        proposals: Vec<IssueTriageProposal>,
+        can_create_issue: bool,
+        total_count: usize,
+        filtered_count: usize,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        selected_column: Option<String>,
+        columns: Vec<IssueColumnView>,
+        filters: Vec<IssueFilterView>,
+        issues: Vec<IssueCardView>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

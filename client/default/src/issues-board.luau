@@ -19,9 +19,9 @@ export type Card = {
 	activity: Activity?,
 }
 export type Board = {
+	kind: "ready",
 	revision: string,
 	mode: "board" | "list",
-	has_book: boolean,
 	proposals: { triage.Proposal },
 	can_create_issue: boolean,
 	total_count: number,
@@ -217,11 +217,14 @@ local function column_button(column: Column): heiko.Piece
 end
 
 local function render(
-	board: Board,
+	board: Board | { kind: "unavailable" },
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	if board.kind == "unavailable" then
+		return ui.with_header(kit.heading("Issues"), ui.text("No issue tracker in this workspace."))
+	end
 	local edit: editor.View? = window.state.issue_editor
 	if edit then
 		return editor.render(edit, children)
@@ -317,9 +320,7 @@ local function render(
 		end
 	else
 		local title_left: { heiko.Piece } = { kit.heading("Issues") }
-		if board.has_book then
-			table.insert(title_left, kit.caption(tostring(board.filtered_count)))
-		end
+		table.insert(title_left, kit.caption(tostring(board.filtered_count)))
 		local title_left_row = ui.style(ui.row(title_left), { spacing = "small", align = "center" })
 		if new_issue_btn ~= nil then
 			table.insert(
@@ -361,7 +362,7 @@ local function render(
 
 	local header = if #header_items == 1 then header_items[1] else kit.stack(header_items, "small")
 
-	if not board.has_book or board.total_count == 0 then
+	if board.total_count == 0 then
 		return ui.with_header(header, ui.text("No issues in this workspace."))
 	end
 

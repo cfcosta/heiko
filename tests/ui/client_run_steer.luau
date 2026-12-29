@@ -43,7 +43,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				prompt = "Work in progress",
 			})
 			if mode == "phone" then
-				click_button(app, "Runs")
+				click_button(app, "Chats")
 				click_button(app, "Live steering run")
 			else
 				click_button(app, "Live steering run")

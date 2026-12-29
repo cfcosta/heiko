@@ -290,7 +290,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         ("Inbox", SearchTarget::Route(Route::inbox())),
         ("New run", SearchTarget::Route(Route::NewRun)),
         ("Issues", SearchTarget::Route(Route::board())),
-        ("History", SearchTarget::Route(Route::History)),
+        ("Conversations", SearchTarget::Route(Route::Conversations)),
         ("Models and accounts", SearchTarget::Route(Route::Models)),
         ("Plugins", SearchTarget::Route(Route::Plugins)),
         ("Active work", SearchTarget::Route(Route::Active)),
@@ -394,13 +394,13 @@ mod tests {
     fn client_search_rejects_results_from_an_earlier_query() {
         let mut state = RuneShellState::sample();
         state.apply(ShellAction::OpenSearch);
-        state.search_input.text = "History".into();
+        state.search_input.text = "Conversations".into();
         let shown = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
         let id = shown
             .view
             .rows
             .iter()
-            .find(|row| row.label == "History")
+            .find(|row| row.label == "Conversations")
             .unwrap()
             .id
             .clone();
@@ -410,10 +410,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             shown.resolve(&binding, &shown),
-            Some(Some(SearchTarget::Route(Route::History)))
+            Some(Some(SearchTarget::Route(Route::Conversations)))
         );
 
-        state.search_input.text = "history".into();
+        state.search_input.text = "conversations".into();
         state.search_revision += 1;
         let newer = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
         assert!(newer.view.contains(&id));

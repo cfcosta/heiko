@@ -259,7 +259,7 @@ fn live_text_selection_survives_clipping_and_clears_when_the_chat_unmounts() {
 
     runtime.state.window_size = (1440.0, 900.0);
     runtime.set_viewport((1440.0, 900.0), 1.0);
-    runtime.state.navigate_workspace(Route::History);
+    runtime.state.navigate_workspace(Route::Conversations);
     runtime.invalidate();
     runtime.frame(0.0);
     assert!(runtime.selection().is_none());

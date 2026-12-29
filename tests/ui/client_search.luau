@@ -80,9 +80,9 @@ t.screen("client_search opens the owner page without sending route fields as par
 	-- The registry-free fixture has no workspace-installed Memory page.
 	if app:root().platform == "phone" then
 		search(app)
-		app:type("history")
+		app:type("conversations")
 		app:key("enter")
-		t.equal(app:route(), "History")
+		t.equal(app:route(), "Conversations")
 		return
 	end
 	search(app, 1440)

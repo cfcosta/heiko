@@ -603,7 +603,7 @@ fn live_field_view(
     _: &mut rune::Cx<RuneShellState>,
 ) -> rune::El {
     let mut body = col().w_full().h_full();
-    if state.route() == Route::History {
+    if state.route() == Route::Conversations {
         return body;
     }
     let width = state.window_size.0;
@@ -782,7 +782,7 @@ fn live_native_field_scopes_focus_edits_and_ime_across_resize_and_remount(
         assert_secret_absent(&ws.synced.crdt, private);
     });
 
-    rt.state.navigate_workspace(Route::History);
+    rt.state.navigate_workspace(Route::Conversations);
     rt.invalidate();
     settle_rt(&mut rt);
     assert!(

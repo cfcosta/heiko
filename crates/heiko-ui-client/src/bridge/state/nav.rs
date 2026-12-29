@@ -1,6 +1,6 @@
 //! Typed bridge state structs for Nav, Lists & Discovery screens:
-//! `active_work`, `history`, `sidebar`, `phone_drawer`, `phone_navigation`,
-//! `phone_list`, `inbox_list`, `inbox_preview`, and
+//! `active_work`, `conversations`, `sidebar`, `phone_drawer`, `phone_navigation`,
+//! `more`, `inbox_list`, `inbox_preview`, and
 //! `plugin_directory`.
 
 use serde::Serialize;
@@ -34,20 +34,19 @@ pub struct ActiveWorkState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct HistoryRow {
+pub struct ConversationRow {
     pub id: String,
     pub title: String,
     pub subtitle: String,
-    pub tokens: String,
     pub status: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct HistoryState {
+pub struct ConversationsState {
     pub revision: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub anchor_index: Option<usize>,
-    pub rows: Vec<HistoryRow>,
+    pub rows: Vec<ConversationRow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -82,7 +81,7 @@ pub struct SidebarPageState {
 pub struct PhoneNavigationState {
     pub revision: String,
     pub title: String,
-    pub tab: &'static str,
+    pub tab: crate::route::Tab,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
     pub back: bool,
@@ -91,12 +90,6 @@ pub struct PhoneNavigationState {
     pub unsent: usize,
     pub details: bool,
     pub has_run_banners: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct PhoneListState {
-    pub kind: &'static str,
-    pub page: SidebarPageState,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

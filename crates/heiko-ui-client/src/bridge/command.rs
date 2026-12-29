@@ -44,7 +44,7 @@ impl UiCommand {
         {
             serde_json::from_value(value).ok().map(Self::Setup)
         } else if kind.starts_with("active_work_")
-            || kind.starts_with("history_")
+            || kind.starts_with("conversation_")
             || kind.starts_with("sidebar_")
             || kind.starts_with("phone_")
             || kind.starts_with("inbox_")
@@ -76,8 +76,6 @@ pub enum ShellCommand {
     },
     /// Navigates back in workspace history.
     Back,
-    /// Navigates to a top-level workspace screen by slug name.
-    Navigate { route: String },
     /// Navigates to a typed client route.
     NavigateRoute { route: crate::route::Route },
     /// Opens a declared client overlay by id.
@@ -161,7 +159,7 @@ pub struct IssueTarget {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum IssuesCommand {
     IssuesBoardMode {
-        mode: String,
+        mode: crate::route::IssuesView,
     },
     IssuesBoardColumn {
         column: String,
@@ -248,7 +246,15 @@ pub enum SetupCommand {
     RepoAddChooseFolder,
 }
 
-/// Sidebar, phone nav, active work, history, inbox, plugin chats, and plugin directory commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneAction {
+    Search,
+    Details,
+    Outbox,
+}
+
+/// Sidebar, phone navigation, active work, conversations and inbox commands.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NavCommand {
@@ -261,17 +267,17 @@ pub enum NavCommand {
     ActiveWorkClose {
         run: String,
     },
-    HistoryOpen {
+    ConversationOpen {
         run: String,
     },
     SidebarOpen {
         row: String,
     },
     PhoneNav {
-        action: String,
+        action: PhoneAction,
     },
     PhoneTab {
-        tab: String,
+        tab: crate::route::Tab,
     },
     InboxTab {
         done: bool,
@@ -443,6 +449,33 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn navigation_rejects_removed_routes_and_unknown_modes_at_decode() {
+        for command in [
+            json!({"kind":"navigate","route":"models"}),
+            json!({"kind":"navigate_route","route":{"route":"history"}}),
+            json!({"kind":"issues_board_mode","mode":"graph"}),
+            json!({"kind":"phone_tab","tab":"runs"}),
+            json!({"kind":"phone_nav","action":"typo"}),
+        ] {
+            assert!(UiCommand::from_value(command).is_none());
+        }
+        assert_eq!(
+            UiCommand::from_value(json!({"kind":"phone_tab","tab":"chats"})),
+            Some(UiCommand::Nav(NavCommand::PhoneTab {
+                tab: crate::route::Tab::Chats
+            }))
+        );
+        assert_eq!(
+            UiCommand::from_value(
+                json!({"kind":"issues_board_mode","mode":"list"})
+            ),
+            Some(UiCommand::Issues(IssuesCommand::IssuesBoardMode {
+                mode: crate::route::IssuesView::List
+            }))
+        );
     }
 
     #[test]

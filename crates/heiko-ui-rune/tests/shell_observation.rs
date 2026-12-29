@@ -21,7 +21,7 @@ fn shell_observation_lifetime_is_scoped_to_one_runner() {
     let mut silent = RuneScreenRunner::new(silent_state, (1440.0, 900.0));
     silent.state_mut().set_event_observation(false);
     for runner in [&mut observed, &mut silent] {
-        runner.open(Route::History);
+        runner.open(Route::Conversations);
         click_label(runner, "Search");
     }
     assert!(silent.state().observed_events().is_empty());
@@ -30,7 +30,7 @@ fn shell_observation_lifetime_is_scoped_to_one_runner() {
         actual.as_slice(),
         [
             ShellEvent::Navigated {
-                to: Route::History,
+                to: Route::Conversations,
                 ..
             },
             ShellEvent::SearchChanged { open: true }

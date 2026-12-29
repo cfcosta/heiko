@@ -29,7 +29,7 @@ t.screen("desktop sidebar navigates cleanly across every core route", function(a
 		{ label = "Repositories", route = "Repositories" },
 		{ label = "Issues", prefix = "Issues" },
 		{ label = "Plugins", route = "Plugins" },
-		{ label = "History", route = "History" },
+		{ label = "Conversations", route = "Conversations" },
 		{ label = "Phones", prefix = 'Plugin { plugin: "heiko-phones"' },
 		{ label = "Models and accounts", route = "Models" },
 		{ label = "Inbox", prefix = "Inbox" },
@@ -205,7 +205,7 @@ end)
 
 t.screen("history rows navigate to the clicked run", function(app)
 	app:desktop()
-	app:open("history")
+	app:open("conversations")
 	app:assert_layout_clean()
 
 	local first_row = nil
@@ -223,12 +223,11 @@ t.screen("history rows navigate to the clicked run", function(app)
 	app:assert_layout_clean()
 end)
 
-t.screen("mobile More menu navigates to repos, plugins, history, and models with back", function(app)
+t.screen("mobile More menu navigates to repos, plugins and models with back", function(app)
 	app:phone()
 	local targets = {
 		{ label = "Repositories", route = "Repositories" },
 		{ label = "Plugins", route = "Plugins" },
-		{ label = "History", route = "History" },
 		{ label = "Models and accounts", route = "Models" },
 	}
 	for _, item in ipairs(targets) do
@@ -337,13 +336,13 @@ t.screen("client_phone_navigation keeps cached owners, tabs and nested Back on t
 	t.equal(app:route(), "Inbox { done: false, item: None }")
 	press_phone_nav(app, "Issues")
 	assert(app:route():find("^Issues"))
-	press_phone_nav(app, "Runs")
-	t.equal(app:route(), "Runs")
+	press_phone_nav(app, "Chats")
+	t.equal(app:route(), "Conversations")
 	press_phone_nav(app, "More")
 	press_phone_nav(app, "More options")
 	t.equal(app:route(), "More")
 
-	press_phone_nav(app, "Runs")
+	press_phone_nav(app, "Chats")
 	press_phone_nav(app, "More")
 	press_phone_nav(app, "Cached phone detail")
 	t.equal(app:route(), 'Run(RunId("phone-nav-task"))')
@@ -352,7 +351,7 @@ t.screen("client_phone_navigation keeps cached owners, tabs and nested Back on t
 	t.equal(app:route(), 'Run(RunId("phone-nav-task"))')
 	t.equal(#sidebar_buttons(app, "Close menu"), 0)
 	app:open("client-phone-navigation-back")
-	t.equal(app:route(), "Runs")
+	t.equal(app:route(), "Conversations")
 	t.equal(#app:take_events(), 0)
 end)
 
@@ -398,7 +397,7 @@ t.screen("client_phone_lists restores the last run and exact scroll position aft
 	app:click(last.id)
 	t.equal(app:route(), 'Run(RunId("phone-list-run-200"))')
 	press_phone_nav(app, "Back")
-	t.equal(app:route(), "Runs")
+	t.equal(app:route(), "Conversations")
 	local restored = assert(list_row(app, "Cached run 200"))
 	t.equal(restored.id, last.id)
 	assert(math.abs(restored.y - last.y) <= 1)
@@ -411,7 +410,7 @@ t.screen("client_phone_lists opens the exact More destinations and updates owner
 	app:open("client-phone-lists-more")
 	t.equal(app:root().owner.package, "heiko-default-root")
 	app:take_events()
-	for _, case in {{"Repositories", "Repositories"}, {"Plugins", "Plugins"}, {"History", "History"}, {"Models and accounts", "Models"}} do
+	for _, case in {{"Repositories", "Repositories"}, {"Plugins", "Plugins"}, {"Models and accounts", "Models"}} do
 		press_phone_nav(app, case[1])
 		t.equal(app:route(), case[2])
 		press_phone_nav(app, "Back")

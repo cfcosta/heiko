@@ -1025,7 +1025,7 @@ impl HeadlessWorkspace {
     /// A phone tab starts its own history.
     pub fn switch_tab(&mut self, tab: Tab) -> Vec<WorkspaceEvent> {
         self.back_stack.clear();
-        self.route = tab.route();
+        self.route = tab.into();
         self.entered()
     }
 
@@ -1126,7 +1126,7 @@ impl HeadlessWorkspace {
     }
 
     /// Hide a conversation on all devices. The session continues and
-    /// remains available in History.
+    /// remains available in Conversations.
     pub fn close_run(&mut self, run: &RunId, now: u64) -> WorkspaceEvent {
         let stamp = self.hlc.tick(heiko_crdt::WallNanos::from_nanos(now));
         let delta =

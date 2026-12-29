@@ -72,7 +72,7 @@ for _, mode in {"desktop", "phone"} do
 		app[mode](app)
 		for _, width in {390, 1440} do
 			app:resize(width, 900)
-			app:open("history")
+			app:open("conversations")
 			app:take_events()
 			app:open("client-settings-compaction")
 			owner(app)
@@ -102,7 +102,7 @@ for _, mode in {"desktop", "phone"} do
 			local revisited = fetch(app, nil)
 			assert(revisited.key ~= global.key)
 			app:open("client-settings-back")
-			t.equal(app:route(), "History")
+			t.equal(app:route(), "Conversations")
 			reply(app, revisited, revisited.key, "Late reply after Back")
 			assert_absent(app, "Late reply after Back")
 		end

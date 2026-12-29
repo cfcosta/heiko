@@ -240,7 +240,7 @@ pub struct RuneShellState {
     /// Expanded repository row on the Repositories screen.
     pub repo_row_menu: Option<RepoId>,
     pub(crate) repository_focus: Option<RepoId>,
-    pub(crate) history_focus: Option<heiko_agent::tool::RunId>,
+    pub(crate) conversation_focus: Option<heiko_agent::tool::RunId>,
     pub(crate) repository_operations: crate::shell::RepositoryOperations,
     pub(crate) local_repo_add: crate::shell::repository_folder::Flow,
     /// Whether the repository list in Setup is expanded past the initial 20.
@@ -375,7 +375,7 @@ impl RuneShellState {
             window_size: (viewport_width, 900.0),
             repo_row_menu: None,
             repository_focus: None,
-            history_focus: None,
+            conversation_focus: None,
             repository_operations: Default::default(),
             local_repo_add: Default::default(),
             repos_expanded: false,
@@ -736,7 +736,7 @@ impl RuneShellState {
         ) {
             self.pair_code.clear();
         }
-        self.history_focus
+        self.conversation_focus
             .take_if(|run| ws.owned_run(run).is_none());
         self.repository_operations.reconcile(&ws.synced.catalog);
         if ws.route() != &Route::Repositories {

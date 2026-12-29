@@ -2,7 +2,7 @@
 //! bar and on the phone's tab bar.
 
 use heiko_agent::tool::RunId;
-pub use heiko_ui_client::route::InboxSelection;
+pub use heiko_ui_client::route::{InboxSelection, IssuesView, Tab};
 use heiko_ui_client::{
     ContractError,
     ContributionId,
@@ -30,14 +30,11 @@ pub enum Route {
     Run(RunId),
     /// A new run's composer.
     NewRun,
-    /// The open workspace's runs, as a phone lists them.
-    Runs,
-    /// The rest of a phone's places: History, Plugins, Models and what
-    /// plugins list everywhere.
+    /// Conversations in the selected workspace, including closed sessions.
+    Conversations,
     More,
-    History,
     Plugins,
-    /// Onboarding: a model, plugins' steps, repositories, the first run.
+    /// First sign-in and optional repository import.
     Setup(SetupStep),
     /// A phone pairing with the heiko on a computer, or failing to reach
     /// it.
@@ -51,8 +48,7 @@ pub enum Route {
     /// phone shows them: its Models screen has the height for the
     /// models alone. A wider window draws the Models screen for it.
     Accounts,
-    /// The open workspace's repositories: each one's branch, the runs
-    /// working in it, and what is not pushed.
+    /// Registered personal checkouts.
     Repositories,
     /// Active work (ADR 0080): every open run of every workspace, by what
     /// needs the person, what works and what is idle.
@@ -78,16 +74,6 @@ pub enum Route {
         page: String,
         params: std::collections::BTreeMap<String, String>,
     },
-}
-
-/// How the issues screen shows the workspace's issues.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IssuesView {
-    /// Columns of cards.
-    #[default]
-    Board,
-    /// One row each, grouped by column.
-    List,
 }
 
 impl Route {
@@ -137,7 +123,7 @@ impl Route {
         }
     }
 
-    /// Parses a route slug such as `"inbox"`, `"issues"`, `"new_run"`, `"run:run-1"`, `"history"`.
+    /// Parses a route slug such as `"inbox"`, `"issues"`, `"new_run"`, `"run:run-1"`, `"conversations"`.
     pub fn parse(raw: &str) -> Option<Self> {
         let trimmed = raw.trim();
         if let Some(id) = trimmed.strip_prefix("run:") {
@@ -164,10 +150,9 @@ impl Route {
         match trimmed {
             "inbox" => Some(Self::inbox()),
             "issues" => Some(Self::board()),
-            "runs" => Some(Self::Runs),
+            "conversations" => Some(Self::Conversations),
             "more" => Some(Self::More),
             "new_run" | "new-run" | "new" => Some(Self::NewRun),
-            "history" => Some(Self::History),
             "models" => Some(Self::Models),
             "plugins" => Some(Self::Plugins),
             "repositories" | "repos" => Some(Self::Repositories),
@@ -184,7 +169,7 @@ impl Route {
             Self::Inbox { .. } => "inbox".to_owned(),
             Self::Issues { .. } => "issues".to_owned(),
             Self::Issue { issue } => format!("issue:{issue}"),
-            Self::Runs => "runs".to_owned(),
+            Self::Conversations => "conversations".to_owned(),
             Self::More => "more".to_owned(),
             Self::NewRun => "new_run".to_owned(),
             Self::Run(id) => format!("run:{}", id.0),
@@ -196,7 +181,6 @@ impl Route {
                     format!("plugin:{plugin}/{page}")
                 }
             }
-            Self::History => "history".to_owned(),
             // The accounts' own page is the Models screen's: it has no
             // slug of its own, and a wider window draws Models for it.
             Self::Models | Self::Accounts => "models".to_owned(),
@@ -209,38 +193,13 @@ impl Route {
     }
 }
 
-/// The phone's places, in the bar at its bottom (ADR 0075).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tab {
-    /// The open workspace's inbox.
-    Inbox,
-    /// The open workspace's board, while a plugin keeps its issues.
-    Issues,
-    /// The open workspace's runs.
-    Runs,
-    /// History, Plugins, Models and the rest.
-    More,
-}
-
-impl Tab {
-    pub const ALL: [Self; 4] =
-        [Self::Inbox, Self::Issues, Self::Runs, Self::More];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Inbox => "Inbox",
-            Self::Issues => "Issues",
-            Self::Runs => "Runs",
-            Self::More => "More",
-        }
-    }
-
-    pub fn route(self) -> Route {
-        match self {
-            Self::Inbox => Route::inbox(),
-            Self::Issues => Route::board(),
-            Self::Runs => Route::Runs,
-            Self::More => Route::More,
+impl From<Tab> for Route {
+    fn from(tab: Tab) -> Self {
+        match tab {
+            Tab::Inbox => Self::inbox(),
+            Tab::Issues => Self::board(),
+            Tab::Chats => Self::Conversations,
+            Tab::More => Self::More,
         }
     }
 }
@@ -270,14 +229,20 @@ impl Route {
     pub fn tab(&self) -> Tab {
         match self {
             Self::Inbox { .. } => Tab::Inbox,
-            Self::History
-            | Self::Plugins
+            Self::Issues { .. } | Self::Issue { .. } => Tab::Issues,
+            Self::Run(_)
+            | Self::NewRun
+            | Self::PullRequest(_)
+            | Self::Conversations => Tab::Chats,
+            Self::Plugins
             | Self::Models
             | Self::Accounts
             | Self::More
-            | Self::Active => Tab::More,
-            Self::Issues { .. } | Self::Issue { .. } => Tab::Issues,
-            _ => Tab::Runs,
+            | Self::Active
+            | Self::Plugin { .. }
+            | Self::Repositories
+            | Self::Setup(_)
+            | Self::Pair(_) => Tab::More,
         }
     }
 
@@ -287,9 +252,8 @@ impl Route {
             Self::Inbox { .. } => "Inbox",
             Self::Run(_) => "Run",
             Self::NewRun => "New run",
-            Self::Runs => "Runs",
+            Self::Conversations => "Conversations",
             Self::More => "More",
-            Self::History => "History",
             Self::Plugins => "Plugins",
             Self::Setup(step) => step.title(),
             Self::Pair(step) => step.title(),
@@ -318,13 +282,13 @@ impl Route {
     }
 
     /// Top-level screens get the phone's bar of places: the inbox's
-    /// list, the board, the runs and More. An item of the inbox opened
+    /// list, the board, conversations and More. An item of the inbox opened
     /// on a phone is under its list.
     pub fn is_top_level(&self) -> bool {
         matches!(
             self,
             Self::Inbox { item: None, .. }
-                | Self::Runs
+                | Self::Conversations
                 | Self::More
                 | Self::Issues { .. }
         )
@@ -342,15 +306,14 @@ impl From<&Route> for client::Route {
                 run: run.0.to_string(),
             },
             Route::NewRun => Self::NewRun,
-            Route::Runs => Self::Runs,
+            Route::Conversations => Self::Conversations,
             Route::More => Self::More,
-            Route::History => Self::History,
             Route::Plugins => Self::Plugins,
             Route::Setup(step) => Self::Setup {
                 step: match step {
                     SetupStep::Welcome => client::SetupStep::Welcome,
                     SetupStep::Repos => client::SetupStep::Repos,
-                    SetupStep::Cloning => client::SetupStep::Ready,
+                    SetupStep::Cloning => client::SetupStep::Cloning,
                     SetupStep::Plugin(crate::setup::SetupPage {
                         plugin,
                         step,
@@ -382,10 +345,7 @@ impl From<&Route> for client::Route {
                 column,
                 filters,
             } => Self::Issues {
-                view: match view {
-                    IssuesView::Board => client::IssuesView::Board,
-                    IssuesView::List => client::IssuesView::List,
-                },
+                view: *view,
                 column: column.clone(),
                 filters: filters.clone(),
             },
@@ -442,14 +402,13 @@ impl Route {
             }
             client::Route::Run { run } => Self::Run(run_id(run, "run")?),
             client::Route::NewRun => Self::NewRun,
-            client::Route::Runs => Self::Runs,
+            client::Route::Conversations => Self::Conversations,
             client::Route::More => Self::More,
-            client::Route::History => Self::History,
             client::Route::Plugins => Self::Plugins,
             client::Route::Setup { step } => Self::Setup(match step {
                 client::SetupStep::Welcome => SetupStep::Welcome,
                 client::SetupStep::Repos => SetupStep::Repos,
-                client::SetupStep::Ready => SetupStep::Cloning,
+                client::SetupStep::Cloning => SetupStep::Cloning,
                 client::SetupStep::Plugin { package, step } => {
                     id(package.as_str(), "step.package")?;
                     id(&step, "step.step")?;
@@ -487,10 +446,7 @@ impl Route {
                     id(filter, "filters")?;
                 }
                 Self::Issues {
-                    view: match view {
-                        client::IssuesView::Board => IssuesView::Board,
-                        client::IssuesView::List => IssuesView::List,
-                    },
+                    view,
                     column,
                     filters,
                 }
@@ -554,9 +510,8 @@ mod tests {
             },
             Route::Run(run.clone()),
             Route::NewRun,
-            Route::Runs,
+            Route::Conversations,
             Route::More,
-            Route::History,
             Route::Plugins,
             Route::PullRequest(run),
             Route::Models,

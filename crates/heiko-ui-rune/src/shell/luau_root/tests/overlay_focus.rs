@@ -4,7 +4,7 @@ const ROOT: &str = r#"
 local ui = require("heiko").ui
 return ui.root { id = "window", render = function(view, nav)
     local open = ui.button("Open options", nav.open_overlay("options"), "options-trigger")
-    local under = ui.button("Underlying route", nav.tab("runs"), "under")
+    local under = ui.button("Underlying route", nav.tab("chats"), "under")
     local base = { under }
     if view.text_fields then
         table.insert(base, ui.input("title-editor", "Issue title", "title"))

@@ -26,7 +26,7 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{
     launch::LaunchState,
-    route::{IssuesView, Route},
+    route::Route,
     run_display::RunDisplay,
 };
 use serde_json::{Map, Value};
@@ -106,7 +106,7 @@ fn label_or(primary: &str, fallback: &str, limit: usize) -> String {
 fn capture_issues_board(
     state: &RuneShellState,
 ) -> Option<(IssuesBoardState, Option<Editor>)> {
-    let (route_view, route_column, route_filters, owner, ws_runs) = state
+    let (mode, route_column, route_filters, owner, ws_runs) = state
         .with_workspace(|workspace| {
             let Route::Issues {
                 view,
@@ -136,28 +136,8 @@ fn capture_issues_board(
             ))
         })?;
 
-    let mode = match route_view {
-        IssuesView::List => "list",
-        IssuesView::Board => "board",
-    };
-
-    let book_entry = tracker(state, owner);
-
-    let Some((book_plugin, book)) = book_entry else {
-        return Some((
-            IssuesBoardState {
-                revision: digest((
-                    "empty",
-                    owner,
-                    mode,
-                    &route_column,
-                    &route_filters,
-                )),
-                mode,
-                ..Default::default()
-            },
-            None,
-        ));
+    let Some((book_plugin, book)) = tracker(state, owner) else {
+        return Some((IssuesBoardState::Unavailable, None));
     };
 
     let known_filters: BTreeSet<&str> =
@@ -318,7 +298,7 @@ fn capture_issues_board(
         .collect();
     let editor = Editor::capture(state, book_plugin, &book);
     Some((
-        IssuesBoardState {
+        IssuesBoardState::Ready {
             revision: digest((
                 owner,
                 mode,
@@ -330,7 +310,6 @@ fn capture_issues_board(
                 &proposals,
             )),
             mode,
-            has_book: true,
             proposals,
             can_create_issue,
             total_count: book.issues.len(),

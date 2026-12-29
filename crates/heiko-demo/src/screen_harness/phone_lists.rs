@@ -23,7 +23,7 @@ impl Scenario {
 
     pub(super) fn open(self, runner: &mut RuneScreenRunner) {
         if matches!(self, Self::LastRun) {
-            runner.scroll_to_y("client-list-phone-runs", 100_000.);
+            runner.scroll_to_y("client-list-conversations", 100_000.);
             return;
         }
         let state = runner.state_mut();
@@ -69,7 +69,7 @@ impl Scenario {
         }
         state.select_owner(heiko_ui_plugin::OwnerId::Personal);
         state.switch_workspace_tab(if matches!(self, Self::Runs) {
-            Tab::Runs
+            Tab::Chats
         } else {
             Tab::More
         });

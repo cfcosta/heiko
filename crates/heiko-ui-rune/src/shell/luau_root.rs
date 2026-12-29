@@ -64,14 +64,36 @@ pub(crate) fn display_capped(text: &str, limit: usize) -> String {
 
 const PHONE_DRAWER: &str = "phone-drawer";
 
-const NAVIGATION_LISTS: [&str; 6] = [
-    native_slots::widgets::SIDEBAR_LIST_KEY,
-    native_slots::widgets::SIDEBAR_DRAWER_KEY,
-    "phone-runs",
-    "phone-more",
-    ui_state::setup_helpers::REPO_LIST,
-    native_slots::widgets::HISTORY_LIST_KEY,
-];
+struct NavigationList {
+    state_key: &'static str,
+    scroll: Arc<Mutex<f32>>,
+}
+
+fn navigation_lists() -> BTreeMap<&'static str, NavigationList> {
+    use native_slots::widgets::{
+        CONVERSATION_LIST_KEY,
+        SIDEBAR_DRAWER_KEY,
+        SIDEBAR_LIST_KEY,
+    };
+    [
+        (SIDEBAR_LIST_KEY, "sidebar"),
+        (SIDEBAR_DRAWER_KEY, "phone_drawer"),
+        ("phone-more", "more"),
+        (ui_state::setup_helpers::REPO_LIST, "repository_rows"),
+        (CONVERSATION_LIST_KEY, "conversations"),
+    ]
+    .into_iter()
+    .map(|(key, state_key)| {
+        (
+            key,
+            NavigationList {
+                state_key,
+                scroll: Arc::default(),
+            },
+        )
+    })
+    .collect()
+}
 
 fn phone_layout(state: &RuneShellState) -> bool {
     state.phone_preview()
@@ -608,7 +630,7 @@ pub(crate) struct Live {
     installation: u64,
     input: Option<Input>,
     mounts: SliceMounts,
-    navigation_scroll: BTreeMap<&'static str, Arc<Mutex<f32>>>,
+    navigation: BTreeMap<&'static str, NavigationList>,
     rendered: Option<Rendered>,
     failure: Option<String>,
     registry: Registry<Target>,
@@ -650,10 +672,7 @@ impl Live {
             installation,
             input: None,
             mounts: SliceMounts::default(),
-            navigation_scroll: NAVIGATION_LISTS
-                .into_iter()
-                .map(|key| (key, Arc::new(Mutex::new(0.0))))
-                .collect(),
+            navigation: navigation_lists(),
             rendered: None,
             failure: None,
             registry: Registry::default(),
@@ -731,13 +750,12 @@ impl Live {
             {
                 self.suspend_overlays();
                 self.viewports.retain(|key, _| {
-                    !changed_owner && NAVIGATION_LISTS.contains(&key.0.as_str())
+                    !changed_owner
+                        && self.navigation.contains_key(key.0.as_str())
                 });
             }
             if changed_owner {
-                for scroll in self.navigation_scroll.values_mut() {
-                    *scroll = Arc::new(Mutex::new(0.0));
-                }
+                self.navigation = navigation_lists();
                 self.expire_frame();
             }
         }
@@ -1026,7 +1044,7 @@ impl Live {
         // The sidebar's viewport also supplies its anchor after compact mode
         // removes the list from the plan.
         self.viewports.retain(|key, _| {
-            NAVIGATION_LISTS.contains(&key.0.as_str()) || lists.contains(key)
+            self.navigation.contains_key(key.0.as_str()) || lists.contains(key)
         });
         if let Some(selected) = frame
             .search
@@ -1095,44 +1113,24 @@ impl Live {
                     }
                 });
         }
-        let Some(scroll) = self.navigation_scroll.get(key.0.as_str()).cloned()
-        else {
+        let Some(navigation) = self.navigation.get(key.0.as_str()) else {
             return view;
         };
-        const ANCHOR_KEYS: &[(&str, &str)] = &[
-            (native_slots::widgets::SIDEBAR_LIST_KEY, "sidebar"),
-            (native_slots::widgets::SIDEBAR_DRAWER_KEY, "phone_drawer"),
-            (ui_state::setup_helpers::REPO_LIST, "repository_rows"),
-            (native_slots::widgets::HISTORY_LIST_KEY, "history"),
-        ];
-        let first = ANCHOR_KEYS
-            .iter()
-            .find_map(|&(list_key, state_key)| {
-                (list_key == key.0).then(|| {
-                    ui_state_usize(
-                        self.input.as_ref(),
-                        state_key,
-                        "anchor_index",
-                    )
-                })
-            })
-            .unwrap_or_else(|| {
-                self.input
-                    .as_ref()
-                    .and_then(|i| i.ui_state.get("phone_list"))
-                    .and_then(|v| v.get("page"))
-                    .and_then(|v| v.get("anchor_index"))
-                    .and_then(serde_json::Value::as_u64)
-                    .map(|n| n as usize)
-            })
-            .or_else(|| self.viewports.get(key).map(|vp| vp.start));
+        let scroll = Arc::clone(&navigation.scroll);
+        let first = ui_state_usize(
+            self.input.as_ref(),
+            navigation.state_key,
+            "anchor_index",
+        )
+        .or_else(|| self.viewports.get(key).map(|vp| vp.start));
         let height = f32::from(list.row_height);
         let offset = *scroll.lock().expect("list scroll");
         let repository_list = key.0 == ui_state::setup_helpers::REPO_LIST;
-        let history_list = key.0 == native_slots::widgets::HISTORY_LIST_KEY;
+        let conversation_list =
+            key.0 == native_slots::widgets::CONVERSATION_LIST_KEY;
         let restore = first.map_or_else(
             || {
-                if repository_list || history_list {
+                if repository_list || conversation_list {
                     offset
                 } else {
                     offset.rem_euclid(height)
@@ -1978,33 +1976,13 @@ impl Live {
 }
 
 fn apply_navigation_effect(state: &mut RuneShellState, effect: &Effect) {
-    use heiko_ui_state::route::{Route as StateRoute, Tab as StateTab};
     match effect {
-        Effect::Navigate(route) => {
-            let setup: Vec<_> = crate::plugins::plugin_setup_meta(state)
-                .into_iter()
-                .filter(|entry| !entry.disabled)
-                .map(|entry| {
-                    heiko_ui_state::setup::SetupStep::Plugin(entry.page)
-                })
-                .collect();
-            if let Ok(target) = StateRoute::from_client(route.clone(), &setup) {
-                state.navigate_workspace(target);
-            }
-        }
+        Effect::Navigate(route) => ui_dispatch::navigate(state, route.clone()),
         Effect::Back => {
             state.workspace_back();
         }
         Effect::SelectOwner(owner) => state.select_owner(*owner),
-        Effect::SwitchTab(tab) => {
-            let tab = match tab {
-                heiko_ui_client::route::Tab::Inbox => StateTab::Inbox,
-                heiko_ui_client::route::Tab::Runs => StateTab::Runs,
-                heiko_ui_client::route::Tab::Issues => StateTab::Issues,
-                heiko_ui_client::route::Tab::More => StateTab::More,
-            };
-            state.switch_workspace_tab(tab);
-        }
+        Effect::SwitchTab(tab) => state.switch_workspace_tab(*tab),
         _ => {}
     }
 }
@@ -2058,7 +2036,12 @@ return ui.root {{ id = "window", render = function(view, nav, body, children)
     for _, owner in ipairs(view.state.owners) do
         table.insert(controls, ui.button(owner.name, nav.owner(owner.id)))
     end
-    local sb = if view.state.phone_list then view.state.phone_list.page else view.state.sidebar or view.state.phone_drawer
+    local sb = view.state.sidebar or view.state.phone_drawer
+    if view.state.conversations then
+        for _, item in ipairs(view.state.conversations.rows) do
+            table.insert(controls, ui.button(item.title, {{ kind = "conversation_open", run = item.id }}))
+        end
+    end
     local is_phone = view.state.phone_drawer ~= nil
     if sb and sb.rows then
         for _, row in ipairs(sb.rows) do
@@ -2404,7 +2387,7 @@ end }
             click(&mut runner, "Home layout");
             if !phone_layout(runner.state()) {
                 click(&mut runner, "Conversations");
-                assert_eq!(route(runner.state()), Route::Runs);
+                assert_eq!(route(runner.state()), Route::Conversations);
             }
             click(&mut runner, "Open beta");
             assert_eq!(
@@ -2534,7 +2517,7 @@ end }
                 );
                 if !phone_layout(runner.state()) {
                     click(&mut runner, "Conversations");
-                    native.navigate_workspace(Route::Runs);
+                    native.navigate_workspace(Route::Conversations);
                     events(&mut runner, &mut native);
                 }
                 click(&mut runner, "Open beta");

@@ -138,11 +138,11 @@ impl ShellStateMachine {
             gs::sampled_from(&[
                 Route::inbox(),
                 Route::board(),
-                Route::Runs,
+                Route::Conversations,
                 Route::More,
                 Route::NewRun,
                 Route::run_id("run-1"),
-                Route::History,
+                Route::Conversations,
                 Route::Models,
                 Route::Plugins,
                 Route::Repositories,

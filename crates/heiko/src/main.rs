@@ -1075,7 +1075,7 @@ fn open_rich_demo_screen(
 
     let opened = state.update_workspace(|ws| {
         let ok = heiko_demo::open(screen, ws, demo_host);
-        let events = if ok && ws.route() == &ws.route().tab().route() {
+        let events = if ok && ws.route() == &Route::from(ws.route().tab()) {
             ws.switch_tab(ws.route().tab())
         } else {
             Vec::new()

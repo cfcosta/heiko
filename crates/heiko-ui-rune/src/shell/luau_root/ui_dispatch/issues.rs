@@ -27,12 +27,7 @@ use crate::{RuneShellState, state::submission};
 pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
     match event {
         IssuesDispatchEvent::IssuesBoardMode { mode } => {
-            let next_view = match mode.as_str() {
-                "board" => IssuesView::Board,
-                "list" => IssuesView::List,
-                _ => return,
-            };
-            update_board_route(state, |view, _, _| *view = next_view);
+            update_board_route(state, |view, _, _| *view = mode);
         }
         IssuesDispatchEvent::IssuesBoardColumn { column } => {
             update_board_route(state, |_, col, _| *col = Some(column));

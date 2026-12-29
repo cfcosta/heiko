@@ -103,7 +103,7 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
     runner.settle();
     steps.push(snapshot(&mut runner));
 
-    // 4. Resize to phone and open History via More drawer
+    // 4. Resize to phone and open the current owner’s conversations.
     runner.resize(390.0, 844.0);
     runner.settle();
     let click_more = |runner: &mut RuneScreenRunner| {
@@ -137,8 +137,7 @@ fn run_journey(choice: Choice, roots: &Roots) -> Vec<JourneyStep> {
             runner.click(&key).expect("click nav control");
             runner.settle();
         };
-    click_more(&mut runner);
-    click_nav(&mut runner, "drawer-nav-history", "History");
+    click_nav(&mut runner, "phone-tab-chats", "Chats");
     steps.push(snapshot(&mut runner));
 
     // 5. Return to Active work via More drawer
@@ -163,7 +162,7 @@ fn client_nav_ownership_journey_matches_state_focus_and_actions() {
         Some("agent-0199b283-f06a-722b-8c75-476700ee1002")
     );
     assert_eq!(luau[2].route, Route::Run(RunId("hist-run-b".into())));
-    assert_eq!(luau[3].route, Route::History);
+    assert_eq!(luau[3].route, Route::Conversations);
     assert_eq!(luau[4].route, Route::Active);
 }
 
@@ -321,17 +320,17 @@ fn a_finished_run_is_the_same_word_on_every_list() {
     let mut desktop = workspace(1280.0);
     desktop.window_size = (1280.0, 800.0);
     finished(&mut desktop);
-    desktop.navigate_workspace(Route::History);
+    desktop.navigate_workspace(Route::Conversations);
     let ui = sent(&desktop, (1280.0, 800.0));
     assert_eq!(row_statuses(&ui["sidebar"]["rows"]), expected);
-    assert_eq!(row_statuses(&ui["history"]["rows"]), expected);
+    assert_eq!(row_statuses(&ui["conversations"]["rows"]), expected);
 
     let mut phone = workspace(390.0);
     phone.window_size = (390.0, 844.0);
     finished(&mut phone);
-    phone.navigate_workspace(Route::Runs);
+    phone.navigate_workspace(Route::Conversations);
     let ui = sent(&phone, (390.0, 844.0));
-    assert_eq!(row_statuses(&ui["phone_list"]["page"]["rows"]), expected);
+    assert_eq!(row_statuses(&ui["conversations"]["rows"]), expected);
 }
 
 // The provider is installed process-wide. Count only this test's captures.

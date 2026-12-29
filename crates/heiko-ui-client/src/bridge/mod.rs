@@ -15,6 +15,7 @@ pub use command::{
     KeyIntent,
     ModelsCommand,
     NavCommand,
+    PhoneAction,
     PluginDetailsCommand,
     ReviewCommand,
     RunCommand,

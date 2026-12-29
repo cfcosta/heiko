@@ -91,7 +91,7 @@ impl NavigationModel {
         let routes = vec![
             Route::inbox(),
             Route::NewRun,
-            Route::History,
+            Route::Conversations,
             Route::Models,
             Route::Plugins,
             Route::Repositories,
@@ -151,7 +151,7 @@ impl NavigationModel {
         let tab = Tab::ALL[idx];
         self.ws.switch_tab(tab);
         self.back_stack.clear();
-        self.route = tab.route();
+        self.route = tab.into();
     }
 
     #[rule(weight = 2)]

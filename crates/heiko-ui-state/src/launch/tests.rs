@@ -369,7 +369,7 @@ impl LaunchModel {
         let before = ws.composer_draft_key();
         match to {
             0 => drop(ws.navigate(Route::NewRun)),
-            1 => drop(ws.navigate(Route::History)),
+            1 => drop(ws.navigate(Route::Conversations)),
             2 => drop(ws.navigate(Route::inbox())),
             _ => {
                 let owner = owners()[usize::from(tc.draw(gs::booleans()))];

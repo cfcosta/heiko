@@ -176,7 +176,7 @@ local function render(
 		for _, repo in access.checkouts do
 			table.insert(items, render_repository(repo))
 		end
-		table.insert(items, kit.button("Manage repositories", kit.dispatch({ kind = "navigate", route = "repositories" }), "agent-github-repos", "secondary"))
+		table.insert(items, kit.button("Manage repositories", kit.dispatch({ kind = "navigate_route", route = { route = "repositories" } }), "agent-github-repos", "secondary"))
 	end
 	return ui.with_header(kit.heading(data.title), ui.style(ui.stack(items), { spacing = "normal", max_width = 720 }))
 end

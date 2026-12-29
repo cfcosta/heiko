@@ -229,7 +229,7 @@ t.screen("inbox, chat, review, and history render their expected controls", func
 		"ask",
 		"pr",
 		"pr-opened",
-		"history",
+		"conversations",
 	}) do
 		app:open(screen)
 		assert_screen(app)
@@ -260,7 +260,7 @@ t.screen("phone issue detail opens and neighboring screens render without overfl
 	app:assert_route('Issue { issue: "is-14cd" }')
 	assert_screen(app)
 
-	for _, name in ipairs({ "inbox", "runs", "ask", "models", "plugins" }) do
+	for _, name in ipairs({ "inbox", "conversations", "ask", "models", "plugins" }) do
 		app:open(name)
 		assert_screen(app)
 	end

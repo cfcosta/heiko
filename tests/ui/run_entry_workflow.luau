@@ -70,7 +70,7 @@ local function enter(app, phone, via)
 	else
 		app:desktop()
 	end
-	local screens = { sidebar = "inbox", history = "inbox", search = "new-run", recent = "new-run" }
+	local screens = { sidebar = "inbox", conversations = "inbox", search = "new-run", recent = "new-run" }
 	app:open(screens[via] or via)
 	local min_x = (not phone) and 244 or nil
 	if via == "search" then
@@ -88,12 +88,10 @@ local function enter(app, phone, via)
 			ui.click_button(app, "Conversations")
 		end
 		ui.click_button(app, "main")
-	elseif via == "history" then
+	elseif via == "conversations" then
 		select_docbert(app, phone)
-		ui.click_button(app, "More")
-		if phone then ui.click_button(app, "More options") end
-		ui.click_button(app, "History")
-		app:assert_route("History")
+		ui.click_button(app, if phone then "Chats" else "Conversations")
+		app:assert_route("Conversations")
 		click_list_item(app, "docbert-main", "main")
 	elseif via == "active" then
 		click_button_with_context(app, "main", "docbert", min_x)
@@ -120,7 +118,7 @@ local function enter(app, phone, via)
 	app:assert_route("NewRun")
 end
 
-for _, via in ipairs({ "history", "active", "recent", "sidebar", "search" }) do
+for _, via in ipairs({ "conversations", "active", "recent", "sidebar", "search" }) do
 	for _, mode in ipairs({ "desktop", "phone" }) do
 		t.screen(mode .. " new personal work after viewing a run via " .. via, function(app)
 			enter(app, mode == "phone", via)
@@ -133,7 +131,7 @@ end
 
 t.screen_property("run entry workflow preserves a new draft while an earlier launch fails", function(draw, app)
 	local phone = draw(g.booleans())
-	local via = draw(g.sampled_from({ "history", "active", "recent", "sidebar", "search" }))
+	local via = draw(g.sampled_from({ "conversations", "active", "recent", "sidebar", "search" }))
 	local resize = draw(g.booleans())
 	enter(app, phone, via)
 	click(app, "composer-input")

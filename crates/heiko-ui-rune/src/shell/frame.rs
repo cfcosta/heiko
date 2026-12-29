@@ -374,7 +374,7 @@ mod tests {
                 "{width} search-palette"
             );
             runner.state_mut().apply(ShellAction::DismissTopOverlay);
-            runner.open(Route::History);
+            runner.open(Route::Conversations);
             runner.paste_content(content());
             assert_eq!(runner.state().active_composer_image_count(), 0);
             runner.open(Route::NewRun);

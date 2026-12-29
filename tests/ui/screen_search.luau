@@ -52,7 +52,7 @@ t.screen("search palette opens, closes on Escape, and navigates on click", funct
 
 	-- Re-open search and click a result to navigate.
 	open_search(app)
-	click_palette_result(app, "History")
+	click_palette_result(app, "Conversations")
 	t.equal(find_by_id(app, "search-palette-dialog"), nil, "clicking search result closes palette")
 	app:assert_layout_clean()
 end)
@@ -113,10 +113,10 @@ t.screen("search palette works on phone layout", function(app)
 	app:open("inbox")
 
 	open_search(app)
-	assert_palette_hittable(app, "History")
+	assert_palette_hittable(app, "Conversations")
 	app:assert_layout_clean()
 
-	click_palette_result(app, "History")
+	click_palette_result(app, "Conversations")
 	t.equal(find_by_id(app, "search-palette-dialog"), nil, "clicking search result on phone closes palette")
 	app:assert_layout_clean()
 end)
@@ -150,17 +150,17 @@ t.screen_property("editing search resets the active result and scroll position",
 	for _ = 1, 3 do app:key("backspace") end
 	assert_palette_hittable(app, "Inbox")
 
-	local query = draw(g.sampled_from({ "a", "history" }))
+	local query = draw(g.sampled_from({ "a", "conversations" }))
 	app:type(query)
-	assert_palette_hittable(app, query == "a" and "Models and accounts" or "History")
+	assert_palette_hittable(app, query == "a" and "Models and accounts" or "Conversations")
 	app:key("enter")
-	app:assert_route(query == "a" and "Models" or "History")
+	app:assert_route(query == "a" and "Models" or "Conversations")
 end, { cases = 12 })
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(mode .. " search cannot open first-run setup from the workspace", function(app)
 		app[mode](app)
-		app:open("history")
+		app:open("conversations")
 		local origin = app:route()
 		open_search(app)
 		app:type("setup")
