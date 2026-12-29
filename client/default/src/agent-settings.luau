@@ -7,17 +7,14 @@ local kit = require("./ui-kit")
 type Field = "model" | "effort" | "daily_cap" | "window_secs" | "repositories" | "github"
 type Choice = { id: string, label: string, active: boolean }
 type Row = { field: Field, label: string, caption: string, choices: { Choice } }
+type Creation = { pending: true }
+	| { pending: nil, error: string?, options_open: boolean, servers: { { name: string, granted: boolean } } }
 type View = {
 	title: string,
 	rows: { Row },
 	folder: string?,
 	folder_error: string?,
-	creation: {
-		pending: boolean?,
-		error: string?,
-		options_open: boolean?,
-		servers: { { name: string, granted: boolean } }?,
-	}?,
+	creation: Creation?,
 }
 
 local function render_choice(field: Field, choice: Choice): heiko.Piece
@@ -66,7 +63,7 @@ local function render(
 	data: View,
 	_window: heiko.Window,
 	_nav: heiko.Navigation,
-	children: { [string]: heiko.Piece }
+	children: heiko.RootChildren
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
 	if data.folder then
@@ -111,7 +108,7 @@ local function render(
 			return ui.with_header(kit.heading(data.title), ui.style(ui.stack(items), { spacing = "normal", max_width = 600 }))
 		end
 		local servers = creation.servers
-		if servers and #servers > 0 then
+		if #servers > 0 then
 			table.insert(items, kit.body("Connections"))
 			table.insert(items, kit.caption("Choose which services this agent can use."))
 			for _, server in servers do

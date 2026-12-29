@@ -4,6 +4,29 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
+export type Status = "working" | "waiting" | "paused" | "at_cap" | "broken"
+export type AllowanceMeter = {
+	extend: { daily_cap: number, grant: { since: number, tokens: number } }?,
+	percent: string,
+	lit: number,
+	total: number,
+}
+
+type Wake = { kind: string, label: string, error: boolean }
+type Row = {
+	id: string,
+	name: string,
+	purpose: string,
+	status: Status,
+	caption: string?,
+	sandbox_warning: string?,
+	wakes: { Wake },
+	last_line: string?,
+	allowance: AllowanceMeter,
+	has_chat: boolean,
+}
+type View = { waits: number, rows: { Row } }
+
 local function count_label(total: number): string
 	if total == 1 then
 		return "1 agent"
@@ -18,7 +41,7 @@ local function waits_label(waits: number): string
 	return string.format("%d need you", waits)
 end
 
-local function agent_mark(status: string): string
+local function agent_mark(status: Status): string
 	if status == "working" then
 		return "working"
 	elseif status == "at_cap" or status == "broken" then
@@ -29,7 +52,7 @@ local function agent_mark(status: string): string
 	return "idle"
 end
 
-local function render_wakes(wakes: { heiko.AgentsOverviewWake }): heiko.Piece
+local function render_wakes(wakes: { Wake }): heiko.Piece
 	if #wakes == 0 then
 		return ui.style(ui.text("—"), { text = "caption", grow = true })
 	end
@@ -49,7 +72,7 @@ local function render_wakes(wakes: { heiko.AgentsOverviewWake }): heiko.Piece
 	return ui.style(ui.stack(items), { spacing = "none", grow = true })
 end
 
-local function render_actions(row: heiko.AgentsOverviewRow): { heiko.Piece }
+local function render_actions(row: Row): { heiko.Piece }
 	local actions: { heiko.Piece } = {}
 	if row.allowance.extend then
 		table.insert(
@@ -82,7 +105,7 @@ local function render_actions(row: heiko.AgentsOverviewRow): { heiko.Piece }
 	return actions
 end
 
-local function render_allowance(row: heiko.AgentsOverviewRow): heiko.Piece
+local function render_allowance(row: Row): heiko.Piece
 	local style: heiko.Style = {
 		text = "caption",
 		tone = if row.status == "at_cap" then "bad" else "neutral",
@@ -92,7 +115,7 @@ local function render_allowance(row: heiko.AgentsOverviewRow): heiko.Piece
 	return ui.style(ui.text(row.allowance.percent), style)
 end
 
-local function render_row(row: heiko.AgentsOverviewRow, compact: boolean): heiko.Piece
+local function render_row(row: Row, compact: boolean): heiko.Piece
 	local agent_lines: { heiko.Piece } = {
 		ui.style(ui.text(row.name), { text = "body", mark = agent_mark(row.status) }),
 	}
@@ -157,7 +180,7 @@ local function table_head(): heiko.Piece
 end
 
 local function render(
-	data: heiko.AgentsOverview,
+	data: View,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	_children: heiko.RootChildren,

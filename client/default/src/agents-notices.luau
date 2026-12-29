@@ -4,12 +4,30 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
+type NoticeFields = {
+	agent_name: string,
+	agent: string,
+	notice_id: string,
+	text: string,
+	pending: boolean,
+	error: string?,
+}
+type Notice = (NoticeFields & { kind: "note" })
+	| (NoticeFields & { kind: "choices", choices: { string } })
+	| (NoticeFields & { kind: "free_text", can_submit: boolean })
+
+export type View = {
+	surface: "overview" | "inbox" | "inspector",
+	waiting_count: number,
+	notices: { Notice },
+}
+
 local function answer_slot(agent: string, notice_id: string): string
 	return "native/agent-notice-answer/" .. agent .. "/" .. notice_id
 end
 
 local function render_notice_controls(
-	row: heiko.AgentsNoticeRow,
+	row: Notice,
 	compact: boolean,
 	children: heiko.RootChildren
 ): { heiko.Piece }
@@ -84,7 +102,7 @@ local function render_notice_controls(
 	return controls
 end
 
-local function render_notice(row: heiko.AgentsNoticeRow, compact: boolean, children: heiko.RootChildren): heiko.Piece
+local function render_notice(row: Notice, compact: boolean, children: heiko.RootChildren): heiko.Piece
 	local kind_label = if row.kind == "note" then "says" else "asks"
 	local kind_tone: "neutral" | "info" = if row.kind == "note" then "neutral" else "info"
 
@@ -124,7 +142,7 @@ local function render_notice(row: heiko.AgentsNoticeRow, compact: boolean, child
 end
 
 local function render(
-	data: heiko.AgentsNotices,
+	data: View,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren

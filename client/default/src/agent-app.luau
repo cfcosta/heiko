@@ -23,13 +23,17 @@ type View = {
 	token: string,
 	body: Piece,
 	can_restore: boolean,
-	confirm: boolean?,
-	pending: boolean?,
-	error: string?,
 	draft: { page: string, labels: { string }? }?,
-}
+} & ({ confirm: true, pending: nil, error: nil }
+	| { confirm: nil, pending: true, error: nil }
+	| { confirm: nil, pending: nil, error: string? })
 
-local function action(view: View, request: { [string]: any }): heiko.Action
+type Request = { op: "select", page: number }
+	| { op: "press", button: number }
+	| { op: "export", download: number }
+	| { op: "review_draft" | "close_draft" | "discard_draft" | "ask_to_restore" | "restore" | "cancel" }
+
+local function action(view: View, request: Request): heiko.Action
 	return { kind = "agent_app", token = view.token, action = request }
 end
 

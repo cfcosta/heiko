@@ -3,7 +3,32 @@
 local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local inspector = require("./inspector")
+local overview = require("./agents-overview")
 local ui = heiko.ui
+
+type VersionState = "live" | "failed" | "earlier"
+type Version = { summary: string, state: VersionState, passed_tests: number, total_tests: number }
+export type EventCard = {
+	kind: "events",
+	span: string,
+	events: { { heading: string, id: string, preview: string } },
+	omitted: number,
+}
+export type Panel = {
+	agent_name: string,
+	agent: string,
+	status: overview.Status,
+	status_label: string,
+	model: string,
+	effort: string,
+	queued: number,
+	waits: number,
+	allowance: overview.AllowanceMeter,
+	delivery: "pause" | "resume",
+	versions: { Version },
+	sandbox_warning: string?,
+	broken_error: string?,
+}
 
 local function events_count_label(count: number): string
 	if count == 0 then
@@ -14,7 +39,7 @@ local function events_count_label(count: number): string
 	return string.format("%d events", count)
 end
 
-local function version_state_label(state: heiko.AgentVersionState): (string, "good" | "bad" | "neutral")
+local function version_state_label(state: VersionState): (string, "good" | "bad" | "neutral")
 	if state == "live" then
 		return "Active", "good"
 	elseif state == "failed" then
@@ -23,7 +48,7 @@ local function version_state_label(state: heiko.AgentVersionState): (string, "go
 	return "Previous", "neutral"
 end
 
-local function render_banner(data: heiko.AgentPanel, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
+local function render_banner(data: Panel, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
 	local compact = window.viewport.width < 720
 	local meta = string.format("%s · %s effort", data.model, data.effort)
 	if data.queued > 0 then
@@ -94,7 +119,7 @@ local function render_banner(data: heiko.AgentPanel, window: heiko.Window, _nav:
 	}
 end
 
-local function render_event_card(card: heiko.AgentEventCard): heiko.Piece
+local function render_event_card(card: EventCard): heiko.Piece
 	local items: { heiko.Piece } = {
 		kit.row({ kit.body(events_count_label(#card.events + card.omitted)), kit.caption(card.span) }, "small"),
 	}
@@ -114,7 +139,7 @@ local function render_event_card(card: heiko.AgentEventCard): heiko.Piece
 	return kit.stack(items, "small")
 end
 
-local function render_versions(versions: { heiko.AgentVersionRow }): heiko.Piece
+local function render_versions(versions: { Version }): heiko.Piece
 	local items: { heiko.Piece } = {
 		kit.heading("Versions"),
 	}
@@ -151,7 +176,7 @@ export type InspectorSlots = {
 }
 
 local function render_inspector(
-	data: heiko.AgentPanel,
+	data: Panel,
 	_window: heiko.Window,
 	_nav: heiko.Navigation,
 	_children: heiko.RootChildren,
