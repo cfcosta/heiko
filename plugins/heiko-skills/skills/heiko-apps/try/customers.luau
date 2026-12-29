@@ -1,6 +1,10 @@
 -- A Codemode session. The caller supplies the app's files as 'source'.
-assert(#tools.app_test(source).tests > 0, "The example must include its tests")
-local app = tools.app_publish(source)
+local draft = tools.workspace_read({ app = source.app })
+assert(not draft.change.base and not next(draft.change.files), "Resume the existing tracker instead")
+draft.change.files = source.files
+local saved = tools.workspace_save(draft)
+assert(#tools.app_test(saved.change).tests > 0, "The example must include its tests")
+local app = tools.app_publish(saved.change)
 assert(#app.view.pages == 3)
 
 local function press(page, label, fields)

@@ -29,7 +29,9 @@ milo/
         └── tests/
 ```
 
-A new agent starts with a message handler and empty folders. The programs and app above illustrate what you can add. Use `workspace_read({})` for the editable agent program or `workspace_read({app = id})` for a single app. Edit `draft.change.files` and use `workspace_save(draft)` to leave work for another session. Save a complete file set. Only `program_publish(draft.change)` or `app_publish(draft.change)` activates it. A rename preserves the same workspace.
+A new agent starts with a message handler and empty folders. A rename preserves the same workspace. Use `workspace_read({})` for the editable agent program or `workspace_read({app = id})` for one app. This includes other sessions’ drafts and direct file edits. Edit `draft.change.files`, keeping unrelated files and tests. Save the complete draft with `local saved = tools.workspace_save(draft)` before publishing further edits to unpublished files. You can pause here. The live version keeps running.
+
+Test and publish `saved.change` with the matching program or app tools. If you resume without further edits, use `draft.change` from a fresh read. On a conflict, read the workspace again, compare with the current published files and merge your edits into the fresh draft. Save and test again. Keep the stamp and base from the fresh read.
 
 ## Keep facts for future sessions
 
@@ -73,7 +75,7 @@ Cancel a timer with `tools.unschedule({name = "stretch"})`.
 
 Use `tools.skill_example({name="heiko-agents", example="review-desk"})` for a message handler or `morning-digest` for a weekday schedule. `main-status` uses a granted MCP resource. The `release-watch` and `build-watch` examples demonstrate host-provisioned HTTP and stream integrations. Only the host can install those integrations.
 
-Call `tools.program_read({})` to see your current files, version, and granted server names. `tools.program_guide({})` includes a starter and a test. Heiko supplies your identity. Make edits in Codemode.
+Call `tools.program_read({})` to see published files, version and granted server names. `tools.program_guide({})` includes a starter and a test. Heiko supplies your identity. Make edits in Codemode.
 
 - `agent.luau` at the workspace root returns `require("heiko").agent({ triggers = { ... } })`.
 - Put reusable triggers in `programs/<slug>.luau`. The starter loads `programs/morning-briefing.luau` with `require("morning-briefing")` for weekday mornings and `programs/follow-up-reminder.luau` with `require("follow-up-reminder")` for the `/followup` command.
@@ -95,20 +97,27 @@ Use the actual tool name, arguments and result shape of a granted server. A prog
 The `checks` example expects a server named `build-ci` with a `checks` tool returning `{checks = {{id = "7", failed = true}}}`. Adapt both the program and tests to the available connection. In `programs/build-checks.luau`, the `items` function keeps only failed checks. The poll remembers the first result as a baseline, then wakes you for each new failure key. Use a key that distinguishes retries if each retry matters.
 
 ```luau
-local current = tools.program_read({})
+local draft = tools.workspace_read({})
 local example = tools.skill_example({name = "heiko-agents", example = "checks"})
 local report = tools.program_test(example)
-return {current = current, example = example.files, report = report}
+return {draft = draft, example = example.files, report = report}
 ```
 
-`program_test` compiles the files, checks grants, and runs tests without activating triggers. Merge your changes into the full file set. Publish with the version you edited, including when the previous program was removed.
+`program_test` compiles the files, checks grants and runs tests without activating triggers. Merge the desired triggers and tests into the draft. For example, to move an existing weekday briefing from 08:30 to 08:45 while preserving other work:
 
 ```luau
-local installed = tools.program_publish({files = files, base = current.version})
-return installed.version
+local draft = tools.workspace_read({})
+local path = "programs/morning-briefing.luau"
+local revised, count = draft.change.files[path]:gsub("08:30", "08:45", 1)
+assert(count == 1, "Check the current briefing time")
+draft.change.files[path] = revised
+local saved = tools.workspace_save(draft)
+local report = tools.program_test(saved.change)
+assert(table.find(report.triggers, "morning"))
+return tools.program_publish(saved.change)
 ```
 
-A publish tests again. A failure keeps the active program. On a version conflict, read the new source and reconcile both edits. To undo the latest edit, call `tools.program_revert({version = current.version})` with the latest version. Undoing the first install removes its triggers. Explain the change and when the person can expect the next action.
+Publishing tests again. A failure keeps the active program. Preserve the returned base even when the previous program was removed. To undo the latest edit, call `tools.program_revert({version = tools.program_read({}).version})`. Undoing the first install removes its triggers. Explain the change and when the person can expect the next action.
 
 ## Handle work between sessions
 

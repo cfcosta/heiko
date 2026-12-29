@@ -34,10 +34,15 @@ end)
 ]==],
 }
 local guide = [==[
-Every module must return a function or a table. Your editable workspace contains agent.luau, memory/, skills/, programs/ and apps/. Successful publication writes your files and activates the tested revision. workspace_read({}) returns your program draft, workspace_read({app="notes"}) returns an app draft. To continue later, edit draft.change.files and call workspace_save(draft). The live version keeps running. Read again before reconciling a conflict. Test and publish draft.change to activate it.
-Read your current program with program_read. Keep the behavior you want, edit agent.luau and the relevant programs or tests, then run program_test on the complete files map. Use program_publish with files and the version you read as base (omit only if no version exists). If the version changed, read the current source and reconcile. A publish tests again. program_revert swaps the last two versions. Reverting the first install removes its triggers.
+Use program_read for installed files, version and grants. Start or resume with local draft = tools.workspace_read({}). Edit draft.change.files, keeping unrelated triggers and tests. Keep the stamp and base from that read. Save further edits to an unpublished draft before publishing:
+local saved = tools.workspace_save(draft)
+local report = tools.program_test(saved.change)
+-- Check the triggers and tests before activating.
+return tools.program_publish(saved.change)
 
-The host supplies your identity. Keep agent.luau at the workspace root. Put triggers in programs/<slug>.luau and tests in tests/<suite>.luau. Load programs/morning-briefing.luau with require("morning-briefing"). The example adds a weekday briefing and a /followup command. A program describes what wakes you in future sessions. Keep one message trigger to receive teammates' messages. Timers, local commands and granted MCP resources and tool polls are available. Use schedule with action="notify" for reminders that need no model turn. No grants are changed by publishing. Load the heiko-agents skill for trigger definitions and examples, and app_guide to build interactive pages.
+Saving leaves the live program running. An unchanged draft can go straight to test and publish as draft.change. If the draft or live version changes, read the workspace again, merge your edits with the latest files, save and retest. Never retry by replacing only the stamp or base. Publishing tests again. program_revert swaps the last two versions. Reverting the first install removes its triggers.
+
+Every module must return a function or a table. The host supplies your identity. Keep agent.luau at the workspace root. Put triggers in programs/<slug>.luau and tests in tests/<suite>.luau. Load programs/morning-briefing.luau with require("morning-briefing"). The example adds a weekday briefing and a /followup command. A program describes what wakes you in future sessions. Keep one message trigger to receive teammates' messages. Timers, local commands and granted MCP resources and tool polls are available. Use schedule with action="notify" for reminders that need no model turn. No grants are changed by publishing. Load the heiko-agents skill for trigger definitions and examples, and app_guide to build interactive pages.
 ]==]
 
 return {
@@ -47,11 +52,11 @@ return {
         output_schema=object({guide={type="string"},example=files},{"guide","example"}),
         call=function() return {guide=guide,example=example} end,
     },
-    read=command("read","Read your installed program, its version and granted server names.",author.empty,
+    read=command("read","Read your installed program, its version and granted server names. Use workspace_read for editable files, including unpublished changes.",author.empty,
         object({installed=installed,version=version,files=files,servers=names},{"installed","files","servers"})),
     test=command("test","Compile and run a complete program and its tests without installing it.",
         object({base=version,files=files},{"files"}),object({triggers=names,tests={type="array",items={type="object"}}},{"tests","triggers"})),
-    publish=command("publish","Test and install your own Luau program. Pass the last program_read version as base.",
+    publish=command("publish","Test and install your own Luau program. After editing a draft, pass the change returned by workspace_save, including its base.",
         object({base=version,files=files},{"files"}),result),
     revert=command("revert","Revert your last program change, including a first installation.",
         object({version=version},{"version"}),result),

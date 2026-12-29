@@ -84,6 +84,9 @@ fn workspace_drafts_are_real_files_but_activation_is_explicit() {
         local d=tools.workspace_read({app="notes"})
         d.change.files["labels.luau"]=nil
         local saved=tools.workspace_save(d)
+        local preview=tools.app_test(saved.change)
+        assert(preview.view.title=="Letters" and #preview.tests > 0)
+        assert(tools.app_read({app="notes"}).app.view.title=="Notes")
         local installed=tools.app_publish(saved.change)
         assert(installed.view.title=="Letters")
         return installed.target
@@ -133,7 +136,12 @@ fn workspace_program_edits_retain_memory_skills_and_other_files() {
         local draft=tools.workspace_read({})
         assert(tools.program_read({}).files[path]:find("08:30"))
         assert(draft.change.files[path]:find("08:45"))
-        local published=tools.program_publish(draft.change)
+        draft.change.files[path]=draft.change.files[path]:gsub("08:45", "09:15")
+        local saved=tools.workspace_save(draft)
+        local report=tools.program_test(saved.change)
+        assert(#report.tests > 0 and #report.triggers==3)
+        local published=tools.program_publish(saved.change)
+        assert(tools.program_read({}).files[path]:find("09:15"))
         return tools.program_revert({version=published.version})
     "#,
     );

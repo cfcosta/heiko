@@ -21,16 +21,23 @@ local published = object({
 local listing = object({ target = target, title = text, can_revert = { type = "boolean" } }, { "target", "title", "can_revert" })
 
 local guide = [==[
-Every module must return a function or a table. Your editable workspace contains agent.luau, memory/, skills/, programs/ and apps/. Successful publication writes your files and activates the tested revision. workspace_read({}) returns your program draft, workspace_read({app="notes"}) returns an app draft. To continue later, edit draft.change.files and call workspace_save(draft). The live version keeps running. Read again before reconciling a conflict. Test and publish draft.change to activate it.
-Build a persistent app in your own workspace. Use app_list first. Use app_read for the current files, data and app.target. Use app_test to preview a complete set of files without saving. Call app_publish when ready. Omit base for a new id. For an edit set base to app.target.version. The new view must render the existing data. Never reset the user's data to change the layout.
+Use app_list for installed apps and workspace_list for all app folders, including drafts. Use app_read({app=id}) to inspect the published source, target and current records. Keep the records and make sure the new view renders them.
 
-Each file is Luau. Paths are relative to apps/<id>/. Put the entry in app.luau, sibling modules in <name>.luau and tests in tests/<suite>.luau. For a multi-page app keep app.luau as the entry that composes pages and routes actions. By default give each page its own module named after it. For example, apps/customers/ holds app.luau, customers.luau, pipeline.luau, follow-ups.luau and tests/. Load follow-ups.luau with require("follow-ups"). No filesystem, network, secrets or agent commands are available to the app. Every evaluation starts fresh. Return JSON tables and use array({}) for empty lists.
+Start or resume with local draft = tools.workspace_read({app=id}). Edit draft.change.files, keeping unrelated files and tests. Keep the stamp, app and base from that read. Save further edits to an unpublished draft before publishing:
+local saved = tools.workspace_save(draft)
+local preview = tools.app_test(saved.change)
+-- Check the preview and tests before activating.
+return tools.app_publish(saved.change)
+
+Saving leaves the live app running. An unchanged draft can go straight to test and publish as draft.change. If the draft or live version changes, read the workspace again, merge your edits with the latest files, save and retest. Never retry by replacing only the stamp or base.
+
+Every module must return a function or a table. Each file is Luau. Paths are relative to apps/<id>/. Put the entry in app.luau, sibling modules in <name>.luau and tests in tests/<suite>.luau. For a multi-page app keep app.luau as the entry that composes pages and routes actions. By default give each page its own module named after it. For example, apps/customers/ holds app.luau, customers.luau, pipeline.luau, follow-ups.luau and tests/. Load follow-ups.luau with require("follow-ups"). No filesystem, network, secrets or agent commands are available to the app. Every evaluation starts fresh. Return JSON tables and use array({}) for empty lists.
 Export init(ctx), view(data, ctx) and update(data, action, args, fields, ctx). ctx.today is the host's local date as YYYY-MM-DD. Put daily = true next to title and pages for a view that changes with the date. The host will render it again at local midnight or after a restart without waking you.
-Pass the example to app_publish to install a starter app with a test.
+For an empty notes folder, set draft.change.files to tools.app_guide({}).example.files to start with a tested notebook.
 
 The view has 1 to 12 named pages. Use ui.text(text), ui.heading(text), ui.mono(text), ui.badge(text, hot?), ui.row(children), ui.stack(children), ui.card(children), ui.table(columnNames, rows) with up to eight columns, ui.input(id, {placeholder, initial, multiline, keep}) and ui.button(label, action, args, kind). Button kinds are plain, primary and ghost. Inputs have unique ids per page. Use initial to prefill an editable value. Untouched fields use that value, including on app_press. Use keep for search terms you want to retain after a successful edit. A button calls update with its own action and args and the page's text fields. Only data returned by update is saved. Keep private data out of the view and its button arguments. For a person-initiated CSV download use ui.csv(label, action, args) and export(data, action, args, ctx). Return {columns = {"Name"}, rows = {{"Lea"}}}. Use text, number or boolean cells. Only the person picks a file destination. Limit the view to 512 pieces, 12 levels, 12 fields per page and 32 KiB. Page large lists. Keep data under 256 KiB.
 
-Call app_press to use an existing button. Count pages and buttons from 1 in display order, including nested buttons. Refresh app_read after a stale edit. app_revert selects the previous code and keeps the current data.
+Call app_press to use an existing button. Count pages and buttons from 1 in display order, including nested buttons. Refresh app_read after a stale button press. app_revert selects the previous code and keeps the current data.
 ]==]
 
 local example = {
@@ -78,7 +85,7 @@ return {
 		object({ request = request, files = strings, summary = text }, { "request", "files", "summary" }),
 		object({ submitted = {type="boolean"} }, { "submitted" })),
 	review = command("review",
-		"Read the proposal for an app handoff you sent. Inspect change.files. If outdated is false, preview change using app_test before publishing.",
+		"Read the proposal for an app handoff you sent. Compare change.files with workspace_read. Merge approved edits into the current draft, then save, test and publish.",
 		object({ key = author.key }, { "key" }),
 		object({ summary = text, outdated = {type="boolean"}, change = candidate }, { "summary", "outdated", "change" })),
 	guide = {
@@ -88,13 +95,13 @@ return {
 		call = function() return { guide = guide, example = example } end,
 	},
 	list = command("list", "List your installed applications and their current targets.", empty, { type = "array", items = listing }),
-	read = command("read", "Read one of your apps. Returns { app, files, data }. Use app.target for edits.",
+	read = command("read", "Read published files, app.target and current records. Use workspace_read for editable files, including unpublished changes.",
 		object({ app = id }, { "app" }), object({ app = published, files = strings, data = {} }, { "app", "files", "data" })),
 	test = command("test",
 		"Run the tests and preview the view without installing an app. Include base to preview against your current data.",
 		candidate, object({ view = { type = "object" }, tests = { type = "array", items = { type = "object" } } }, { "view", "tests" })),
 	publish = command("publish",
-		"Test and install a complete Luau app. Call app_guide for the contract. Supply base only for updates. Returns the live app.",
+		"Test and install a complete Luau app. After editing a draft, pass the change returned by workspace_save. Keep its base for updates.",
 		candidate, published),
 	press = command("press",
 		"Press a visible app button by its one-based page and button positions. Supply text fields by id.",

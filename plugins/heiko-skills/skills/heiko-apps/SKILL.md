@@ -9,30 +9,26 @@ Start with the task the person wants to do again. Use their words for the page, 
 
 ## Look before publishing
 
-Call `tools.app_list({})` in Codemode. If an app already covers the task, call `tools.app_read({app = id})`. Keep the existing data and write a test for the requested change. The returned `files` map contains the whole program and tests.
+Use `tools.app_list({})` for installed apps and `tools.workspace_list({})` for all app folders, including unpublished work. If an app already covers the task, inspect the published files, target and records with `tools.app_read({app = id})`. Keep existing records and write a test for the requested change.
 
-For a new app, call `tools.app_guide({})`. It gives the current interface, limits, and a tested example. Adapt its files in memory before publishing. This is how to install the example when the person actually wants a notebook.
-
-```luau
-local starter = tools.app_guide({}).example
-local installed = tools.app_publish(starter)
-return { title = installed.view.title, pages = #installed.view.pages }
-```
-
-An app needs no repository. Its short lowercase id stays fixed. The title in its view becomes a link in the agent’s workspace.
+For a new app, `tools.app_guide({})` gives the interface, limits and a notebook example. An app needs no repository. Its short lowercase id stays fixed. The title in its view becomes a link in the agent’s workspace.
 
 ## Resume an edit
 
-`workspace_list({})` includes unpublished apps. Read `local draft = tools.workspace_read({app = id})` to pick up another session’s work or an edit made directly on disk. Its `change.files` contains the editable source. `app_read` always returns the published version and current records.
+In Codemode, start from the workspace to pick up another session’s work or a change made directly on disk. Edit the complete file set, keeping unrelated files and tests. Save further edits to an unpublished draft **before publishing**. Heiko refuses to replace unpublished files with a different proposal.
 
 ```luau
-local draft = tools.workspace_read({ app = "customers" })
--- Edit draft.change.files and call workspace_save(draft) to pause here.
-local checked = tools.app_test(draft.change)
-return { pages = #checked.view.pages, tests = checked.tests }
+local draft = tools.workspace_read({ app = "notes" })
+-- For example, rename an existing notebook, keeping the rest of its draft.
+local files = draft.change.files
+files["app.luau"] = files["app.luau"]:gsub('title = "Notes"', 'title = "Calls"', 1)
+local saved = tools.workspace_save(draft)
+local checked = tools.app_test(saved.change)
+assert(checked.view.title == "Calls")
+return tools.app_publish(saved.change)
 ```
 
-Publish `draft.change` when the intended work is ready. Re-read if either the draft or live copy changed. Preserve edits the person made.
+To pause, stop after saving. Saving leaves the live app running. To publish a draft without further edits, test and publish the `change` returned by a fresh `workspace_read`.
 
 ## Write the program
 
@@ -58,9 +54,7 @@ Export every matching page. Label the action when a filter is active. Keep the e
 
 Place tests in `tests/<name>.luau`. Require the app with `require("app")` and use `require("heiko").test`. Exercise a real change and an invalid edit. Include an existing record when testing a replacement.
 
-Use `tools.app_test({ app = id, files = files, base = version })` to run tests and preview the view. It leaves the workspace unchanged. Omit the base for a new app.
-
-Publish the complete file set. For an edit, pass `base = current.app.target.version`. A failure leaves the current program and records in place. If someone edited a record in the meantime, read the latest version and reapply your change.
+Use `tools.app_test(saved.change)` to preview the app against current records. Keep the stamp, app and base from the workspace read. A new app has no base. If saving, testing or publishing reports a conflict, read the workspace again, compare with the current app and merge your changes into the fresh draft. Save, retest and publish its returned change. Replacing only the stamp or base risks losing someone’s edits.
 
 `tools.app_press` takes the current target and one-based page and button numbers. Count buttons in reading order, including table cells. Use the returned target for the next press. A press changes real records. Use the package tests for experiments.
 
@@ -81,7 +75,7 @@ return tools.agent_handoff({
 
 As the assignee, read the local issue. Pass the event’s `request` to `tools.app_checkout({request = request})`. Edit the returned `files` in memory. Include a test using invented data. Submit one proposal using `tools.app_propose({request = request, files = files, summary = "Export one note per row"})`. It runs against fresh data. The owner gets a proposal event. An identical retry is safe.
 
-As the owner, inspect `tools.app_review({key = "export-notes"})`. Check the code, criteria and tests. When `outdated` is true, the program changed after the handoff. Reconcile the files with the latest version. Otherwise preview `review.change` with `tools.app_test`. This uses a copy of the latest records, including edits made during the handoff. Publish the reviewed change with `tools.app_publish(review.change)` when ready.
+As the owner, inspect `tools.app_review({key = "export-notes"})`. Check the code, criteria and tests. When `outdated` is true, the published program changed after the handoff. Even a current proposal can miss unpublished edits. Compare `review.change.files` with the latest workspace and merge approved edits into the draft. Save, test against current records and publish as above.
 
 ## Worked example
 
@@ -89,8 +83,14 @@ The customers example includes a customer list, sales pipeline, and daily follow
 
 ```luau
 local example = tools.skill_example({ name = "heiko-apps", example = "customers" })
-local installed = tools.app_publish({ app = "customers", files = example.files })
+local draft = tools.workspace_read({ app = "customers" })
+assert(not draft.change.base and not next(draft.change.files), "Resume the existing tracker instead")
+draft.change.files = example.files
+local saved = tools.workspace_save(draft)
+local preview = tools.app_test(saved.change)
+assert(#preview.view.pages == 3)
+local installed = tools.app_publish(saved.change)
 return { title = installed.view.title, pages = #installed.view.pages }
 ```
 
-This starts an empty tracker. Use `app_read` to edit an existing one. The example stays unchanged when you edit your copy.
+This starts an empty tracker. Resume an existing tracker with `workspace_read`. The example stays unchanged when you edit your copy.
