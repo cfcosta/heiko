@@ -205,6 +205,10 @@ impl Roster {
 }
 
 impl Directory for Roster {
+    fn settings(&self, id: AgentId) -> Option<Settings> {
+        self.settings(id)
+    }
+
     fn lookup(&self, id: AgentId) -> Option<Identity> {
         self.0
             .book

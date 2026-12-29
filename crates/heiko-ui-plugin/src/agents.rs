@@ -190,6 +190,7 @@ pub struct Identity {
 /// actor through the invocation's scoped services.
 pub trait Directory: Send + Sync {
     fn lookup(&self, id: AgentId) -> Option<Identity>;
+    fn settings(&self, id: AgentId) -> Option<Settings>;
     fn named(&self, name: &AgentName) -> Option<Identity>;
     fn list(&self) -> Vec<Identity>;
 }

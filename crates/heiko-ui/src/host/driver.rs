@@ -484,8 +484,19 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
         } => {
             start_for_plugin(host, owner, text, issue, Answer::new(done), out);
         }
-        conversations::Ask::Steer { run, text, done } => {
-            let model = host.choice_of(&run);
+        conversations::Ask::Steer {
+            owner,
+            run,
+            text,
+            done,
+        } => {
+            let model = match host.conversation_choice(owner, Some(&run)) {
+                Ok(model) => model,
+                Err(error) => {
+                    let _ = done.send(Err(error));
+                    return;
+                }
+            };
             submit(
                 host,
                 run,
@@ -509,12 +520,12 @@ fn start_for_plugin(
     done: Answer<RunId>,
     out: &OutTx,
 ) {
-    let model = host.default_choice();
     let (titler, prompt, failed) = (host.clone(), text.clone(), done.clone());
     spawn_host_job(
         host,
         out,
         async move |host| {
+            let model = host.conversation_choice(owner, None)?;
             host.start_scoped(Prompt::new(text), &model, &owner, None, issue)
                 .await
         },

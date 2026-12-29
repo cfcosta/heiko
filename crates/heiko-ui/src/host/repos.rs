@@ -253,7 +253,7 @@ impl Host {
         record: SessionOrigin,
     ) -> anyhow::Result<RunView> {
         let id = uuid::Uuid::now_v7().to_string();
-        let model = self.default_model();
+        let model = self.conversation_choice(record.owner, None)?.model;
         self.store
             .create_run(&heiko_store::NewRun {
                 id: &id,

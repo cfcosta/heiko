@@ -32,6 +32,7 @@ pub(super) enum Ask {
     },
     /// The person's `text` said to `run`.
     Steer {
+        owner: OwnerId,
         run: RunId,
         text: String,
         done: oneshot::Sender<anyhow::Result<()>>,
@@ -156,7 +157,13 @@ impl Conversations for HostConversations {
                 session.origin.owner == owner,
                 "This session belongs to another owner"
             );
-            self.ask(move |done| Ask::Steer { run, text, done }).await
+            self.ask(move |done| Ask::Steer {
+                owner: session.origin.owner,
+                run,
+                text,
+                done,
+            })
+            .await
         })
     }
 }

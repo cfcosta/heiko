@@ -284,6 +284,29 @@ impl Host {
             .ok_or_else(|| anyhow::anyhow!("No registered agent {id}"))
     }
 
+    /// Plugin messages have no composer selection. Resolve an agent's
+    /// current preference even when its chat predates a settings change.
+    pub(super) fn conversation_choice(
+        &self,
+        owner: OwnerId,
+        run: Option<&RunId>,
+    ) -> anyhow::Result<ModelChoice> {
+        let OwnerId::Agent(id) = owner else {
+            return Ok(run.map_or_else(
+                || self.default_choice(),
+                |run| self.choice_of(run),
+            ));
+        };
+        let settings = self
+            .agent_directory()
+            .and_then(|directory| directory.settings(id))
+            .ok_or_else(|| anyhow::anyhow!("No registered agent {id}"))?;
+        Ok(ModelChoice::new(
+            settings.model_in(&self.plugin_model().models()),
+            Effort::Exact(settings.effort),
+        ))
+    }
+
     /// This host's conversations, as plugins' host halves drive them
     /// (ADR 0037).
     pub fn conversations(&self) -> Arc<dyn heiko_ui_plugin::Conversations> {

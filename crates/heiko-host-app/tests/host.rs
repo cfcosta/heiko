@@ -3111,6 +3111,8 @@ fn plugin_starts_stay_with_the_owner_and_never_acquire_a_default_checkout() {
     host.detach();
 }
 
+mod agent_choice;
+
 /// The plugin service must deliver messages even when nobody drains the UI.
 #[test]
 fn plugin_steering_reaches_idle_and_live_sessions_without_a_frontend() {
