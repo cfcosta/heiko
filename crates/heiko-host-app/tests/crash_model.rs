@@ -255,6 +255,10 @@ impl Backend for FusedStore {
         self.inner.interrupt_running().await
     }
 
+    async fn interrupted_sessions(&self) -> heiko_store::Result<Vec<String>> {
+        self.inner.interrupted_sessions().await
+    }
+
     async fn set_title(
         &self,
         run: &str,

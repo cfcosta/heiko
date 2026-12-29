@@ -1042,6 +1042,16 @@ impl StoreMachine {
             .map(|run| run.id)
             .collect();
         assert_eq!(recent, model.recent_sessions(), "history");
+        let interrupted: Vec<_> = model
+            .runs
+            .iter()
+            .filter(|(_, run)| {
+                run.origin.is_some()
+                    && run.completion == Some(Completion::Interrupted {})
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        assert_eq!(store.interrupted_sessions().await.unwrap(), interrupted);
         // From each time a write or a run was stamped with on, and a
         // millisecond after it, so each boundary is crossed exactly.
         let mut stamps: Vec<u64> = model

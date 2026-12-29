@@ -17,6 +17,8 @@ CREATE TABLE IF NOT EXISTS runs (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS runs_by_owner ON runs (owner, id) WHERE owner IS NOT NULL;
 CREATE INDEX IF NOT EXISTS sessions_by_activity ON runs (updated_at DESC, id DESC) WHERE owner IS NOT NULL;
+CREATE INDEX IF NOT EXISTS interrupted_sessions ON runs (id)
+  WHERE owner IS NOT NULL AND completion = '{"status":"interrupted"}';
 
 -- kind: message, or
 --   context: a context rewrite by `plugin`; the transcript restarts after it

@@ -404,6 +404,10 @@ pub trait Backend: Debug + Send + Sync {
     /// run starts. When they were last active stays as it was.
     async fn interrupt_running(&self) -> Result<Vec<String>>;
 
+    /// Sorted IDs of host sessions still interrupted, including earlier
+    /// restarts. Unclaimed reservations and standalone runs are excluded.
+    async fn interrupted_sessions(&self) -> Result<Vec<String>>;
+
     /// Names the run `title`, in place of any name it had.
     async fn set_title(&self, run: &str, title: &str) -> Result<()>;
 

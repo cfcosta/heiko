@@ -44,23 +44,18 @@ impl Host {
         let Some(tracker) = self.tracker() else {
             return;
         };
-        let runs = match self.store.retained_runs().await {
+        let runs = match self.store.interrupted_sessions().await {
             Ok(runs) => runs,
             Err(error) => {
                 eprintln!("Cannot check interrupted assignments: {error}");
                 return;
             }
         };
-        for row in runs {
-            if row.origin.is_none()
-                || row.completion != Some(Completion::Interrupted {})
-            {
-                continue;
-            }
+        for id in runs {
             if let Err(error) =
-                self.restore_assignment(tracker.as_ref(), &row).await
+                self.restore_assignment(tracker.as_ref(), &id).await
             {
-                eprintln!("Cannot restore {}'s assignment: {error:#}", row.id);
+                eprintln!("Cannot restore {id}'s assignment: {error:#}");
             }
         }
     }
@@ -68,13 +63,13 @@ impl Host {
     async fn restore_assignment(
         &self,
         tracker: &dyn Tracker,
-        row: &heiko_store::RunRecord,
+        id: &str,
     ) -> anyhow::Result<()> {
-        let record = HostRecord::for_run(&self.store, row).await?;
+        let record = HostRecord::load(&self.store, id).await?;
         let Some(issue) = record.issue else {
             return Ok(());
         };
-        let run = RunId(row.id.as_str().into());
+        let run = RunId(id.into());
         let owner = &record.origin.owner;
         if let Some(head) = tracker.lookup(owner, &issue).await?
             && !head.runs.contains(&run)

@@ -43,6 +43,7 @@ pub enum StoreOp {
     Records,
     FinishRun,
     InterruptRunning,
+    InterruptedSessions,
     SetTitle,
     SetPublication,
     Publications,
@@ -307,6 +308,11 @@ impl Backend for FaultyStore {
     async fn interrupt_running(&self) -> Result<Vec<String>> {
         self.check(StoreOp::InterruptRunning)?;
         self.inner.interrupt_running().await
+    }
+
+    async fn interrupted_sessions(&self) -> Result<Vec<String>> {
+        self.check(StoreOp::InterruptedSessions)?;
+        self.inner.interrupted_sessions().await
     }
 
     async fn set_title(&self, run: &str, title: &str) -> Result<()> {

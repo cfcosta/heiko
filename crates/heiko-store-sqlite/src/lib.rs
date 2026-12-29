@@ -682,6 +682,18 @@ impl Backend for SqliteStore {
         Ok(ids)
     }
 
+    async fn interrupted_sessions(&self) -> Result<Vec<String>> {
+        let interrupted = serde_json::to_string(&Completion::Interrupted {})?;
+        sqlx::query_scalar!(
+            r#"SELECT id AS "id!: String" FROM runs
+               WHERE owner IS NOT NULL AND completion = ?1 ORDER BY id"#,
+            interrupted,
+        )
+        .fetch_all(&self.reader)
+        .await
+        .map_err(database)
+    }
+
     async fn set_title(&self, run: &str, title: &str) -> Result<()> {
         let updated = sqlx::query!(
             "UPDATE runs SET title = ?2 WHERE id = ?1",

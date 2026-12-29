@@ -698,6 +698,9 @@ impl Backend for Flaky {
     async fn interrupt_running(&self) -> heiko_store::Result<Vec<String>> {
         self.track(self.inner.interrupt_running()).await
     }
+    async fn interrupted_sessions(&self) -> heiko_store::Result<Vec<String>> {
+        self.track(self.inner.interrupted_sessions()).await
+    }
     async fn set_title(
         &self,
         run: &str,
