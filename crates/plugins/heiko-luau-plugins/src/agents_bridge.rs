@@ -44,6 +44,14 @@ mod tests {
                 "agents_send",
                 json!({"from":"admin","to":"review","text":"ping"}),
             ),
+            (
+                "agents_program",
+                json!({"op":"read","agent":"someone-else"}),
+            ),
+            (
+                "agents_program",
+                json!({"op":"publish","files":{"src/agent.luau":"return {}"},"servers":["private"]}),
+            ),
             ("agents_app", json!({"op":"list","agent":"someone-else"})),
             ("agents_app", json!({"op":"read","app":"../other"})),
             (

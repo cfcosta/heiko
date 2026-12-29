@@ -24,10 +24,10 @@ use tokio_util::sync::CancellationToken;
 use super::{
     DESCRIBE_LIMIT,
     Registry,
-    Rejection,
     Revision,
     Source,
     package::Package,
+    rejected,
 };
 
 // Keep a single agent's catalog bounded even if authored code returns
@@ -154,19 +154,6 @@ impl<'a> Runtime<'a> {
             "The rendered app exceeds 32 KiB"
         );
         serde_json::from_value(value).context("Invalid app view")
-    }
-}
-
-fn rejected(failure: Rejection) -> anyhow::Error {
-    let test = failure.tests.iter().find(|t| !t.passed);
-    match test {
-        Some(t) => anyhow::anyhow!(
-            "{}: {}: {}",
-            failure.error,
-            t.name,
-            t.error.as_deref().unwrap_or("test failed")
-        ),
-        None => anyhow::Error::msg(failure.error),
     }
 }
 

@@ -1,0 +1,362 @@
+//! A publication is based on the exact selection the author read. No
+//! inbox lock is held during compilation, testing or archive writes.
+
+use anyhow::{Context, ensure};
+use heiko_ui_plugin::{
+    agents::{
+        AgentId,
+        Directory,
+        Identity,
+        PollSource,
+        TriggerKind,
+        authored::{Command, Edition, Files, Program as AgentEntry},
+        mcp_namespace,
+    },
+    luau::MANIFEST,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::{
+    Declared,
+    Live,
+    Package,
+    Passed,
+    Program,
+    Read,
+    Registry,
+    Rejection,
+    Revision,
+    Selection,
+    Version,
+    add_version,
+    failure_event,
+    rejected,
+};
+
+/// Removing the first program is itself a versioned change. Otherwise
+/// an author who saw the original empty slot could overwrite a revert.
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize,
+)]
+pub(super) enum History {
+    #[default]
+    New,
+    Installed {
+        version: Edition,
+        code: Revision,
+        previous: Option<Revision>,
+    },
+    Removed {
+        version: Edition,
+        previous: Revision,
+    },
+}
+
+impl History {
+    pub(super) fn current(self) -> Option<Revision> {
+        match self {
+            Self::Installed { code, .. } => Some(code),
+            _ => None,
+        }
+    }
+
+    fn version(self) -> Option<Edition> {
+        match self {
+            Self::New => None,
+            Self::Installed { version, .. } | Self::Removed { version, .. } => {
+                Some(version)
+            }
+        }
+    }
+
+    fn expect(self, base: Option<Edition>) -> anyhow::Result<()> {
+        ensure!(
+            self.version() == base,
+            "The agent program changed. Read it again before editing."
+        );
+        Ok(())
+    }
+
+    fn summary(self) -> Value {
+        let mut value = json!({"installed":self.current().is_some()});
+        if let Some(version) = self.version() {
+            value["version"] = json!(version);
+        }
+        value
+    }
+}
+
+pub(super) enum Change {
+    Install(Version, Live),
+    Remove,
+    Reject(Rejection),
+}
+
+impl Change {
+    pub(super) fn apply(self, read: &mut Read) {
+        match self {
+            Self::Reject(failure) => {
+                if read.live().is_none() {
+                    read.program = Program::Broken(failure.error.clone());
+                }
+                add_version(&mut read.versions, failure.version());
+            }
+            Self::Install(version, live) => {
+                for old in &mut read.versions {
+                    old.live = false;
+                }
+                add_version(&mut read.versions, version);
+                read.program = Program::Installed(live);
+            }
+            Self::Remove => {
+                for old in &mut read.versions {
+                    old.live = false;
+                }
+                read.program = Program::None;
+            }
+        }
+    }
+}
+
+pub(super) struct Edit {
+    registry: Registry,
+    profile: Identity,
+    before: Selection,
+}
+
+impl Edit {
+    pub(super) async fn begin(
+        registry: &Registry,
+        id: AgentId,
+    ) -> anyhow::Result<Self> {
+        let profile = registry.0.roster.lookup(id).context("Unknown agent")?;
+        let before = registry
+            .0
+            .store
+            .read(id, |kept| kept.definition.clone())
+            .await?;
+        Ok(Self {
+            registry: registry.clone(),
+            profile,
+            before,
+        })
+    }
+
+    /// Finish a started commit even when the author closes the chat.
+    async fn commit(
+        self,
+        after: Selection,
+        change: Change,
+    ) -> anyhow::Result<()> {
+        let Self {
+            registry,
+            profile,
+            before,
+        } = self;
+        let id = profile.id;
+        tokio::spawn(async move {
+            let slot = registry.0.store.slot(id);
+            let _guard = slot.publishing.lock().await;
+            registry
+                .0
+                .store
+                .transact(id, |kept| {
+                    ensure!(
+                        kept.definition == before,
+                        "Agent program changed during testing"
+                    );
+                    if let Change::Reject(failure) = &change
+                        && before.rejected.as_ref().map(|last| last.revision)
+                            != Some(failure.revision)
+                    {
+                        kept.enqueue(failure_event(
+                            &failure.version(),
+                            registry.0.clock.now(),
+                        ));
+                    }
+                    kept.definition = after;
+                    Ok(())
+                })
+                .await?;
+            let mut read = registry
+                .0
+                .agents
+                .read()
+                .expect("not poisoned")
+                .get(&id)
+                .cloned()
+                .unwrap_or_default();
+            change.apply(&mut read);
+            registry.show(id, read);
+            Ok(())
+        })
+        .await?
+    }
+
+    pub(super) async fn reject(
+        self,
+        failure: Rejection,
+    ) -> anyhow::Result<Version> {
+        let version = failure.version();
+        let selection = Selection {
+            history: self.before.history,
+            rejected: Some(failure.clone()),
+        };
+        self.commit(selection, Change::Reject(failure)).await?;
+        Ok(version)
+    }
+
+    pub(super) async fn publish(
+        self,
+        package: Package<Passed>,
+        declared: Declared,
+    ) -> anyhow::Result<(History, Version)> {
+        package.save(&self.registry).await?;
+        let code = package.revision();
+        let previous = match self.before.history {
+            History::Installed {
+                code: active,
+                previous,
+                ..
+            } if active == code => previous,
+            history => history.current(),
+        };
+        let history = History::Installed {
+            version: Edition::fresh(),
+            code,
+            previous,
+        };
+        let (version, live) = package.agent(declared);
+        self.commit(
+            Selection {
+                history,
+                rejected: None,
+            },
+            Change::Install(version.clone(), live),
+        )
+        .await?;
+        Ok((history, version))
+    }
+
+    async fn files(&self) -> anyhow::Result<Value> {
+        let history = self.before.history;
+        let mut view = history.summary();
+        let mut files = if let Some(code) = history.current() {
+            Package::open(&self.registry, code).await?.stage
+        } else {
+            Default::default()
+        };
+        files.remove(MANIFEST);
+        view["files"] = json!(files);
+        view["servers"] = json!(self.profile.servers);
+        Ok(view)
+    }
+
+    /// The host may install a network integration. An agent can always
+    /// write local behavior, and can only use its granted servers for
+    /// background requests. The MCP host resolves the grant again at call time.
+    async fn prepare(
+        &self,
+        package: Package<super::Source>,
+    ) -> anyhow::Result<(Package<Passed>, Declared)> {
+        let (package, declared) =
+            self.registry.try_package(package).await.map_err(rejected)?;
+        for trigger in &declared.triggers {
+            let allowed = match &trigger.kind {
+                TriggerKind::Schedule(_)
+                | TriggerKind::Command { .. }
+                | TriggerKind::Message => true,
+                TriggerKind::Mcp(resource) => {
+                    self.profile.servers.contains(&resource.server)
+                }
+                TriggerKind::Poll(poll) => match &poll.poll {
+                    PollSource::Tool { name, .. } => {
+                        self.profile.servers.iter().any(|server| {
+                            name.strip_prefix(&mcp_namespace(server))
+                                .is_some_and(|suffix| suffix.starts_with("__"))
+                        })
+                    }
+                    PollSource::Http(_) => false,
+                },
+                TriggerKind::Stream(_) => false,
+            };
+            ensure!(
+                allowed,
+                "No granted connection for trigger '{}'. Use a server returned by program_read.",
+                trigger.name
+            );
+        }
+        Ok((package, declared))
+    }
+
+    fn source(
+        &self,
+        files: Files<AgentEntry>,
+    ) -> anyhow::Result<Package<super::Source>> {
+        Package::new(files.package(self.profile.name.as_str()))
+    }
+
+    async fn revert(self, version: Edition) -> anyhow::Result<History> {
+        let history = self.before.history;
+        history.expect(Some(version))?;
+        match history {
+            History::New => anyhow::bail!("No program to revert"),
+            History::Installed {
+                previous: Some(code),
+                ..
+            }
+            | History::Removed { previous: code, .. } => {
+                let source = Package::open(&self.registry, code).await?;
+                let (passed, declared) = self.prepare(source).await?;
+                self.publish(passed, declared)
+                    .await
+                    .map(|(history, _)| history)
+            }
+            History::Installed { code, .. } => {
+                let history = History::Removed {
+                    version: Edition::fresh(),
+                    previous: code,
+                };
+                self.commit(
+                    Selection {
+                        history,
+                        rejected: None,
+                    },
+                    Change::Remove,
+                )
+                .await?;
+                Ok(history)
+            }
+        }
+    }
+}
+
+impl Registry {
+    pub(crate) async fn program_command(
+        &self,
+        id: AgentId,
+        command: Command,
+    ) -> anyhow::Result<Value> {
+        let edit = Edit::begin(self, id).await?;
+        match command {
+            Command::Read {} => edit.files().await,
+            Command::Test { files } => {
+                let (package, declared) =
+                    edit.prepare(edit.source(files)?).await?;
+                let triggers: Vec<_> =
+                    declared.triggers.iter().map(|t| &t.name).collect();
+                Ok(json!({"tests":package.stage.tests,"triggers":triggers}))
+            }
+            Command::Publish { base, files } => {
+                edit.before.history.expect(base)?;
+                let (package, declared) =
+                    edit.prepare(edit.source(files)?).await?;
+                Ok(edit.publish(package, declared).await?.0.summary())
+            }
+            Command::Revert { version } => {
+                Ok(edit.revert(version).await?.summary())
+            }
+        }
+    }
+}

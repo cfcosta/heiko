@@ -2541,3 +2541,201 @@ fn a_new_agent_can_build_and_use_every_example_from_the_apps_skill() {
     }
     assert_ne!(count, 0);
 }
+
+#[test]
+fn an_agent_tests_and_revises_its_own_program_across_sessions() {
+    let f = Fixture::with(QUIET);
+    let author = block_on_io(f.agents.roster().create(
+        "writer".to_owned().try_into().unwrap(),
+        "Plan each day".to_owned().try_into().unwrap(),
+        [].into(),
+        Settings::default(),
+    ))
+    .unwrap();
+    let owner = author.name.as_str();
+    let version: Value = script(
+        &f,
+        owner,
+        r#"
+local files = tools.program_guide({}).example
+local tested = tools.program_test({files=files})
+assert(#tested.tests == 1 and tested.tests[1].passed)
+assert(not tools.program_read({}).installed)
+local published=tools.program_publish({files=files})
+assert(published.installed)
+return published
+"#,
+    );
+    let version = version["version"].clone();
+    let read = block_on_io(f.restarted().overview());
+    let triggers = &read.owner(author.id.scope()).unwrap().triggers;
+    assert_eq!(triggers.len(), 2);
+    assert_eq!(triggers[1].name, "morning");
+    let before = triggers[1].kind.clone();
+    let later: Value = script(
+        &f,
+        owner,
+        r#"
+local program=tools.program_read({})
+local files=program.files
+assert(files["heiko.toml"]==nil)
+files["src/agent.luau"]=files["src/agent.luau"]:gsub("08:30","09:15")
+return tools.program_publish({base=program.version,files=files})
+"#,
+    );
+    let later = later["version"].clone();
+    assert_ne!(version, later);
+    assert!(
+        call_as(&f, owner, "program_revert", json!({"version":version}))
+            .unwrap_err()
+            .contains("changed")
+    );
+    let updated = block_on_io(f.agents.overview());
+    assert_ne!(
+        updated.owner(author.id.scope()).unwrap().triggers[1].kind,
+        before
+    );
+    let restored: Value = script(
+        &f,
+        owner,
+        "local p=tools.program_read({}) return tools.program_revert({version=p.version})",
+    );
+    assert_ne!(restored["version"], version);
+    let reopened = f.restarted();
+    assert_eq!(
+        block_on_io(reopened.overview())
+            .owner(author.id.scope())
+            .unwrap()
+            .triggers[1]
+            .kind,
+        before
+    );
+    block_on_io(reopened.tick());
+    f.clock.advance(1800);
+    block_on_io(reopened.tick());
+    f.clock.advance(30);
+    block_on_io(reopened.tick());
+    let turns = f.turns();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].actor.id, author.id);
+    assert_eq!(heard(&turns[0])[0].0, "morning");
+}
+
+#[test]
+fn a_first_install_can_be_undone_without_reopening_the_original_edit() {
+    let f = Fixture::with(QUIET);
+    block_on_io(f.agents.roster().create(
+        "fresh".to_owned().try_into().unwrap(),
+        "Before and after".to_owned().try_into().unwrap(),
+        [].into(),
+        Settings::default(),
+    ))
+    .unwrap();
+    let removed: Value = script(
+        &f,
+        "fresh",
+        r#"
+local files=tools.program_guide({}).example
+local installed=tools.program_publish({files=files})
+return tools.program_revert({version=installed.version})
+"#,
+    );
+    assert_eq!(removed["installed"], false);
+    let input = json!({"files":{"src/agent.luau":QUIET}});
+    assert!(
+        call_as(&f, "fresh", "program_publish", input)
+            .unwrap_err()
+            .contains("changed")
+    );
+    let current: Value = script(&f, "fresh", "return tools.program_read({})");
+    assert_eq!(current["version"], removed["version"]);
+    assert_eq!(current["installed"], false);
+}
+
+#[test]
+fn a_program_cannot_grant_itself_a_connection_or_overwrite_the_host_manifest() {
+    let f = Fixture::with(QUIET);
+    for (source, message) in [
+        (
+            r#"return require("heiko").agent {triggers={watch={mcp={server="private",uri="ci://job"}}}}"#,
+            "No granted connection",
+        ),
+        (
+            r#"return require("heiko").agent {triggers={watch={stream={sse="https://example.com/feed"},parse=function(x) return x end}}}"#,
+            "No granted connection",
+        ),
+    ] {
+        let error = call_as(
+            &f,
+            "greet",
+            "program_test",
+            json!({"files":{"src/agent.luau":source}}),
+        )
+        .unwrap_err();
+        assert!(error.contains(message), "{error}");
+    }
+    assert!(call_as(&f,"greet","program_test",json!({"files":{"src/agent.luau":QUIET,"heiko.toml":"name = 'other'"}})).is_err());
+    let bad = json!({"files":{"src/agent.luau":QUIET,"tests/fail.luau":r#"require("heiko").test.case("broken",function() error("not ready") end)"#}});
+    let error = call_as(&f, "greet", "program_test", bad).unwrap_err();
+    assert!(error.contains("not ready"), "{error}");
+    assert_eq!(f.agent().queued, 0);
+}
+
+#[test]
+fn a_self_authored_poll_only_wakes_its_owner_on_a_new_failing_check() {
+    let mut f = Fixture::with(QUIET);
+    let profile = block_on_io(f.agents.roster().create(
+        "monitor".to_owned().try_into().unwrap(),
+        "Watch builds".to_owned().try_into().unwrap(),
+        ["build-ci".to_owned()].into(),
+        Settings::default(),
+    ))
+    .unwrap();
+    let tool = "mcp__build_ci__checks";
+    let script = r#"
+local program = tools.program_read({})
+assert(program.servers[1]=="build-ci")
+local files={
+    ["src/agent.luau"]=[==[
+local heiko=require("heiko")
+return heiko.agent {triggers={
+    inbox={message=true},
+    build={
+        poll={tool="mcp__build_ci__checks",args={state="open"}},
+        every="15m",
+        items=function(response)
+            local failures={}
+            for _, check in response.checks do
+                if check.failed then table.insert(failures,check) end
+            end
+            return failures
+        end,
+        key="id"
+    }
+}}
+]==]}
+return tools.program_publish({files=files})
+"#;
+    let installed: Value = self::script(&f, "monitor", script);
+    assert_eq!(installed["installed"], true);
+    f.agents = f.restarted();
+    for (offset, failed) in [(0, false), (900, true), (1800, true)] {
+        f.clock.set(MONDAY_EIGHT + offset);
+        f.host.answer(
+            tool,
+            Ok(json!({"checks":[{"id":"build-7","failed":failed}]})),
+        );
+        f.tick();
+        f.clock.advance(30);
+        f.tick();
+        assert_eq!(f.turns().len(), usize::from(failed));
+    }
+    let calls = f.host.called.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert!(calls.iter().all(|(actor, name, args)| *actor == profile.id
+        && name == tool
+        && args["state"] == "open"));
+    let turns = f.turns();
+    assert_eq!(turns[0].actor.id, profile.id);
+    assert!(heard(&turns[0])[0].1.contains("build-7"));
+}

@@ -751,6 +751,7 @@ end
 
 local AGENT_DEFAULTS = {
 	app = function() error("Supply the app handler for this test") end,
+    program = function() error("Supply the program handler for this test") end,
 	notify = function() return { ok = true } end,
 	ask = function() return { id = "ask_1" } end,
 	waiting = function() return array({}) end,

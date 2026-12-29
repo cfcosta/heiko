@@ -73,6 +73,7 @@ impl From<Identity> for SessionOwner {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     App(apps::Command),
+    Program(authored::Command),
     Notify {
         text: String,
     },
@@ -101,6 +102,12 @@ pub enum Command {
     Unschedule {
         name: String,
     },
+}
+
+/// Canonical namespace of a configured MCP server. Tool lookup still
+/// resolves against the connections granted to the current agent.
+pub fn mcp_namespace(server: &str) -> String {
+    format!("mcp__{}", server.replace('-', "_"))
 }
 
 /// Authority for one agent's MCP connections, issued by the host. It

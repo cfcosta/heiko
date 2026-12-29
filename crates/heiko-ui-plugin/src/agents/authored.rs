@@ -110,6 +110,24 @@ impl<E: Entry> Files<E> {
     }
 }
 
+/// A version is the receipt for one activation, not a hash of its files.
+/// Reverting and republishing identical source invalidate stale edits.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Read {},
+    Test {
+        files: Files<Program>,
+    },
+    Publish {
+        base: Option<Edition>,
+        files: Files<Program>,
+    },
+    Revert {
+        version: Edition,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

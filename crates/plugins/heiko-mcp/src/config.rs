@@ -455,7 +455,7 @@ impl ServerConfig {
     }
 
     pub fn namespace(&self) -> String {
-        format!("mcp__{}", self.name.replace('-', "_"))
+        crate::names::namespace(&self.name)
     }
 
     /// The entry as the format writes it, defaults left out; `None` for

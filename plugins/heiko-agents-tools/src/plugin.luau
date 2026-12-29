@@ -23,13 +23,19 @@ local KEY = {
 }
 
 local apps = require("apps")
+local program = require("program")
 
 return heiko.plugin({
 	audience = "agent",
 	uses = { agents = true },
 
 	tools = {
-		app_guide = apps.guide,
+		program_guide = program.guide,
+        program_read = program.read,
+        program_test = program.test,
+        program_publish = program.publish,
+        program_revert = program.revert,
+        app_guide = apps.guide,
 		app_list = apps.list,
 		app_read = apps.read,
 		app_publish = apps.publish,

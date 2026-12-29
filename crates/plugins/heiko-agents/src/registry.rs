@@ -9,7 +9,6 @@ use std::{
     time::Duration,
 };
 
-use anyhow::ensure;
 use heiko_ui_plugin::{
     agents::{AgentId, Directory},
     luau::{CompiledPackage, LuauPackages},
@@ -34,6 +33,8 @@ const DESCRIBE_LIMIT: Duration = Duration::from_secs(2);
 pub const VERSION_TRIGGER: &str = crate::ENTRY;
 
 mod apps;
+mod program;
+use program::{Change, Edit, History};
 mod package;
 pub use package::Source;
 use package::{Package, Passed, Revision};
@@ -44,6 +45,19 @@ struct Rejection {
     summary: String,
     tests: Vec<TestResult>,
     error: String,
+}
+
+fn rejected(failure: Rejection) -> anyhow::Error {
+    let test = failure.tests.iter().find(|t| !t.passed);
+    match test {
+        Some(t) => anyhow::anyhow!(
+            "{}: {}: {}",
+            failure.error,
+            t.name,
+            t.error.as_deref().unwrap_or("test failed")
+        ),
+        None => anyhow::Error::msg(failure.error),
+    }
 }
 
 impl Rejection {
@@ -60,7 +74,7 @@ impl Rejection {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Selection {
-    active: Option<Revision>,
+    history: History,
     rejected: Option<Rejection>,
 }
 
@@ -204,21 +218,17 @@ impl Registry {
             .read(id, |kept| kept.definition.clone())
             .await?;
         let mut read = Read::default();
-        if let Some(active) = selection.active {
+        if let Some(active) = selection.history.current() {
             let source = Package::open(self, active).await?;
             let (tested, declared) = self
                 .try_package(source)
                 .await
                 .map_err(|rejection| anyhow::anyhow!(rejection.error))?;
             let (version, live) = tested.agent(declared);
-            read.program = Program::Installed(live);
-            read.versions.push(version);
+            Change::Install(version, live).apply(&mut read);
         }
         if let Some(rejection) = selection.rejected {
-            if read.live().is_none() {
-                read.program = Program::Broken(rejection.error.clone());
-            }
-            add_version(&mut read.versions, rejection.version());
+            Change::Reject(rejection).apply(&mut read);
         }
         Ok(read)
     }
@@ -232,96 +242,21 @@ impl Registry {
         (self.0.refresh)();
     }
 
-    /// Testing a candidate holds no inbox lock. A stale candidate cannot
-    /// displace a different version installed while its tests ran.
+    /// An explicit host installation may declare network sources. The
+    /// agent-facing command starts with the grants on its own profile.
     pub async fn install(
         &self,
         id: AgentId,
         source: Source,
     ) -> anyhow::Result<Version> {
-        ensure!(self.0.roster.lookup(id).is_some(), "unknown agent");
-        let before = self
-            .0
-            .store
-            .read(id, |kept| kept.definition.clone())
-            .await?;
-        let source = Package::new(source)?;
-        let revision = source.revision();
-        let tested = match self.try_package(source).await {
-            Ok((package, declared)) => {
-                package.save(self).await?;
-                Ok(package.agent(declared))
-            }
-            Err(failure) => Err(failure),
-        };
-        // Complete publication even if the requesting UI closes.
-        let registry = self.clone();
-        tokio::spawn(async move {
-            let slot = registry.0.store.slot(id);
-            let _publishing = slot.publishing.lock().await;
-            registry
-                .0
-                .store
-                .transact(id, |kept| {
-                    ensure!(
-                        kept.definition == before,
-                        "agent definition changed during testing"
-                    );
-                    match &tested {
-                        Ok(_) => {
-                            kept.definition = Selection {
-                                active: Some(revision),
-                                rejected: None,
-                            }
-                        }
-                        Err(failure) => {
-                            if kept
-                                .definition
-                                .rejected
-                                .as_ref()
-                                .map(|last| last.revision)
-                                != Some(revision)
-                            {
-                                kept.enqueue(failure_event(
-                                    &failure.version(),
-                                    registry.0.clock.now(),
-                                ));
-                                kept.definition.rejected =
-                                    Some(failure.clone());
-                            }
-                        }
-                    }
-                    Ok(())
-                })
-                .await?;
-            let mut read = registry
-                .0
-                .agents
-                .read()
-                .expect("not poisoned")
-                .get(&id)
-                .cloned()
-                .unwrap_or_default();
-            let version = match tested {
-                Ok((version, live)) => {
-                    for old in &mut read.versions {
-                        old.live = false;
-                    }
-                    read.program = Program::Installed(live);
-                    version
-                }
-                Err(failure) => {
-                    if read.live().is_none() {
-                        read.program = Program::Broken(failure.error.clone());
-                    }
-                    failure.version()
-                }
-            };
-            add_version(&mut read.versions, version.clone());
-            registry.show(id, read);
-            Ok(version)
-        })
-        .await?
+        let edit = Edit::begin(self, id).await?;
+        match self.try_package(Package::new(source)?).await {
+            Ok((package, declared)) => edit
+                .publish(package, declared)
+                .await
+                .map(|(_, version)| version),
+            Err(failure) => edit.reject(failure).await,
+        }
     }
 
     async fn try_package(

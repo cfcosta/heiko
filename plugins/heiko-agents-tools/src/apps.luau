@@ -1,17 +1,12 @@
 -- The host binds the calling agent and resolves button arguments. A
 -- generated app never gets the registry, credentials or a tool handle.
-local heiko = require("heiko")
-
-local function object(properties, required)
-	return { type = "object", properties = properties, required = required, additionalProperties = false }
-end
-
+local author = require("author")
+local object = author.object
+local command = author.commands(require("heiko").cmd.agents.app)
+local empty, strings, version = author.empty, author.files, author.version
 local id = { type = "string", pattern = "^[a-z][a-z0-9-]{0,39}$" }
-local version = { type = "string", description = "The exact version in the last target returned by the host." }
 local target = object({ app = id, version = version }, { "app", "version" })
-local strings = { type = "object", additionalProperties = { type = "string" } }
 local index = { type = "integer", minimum = 1 }
-local empty = object({}, array({}))
 
 local text = { type = "string" }
 local files = object({ app = id, files = strings }, { "app", "files" })
@@ -22,19 +17,6 @@ local published = object({
 	can_revert = { type = "boolean" },
 }, { "target", "installation", "view", "can_revert" })
 local listing = object({ target = target, title = text, can_revert = { type = "boolean" } }, { "target", "title", "can_revert" })
-
-local function command(op, description, parameters, result)
-	return {
-		description = description,
-		parameters = parameters,
-		output_schema = result or published,
-		call = function(args)
-			local request = table.clone(args)
-			request.op = op
-			return heiko.await(heiko.cmd.agents.app(request))
-		end,
-	}
-end
 
 local guide = [==[
 Build a persistent app in your own workspace. Use app_list first. Use app_read for the current files, data and app.target. Write a complete set of files and call app_publish. Omit base for a new id. For an edit set base to app.target.version. The new view must render the existing data. Never reset the user's data to change the layout.
@@ -95,9 +77,9 @@ return {
 		object({ app = id }, { "app" }), object({ app = published, files = strings, data = {} }, { "app", "files", "data" })),
 	publish = command("publish",
 		"Test and install a complete Luau app. Call app_guide for the contract. Supply base only for updates. Returns the live app.",
-		object({ app = id, base = version, files = strings }, { "app", "files" })),
+		object({ app = id, base = version, files = strings }, { "app", "files" }), published),
 	press = command("press",
 		"Press a visible app button by its one-based page and button positions. Supply text fields by id.",
-		object({ target = target, page = index, button = index, fields = strings }, { "target", "page", "button" })),
-	revert = command("revert", "Restore the previous program against current data.", target),
+		object({ target = target, page = index, button = index, fields = strings }, { "target", "page", "button" }), published),
+	revert = command("revert", "Restore the previous program against current data.", target, published),
 }

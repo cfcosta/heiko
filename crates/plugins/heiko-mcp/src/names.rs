@@ -31,12 +31,7 @@ pub fn sanitize(text: &str) -> String {
         .collect()
 }
 
-/// A server's namespace: `mcp__<server with - as _>`. It is also what
-/// [`ServerConfig::namespace`](crate::config::ServerConfig::namespace)
-/// gives.
-pub fn namespace(server: &str) -> String {
-    format!("mcp__{}", server.replace('-', "_"))
-}
+pub use heiko_ui_plugin::agents::mcp_namespace as namespace;
 
 /// The name of `server`'s tool `tool`, before collisions are known.
 pub fn base_name(server: &str, tool: &str) -> String {
