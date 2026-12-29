@@ -23,15 +23,14 @@ use crate::{
 pub(super) type Session = StateMachine<Panel>;
 
 #[derive(Default, Serialize, Deserialize)]
-pub(super) struct Panel {
-    pub page: Option<Label>,
-}
+pub(super) struct Panel;
 
 /// Hold fingerprints only. The shell owns the actual text.
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Draft {
     pub field: String,
     pub fingerprint: String,
+    pub keep: bool,
 }
 
 pub(super) enum Event<'a> {
@@ -50,6 +49,7 @@ pub(super) enum Event<'a> {
 pub(super) enum Effect {
     #[default]
     None,
+    Select(Label),
     Send(OperationId, Act),
     Clear(Vec<Draft>),
     Save(SaveDocument),
@@ -86,7 +86,7 @@ impl Panel {
     ) -> Outcome<State> {
         match event {
             Event::Select(page) => {
-                self.page = Some((*page).clone());
+                *context = Effect::Select((*page).clone());
                 Transition(State::ready())
             }
             Event::Invalid(reason) => {

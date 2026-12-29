@@ -59,7 +59,7 @@ local function publish(app, title, installation, chat, body, extra_page, record,
 	for _, other in others or {} do
 		table.insert(agent.apps, other)
 	end
-	app:host_update(f.catalog({
+	local catalog = f.catalog({
 		owners = f.owners({
             {id=f.scope("beta"),name=agent.name},
             {id=f.scope("gamma"),name="Atlas"},
@@ -68,7 +68,9 @@ local function publish(app, title, installation, chat, body, extra_page, record,
             id=f.actor("gamma"), name="Atlas", purpose="Engineering", status={state="waiting"},
             triggers=f.empty, versions=f.empty, used_today=0, grant={since=86400,tokens=0}, queued=0,
         } } } },
-	}))
+	})
+	app:host_update(catalog)
+	return catalog
 end
 
 local function finish(app, sent, failure)
@@ -97,6 +99,7 @@ for _, mode in { "desktop", "phone" } do
 		app:click("app-field-team")
 		app:type("Orbit only")
 		edit("layers")
+		ui.assert_button_absent(app, "Review unsent text")
 		app:take_events()
 		local unrelated = send(app, "Preview")
 		t.equal(unrelated.action.submit.fields.team or "", "")
@@ -110,6 +113,65 @@ for _, mode in { "desktop", "phone" } do
 		edit("layers")
 		local next = send(app, "Preview")
 		t.equal(next.action.submit.fields, { team = "Layers only" })
+	end)
+
+	t.screen("client_agent_apps " .. mode .. " keeps the tab but separates a previous form", function(app)
+		app:desktop()
+		app:open("client-inbox")
+		local catalog = publish(app, "Address book")
+		app:click("Milo")
+		app[mode](app)
+		app:click("New contact")
+		ui.assert_button_absent(app, "Review unsent text")
+		app:click("app-field-name")
+		app:key("ctrl+a")
+		app:type("Sent name")
+		app:take_events()
+		local sent = send(app, "Preview")
+		app:click("app-field-team")
+		app:type("Private notes")
+
+		local agents = catalog.Catalog.plugin_data["heiko-agents"].agents
+		local book = agents[1].apps[1]
+		book.installation = "0199b283-f06a-722b-8c75-476700ee0220"
+		book.target = { app = "book", version = "0199b283-f06a-722b-8c75-476700ee0221" }
+		local pages = book.view.pages
+		table.insert(pages, 2, { title = "Pipeline", body = { piece = "heading", text = "Active deals" } })
+		pages[3].body.children[3].children[1].id = "group"
+		agents[2].apps = { book }
+		app:host_update(catalog)
+		finish(app, sent)
+		app:assert_hittable("app-field-group")
+		app:click("app-field-group")
+		app:type("New group")
+		ui.click_button(app, "Review unsent text")
+		ui.assert_button_absent(app, "Add contact")
+		t.equal(ui.find_by_id(app, "previous-field-1").text, "Private notes")
+		t.equal(ui.find_by_id(app, "previous-field-2"), nil)
+		app:assert_layout_clean()
+		ui.click_button(app, "Close")
+		t.equal(ui.pick(app:take_events(), "PluginAct"), {})
+		local current = send(app, "Preview")
+		t.equal(current.action.submit.fields, { group = "New group" })
+		t.equal(current.action.submit.page, 3)
+		finish(app, current)
+
+		if mode == "phone" then app:click("More") end
+		app:click("Atlas")
+		app:assert_text("Orbit")
+		ui.assert_button_absent(app, "Review unsent text")
+		if mode == "phone" then app:click("More") end
+		app:click("Milo")
+		ui.click_button(app, "Review unsent text")
+		ui.click_button(app, "Discard old draft")
+		ui.assert_button_absent(app, "Review unsent text")
+		app:assert_hittable("app-field-group")
+
+		table.remove(pages, 3)
+		book.installation = "0199b283-f06a-722b-8c75-476700ee0230"
+		app:host_update(catalog)
+		app:assert_text("Orbit")
+		ui.assert_button_absent(app, "Review unsent text")
 	end)
 
 	t.screen("client_agent_apps " .. mode .. " Inbox opens a published app and its added tab", function(app)
@@ -302,8 +364,7 @@ for _, mode in { "desktop", "phone" } do
 		t.equal(restore.action, { act = "revert_app", agent = f.actor("beta"), target = target })
 		finish(app, restore)
 		publish(app, "People", "0199b283-f06a-722b-8c75-476700ee0220")
-		t.equal(ui.has_text(app, "Orbit"), true)
-		app:click("New contact")
+		ui.assert_button_absent(app, "Review unsent text")
 		app:click("app-field-name")
 		app:key("ctrl+a")
 		app:key("backspace")

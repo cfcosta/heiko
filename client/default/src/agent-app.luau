@@ -26,6 +26,7 @@ type View = {
 	confirm: boolean?,
 	pending: boolean?,
 	error: string?,
+	draft: { page: string, labels: { string }? }?,
 }
 
 local function action(view: View, request: { [string]: any }): heiko.Action
@@ -65,6 +66,21 @@ local function render(
 	local phone = window.state.phone_navigation ~= nil
 	local width = window.viewport.width - team.width(window) - (if phone then 40 else 300)
 	local compact = width < 520
+	local draft = view.draft
+	if draft and draft.labels then
+		local fields = {
+			kit.body("Copy anything you want to keep. This text stays in this window."),
+		}
+		for index, label in draft.labels do
+			table.insert(fields, kit.caption(label))
+			table.insert(fields, assert(children["native/previous-field-" .. index]))
+		end
+		table.insert(fields, kit.button("Discard old draft", action(view, { op = "discard_draft" }), "app-draft-discard", "ghost"))
+		return ui.with_header(kit.between({
+			kit.heading("Unsent text · " .. draft.page),
+			kit.button("Close", action(view, { op = "close_draft" }), "app-draft-close", "secondary"),
+		}, "small"), kit.stack(fields, "small"))
+	end
 	local locked = view.pending == true or view.confirm == true
 	local ordinal, downloads = 0, 0
 	local function draw(node: Piece, link: boolean?): heiko.Piece
@@ -206,6 +222,9 @@ local function render(
 	end
 
 	local contents = { draw(view.body) }
+	if draft then
+		table.insert(contents, 1, kit.button("Review unsent text", action(view, { op = "review_draft" }), "app-draft-review", "secondary"))
+	end
 	if view.confirm then
 		table.insert(heading, kit.confirm_row({
 			prompt = "Restore the previous version of " .. view.title .. "? Your current records will stay.",

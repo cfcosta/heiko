@@ -25,7 +25,7 @@ use heiko_ui_plugin::{
         plugin_input_key,
     },
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use self::session::{Draft, Effect, Event, Session, State};
@@ -33,11 +33,12 @@ use crate::{
     Agent,
     NAME,
     Overview,
-    apps::{App, Export, Field, FieldText, Page, Submit},
+    apps::{App, Edition, Export, Field, FieldText, Label, Page, Submit},
 };
 
 pub(super) const PAGE: &str = "app";
 const SURFACE: &str = "agent_app";
+const EDIT: &str = "agent_app_edit";
 
 fn link(agent: &Agent, app: &App) -> Link {
     Link::page(PAGE)
@@ -49,6 +50,10 @@ fn window_key(agent: &Agent, app: &App) -> String {
     digest((agent.id, &app.target.app, app.installation))
 }
 
+fn tab_key(agent: &Agent, app: &App) -> String {
+    digest(("tab", agent.id, &app.target.app))
+}
+
 /// Inbox shortcuts and in-app tabs share one selection. A shortcut must
 /// never replace the session holding a pending submission or export.
 pub(super) fn open_tab(
@@ -57,10 +62,8 @@ pub(super) fn open_tab(
     app: &App,
     page: &Page,
 ) {
-    let key = window_key(agent, app);
-    let mut session: Session = host.local_ui(NAME, &key);
-    session.handle_with_context(&Event::Select(&page.title), &mut Effect::None);
-    host.save_local_ui(NAME, &key, &session);
+    host.save_local_ui(NAME, &tab_key(agent, app), &page.title);
+    host.local_ui_remove(NAME, &format!("review/{}", window_key(agent, app)));
     host.navigate_plugin(NAME, PAGE, link(agent, app).params);
 }
 
@@ -78,11 +81,45 @@ pub(super) fn entries(agent: &Agent) -> Vec<NavEntry> {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
     Select { page: NonZeroU16 },
+    ReviewDraft,
+    CloseDraft,
+    DiscardDraft,
     Press { button: NonZeroU16 },
     Export { download: NonZeroU16 },
     AskToRestore,
     Restore,
     Cancel,
+}
+
+/// Only native field references, never their contents. Keep one form per
+/// owner and app until the person has dealt with an older installation.
+#[derive(Serialize, Deserialize)]
+struct EditedForm {
+    installation: Edition,
+    page: Label,
+    fields: Vec<EditedField>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct EditedField {
+    label: Label,
+    key: String,
+    initial: String,
+}
+
+impl EditedField {
+    fn unsent(&self, host: &dyn ClientSurfaceHost) -> bool {
+        // A cleared native editor can be mounted again with its initial value.
+        // A kept editor can still contain a value that was already submitted.
+        host.plugin_input_draft(&self.key).is_some_and(|text| {
+            let fingerprint = digest(text);
+            !text.trim().is_empty()
+                && fingerprint != self.initial
+                && host
+                    .local_ui_str(NAME, &self.key)
+                    .is_none_or(|sent| sent != fingerprint)
+        })
+    }
 }
 
 struct Open<'a> {
@@ -120,9 +157,10 @@ impl<'a> Open<'a> {
         let key = window_key(agent, app);
         let session: Session = host.local_ui(NAME, &key);
         let pages = app.view.pages();
+        let title: Option<Label> = host.local_ui(NAME, &tab_key(agent, app));
         let selected = pages
             .iter()
-            .position(|page| Some(&page.title) == session.inner().page.as_ref())
+            .position(|page| Some(&page.title) == title.as_ref())
             .unwrap_or(0);
         Some(Self {
             agent,
@@ -152,8 +190,51 @@ impl<'a> Open<'a> {
         )
     }
 
-    fn capture(&self) -> ClientSurfaceOutput {
-        let slots = self
+    fn draft_key(&self) -> String {
+        digest(("draft", self.agent.id, &self.app.target.app))
+    }
+
+    fn previous(&self, host: &dyn ClientSurfaceHost) -> Option<EditedForm> {
+        let mut form =
+            host.local_ui::<Option<EditedForm>>(NAME, &self.draft_key())?;
+        if form.installation == self.app.installation {
+            return None;
+        }
+        form.fields.retain(|field| field.unsent(host));
+        (!form.fields.is_empty()).then_some(form)
+    }
+
+    fn remember(&self, host: &mut dyn ClientActionHost) {
+        if self.previous(host).is_some() {
+            return;
+        }
+        let fields: Vec<_> = self
+            .page
+            .inputs()
+            .map(|input| EditedField {
+                label: input.id.clone(),
+                key: self.field(input),
+                initial: digest(input.initial.as_str()),
+            })
+            .filter(|field| field.unsent(host))
+            .collect();
+        if fields.is_empty() {
+            host.local_ui_remove(NAME, &self.draft_key());
+        } else {
+            host.save_local_ui(
+                NAME,
+                &self.draft_key(),
+                &EditedForm {
+                    installation: self.app.installation,
+                    page: self.page.title.clone(),
+                    fields,
+                },
+            );
+        }
+    }
+
+    fn capture(&self, host: &dyn ClientSurfaceHost) -> ClientSurfaceOutput {
+        let mut slots: Vec<_> = self
             .page
             .inputs()
             .map(|field| {
@@ -168,7 +249,7 @@ impl<'a> Open<'a> {
                     } else {
                         InputKind::Line(field.initial.as_str().to_owned())
                     },
-                    on_change: None,
+                    on_change: Some(EDIT),
                 }
                 .mount()
             })
@@ -180,6 +261,28 @@ impl<'a> Open<'a> {
             "token": self.token(), "pages": pages, "selected": self.ordinal,
             "body": self.page.body, "can_restore": self.app.can_revert,
         });
+        if let Some(form) = self.previous(host) {
+            view["draft"] = json!({"page":form.page});
+            if host.local_ui_bool(NAME, &format!("review/{}", self.key)) {
+                let mut labels = Vec::new();
+                slots.clear();
+                for (index, field) in form.fields.into_iter().enumerate() {
+                    slots.push(
+                        InputSlot {
+                            field_key: field.key,
+                            dom_key: format!("previous-field-{}", index + 1),
+                            label: format!("Previous {}", field.label.as_str()),
+                            placeholder: String::new(),
+                            kind: InputKind::Paragraph(String::new()),
+                            on_change: None,
+                        }
+                        .mount(),
+                    );
+                    labels.push(field.label);
+                }
+                view["draft"]["labels"] = json!(labels);
+            }
+        }
         match self.session.state() {
             State::Ready { .. } => (),
             State::Rejected { message } => view["error"] = json!(message),
@@ -236,12 +339,11 @@ impl<'a> Open<'a> {
                         Ok(value) => value,
                         Err(error) => return Some(Event::Invalid(error)),
                     };
-                    if !input.keep {
-                        drafts.push(Draft {
-                            field,
-                            fingerprint: digest(&value),
-                        });
-                    }
+                    drafts.push(Draft {
+                        field,
+                        fingerprint: digest(&value),
+                        keep: input.keep,
+                    });
                     fields.insert(id.to_owned(), value);
                 }
                 Event::Press(
@@ -274,7 +376,7 @@ impl ClientSurface for AppSurface {
         &self,
         host: &dyn ClientSurfaceHost,
     ) -> Option<ClientSurfaceOutput> {
-        Some(Open::read(host, &host.catalog_plugin_data(NAME)?)?.capture())
+        Some(Open::read(host, &host.catalog_plugin_data(NAME)?)?.capture(host))
     }
 
     fn dispatch(
@@ -283,20 +385,59 @@ impl ClientSurface for AppSurface {
         payload: &Value,
         host: &mut dyn ClientActionHost,
     ) -> bool {
-        if kind != SURFACE {
+        if kind != SURFACE && kind != EDIT {
             return false;
         }
-        if let Some(catalog) = host.catalog_plugin_data(NAME)
-            && let Some(mut open) = Open::read(host, &catalog)
-            && payload["token"] == open.token()
-            && let Ok(action) =
-                serde_json::from_value(payload["action"].clone())
-            && let Some(event) = open.event(action, host)
-        {
+        let Some(catalog) = host.catalog_plugin_data(NAME) else {
+            return true;
+        };
+        let Some(mut open) = Open::read(host, &catalog) else {
+            return true;
+        };
+        if kind == EDIT {
+            open.remember(host);
+            return true;
+        }
+        if payload["token"] != open.token() {
+            return true;
+        }
+        let Ok(action) = serde_json::from_value(payload["action"].clone())
+        else {
+            return true;
+        };
+        let review = format!("review/{}", open.key);
+        if let Some(form) = open.previous(host) {
+            if matches!(action, Action::ReviewDraft) {
+                host.save_local_ui(NAME, &review, &true);
+                return true;
+            }
+            if host.local_ui_bool(NAME, &review) {
+                // While the person reviews a draft, there are no app actions.
+                match action {
+                    Action::CloseDraft => host.local_ui_remove(NAME, &review),
+                    Action::DiscardDraft => {
+                        host.local_ui_remove(NAME, &review);
+                        for field in form.fields {
+                            host.remove_plugin_input(&field.key);
+                        }
+                        open.remember(host);
+                    }
+                    _ => (),
+                }
+                return true;
+            }
+        }
+        if let Some(event) = open.event(action, host) {
             let mut effect = Effect::None;
             open.session.handle_with_context(&event, &mut effect);
             host.save_local_ui(NAME, &open.key, &open.session);
-            if let Effect::Send(request, act) = effect {
+            if let Effect::Select(title) = effect {
+                host.save_local_ui(
+                    NAME,
+                    &tab_key(open.agent, open.app),
+                    &title,
+                );
+            } else if let Effect::Send(request, act) = effect {
                 host.save_local_ui(NAME, &request.to_string(), &open.key);
                 host.emit_plugin_act_with_request(
                     NAME,
@@ -373,7 +514,15 @@ impl ClientSurface for AppSurface {
                 if draft.fingerprint
                     == digest(host.plugin_input_text(&draft.field))
                 {
-                    host.remove_plugin_input(&draft.field);
+                    if draft.keep {
+                        host.save_local_ui(
+                            NAME,
+                            &draft.field,
+                            &draft.fingerprint,
+                        );
+                    } else {
+                        host.remove_plugin_input(&draft.field);
+                    }
                 }
             }
         }
