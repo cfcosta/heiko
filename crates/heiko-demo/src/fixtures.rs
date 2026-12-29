@@ -4,13 +4,7 @@ use heiko_ai::responses::request::{ReasoningEffort as RE, Speed};
 use heiko_ui_plugin::{OwnerId, RepoId};
 use heiko_ui_state::{
     catalog::{Catalog, OwnerCatalog, Repo},
-    models::{
-        Effort,
-        ModelChoice,
-        ModelOption,
-        ProviderAccess,
-        UnreadyProvider,
-    },
+    models::{Effort, ModelChoice, ModelOption, ProviderAccess},
     update::HostUpdate,
     view::{Ending, Item, RunStatus, RunView},
 };
@@ -24,7 +18,6 @@ pub struct CatalogSeed {
     chatgpt_connected: bool,
     default_model: Option<String>,
     providers: Vec<ProviderAccess>,
-    unready: Vec<UnreadyProvider>,
     models: Vec<Model>,
     owners: Option<OwnerCatalog>,
     repos: Vec<Checkout>,
@@ -78,7 +71,6 @@ impl From<CatalogSeed> for Catalog {
         };
         catalog.models.access.signed_in = seed.signed_in;
         catalog.models.access.providers = seed.providers;
-        catalog.models.unready = seed.unready;
         if seed.chatgpt_connected {
             catalog.plugin_data.insert(
                 heiko_chatgpt::NAME.into(),

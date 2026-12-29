@@ -1080,7 +1080,7 @@ function test.run(spec)
 		data = {
 			run = {
 				id = spec.id or "test", checkout = checkout, inbox = inbox, model = spec.model or "test",
-				external = spec.external == true, turn = 1,
+				turn = 1,
 			},
 			now = now_of(now, offset),
 			owner = { id = owner, name = spec.owner_name or owner },

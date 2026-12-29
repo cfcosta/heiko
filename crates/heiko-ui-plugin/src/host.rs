@@ -89,12 +89,6 @@ impl std::fmt::Debug for RunWake {
     }
 }
 
-/// Says the run executes through an external CLI agent runtime (e.g. Claude
-/// Code, Antigravity CLI) that owns its own loop and tools, so in-process
-/// tool plugins should not attach.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExternalRun;
-
 /// A checkout's command launcher and the main workspace directory.
 #[derive(Clone)]
 pub struct RepoLauncher {
@@ -143,12 +137,6 @@ impl RunCtx {
             effort: None,
             services: Services::default(),
         }
-    }
-
-    /// Whether this run executes through an external CLI agent runtime
-    /// instead of heiko's in-process LLM + tool loop.
-    pub fn is_external_agent(&self) -> bool {
-        self.services.get::<ExternalRun>().is_some()
     }
 }
 

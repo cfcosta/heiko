@@ -1,7 +1,4 @@
-//! Shared run lifecycle sink used by both the native in-process [`super::Runner`]
-//! and [`crate::external::ExternalRunSession`]: event delivery, plugin report /
-//! charge flushing, atomic store persistence, `before_stop` plugin hooks, and
-//! run completion.
+//! Delivers events, flushes plugin reports and charges, and commits turns.
 
 use std::sync::{Arc, Mutex};
 
@@ -47,8 +44,7 @@ use crate::{
     tool::{RunId, ToolOutput},
 };
 
-/// The run's effects, shared by native and external drivers. An idle
-/// compaction also has a sink but never acquires a live session.
+/// Idle compaction has a sink but never acquires a live session.
 /// Only an accepted first input advances an owned session to ordinary
 /// turns. Idle compaction always retains its separate write condition.
 pub(crate) enum Writes {
@@ -279,9 +275,7 @@ impl RunSink {
         if self.cancel.is_cancelled() {
             return Some(StopReason::Cancelled);
         }
-        // Check token and turn caps after a commit. CLI adapters also
-        // call this while reading deltas. Without those caps they need
-        // only check the deadline, without locking the plugin ledger.
+        // No need to lock the plugin ledger until a budget can be spent.
         if session.taken == 0
             || (session.limits.max_tokens.is_none()
                 && session.limits.max_turns.is_none())

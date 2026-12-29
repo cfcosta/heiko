@@ -36,7 +36,6 @@ fn turn(
             activity: Activity::Turn {
                 inbox: false,
                 model: "m".into(),
-                external: false,
                 turn: 1,
                 call: Some("call_1".into()),
             },

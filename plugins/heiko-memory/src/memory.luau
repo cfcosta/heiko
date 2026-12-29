@@ -1021,7 +1021,6 @@ export type Run = {
 	id: string?,
 	checkout: entries.Checkout?,
 	model: string?,
-	external: boolean?,
 }
 
 function M.scopes(env: { owner: any?, run: Run? }): Scopes

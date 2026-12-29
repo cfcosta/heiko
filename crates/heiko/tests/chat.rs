@@ -95,3 +95,40 @@ fn sending_an_image_shows_it_inline_and_after_reopening() {
     ui.reopen(Route::Run(run));
     ui.wait_for_text("1 image attachment(s)");
 }
+
+#[test]
+fn chatgpt_setup_opens_the_same_authorization_page_on_retry() {
+    use heiko_ui::host::HostOut;
+    use heiko_ui_rune::DesktopAction;
+    use heiko_ui_state::{route::Route, setup::SetupStep};
+
+    use crate::common::screen::{HostScreen, click_button};
+
+    // A fresh local identity. Capture the host effect before a browser can
+    // launch, then cancel the loopback listener without contacting OpenAI.
+    let data = tempfile::tempdir().unwrap();
+    let (host, events) =
+        crate::common::host::host_in_memory(data.path(), ScriptedModel::new());
+    let mut ui = HostScreen::new(
+        host,
+        events,
+        Route::Setup(SetupStep::Plugin {
+            plugin: heiko_chatgpt::NAME,
+            step: "sign-in",
+        }),
+    );
+    click_button(&mut ui.screen, "Continue with ChatGPT →");
+    let url = ui.wait_for(|_, output| match output {
+        HostOut::OpenUrl(url) => Some(url.clone()),
+        _ => None,
+    });
+    assert!(url.starts_with(heiko_ai::chatgpt::AUTHORIZE_URL));
+    ui.wait_for_text("Finish in your browser");
+    click_button(&mut ui.screen, "Open the page again");
+    assert!(
+        ui.screen.state_mut().take_desktop_actions()
+            == [DesktopAction::OpenUrl(url)]
+    );
+    click_button(&mut ui.screen, "Cancel");
+    ui.wait_for_text("Continue with ChatGPT →");
+}

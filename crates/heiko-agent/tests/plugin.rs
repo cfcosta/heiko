@@ -448,47 +448,8 @@ fn continuations_are_capped_at(wanted: u32, cap: u32) {
 }
 
 /// The first answer costs three output tokens and the plugin charges one at start.
-/// Both drivers should store exactly the continuations they can take.
 #[test]
-fn native_and_external_sessions_spend_the_same_budget() {
-    use heiko_agent::{
-        external::{ExternalAgent, ExternalResolver, ExternalRunSession},
-        runner::RunResult,
-    };
-    use heiko_store::StoreError;
-
-    struct External;
-    impl ExternalResolver for External {
-        fn resolve(&self, _: &str) -> Option<Arc<dyn ExternalAgent>> {
-            Some(Arc::new(Self))
-        }
-    }
-    #[async_trait]
-    impl ExternalAgent for External {
-        async fn run<'run>(
-            &self,
-            mut session: ExternalRunSession<'run>,
-        ) -> Result<RunResult<'run>, StoreError> {
-            for n in 1..=5 {
-                session.text_delta(&format!("answer {n}")).await;
-                session
-                    .end_turn(
-                        Usage {
-                            output: 3,
-                            total_tokens: 3,
-                            ..Usage::default()
-                        },
-                        &StopReason::Stop,
-                    )
-                    .await?;
-                if session.check_before_stop().await?.is_none() {
-                    return session.finish(StopReason::Stop).await;
-                }
-            }
-            panic!("unbounded continuation");
-        }
-    }
-
+fn continuations_respect_turn_and_token_budgets() {
     block_on(async {
         for (limits, turns, stop) in [
             (Limits::default().max_continuations(0), 1, StopReason::Stop),
@@ -504,46 +465,36 @@ fn native_and_external_sessions_spend_the_same_budget() {
                 StopReason::Limit(LimitKind::Tokens),
             ),
         ] {
-            for external in [false, true] {
-                let mut model = ScriptedModel::new();
-                for n in 1..=turns {
-                    model = model
-                        .turn(|t| t.text(format!("answer {n}")).usage(0, 3));
-                }
-                let mut agent =
-                    Agent::new(model).limits(limits).plugin(Probe {
-                        continue_times: 4,
-                        charge: Some(Usage {
-                            input: 1,
-                            total_tokens: 1,
-                            ..Usage::default()
-                        }),
-                        ..Probe::named("reviewer")
-                    });
-                if external {
-                    agent = agent.with_external_resolver(Arc::new(External));
-                }
-                let store = memory_store().await;
-                let (events, out) = drain_run(agent.start("go", &store)).await;
-                assert_grammar(&events);
-                assert_eq!(out.stop, stop, "external={external}, {limits:?}");
+            let mut model = ScriptedModel::new();
+            for n in 1..=turns {
+                model =
+                    model.turn(|t| t.text(format!("answer {n}")).usage(0, 3));
+            }
+            let agent = Agent::new(model).limits(limits).plugin(Probe {
+                continue_times: 4,
+                charge: Some(Usage {
+                    input: 1,
+                    total_tokens: 1,
+                    ..Usage::default()
+                }),
+                ..Probe::named("reviewer")
+            });
+            let store = memory_store().await;
+            let (events, out) = drain_run(agent.start("go", &store)).await;
+            assert_grammar(&events);
+            assert_eq!(out.stop, stop, "{limits:?}");
+            assert_eq!(out.text, format!("answer {turns}"), "{limits:?}");
+            assert_eq!(out.usage.output, turns * 3);
+            if turns == 1 {
+                assert_eq!(out.usage.counted_tokens(), 4);
+            }
+            let log = store.transcript(&out.run.0).await.unwrap();
+            assert_eq!(log.len(), turns as usize * 2);
+            for n in 1..turns as usize {
                 assert_eq!(
-                    out.text,
-                    format!("answer {turns}"),
-                    "external={external}, {limits:?}"
+                    user_texts(&log[2 * n]),
+                    [format!("reviewer continue {n}")]
                 );
-                assert_eq!(out.usage.output, turns * 3);
-                if turns == 1 {
-                    assert_eq!(out.usage.counted_tokens(), 4);
-                }
-                let log = store.transcript(&out.run.0).await.unwrap();
-                assert_eq!(log.len(), turns as usize * 2);
-                for n in 1..turns as usize {
-                    assert_eq!(
-                        user_texts(&log[2 * n]),
-                        [format!("reviewer continue {n}")]
-                    );
-                }
             }
         }
     });

@@ -75,7 +75,6 @@ function fixtures.catalog(fields)
 					plugin_models = {},
 				},
 				infer_plugins = empty,
-				unready = empty,
 				access = { label = "", signed_in = false, providers = empty },
 			},
 		}, fields),

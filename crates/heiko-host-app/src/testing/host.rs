@@ -9,7 +9,6 @@ use std::{
 };
 
 use heiko_agent::{agent::Agent, event::RunEvent, tool::RunId};
-use heiko_cli_agent::process::CliSearchPath;
 use heiko_store::Store;
 use heiko_testing::{git::git, scripted::ScriptedModel};
 use heiko_ui::{
@@ -39,13 +38,6 @@ pub fn runtime() -> tokio::runtime::Runtime {
         .unwrap()
 }
 
-/// What a test's host gives its plugins: CLIs are looked for nowhere, so
-/// the Claude Code and Antigravity providers offer no model, whatever is
-/// on the `PATH` of the machine the test runs on.
-pub fn services() -> Services {
-    Services::default().with(CliSearchPath::nowhere())
-}
-
 /// Standard [`HostConfig`] rooted under `dir`.
 pub fn host_config(dir: &Path) -> HostConfig {
     HostConfig {
@@ -56,7 +48,7 @@ pub fn host_config(dir: &Path) -> HostConfig {
         settings: HostConfig::settings_in(dir),
         repository_list: dir.join("repositories.json"),
         home: Some(dir.join("home")),
-        services: services(),
+        services: Services::default(),
     }
 }
 
@@ -195,19 +187,7 @@ pub fn host_of(
     agent: Agent,
     root: &Path,
 ) -> (Host, heiko_ui::host::HostWiring) {
-    host_given(runtime, store, agent, root, services())
-}
-
-/// [`host_on`] on a machine whose CLIs are in `search`.
-pub fn host_with_clis(
-    llm: ScriptedModel,
-    root: &Path,
-    search: CliSearchPath,
-) -> (Host, heiko_ui::host::HostWiring) {
-    let rt = runtime();
-    let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
-    let agent = Agent::new(llm).name("coder");
-    host_given(rt, store, agent, root, Services::default().with(search))
+    host_given(runtime, store, agent, root, Services::default())
 }
 
 /// A host whose runs start from `agent`, which gives its plugins

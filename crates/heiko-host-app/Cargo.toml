@@ -12,7 +12,6 @@ publish.workspace = true
 default = []
 testing = [
   "dep:heiko-agent",
-  "dep:heiko-cli-agent",
   "dep:heiko-store",
   "dep:heiko-testing",
   "dep:serde_json",
@@ -25,11 +24,8 @@ anyhow.workspace = true
 # Every plugin's host half is composed here (ADR 0030, ADR 0069).
 heiko-agent = { workspace = true, features = ["serde"], optional = true }
 heiko-agents.workspace = true
-heiko-antigravity.workspace = true
 heiko-browser.workspace = true
 heiko-chatgpt.workspace = true
-heiko-claude-code.workspace = true
-heiko-cli-agent = { workspace = true, optional = true }
 heiko-codemode.workspace = true
 heiko-decide.workspace = true
 heiko-direnv.workspace = true
@@ -58,7 +54,6 @@ futures-util = { workspace = true, features = ["async-await-macro"] }
 hegeltest.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }
 heiko-ai.workspace = true
-heiko-cli-agent.workspace = true
 heiko-crdt.workspace = true
 heiko-host-app = { path = ".", features = ["testing"] }
 heiko-luau.workspace = true

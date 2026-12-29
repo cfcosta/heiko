@@ -715,9 +715,6 @@ local plugin = heiko.plugin({
 		if not env.settings.after_each_run then
 			return
 		end
-		if env.run ~= nil and env.run.external then
-			return
-		end
 		if type(run) == "table" and run.stop == "Cancelled" then
 			return
 		end

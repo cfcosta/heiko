@@ -612,7 +612,7 @@ fn handle_command(
         } if !ctx
             .host
             .models()
-            .infer_options()
+            .choices()
             .any(|option| option.id == id.as_str()) =>
         {
             ctx.reject_model();

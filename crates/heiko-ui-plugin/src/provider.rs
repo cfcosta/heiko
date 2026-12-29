@@ -971,18 +971,6 @@ pub type SyncModels<'a> =
 
 pub use crate::model_cache::ModelCatalogCache;
 
-/// A provider the person set up that cannot run now: why, in its own
-/// words, and the models it offers once it can. The Models screen lists
-/// them, off, with the reason; no run is fitted to one.
-#[derive(Debug, Clone, PartialEq)]
-pub struct NotReady {
-    /// The provider as people read it: `Claude Code`.
-    pub label: String,
-    /// Why it cannot run: `Disabled`, or what was wrong with its CLI.
-    pub reason: String,
-    pub models: Vec<ModelOption>,
-}
-
 /// What runs reach models through.
 pub trait Provider: Send + Sync {
     /// What runs use, as the picker's footer says it: `ChatGPT plan`.
@@ -993,34 +981,13 @@ pub trait Provider: Send + Sync {
     /// nothing to run on.
     fn llm(&self) -> Option<Arc<dyn Llm>>;
 
-    /// External CLI agent backend for providers whose runtime owns the agent
-    /// loop and tool execution (e.g. Claude Code, Antigravity CLI).
-    ///
-    /// Providers returning `Some(_)` do not need to return an [`Llm`] from
-    /// [`Self::llm`]; runs targeting their models execute through this backend
-    /// instead of heiko's in-process LLM + tool loop.
-    fn external_agent(
-        &self,
-    ) -> Option<Arc<dyn heiko_agent::external::ExternalAgent>> {
-        None
-    }
-
-    /// Whether this provider is ready to run models right now (either via an
-    /// in-process [`Llm`] or an [`heiko_agent::external::ExternalAgent`]).
+    /// A signed-in account supplies an LLM for both runs and inference.
     fn is_ready(&self) -> bool {
-        self.llm().is_some() || self.external_agent().is_some()
+        self.llm().is_some()
     }
 
     /// The models the picker offers now: none while signed out.
     fn models(&self) -> Vec<ModelOption>;
-
-    /// Why a provider the person set up cannot run now, with the models
-    /// it would offer: one turned off, or whose CLI cannot be run. None
-    /// while it is ready, and for one that was never set up, such as
-    /// signed out: that one offers nothing.
-    fn not_ready(&self) -> Option<NotReady> {
-        None
-    }
 
     /// Whether this provider owns `model` (for multi-provider routing in
     /// [`ProviderLlm`]). Defaults to checking [`Self::models`].
@@ -1111,21 +1078,6 @@ impl Llm for ProviderLlm {
         &self,
         mut settings: Settings,
     ) -> BoxFuture<'static, Result<Box<dyn LlmSession>, LlmError>> {
-        if !settings.model.is_empty()
-            && self.providers().iter().any(|provider| {
-                provider.is_ready()
-                    && provider.owns_model(&settings.model)
-                    && provider.llm().is_none()
-            })
-        {
-            return Box::pin(std::future::ready(Err(LlmError {
-                message: format!(
-                    "model `{}` runs through an external CLI agent and does \
-                     not support direct model requests",
-                    settings.model
-                ),
-            })));
-        }
         match self.for_model(&settings.model) {
             Some((provider, llm)) => {
                 // The active account or provider may have changed since the host built
@@ -1146,31 +1098,6 @@ impl Llm for ProviderLlm {
                     .to_owned(),
             }))),
         }
-    }
-}
-
-impl heiko_agent::external::ExternalResolver for ProviderLlm {
-    fn resolve(
-        &self,
-        model: &str,
-    ) -> Option<Arc<dyn heiko_agent::external::ExternalAgent>> {
-        let providers = self.providers();
-        if !model.is_empty()
-            && let Some(ext) = providers.iter().find_map(|provider| {
-                let ext = provider.external_agent()?;
-                provider.owns_model(model).then_some(ext)
-            })
-        {
-            return Some(ext);
-        }
-        // Only fall back to an external provider if no in-process LLM provider
-        // is ready (so native models never accidentally route to a CLI).
-        if providers.iter().any(|provider| provider.llm().is_some()) {
-            return None;
-        }
-        providers
-            .into_iter()
-            .find_map(|provider| provider.external_agent())
     }
 }
 
@@ -1423,93 +1350,5 @@ mod tests {
                 other => assert_eq!(shown, other),
             }
         }
-    }
-
-    struct FakeExternalOnlyProvider {
-        tag: &'static str,
-        model: &'static str,
-    }
-
-    impl Provider for FakeExternalOnlyProvider {
-        fn label(&self) -> Option<String> {
-            Some(self.tag.to_owned())
-        }
-
-        fn llm(&self) -> Option<Arc<dyn Llm>> {
-            None
-        }
-
-        fn is_ready(&self) -> bool {
-            true
-        }
-
-        fn models(&self) -> Vec<ModelOption> {
-            vec![ModelOption {
-                id: self.model.to_owned(),
-                name: None,
-                context: 128_000,
-                reasoning: false,
-                speeds: Vec::new(),
-                efforts: Vec::new(),
-                provider: self.tag.to_owned(),
-                provider_label: self.tag.to_owned(),
-                tier: Some(ModelTier::Balanced),
-            }]
-        }
-
-        fn stopped(&self) -> Option<Stopped> {
-            None
-        }
-
-        fn cache_lapse<'a>(&'a self, _: &'a str) -> Lapse<'a> {
-            Box::pin(std::future::ready(None))
-        }
-    }
-
-    #[test]
-    fn provider_llm_does_not_fall_back_from_external_model_to_other_provider() {
-        use futures_util::FutureExt as _;
-
-        let gpt_in = Arc::new(AtomicBool::new(true));
-        let mut fills = Fills::default();
-        fills.declare(PROVIDER.name(), &["heiko-chatgpt", "heiko-antigravity"]);
-        fills.filling("heiko-chatgpt", &[PROVIDER.name().to_owned()]);
-        fills.fill(
-            &PROVIDER,
-            Arc::new(FakeProvider {
-                tag: "chatgpt",
-                model: "gpt-6-luna",
-                signed_in: gpt_in,
-            }) as Arc<dyn Provider>,
-        );
-        fills.filling("heiko-antigravity", &[PROVIDER.name().to_owned()]);
-        fills.fill(
-            &PROVIDER,
-            Arc::new(FakeExternalOnlyProvider {
-                tag: "antigravity",
-                model: "antigravity/gemini-3-pro",
-            }) as Arc<dyn Provider>,
-        );
-
-        let llm = ProviderLlm::new(Arc::new(Mutex::new(fills)));
-        let err = llm
-            .open(Settings {
-                model: "antigravity/gemini-3-pro".to_owned(),
-                ..Settings::default()
-            })
-            .now_or_never()
-            .expect("ready immediately")
-            .err()
-            .expect("external model must not fall back to chatgpt");
-        assert!(
-            !err.message.starts_with("routed:chatgpt:"),
-            "unexpectedly routed external model to chatgpt: {}",
-            err.message
-        );
-        assert!(
-            err.message.contains("external CLI agent"),
-            "unexpected error: {}",
-            err.message
-        );
     }
 }

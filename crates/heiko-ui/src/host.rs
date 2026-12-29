@@ -300,18 +300,13 @@ const HISTORY: u32 = 50;
 fn coder(slots: &Arc<Mutex<heiko_ui_plugin::slots::Fills>>) -> Agent {
     let provider_llm =
         heiko_ui_plugin::provider::ProviderLlm::new(slots.clone());
-    Agent::new(provider_llm.clone())
+    Agent::new(provider_llm)
         .name("coder")
-        // No cap on turns, as in Codex and pi: compaction keeps a long
-        // run going, and the person stops it. Plugins that hold a stop
-        // cap themselves: the constitution by its holds, a goal by its
-        // continuations.
         .limits(Limits::default().max_continuations(u32::MAX))
         // Driven by what fills `heiko.loop`, else heiko-agent's own loop.
         .with_loop(Arc::new(heiko_ui_plugin::loop_::SlotLoop::new(
             slots.clone(),
         )))
-        .with_external_resolver(Arc::new(provider_llm))
 }
 
 impl Host {
@@ -593,18 +588,6 @@ impl Host {
             .find(|(_, provider)| provider.is_ready())
             .or_else(|| providers.first())
             .map(|(_, provider)| provider.clone())
-    }
-
-    /// Whether `model` executes through an external CLI agent runtime
-    /// (e.g. Claude Code, Antigravity CLI) rather than heiko's in-process
-    /// LLM + tool loop.
-    pub(crate) fn is_external_model(&self, model: &str) -> bool {
-        !model.is_empty()
-            && self.providers().iter().any(|(_, provider)| {
-                provider.is_ready()
-                    && provider.owns_model(model)
-                    && provider.external_agent().is_some()
-            })
     }
 
     /// The model runs use when nothing else is chosen: the one the
@@ -940,7 +923,7 @@ impl Host {
             activation: target.activation(plan.clone()),
             tracking: tracking.clone(),
         };
-        let agent = agent.plugin(tag).working_dir(dir.clone());
+        let agent = agent.plugin(tag);
         let agent = registered.with_tools(agent, &run, plugins).await?;
         Ok(entering::Built {
             tracking,

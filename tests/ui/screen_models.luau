@@ -49,8 +49,8 @@ local function publish(app, models, active, beta, connected)
 		default_model = active,
 		chatgpt_connected = connected,
 		providers = {
-			{ id = "Alpha", label = "Alpha", signed_in = true, supports_infer = true },
-			{ id = "Beta", label = "Beta", signed_in = beta, supports_infer = true },
+			{ id = "Alpha", label = "Alpha", signed_in = true },
+			{ id = "Beta", label = "Beta", signed_in = beta },
 		},
 	})
 end
@@ -105,17 +105,12 @@ end
 -- A phone's Models page had no room left for its models: the accounts
 -- filled it, and the page does not scroll. In the phone's layout the models
 -- come first and the accounts are on a page of their own, behind one row.
--- The panels of the providers that run a CLI on the computer are mounted on
--- neither, where nothing in them can be done. A wider window keeps the
--- accounts beside the models, those panels among them.
-local cli_panels = { "Claude Code", "Antigravity" }
 local account_cards = { "ChatGPT", "OpenRouter", "Google AI Ultra" }
 -- What a ChatGPT account that is signed in, with a second account, shows:
 -- the tallest state of its card.
 local signed_in = { "Runs use your ChatGPT plan", "you@work.example" }
 
 local function assert_no_account(app)
-	for _, panel in ipairs(cli_panels) do ui.assert_not_text(app, panel) end
 	for _, card in ipairs(account_cards) do ui.assert_not_text(app, card) end
 	for _, line in ipairs(signed_in) do ui.assert_not_text(app, line) end
 end
@@ -151,7 +146,6 @@ t.screen("client_models_page phone shows its models first with the accounts behi
 	for _, card in ipairs(account_cards) do app:assert_text(card) end
 	for _, line in ipairs(signed_in) do app:assert_text(line) end
 	app:assert_text(app_models)
-	for _, panel in ipairs(cli_panels) do ui.assert_not_text(app, panel) end
 	ui.assert_not_hittable(app, "Shared label · model-first")
 	t.equal(ui.events(app, "SetDefaultModel"), {})
 
@@ -163,14 +157,13 @@ t.screen("client_models_page phone shows its models first with the accounts behi
 	app:assert_layout_clean()
 end)
 
-t.screen("client_models_page desktop keeps the accounts and the CLI panels beside its models", function(app)
+t.screen("client_models_page desktop keeps the accounts beside its models", function(app)
 	app:desktop()
 	app:open("client-models")
 	if app:root().platform == "phone" then
 		return
 	end
 	publish(app, { first, second }, second.id, true, true)
-	for _, panel in ipairs(cli_panels) do app:assert_text(panel) end
 	for _, card in ipairs(account_cards) do app:assert_text(card) end
 	for _, line in ipairs(signed_in) do app:assert_text(line) end
 	app:assert_text(app_models)
@@ -189,7 +182,7 @@ for _, layout in { "desktop", "short", "narrow", "phone" } do
 		local models = catalog.Catalog.models
 		models.access = {
 			label = "Alpha", signed_in = true,
-			providers = { { id = "alpha", label = "Alpha", signed_in = true, supports_infer = true } },
+			providers = { { id = "alpha", label = "Alpha", signed_in = true } },
 		}
 		models.options = { {
 			id = "atlas", name = "Atlas", context = 200000, reasoning = false,
@@ -229,55 +222,4 @@ for _, layout in { "desktop", "short", "narrow", "phone" } do
 		if layout ~= "phone" then app:assert_hittable("Atlas · atlas") end
 		app:assert_layout_clean()
 	end)
-end
-
--- A provider that is set up on the computer and cannot run there (turned
--- off, or its configured binary missing or not executable) keeps its models
--- on the list, off, with why in its own words: on the computer and on a
--- phone, which is sent the same list. Pressing one picks nothing.
-local reasons = {
-	"Disabled",
-	"Configured binary `/opt/claude` was not found",
-	"Configured binary `/opt/claude` is not executable",
-}
-
-for _, layout in ipairs({ "desktop", "phone" }) do
-	for _, reason in ipairs(reasons) do
-		t.screen("client_models_page " .. layout .. " lists a provider that cannot run with its reason: " .. reason, function(app)
-			app[layout](app)
-			app:open("client-models")
-			app:seed_catalog({
-				models = { first },
-				default_model = first.id,
-				providers = {
-					{ id = "Alpha", label = "Alpha", signed_in = true, supports_infer = true },
-					{ id = "cli", label = "signed out", signed_in = false, supports_infer = false },
-				},
-				unready = {
-					{
-						id = "cli",
-						label = "Some CLI",
-						reason = reason,
-						models = { {
-							id = "cli/sonnet", name = "Sonnet", context = 200000, reasoning = false,
-							provider = "cli", provider_label = "Some CLI",
-							efforts = json.decode("[]"), speeds = json.decode("[]"),
-						} },
-					},
-				},
-			})
-			app:assert_text("Alpha · 200k context · Active model")
-			app:assert_text("Sonnet · cli/sonnet")
-			app:assert_text("Some CLI · " .. reason)
-			ui.assert_not_text(app, "Some CLI · 200k context")
-
-			app:take_events()
-			ui.assert_not_hittable(app, "Sonnet · cli/sonnet")
-			pcall(function() app:click("Sonnet · cli/sonnet") end)
-			t.equal(app:take_events(), {})
-			app:assert_text("Alpha · 200k context · Active model")
-			app:assert_hittable("Shared label · model-first")
-			app:assert_layout_clean()
-		end)
-	end
 end

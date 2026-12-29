@@ -130,10 +130,6 @@ pub struct ProviderAccess {
     /// Whether this provider currently has an active sign-in.
     #[n(2)]
     pub signed_in: bool,
-    /// Whether this provider exposes an in-process `Llm` (false for external
-    /// CLI agents like Claude Code / Antigravity CLI).
-    #[n(3)]
-    pub supports_infer: bool,
 }
 
 /// How the host reaches models, for the picker's footer: what fills
@@ -161,36 +157,6 @@ pub struct AccessInfo {
     pub providers: Vec<ProviderAccess>,
 }
 
-/// A provider the person set up that cannot run now
-/// ([`heiko_ui_plugin::provider::NotReady`]), as every interface is told
-/// it, a phone too: the Models screen lists its models, off, with the
-/// reason. They are not among [`Models::options`], so nothing fits a run
-/// to one or takes one as a default.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct UnreadyProvider {
-    /// Plugin id of the provider.
-    #[n(0)]
-    pub id: String,
-    /// The provider as people read it.
-    #[n(1)]
-    pub label: String,
-    /// Why it cannot run, in the provider's words.
-    #[n(2)]
-    pub reason: String,
-    /// The models it offers once it can.
-    #[n(3)]
-    pub models: Vec<ModelOption>,
-}
-
 /// Everything about models the interface shows.
 #[derive(
     Debug,
@@ -213,9 +179,6 @@ pub struct Models {
     /// selectors on the Models and plugin settings pages.
     #[n(3)]
     pub infer_plugins: Vec<InferPlugin>,
-    /// The providers that are set up and cannot run now, with why.
-    #[n(4)]
-    pub unready: Vec<UnreadyProvider>,
 }
 
 /// Safe alert titles shared by the host and clients implementing the Models page.
@@ -230,16 +193,6 @@ impl Models {
             .providers
             .iter()
             .any(|access| access.id == provider && !access.signed_in)
-    }
-
-    /// Whether `provider` exposes an in-process `Llm` usable by background
-    /// app/plugin `infer` calls.
-    pub fn provider_supports_infer(&self, provider: &str) -> bool {
-        self.access
-            .providers
-            .iter()
-            .find(|access| access.id == provider)
-            .is_none_or(|access| access.signed_in && access.supports_infer)
     }
 
     /// Preferences store only the model ID. If two providers advertise it
@@ -258,11 +211,6 @@ impl Models {
                 && !ambiguous.contains(option.id.as_str())
                 && self.provider_offers_choices(&option.provider)
         })
-    }
-
-    pub fn infer_options(&self) -> impl Iterator<Item = &ModelOption> {
-        self.choices()
-            .filter(|option| self.provider_supports_infer(&option.provider))
     }
 
     pub fn admits_default(&self, provider: &str, id: &str) -> bool {
@@ -536,45 +484,6 @@ mod tests {
         );
     }
 
-    // The models of a provider that is set up and cannot run are listed
-    // apart from the options: nothing picks one, fits a run to one or
-    // keeps one as a default, and a phone is sent them whole.
-    #[test]
-    fn a_model_of_a_provider_that_cannot_run_is_no_choice() {
-        let mut models = Models {
-            options: vec![option("pro")],
-            unready: vec![UnreadyProvider {
-                id: "cli".to_owned(),
-                label: "CLI".to_owned(),
-                reason: "Configured binary `/bin/gone` was not found"
-                    .to_owned(),
-                models: vec![ModelOption {
-                    provider: "cli".to_owned(),
-                    ..option("cli/one")
-                }],
-            }],
-            ..Models::default()
-        };
-        models.settings.composer = ModelChoice::new(
-            "cli/one",
-            Effort::Exact(heiko_ai::responses::request::ReasoningEffort::Low),
-        );
-        assert!(!models.admits_default("cli", "cli/one"));
-        assert_eq!(models.find("cli/one"), None);
-        assert_eq!(models.composer_choice().model, "pro");
-        assert_eq!(models.fit(ModelChoice::default()).model, "pro");
-        assert!(models.shown("cli").is_empty());
-
-        let wire = minicbor::to_vec(&models).unwrap();
-        let read: Models = minicbor::decode(&wire).unwrap();
-        assert_eq!(read, models);
-        let catalog = crate::catalog::Catalog {
-            models: models.clone(),
-            ..Default::default()
-        };
-        assert_eq!(catalog.for_phones().models, models);
-    }
-
     #[test]
     fn the_picker_hides_and_filters() {
         let mut models = Models {
@@ -691,39 +600,28 @@ mod tests {
     }
 
     #[test]
-    fn infer_options_exclude_offline_external_and_ambiguous_models() {
-        let mut in_proc = option("gpt-5.4-mini");
-        in_proc.provider = "chatgpt".into();
-        let mut external = option("agy-pro");
-        external.provider = "antigravity".into();
+    fn choices_exclude_offline_and_ambiguous_models() {
+        let mut active = option("gpt-5.4-mini");
+        active.provider = "chatgpt".into();
         let mut models = Models {
-            options: vec![in_proc.clone(), external, option("  ")],
+            options: vec![active.clone(), option("  ")],
             access: AccessInfo {
-                label: "ChatGPT + Agy".into(),
+                label: "ChatGPT".into(),
                 signed_in: true,
-                providers: vec![
-                    ProviderAccess {
-                        id: "chatgpt".into(),
-                        label: "ChatGPT".into(),
-                        signed_in: true,
-                        supports_infer: true,
-                    },
-                    ProviderAccess {
-                        id: "antigravity".into(),
-                        label: "Antigravity".into(),
-                        signed_in: true,
-                        supports_infer: false,
-                    },
-                ],
+                providers: vec![ProviderAccess {
+                    id: "chatgpt".into(),
+                    label: "ChatGPT".into(),
+                    signed_in: true,
+                }],
             },
             ..Models::default()
         };
-        assert_eq!(models.infer_options().collect::<Vec<_>>(), [&in_proc]);
+        assert_eq!(models.choices().collect::<Vec<_>>(), [&active]);
         models.access.providers[0].signed_in = false;
-        assert!(models.infer_options().next().is_none());
+        assert!(models.choices().next().is_none());
         models.access.providers[0].signed_in = true;
-        models.options.push(option(&in_proc.id));
-        assert!(!models.admits_default("chatgpt", &in_proc.id));
-        assert!(models.infer_options().next().is_none());
+        models.options.push(option(&active.id));
+        assert!(!models.admits_default("chatgpt", &active.id));
+        assert!(models.choices().next().is_none());
     }
 }

@@ -16,7 +16,7 @@ local families = {
 	Plugin = "plugins-memory plugins-compaction memory memory-you memory-note memory-import-banner "
 		.. "suggestions skills mcp plugins-yours plugins-yours-entry agents agent-new outputs-page phones",
 	Plugins = "plugins",
-	Models = "models models-not-ready models-cli-path",
+	Models = "models",
 	Accounts = "accounts",
 	NewRun = "new new-run",
 	Setup = "memory-import-setup welcome setup github token model github-signed-in plan-signing-in model-signed-in plan-declined not-eligible ready repos",

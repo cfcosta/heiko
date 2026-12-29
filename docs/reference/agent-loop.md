@@ -80,26 +80,6 @@ default and stepwise drivers in `heiko_agent::testing::loop_model`.
    outcome. If the driver subsequently fails, the supervisor preserves
    the stored completion.
 
-## External agents
-
-The kernel commits the input before handing an `ExternalRunSession` to
-a CLI adapter. Both drivers share the turn counter, history, charge
-ledger, persistence, continuation hooks and completion path. A CLI can
-report results in any order. The session records each started ID once
-per batch and derives the tool name from the start. The last result
-closes the batch. On cancellation, only outstanding calls get an error
-result. Usage reported after the final result is charged without
-advancing the counter again.
-
-Each start has its own turn, token, time and continuation limits. The
-session counts turns after commit and includes reported plugin usage.
-On resume, event numbers continue from the stored turn count. The CLI
-adapter uses `wait_for_io` for both reading stdout and waiting for exit.
-Cancellation or the session deadline can interrupt either wait. An
-adapter finishes processing a line it has already received, including
-any storage writes. The session can charge CLI usage only once the CLI
-reports it.
-
 ## Tool execution
 
 - **Preparation is sequential and follows source order.** For each call:

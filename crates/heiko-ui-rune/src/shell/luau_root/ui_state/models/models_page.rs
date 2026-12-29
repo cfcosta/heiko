@@ -1,6 +1,6 @@
 //! Resolves Models page controls against the current provider catalog.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use heiko_ui_client::bridge::state::models::{ModelSelector, PickerOption};
 use heiko_ui_state::{
@@ -117,7 +117,7 @@ impl<'a> Selectors<'a> {
                     Some(disable.to_owned()),
                 ),
             ];
-            options.extend(self.models.infer_options().filter_map(|option| {
+            options.extend(self.models.choices().filter_map(|option| {
                 let id = InferenceId::try_from(option.id.clone()).ok()?;
                 let provider = provider_label(option);
                 Some(item(
@@ -244,10 +244,6 @@ pub(crate) struct Row {
     pub(crate) provider: String,
     pub(crate) context: String,
     pub(crate) active: bool,
-    /// Why the model cannot be picked, in its provider's words, when
-    /// the provider is set up and cannot run now.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) unready: Option<String>,
 }
 
 pub(crate) const ACCOUNTS: &str = "native/model-accounts";
@@ -296,44 +292,9 @@ impl Index {
                     model,
                     provider: provider_label(option),
                     context: format_tokens(option.context),
-                    unready: None,
                 })
             })
             .collect::<Vec<_>>();
-        // After them, the models of the providers that are set up and
-        // cannot run now, each with why. They are in no `choices`:
-        // pressing one picks nothing.
-        let listed = rows
-            .iter()
-            .map(|row| row.model.clone())
-            .collect::<BTreeSet<_>>();
-        let mut rows = rows;
-        for provider in &models.unready {
-            let label = capped(
-                if provider.label.is_empty() {
-                    &provider.id
-                } else {
-                    &provider.label
-                },
-                80,
-            );
-            let reason = capped(&provider.reason, 240);
-            for option in &provider.models {
-                let model = capped(&option.id, 128);
-                if model.trim().is_empty() || listed.contains(&model) {
-                    continue;
-                }
-                rows.push(Row {
-                    id: digest(("unready", &provider.id, &option.id)),
-                    active: false,
-                    label: model_label(option, 144),
-                    model,
-                    provider: label.clone(),
-                    context: format_tokens(option.context),
-                    unready: Some(reason.clone()),
-                });
-            }
-        }
         let selectors = capture_selectors(models, open_selector);
         let revision = digest((
             rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
@@ -388,11 +349,7 @@ impl Accounts {
         if !matches!(route, Route::Models | Route::Accounts) {
             return None;
         }
-        // A phone's page has the height for the accounts a person signs
-        // in to and the models, and no more. A plugin only the computer
-        // may ask (`Declaration::computer_only`), such as one that runs
-        // a CLI there, has nothing a phone can do in its panel: in the
-        // phone's layout it is not mounted.
+        // Computer-only settings are unavailable on the phone.
         let phone = crate::shell::luau_root::phone_layout(state);
         let panels = crate::plugins::contributions_by(
             state,

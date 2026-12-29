@@ -43,9 +43,6 @@ fn the_registry_keeps_every_declared_order() {
     }
 }
 
-// Registering the Claude Code and Antigravity CLI providers put
-// `heiko-antigravity` first by name: setup opened on its step, not on
-// ChatGPT's sign-in (ADR 0045).
 #[test]
 fn the_providers_come_in_setup_with_chatgpt_s_sign_in_first() {
     let registry = heiko_plugins::plugins();
@@ -64,8 +61,6 @@ fn the_providers_come_in_setup_with_chatgpt_s_sign_in_first() {
         [
             heiko_chatgpt::NAME,
             heiko_openrouter::NAME,
-            heiko_antigravity::NAME,
-            heiko_claude_code::NAME,
             heiko_google::NAME,
         ]
     );

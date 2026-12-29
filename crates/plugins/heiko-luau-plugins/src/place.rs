@@ -55,7 +55,6 @@ pub enum Activity {
     Turn {
         inbox: bool,
         model: String,
-        external: bool,
         turn: u32,
         #[serde(skip_serializing_if = "Option::is_none")]
         call: Option<String>,
@@ -88,7 +87,6 @@ pub(crate) struct Chat {
     pub(crate) owner: SessionOwner,
     pub(crate) model: String,
     checkout: Option<Checkout>,
-    external: bool,
 }
 
 impl From<&RunCtx> for Chat {
@@ -97,7 +95,6 @@ impl From<&RunCtx> for Chat {
             owner: run.owner.clone(),
             model: run.model.clone(),
             checkout: run.checkout.as_ref().map(Checkout::from),
-            external: run.is_external_agent(),
         }
     }
 }
@@ -128,7 +125,6 @@ impl Chat {
                     inbox: self.owner.is_inbox(),
                     model: self.model.clone(),
                     turn,
-                    external: self.external,
                     call: call.map(str::to_owned),
                 },
             }),

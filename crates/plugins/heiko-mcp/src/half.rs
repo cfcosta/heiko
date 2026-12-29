@@ -958,9 +958,6 @@ impl HostHalf for McpHost {
         run: &RunCtx,
         settings: &Settings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        if run.is_external_agent() {
-            return Ok(Vec::new());
-        }
         let plugin = if let Some(access) = run.services.get::<ServerAccess>() {
             let plugin = host.for_agent(access, settings).await;
             if plugin.connections().is_empty() {

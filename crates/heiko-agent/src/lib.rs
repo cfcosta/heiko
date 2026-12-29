@@ -7,7 +7,6 @@ pub mod context;
 pub mod context_mirror;
 pub mod error;
 pub mod event;
-pub mod external;
 pub mod launch;
 pub mod limits;
 pub mod output;

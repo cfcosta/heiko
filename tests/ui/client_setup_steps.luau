@@ -68,10 +68,6 @@ t.screen("client_setup_steps shares Model progress while switching providers and
 			-- Skipping offers the next provider while none is signed in; past
 			-- the last one it reaches the next stage.
 			click(app, "Skip for now")
-			provider(app, "heiko-antigravity", "antigravity")
-			click(app, "Skip for now")
-			provider(app, "heiko-claude-code", "claude-code")
-			click(app, "Skip for now")
 			app:assert_route("Setup(Repos)")
 			owner(app)
 			for _, event in app:take_events() do t.equal(event, "RefreshRepos") end

@@ -3230,6 +3230,7 @@ dependencies = [
  "heiko-agent",
  "heiko-agents",
  "heiko-ai",
+ "heiko-chatgpt",
  "heiko-demo",
  "heiko-direnv",
  "heiko-host-app",
@@ -3374,22 +3375,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "heiko-antigravity"
-version = "0.1.0"
-dependencies = [
- "heiko-agent",
- "heiko-ai",
- "heiko-ai-types",
- "heiko-cli-agent",
- "heiko-store",
- "heiko-store-sqlite",
- "heiko-ui-plugin",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "heiko-artifacts"
 version = "0.1.0"
 dependencies = [
@@ -3489,44 +3474,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "heiko-claude-code"
-version = "0.1.0"
-dependencies = [
- "heiko-agent",
- "heiko-ai",
- "heiko-ai-types",
- "heiko-cli-agent",
- "heiko-store",
- "heiko-store-sqlite",
- "heiko-ui-plugin",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "heiko-cli-agent"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "hegeltest",
- "heiko-agent",
- "heiko-ai",
- "heiko-store",
- "heiko-ui-client",
- "heiko-ui-data",
- "heiko-ui-plugin",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "which",
-]
-
-[[package]]
 name = "heiko-clock"
 version = "0.1.0"
 dependencies = [
@@ -3612,8 +3559,6 @@ dependencies = [
  "heiko-agents",
  "heiko-ai",
  "heiko-chatgpt",
- "heiko-claude-code",
- "heiko-cli-agent",
  "heiko-codemode",
  "heiko-crdt",
  "heiko-decide",
@@ -3693,11 +3638,8 @@ dependencies = [
  "heiko-agent",
  "heiko-agents",
  "heiko-ai",
- "heiko-antigravity",
  "heiko-browser",
  "heiko-chatgpt",
- "heiko-claude-code",
- "heiko-cli-agent",
  "heiko-codemode",
  "heiko-crdt",
  "heiko-decide",
@@ -3998,10 +3940,8 @@ name = "heiko-plugins"
 version = "0.1.0"
 dependencies = [
  "heiko-agents",
- "heiko-antigravity",
  "heiko-browser",
  "heiko-chatgpt",
- "heiko-claude-code",
  "heiko-codemode",
  "heiko-decide",
  "heiko-direnv",

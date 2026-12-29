@@ -48,7 +48,6 @@ type Checkout = { id: string, name: string }
 type Session = { id: string, checkout: Checkout? }
 type TurnEnv = Session & {
 	model: string,
-	external: boolean,
 	turn: number,
 	call: string?,
 }

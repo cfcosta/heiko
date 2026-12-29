@@ -35,9 +35,6 @@ impl HostHalf for CodemodeHost {
         run: &RunCtx,
         _settings: &(),
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        if run.is_external_agent() {
-            return Ok(Vec::new());
-        }
         let decide = run.services.get::<Arc<dyn Decider>>().cloned();
         let mut codemode = crate::Codemode::new(decide);
         if let Some(bytes) = run.services.get::<heiko_artifacts::Bytes>() {

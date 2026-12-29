@@ -71,9 +71,6 @@ impl HostHalf for BrowserHost {
         run: &RunCtx,
         settings: &Settings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        if run.is_external_agent() {
-            return Ok(Vec::new());
-        }
         let decider = run.services.get::<Arc<dyn Decider>>().cloned();
         let config = LaunchConfig {
             binary: settings.binary.clone(),

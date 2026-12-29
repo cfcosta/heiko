@@ -107,9 +107,6 @@ impl HostHalf for ToolsHost {
         run: &RunCtx,
         _settings: &(),
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        if run.is_external_agent() {
-            return Ok(Vec::new());
-        }
         let Some(WorkspaceDir(dir)) = run.services.get::<WorkspaceDir>() else {
             return Ok(Vec::new());
         };

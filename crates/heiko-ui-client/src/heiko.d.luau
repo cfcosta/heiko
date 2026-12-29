@@ -238,7 +238,6 @@ export type ModelsPageRow = {
 	provider: string,
 	context: string,
 	active: boolean,
-	unready: string?,
 }
 
 export type ModelAccounts = {

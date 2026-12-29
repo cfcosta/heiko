@@ -35,6 +35,7 @@ tokio-util.workspace = true
 tikv-jemallocator.workspace = true
 
 [dev-dependencies]
+heiko-chatgpt.workspace = true
 async-trait.workspace = true
 hegeltest.workspace = true
 heiko-direnv.workspace = true

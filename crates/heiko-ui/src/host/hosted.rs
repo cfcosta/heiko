@@ -539,16 +539,11 @@ impl Registered {
         choice: &ModelChoice,
         services: Services,
     ) -> anyhow::Result<Bound> {
-        let external = host.is_external_model(&choice.model);
-        anyhow::ensure!(
-            !external || self.owner.actor().is_none(),
-            "An autonomous session needs an in-process model"
-        );
         let window = model_window(&self.models, &choice.model);
         let effort = choice.effort.reasoning();
         let mut agent = host
             .base_agent()
-            .instructions(self.instructions(external))
+            .instructions(self.instructions())
             .model(&choice.model)
             .context_window(window)
             .speed(choice.speed);
@@ -562,14 +557,9 @@ impl Registered {
         })
         .await??;
         let services = services.offer(names::ARTIFACTS, artifacts.clone());
-        let services = if external {
-            services.offer(names::EXTERNAL_AGENT, heiko_ui_plugin::ExternalRun)
-        } else {
-            agent = agent.context_mirror_dir(root.join("context")).symbolic_io(
-                heiko_agent::symbolic_io::SymbolicIoConfig::new(artifacts),
-            );
-            services
-        };
+        agent = agent.context_mirror_dir(root.join("context")).symbolic_io(
+            heiko_agent::symbolic_io::SymbolicIoConfig::new(artifacts),
+        );
         let run = RunCtx {
             owner: self.owner.clone(),
             checkout: self.checkout.clone(),
@@ -588,7 +578,7 @@ impl Registered {
 
     /// Keep the same identity and work scope on a turn and its compaction.
     /// Enabled plugins supply the guidance for their own capabilities.
-    fn instructions(&self, external: bool) -> String {
+    fn instructions(&self) -> String {
         use heiko_ui_plugin::agents::SessionOwner;
 
         let identity = match &self.owner {
@@ -616,13 +606,11 @@ impl Registered {
             }
             parts.push("Ordinary file edits are private to this session.");
         }
-        if !external {
-            parts.push(
+        parts.push(
                 "Use the context tool to read the working transcript and its revision, \
                  add a note, prune, summarize, or rewind whole exchanges. Use op=read with trace_id \
                  to inspect a recursive inference. File edits never change your context."
             );
-        }
         parts.push("Be concise. When changing code, say which tests you ran.");
         parts.join(" ")
     }

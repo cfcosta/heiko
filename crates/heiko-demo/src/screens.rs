@@ -14,7 +14,6 @@ use heiko_ai::message::{
     UserContent,
     UserMessage,
 };
-use heiko_cli_agent::config::CliData;
 use heiko_luau_plugins::names as luau_names;
 use heiko_ui_plugin::{OwnerId, PluginValue, Scope, UiEvent};
 use heiko_ui_state::{
@@ -106,48 +105,6 @@ pub static SCREENS: &[(&str, Screen)] = &[
         luau_entry(ws, luau_names::COMPACTION)
     }),
     ("models", |ws, _| nav(ws, Route::Models)),
-    // The Models screen with a provider that is set up and cannot run:
-    // its models are listed off, with why, which its panel says under
-    // the path that was saved.
-    ("models-not-ready", |ws, host| {
-        let path = "/opt/claude/bin/claude";
-        let reason = format!("Configured binary `{path}` was not found");
-        cli_panel(
-            ws,
-            host,
-            path,
-            CliData::Unavailable {
-                binary_path: None,
-                error: reason.clone(),
-            },
-        );
-        ws.synced.catalog.models.unready =
-            vec![heiko_ui_state::models::UnreadyProvider {
-                id: heiko_claude_code::NAME.to_owned(),
-                label: heiko_claude_code::LABEL.to_owned(),
-                reason,
-                models: heiko_claude_code::plan_models(),
-            }];
-        nav(ws, Route::Models);
-    }),
-    // The Models screen with a provider whose CLI runs from a saved path.
-    ("models-cli-path", |ws, host| {
-        let path = "/opt/claude/bin/claude";
-        cli_panel(
-            ws,
-            host,
-            path,
-            CliData::Ready {
-                binary_path: path.to_owned(),
-                version: Some("2.1.0".to_owned()),
-                model_count: heiko_claude_code::plan_models()
-                    .len()
-                    .try_into()
-                    .expect("Claude Code offers models"),
-            },
-        );
-        let _ = ws.navigate(Route::Models);
-    }),
     // The accounts' own page, which a phone opens from its Models
     // screen; a wider window draws the Models screen for it.
     ("accounts", |ws, _| {
@@ -449,31 +406,6 @@ fn open_run_investigating(ws: &mut HeadlessWorkspace, _: &DemoHost) {
 
 fn open_pr(ws: &mut HeadlessWorkspace, pr: ChangeReview) {
     ship_at(ws, Some(pr), AGENT_HEAD)
-}
-
-/// Claude Code's panel as it is with `path` saved as its binary and
-/// kept in its field, and `data` what the probe of it said.
-fn cli_panel(
-    ws: &mut HeadlessWorkspace,
-    host: &DemoHost,
-    path: &str,
-    data: CliData,
-) {
-    let plugin = heiko_claude_code::NAME;
-    pin_plugin_data(ws, host, plugin, PluginValue::typed(data));
-    ws.synced.catalog.settings.defaults.insert(
-        plugin.to_owned(),
-        PluginValue::typed(heiko_cli_agent::config::CliSettings {
-            enabled: true,
-            binary: Some(path.to_owned()),
-        }),
-    );
-    set_ui_state(
-        ws,
-        plugin,
-        heiko_ui_plugin::tree::draft_key("binary"),
-        serde_json::Value::String(path.to_owned()),
-    );
 }
 
 fn pin_plugin_data(
