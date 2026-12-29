@@ -121,6 +121,10 @@ pub struct ServerAccess {
 }
 
 pub trait AgentsControl: Send + Sync {
+    /// An active registration's private workspace. Resolve from the session
+    /// owner, never from a path supplied by a plugin.
+    fn home(&self, actor: AgentId) -> Option<std::path::PathBuf>;
+
     fn server_access(&self, actor: AgentId) -> Option<ServerAccess>;
 
     fn call<'a>(

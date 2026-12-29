@@ -15,6 +15,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::Settings;
 
+mod address;
+pub(crate) use address::STARTER;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Registration {
@@ -108,16 +111,29 @@ impl Roster {
         let local = self.0.clone();
         tokio::task::spawn_blocking(move || {
             let _write = local.writer.lock().expect("not poisoned");
-            let mut next = local.book.read().expect("not poisoned").clone();
+            let current = local.book.read().expect("not poisoned");
+            let mut next = current.clone();
             let output = apply(&mut next)?;
+            let reserved =
+                address::Reservations::prepare(&local.path, &current, &next)
+                    .context("cannot prepare the named workspace")?;
+            drop(current);
             heiko_ai::files::write_private(
                 &local.path,
                 &serde_json::to_vec(&next)?,
             )?;
             *local.book.write().expect("not poisoned") = next;
+            reserved.commit();
             Ok(output)
         })
         .await?
+    }
+
+    /// A rename changes only the public address. Sessions keep the same
+    /// private files, and a new registration cannot inherit them by name.
+    pub fn home(&self, id: AgentId) -> Option<PathBuf> {
+        self.lookup(id)?;
+        Some(address::home(&self.0.path, id))
     }
 
     pub async fn create(
@@ -243,6 +259,25 @@ mod tests {
             assert_ne!(a.is_ok(), b.is_ok());
             let id = a.or(b).unwrap().id;
             assert_eq!(roster.list().len(), 1);
+            let homes = tmp.path().join("user/workspaces");
+            let folder = homes.join("triage");
+            for name in ["memory", "skills", "programs", "apps"] {
+                assert!(
+                    tokio::fs::metadata(folder.join(name))
+                        .await
+                        .unwrap()
+                        .is_dir()
+                );
+            }
+            assert_eq!(
+                tokio::fs::read_to_string(folder.join("agent.luau"))
+                    .await
+                    .unwrap(),
+                STARTER
+            );
+            tokio::fs::write(folder.join("memory/note.md"), "Team only")
+                .await
+                .unwrap();
             roster
                 .update_settings(id, |settings| settings.daily_cap = 1234)
                 .await
@@ -250,6 +285,21 @@ mod tests {
             roster.rename(id, name("review")).await.unwrap();
             let fresh = create().await.unwrap();
             assert_ne!(fresh.id, id);
+            assert_eq!(
+                tokio::fs::read_to_string(homes.join("review/memory/note.md"))
+                    .await
+                    .unwrap(),
+                "Team only"
+            );
+            assert!(
+                !tokio::fs::try_exists(folder.join("memory/note.md"))
+                    .await
+                    .unwrap()
+            );
+            assert_eq!(
+                tokio::fs::canonicalize(homes.join("review")).await.unwrap(),
+                roster.home(id).unwrap()
+            );
             assert!(roster.rename(id, name("triage")).await.is_err());
 
             let saved = path.with_extension("saved");
@@ -257,6 +307,16 @@ mod tests {
             tokio::fs::create_dir(&path).await.unwrap();
             assert!(roster.rename(id, name("lost")).await.is_err());
             assert_eq!(roster.named(&name("review")).unwrap().id, id);
+            assert!(
+                tokio::fs::symlink_metadata(homes.join("lost"))
+                    .await
+                    .is_err()
+            );
+            assert!(
+                tokio::fs::try_exists(homes.join("review/memory/note.md"))
+                    .await
+                    .unwrap()
+            );
             tokio::fs::remove_dir(&path).await.unwrap();
             tokio::fs::rename(&saved, &path).await.unwrap();
             let reopened = Roster::open(path).await.unwrap();

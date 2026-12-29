@@ -109,7 +109,6 @@ struct Inner {
     /// The polls' tasks.
     tasks: Mutex<JoinSet<()>>,
     /// Where each agent's home is kept, one directory each.
-    homes: PathBuf,
     /// The `bwrap` its commands run in; without one that can make a
     /// sandbox here, why, and they have no command tools.
     sandbox: Result<Arc<crate::sandbox::Sandbox>, String>,
@@ -159,12 +158,11 @@ impl Agents {
         agent: AgentId,
     ) -> Option<heiko_ui_plugin::agents::ServerAccess> {
         let profile = self.0.roster.lookup(agent)?;
-        let sandbox = self.0.sandbox.clone().map(|launcher| {
-            heiko_ui_plugin::RepoLauncher {
-                dir: self.0.homes.join(agent.to_string()),
-                launcher,
-            }
-        });
+        let dir = self.0.roster.home(agent)?;
+        let sandbox =
+            self.0.sandbox.clone().map(|launcher| {
+                heiko_ui_plugin::RepoLauncher { dir, launcher }
+            });
         Some(heiko_ui_plugin::agents::ServerAccess {
             agent,
             servers: profile.servers,
@@ -243,7 +241,6 @@ impl Agents {
                 used: std::sync::Mutex::default(),
                 polling: Jobs::default(),
                 tasks: Mutex::default(),
-                homes: dir.join("homes"),
                 sandbox: bwrap
                     .map(|bwrap| Arc::new(crate::sandbox::Sandbox { bwrap })),
                 streams: watchers::WatcherPool::default(),

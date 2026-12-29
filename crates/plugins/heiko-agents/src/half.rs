@@ -110,6 +110,10 @@ impl heiko_ui_plugin::agents::KeyWriter for WeakAgents {
 }
 
 impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
+    fn home(&self, actor: crate::AgentId) -> Option<std::path::PathBuf> {
+        self.upgrade()?.roster().home(actor)
+    }
+
     fn server_access(
         &self,
         actor: crate::AgentId,
