@@ -275,6 +275,10 @@ fn a_durable_candidate_needs_a_matching_complete_review_and_replies_once() {
     };
     assert_eq!(Submission::Candidate(review.candidate), candidate);
     f.agents = f.restarted();
+    let db = block_on_io(common::work_database(f._home.path()));
+    let fault = |sql: &'static str| {
+        block_on_io(sqlx::raw_sql(sql).execute(&db)).unwrap();
+    };
     {
         let lead = supervisor(&f);
         let wrong = ReviewId(heiko_ui_plugin::host::RequestId::fresh());
@@ -284,6 +288,26 @@ fn a_durable_candidate_needs_a_matching_complete_review_and_replies_once() {
                 .is_err()
         );
         assert!(f.agent().notices.is_empty());
+        // An aborted reply must roll back the decision with it.
+        fault(
+            "CREATE TRIGGER lose_reply BEFORE INSERT ON pending
+               BEGIN SELECT RAISE(ABORT, 'reply unavailable'); END;",
+        );
+        let error = block_on_io(lead.decide(review.receipt, accept.clone()))
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("reply unavailable"));
+        assert!(matches!(
+            block_on_io(lead.inspect()).unwrap().progress,
+            Progress::Review(still) if still.receipt == review.receipt
+        ));
+        assert!(f.agent().notices.is_empty());
+        // Simulate a crash after the Inbox saved the note but before the
+        // work store acknowledged delivery.
+        fault(
+            "DROP TRIGGER lose_reply;
+               CREATE TRIGGER lose_ack BEFORE DELETE ON pending
+               BEGIN SELECT RAISE(IGNORE); END;",
+        );
         block_on_io(lead.decide(review.receipt, accept.clone())).unwrap();
         assert!(
             block_on_io(lead.decide(
@@ -303,7 +327,12 @@ fn a_durable_candidate_needs_a_matching_complete_review_and_replies_once() {
             .act(AgentAction::Dismiss(notices[0].id).for_agent(id)),
     )
     .unwrap();
+    assert_eq!(block_on_io(common::pending_work(&db)), 1);
+    fault("DROP TRIGGER lose_ack;");
     f.agents = f.restarted();
+    f.tick();
+    assert_eq!(block_on_io(common::pending_work(&db)), 0);
+    assert!(f.agent().notices.is_empty());
     block_on_io(supervisor(&f).decide(review.receipt, accept)).unwrap();
     assert!(
         f.agent().notices.is_empty(),

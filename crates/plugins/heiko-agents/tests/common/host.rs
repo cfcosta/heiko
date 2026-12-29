@@ -27,6 +27,26 @@ use heiko_ui_plugin::{
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+/// Inject faults at real work transaction boundaries. Open an existing
+/// host store so a typo cannot create an unrelated test database.
+pub async fn work_database(home: &Path) -> sqlx::SqlitePool {
+    sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(home.join("state/work/work.sqlite")),
+        )
+        .await
+        .unwrap()
+}
+
+pub async fn pending_work(db: &sqlx::SqlitePool) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM pending")
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
 #[derive(Default)]
 pub struct Delay {
     pub entered: tokio::sync::Notify,

@@ -714,7 +714,7 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
 // Fail the work commit after the tracker has filed the issue. Then lose
 // the acknowledgement after the recipient actually consumed the event.
 #[test]
-fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
+fn replaying_a_filing_cannot_redirect_or_repeat_a_handoff() {
     use heiko_ui_plugin::agents::{AgentsControl, Command};
     let f = Fixture::new();
     let from = f.id("digest");
@@ -742,15 +742,7 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
     assert!(block_on_io(control.call(Actor::direct(to), receipt())).is_err());
     assert!(f.tick_past_window().is_empty());
     assert_eq!(call(receipt()).unwrap(), first);
-    let db = block_on_io(
-        sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(
-                sqlx::sqlite::SqliteConnectOptions::new()
-                    .filename(f.home.path().join("state/work/work.sqlite")),
-            ),
-    )
-    .unwrap();
+    let db = block_on_io(common::work_database(f.home.path()));
     let fault = |sql: &'static str| {
         block_on_io(sqlx::raw_sql(sql).execute(&db)).unwrap();
     };
@@ -793,13 +785,7 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
     assert_ne!(turns[0].actor.id, other);
     drop(f.agents);
 
-    let pending = || {
-        block_on_io(
-            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM pending")
-                .fetch_one(&db),
-        )
-        .unwrap()
-    };
+    let pending = || block_on_io(common::pending_work(&db));
     assert_eq!(pending(), 1);
     fault("DROP TRIGGER lose_ack;");
     let restored = block_on_io(f.host.open(f.home.path(), f.clock.clone()));
