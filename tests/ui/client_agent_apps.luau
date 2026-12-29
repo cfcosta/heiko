@@ -6,7 +6,7 @@ local ui = require("ui")
 
 local version = "0199b283-f06a-722b-8c75-476700ee0200"
 local target = { app = "book", version = version }
-local function publish(app, title, installation, chat, body, extra_page)
+local function publish(app, title, installation, chat, body, extra_page, record)
 	local agent = {
 		id = f.actor("beta"),
 		name = "Milo",
@@ -34,7 +34,7 @@ local function publish(app, title, installation, chat, body, extra_page)
 								{ {piece="text",text="Layers"}, {piece="text",text="Leo"}, {piece="button",label="Open Layers",action="edit",args={id=7}} },
 							},
 						} },
-						{ title = "New contact", body = {
+						{ title = "New contact", record = record, body = {
 							piece = "card",
 							children = {
 								{ piece = "input", id = "name", placeholder = "Full name", initial = "Customer" },
@@ -81,6 +81,34 @@ local function send(app, button)
 end
 
 for _, mode in { "desktop", "phone" } do
+	t.screen("client_agent_apps " .. mode .. " keeps unsent notes with the right record", function(app)
+		local function edit(record)
+			publish(app, "Address book", nil, nil, nil, nil, record)
+		end
+		app:desktop()
+		app:open("client-inbox")
+		edit("orbit")
+		app:click("Milo")
+		if mode == "phone" then app:phone() end
+		app:click("New contact")
+		app:click("app-field-team")
+		app:type("Orbit only")
+		edit("layers")
+		app:take_events()
+		local unrelated = send(app, "Preview")
+		t.equal(unrelated.action.submit.fields.team or "", "")
+		finish(app, unrelated)
+		app:click("app-field-team")
+		app:type("Layers only")
+		edit("orbit")
+		local original = send(app, "Preview")
+		t.equal(original.action.submit.fields, { team = "Orbit only" })
+		finish(app, original)
+		edit("layers")
+		local next = send(app, "Preview")
+		t.equal(next.action.submit.fields, { team = "Layers only" })
+	end)
+
 	t.screen("client_agent_apps " .. mode .. " Inbox opens a published app and its added tab", function(app)
 		app:desktop()
 		app:open("client-inbox")

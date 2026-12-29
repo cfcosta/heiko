@@ -10,8 +10,15 @@ end
 function app.view(data, ctx)
 	local matches, pipeline, due, total = customers.query(data, ctx.today)
 	local function page(title, draw, ...)
-		local active = data.editor and data.editor.page == title
-		return { title = title, body = if active then customers.editor(data) else draw(data, ...) }
+		local editing = data.editor
+		if editing and editing.page == title then
+			return {
+				title = title,
+				record = editing.id and "customer-" .. tostring(editing.id),
+				body = customers.editor(data),
+			}
+		end
+		return { title = title, body = draw(data, ...) }
 	end
 	return {
 		title = "Customers",

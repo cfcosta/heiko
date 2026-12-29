@@ -202,6 +202,10 @@ pub struct Field {
 #[serde(deny_unknown_fields)]
 pub struct Page {
     pub title: Label,
+    /// A page that edits several records gives each form its own identity.
+    /// Never put identifying details here. An opaque stable key is enough.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<Label>,
     pub body: Piece,
 }
 

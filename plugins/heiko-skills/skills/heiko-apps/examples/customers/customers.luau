@@ -54,20 +54,18 @@ function customers.save(data, fields)
 	if #contact > 100 or #fields.note > 1000 then
 		error("Use up to 100 characters for the contact and 1000 for notes", 0)
 	end
-	local record = {
-		id = id or data.nextId,
-		company = name,
-		contact = contact,
-		value = amount(fields.value),
-		date = date(fields.date),
-		note = trim(fields.note),
-		stage = customers.stages[1],
-	}
-	if id then
-		local previous, index = customers.find(data, id)
-		record.stage = previous.stage
-		data.records[index] = record
-	else
+	-- Parse the whole edit before touching the record. Keep fields this
+	-- version doesn't know about, including any added before a revert.
+	local value = amount(fields.value)
+	local followUp = date(fields.date)
+	local note = trim(fields.note)
+	local record = if id then customers.find(data, id) else { id = data.nextId, stage = customers.stages[1] }
+	record.company = name
+	record.contact = contact
+	record.value = value
+	record.date = followUp
+	record.note = note
+	if not id then
 		data.nextId += 1
 		table.insert(data.records, 1, record)
 		data.query = ""

@@ -141,7 +141,13 @@ impl<'a> Open<'a> {
     fn field(&self, field: &Field) -> String {
         plugin_input_key(
             NAME,
-            &digest((&self.key, &self.page.title, &field.id, &field.initial)),
+            &digest((
+                &self.key,
+                &self.page.title,
+                &self.page.record,
+                &field.id,
+                &field.initial,
+            )),
             false,
         )
     }

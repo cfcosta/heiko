@@ -36,9 +36,13 @@ Paths in `files` are relative to `apps/<id>/`. Keep `app.luau` small. Use it to 
 
 The host starts fresh Luau for every call. Keep records in the returned data. All pages see the same records.
 
-- `init(ctx)` returns the initial data once. Use `array({})` for an empty list. Start with the person’s records or an empty workspace.
+- `init(ctx)` creates an empty workspace on first install. Use `array({})` for an empty list. Enter real records through the published app’s actions. Keep real records out of source and tests because a handoff shares those files.
 - `view(data, ctx)` returns a title and pages. Each page has a title and a body built with `require("heiko").ui`. Put `daily = true` on the view when the result depends on `ctx.today`, the local date in YYYY-MM-DD format.
-- `update(data, action, args, fields, ctx)` handles one button. Return the new data. Give records stable ids. Parse edits into a complete record before replacing the old one. Use `error("Enter a valid date", 0)` for a problem the person can fix.
+- `update(data, action, args, fields, ctx)` handles one button. Return the new data. Give records stable ids. Parse the entire edit before changing any fields. Apply only the fields the form owns. Use `error("Enter a valid date", 0)` for a problem the person can fix.
+
+Publishing an update or reverting to earlier code keeps the current data. Supply defaults when a field is missing on an older record. Preserve unfamiliar fields when saving so an edit after a revert keeps values added by newer code. Test both cases with fictional records.
+
+On every editor page reused for different records, set `record` to a short, stable string so the window keeps each record’s drafts separate. For example, return `{ title = "Edit", record = "customer-" .. tostring(customer.id), body = form }`. Omit `record` for a single stable form such as **New customer**.
 
 Use `ui.input(id, { initial = value })` for an editable record. Untouched fields retain that value. Edit buffers stay in the window until a successful action. Use `keep = true` only for a draft that should survive a successful action.
 
