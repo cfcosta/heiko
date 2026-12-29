@@ -301,3 +301,35 @@ t.case("save_skill writes one private procedure with quoted frontmatter", functi
 	args.instructions = "   "
 	t.equal(pcall(r.tool, r, "save_skill", args), false)
 end)
+
+t.case("only the host supplies the report subject and the review receipt", function()
+	local report = { kind = "candidate", summary = "One line", evidence = { "Added report.txt" } }
+	local run = t.run({
+		owner_name = "triage", checkout = { name = "api" },
+		agents = { report = function(args)
+			t.equal(args, report)
+			return { status = "submitted" }
+		end },
+	})
+	t.equal(run:tool("agent_report", report).status, "submitted")
+	local issue = "is-abc1"
+	local receipt = "6a811bdf-b6e5-4496-8b22-9834fcbd7d87"
+	local decision = { kind = "accept", findings = { "Diff has one added line" }, answer = "Report ready" }
+	local inbox = agent_run({
+		change_status = function(args)
+			t.equal(args, { issue = issue })
+			return {
+				issue = issue, repository = "api", run = "worker", brief = { title = "Write report" },
+				outcomes = { "Write report" }, progress = { status = "review", receipt = receipt },
+			}
+		end,
+		review_change = function(args)
+			t.equal(args, { issue = issue, receipt = receipt, decision = decision })
+			return { status = "accepted" }
+		end,
+	})
+	local work = inbox:tool("agent_change_status", { issue = issue })
+	t.equal(inbox:tool("agent_review_change", {
+		issue = issue, receipt = work.progress.receipt, decision = decision,
+	}).status, "accepted")
+end)

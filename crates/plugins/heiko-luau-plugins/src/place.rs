@@ -155,7 +155,9 @@ impl Place {
             Self::Agent(
                 AgentSession::Work(actor) | AgentSession::Inbox(actor),
             ) => Some(actor),
-            Self::App | Self::Workspace(_) => None,
+            Self::App
+            | Self::Workspace(_)
+            | Self::Agent(AgentSession::Assigned(_)) => None,
         }
     }
 }

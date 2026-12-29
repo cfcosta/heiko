@@ -51,12 +51,14 @@ impl Findings {
     }
 }
 
-/// The host resolves both immutable ends of the worker's change.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Subject {
-    pub base: String,
-    pub head: String,
+pub use crate::vcs::ChangeRange as Subject;
+
+/// Only a waiting tool on a live turn may ask the host for these effects.
+pub enum Operation {
+    Pull(crate::agents::github::Pull),
+    Report(Report),
+    Inspect(IssueId),
+    Decide(Decide),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -69,8 +69,14 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
     for (owner, context, inbox) in [
         (SessionOwner::Personal, false, false),
         (named(AgentSession::Work(Actor::direct(id))), true, false),
+        (
+            named(AgentSession::Assigned(Actor::direct(id))),
+            true,
+            false,
+        ),
         (named(AgentSession::Inbox(Actor::direct(id))), true, true),
     ] {
+        let assigned = owner.is_assigned();
         let active = loaded
             .iter()
             .filter(|p| p.declaration.audience.includes(&owner))
@@ -89,7 +95,21 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
                 |name: &str| tools.iter().any(|tool| tool.name() == name);
             assert!(offers("memory_note"));
             assert_eq!(offers("memory_context"), context);
-            assert_eq!(offers("agent_peers"), context);
+            for tool in [
+                "agent_peers",
+                "agent_send",
+                "agent_handoff",
+                "agent_reply",
+                "app_publish",
+                "program_publish",
+                "schedule",
+                "save_skill",
+            ] {
+                assert_eq!(offers(tool), context && !assigned, "{tool}");
+            }
+            assert_eq!(offers("agent_report"), assigned);
+            assert_eq!(offers("agent_change_status"), inbox);
+            assert_eq!(offers("agent_review_change"), inbox);
             assert_eq!(offers("agent_repositories"), inbox);
             assert_eq!(offers("agent_request_repository"), inbox);
             assert_eq!(offers("agent_change"), inbox);
@@ -102,7 +122,7 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
             ] {
                 assert_eq!(offers(tool), inbox, "{tool}");
             }
-            assert_eq!(offers("issue_open"), !inbox);
+            assert_eq!(offers("issue_open"), !inbox && !assigned);
             assert!(offers("issue_create"));
         }
     }

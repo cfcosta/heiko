@@ -181,19 +181,34 @@ pub(super) struct Resources {
 
 impl Target {
     pub(super) fn owner(&self) -> SessionOwner {
-        match self {
-            Self::Personal(_) => SessionOwner::Personal,
-            Self::Inbox { profile, via, .. } => SessionOwner::Agent {
-                session: heiko_ui_plugin::agents::AgentSession::Inbox(Actor {
-                    id: profile.id,
-                    via: *via,
-                }),
-                name: profile.name.clone(),
-                purpose: profile.purpose.clone(),
-            },
-            Self::Change { profile, via, .. } => {
-                SessionOwner::work(profile.clone(), *via)
-            }
+        use heiko_ui_plugin::agents::AgentSession;
+        let (profile, via, session): (_, _, fn(Actor) -> AgentSession) =
+            match self {
+                Self::Personal(_) => return SessionOwner::Personal,
+                Self::Inbox { profile, via, .. } => {
+                    (profile, via, AgentSession::Inbox)
+                }
+                Self::Change {
+                    profile,
+                    via,
+                    admission,
+                    ..
+                } => (
+                    profile,
+                    via,
+                    match admission {
+                        Admission::Starting { .. } => AgentSession::Assigned,
+                        Admission::Resuming => AgentSession::Work,
+                    },
+                ),
+            };
+        SessionOwner::Agent {
+            session: session(Actor {
+                id: profile.id,
+                via: *via,
+            }),
+            name: profile.name.clone(),
+            purpose: profile.purpose.clone(),
         }
     }
 

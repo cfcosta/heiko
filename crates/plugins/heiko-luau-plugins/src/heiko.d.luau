@@ -365,6 +365,10 @@ type CmdSearch = {
 
 type AgentRequest = { sender: string, key: string }
 type AgentBrief = { title: string, description: string?, criteria: { string }? }
+type WorkReport = { kind: "candidate", summary: string, evidence: { string } }
+	| { kind: "blocked", reason: string }
+type WorkDecision = { kind: "accept", findings: { string }, answer: string }
+	| { kind: "reject", reason: string }
 type AgentFiles = { [string]: string }
 type AppTarget = { app: string, version: string }
 
@@ -464,6 +468,9 @@ export type HeikoCmd = {
 		github: (args: { repo: string, kind: "issue" | "pull", number: number }) -> Command,
 		pull: (args: { repo: string, issue: string, action: PullAction }) -> Command,
 		change: (args: { issue: string, repository: string }) -> Command,
+		report: (args: WorkReport) -> Command,
+		change_status: (args: { issue: string }) -> Command,
+		review_change: (args: { issue: string, receipt: string, decision: WorkDecision }) -> Command,
 		send: (args: { to: string, text: string }) -> Command,
 		handoff: (args: { to: string, key: string, brief: AgentBrief, app: AppTarget? }) -> Command,
 		receipt: (args: { key: string }) -> Command,

@@ -5,7 +5,7 @@ use heiko_ui_plugin::agents::{
     AgentsControl,
     Command,
     github::{Pull, Read},
-    work::StartChange,
+    work::{Decide, IssueId, Report, StartChange},
 };
 use serde_json::Value;
 
@@ -13,31 +13,75 @@ pub fn operation(name: &str) -> Option<&str> {
     name.strip_prefix("agents_")
 }
 
-/// A live tool can request an operation on the Inbox's repositories.
-/// Lifecycle hooks only decode the separate agent command vocabulary.
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum RepositoryCommand {
-    Repositories {},
+/// Tool calls are parsed once into the vocabulary of the required port.
+/// Lifecycle hooks can only decode the separate agent command vocabulary.
+pub(crate) enum Live {
+    Inbox(InboxCommand),
+    Worker(Report),
+}
+
+pub(crate) enum InboxCommand {
+    Repositories,
     RequestRepository {
         repo: heiko_ui_plugin::forge::RepositoryName,
     },
     Github(Read),
     Pull(Pull),
     Change(StartChange),
+    Inspect(IssueId),
+    Review(Decide),
 }
 
-pub(crate) fn repository(
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Empty {}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequestRepository {
+    repo: heiko_ui_plugin::forge::RepositoryName,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Inspect {
+    issue: IssueId,
+}
+
+fn fields<T: serde::de::DeserializeOwned>(
     op: &str,
-    args: Value,
-) -> Result<RepositoryCommand, String> {
-    // Serde also accepts ordered sequences for some struct targets. The
-    // Luau contract always names fields, including the empty list request.
+    args: &mut Value,
+) -> Result<T, String> {
     if !args.is_object() {
         return Err(format!("cmd.agents.{op} expects an object"));
     }
-    serde_json::from_value([(op, args)].into_iter().collect())
+    serde_json::from_value(args.take())
         .map_err(|e| format!("cmd.agents.{op}: {e}"))
+}
+
+pub(crate) fn live(op: &str, args: &mut Value) -> Result<Option<Live>, String> {
+    use InboxCommand as Inbox;
+    let command = match op {
+        "report" => return fields(op, args).map(Live::Worker).map(Some),
+        "repositories" => {
+            let Empty {} = fields(op, args)?;
+            Inbox::Repositories
+        }
+        "request_repository" => {
+            let RequestRepository { repo } = fields(op, args)?;
+            Inbox::RequestRepository { repo }
+        }
+        "github" => Inbox::Github(fields(op, args)?),
+        "pull" => Inbox::Pull(fields(op, args)?),
+        "change" => Inbox::Change(fields(op, args)?),
+        "change_status" => {
+            let Inspect { issue } = fields(op, args)?;
+            Inbox::Inspect(issue)
+        }
+        "review_change" => Inbox::Review(fields(op, args)?),
+        _ => return Ok(None),
+    };
+    Ok(Some(Live::Inbox(command)))
 }
 
 fn parse(op: &str, args: Value) -> Result<Command, String> {
@@ -65,6 +109,55 @@ mod tests {
 
     use super::*;
 
+    fn repository(op: &str, mut args: Value) -> Result<InboxCommand, String> {
+        match live(op, &mut args)? {
+            Some(Live::Inbox(request)) => Ok(request),
+            _ => Err("expected an Inbox command".into()),
+        }
+    }
+
+    #[test]
+    fn only_typed_reports_and_reviews_can_reach_the_host() {
+        let candidate = json!({"kind":"candidate", "summary":"Ready", "evidence":["verified file"]});
+        assert!(matches!(
+            live("report", &mut candidate.clone()),
+            Ok(Some(Live::Worker(_)))
+        ));
+        assert!(parse("report", candidate.clone()).is_err());
+        for (key, value) in [
+            ("revision", json!("forged")),
+            ("actor", json!("milo")),
+            ("run", json!("x")),
+            ("evidence", json!([])),
+            ("evidence", json!([" "])),
+            ("verified", json!(true)),
+        ] {
+            let mut forged = candidate.clone();
+            forged[key] = value;
+            assert!(live("report", &mut forged).is_err(), "{key}");
+        }
+        let accept = json!({"issue":"is-1", "receipt":"b276131d-1bb0-4194-a944-c7e750c49c01",
+            "decision":{"kind":"accept", "findings":["satisfied"], "answer":"done"}});
+        assert!(matches!(
+            repository("review_change", accept.clone()),
+            Ok(InboxCommand::Review(_))
+        ));
+        assert!(parse("review_change", accept.clone()).is_err());
+        for key in ["issue", "receipt", "decision"] {
+            let mut missing = accept.clone();
+            missing.as_object_mut().unwrap().remove(key);
+            assert!(repository("review_change", missing).is_err());
+        }
+        assert!(repository("change_status", json!(["is-1"])).is_err());
+        assert!(
+            repository(
+                "change_status",
+                json!({"issue":"is-1","agent":"other"})
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn a_repository_request_only_names_a_clone_and_requires_a_tool() {
         let op = "request_repository";
@@ -72,7 +165,7 @@ mod tests {
         assert!(parse(op, args.clone()).is_err());
         assert!(matches!(
             repository(op, args.clone()),
-            Ok(RepositoryCommand::RequestRepository { repo }) if repo.as_str() == "team/api"
+            Ok(InboxCommand::RequestRepository { repo }) if repo.as_str() == "team/api"
         ));
         for bad in [
             json!({}),
@@ -94,7 +187,7 @@ mod tests {
         let request = json!({"repo":"team/api","kind":"pull","number":42});
         assert!(parse("github", request.clone()).is_err());
         assert!(
-            matches!(repository("github", request.clone()),Ok(RepositoryCommand::Github(read)) if read.number.get()==42)
+            matches!(repository("github", request.clone()),Ok(InboxCommand::Github(read)) if read.number.get()==42)
         );
         for (field, value) in [
             ("repo", json!("team/api/other")),
@@ -124,7 +217,7 @@ mod tests {
         assert!(parse("pull", merge.clone()).is_err());
         assert!(matches!(
             repository("pull", merge.clone()),
-            Ok(RepositoryCommand::Pull(_))
+            Ok(InboxCommand::Pull(_))
         ));
         for action in [
             json!({"kind":"prepare","run":"another"}),

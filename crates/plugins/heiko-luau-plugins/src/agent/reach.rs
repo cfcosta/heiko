@@ -10,10 +10,7 @@ use heiko_agent::{
 use heiko_ai::message::{Message, Usage};
 use heiko_decide::Decider;
 use heiko_luau::{ToolCall as ScriptCall, ToolReply};
-use heiko_ui_plugin::{
-    Conversations,
-    agents::{Actor, AgentSession, github::Caller},
-};
+use heiko_ui_plugin::agents::{AgentSession, github::Caller, work::Operation};
 use serde_json::{Value, json};
 
 use super::{Dispatch, mailbox::Asks};
@@ -29,50 +26,60 @@ pub(super) struct ToolReach {
 }
 
 impl ToolReach {
-    fn inbox(&self) -> Result<(Actor, &dyn Conversations), String> {
-        let crate::place::Place::Agent(AgentSession::Inbox(actor)) =
-            self.run.place
-        else {
-            return Err("Repository access requires an agent Inbox".into());
+    async fn agent_work(
+        &self,
+        request: crate::agents_bridge::Live,
+    ) -> Result<ToolReply, String> {
+        use crate::{
+            agents_bridge::{InboxCommand as Request, Live},
+            place::Place,
         };
         let chats = self
             .run
             .dispatch
             .as_ref()
             .and_then(|dispatch| dispatch.chats.as_deref())
-            .ok_or("Repository access is unavailable")?;
-        Ok((actor, chats))
+            .ok_or("Agent work is unavailable")?;
+        let run = self.ctx.run.clone();
+        let result = match (self.run.place, request) {
+            (Place::Agent(AgentSession::Assigned(actor)), Live::Worker(report)) => {
+                chats.agent_work(actor.id, run, Operation::Report(report)).await
+            }
+            (Place::Agent(AgentSession::Inbox(actor)), Live::Inbox(command)) => {
+                match command {
+                    Request::Repositories => chats.agent_repositories(actor.id, run).await.map(|access| json!(access)),
+                    Request::RequestRepository { repo } => chats.request_repository(actor, run, repo).await.map(|id| json!({"id":id})),
+                    Request::Github(read) => chats.github(Caller::Inbox { agent: actor.id, run }, read).await,
+                    Request::Pull(request) => chats.agent_work(actor.id, run, Operation::Pull(request)).await,
+                    Request::Inspect(issue) => chats.agent_work(actor.id, run, Operation::Inspect(issue)).await,
+                    Request::Review(decision) => chats.agent_work(actor.id, run, Operation::Decide(decision)).await,
+                    Request::Change(change) => chats.agent_change(actor, run, change.clone()).await.map(|run| json!({
+                        "run":run, "issue":change.issue, "repository":change.repository,
+                    })),
+                }
+            }
+            (_, Live::Worker(_)) => return Err("Only the assigned worker can report".into()),
+            (_, Live::Inbox(_)) => return Err("Repository access requires an agent Inbox".into()),
+        };
+        result
+            .map(ToolReply::success)
+            .map_err(|error| format!("{error:#}"))
     }
 }
 
 #[async_trait]
 impl Reach for ToolReach {
-    async fn call(&self, call: ScriptCall) -> Result<ToolReply, String> {
+    async fn call(&self, mut call: ScriptCall) -> Result<ToolReply, String> {
         if let Some(files) = &self.files
             && crate::files::Files::handles(&call.name)
         {
             return files.call(&call.name, &call.args).await;
         }
-        if let Some(
-            op @ ("repositories" | "request_repository" | "github" | "pull"
-            | "change"),
-        ) = crate::agents_bridge::operation(&call.name)
+        if let Some(op) = crate::agents_bridge::operation(&call.name)
+            && let Some(request) =
+                crate::agents_bridge::live(op, &mut call.args)?
         {
-            use crate::agents_bridge::RepositoryCommand as Request;
-            let (actor, chats) = self.inbox()?;
-            let run = self.ctx.run.clone();
-            let result = match crate::agents_bridge::repository(op, call.args)? {
-                Request::Repositories {} => chats.agent_repositories(actor.id, run).await.map(|access| json!(access)),
-                Request::RequestRepository { repo } => chats.request_repository(actor, run, repo).await.map(|id| json!({"id":id})),
-                Request::Github(read) => chats.github(Caller::Inbox { agent: actor.id, run }, read).await,
-                Request::Pull(request) => chats.agent_pull(actor.id, run, request).await,
-                Request::Change(change) => chats.agent_change(actor, run, change.clone()).await.map(|run| json!({
-                    "run":run, "issue":change.issue, "repository":change.repository,
-                })),
-            };
-            return result
-                .map(ToolReply::success)
-                .map_err(|error| format!("{error:#}"));
+            return self.agent_work(request).await;
         }
         match call.name.as_str() {
             "allow" => {

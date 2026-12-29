@@ -16,7 +16,7 @@ use crate::pull_request::{ChangeReview, PrState, Publish};
 /// Retain the actual grant identities across waits for a lock, a fetch,
 /// signing, or a status check. A revoke and regrant is a new decision.
 pub(super) struct Permit<'a> {
-    caller: &'a conversations::PullCaller,
+    caller: &'a conversations::ToolCaller,
     checkout: RepoId,
     local: RepositoryGrantId,
     remote: RepositoryName,
@@ -90,32 +90,20 @@ impl Permit<'_> {
 impl Host {
     pub(super) async fn agent_pull(
         self: &Arc<Self>,
-        caller: &conversations::PullCaller,
+        caller: &conversations::ToolCaller,
         request: Pull,
     ) -> anyhow::Result<Value> {
         let agent = caller.agent;
-        self.inbox_control(agent, &caller.inbox).await?;
+        self.inbox_control(agent, &caller.run).await?;
         let Pull {
             issue,
             repo,
             action,
         } = request;
-        let missing = || {
-            anyhow::anyhow!(
-                "Use the local issue for a change started from your Inbox"
-            )
-        };
-        let launched = self
-            .store
-            .launched(issues::issue_request(agent, &issue))
-            .await?
-            .ok_or_else(missing)?;
-        let (checkout, local) = launched
-            .origin
-            .as_ref()
-            .and_then(|origin| origin.delegated_checkout(agent, &issue))
-            .ok_or_else(missing)?;
-        let run = RunId(launched.id.into());
+        let change = self.delegated_change(agent, &issue).await?;
+        let checkout = &change.checkout;
+        let local = change.grant;
+        let run = change.run;
         let permission = match action {
             PullAction::Prepare {} | PullAction::Open { .. } => {
                 RepositoryPermission::GithubPublish

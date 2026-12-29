@@ -59,9 +59,9 @@ pub(super) enum Ask {
         agent: AgentId,
         done: oneshot::Sender<anyhow::Result<Vec<RepositoryName>>>,
     },
-    AgentPull {
-        caller: PullCaller,
-        request: github::Pull,
+    AgentWork {
+        caller: ToolCaller,
+        request: heiko_ui_plugin::agents::work::Operation,
     },
     Github {
         caller: github::Caller,
@@ -91,18 +91,18 @@ pub(super) enum Opened {
     Started(Box<RunView>),
 }
 
-/// A remote effect belongs to one waiting tool on one running turn. A
-/// later turn in the same persistent Inbox cannot revive the request.
-pub(super) struct PullCaller {
+/// A live effect belongs to one waiting tool on one turn. A later turn
+/// in the same session cannot revive the request.
+pub(super) struct ToolCaller {
     pub(super) agent: AgentId,
-    pub(super) inbox: RunId,
+    pub(super) run: RunId,
     turn: u64,
     pub(super) done: oneshot::Sender<anyhow::Result<serde_json::Value>>,
 }
 
-impl PullCaller {
-    fn active(runs: &RunTable, inbox: &RunId) -> Option<u64> {
-        match &runs.get(inbox)?.turn {
+impl ToolCaller {
+    fn active(runs: &RunTable, run: &RunId) -> Option<u64> {
+        match &runs.get(run)?.turn {
             going::Turn::Active {
                 id,
                 control,
@@ -114,7 +114,7 @@ impl PullCaller {
 
     pub(super) fn waiting(&self, host: &Host) -> bool {
         !self.done.is_closed()
-            && Self::active(&host.run_table(), &self.inbox) == Some(self.turn)
+            && Self::active(&host.run_table(), &self.run) == Some(self.turn)
     }
 }
 
@@ -273,24 +273,24 @@ impl Conversations for HostConversations {
         self.ask(move |done| Ask::Github { caller, read, done })
     }
 
-    fn agent_pull(
+    fn agent_work(
         &self,
         agent: AgentId,
-        inbox: RunId,
-        request: github::Pull,
+        run: RunId,
+        request: heiko_ui_plugin::agents::work::Operation,
     ) -> HostFuture<'_, anyhow::Result<serde_json::Value>> {
-        let Some(turn) = PullCaller::active(
+        let Some(turn) = ToolCaller::active(
             &self.run_table.lock().expect("not poisoned"),
-            &inbox,
+            &run,
         ) else {
             return Box::pin(async {
-                anyhow::bail!("The issuing Inbox turn has ended")
+                anyhow::bail!("The issuing tool turn has ended")
             });
         };
-        self.ask(move |done| Ask::AgentPull {
-            caller: PullCaller {
+        self.ask(move |done| Ask::AgentWork {
+            caller: ToolCaller {
                 agent,
-                inbox,
+                run,
                 turn,
                 done,
             },

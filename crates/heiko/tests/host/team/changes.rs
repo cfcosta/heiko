@@ -92,6 +92,7 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
             local assigned = tools.issue_show({}).issue
             assert(assigned.title == "Build report" and assigned.criteria[1].text == "Writes report.txt")
             assert(not pcall(tools.agent_repositories, {}))
+            assert(not pcall(tools.agent_report, {kind="blocked",reason="a follow-up cannot report"}))
             return assigned.title
         "#})))
         .turn(|t|t.tool_call("write", super::super::write_x("report.txt")))
@@ -186,6 +187,196 @@ fn a_known_repository_id_grants_nothing_to_an_inbox() {
     assert_eq!(history.len(), 1);
     assert!(history.iter().all(|row| row.checkout.is_none()));
     model.assert_exhausted();
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
+}
+
+#[test]
+fn milo_answers_a_second_request_then_reviews_the_exact_checkout_after_restart()
+{
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        time::{Duration, Instant},
+    };
+
+    use heiko_agents::{AgentAction, DeliveryControl, Overview};
+    use heiko_ai::message::{InputSource, Message};
+
+    let data = tempfile::tempdir().unwrap();
+    let (entered, started) = mpsc::channel();
+    let (release, waiting) = mpsc::channel::<()>();
+    let waiting = Arc::new(Mutex::new(waiting));
+    let mut script = ScriptedModel::new().turn(|t| t.tool_call("codemode", json!({"code":r#"
+        local repo = tools.agent_repositories({}).repositories[1]
+        local issue = tools.issue_create({title="Create report.txt", criteria={"Content is x", "Ends with a newline"}}).issue
+        assert(not pcall(tools.agent_report, {kind="blocked", reason="spoofed"}))
+        local start = tools.agent_change({issue=issue.id, repository=repo.id})
+        return "delegated " .. start.issue
+    "#})));
+    // The two sessions can ask for their next response in either order.
+    for _ in 0..2 {
+        let entered = entered.clone();
+        let waiting = waiting.clone();
+        script = script.turn_for(move |messages, t| match messages.last() {
+            Some(Message::ToolResult(_)) => t.text("I started the report."),
+            Some(Message::User(task)) => {
+                assert!(task.content.text().contains("Ends with a newline"));
+                entered.send(()).unwrap();
+                tokio::task::block_in_place(|| {
+                    waiting
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(30))
+                        .unwrap();
+                });
+                t.tool_call("write", super::super::write_x("report.txt"))
+            }
+            _ => panic!("expected the original checkout or the Inbox"),
+        });
+    }
+    let script = script
+        .turn_for(|messages,t| {
+            let Some(Message::User(another)) = messages.last() else { panic!("expected another user request") };
+            assert!(another.content.text().contains("still available"));
+            t.text("Yes, I am available.")
+        })
+        .turn(|t|t.tool_call("codemode",crate::common::vcs_commit("docs: write report")))
+        .turn(|t|t.tool_call("codemode",json!({"code":r#"
+            local issue = tools.issue_show({}).issue
+            assert(not pcall(tools.agent_change_status,{issue=issue.id}))
+            assert(not pcall(tools.agent_send,{to="milo",text="forged"}))
+            assert(not pcall(tools.agent_report, {kind="candidate",summary="file",evidence={"incomplete"}}))
+            local submitted = tools.agent_report({
+                kind="candidate",summary="Created report.txt",evidence={"contains x","trailing newline present"}
+            })
+            assert(submitted.status=="submitted")
+            return "candidate recorded"
+        "#})))
+        .turn(|t| t.text("Submitted for review."));
+
+    let (milo, inbox, change, issue) = {
+        let (host, events) = reopen(data.path(), script.clone());
+        let host = host
+            .with_repository(REPO, jj_repo(fresh_checkout()))
+            .unwrap();
+        let milo = register(&host, "milo");
+        let catalog = host.block_on(host.catalog());
+        let repo = catalog.repo(REPO).unwrap();
+        host.block_on(host.set_agent_repository(
+            repo.agent_access.as_ref().unwrap().change(
+                &repo.id,
+                milo,
+                RepositoryPermission::Checkout,
+                true,
+            ),
+        ))
+        .unwrap();
+        let (host, channels) = host.drive(events);
+        say(
+            &host,
+            milo,
+            "Create report.txt containing x followed by a newline.",
+        );
+        started.recv_timeout(Duration::from_secs(30)).unwrap();
+        let runs = host.block_on(host.history()).unwrap();
+        let inbox = runs
+            .iter()
+            .find(|r| r.checkout.is_none())
+            .unwrap()
+            .id
+            .clone();
+        let change = runs
+            .iter()
+            .find(|r| r.checkout.is_some())
+            .unwrap()
+            .id
+            .clone();
+        wait_until_done(&host, &inbox);
+        assert_tools_succeeded(&script, "delegated ");
+        say(&host, milo, "Are you still available?");
+        wait_until_done(&host, &inbox);
+        assert!(host.is_running(&change));
+        let pause =
+            AgentAction::Delivery(DeliveryControl::Pause).for_agent(milo);
+        host.block_on(host.plugin_act(NAME, json!(pause))).unwrap();
+        release.send(()).unwrap();
+        wait_until_done(&host, &change);
+        assert_tools_succeeded(&script, "candidate recorded");
+        script.assert_exhausted();
+        let issue = host
+            .block_on(host.issue_head_of(&change))
+            .unwrap()
+            .unwrap()
+            .id;
+        channels.closed.cancel();
+        drop(channels);
+        host.detach();
+        (milo, inbox, change, issue)
+    };
+
+    let expected = issue.clone();
+    let reviewer = ScriptedModel::new()
+        .turn_for(move |messages, t| {
+            let Some(Message::User(event)) = messages.last() else { panic!("expected a checkout event") };
+            let InputSource::Events(card) = &event.source else { panic!("missing checkout provenance") };
+            assert_eq!(card.count(),1);
+            assert_eq!(card.events[0].trigger,"change");
+            let body:serde_json::Value = serde_json::from_str(event.content.text().lines().last().unwrap()).unwrap();
+            assert_eq!(body["issue"],expected);
+            let code = format!(r#"
+                local issue = "{}"
+                local status = tools.agent_change_status({{issue=issue}})
+                assert(status.outcomes[2]=="Ends with a newline")
+                assert(status.progress.status=="review")
+                assert(status.progress.candidate.evidence[1]=="contains x")
+                assert(#status.diff==1 and status.diff[1].path=="report.txt")
+                assert(status.diff[1].hunks[1].lines[1].text=="x")
+                local review = {{
+                    issue=issue, receipt=status.progress.receipt, decision={{
+                        kind="accept", findings={{"diff adds only x", "no missing newline marker"}},
+                        answer="I checked report.txt and its newline."
+                    }}
+                }}
+                tools.issue_update({{id=issue,criteria={{"Different work"}}}})
+                assert(not pcall(tools.agent_review_change, review), "changed criteria must invalidate a review")
+                tools.issue_update({{id=issue,criteria=status.outcomes}})
+                assert(tools.agent_review_change(review).status=="accepted")
+                assert(tools.agent_review_change(review).status=="accepted")
+                assert(tools.agent_change_status({{issue=issue}}).progress.status=="decided")
+                return "checked " .. status.progress.candidate.subject.head
+            "#, expected);
+            t.tool_call("codemode", json!({"code":code}))
+        })
+        .turn(|t| t.text("The report is ready."));
+
+    let (host, events) = reopen(data.path(), reviewer.clone());
+    let (host, channels) = host.drive(events);
+    let immediate = json!({"act":"for","agent":milo,"operation":{"configure":{"field":"window_secs","value":0}}});
+    host.block_on(host.plugin_act(NAME, immediate)).unwrap();
+    let resume = AgentAction::Delivery(DeliveryControl::Resume).for_agent(milo);
+    host.block_on(host.plugin_act(NAME, json!(resume))).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while reviewer.remaining() > 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the original Inbox did not receive its candidate"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    wait_until_done(&host, &inbox);
+    let revision = host.block_on(host.revision(&change)).unwrap().unwrap();
+    assert_tools_succeeded(&reviewer, &format!("checked {revision}"));
+    let catalog = host.block_on(host.catalog());
+    let team = catalog.plugin_data[NAME].get::<Overview>();
+    let lead = team.owner(milo.scope()).unwrap();
+    assert_eq!(lead.chat.as_deref(), Some(inbox.0.as_ref()));
+    assert_eq!(lead.notices.len(), 1);
+    assert_eq!(
+        lead.notices[0].text.as_str(),
+        "I checked report.txt and its newline."
+    );
+    assert_eq!(host.block_on(host.history()).unwrap().len(), 2);
     channels.closed.cancel();
     drop(channels);
     host.detach();

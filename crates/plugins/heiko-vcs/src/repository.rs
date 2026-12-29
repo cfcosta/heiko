@@ -304,6 +304,36 @@ impl vcs::Repository for JjRepository {
         })
     }
 
+    fn review_range<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<Option<vcs::ChangeRange>>> {
+        let head = Head::Run(run.clone());
+        Box::pin(async move {
+            self.checkout
+                .read(move |checkout| {
+                    let stack = checkout.stack_of(&head)?;
+                    let Some((first, last)) = stack.first().zip(stack.last())
+                    else {
+                        return Ok(None);
+                    };
+                    anyhow::ensure!(
+                        !stack.iter().any(|c| c.conflict),
+                        "Resolve conflicts before submitting a candidate"
+                    );
+                    let base =
+                        checkout.parent_of(&first.commit_id)?.ok_or_else(
+                            || anyhow::anyhow!("The change has no base"),
+                        )?;
+                    Ok(Some(vcs::ChangeRange {
+                        base,
+                        head: last.commit_id.clone(),
+                    }))
+                })
+                .await
+        })
+    }
+
     fn record_bookmark<'a>(
         &'a self,
         run: &'a RunId,

@@ -77,7 +77,7 @@ impl Inner {
             return Some(Arc::new(files.with_agent_home(
                 declaration,
                 home,
-                true,
+                !self.chat.owner.is_assigned(),
             )));
         }
         Some(Arc::new(files))

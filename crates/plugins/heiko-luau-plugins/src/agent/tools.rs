@@ -30,7 +30,13 @@ impl LuauPlugins {
                     .declaration
                     .tools
                     .iter()
-                    .filter(|spec| spec.offered(&active.settings, owner))
+                    .filter(|spec| {
+                        spec.offered(
+                            &active.settings,
+                            owner,
+                            &active.loaded.declaration.uses,
+                        )
+                    })
                     .map(|spec| {
                         Arc::new(LuauTool {
                             plugins: self.clone(),
@@ -98,7 +104,11 @@ impl AgentTool for LuauTool {
         let Some(active) = inner.plugin(&self.plugin).filter(|active| {
             active.loaded.declaration.tools.iter().any(|spec| {
                 spec.name == self.spec.name
-                    && spec.offered(&active.settings, &inner.chat.owner)
+                    && spec.offered(
+                        &active.settings,
+                        &inner.chat.owner,
+                        &active.loaded.declaration.uses,
+                    )
             })
         }) else {
             return Err(format!(

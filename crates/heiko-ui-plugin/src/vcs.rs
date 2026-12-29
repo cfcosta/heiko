@@ -77,6 +77,15 @@ pub struct ChangedPath {
 /// One file's structured diff between two commits ([`Repository::diff`]).
 pub use heiko_ui_data::diff::FileDiff;
 
+/// Both ends of an immutable, conflict-free stack. A review compares
+/// this range even when the repository's trunk has moved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeRange {
+    pub base: String,
+    pub head: String,
+}
+
 /// One change on a run's stack, or on trunk.
 #[derive(
     Debug,
@@ -461,6 +470,13 @@ pub trait Repository: Send + Sync {
         &'a self,
         run: &'a RunId,
     ) -> HostFuture<'a, anyhow::Result<Option<String>>>;
+
+    /// The committed change available for review, excluding trunk and
+    /// any upstream commits present before this session began.
+    fn review_range<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<Option<ChangeRange>>>;
 
     /// Record the reviewed revision only if it is still this session's head.
     fn record_bookmark<'a>(

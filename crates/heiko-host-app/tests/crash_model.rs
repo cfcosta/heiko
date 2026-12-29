@@ -423,6 +423,13 @@ impl Repository for FusedRepository {
     ) -> HostFuture<'a, anyhow::Result<Option<String>>> {
         self.inner.change_tip(run)
     }
+    fn review_range<'a>(
+        &'a self,
+        run: &'a RunId,
+    ) -> HostFuture<'a, anyhow::Result<Option<heiko_ui_plugin::vcs::ChangeRange>>>
+    {
+        self.inner.review_range(run)
+    }
     fn record_bookmark<'a>(
         &'a self,
         run: &'a RunId,

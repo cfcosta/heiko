@@ -292,6 +292,13 @@ fn only_an_agents_runs_have_its_tools() {
             "{tools:?}"
         );
     }
+    for scoped in ["agent_report", "agent_change_status", "agent_review_change"]
+    {
+        assert!(
+            !repo_tools.iter().any(|name| name == scoped),
+            "ordinary repo run must not expose scoped tool {scoped}"
+        );
+    }
     for agent_only in [
         "notify",
         "pending_asks",

@@ -41,13 +41,17 @@ pub fn inbox_draft_key(agent: AgentId) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentSession {
     Work(Actor),
+    /// Only the initial, host-admitted input may submit a report.
+    Assigned(Actor),
     Inbox(Actor),
 }
 
 impl AgentSession {
     pub fn actor(self) -> Actor {
         match self {
-            Self::Work(actor) | Self::Inbox(actor) => actor,
+            Self::Work(actor) | Self::Assigned(actor) | Self::Inbox(actor) => {
+                actor
+            }
         }
     }
 }
@@ -95,6 +99,16 @@ impl SessionOwner {
             self,
             Self::Agent {
                 session: AgentSession::Inbox(_),
+                ..
+            }
+        )
+    }
+
+    pub fn is_assigned(&self) -> bool {
+        matches!(
+            self,
+            Self::Agent {
+                session: AgentSession::Assigned(_),
                 ..
             }
         )
