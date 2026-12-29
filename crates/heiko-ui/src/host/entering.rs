@@ -40,13 +40,13 @@ pub(super) enum Admission {
 
 /// Reserve the run identity before granting work. A failed admission opens
 /// neither a workspace nor a session in the store.
-pub(super) struct Reserved {
+pub(super) struct Reserved<I> {
     target: Target,
     session: NewSession,
-    assignment: Option<super::issues::OpeningIssue>,
+    assignment: I,
 }
 
-impl Reserved {
+impl Reserved<Option<issues::OpeningIssue>> {
     pub(super) fn personal(
         repo: Option<Listed>,
         assignment: Option<super::issues::OpeningIssue>,
@@ -58,7 +58,9 @@ impl Reserved {
             assignment,
         }
     }
+}
 
+impl Reserved<issues::OpeningIssue> {
     pub(super) fn id(&self) -> &RunId {
         self.session.id()
     }
@@ -69,20 +71,21 @@ impl Reserved {
         via: Option<Hop>,
         inbox: RunId,
         repository: &RepoId,
-        assignment: super::issues::OpeningIssue,
+        ready: issues::ReadyIssue,
     ) -> anyhow::Result<Self> {
+        let assignment = ready.into_opening();
         let (target, origin) = Target::from_inbox(
             host,
             profile,
             via,
             inbox,
             repository,
-            assignment.id.clone(),
+            assignment.snapshot.id.clone(),
         )?;
         Ok(Self {
             session: NewSession::owned(origin),
             target,
-            assignment: Some(assignment),
+            assignment,
         })
     }
 }
@@ -92,14 +95,15 @@ impl Host {
         &self,
         prompt: Prompt,
         choice: &ModelChoice,
-        opening: Reserved,
+        opening: Reserved<impl Into<Option<issues::OpeningIssue>>>,
     ) -> anyhow::Result<RunView> {
         let Reserved {
             target,
             session,
             assignment,
         } = opening;
-        let issue = assignment.as_ref().map(|claim| claim.id.clone());
+        let assignment = assignment.into();
+        let issue = assignment.as_ref().map(|claim| claim.snapshot.id.clone());
         uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
         let choice = &self.models().fit(choice.clone());
         let built = self

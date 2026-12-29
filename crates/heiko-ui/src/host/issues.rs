@@ -3,7 +3,14 @@
 
 use heiko_ui_plugin::agents::{
     AgentId,
-    work::{PublishedChange, StartChange, Tracker, Update},
+    work::{
+        Eligibility,
+        PublishedChange,
+        StartChange,
+        Tracker,
+        Update,
+        WorkIssue,
+    },
 };
 
 use super::*;
@@ -101,22 +108,31 @@ impl PluginRun for Tracking {
 /// Proof of an owner-local assignment, held until both the first input
 /// and its tracker projection are visible to later starts.
 pub(super) struct OpeningIssue {
-    pub(super) id: IssueId,
-    head: heiko_ui_plugin::points::IssueHead,
+    pub(super) snapshot: WorkIssue,
     _guard: tokio::sync::OwnedMutexGuard<()>,
+}
+
+/// A fresh autonomous launch requires both eligibility and the reservation.
+pub(super) struct ReadyIssue(OpeningIssue);
+
+impl ReadyIssue {
+    pub(super) fn into_opening(self) -> OpeningIssue {
+        self.0
+    }
 }
 
 impl OpeningIssue {
     pub(super) fn title(&self) -> String {
-        crate::titles::from_text(&self.head.title)
+        crate::titles::from_text(self.snapshot.brief.title())
     }
 
-    fn ready(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            self.head.can_start_change(),
-            "Choose a ready, unblocked issue with no work session"
-        );
-        Ok(())
+    fn ready(self) -> anyhow::Result<ReadyIssue> {
+        match self.snapshot.eligibility {
+            Eligibility::Ready => Ok(ReadyIssue(self)),
+            Eligibility::Unavailable { .. } => anyhow::bail!(
+                "Choose a ready, unblocked issue with no work session"
+            ),
+        }
     }
 }
 
@@ -159,10 +175,10 @@ impl Host {
     ) -> anyhow::Result<OpeningIssue> {
         let admission = self.run_table().admission(owner, &issue);
         let guard = admission.lock_owned().await;
-        let head = self
+        let snapshot = self
             .tracker()
             .ok_or_else(|| anyhow::anyhow!("Local tracker is unavailable"))?
-            .lookup(&owner, &issue)
+            .work_issue(&owner, &issue)
             .await?
             .ok_or_else(|| {
                 anyhow::anyhow!(
@@ -171,8 +187,7 @@ impl Host {
                 )
             })?;
         Ok(OpeningIssue {
-            id: issue,
-            head,
+            snapshot,
             _guard: guard,
         })
     }
@@ -197,12 +212,14 @@ impl Host {
                 row.origin
                     .as_ref()
                     .and_then(|origin| origin
-                        .delegated_checkout(agent, &assignment.id))
+                        .delegated_checkout(agent, &assignment.snapshot.id))
                     .is_some_and(|(repo, _)| repo == &repository),
                 "This issue already has a change. Use a separate issue for another repository."
             );
             let run = RunId(row.id.into());
-            if !assignment.head.runs.contains(&run) {
+            if !matches!(&assignment.snapshot.eligibility,
+                Eligibility::Unavailable { runs, .. } if runs.contains(&run))
+            {
                 self.tracker()
                     .ok_or_else(|| {
                         anyhow::anyhow!("Local tracker is unavailable")
@@ -211,7 +228,7 @@ impl Host {
                         &owner,
                         Update::Assigned {
                             run: run.clone(),
-                            issue: assignment.id,
+                            issue: assignment.snapshot.id,
                         },
                     )
                     .await?;
@@ -219,9 +236,9 @@ impl Host {
             }
             return Ok(Opened::Existing(run));
         }
-        assignment.ready()?;
+        let assignment = assignment.ready()?;
         let model = self.conversation_choice(owner, None)?;
-        let issue = assignment.id.clone();
+        let issue = assignment.0.snapshot.id.clone();
         let opening = entering::Reserved::from_inbox(
             self,
             self.identity(agent)?,

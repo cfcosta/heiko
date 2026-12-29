@@ -241,6 +241,7 @@ fn steps_in(decl: &Declaration) -> Vec<String> {
         (h.pr_draft, "drafting pull requests"),
         (h.owner_data, "loading workspace data"),
         (h.receive_work, "receiving work"),
+        (h.work_issue, "reading a work brief"),
         (h.run_started, "when work starts"),
         (h.run_published, "when work is published"),
         (h.view, "in the run's view"),

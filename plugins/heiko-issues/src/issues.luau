@@ -40,6 +40,31 @@ function issues.all(store)
 	return out
 end
 
+-- Read only the records that determine this issue's eligibility. The
+-- board and the host use the same graph rules even after a blocker moves.
+function issues.work_issue(store, id)
+	local issue = store.get(PREFIX .. id)
+	if not issue then return nil end
+	local direct = { [id] = issue }
+	for _, by in ipairs(graph.links(issue, "blocks")) do
+		direct[by] = store.get(PREFIX .. by)
+	end
+	local criteria = array({})
+	for _, criterion in ipairs(issue.criteria) do
+		table.insert(criteria, criterion.text)
+	end
+	local eligible = #issue.runs == 0 and graph.is_ready(direct, id)
+	return {
+		id = issue.id,
+		brief = { title = issue.title, description = issue.description, criteria = criteria },
+		eligibility = if eligible then { state = "ready" } else {
+			state = "unavailable",
+			runs = heiko.values.copy_list(issue.runs),
+			blockers = array(graph.blockers(direct, id)),
+		},
+	}
+end
+
 -- The moves that wait for the person, oldest first.
 function issues.moves(store)
 	local out = {}

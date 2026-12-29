@@ -424,6 +424,7 @@ mod tests {
             owner_data: true,
             recover: true,
             receive_work: true,
+            work_issue: true,
             run_started: true,
             run_published: true,
             run_end: true,

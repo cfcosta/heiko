@@ -7,7 +7,7 @@ use heiko_ui_plugin::{
     OwnerId,
     agents::{
         AgentId,
-        work::{Brief, IssueId, Request, Tracker, Update},
+        work::{Brief, IssueId, Request, Tracker, Update, WorkIssue},
     },
     points::IssueHead,
     registry::HostFuture,
@@ -41,7 +41,7 @@ impl WeakRegistry {
             })?;
         let result =
             host.call_owner_hook(&tracker, *owner, &hook, input).await?;
-        if !matches!(hook, Hook::OwnerData)
+        if !matches!(hook, Hook::OwnerData | Hook::WorkIssue)
             && !matches!(
                 (&hook, &result),
                 (Hook::RunPublished, Value::Bool(false))
@@ -82,13 +82,34 @@ impl Tracker for WeakRegistry {
         })
     }
 
+    fn work_issue<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        issue: &'a IssueId,
+    ) -> HostFuture<'a, anyhow::Result<Option<WorkIssue>>> {
+        Box::pin(async move {
+            let data = self
+                .issue_hook(
+                    owner,
+                    Hook::WorkIssue,
+                    serde_json::json!({"id": issue}),
+                )
+                .await?;
+            let snapshot: Option<WorkIssue> = serde_json::from_value(data)?;
+            anyhow::ensure!(
+                snapshot.as_ref().is_none_or(|found| &found.id == issue),
+                "Local tracker returned a different issue"
+            );
+            Ok(snapshot)
+        })
+    }
+
     fn lookup<'a>(
         &'a self,
         owner: &'a OwnerId,
         issue: &'a IssueId,
     ) -> HostFuture<'a, anyhow::Result<Option<IssueHead>>> {
         Box::pin(async move {
-            // Never authorize work from the UI's cached board.
             let data =
                 self.issue_hook(owner, Hook::OwnerData, Value::Null).await?;
             let book =

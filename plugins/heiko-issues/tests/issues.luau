@@ -1138,6 +1138,38 @@ t.property("issue_link_github and link_github actions maintain a unique (repo, n
 	end
 end, { cases = 40 })
 
+t.case("admission reads one brief and agrees with the board without writing", function()
+	local run = t.run({ id = "lead" })
+	local blocker = run:tool("issue_create", { title = "Expose version" }).issue.id
+	local brief = { title = "Display version", description = "In settings", criteria = { "Desktop", "Phone" } }
+	local id = run:tool("issue_create", {
+		title = brief.title, description = brief.description, criteria = brief.criteria, blocked_by = { blocker },
+	}).issue.id
+	local function snapshot()
+		local rev = run.store.rev
+		local view = run:work_issue({ id = id })
+		t.equal(run.store.rev, rev)
+		t.equal(view.brief, brief)
+		local card = listed(run, id)
+		t.equal(view.eligibility.state == "ready", card.column == "ready" and #card.runs == 0 and #card.waits_on == 0)
+		return view.eligibility
+	end
+	t.equal(run:work_issue({ id = "missing" }), nil)
+	t.equal(snapshot().blockers, { blocker })
+	finish(run, blocker, "available")
+	t.equal(snapshot(), { state = "ready" })
+	run:started({ run = "worker", issue = id })
+	t.equal(snapshot().runs, { "worker" })
+	-- No full-book lookup or unguarded read is necessary.
+	local reads = {}
+	local direct = issues.work_issue({ get = function(key)
+		reads[key] = true
+		return run.store[key]
+	end }, id)
+	t.equal(direct.brief, brief)
+	t.equal(reads, { ["issue/" .. id] = true, ["issue/" .. blocker] = true })
+end)
+
 t.case("retrying a handoff preserves the recipient's later edits", function()
 	local run = t.run({ id = "recipient" })
 	local work = {

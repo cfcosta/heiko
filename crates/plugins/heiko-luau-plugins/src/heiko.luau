@@ -1262,6 +1262,7 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 			owner_data = plugin.owner_data ~= nil,
 			recover = plugin.recover ~= nil,
 			receive_work = plugin.receive_work ~= nil,
+			work_issue = plugin.work_issue ~= nil,
 			run_started = plugin.run_started ~= nil,
 			run_published = plugin.run_published ~= nil,
 			run_end = plugin.run_end ~= nil,

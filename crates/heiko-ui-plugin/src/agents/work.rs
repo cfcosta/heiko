@@ -432,6 +432,35 @@ impl Brief {
     pub fn title(&self) -> &str {
         &self.title
     }
+
+    /// An issue without an explicit checklist still has a deliverable.
+    pub fn outcomes(&self) -> &[String] {
+        if self.criteria.is_empty() {
+            std::slice::from_ref(&self.title)
+        } else {
+            &self.criteria
+        }
+    }
+}
+
+/// Read together in one owner-local transaction. A ready issue cannot
+/// carry an existing session or an outstanding dependency.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkIssue {
+    pub id: IssueId,
+    pub brief: Brief,
+    pub eligibility: Eligibility,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Eligibility {
+    Ready,
+    Unavailable {
+        runs: Vec<heiko_agent::tool::RunId>,
+        blockers: Vec<IssueId>,
+    },
 }
 
 #[derive(
@@ -489,7 +518,14 @@ pub trait Tracker: Send + Sync {
         update: Update,
     ) -> HostFuture<'a, anyhow::Result<bool>>;
 
-    /// Read the authoritative local issue, independent of any checkout.
+    /// Read a single brief, its direct blockers and linked sessions.
+    fn work_issue<'a>(
+        &'a self,
+        owner: &'a crate::OwnerId,
+        issue: &'a IssueId,
+    ) -> HostFuture<'a, anyhow::Result<Option<WorkIssue>>>;
+
+    /// Read the UI projection, including pull requests, for a client.
     fn lookup<'a>(
         &'a self,
         owner: &'a crate::OwnerId,

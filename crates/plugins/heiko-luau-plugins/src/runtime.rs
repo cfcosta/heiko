@@ -643,6 +643,8 @@ pub enum Hook {
     RunStarted,
     /// A host-addressed request for the local tracker.
     ReceiveWork,
+    /// Resolve one issue under the tracker's store transaction.
+    WorkIssue,
     /// A session published one change to its tracker.
     RunPublished,
     RunEnd,
@@ -689,6 +691,7 @@ impl Hook {
             Self::AppModels => &["models"],
             Self::Recover => &["recover"],
             Self::ReceiveWork => &["receive_work"],
+            Self::WorkIssue => &["work_issue"],
             Self::RunStarted => &["run_started"],
             Self::RunPublished => &["run_published"],
             Self::RunEnd => &["run_end"],
@@ -733,6 +736,7 @@ impl Hook {
             | Self::RewriteContext
             | Self::Recover
             | Self::ReceiveWork
+            | Self::WorkIssue
             | Self::RunStarted
             | Self::RunPublished
             | Self::Notify => 10_000,
@@ -801,6 +805,7 @@ impl Hook {
             Self::ListCommands => declaration.listed_commands,
             Self::Recover => declaration.hooks.recover,
             Self::ReceiveWork => declaration.hooks.receive_work,
+            Self::WorkIssue => declaration.hooks.work_issue,
             Self::RunStarted => declaration.hooks.run_started,
             Self::RunPublished => declaration.hooks.run_published,
             Self::Page(name) => declaration.pages.contains(name),

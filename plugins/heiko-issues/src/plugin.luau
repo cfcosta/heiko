@@ -911,6 +911,11 @@ return heiko.plugin({
 	turn_end = function(_, model, env)
 		refresh(model, env)
 	end,
+	work_issue = function(input)
+		return heiko.store.transact(function(store)
+			return issues.work_issue(store, input.id)
+		end)
+	end,
 	-- Only the host calls this hook. Record the receipt in the transaction
 	-- that creates the issue, before returning its id to the sender.
 	receive_work = atomic(function(input, _, env, store)

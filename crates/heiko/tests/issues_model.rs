@@ -34,7 +34,15 @@ use heiko_ui_plugin::{
     UiPlugin,
     agents::{
         AgentId,
-        work::{Brief, IssueId, Request, Tracker as IssueTracker, Update},
+        work::{
+            Brief,
+            Eligibility,
+            IssueId,
+            Request,
+            Tracker as IssueTracker,
+            Update,
+            WorkIssue,
+        },
     },
     points::IssueHead,
     registry::HostFuture,
@@ -189,17 +197,27 @@ impl IssueTracker for TrackerHost {
         })
     }
 
-    fn lookup<'a>(
+    fn work_issue<'a>(
         &'a self,
         _: &'a OwnerId,
         id: &'a IssueId,
-    ) -> HostFuture<'a, anyhow::Result<Option<IssueHead>>> {
+    ) -> HostFuture<'a, anyhow::Result<Option<WorkIssue>>> {
         Box::pin(async move {
-            Ok(book().available.contains(id.as_str()).then(|| IssueHead {
-                id: id.as_str().to_owned(),
-                ..Default::default()
+            Ok(book().available.contains(id.as_str()).then(|| WorkIssue {
+                id: id.clone(),
+                brief: serde_json::from_value(serde_json::json!({"title":id}))
+                    .unwrap(),
+                eligibility: Eligibility::Ready,
             }))
         })
+    }
+
+    fn lookup<'a>(
+        &'a self,
+        _: &'a OwnerId,
+        _: &'a IssueId,
+    ) -> HostFuture<'a, anyhow::Result<Option<IssueHead>>> {
+        unreachable!("admission should never read the board")
     }
 
     fn file<'a>(

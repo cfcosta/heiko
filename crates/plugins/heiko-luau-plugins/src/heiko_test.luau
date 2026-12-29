@@ -786,6 +786,7 @@ local APP_HOOKS = {
 
 local WORKSPACE_HOOKS = {
 	owner_data = "owner_data", recover = "recover", receive_work = "receive_work",
+	work_issue = "work_issue",
 	started = "run_started", published = "run_published",
 }
 

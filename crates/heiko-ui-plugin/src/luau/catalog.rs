@@ -272,6 +272,9 @@ pub struct Hooks {
     /// Accept a peer request into this agent's local issue tracker.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub receive_work: bool,
+    /// Read an owner-local brief without materializing the board.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub work_issue: bool,
     /// The local tracker records a durable assignment.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub run_started: bool,
