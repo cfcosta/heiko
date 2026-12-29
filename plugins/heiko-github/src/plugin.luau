@@ -2,7 +2,7 @@
 -- heiko's GitHub App (ADR 0045, ADR 0050 gaps E and H). It signs in with a
 -- device code or a personal access token, keeps the token as its `github`
 -- secret, which its Luau never sees, and fills `heiko.forge`: the
--- repositories the app reaches, whether it can push to one, pull
+-- repositories the app reaches, pull
 -- requests and their checks. It draws the sign-in as a step of first-run
 -- setup and a section of the Models screen.
 --
@@ -209,9 +209,6 @@ return heiko.plugin({
 		end,
 		repos = function()
 			return array(github.repos())
-		end,
-		can_push = function(input)
-			return github.can_push(input.repo)
 		end,
 		find_pull = function(input)
 			return github.find_pull(input)

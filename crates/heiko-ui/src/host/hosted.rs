@@ -261,7 +261,7 @@ impl Host {
     }
 
     pub(super) fn repo_ctx(&self, slot: &Listed) -> RepoCtx {
-        let local = slot.source.local().is_some();
+        let local = slot.source == RepoSource::Local;
         let dir = if local {
             self.config.local_storage().join(&slot.id.0)
         } else {
@@ -439,7 +439,7 @@ impl Host {
         launcher: Arc<dyn heiko_agent::launch::Launcher>,
     ) -> heiko_ui_plugin::RepoLauncher {
         let main = repository.main_workspace().to_owned();
-        if repo.source.local().is_none()
+        if repo.source != RepoSource::Local
             && let Err(error) = repository.catch_up(&main).await
         {
             eprintln!(

@@ -18,8 +18,6 @@ mod dispatch;
 #[cfg(feature = "host")]
 mod files;
 #[cfg(feature = "host")]
-mod forge_urls;
-#[cfg(feature = "host")]
 mod forms;
 #[cfg(feature = "host")]
 mod infer;

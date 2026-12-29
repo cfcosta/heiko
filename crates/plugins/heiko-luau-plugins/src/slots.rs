@@ -547,10 +547,6 @@ impl Forge for LuauForge {
         format!("https://{}/{full_name}.git", self.fill.host)
     }
 
-    fn repository_of(&self, url: &str) -> Option<RepositoryName> {
-        repository_of(&self.fill.host, url)
-    }
-
     fn signed_in(
         &self,
     ) -> heiko_ui_plugin::registry::HostFuture<'_, Option<String>> {
@@ -598,15 +594,6 @@ impl Forge for LuauForge {
                     self.name()
                 ),
             }
-        })
-    }
-
-    fn can_push<'a>(
-        &'a self,
-        full_name: &'a RepositoryName,
-    ) -> heiko_ui_plugin::registry::HostFuture<'a, anyhow::Result<bool>> {
-        Box::pin(async move {
-            self.ask("can_push", json!({"repo":full_name})).await
         })
     }
 
@@ -709,34 +696,6 @@ impl Forge for LuauForge {
             Ok(answer)
         })
     }
-}
-
-/// The repository `url` names on the forge at `host`, as `owner/name`: an
-/// HTTPS, HTTP, `git://` or SSH URL, or Git's `git@host:owner/name` form,
-/// on `host` (`www.` and `ssh.` too, any case), with or without `.git` and
-/// a closing `/`; an owner and a name the forge allows.
-pub fn repository_of(host: &str, url: &str) -> Option<RepositoryName> {
-    use gix::bstr::{BStr, ByteSlice as _};
-    let parsed = gix::url::parse(BStr::new(url.trim())).ok()?;
-    use gix::url::Scheme;
-    if !matches!(
-        parsed.scheme,
-        Scheme::Https | Scheme::Http | Scheme::Ssh | Scheme::Git
-    ) {
-        return None;
-    }
-    let found = parsed.host()?.to_ascii_lowercase();
-    let host = host.to_ascii_lowercase();
-    if found != host
-        && found != format!("www.{host}")
-        && found != format!("ssh.{host}")
-    {
-        return None;
-    }
-    let path = parsed.path.to_str().ok()?;
-    let path = path.strip_prefix('/').unwrap_or(path);
-    let path = path.strip_suffix('/').unwrap_or(path);
-    path.strip_suffix(".git").unwrap_or(path).parse().ok()
 }
 
 #[cfg(test)]

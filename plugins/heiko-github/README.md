@@ -41,8 +41,7 @@ cargo nextest run --release -p heiko-built-in-tests -E 'test(/^github::/)'
 
 The second signs in against a fake GitHub through the host: the token
 GitHub answers is kept as the secret and is in nothing the plugin keeps,
-and the forge's requests carry it. `heiko-luau-plugins-host`'s
-`forge_urls` holds which Git URLs name a GitHub repository.
+and the forge's requests carry it.
 
 ## Further reading
 

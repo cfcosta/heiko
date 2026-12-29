@@ -1,5 +1,5 @@
 -- GitHub's web and API: the device sign-in, the account, the
--- repositories the app reaches, whether it can push to one, pull
+-- repositories the app reaches, pull
 -- requests, and their checks, each a request awaited in the hook that
 -- asks; the token is the `github` secret, which the plugin never sees.
 local heiko = require("heiko")
@@ -293,52 +293,6 @@ function github.repos()
 		table.insert(sorted, item.repo)
 	end
 	return sorted
-end
-
--- Whether the sign-in can push to `full_name`.
-function github.can_push(full_name)
-	local status, value = api("GET", "/repos/" .. full_name)
-	if status == 403 or status == 404 then
-		return false
-	elseif status == 401 then
-		error("GitHub did not accept the token.", 0)
-	elseif status < 200 or status >= 300 then
-		error("GitHub answered " .. tostring(status) .. " for " .. full_name, 0)
-	end
-	-- The person's own right first: `permissions` is theirs, not the app's.
-	if not (type(value) == "table" and type(value.permissions) == "table" and value.permissions.push == true) then
-		return false
-	end
-	local writes, inst_status = github.app_writes(full_name)
-	-- Personal access tokens get 403 on `/user/installations`; their push right
-	-- is already verified on `/repos/{full_name}` above.
-	if inst_status == 403 then
-		return true
-	end
-	return writes
-end
-
--- Whether one of the app's installations reaches `full_name` and may
--- write its contents: what a push through the sign-in needs, as the
--- token is the app's on the person's behalf.
-function github.app_writes(full_name)
-	local installations, status = all_pages("/user/installations", "installations")
-	if installations == nil then
-		return false, status
-	end
-	for _, installation in ipairs(installations) do
-		local permissions = type(installation.permissions) == "table" and installation.permissions or {}
-		if permissions.contents == "write" and type(installation.id) == "number" then
-			local id = string.format("%d", installation.id)
-			local repositories = all_pages("/user/installations/" .. id .. "/repositories", "repositories") or {}
-			for _, repo in ipairs(repositories) do
-				if repo.full_name == full_name then
-					return true
-				end
-			end
-		end
-	end
-	return false
 end
 
 -- Why a push to `full_name` is refused, when GitHub refuses it (403):

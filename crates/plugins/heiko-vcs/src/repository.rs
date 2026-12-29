@@ -16,7 +16,6 @@ use heiko_ui_plugin::{
         self,
         After,
         FileDiff,
-        LocalFolder,
         Open,
         PreparedPush,
         PublishedStack,
@@ -109,13 +108,9 @@ impl vcs::Vcs for JjVcs {
     fn inspect<'a>(
         &'a self,
         folder: &'a Path,
-    ) -> HostFuture<'a, anyhow::Result<LocalFolder>> {
+    ) -> HostFuture<'a, anyhow::Result<PathBuf>> {
         Box::pin(async move {
-            let found = local::inspect(folder, self.identity.clone()).await?;
-            Ok(LocalFolder {
-                root: found.root,
-                origin: found.origin.map(|origin| origin.url),
-            })
+            Ok(local::inspect(folder, self.identity.clone()).await?.root)
         })
     }
 

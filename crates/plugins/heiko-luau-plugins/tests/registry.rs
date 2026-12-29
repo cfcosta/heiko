@@ -695,7 +695,6 @@ return heiko.plugin { uses = { secrets = { "forge-token" } },
     repos = function(input, model, env)
       return { { name = "me/heiko", description = "the agent", branch = "trunk" } }
     end,
-    can_push = function(input, model, env) return input.repo == "me/heiko" end,
     pull_status = function(input, model, env)
       return { state = "open", head_sha = "abc", mergeable = true, review = "none", checks = "passed" }
     end,
@@ -816,11 +815,6 @@ fn a_plugin_fills_the_forge_slot() {
         ("Gitea at home", "home")
     );
     assert_eq!(forge.clone_url(&me), "https://git.home.lan/me/heiko.git");
-    assert_eq!(
-        forge.repository_of("git@git.home.lan:me/heiko.git"),
-        Some(me.clone())
-    );
-    assert_eq!(forge.repository_of("https://github.com/me/heiko"), None);
 
     // Signed out until its secret is set.
     assert_eq!(block_on_io(forge.signed_in()), None);
@@ -848,8 +842,6 @@ fn a_plugin_fills_the_forge_slot() {
     let repos = block_on_io(forge.repos()).unwrap();
     assert_eq!(repos[0].name, me);
     assert_eq!(repos[0].branch, "trunk");
-    assert!(block_on_io(forge.can_push(&me)).unwrap());
-    assert!(!block_on_io(forge.can_push(&"you/x".parse().unwrap())).unwrap());
     assert_eq!(
         block_on_io(forge.pull_status("me/heiko", 1, None))
             .unwrap()
@@ -869,45 +861,6 @@ fn a_plugin_fills_the_forge_slot() {
     };
     let error = block_on_io(forge.open_pull(pull)).unwrap_err().to_string();
     assert!(error.contains("`open_pull`"), "{error}");
-}
-
-/// A repository's full name comes from every form of URL Git takes for
-/// the forge's host, and from no other host's.
-#[test]
-fn a_forge_reads_its_own_urls() {
-    use heiko_luau_plugins::slots::repository_of;
-    for url in [
-        "https://git.home.lan/me/heiko",
-        "https://git.home.lan/me/heiko.git",
-        "https://git.home.lan/me/heiko/",
-        "ssh://git@git.home.lan/me/heiko.git",
-        "git@git.home.lan:me/heiko.git",
-    ] {
-        assert_eq!(
-            repository_of("git.home.lan", url),
-            Some("me/heiko".parse().unwrap()),
-            "{url}"
-        );
-    }
-    // Non-GitHub forge owners (underscores, dots, >39 chars) are accepted.
-    let long_owner = format!("org_name.v2_{}", "a".repeat(40));
-    assert_eq!(
-        repository_of(
-            "git.home.lan",
-            &format!("https://git.home.lan/{long_owner}/heiko.git")
-        ),
-        Some(format!("{long_owner}/heiko").try_into().unwrap())
-    );
-    for url in [
-        "https://git.home.lan.evil/me/heiko",
-        "https://git.home.lan/me",
-        "https://git.home.lan/me/heiko/extra",
-        "https://git.home.lan/../heiko",
-        "https://git.home.lan/-bad/heiko",
-        "git@other:me/heiko.git",
-    ] {
-        assert_eq!(repository_of("git.home.lan", url), None, "{url}");
-    }
 }
 
 const ASKS_THE_MODEL: &str = r#"

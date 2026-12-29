@@ -423,10 +423,6 @@ pub trait Forge: Send + Sync {
     /// The URL `full_name` clones from.
     fn clone_url(&self, full_name: &RepositoryName) -> String;
 
-    /// The full name of the repository the Git URL `url` names, when it
-    /// is one of the forge's, in any form Git takes (HTTPS, SSH, …).
-    fn repository_of(&self, url: &str) -> Option<RepositoryName>;
-
     /// The account signed in, if any.
     fn signed_in(&self) -> HostFuture<'_, Option<String>>;
 
@@ -451,12 +447,6 @@ pub trait Forge: Send + Sync {
             )
         })
     }
-
-    /// Whether the sign-in can push to `full_name`; false signed out.
-    fn can_push<'a>(
-        &'a self,
-        full_name: &'a RepositoryName,
-    ) -> HostFuture<'a, anyhow::Result<bool>>;
 
     /// The repositories the sign-in reaches, the most recently pushed
     /// first.

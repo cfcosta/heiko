@@ -1,7 +1,4 @@
--- The forge: who is signed in, the repositories the app reaches, page by
--- page, one of each and the most recently pushed first; whether it can
--- push to one; a pull request with its reviewers; and how its checks
--- stand.
+-- Sign-in, paginated repository listings, pull requests and checks.
 local heiko = require("heiko")
 local t = heiko.test
 local github = require("github")
@@ -57,51 +54,6 @@ t.case("a failed page is an error", function()
 	t.errors(function()
 		r:forge("repos", {})
 	end, "GitHub answered 502 for the repositories of installation 7")
-end)
-
-t.case("can push needs the person's right and the app's, which writes only where it is installed", function()
-	local r = h.authed({
-		["GET /repos/o/yes"] = { json = { permissions = { push = true } } },
-		["GET /repos/o/read"] = { json = { permissions = { push = false } } },
-		-- The person may push, but the app is not installed on it.
-		["GET /repos/o/elsewhere"] = { json = { permissions = { push = true } } },
-		-- The person may push, and the app is installed, but reads only.
-		["GET /repos/o/reads"] = { json = { permissions = { push = true } } },
-		["GET /repos/o/gone"] = { status = 404, json = {} },
-		["GET /repos/o/bad"] = { status = 401, json = {} },
-		["GET /user/installations?per_page=100&page=1"] = {
-			json = {
-				installations = {
-					{ id = 7, permissions = { contents = "write" } },
-					{ id = 8, permissions = { contents = "read" } },
-				},
-			},
-		},
-		["GET /user/installations/7/repositories?per_page=100&page=1"] = {
-			json = { repositories = { repo("o/yes", "2026-01-01") } },
-		},
-		["GET /user/installations/8/repositories?per_page=100&page=1"] = {
-			json = { repositories = { repo("o/reads", "2026-01-01") } },
-		},
-	})
-	t.equal(r:forge("can_push", { repo = "o/yes" }), true)
-	t.equal(r:forge("can_push", { repo = "o/read" }), false)
-	t.equal(r:forge("can_push", { repo = "o/elsewhere" }), false)
-	t.equal(r:forge("can_push", { repo = "o/reads" }), false)
-	t.equal(r:forge("can_push", { repo = "o/gone" }), false)
-	t.errors(function()
-		r:forge("can_push", { repo = "o/bad" })
-	end, "GitHub did not accept the token.")
-end)
-
-t.case("can push trusts repository permissions for personal access tokens", function()
-	local r = h.authed({
-		["GET /repos/o/yes"] = { json = { permissions = { push = true } } },
-		["GET /repos/o/read"] = { json = { permissions = { push = false } } },
-		["GET /user/installations?per_page=100&page=1"] = { status = 403, json = {} },
-	})
-	t.equal(r:forge("can_push", { repo = "o/yes" }), true)
-	t.equal(r:forge("can_push", { repo = "o/read" }), false)
 end)
 
 t.case("publication needs a PR number, a URL and a confirmed merge", function()

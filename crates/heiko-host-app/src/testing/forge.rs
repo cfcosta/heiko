@@ -1,7 +1,7 @@
 //! A forge for tests, in place of GitHub: it clones and pushes at a
-//! `file://` folder of bare repositories, says who is signed in and
-//! where the sign-in can push, opens pull requests, tracks statuses and
-//! cross-linked bodies, and merges pull requests onto bare `refs/heads/*`.
+//! `file://` folder of bare repositories, says who is signed in, opens
+//! pull requests, tracks statuses and cross-linked bodies, and merges
+//! pull requests onto bare `refs/heads/*`.
 
 use std::{
     collections::HashMap,
@@ -113,8 +113,6 @@ pub struct FakeForge {
     id: ForgeId,
     web: String,
     user: Mutex<Option<String>>,
-    /// Whether the sign-in can push to each repository.
-    push: bool,
     /// The pull requests it opened, in order.
     pulls: Mutex<Vec<StoredPull>>,
     /// What it was asked that reaches GitHub's API, in order.
@@ -139,7 +137,6 @@ impl FakeForge {
             id: ForgeId::try_from("github".to_owned()).unwrap(),
             web: web.into(),
             user: Mutex::new(None),
-            push: true,
             pulls: Mutex::default(),
             asked: Mutex::default(),
             fail_open: Mutex::default(),
@@ -303,13 +300,6 @@ impl FakeForge {
         self
     }
 
-    /// Whether the sign-in can push.
-    #[allow(dead_code)]
-    pub fn pushing(mut self, push: bool) -> Self {
-        self.push = push;
-        self
-    }
-
     /// Signs in as `user`, from now on.
     pub fn sign_in(&self, user: &str) {
         *self.user.lock().unwrap() = Some(user.to_owned());
@@ -365,19 +355,6 @@ impl FakeForge {
     }
 }
 
-/// `owner/name` of a GitHub URL, SSH or HTTPS, with or without `.git`.
-fn github_repository(url: &str) -> Option<String> {
-    let path = url
-        .strip_prefix("git@github.com:")
-        .or_else(|| url.strip_prefix("ssh://git@github.com/"))
-        .or_else(|| url.strip_prefix("https://github.com/"))?;
-    let path = path.trim_end_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
-    let (owner, name) = path.split_once('/')?;
-    (!owner.is_empty() && !name.is_empty() && !name.contains('/'))
-        .then(|| format!("{owner}/{name}"))
-}
-
 impl Forge for FakeForge {
     fn name(&self) -> &str {
         "GitHub"
@@ -395,14 +372,6 @@ impl Forge for FakeForge {
         format!("{}/{full_name}.git", self.web)
     }
 
-    fn repository_of(&self, url: &str) -> Option<RepositoryName> {
-        let own = url
-            .strip_prefix(&format!("{}/", self.web))
-            .and_then(|path| path.strip_suffix(".git"))
-            .map(str::to_owned);
-        own.or_else(|| github_repository(url))?.try_into().ok()
-    }
-
     fn signed_in(&self) -> HostFuture<'_, Option<String>> {
         Box::pin(async move { self.user() })
     }
@@ -416,16 +385,6 @@ impl Forge for FakeForge {
                 url: self.clone_url(full_name),
                 token: Some(self.token()?),
             })
-        })
-    }
-
-    fn can_push<'a>(
-        &'a self,
-        full_name: &'a RepositoryName,
-    ) -> HostFuture<'a, anyhow::Result<bool>> {
-        Box::pin(async move {
-            self.ask(format!("can_push {full_name}"));
-            Ok(self.user().is_some() && self.push)
         })
     }
 

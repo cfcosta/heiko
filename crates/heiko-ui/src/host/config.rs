@@ -140,20 +140,11 @@ pub(super) enum RepoSource {
     /// A caller supplied an existing jj repository.
     Existing,
     Clone(CloneSource),
-    Local {
-        push: PushTo,
-    },
+    Local,
     Plugins,
 }
 
 impl RepoSource {
-    pub(super) fn local(&self) -> Option<&PushTo> {
-        match self {
-            Self::Local { push } => Some(push),
-            _ => None,
-        }
-    }
-
     fn origin(&self) -> Option<&CloneSource> {
         match self {
             Self::Clone(origin) => Some(origin),
@@ -164,18 +155,6 @@ impl RepoSource {
     pub(super) fn forge(&self) -> Option<&RepositoryName> {
         Some(&self.origin()?.remote)
     }
-}
-
-/// Where a local repository's pushes go (ADR 0043): to the forge when
-/// its `origin` is there and the forge's sign-in could push to it as it
-/// was added, else nowhere, which hides Push and pull requests.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum PushTo {
-    Nowhere,
-    /// The forge's repository, by its full name (`owner/name`), reached
-    /// with the sign-in's token.
-    Forge(heiko_ui_plugin::forge::RepositoryName),
 }
 
 impl Listed {
@@ -683,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn forged_github_grants_fail_even_for_local_push_targets() {
+    fn forged_github_grants_fail_for_non_github_sources() {
         let agent = AgentId::allocate();
         for source in [
             RepoSource::Existing,
@@ -691,9 +670,7 @@ mod tests {
                 forge: ForgeId::try_from("another".to_owned()).unwrap(),
                 remote: "acme/core".parse().unwrap(),
             }),
-            RepoSource::Local {
-                push: PushTo::Forge("acme/core".parse().unwrap()),
-            },
+            RepoSource::Local,
             RepoSource::Plugins,
         ] {
             let mut list = Repositories::default();

@@ -232,7 +232,7 @@ heiko outside that time, with a limit of its own.
     pushes over HTTPS with it, and never hands it to the plugin. Its
     hooks reach the forge's API over HTTP: `account(input, model, env)` (who
     is signed in), `repos` (a list of
-    `{ name, description, branch, pushed_at }`), `can_push` (`{ repo }`, a boolean), `open_pull`
+    `{ name, description, branch, pushed_at }`), `open_pull`
     (`{ repo, title, body, head, base, draft, reviewers }`, answering
     `{ number, url }`) and `checks` (`{ repo, head }`, answering
     `"running"`, `"passed"`, `"failed"` or `"none"`).

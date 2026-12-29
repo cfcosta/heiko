@@ -182,7 +182,7 @@ impl Host {
             .get_or_try_init(|| async {
                 let vcs = self.vcs().ok_or_else(no_vcs)?;
                 let how = match &listed.source {
-                    RepoSource::Local { .. } => Open::Local {
+                    RepoSource::Local => Open::Local {
                         storage: self.config.local_storage(),
                         id: listed.id.0.parse()?,
                     },
@@ -501,8 +501,7 @@ impl Host {
 
     /// Adds the folder `folder` on this computer as a local repository,
     /// worked in where it is (ADR 0043): inspects it, sets it up in place
-    /// (`Vcs::setup_local`, all or nothing), and lists it with where its
-    /// pushes go. Returns it as the sidebar shows it.
+    /// (`Vcs::setup_local`, all or nothing), and returns the sidebar entry.
     ///
     /// `progress` hears of each step of the setup before it starts, and
     /// stops the setup by breaking. It runs while the VCS plugin holds the
@@ -524,8 +523,8 @@ impl Host {
         + 'static,
     ) -> Result<Repo, NotAdded> {
         let vcs = self.vcs().ok_or_else(no_vcs).map_err(NotAdded::Failed)?;
-        let found = vcs.inspect(folder).await.map_err(NotAdded::Refused)?;
-        let gate = self.catalog_state().importing(&found.root);
+        let folder = vcs.inspect(folder).await.map_err(NotAdded::Refused)?;
+        let gate = self.catalog_state().importing(&folder);
         let _turn = gate.lock().await;
 
         let existing = self
@@ -533,26 +532,24 @@ impl Host {
             .list
             .entries()
             .iter()
-            .find(|repo| repo.path == found.root)
+            .find(|repo| repo.path == folder)
             .cloned();
         if let Some(existing) = existing {
-            if existing.source.local().is_none() || existing.registered() {
+            if existing.source != RepoSource::Local || existing.registered() {
                 return Err(NotAdded::Listed {
-                    folder: found.root,
+                    folder,
                     name: existing.name,
                 });
             }
             let added = self
                 .edit_catalog(move |catalog| {
-                    catalog.list.register(&found.root, existing.source)
+                    catalog.list.register(&folder, existing.source)
                 })
                 .await
                 .map_err(NotAdded::Failed)?;
             self.catalog_changed();
             return Ok(added);
         }
-        let push = self.push_to(&found).await;
-        let folder = found.root;
         let (id, repository) = vcs
             .setup_local(
                 &folder,
@@ -564,11 +561,8 @@ impl Host {
         let id = RepoId(id.to_string());
         let added = self
             .edit_catalog(move |catalog| {
-                let entry = catalog.list.add(
-                    id.clone(),
-                    folder,
-                    RepoSource::Local { push },
-                )?;
+                let entry =
+                    catalog.list.add(id.clone(), folder, RepoSource::Local)?;
                 catalog.ready(id, repository);
                 Ok(entry)
             })
@@ -581,33 +575,6 @@ impl Host {
     /// The repository listed as `name`, as the list keeps it.
     pub(super) fn listed(&self, name: &str) -> Option<Listed> {
         self.catalog_state().list.repo(name).cloned()
-    }
-
-    /// Where a local repository's pushes go, chosen as it is added (ADR
-    /// 0043): its `origin`'s repository on the forge, SSH or HTTPS, when
-    /// the forge's sign-in can push there, else nowhere.
-    async fn push_to(&self, found: &LocalFolder) -> PushTo {
-        let Some(forge) = self.forge() else {
-            return PushTo::Nowhere;
-        };
-        let Some(full_name) = found
-            .origin
-            .as_ref()
-            .and_then(|origin| forge.repository_of(origin))
-        else {
-            return PushTo::Nowhere;
-        };
-        match forge.can_push(&full_name).await {
-            Ok(true) => PushTo::Forge(full_name),
-            Ok(false) => PushTo::Nowhere,
-            Err(error) => {
-                eprintln!(
-                    "heiko-ui: cannot ask {} about {full_name}: {error:#}",
-                    forge.name()
-                );
-                PushTo::Nowhere
-            }
-        }
     }
 
     /// Brings new commits from the forge into a repository's checkout.
@@ -627,10 +594,6 @@ impl Host {
         &self,
         slot: &Listed,
     ) -> anyhow::Result<Updated> {
-        let name = &slot.name;
-        if let Some(error) = self.local_has_no_remote(name) {
-            return Err(error);
-        }
         let target = self.clone_target(slot)?;
         target.fetch(self.repository(slot).await?.as_ref()).await
     }
@@ -653,37 +616,6 @@ impl Host {
         Ok(CloneTarget {
             forge,
             remote: origin.remote.clone(),
-        })
-    }
-
-    /// Whether the listed repository `name` is a local one, worked in
-    /// the person's folder (ADR 0043), and where its pushes go.
-    pub(super) fn local_push_of(&self, name: &str) -> Option<PushTo> {
-        self.catalog_state()
-            .list
-            .repo(name)
-            .and_then(|listed| listed.source.local())
-            .cloned()
-    }
-
-    /// Why `repo` cannot be pushed, fetched or opened pull requests on
-    /// from the forge, when it is a local repository: one whose pushes go
-    /// nowhere has no remote; one whose pushes go to the forge waits for
-    /// pushing and fetching without touching the person's `origin`
-    /// (ADR 0043), which clones' paths would rewrite.
-    pub(super) fn local_has_no_remote(
-        &self,
-        repo: &str,
-    ) -> Option<anyhow::Error> {
-        Some(match self.local_push_of(repo)? {
-            PushTo::Nowhere => anyhow::anyhow!(
-                "{repo} has no remote: its pushes go nowhere, so there is \
-                 nothing to push to, fetch from or open a pull request on"
-            ),
-            PushTo::Forge(full_name) => anyhow::anyhow!(
-                "{repo} is a local repository: heiko does not push it to \
-                 {full_name}, fetch it or open pull requests from it yet"
-            ),
         })
     }
 

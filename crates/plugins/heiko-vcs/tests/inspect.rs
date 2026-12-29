@@ -37,7 +37,7 @@ use std::{
 
 use hegel::{TestCase, generators as gs};
 use heiko_testing::generators::repo_name;
-use heiko_vcs::local::{self, Found, Kind, Origin, Refusal, Trunk, TrunkFrom};
+use heiko_vcs::local::{self, Found, Kind, Refusal, Trunk, TrunkFrom};
 
 use crate::common::{jj_cli, write_file as write};
 
@@ -985,14 +985,10 @@ fn expected_with_detached(
             None => return Err(Refusal::DetachedHead { root }),
         }
     }
-    let origin = person
-        .try_git(&root, &["config", "--get", "remote.origin.url"])
-        .map(|url| Origin { url });
     Ok(Found {
         kind: Kind::Git,
         root: root.clone(),
         branch,
-        origin,
         commits,
         uncommitted: git_status(person, &root),
         trunk,

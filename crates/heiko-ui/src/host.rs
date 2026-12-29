@@ -38,7 +38,7 @@ use heiko_ui_plugin::{
     SessionPlan,
     agents::work::IssueId,
     services::names,
-    vcs::{LocalFolder, Open, Remote, Repository, Updated},
+    vcs::{Open, Remote, Repository, Updated},
 };
 use serde::{Deserialize, Serialize};
 use tokio::{runtime::Runtime, sync::mpsc};

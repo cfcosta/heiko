@@ -82,7 +82,7 @@ base64 = { workspace = true, optional = true }
 # `ctx.files.frontmatter` (ADR 0050, gap K): a skill's descriptions are often
 # YAML block scalars.
 saphyr = { workspace = true, optional = true }
-# A forge's repository from a Git URL in any form Git takes. gix is
+# Normalize Git remotes for plugin configuration. gix is
 # built without default features, and gix-hash refuses to build
 # without a hash, so this crate names one itself.
 gix = { workspace = true, optional = true, features = ["sha1"] }

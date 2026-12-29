@@ -245,16 +245,6 @@ pub enum Open {
     Local { storage: PathBuf, id: uuid::Uuid },
 }
 
-/// A folder on this computer that can be added as a repository worked
-/// in place ([`Vcs::inspect`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalFolder {
-    /// The repository's folder, with symbolic links resolved.
-    pub root: PathBuf,
-    /// The URL of its `origin` remote, when it has one.
-    pub origin: Option<String>,
-}
-
 /// A step of setting a repository up in place ([`Vcs::setup_local`]),
 /// heard before it starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,7 +286,7 @@ pub trait Vcs: Send + Sync {
     fn inspect<'a>(
         &'a self,
         folder: &'a Path,
-    ) -> HostFuture<'a, anyhow::Result<LocalFolder>>;
+    ) -> HostFuture<'a, anyhow::Result<PathBuf>>;
 
     /// Open a completed local setup or initialize one under `storage`.
     /// The returned ID is recorded with the checkout before it is listed.

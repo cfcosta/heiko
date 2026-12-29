@@ -82,8 +82,6 @@ pub struct Found {
     /// The checked-out branch, also when it has no commits yet; none when
     /// `HEAD` is detached.
     pub branch: Option<String>,
-    /// The `origin` remote, when the repository has one.
-    pub origin: Option<Origin>,
     /// How many commits `HEAD` reaches: 0 before the first commit.
     pub commits: u64,
     /// The paths with uncommitted changes, sorted, as `git status
@@ -93,13 +91,6 @@ pub struct Found {
     pub uncommitted: Vec<String>,
     /// The branch heiko would take as trunk, when there is one.
     pub trunk: Option<Trunk>,
-}
-
-/// A repository's `origin` remote.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Origin {
-    /// Its URL, as `remote.origin.url` holds it.
-    pub url: String,
 }
 
 /// The branch heiko would take as trunk, and where it came from.
@@ -353,12 +344,6 @@ pub fn inspect_blocking(
             None => return Err(Refusal::DetachedHead { root }),
         }
     }
-    let origin =
-        repo.config_snapshot()
-            .string("remote.origin.url")
-            .map(|url| Origin {
-                url: url.to_str_lossy().into_owned(),
-            });
     let uncommitted = uncommitted(&repo, &identity.env, &root)
         .map_err(|error| unreadable(&error))?;
     Ok(Found {
@@ -369,7 +354,6 @@ pub fn inspect_blocking(
         },
         root,
         branch,
-        origin,
         commits,
         uncommitted,
         trunk,
