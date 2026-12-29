@@ -1,5 +1,5 @@
 //! The `heiko` module's half for agents (ADR 0037): what an agent's
-//! `src/agent.luau` declares, and its tests, run by the runtime Luau
+//! `agent.luau` declares, and its tests, run by the runtime Luau
 //! plugins share.
 
 #![allow(
@@ -9,16 +9,10 @@
 
 use std::{sync::Arc, time::Duration};
 
-use heiko_luau_plugins::runtime::{Files, Manifest, Root, evaluate, run_tests};
+use heiko_luau_plugins::runtime::{Files, evaluate, run_tests};
+use heiko_ui_plugin::agents::authored::{Entry, Program};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
-
-/// An agent's repository: `src/agent.luau`, required as `agent`.
-const AGENT: Root = Root {
-    entry: "src/agent.luau",
-    module: "agent",
-    subject: "_agent",
-};
 
 const TRIAGE: &str = r#"
 local heiko = require("heiko")
@@ -53,7 +47,7 @@ return heiko.agent { triggers = {
 
 fn agent(source: &str) -> Files {
     Files {
-        root: AGENT,
+        root: Program::ROOT,
         source: source.into(),
         ..Files::named("pr-triage")
     }
@@ -230,30 +224,6 @@ async fn an_agents_tests_run_against_a_fake_agent() {
         ],
         "{results:?}"
     );
-}
-
-#[tokio::test]
-async fn an_agents_folder_reads_from_its_paths() {
-    let paths = vec![
-        ("src/agent.luau".to_owned(), TRIAGE.as_bytes().to_vec()),
-        ("src/x.luau".to_owned(), b"return {}".to_vec()),
-        ("AGENTS.md".to_owned(), b"# pr-triage".to_vec()),
-        (
-            "heiko.toml".to_owned(),
-            Manifest::text("pr-triage", "Triages.").into_bytes(),
-        ),
-    ];
-    let files = Files::from_paths(&paths, AGENT).unwrap();
-    assert_eq!(files.root, AGENT);
-    assert!(files.libs.contains_key("x"));
-    let missing = Files::from_paths(&paths[1..], AGENT).unwrap_err();
-    assert!(missing.contains("src/agent.luau"), "{missing}");
-    let unsaid = Files::from_paths(&paths[..3], AGENT).unwrap_err();
-    assert!(unsaid.contains("heiko.toml"), "{unsaid}");
-    // `agent` is its own module's name: a lib cannot take it.
-    let mut taken = agent(TRIAGE);
-    taken.libs.insert("agent".into(), "return {}".into());
-    assert!(taken.modules().unwrap_err().contains("taken"));
 }
 
 async fn poll_items(

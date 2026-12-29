@@ -23,6 +23,8 @@ An app needs no repository. Its short lowercase id stays fixed. The title in its
 
 ## Write the program
 
+Paths in `files` are relative to `apps/<id>/`. Put the entry in `app.luau` and its modules alongside it. In `apps/customers/`, the entry loads `customers.luau`, `pipeline.luau` and `follow-ups.luau` with `require("customers")`, `require("pipeline")` and `require("follow-ups")`.
+
 The host starts fresh Luau for every call. Keep records in the returned data. All pages see the same records.
 
 - `init(ctx)` returns the initial data once. Use `array({})` for an empty list. Start with the person’s records or an empty workspace.

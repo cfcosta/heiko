@@ -353,11 +353,9 @@ async fn a_new_version_without_the_trigger_stops_watching() {
     let f = Fixture::new(server.clone()).await;
     f.watching().await;
     assert_eq!(server.watching.load(Ordering::SeqCst), 1);
-    let version=f.agents.registry().install(f.agents.identity("watch").unwrap().id,        heiko_agents::package(
-            "watch",
-            "local heiko = require(\"heiko\")\n\
+    let version=f.agents.registry().install(f.agents.identity("watch").unwrap().id,        crate::common::program("local heiko = require(\"heiko\")\n\
              return heiko.agent { triggers = { hourly = { every = \"1h\" } } }\n",
-        ).into_iter().collect()).await.unwrap();
+        )).await.unwrap();
     assert!(version.active(), "{version:?}");
     f.until("it stops watching", || async {
         server.watching.load(Ordering::SeqCst) == 0

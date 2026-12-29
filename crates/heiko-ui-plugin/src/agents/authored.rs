@@ -1,12 +1,12 @@
-//! Agents author Luau modules and tests. The host owns the manifest,
-//! identity and permissions independently of code.
+//! The two kinds of source trees that live in a named workspace. Neither
+//! can declare plugin hooks, identity, permissions or a manifest.
 
 use std::{collections::BTreeMap, marker::PhantomData};
 
 use heiko_identity::RequestId;
 use serde::{Deserialize, Serialize};
 
-use crate::luau::{MANIFEST, Manifest, Root};
+use crate::luau::{ModuleName, Root};
 
 /// Each publication and committed interaction gets a new version, even
 /// when the program or visible contents return to an earlier state.
@@ -24,91 +24,139 @@ impl Edition {
 
 pub trait Entry {
     const ROOT: Root;
-    const DESCRIPTION: &'static str;
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Application {}
 impl Entry for Application {
     const ROOT: Root = Root {
-        entry: "src/app.luau",
+        entry: "app.luau",
+        libs: "",
         module: "app",
         subject: "_app",
     };
-    const DESCRIPTION: &'static str = "An agent application.";
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Program {}
 impl Entry for Program {
     const ROOT: Root = Root {
-        entry: "src/agent.luau",
+        entry: "agent.luau",
+        libs: "programs/",
         module: "agent",
         subject: "_agent",
     };
-    const DESCRIPTION: &'static str = "An agent program.";
 }
 
-type Modules = BTreeMap<String, String>;
+pub type Modules = BTreeMap<String, String>;
 
-/// An application cannot be installed as a background program, or vice versa.
-#[derive(Debug, Deserialize)]
+pub const MAX_FILES: usize = 32;
+pub const MAX_BYTES: usize = 256 * 1024;
+
+/// A file map at the boundary, a required entry and two disjoint
+/// namespaces inside. Only the latter can be handed to a compiler.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "Modules", bound(deserialize = "E: Entry"))]
 pub struct Files<E> {
-    modules: Modules,
+    main: String,
+    libs: Modules,
+    tests: Modules,
     entry: PhantomData<E>,
 }
 
 impl<E: Entry> TryFrom<Modules> for Files<E> {
     type Error = String;
-    fn try_from(modules: Modules) -> Result<Self, String> {
-        if !modules.contains_key(E::ROOT.entry) {
-            return Err(format!("Include {}", E::ROOT.entry));
-        }
-        if modules.len() > 32
+    fn try_from(mut modules: Modules) -> Result<Self, String> {
+        if modules.len() > MAX_FILES
             || modules
                 .iter()
                 .map(|(k, v)| k.len() + v.len())
                 .sum::<usize>()
-                > 256 * 1024
+                > MAX_BYTES
         {
             return Err("Use at most 32 files and 256 KiB".into());
         }
-        for path in modules.keys() {
-            let Some(module) = path
-                .strip_prefix("src/")
-                .or_else(|| path.strip_prefix("tests/"))
-                .and_then(|p| p.strip_suffix(".luau"))
-            else {
-                return Err(
-                    "Use src/<module>.luau or tests/<suite>.luau".into()
-                );
-            };
-            if module.is_empty()
-                || module.len() > 80
-                || !module.bytes().all(|b| {
-                    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')
-                })
-            {
-                return Err(format!("Invalid module name {module}"));
+        let main = modules
+            .remove(E::ROOT.entry)
+            .ok_or_else(|| format!("Include {}", E::ROOT.entry))?;
+        let mut libs = Modules::new();
+        let mut tests = Modules::new();
+        for (path, text) in modules {
+            let stem = path
+                .strip_suffix(".luau")
+                .ok_or_else(|| format!("Expected a Luau file, got {path}"))?;
+            if let Some(test) = stem.strip_prefix("tests/") {
+                tests
+                    .insert(ModuleName::parse(test)?.as_str().to_owned(), text);
+            } else if let Some(name) = stem.strip_prefix(E::ROOT.libs) {
+                let name = ModuleName::parse(name)?.as_str();
+                if name == E::ROOT.module
+                    || name == "heiko"
+                    || name.starts_with("heiko_")
+                {
+                    return Err(format!("{path} uses a reserved name"));
+                }
+                libs.insert(name.to_owned(), text);
+            } else {
+                return Err(format!(
+                    "Use {}, {}<module>.luau or tests/<suite>.luau",
+                    E::ROOT.entry,
+                    E::ROOT.libs
+                ));
             }
         }
         Ok(Self {
-            modules,
+            main,
+            libs,
+            tests,
             entry: PhantomData,
         })
     }
 }
 
-impl<E: Entry> Files<E> {
-    pub fn into_modules(self) -> Modules {
-        self.modules
-    }
+/// The compiler receives evaluated file roles. No plugin folder is
+/// fabricated, and no directory traversal or manifest parser runs.
+#[non_exhaustive]
+pub struct Unit {
+    pub root: Root,
+    pub source: String,
+    pub libs: Modules,
+    pub tests: Modules,
+}
 
-    pub fn package(self, name: &str) -> Modules {
-        let mut modules = self.into_modules();
-        modules.insert(MANIFEST.into(), Manifest::text(name, E::DESCRIPTION));
-        modules
+impl<E: Entry> From<Files<E>> for Unit {
+    fn from(files: Files<E>) -> Self {
+        Self {
+            root: E::ROOT,
+            source: files.main,
+            libs: files.libs,
+            tests: files.tests,
+        }
+    }
+}
+
+impl<E: Entry> Files<E> {
+    pub fn paths(&self) -> impl Iterator<Item = (String, &str)> {
+        let one =
+            std::iter::once((E::ROOT.entry.to_owned(), self.main.as_str()));
+        let libs = self
+            .libs
+            .iter()
+            .map(|(k, v)| (format!("{}{k}.luau", E::ROOT.libs), v.as_str()));
+        let suites = self
+            .tests
+            .iter()
+            .map(|(k, v)| (format!("tests/{k}.luau"), v.as_str()));
+        one.chain(libs).chain(suites)
+    }
+}
+
+impl<E: Entry> Serialize for Files<E> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.paths())
     }
 }
 
@@ -134,26 +182,64 @@ pub enum Command {
 mod tests {
     use super::*;
     #[test]
+    fn the_workspace_is_the_archive_and_the_tool_format() {
+        let program = serde_json::json!({
+            "agent.luau": "return require('morning-briefing')",
+            "programs/morning-briefing.luau": "return {}",
+            "tests/briefing.luau": "return true"
+        });
+        let files: Files<Program> =
+            serde_json::from_value(program.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&files).unwrap(), program);
+        let unit = Unit::from(files);
+        assert!(unit.libs.contains_key("morning-briefing"));
+        assert!(unit.tests.contains_key("briefing"));
+        assert!(serde_json::from_value::<Files<Application>>(program).is_err());
+
+        let app = serde_json::json!({
+            "app.luau":"return {}",
+            "follow-ups.luau":"return {}",
+            "tests/customer.luau":"return true"
+        });
+        let files: Files<Application> =
+            serde_json::from_value(app.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&files).unwrap(), app);
+        assert!(Unit::from(files).libs.contains_key("follow-ups"));
+        assert!(serde_json::from_value::<Files<Program>>(app).is_err());
+    }
+
+    #[test]
     fn authors_supply_only_modules_for_the_right_entry() {
-        let program = Modules::from([(
-            Program::ROOT.entry.to_owned(),
-            "return {}".to_owned(),
-        )]);
-        assert!(Files::<Application>::try_from(program.clone()).is_err());
-        let package = Files::<Program>::try_from(program.clone())
-            .unwrap()
-            .package("worker");
-        assert!(package.contains_key(MANIFEST));
         for path in [
             "heiko.toml",
             "tests/.luau",
-            "src/../agent.luau",
+            "programs/../agent.luau",
+            "memory/note.luau",
             "tests/bad.json",
-            "src/_other/nested.luau",
+            "src/agent.luau",
+            "programs/nested/lib.luau",
+            "programs/agent.luau",
+            "programs/heiko.luau",
+            "lib.luau",
         ] {
-            let mut files = program.clone();
-            files.insert(path.into(), String::new());
-            assert!(Files::<Program>::try_from(files).is_err(), "{path}");
+            let modules = Modules::from([
+                (Program::ROOT.entry.into(), String::new()),
+                (path.into(), String::new()),
+            ]);
+            assert!(Files::<Program>::try_from(modules).is_err(), "{path}");
+        }
+        for path in [
+            "src/app.luau",
+            "../agent.luau",
+            "heiko_actor.luau",
+            "tests/../../outside.luau",
+            "programs/script.luau",
+        ] {
+            let modules = Modules::from([
+                (Application::ROOT.entry.into(), String::new()),
+                (path.into(), String::new()),
+            ]);
+            assert!(Files::<Application>::try_from(modules).is_err(), "{path}");
         }
     }
 }

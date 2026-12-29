@@ -2586,9 +2586,12 @@ fn require_args(args: MultiValue) -> Result<(String, Option<String>), String> {
     };
     let raw_name =
         name.to_str().map_err(|_| "require(): invalid UTF-8 name")?;
-    let name = crate::vm::normalize_module_name(&raw_name).to_owned();
-    module::validate_name(&name)
-        .map_err(|error| format!("require(): {error}"))?;
+    let name = heiko_ui_plugin::luau::ModuleName::parse(
+        crate::vm::normalize_module_name(&raw_name),
+    )
+    .map_err(|error| format!("require(): {error}"))?
+    .as_str()
+    .to_owned();
     let version = match args.next() {
         None | Some(LuaValue::Nil) => None,
         Some(LuaValue::String(version)) => {

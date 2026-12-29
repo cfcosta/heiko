@@ -28,9 +28,12 @@ Cancel a timer with `tools.unschedule({name = "stretch"})`.
 
 ## Program your triggers
 
-Call `tools.program_read({})` to see your current files, version, and granted server names. `tools.program_guide({})` includes a starter and a test. Heiko supplies your identity and package manifest. Make edits in Codemode.
+Use `tools.skill_example({name="heiko-agents", example="review-desk"})` for a message handler or `morning-digest` for a weekday schedule. `main-status` uses a granted MCP resource. The `release-watch` and `build-watch` examples demonstrate host-provisioned HTTP and stream integrations. Only the host can install those integrations.
 
-- `src/agent.luau` returns `require("heiko").agent({ triggers = { ... } })`. Put helper modules in `src/<module>.luau` and load them with `require("<module>")`.
+Call `tools.program_read({})` to see your current files, version, and granted server names. `tools.program_guide({})` includes a starter and a test. Heiko supplies your identity. Make edits in Codemode.
+
+- `agent.luau` at the workspace root returns `require("heiko").agent({ triggers = { ... } })`.
+- Put reusable triggers in `programs/<slug>.luau`. The starter loads `programs/morning-briefing.luau` with `require("morning-briefing")` for weekday mornings and `programs/follow-up-reminder.luau` with `require("follow-up-reminder")` for the `/followup` command.
 - `tests/<suite>.luau` exercises the program with `require("heiko").test`. Test a case that should wake you and a case that should stay quiet.
 - Keep an `inbox = {message = true}` trigger to hear other agents after installing a program. Keep any other behavior the person still needs.
 
@@ -46,7 +49,7 @@ Use the actual tool name, arguments and result shape of a granted server. A prog
 
 ## Check for new failures
 
-The `checks` example expects a server named `build-ci` with a `checks` tool returning `{checks = {{id = "7", failed = true}}}`. Adapt both the program and tests to the available connection. The `items` function keeps only failed checks. The poll remembers the first result as a baseline, then wakes you for each new failure key. Use a key that distinguishes retries if each retry matters.
+The `checks` example expects a server named `build-ci` with a `checks` tool returning `{checks = {{id = "7", failed = true}}}`. Adapt both the program and tests to the available connection. In `programs/build-checks.luau`, the `items` function keeps only failed checks. The poll remembers the first result as a baseline, then wakes you for each new failure key. Use a key that distinguishes retries if each retry matters.
 
 ```luau
 local current = tools.program_read({})

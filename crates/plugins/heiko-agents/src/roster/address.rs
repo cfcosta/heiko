@@ -84,7 +84,7 @@ impl Reservations {
                 for folder in ["memory", "skills", "programs", "apps"] {
                     root.ensure_child(folder)?;
                 }
-                root.write("agent.luau", STARTER)?;
+                root.write(crate::ENTRY, STARTER)?;
             }
             let address = Address::for_agent(roster, who);
             create_private_dir(&roster.with_file_name("workspaces"))?;

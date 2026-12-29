@@ -34,7 +34,7 @@ fn publish(code: &str, base: Option<&App>) -> Publish {
     Publish {
         app: "notes".to_string().try_into().unwrap(),
         base: base.map(|a| a.target.version),
-        files: BTreeMap::from([("src/app.luau".into(), code.into())])
+        files: BTreeMap::from([("app.luau".into(), code.into())])
             .try_into()
             .unwrap(),
     }
@@ -82,7 +82,7 @@ fn replacement_and_rollback_keep_edits_across_restarts() {
         let original = r.revert_app(f.id, edited.target).await.unwrap();
         let read = r.read_app(f.id, &original.target.app).await.unwrap();
         assert_eq!(read["data"]["items"], json!([text, "after update"]));
-        assert_eq!(read["files"]["src/app.luau"], LIST);
+        assert_eq!(read["files"]["app.luau"], LIST);
     });
 }
 
@@ -94,7 +94,8 @@ fn rejects_unusable_replacements_and_failed_interactions_before_writing() {
         let r = &f.registry;
         let first = r.publish_app(f.id, publish(LIST, None)).await.unwrap();
         let mut tests = publish(LIST, Some(&first));
-        let mut files = tests.files.into_modules();
+        let mut files =
+            BTreeMap::from([("app.luau".to_owned(), LIST.to_owned())]);
         files.insert(
             "tests/check.luau".into(),
             r#"

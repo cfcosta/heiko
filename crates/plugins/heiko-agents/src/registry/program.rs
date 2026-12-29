@@ -4,17 +4,14 @@
 use std::sync::Arc;
 
 use anyhow::{Context, ensure};
-use heiko_ui_plugin::{
-    agents::{
-        AgentId,
-        Directory,
-        Identity,
-        PollSource,
-        TriggerKind,
-        authored::{Command, Edition, Files, Program as AgentEntry},
-        mcp_namespace,
-    },
-    luau::MANIFEST,
+use heiko_ui_plugin::agents::{
+    AgentId,
+    Directory,
+    Identity,
+    PollSource,
+    TriggerKind,
+    authored::{Command, Edition},
+    mcp_namespace,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -254,13 +251,15 @@ impl Edit {
     async fn files(&self) -> anyhow::Result<Value> {
         let history = self.before.history;
         let mut view = history.summary();
-        let mut files = if let Some(code) = history.current() {
-            Package::open(&self.registry, code).await?.stage
+        view["files"] = if let Some(code) = history.current() {
+            json!(
+                Package::<super::Source>::open(&self.registry, code)
+                    .await?
+                    .stage
+            )
         } else {
-            Default::default()
+            json!({(crate::ENTRY):crate::roster::STARTER})
         };
-        files.remove(MANIFEST);
-        view["files"] = json!(files);
         view["servers"] = json!(self.profile.servers);
         Ok(view)
     }
@@ -302,13 +301,6 @@ impl Edit {
         Ok((package, declared))
     }
 
-    fn source(
-        &self,
-        files: Files<AgentEntry>,
-    ) -> anyhow::Result<Package<super::Source>> {
-        Package::new(files.package(self.profile.name.as_str()))
-    }
-
     async fn revert(self, version: Edition) -> anyhow::Result<History> {
         let history = self.before.history;
         history.expect(Some(version))?;
@@ -347,7 +339,7 @@ impl Registry {
             Command::Read {} => edit.files().await,
             Command::Test { files } => {
                 let (package, declared) =
-                    edit.prepare(edit.source(files)?).await?;
+                    edit.prepare(Package::new(files)?).await?;
                 let triggers: Vec<_> =
                     declared.triggers.iter().map(|t| &t.name).collect();
                 Ok(json!({"tests":package.stage.tests,"triggers":triggers}))
@@ -355,7 +347,7 @@ impl Registry {
             Command::Publish { base, files } => {
                 edit.before.history.expect(base)?;
                 let (package, declared) =
-                    edit.prepare(edit.source(files)?).await?;
+                    edit.prepare(Package::new(files)?).await?;
                 Ok(edit.publish(package, declared).await?.0.summary())
             }
             Command::Revert { version } => {

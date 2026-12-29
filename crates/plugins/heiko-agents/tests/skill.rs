@@ -1,4 +1,4 @@
-//! Exercise the installable examples in the public package catalog.
+//! Exercise each program in the public skill.
 //! Self-authored examples run through Codemode in the agent integration tests.
 
 #![allow(
@@ -6,68 +6,39 @@
     reason = "a test is a synchronous entry point (ADR 0028)"
 )]
 
-use std::{sync::Arc, time::Duration};
+use std::collections::BTreeMap;
 
-use heiko_agents::AGENT;
-use heiko_luau_plugins::{
-    packages::{self, Example},
-    runtime::{Files, evaluate, run_tests},
-};
-use heiko_testing::block_on_io;
+use heiko_agents::registry::Source;
+use heiko_luau_plugins::{LuauPackageRuntime, packages};
+use heiko_ui_plugin::luau::LuauPackages;
 use tokio_util::sync::CancellationToken;
 
-const EXAMPLES: [&str; 5] = [
-    "morning-digest",
-    "release-watch",
-    "build-watch",
-    "review-desk",
-    "main-status",
-];
-
-fn examples() -> Vec<Example> {
-    EXAMPLES
-        .iter()
-        .map(|name| packages::example(name).unwrap())
-        .collect()
-}
-
-#[test]
-fn the_skills_agents_pass_their_tests() {
-    for Example { name, files } in examples() {
-        let paths: Vec<(String, Vec<u8>)> = files
-            .iter()
-            .map(|(path, source)| (path.clone(), source.as_bytes().to_vec()))
-            .collect();
-        let files = Files::from_paths(&paths, AGENT).unwrap();
-        let modules = Arc::new(
-            files
-                .modules()
-                .unwrap_or_else(|error| panic!("{name}: {error}")),
-        );
-        // It declares what the host reads.
-        let described = block_on_io(evaluate(
-            &name,
-            modules.clone(),
-            "local heiko = require(\"heiko\")\n\
-             return heiko._describe_agent(require(\"agent\"))\n"
-                .into(),
-            Duration::from_secs(2),
-            CancellationToken::new(),
-        ))
-        .unwrap_or_else(|error| panic!("{name}: {error}"));
-        assert!(described["triggers"].is_array(), "{name}: {described}");
-        assert_eq!(files.manifest.name, name);
-        let tests = block_on_io(run_tests(
-            &name,
-            modules,
-            &files,
-            CancellationToken::new(),
-        ));
-        assert!(tests.len() >= 3, "{name}: {tests:?}");
+#[tokio::test]
+async fn every_program_example_is_a_tested_workspace() {
+    let root = packages::find()
+        .unwrap()
+        .join("heiko-skills/skills/heiko-agents");
+    let folders = std::fs::read_dir(root.join("examples")).unwrap();
+    let mut count = 0;
+    for folder in folders {
+        let name = folder.unwrap().file_name().into_string().unwrap();
+        let example = packages::example_from(&root, &name).unwrap();
+        let source = Source::try_from(
+            example.files.into_iter().collect::<BTreeMap<_, _>>(),
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let program = LuauPackageRuntime
+            .compile(source.into())
+            .await
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let tests = program.run_tests(&name, CancellationToken::new()).await;
+        assert!(!tests.is_empty(), "{name} needs at least one test");
         for test in tests {
             assert!(test.passed, "{name}: {test:?}");
         }
+        count += 1;
     }
+    assert!(count > 0);
 }
 
 /// Every folder under `plugins/examples` is a skill's: none is left unread.
@@ -79,9 +50,8 @@ fn every_example_belongs_to_a_skill() {
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .collect();
     found.sort();
-    let mut named: Vec<String> = EXAMPLES
+    let mut named: Vec<String> = heiko_luau_plugins::skill::EXAMPLES
         .iter()
-        .chain(&heiko_luau_plugins::skill::EXAMPLES)
         .map(|name| (*name).to_owned())
         .collect();
     named.sort();

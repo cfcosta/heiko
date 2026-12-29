@@ -52,10 +52,12 @@ struct Fixture {
 }
 
 fn source(entry: &str, test: &str) -> Source {
-    let mut files: Source =
-        heiko_agents::package("hello", entry).into_iter().collect();
-    files.insert("tests/basic.luau".into(), test.to_owned());
-    files
+    std::collections::BTreeMap::from([
+        (heiko_agents::ENTRY.to_owned(), entry.to_owned()),
+        ("tests/basic.luau".into(), test.to_owned()),
+    ])
+    .try_into()
+    .unwrap()
 }
 
 impl Fixture {

@@ -162,33 +162,35 @@ local function example(args, model)
 	end
 	local root = skill.dir .. "/examples/" .. args.example
 	local files, count, bytes = {}, 0, 0
-	local has_source = false
-	for _, folder in ipairs(heiko.await(cmd.files.list(root))) do
-		if folder.dir and (folder.name == "src" or folder.name == "tests") then
-			local prefix = folder.name .. "/"
-			for _, entry in ipairs(heiko.await(cmd.files.list(root .. "/" .. folder.name))) do
-				if not entry.dir and entry.name:match("^[%w_%-]+%.luau$") then
-					local path = prefix .. entry.name
-					local source = heiko.await(cmd.files.read(root .. "/" .. path))
-					count += 1
-					bytes += #path + #source
-					if count > 32 or bytes > 256 * 1024 then
-						error("An example can contain up to 32 modules and 256 KiB", 0)
-					end
-					files[path] = source
-					has_source = has_source or folder.name == "src"
-				end
+	local function read(entry, prefix)
+		if entry.dir or not entry.name:match("^[%w_%-]+%.luau$") then return end
+		local path = prefix .. entry.name
+		local source = heiko.await(cmd.files.read(root .. "/" .. path))
+		count += 1
+		bytes += #path + #source
+		if count > 32 or bytes > 256 * 1024 then
+			error("An example can contain up to 32 modules and 256 KiB", 0)
+		end
+		files[path] = source
+	end
+
+	for _, entry in ipairs(heiko.await(cmd.files.list(root))) do
+		if entry.dir and (entry.name == "programs" or entry.name == "tests") then
+			for _, module in ipairs(heiko.await(cmd.files.list(root .. "/" .. entry.name))) do
+				read(module, entry.name .. "/")
 			end
+		else
+			read(entry, "")
 		end
 	end
-	if not has_source then
-		error("No source modules in example " .. args.example, 0)
+	if not (files["app.luau"] or files["agent.luau"]) then
+		error("No app.luau or agent.luau in example " .. args.example, 0)
 	end
 	return { files = files }
 end
 
 return heiko.plugin({
-	uses = { files = { PERSONS, "package/skills", "data/skills" }, search = true },
+	uses = { files = { OWNED, "package/skills", "data/skills" }, search = true },
 	nav = { label = "Skills", icon = "skill" },
 
 	-- Lists the skills in the run's instructions, as the folders hold them

@@ -152,11 +152,10 @@ fn discover_children(
             let manifest = Manifest::parse(&manifest)
                 .map_err(|error| format!("{}: {error}", subdir.display()))?;
             let entry = manifest.entry_for(PLUGIN);
-            if entry != "src/agent.luau"
-                && (manifest.client.is_some()
-                    || manifest.contract.is_some()
-                    || !manifest.entry.is_empty()
-                    || subdir.join(entry).is_file())
+            if manifest.client.is_some()
+                || manifest.contract.is_some()
+                || !manifest.entry.is_empty()
+                || subdir.join(entry).is_file()
             {
                 out.push(Package {
                     folder: subdir.clone(),

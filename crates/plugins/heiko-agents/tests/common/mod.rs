@@ -148,10 +148,7 @@ mod host {
             .id;
         let version = agents
             .registry()
-            .install(
-                id,
-                heiko_agents::package(name, source).into_iter().collect(),
-            )
+            .install(id, crate::common::program(source))
             .await
             .unwrap();
         assert!(version.active(), "{version:?}");
@@ -303,4 +300,14 @@ pub fn issue_tracker(
     );
     block_on_io(registry.load_built_in());
     registry
+}
+
+#[cfg(feature = "host")]
+pub fn program(source: &str) -> heiko_agents::registry::Source {
+    std::collections::BTreeMap::from([(
+        heiko_agents::ENTRY.to_owned(),
+        source.to_owned(),
+    )])
+    .try_into()
+    .unwrap()
 }

@@ -10,7 +10,11 @@ use std::{
 };
 
 use heiko_ui_plugin::{
-    agents::{AgentId, Directory, authored::Edition},
+    agents::{
+        AgentId,
+        Directory,
+        authored::{Edition, Files, Program as AgentEntry},
+    },
     luau::{CompiledPackage, LuauPackages},
 };
 use serde::{Deserialize, Serialize};
@@ -18,7 +22,6 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    AGENT,
     TestResult,
     TriggerKind,
     Version,
@@ -38,7 +41,7 @@ pub(crate) use apps::{Proposal, SharedApp};
 mod program;
 use program::{Change, Edit, History};
 mod package;
-pub use package::Source;
+pub type Source = Files<AgentEntry>;
 use package::{Package, Passed, Revision};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -109,7 +112,16 @@ impl Live {
     fn version(&self) -> Version {
         Version {
             revision: self.revision.key(),
-            summary: self.package.manifest().description.clone(),
+            summary: if self.declared.triggers.is_empty() {
+                "No automatic wake-ups".to_owned()
+            } else {
+                self.declared
+                    .triggers
+                    .iter()
+                    .map(|trigger| trigger.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            },
             tests: self.tests.clone(),
             state: VersionState::Active,
         }
@@ -319,10 +331,10 @@ impl Registry {
         &self,
         source: Package<Source>,
     ) -> Result<(Package<Passed>, Declared), Rejection> {
-        let compiled = source.compile(self, AGENT).await?;
+        let compiled = source.compile(self).await?;
         let reject = compiled.revision().reject();
         let package = &compiled.stage;
-        let name = &package.manifest().name;
+        let name = package.entry();
         let script = "local heiko = require(\"heiko\")\n\
                   return heiko._describe_agent(require(\"agent\"))\n";
         let value = package

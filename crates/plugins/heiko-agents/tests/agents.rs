@@ -317,7 +317,7 @@ impl Fixture {
         Self::with(AGENT)
     }
 
-    /// The agent `greet` with `source` as its `src/agent.luau`.
+    /// The agent `greet` with `source` as its `agent.luau`.
     fn with(source: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
         let clock = Arc::new(FakeClock::new(MONDAY_EIGHT, 0));
@@ -812,12 +812,9 @@ fn a_version_that_fails_is_heard_as_an_event() {
     // The host tries to install a version that does not load.
     let home = f._home.path();
     let failed = block_on_io(
-        f.agents.registry().install(
-            f.id(),
-            heiko_agents::package("greet", "return heiko.agent {")
-                .into_iter()
-                .collect(),
-        ),
+        f.agents
+            .registry()
+            .install(f.id(), crate::common::program("return heiko.agent {")),
     )
     .unwrap();
     assert!(!failed.active());
@@ -837,7 +834,7 @@ fn a_version_that_fails_is_heard_as_an_event() {
     assert_eq!(turns.len(), 1);
     let message = Message::parse(&turns[0].input.text).unwrap();
     assert_eq!(message.events[0].kind, "version");
-    assert_eq!(message.events[0].trigger, "src/agent.luau");
+    assert_eq!(message.events[0].trigger, "agent.luau");
 }
 
 #[test]
@@ -951,12 +948,7 @@ fn a_late_poll_cannot_wake_or_advance_a_replacement_program() {
         let version = f
             .agents
             .registry()
-            .install(
-                f.id(),
-                heiko_agents::package("greet", &replacement)
-                    .into_iter()
-                    .collect(),
-            )
+            .install(f.id(), crate::common::program(&replacement))
             .await
             .unwrap();
         assert!(version.active());
@@ -2520,7 +2512,7 @@ return {
     let publish = heiko_agents::apps::Publish {
         app: "today".to_owned().try_into().unwrap(),
         base: None,
-        files: BTreeMap::from([("src/app.luau".into(), code.into())])
+        files: BTreeMap::from([("app.luau".into(), code.into())])
             .try_into()
             .unwrap(),
     };
@@ -2586,7 +2578,7 @@ local shared = tools.app_checkout({request=request})
 assert(shared.data == nil and shared.view == nil and shared.app == "notes")
 assert(not json.encode(shared):find("Only the owner"))
 local files = shared.files
-files["src/app.luau"] = "local app = (function()\n" .. files["src/app.luau"] .. [==[
+files["app.luau"] = "local app = (function()\n" .. files["app.luau"] .. [==[
 end)()
 local ui = require("heiko").ui
 local original = app.view
@@ -2678,7 +2670,7 @@ local saved = tools.app_press({target=app.target, page=1, button=1, fields={note
 local live = tools.app_read({app=app.target.app})
 assert(live.data.notes[1] == "Call Ana")
 local files = live.files
-files["src/app.luau"] = files["src/app.luau"]:gsub("Notes", "Calls")
+files["app.luau"] = files["app.luau"]:gsub("Notes", "Calls")
 local edit = {app=example.app, base=saved.target.version, files=files}
 local preview = tools.app_test(edit)
 assert(preview.view.title == "Calls" and json.encode(preview.view):find("Call Ana"))
@@ -2765,7 +2757,7 @@ return published
     let version = version["version"].clone();
     let read = block_on_io(f.restarted().overview());
     let triggers = &read.owner(author.id.scope()).unwrap().triggers;
-    assert_eq!(triggers.len(), 2);
+    assert_eq!(triggers.len(), 3);
     assert_eq!(triggers[1].name, "morning");
     let before = triggers[1].kind.clone();
     let later: Value = script(
@@ -2775,7 +2767,7 @@ return published
 local program=tools.program_read({})
 local files=program.files
 assert(files["heiko.toml"]==nil)
-files["src/agent.luau"]=files["src/agent.luau"]:gsub("08:30","09:15")
+files["programs/morning-briefing.luau"]=files["programs/morning-briefing.luau"]:gsub("08:30","09:15")
 return tools.program_publish({base=program.version,files=files})
 "#,
     );
@@ -2837,7 +2829,7 @@ return tools.program_revert({version=installed.version})
 "#,
     );
     assert_eq!(removed["installed"], false);
-    let input = json!({"files":{"src/agent.luau":QUIET}});
+    let input = json!({"files":{"agent.luau":QUIET}});
     assert!(
         call_as(&f, "fresh", "program_publish", input)
             .unwrap_err()
@@ -2865,13 +2857,21 @@ fn a_program_cannot_grant_itself_a_connection_or_overwrite_the_host_manifest() {
             &f,
             "greet",
             "program_test",
-            json!({"files":{"src/agent.luau":source}}),
+            json!({"files":{"agent.luau":source}}),
         )
         .unwrap_err();
         assert!(error.contains(message), "{error}");
     }
-    assert!(call_as(&f,"greet","program_test",json!({"files":{"src/agent.luau":QUIET,"heiko.toml":"name = 'other'"}})).is_err());
-    let bad = json!({"files":{"src/agent.luau":QUIET,"tests/fail.luau":r#"require("heiko").test.case("broken",function() error("not ready") end)"#}});
+    assert!(
+        call_as(
+            &f,
+            "greet",
+            "program_test",
+            json!({"files":{"agent.luau":QUIET,"heiko.toml":"name = 'other'"}})
+        )
+        .is_err()
+    );
+    let bad = json!({"files":{"agent.luau":QUIET,"tests/fail.luau":r#"require("heiko").test.case("broken",function() error("not ready") end)"#}});
     let error = call_as(&f, "greet", "program_test", bad).unwrap_err();
     assert!(error.contains("not ready"), "{error}");
     assert_eq!(f.agent().queued, 0);

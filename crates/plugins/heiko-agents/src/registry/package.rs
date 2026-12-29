@@ -2,18 +2,18 @@
 //! tests. The content address and the exact bytes travel together. Only a
 //! tested package may be written, and writing it never makes it live.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use anyhow::{Context, ensure};
-use heiko_ui_plugin::luau::{CompiledPackage, Root};
+use heiko_ui_plugin::{
+    agents::authored::{Entry, Files},
+    luau::CompiledPackage,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use super::{Registry, Rejection, TestResult};
-
-/// Ordered paths give the same source the same revision across restarts.
-pub type Source = BTreeMap<String, String>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Revision([u8; 32]);
@@ -54,8 +54,8 @@ impl<S> Package<S> {
     }
 }
 
-impl Package<Source> {
-    pub(super) fn new(source: Source) -> anyhow::Result<Self> {
+impl<E: Entry> Package<Files<E>> {
+    pub(super) fn new(source: Files<E>) -> anyhow::Result<Self> {
         Ok(Self {
             archive: Archive::new(serde_json::to_vec(&source)?),
             stage: source,
@@ -81,7 +81,6 @@ impl Package<Source> {
     pub(super) async fn compile(
         self,
         registry: &Registry,
-        root: Root,
     ) -> Result<Package<Arc<dyn CompiledPackage>>, Rejection> {
         let reject = self.revision().reject();
         let luau = registry
@@ -89,12 +88,7 @@ impl Package<Source> {
             .luau
             .get()
             .ok_or_else(|| reject("no Luau runtime bound".into()))?;
-        let paths = self
-            .stage
-            .into_iter()
-            .map(|(path, text)| (path, text.into_bytes()))
-            .collect::<Vec<_>>();
-        let code = luau.compile(&paths, root).await.map_err(reject)?;
+        let code = luau.compile(self.stage.into()).await.map_err(reject)?;
         Ok(Package {
             archive: self.archive,
             stage: code,
@@ -115,16 +109,13 @@ impl Revision {
 
 impl Package<Arc<dyn CompiledPackage>> {
     pub(super) async fn test(self) -> Result<Package<Passed>, Rejection> {
-        let manifest = self.stage.manifest();
-        let tests = self
-            .stage
-            .run_tests(&manifest.name, CancellationToken::new())
-            .await;
+        let entry = self.stage.entry();
+        let tests = self.stage.run_tests(entry, CancellationToken::new()).await;
         let failed = tests.iter().filter(|test| !test.passed).count();
         if failed != 0 {
             return Err(Rejection {
                 revision: self.revision(),
-                summary: manifest.description.clone(),
+                summary: entry.to_owned(),
                 tests,
                 error: match failed {
                     1 => "1 test fails".into(),

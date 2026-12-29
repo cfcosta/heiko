@@ -38,7 +38,7 @@ pub fn default_model_in(models: &[crate::provider::ModelOption]) -> String {
         .unwrap_or_else(default_model)
 }
 
-/// What wakes an agent, as its `src/agent.luau` declares it, with when it
+/// What wakes an agent, as its `agent.luau` declares it, with when it
 /// last fired and when it fires next.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Trigger {
@@ -190,7 +190,7 @@ pub enum Status {
     /// It used its day's cap: events queue until tomorrow, or until the
     /// person allows more.
     AtCap,
-    /// No version of its `src/agent.luau` loads: nothing wakes it.
+    /// No version of its `agent.luau` loads: nothing wakes it.
     Broken { error: String, paused: bool },
 }
 

@@ -7,9 +7,8 @@
 //! are codemode modules: `heiko`, `plugin`, and one per file beside its entry
 //! under `src/`.
 //!
-//! An agent's repository (ADR 0037) is a package of the same layout whose
-//! [`Root`] requires its entry as `agent` (ADR 0051): [`Files`], [`evaluate`]
-//! and [`run_tests`] serve both.
+//! Agent workspaces supply their parsed modules directly. They share
+//! the compiler and test runner without loading a plugin declaration.
 
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
@@ -185,7 +184,10 @@ impl Files {
             paths.push((path.clone(), contract.as_bytes().to_vec()));
         }
         for (stem, body) in &self.libs {
-            paths.push((format!("src/{stem}.luau"), body.as_bytes().to_vec()));
+            paths.push((
+                format!("{}{stem}.luau", self.root.libs),
+                body.as_bytes().to_vec(),
+            ));
         }
         for (stem, body) in &self.tests {
             paths
@@ -338,7 +340,7 @@ impl Files {
             add(path, contract);
         }
         for (name, text) in &self.libs {
-            add(&format!("src/{name}.luau"), text);
+            add(&format!("{}{name}.luau", self.root.libs), text);
         }
         for (name, text) in &self.tests {
             add(&format!("tests/{name}.luau"), text);
@@ -379,7 +381,7 @@ impl Files {
             return Err("client activation is not supported yet".to_owned());
         }
         let libs = &self.libs;
-        let required_libs = |_name: &str, source: &str| required(source, libs);
+        let lib_path = |name: &str| format!("{}{name}.luau", self.root.libs);
         let entry = self.entry().to_owned();
         let (file, module) = (entry.as_str(), self.root.module);
         let actor = Definition::new(
@@ -426,7 +428,7 @@ impl Files {
         for name in libs.keys() {
             // `heiko`, and every part of it, are heiko's own.
             if name == "heiko" || name.starts_with("heiko_") || name == module {
-                return Err(format!("src/{name}.luau: `{name}` is taken"));
+                return Err(format!("{}: `{name}` is taken", lib_path(name)));
             }
         }
         // Each lib once the libs it requires are: their versions pin it.
@@ -434,7 +436,7 @@ impl Files {
         while versions.len() < libs.len() {
             let ready = libs.iter().find(|(name, source)| {
                 !versions.contains_key(*name)
-                    && required_libs(name, source)
+                    && required(source, libs)
                         .iter()
                         .all(|dep| versions.contains_key(dep))
             });
@@ -442,7 +444,7 @@ impl Files {
                 let left: Vec<String> = libs
                     .keys()
                     .filter(|name| !versions.contains_key(*name))
-                    .map(|name| format!("src/{name}.luau"))
+                    .map(|name| lib_path(name))
                     .collect();
                 return Err(format!(
                     "{} require each other: one of them cannot",
@@ -453,12 +455,12 @@ impl Files {
                 "heiko".to_owned(),
                 heiko.version().to_owned(),
             )]);
-            for dep in required_libs(name, source) {
+            for dep in required(source, libs) {
                 deps.insert(dep.clone(), versions[&dep].clone());
             }
             let lib =
                 Definition::new(name.clone(), source.clone(), json!({}), deps)
-                    .map_err(|error| format!("src/{name}.luau: {error}"))?;
+                    .map_err(|error| format!("{}: {error}", lib_path(name)))?;
             versions.insert(name.clone(), lib.version().to_owned());
             plugin_deps.insert(name.clone(), lib.version().to_owned());
             modules.insert(name.clone(), lib);

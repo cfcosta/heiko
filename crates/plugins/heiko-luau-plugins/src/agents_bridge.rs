@@ -50,7 +50,7 @@ mod tests {
             ),
             (
                 "agents_program",
-                json!({"op":"publish","files":{"src/agent.luau":"return {}"},"servers":["private"]}),
+                json!({"op":"publish","files":{"agent.luau":"return {}"},"servers":["private"]}),
             ),
             ("agents_app", json!({"op":"list","agent":"someone-else"})),
             ("agents_app", json!({"op":"read","app":"../other"})),

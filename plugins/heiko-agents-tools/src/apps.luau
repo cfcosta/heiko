@@ -23,7 +23,7 @@ local listing = object({ target = target, title = text, can_revert = { type = "b
 local guide = [==[
 Build a persistent app in your own workspace. Use app_list first. Use app_read for the current files, data and app.target. Use app_test to preview a complete set of files without saving. Call app_publish when ready. Omit base for a new id. For an edit set base to app.target.version. The new view must render the existing data. Never reset the user's data to change the layout.
 
-Each file is Luau. Put the entry in src/app.luau, modules in src/<name>.luau and tests in tests/<name>.luau. Require siblings by name. The host creates the manifest. No filesystem, network, secrets or agent commands are available to the app. Every evaluation starts fresh. Return JSON tables and use array({}) for empty lists.
+Each file is Luau. Paths are relative to apps/<id>/. Put the entry in app.luau, sibling modules in <name>.luau and tests in tests/<suite>.luau. Load follow-ups.luau with require("follow-ups"). No filesystem, network, secrets or agent commands are available to the app. Every evaluation starts fresh. Return JSON tables and use array({}) for empty lists.
 Export init(ctx), view(data, ctx) and update(data, action, args, fields, ctx). ctx.today is the host's local date as YYYY-MM-DD. Put daily = true next to title and pages for a view that changes with the date. The host will render it again at local midnight or after a restart without waking you.
 Pass the example to app_publish to install a starter app with a test.
 
@@ -35,7 +35,7 @@ Call app_press to use an existing button. Count pages and buttons from 1 in disp
 local example = {
 	app = "notes",
 	files = {
-		["src/app.luau"] = [==[
+		["app.luau"] = [==[
 local ui = require("heiko").ui
 return {
     init = function() return { notes = array({}) } end,

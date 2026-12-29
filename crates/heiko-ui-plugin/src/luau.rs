@@ -15,6 +15,34 @@ use tokio_util::sync::CancellationToken;
 
 use crate::registry::HostFuture;
 
+/// The stem passed to Luau's `require`. Sibling modules can have names
+/// such as `follow-ups`. A module name can never select a path.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct ModuleName<'a>(&'a str);
+
+impl<'a> ModuleName<'a> {
+    pub fn parse(raw: &'a str) -> Result<Self, String> {
+        let mut bytes = raw.bytes();
+        if raw.len() <= 64
+            && bytes
+                .next()
+                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && bytes
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            Ok(Self(raw))
+        } else {
+            Err(format!(
+                "Invalid Luau module name {raw:?}. Use 1 to 64 letters, digits, underscores or hyphens and start with a letter or underscore."
+            ))
+        }
+    }
+
+    pub fn as_str(self) -> &'a str {
+        self.0
+    }
+}
+
 /// Only the host's local key editor can invoke this service.
 pub trait KeyWriter: Send + Sync {
     fn save(
@@ -85,8 +113,10 @@ pub const MANIFEST: &str = "heiko.toml";
 /// the field of `heiko.test` its tests find it in: how a plugin is told from
 /// an agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Root {
     pub entry: &'static str,
+    pub libs: &'static str,
     pub module: &'static str,
     pub subject: &'static str,
 }
@@ -94,6 +124,7 @@ pub struct Root {
 /// A plugin's package: its entry is required as `plugin`.
 pub const PLUGIN: Root = Root {
     entry: "src/plugin.luau",
+    libs: "src/",
     module: "plugin",
     subject: "_plugin",
 };
@@ -395,9 +426,6 @@ pub trait CompiledPackage: Send + Sync {
     /// Its entry's path in the folder.
     fn entry(&self) -> &str;
 
-    /// Its checked `heiko.toml`.
-    fn manifest(&self) -> &Manifest;
-
     /// Runs trusted host glue against the package in a fresh, isolated VM.
     /// User values arrive as the `input` global, never as source text.
     fn evaluate<'a>(
@@ -419,12 +447,11 @@ pub trait CompiledPackage: Send + Sync {
 
 /// Service (`heiko.luau-packages`) that compiles Luau packages from files.
 pub trait LuauPackages: Send + Sync {
-    /// Parses `paths` under `root` and compiles its Luau modules.
-    fn compile<'a>(
-        &'a self,
-        paths: &'a [(String, Vec<u8>)],
-        root: Root,
-    ) -> HostFuture<'a, Result<Arc<dyn CompiledPackage>, String>>;
+    /// Workspace code reaches the VM without a plugin manifest or hooks.
+    fn compile(
+        &self,
+        unit: crate::agents::authored::Unit,
+    ) -> HostFuture<'_, Result<Arc<dyn CompiledPackage>, String>>;
 }
 
 #[cfg(test)]

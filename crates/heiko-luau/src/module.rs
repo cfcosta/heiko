@@ -28,7 +28,7 @@ impl Definition {
         signatures: Value,
         dependencies: BTreeMap<String, String>,
     ) -> Result<Self, String> {
-        validate_name(&name)?;
+        heiko_ui_plugin::luau::ModuleName::parse(&name)?;
         if source.len() > MAX_SOURCE_BYTES {
             return Err("module source exceeds 64 KiB".into());
         }
@@ -44,7 +44,7 @@ impl Definition {
             return Err("module has more than 32 dependencies".into());
         }
         for (name, version) in &dependencies {
-            validate_name(name)?;
+            heiko_ui_plugin::luau::ModuleName::parse(name)?;
             if !valid_version(version) {
                 return Err(format!("invalid dependency version for {name}"));
             }
@@ -97,20 +97,6 @@ impl Definition {
         }
         Ok(())
     }
-}
-
-pub fn validate_name(name: &str) -> Result<(), String> {
-    let mut chars = name.chars();
-    let valid_start = chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
-    if name.len() > 64
-        || !valid_start
-        || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
-    {
-        return Err("module name must be a 1..64 character identifier".into());
-    }
-    Ok(())
 }
 
 pub fn valid_version(version: &str) -> bool {

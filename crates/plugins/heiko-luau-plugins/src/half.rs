@@ -26,10 +26,6 @@ impl heiko_ui_plugin::luau::CompiledPackage for LoadedPackage {
         self.files.entry()
     }
 
-    fn manifest(&self) -> &heiko_ui_plugin::luau::Manifest {
-        &self.files.manifest
-    }
-
     fn evaluate<'a>(
         &'a self,
         name: &'a str,
@@ -72,19 +68,24 @@ impl heiko_ui_plugin::luau::CompiledPackage for LoadedPackage {
 }
 
 impl heiko_ui_plugin::luau::LuauPackages for LuauPackageRuntime {
-    fn compile<'a>(
-        &'a self,
-        paths: &'a [(String, Vec<u8>)],
-        root: heiko_ui_plugin::luau::Root,
+    fn compile(
+        &self,
+        unit: heiko_ui_plugin::agents::authored::Unit,
     ) -> heiko_ui_plugin::registry::HostFuture<
-        'a,
+        '_,
         Result<
             std::sync::Arc<dyn heiko_ui_plugin::luau::CompiledPackage>,
             String,
         >,
     > {
         Box::pin(async move {
-            let files = crate::runtime::Files::from_paths(paths, root)?;
+            let files = crate::runtime::Files {
+                root: unit.root,
+                source: unit.source,
+                libs: unit.libs,
+                tests: unit.tests,
+                ..Default::default()
+            };
             let modules = std::sync::Arc::new(files.modules_async().await?);
             Ok(std::sync::Arc::new(LoadedPackage { files, modules })
                 as std::sync::Arc<

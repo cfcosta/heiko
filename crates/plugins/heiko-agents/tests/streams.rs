@@ -40,7 +40,7 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// The agent `watch` with `source` as its `src/agent.luau`, its secret
+    /// The agent `watch` with `source` as its `agent.luau`, its secret
     /// in the store.
     async fn new(source: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
@@ -200,11 +200,9 @@ async fn server_sent_events_come_back_from_the_last_id_and_fire_once() {
     assert_eq!(f.trigger("feed").await.unwrap().error, None);
 
     // A new version without the stream closes it.
-    let version=f.agents.registry().install(f.agents.identity("watch").unwrap().id,        heiko_agents::package(
-            "watch",
-            "local heiko = require(\"heiko\")\n\
+    let version=f.agents.registry().install(f.agents.identity("watch").unwrap().id,        crate::common::program("local heiko = require(\"heiko\")\n\
              return heiko.agent { triggers = { hourly = { every = \"1h\" } } }\n",
-        ).into_iter().collect()).await.unwrap();
+        )).await.unwrap();
     assert!(version.active(), "{version:?}");
     f.agents.tick().await;
     tokio::time::timeout(Duration::from_secs(10), seen.notified())

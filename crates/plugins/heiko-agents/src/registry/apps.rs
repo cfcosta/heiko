@@ -24,9 +24,9 @@ use heiko_ui_plugin::{
             Target,
             View,
         },
-        authored::{Application, Entry, Files},
+        authored::{Application, Files},
     },
-    luau::{CompiledPackage, MANIFEST},
+    luau::CompiledPackage,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,7 +36,6 @@ use super::{
     DESCRIBE_LIMIT,
     Registry,
     Revision,
-    Source,
     package::{Package, Passed},
     rejected,
 };
@@ -134,7 +133,7 @@ impl<'a> Runtime<'a> {
     ) -> anyhow::Result<Value> {
         self.code
             .evaluate(
-                &self.code.manifest().name,
+                self.code.entry(),
                 script,
                 json!({"payload":input,"ctx":{"today":self.today}}),
                 DESCRIBE_LIMIT,
@@ -206,10 +205,10 @@ impl Trial {
     async fn run(
         registry: &Registry,
         data: Option<Data>,
-        source: Package<Source>,
+        source: Package<Files<Application>>,
     ) -> anyhow::Result<Self> {
         let package = source
-            .compile(registry, Application::ROOT)
+            .compile(registry)
             .await
             .map_err(rejected)?
             .test()
@@ -254,7 +253,7 @@ impl Candidate {
         owner: AgentId,
         id: AppId,
         old: Option<Installed>,
-        source: Package<Source>,
+        source: Package<Files<Application>>,
     ) -> anyhow::Result<Self> {
         let (base, data) =
             old.map(|app| ((app.edition, app.code), app.data)).unzip();
@@ -312,10 +311,11 @@ impl Registry {
         })
     }
 
-    async fn modules(&self, code: Revision) -> anyhow::Result<Source> {
-        let mut files = Package::open(self, code).await?.stage;
-        files.remove(MANIFEST);
-        Ok(files)
+    async fn modules(
+        &self,
+        code: Revision,
+    ) -> anyhow::Result<Files<Application>> {
+        Ok(Package::open(self, code).await?.stage)
     }
 
     pub(crate) async fn checkout(
@@ -334,8 +334,7 @@ impl Registry {
         files: Files<Application>,
         summary: Label,
     ) -> anyhow::Result<Proposal> {
-        let id = &share.target.app;
-        let source = Package::new(files.package(id.as_str()))?;
+        let source = Package::new(files)?;
         ensure!(
             source.revision() != share.code,
             "The proposed code is unchanged"
@@ -430,7 +429,7 @@ impl Registry {
             base == old.as_ref().map(|a| a.edition),
             "App changed. Read it before replacing it."
         );
-        let source = Package::new(files.package(app.as_str()))?;
+        let source = Package::new(files)?;
         Candidate::prepare(self, owner, app, old, source).await
     }
 
@@ -508,9 +507,9 @@ impl Registry {
         &self,
         revision: Revision,
     ) -> anyhow::Result<Arc<dyn CompiledPackage>> {
-        Ok(Package::open(self, revision)
+        Ok(Package::<Files<Application>>::open(self, revision)
             .await?
-            .compile(self, Application::ROOT)
+            .compile(self)
             .await
             .map_err(rejected)?
             .stage)

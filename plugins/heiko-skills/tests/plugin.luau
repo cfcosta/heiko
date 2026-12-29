@@ -64,19 +64,28 @@ end)
 t.case("examples only copy modules and tests from a listed skill", function()
 	local files = table.clone(FILES)
 	local root = "/mine/release-notes/examples/notes/"
-	files[root .. "src/app.luau"] = "return {}"
-	files[root .. "src/ignored.txt"] = "unused"
-	files[root .. "src/nested/ignored.luau"] = "unused"
-	files[root .. "tests/notes.luau"] = "return true"
+	local app = {
+		["app.luau"] = 'return require("follow-ups")',
+		["follow-ups.luau"] = "return {}",
+		["tests/notes.luau"] = "return true",
+	}
+	local agent = {
+		["agent.luau"] = 'return require("morning-briefing")',
+		["programs/morning-briefing.luau"] = "return {}",
+	}
+	for path, source in app do files[root .. path] = source end
+	for path, source in agent do files["/mine/release-notes/examples/daily/" .. path] = source end
+	files[root .. "tests/nested/ignored.luau"] = "unused"
+	files[root .. "private/ignored.luau"] = "unused"
 	files[root .. "heiko.toml"] = "unused"
 	local r = t.run({ files = files, roots = ROOTS })
 	r:start({})
 	local function load(name, example)
 		return r:tool("skill_example", { name = name, example = example })
 	end
-	local result = load("release-notes", "notes")
-	t.equal(result, { files = { ["src/app.luau"] = "return {}", ["tests/notes.luau"] = "return true" } })
-	for _, example in { "absent", "../examples/notes", "/tmp", "notes/src", "not valid" } do
+	t.equal(load("release-notes", "notes"), { files = app })
+	t.equal(load("release-notes", "daily"), { files = agent })
+	for _, example in { "absent", "../examples/notes", "/tmp", "notes/tests", "not valid" } do
 		t.equal(pcall(load, "release-notes", example), false)
 	end
 	t.equal(pcall(load, "missing", "notes"), false)

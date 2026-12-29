@@ -86,31 +86,11 @@ pub use half::AgentsHost;
 /// plugins' local times go by too.
 #[cfg(feature = "host")]
 pub use heiko_clock as clock;
-use heiko_ui_plugin::agents::authored::{Entry, Program};
+use heiko_ui_plugin::agents::authored::{Entry, Files, Program};
 /// One case of an agent's tests, as a Luau plugin's come out.
 pub use heiko_ui_plugin::luau::TestResult;
 use serde::{Deserialize, Serialize};
 pub use ui::AgentsUi;
-
-/// The entry point of a named agent's installed program.
-#[cfg(feature = "host")]
-pub const AGENT: heiko_ui_plugin::luau::Root = Program::ROOT;
-
-/// What an agent named `name` with `source` as its entry holds, by paths:
-/// what a new one is, or a test's.
-#[cfg(feature = "host")]
-pub fn package(name: &str, source: &str) -> Vec<(String, String)> {
-    vec![
-        (
-            heiko_ui_plugin::luau::MANIFEST.to_owned(),
-            heiko_ui_plugin::luau::Manifest::text(
-                name,
-                &format!("The agent {name}."),
-            ),
-        ),
-        (AGENT.entry.to_owned(), source.to_owned()),
-    ]
-}
 
 /// The skill heiko ships for an agent writing itself.
 pub const SKILL: &str = NAME;
@@ -212,7 +192,7 @@ pub enum Act {
     },
     Install {
         agent: AgentId,
-        files: std::collections::BTreeMap<String, String>,
+        files: Files<Program>,
     },
     /// Registers an agent. No checkout, session or model turn is needed.
     /// Use the host defaults when settings are omitted. Access to MCP
