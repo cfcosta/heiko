@@ -78,7 +78,7 @@ pub(super) fn populate(
             ws,
             accounts,
             separate,
-            state.open_model_selector.as_deref(),
+            state.open_model_selector.as_ref(),
         )
         .map(|index| index.full_view(state.models_page_error))
     }) {
@@ -91,7 +91,7 @@ pub(super) fn populate(
             models_page::AccountsView::capture(
                 ws,
                 accounts,
-                state.open_model_selector.as_deref(),
+                state.open_model_selector.as_ref(),
             )
         });
         insert_view(map, "model_accounts", view);

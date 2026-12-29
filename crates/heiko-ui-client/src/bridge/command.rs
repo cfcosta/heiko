@@ -6,6 +6,8 @@
 
 use serde::Deserialize;
 
+use super::state::models::{InferenceOverride, InferenceTarget};
+
 /// Unified typed UI command dispatched from Luau controls.
 #[derive(Debug, Clone, PartialEq)]
 pub enum UiCommand {
@@ -100,18 +102,14 @@ pub enum ModelsCommand {
     },
     ModelsRefresh,
     ModelsToggleSelector {
-        target: String,
+        target: InferenceTarget,
     },
-    ModelsSetAppModel {
-        choice: String,
-        #[serde(default)]
-        model: Option<String>,
+    ModelsSetInference {
+        target: InferenceTarget,
+        choice: InferenceOverride,
     },
-    ModelsSetPluginModel {
-        plugin: String,
-        choice: String,
-        #[serde(default)]
-        model: Option<String>,
+    ModelsResetInference {
+        target: InferenceTarget,
     },
     OpenrouterSignIn,
     OpenrouterCancel {
@@ -439,6 +437,72 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn inference_commands_keep_the_target_and_choice_distinct() {
+        let app = json!({"kind": "app"});
+        let plugin = json!({"kind": "plugin", "plugin": "notes"});
+        assert_eq!(
+            UiCommand::from_value(json!({
+                "kind": "models_toggle_selector", "target": app
+            })),
+            Some(UiCommand::Models(ModelsCommand::ModelsToggleSelector {
+                target: InferenceTarget::App,
+            }))
+        );
+        assert_eq!(
+            UiCommand::from_value(json!({
+                "kind": "models_set_inference", "target": app, "choice": {"kind": "off"}
+            })),
+            Some(UiCommand::Models(ModelsCommand::ModelsSetInference {
+                target: InferenceTarget::App,
+                choice: InferenceOverride::Off,
+            }))
+        );
+        assert!(matches!(
+            UiCommand::from_value(json!({
+                "kind": "models_set_inference", "target": plugin,
+                "choice": {"kind": "model", "model": "Alpha/Atlas"}
+            })),
+            Some(UiCommand::Models(ModelsCommand::ModelsSetInference {
+                target: InferenceTarget::Plugin(id),
+                choice: InferenceOverride::Model(model),
+            })) if id.as_str() == "notes" && model.as_str() == "Alpha/Atlas"
+        ));
+        assert!(matches!(
+            UiCommand::from_value(json!({
+                "kind": "models_reset_inference", "target": plugin
+            })),
+            Some(UiCommand::Models(ModelsCommand::ModelsResetInference {
+                target: InferenceTarget::Plugin(id),
+            })) if id.as_str() == "notes"
+        ));
+    }
+
+    #[test]
+    fn inference_commands_reject_ambiguous_or_incomplete_selections() {
+        let app = json!({"kind": "app"});
+        let off = json!({"kind": "off"});
+        let set = |target: &serde_json::Value, choice: &serde_json::Value| json!({"kind": "models_set_inference", "target": target, "choice": choice});
+        for command in [
+            set(&json!({"kind": "app", "plugin": "other"}), &off),
+            set(&json!({"kind": "plugin"}), &off),
+            set(&json!({"kind": "plugin", "plugin": "  "}), &off),
+            set(&app, &json!({"kind": "off", "model": "x"})),
+            set(&app, &json!({"kind": "model"})),
+            set(&app, &json!({"kind": "model", "model": " \t"})),
+            set(&app, &json!({"kind": "app_default"})),
+            json!({"kind": "models_set_inference", "target": app}),
+            json!({"kind": "models_set_inference", "target": app, "plugin": "other", "choice": off}),
+            json!({"kind": "models_reset_inference", "target": app, "choice": off}),
+        ] {
+            assert_eq!(
+                UiCommand::from_value(command.clone()),
+                None,
+                "{command}"
+            );
+        }
+    }
 
     #[test]
     fn ui_command_routes_every_domain_in_one_pass() {

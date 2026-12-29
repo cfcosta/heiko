@@ -409,14 +409,16 @@ fn detail(
             .flat_map(|d| d.uses.describe(&entry.name))
             .map(|s| sanitize_plugin_diagnostic(&s, 200))
             .collect(),
-        model_selector: uses_infer.then(|| {
+        model_selector: if uses_infer {
             let title = model.map(|m| m.title.as_str()).unwrap_or(&entry.name);
             super::models::models_page::capture_plugin_model(
                 &catalog.models,
                 &entry.name,
                 title,
-                state.open_model_selector.as_deref(),
+                state.open_model_selector.as_ref(),
             )
-        }),
+        } else {
+            None
+        },
     }))
 }

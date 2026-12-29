@@ -8,6 +8,11 @@
 //! takes it from there.
 
 use heiko_ai::responses::request::ReasoningEffort;
+pub use heiko_ui_client::bridge::state::models::{
+    InferenceId,
+    InferenceOverride,
+    InferenceTarget,
+};
 pub use heiko_ui_plugin::choice::{Effort, ModelChoice, Speed};
 /// One model the picker can offer: the provider's (ADR 0045).
 pub use heiko_ui_plugin::{
@@ -15,64 +20,6 @@ pub use heiko_ui_plugin::{
     provider::ModelOption,
 };
 use serde::{Deserialize, Serialize};
-
-/// App-level model used by background tasks and plugins that declare
-/// `uses.infer = true` (when not overridden per plugin).
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(tag = "kind", content = "model", rename_all = "snake_case")]
-pub enum AppModel {
-    /// Let each plugin resolve its own declared tier/family across
-    /// in-process LLM providers.
-    #[default]
-    #[n(0)]
-    Auto,
-    /// Disable background/plugin `infer` requests unless overridden per plugin.
-    #[n(1)]
-    Off,
-    /// Route background/plugin `infer` requests to this specific in-process
-    /// model id.
-    #[n(2)]
-    Model(#[n(0)] String),
-}
-
-/// Per-plugin model override for a plugin that declares `uses.infer = true`.
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(tag = "kind", content = "model", rename_all = "snake_case")]
-pub enum PluginModelChoice {
-    /// Inherit [`ModelSettings::app_model`].
-    #[default]
-    #[n(0)]
-    AppDefault,
-    /// Disable `infer` requests for this plugin.
-    #[n(1)]
-    Off,
-    /// Route this plugin's `infer` requests to this specific in-process
-    /// model id.
-    #[n(2)]
-    Model(#[n(0)] String),
-}
 
 /// What the user decided about models. Saved by the host.
 #[derive(
@@ -93,66 +40,50 @@ pub struct ModelSettings {
     /// Models the picker leaves out.
     #[n(1)]
     pub hidden: Vec<String>,
-    /// App-level model for background tasks and plugins that declare
-    /// `uses.infer = true`.
+    /// None lets each plugin use its own declared default.
     #[n(2)]
-    pub app_model: AppModel,
-    /// Per-plugin model overrides, keyed by plugin id. Absent entries
-    /// default to [`PluginModelChoice::AppDefault`].
+    pub app_model: Option<InferenceOverride>,
+    /// Only explicit overrides are stored. Other plugins follow the app.
     #[n(3)]
-    pub plugin_models: std::collections::BTreeMap<String, PluginModelChoice>,
+    pub plugin_models:
+        std::collections::BTreeMap<InferenceId, InferenceOverride>,
 }
 
 impl ModelSettings {
-    pub fn set_app_model(&mut self, choice: AppModel) {
-        self.app_model = match choice {
-            AppModel::Model(id) if id.trim().is_empty() => AppModel::Auto,
-            other => other,
-        };
-    }
-
-    pub fn set_plugin_model(
+    pub fn set_inference(
         &mut self,
-        plugin: &str,
-        choice: PluginModelChoice,
+        target: &InferenceTarget,
+        choice: Option<InferenceOverride>,
     ) {
-        match choice {
-            PluginModelChoice::AppDefault => {
-                self.plugin_models.remove(plugin);
+        match (target, choice) {
+            (InferenceTarget::App, choice) => self.app_model = choice,
+            (InferenceTarget::Plugin(id), Some(value)) => {
+                self.plugin_models.insert(id.clone(), value);
             }
-            PluginModelChoice::Model(id) if id.trim().is_empty() => {
-                self.plugin_models.remove(plugin);
-            }
-            other => {
-                self.plugin_models.insert(plugin.to_owned(), other);
+            (InferenceTarget::Plugin(id), None) => {
+                self.plugin_models.remove(id);
             }
         }
     }
 
-    /// Effective choice for `plugin`, defaulting to [`Self::app_model`].
-    pub fn plugin_model(&self, plugin: &str) -> PluginModelChoice {
-        self.plugin_models
-            .get(plugin)
-            .cloned()
-            .unwrap_or(PluginModelChoice::AppDefault)
+    /// What this selector edits before inheritance is applied.
+    pub fn inference_override(
+        &self,
+        target: &InferenceTarget,
+    ) -> Option<&InferenceOverride> {
+        match target {
+            InferenceTarget::App => self.app_model.as_ref(),
+            InferenceTarget::Plugin(id) => self.plugin_models.get(id),
+        }
     }
 
-    /// Resolves `plugin` to the runtime [`PluginModelPolicy`] enforced by
-    /// `heiko.infer` / `heiko.infer_all`.
     pub fn resolve_plugin_model(&self, plugin: &str) -> PluginModelPolicy {
-        match self.plugin_models.get(plugin) {
-            Some(PluginModelChoice::Off) => PluginModelPolicy::Off,
-            Some(PluginModelChoice::Model(id)) if !id.trim().is_empty() => {
-                PluginModelPolicy::Model(id.clone())
+        match self.plugin_models.get(plugin).or(self.app_model.as_ref()) {
+            Some(InferenceOverride::Off) => PluginModelPolicy::Off,
+            Some(InferenceOverride::Model(id)) => {
+                PluginModelPolicy::Model(id.as_str().to_owned())
             }
-            _ => match &self.app_model {
-                AppModel::Auto => PluginModelPolicy::Auto,
-                AppModel::Off => PluginModelPolicy::Off,
-                AppModel::Model(id) if !id.trim().is_empty() => {
-                    PluginModelPolicy::Model(id.clone())
-                }
-                AppModel::Model(_) => PluginModelPolicy::Auto,
-            },
+            None => PluginModelPolicy::Auto,
         }
     }
 
@@ -682,18 +613,19 @@ mod tests {
     #[test]
     fn app_model_and_plugin_model_resolution_and_round_trip() {
         let mut settings = ModelSettings::default();
+        let app = InferenceTarget::App;
+        let id = |name: &str| InferenceId::try_from(name.to_owned()).unwrap();
+        let memory = InferenceTarget::Plugin(id("heiko-memory"));
+        let titles = InferenceTarget::Plugin(id("heiko-titles"));
+        let pinned = |name: &str| Some(InferenceOverride::Model(id(name)));
+        let off = Some(InferenceOverride::Off);
+
         assert_eq!(
             settings.resolve_plugin_model("heiko-memory"),
             PluginModelPolicy::Auto
         );
-
-        settings.set_app_model(AppModel::Model("gpt-5.4-mini".into()));
-        assert_eq!(
-            settings.resolve_plugin_model("heiko-memory"),
-            PluginModelPolicy::Model("gpt-5.4-mini".into())
-        );
-
-        settings.set_plugin_model("heiko-memory", PluginModelChoice::Off);
+        settings.set_inference(&app, pinned("gpt-5.4-mini"));
+        settings.set_inference(&memory, off.clone());
         assert_eq!(
             settings.resolve_plugin_model("heiko-memory"),
             PluginModelPolicy::Off
@@ -703,11 +635,8 @@ mod tests {
             PluginModelPolicy::Model("gpt-5.4-mini".into())
         );
 
-        settings.set_app_model(AppModel::Off);
-        settings.set_plugin_model(
-            "heiko-titles",
-            PluginModelChoice::Model("gemini-2.5-flash".into()),
-        );
+        settings.set_inference(&app, off);
+        settings.set_inference(&titles, pinned("gemini-2.5-flash"));
         assert_eq!(
             settings.resolve_plugin_model("heiko-titles"),
             PluginModelPolicy::Model("gemini-2.5-flash".into())
@@ -717,17 +646,22 @@ mod tests {
             PluginModelPolicy::Off
         );
 
-        // Resetting a plugin back to AppDefault removes the override cleanly.
-        settings
-            .set_plugin_model("heiko-titles", PluginModelChoice::AppDefault);
-        assert_eq!(
-            settings.plugin_model("heiko-titles"),
-            PluginModelChoice::AppDefault
-        );
+        settings.set_inference(&titles, None);
+        assert_eq!(settings.inference_override(&titles), None);
         assert_eq!(
             settings.resolve_plugin_model("heiko-titles"),
             PluginModelPolicy::Off
         );
+        settings.set_inference(&app, None);
+        assert_eq!(
+            settings.resolve_plugin_model("heiko-titles"),
+            PluginModelPolicy::Auto
+        );
+        assert_eq!(
+            settings.resolve_plugin_model("heiko-memory"),
+            PluginModelPolicy::Off
+        );
+        settings.set_inference(&app, pinned("gpt-5.4-mini"));
 
         // JSON and CBOR round-trips preserve both app_model and plugin_models.
         let json = serde_json::to_string(&settings).unwrap();

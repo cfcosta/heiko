@@ -271,19 +271,13 @@ pub enum HostCommand {
     /// replacing cached catalogs on success and keeping the last cache offline.
     #[n(19)]
     RefreshModels,
-    /// Set the app-level model for background tasks and `uses.infer` plugins.
+    /// Change background inference globally or override a single plugin.
     #[n(20)]
-    SetAppModel {
+    SetInference {
         #[n(0)]
-        choice: crate::models::AppModel,
-    },
-    /// Set a per-plugin model override for a plugin that uses inference.
-    #[n(21)]
-    SetPluginModel {
-        #[n(0)]
-        plugin: String,
+        target: crate::models::InferenceTarget,
         #[n(1)]
-        choice: crate::models::PluginModelChoice,
+        choice: Option<crate::models::InferenceOverride>,
     },
     /// A versioned, explicit setting from a trusted interface.
     #[n(22)]

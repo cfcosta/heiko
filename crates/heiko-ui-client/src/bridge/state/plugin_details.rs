@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::models::PluginModelSelector;
+use super::models::ModelSelector;
 
 /// A shipped package can be forked. Only its local override can be reverted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +71,7 @@ pub struct PluginDetailView {
     pub tests: Vec<PluginTestView>,
     pub scopes: Vec<PluginScope>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_selector: Option<PluginModelSelector>,
+    pub model_selector: Option<ModelSelector>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

@@ -144,12 +144,13 @@ impl HostCommand {
             }
             Self::CloneRepo { name, .. } => (format!("Clone {name}"), None),
             Self::SetDefaultModel { .. } => ("Composer model".into(), None),
-            Self::SetAppModel { .. } => {
-                ("App background model".to_owned(), None)
-            }
-            Self::SetPluginModel { plugin, .. } => {
-                (format!("Model of {plugin}"), None)
-            }
+            Self::SetInference { target, .. } => (
+                match target.plugin() {
+                    None => "App background model".to_owned(),
+                    Some(name) => format!("Model of {name}"),
+                },
+                None,
+            ),
             Self::HideModel { hidden: true, .. } => {
                 ("Hide a model".to_owned(), None)
             }
@@ -166,8 +167,8 @@ impl HostCommand {
         match self {
             Self::PluginAct { plugin, .. }
             | Self::PluginFetch { plugin, .. }
-            | Self::SetPluginModel { plugin, .. }
             | Self::PluginSettings { plugin, .. } => Some(plugin),
+            Self::SetInference { target, .. } => target.plugin(),
             Self::Ui { event, .. } => Some(&event.plugin),
             _ => None,
         }

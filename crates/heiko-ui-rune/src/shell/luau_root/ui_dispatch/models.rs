@@ -108,41 +108,13 @@ pub(super) fn apply(state: &mut RuneShellState, event: ModelsDispatchEvent) {
             }
         }
         ModelsDispatchEvent::ModelsToggleSelector { target } => {
-            state.toggle_model_selector(&target);
+            state.toggle_model_selector(target);
         }
-        ModelsDispatchEvent::ModelsSetAppModel { choice, model } => {
-            let parsed = match choice.as_str() {
-                "auto" => Some(heiko_ui_state::models::AppModel::Auto),
-                "off" => Some(heiko_ui_state::models::AppModel::Off),
-                "model" => model
-                    .filter(|id| !id.trim().is_empty())
-                    .map(heiko_ui_state::models::AppModel::Model),
-                _ => None,
-            };
-            if let Some(app_model) = parsed {
-                state.request_app_model(app_model);
-            }
+        ModelsDispatchEvent::ModelsSetInference { target, choice } => {
+            state.request_inference(target, Some(choice));
         }
-        ModelsDispatchEvent::ModelsSetPluginModel {
-            plugin,
-            choice,
-            model,
-        } => {
-            let parsed = match choice.as_str() {
-                "app_default" => {
-                    Some(heiko_ui_state::models::PluginModelChoice::AppDefault)
-                }
-                "off" => Some(heiko_ui_state::models::PluginModelChoice::Off),
-                "model" => model
-                    .filter(|id| !id.trim().is_empty())
-                    .map(heiko_ui_state::models::PluginModelChoice::Model),
-                _ => None,
-            };
-            if !plugin.trim().is_empty()
-                && let Some(plugin_model) = parsed
-            {
-                state.request_plugin_model(&plugin, plugin_model);
-            }
+        ModelsDispatchEvent::ModelsResetInference { target } => {
+            state.request_inference(target, None);
         }
         ModelsDispatchEvent::OpenrouterSignIn => {
             with_oauth::<OpenRouter>(state, |state, tracker, index| {

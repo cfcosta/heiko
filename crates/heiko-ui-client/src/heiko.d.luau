@@ -183,26 +183,21 @@ export type Machine = {
 	step: (self: Machine, state: MachineState?, event: MachineEvent) -> (MachineState, { MachineEffect }),
 }
 
+export type InferenceTarget = { kind: "app" } | { kind: "plugin", plugin: string }
+export type InferenceOverride = { kind: "off" } | { kind: "model", model: string }
+
 export type PickerOption = {
-	kind: "auto" | "app_default" | "off" | "model",
-	model: string?,
+	choice: InferenceOverride?,
 	label: string,
 	detail: string?,
 	selected: boolean,
 }
 
-export type AppModelSelector = {
-	current_label: string,
-	open: boolean,
-	options: { [number]: PickerOption },
-}
-
-export type PluginModelSelector = {
-	plugin: string,
+export type ModelSelector = {
+	target: InferenceTarget,
 	title: string,
 	current_label: string,
-	open: boolean,
-	options: { [number]: PickerOption },
+	options: { PickerOption }?,
 }
 
 export type AgentWakeTriggerRow = {
@@ -246,17 +241,22 @@ export type ModelsPageRow = {
 	provider: string,
 	context: string,
 	active: boolean,
+	unready: string?,
 }
 
-export type ModelsPage = {
+export type ModelAccounts = {
+	has_accounts: boolean,
+	selectors: { ModelSelector },
+}
+
+export type ModelsPage = ModelAccounts & {
 	revision: string,
 	count: number,
 	start: number,
 	anchor_index: number?,
 	rows: { [number]: ModelsPageRow },
-	has_accounts: boolean,
-	app_model: AppModelSelector,
-	plugin_models: { [number]: PluginModelSelector },
+	native_accounts: number,
+	accounts_page: boolean,
 	error: string?,
 }
 
@@ -291,7 +291,7 @@ export type PluginDetailView = {
 	reaches: { string },
 	tests: { PluginTestRow },
 	scopes: { { id: string, label: string, selected: boolean } },
-	model_selector: PluginModelSelector?,
+	model_selector: ModelSelector?,
 }
 
 export type PluginOverview = {

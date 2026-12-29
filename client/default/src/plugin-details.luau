@@ -3,6 +3,7 @@
 local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
+local selector_ui = require("./model-selector")
 
 local SETTINGS_SLOT = "native/plugin-details-settings"
 
@@ -265,42 +266,6 @@ local function render_section(title: string, items: { string }): heiko.Piece
 	return ui.style(ui.stack(lines), { surface = "card", spacing = "none" })
 end
 
-local function render_plugin_model_selector(selector: heiko.PluginModelSelector, compact: boolean): heiko.Piece
-	local target = "plugin:" .. selector.plugin
-	local options: { kit.SelectOption } = {}
-	for index, option in selector.options do
-		local key = target .. "-" .. tostring(index) .. "-" .. option.kind
-		if option.model ~= nil then
-			key ..= "-" .. option.model
-		end
-		table.insert(options, {
-			key = key,
-			label = option.label,
-			detail = option.detail,
-			selected = option.selected == true,
-			action = kit.dispatch({
-				kind = "models_set_plugin_model",
-				plugin = selector.plugin,
-				choice = option.kind,
-				model = option.model,
-			}),
-		})
-	end
-	return kit.card({
-		kit.select({
-			title = "Model",
-			description = "Defaults to the app / background model",
-			current_label = selector.current_label,
-			open = selector.open == true,
-			toggle_action = kit.dispatch({ kind = "models_toggle_selector", target = target }),
-			key = target,
-			compact = compact,
-			heading = true,
-			options = options,
-		}),
-	})
-end
-
 local function render_detail(
 	detail: heiko.PluginDetailView | { kind: "missing", name: string },
 	window: heiko.Window,
@@ -425,7 +390,7 @@ local function render_detail(
 
 	if active_tab == "settings" and has_settings then
 		if model_selector ~= nil then
-			table.insert(body_items, render_plugin_model_selector(model_selector, compact))
+			table.insert(body_items, kit.card({ selector_ui.render(model_selector, compact, "detail") }))
 		end
 		if settings_slot ~= nil then
 			table.insert(body_items, ui.style(ui.stack({ settings_slot }), { surface = "card", spacing = "none" }))

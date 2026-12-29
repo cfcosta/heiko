@@ -37,7 +37,7 @@ pub use heiko_ui_shell::{
     SteeringDelivery,
 };
 use heiko_ui_state::{
-    models::{ModelChoice, Speed},
+    models::{InferenceOverride, InferenceTarget, ModelChoice, Speed},
     pull_request::{ChangeReview, DraftId},
     route::{InboxSelection, Route},
     run_display::RunDisplay,
@@ -279,7 +279,7 @@ pub struct RuneShellState {
     /// came (a message that could not be sent).
     pub run_alert: Option<RunAlert>,
     pub(crate) models_page_error: Option<&'static str>,
-    pub(crate) open_model_selector: Option<String>,
+    pub(crate) open_model_selector: Option<InferenceTarget>,
     pub(crate) client_scope: Option<heiko_ui_state::pairing::ClientScope>,
     pub(crate) setup_route: Option<heiko_ui_state::setup::SetupStep>,
     pub(crate) setup_revision: u64,
@@ -1096,18 +1096,21 @@ impl RuneShellState {
         });
     }
 
-    pub(crate) fn toggle_model_selector(&mut self, target: &str) {
-        if self.open_model_selector.as_deref() == Some(target) {
-            self.open_model_selector = None;
-        } else {
-            self.open_model_selector = Some(target.to_owned());
+    pub(crate) fn toggle_model_selector(&mut self, target: InferenceTarget) {
+        self.open_model_selector = (self.open_model_selector.as_ref()
+            != Some(&target))
+        .then_some(target);
+    }
+
+    /// An option from a closed or replaced selector is stale.
+    pub(crate) fn request_inference(
+        &mut self,
+        target: InferenceTarget,
+        choice: Option<InferenceOverride>,
+    ) {
+        if self.open_model_selector.as_ref() != Some(&target) {
+            return;
         }
-    }
-
-    pub(crate) fn request_app_model(
-        &mut self,
-        choice: heiko_ui_state::models::AppModel,
-    ) {
         self.open_model_selector = None;
         self.models_page_error = None;
         self.update_workspace(|ws| {
@@ -1115,34 +1118,11 @@ impl RuneShellState {
                 .catalog
                 .models
                 .settings
-                .set_app_model(choice.clone());
+                .set_inference(&target, choice.clone());
             (
                 (),
-                vec![WorkspaceEvent::Command(HostCommand::SetAppModel {
-                    choice,
-                })],
-            )
-        });
-    }
-
-    pub(crate) fn request_plugin_model(
-        &mut self,
-        plugin: &str,
-        choice: heiko_ui_state::models::PluginModelChoice,
-    ) {
-        self.open_model_selector = None;
-        self.models_page_error = None;
-        let plugin = plugin.to_owned();
-        self.update_workspace(|ws| {
-            ws.synced
-                .catalog
-                .models
-                .settings
-                .set_plugin_model(&plugin, choice.clone());
-            (
-                (),
-                vec![WorkspaceEvent::Command(HostCommand::SetPluginModel {
-                    plugin,
+                vec![WorkspaceEvent::Command(HostCommand::SetInference {
+                    target,
                     choice,
                 })],
             )

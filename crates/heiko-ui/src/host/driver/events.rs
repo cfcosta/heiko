@@ -621,15 +621,9 @@ fn handle_command(
         } => {
             ctx.model(crdt::ModelEdit::Visibility { id, hidden }, class_a);
         }
-        HostCommand::SetAppModel { choice } => {
+        HostCommand::SetInference { target, choice } => {
             ctx.host.change_settings_now(|settings| {
-                settings.set_app_model(choice);
-            });
-            ctx.save_settings(false);
-        }
-        HostCommand::SetPluginModel { plugin, choice } => {
-            ctx.host.change_settings_now(|settings| {
-                settings.set_plugin_model(&plugin, choice);
+                settings.set_inference(&target, choice);
             });
             ctx.save_settings(false);
         }

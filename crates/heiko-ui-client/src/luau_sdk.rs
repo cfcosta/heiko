@@ -29,31 +29,11 @@ pub const fn with_prelude<const N: usize>(role: &str) -> [u8; N] {
 
 #[cfg(test)]
 mod tests {
-    use super::{CLIENT_TYPES, PURE};
+    use super::PURE;
 
     #[test]
     fn pure_prelude_is_strict_and_newline_terminated() {
         assert!(PURE.starts_with("--!strict\n"));
         assert!(PURE.ends_with('\n'));
-    }
-
-    #[test]
-    fn client_types_declare_the_model_selectors() {
-        assert!(CLIENT_TYPES.starts_with("--!strict\n"));
-        for needle in [
-            "export type PickerOption =",
-            "export type AppModelSelector =",
-            "export type PluginModelSelector =",
-            "export type ModelsPage =",
-            "app_model: AppModelSelector",
-            "plugin_models: { [number]: PluginModelSelector }",
-            "export type PluginDetailView =",
-            "model_selector: PluginModelSelector?",
-        ] {
-            assert!(
-                CLIENT_TYPES.contains(needle),
-                "client heiko.d.luau is missing `{needle}`"
-            );
-        }
     }
 }

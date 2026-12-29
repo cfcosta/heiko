@@ -2332,7 +2332,12 @@ fn agents_without_checkouts_have_no_shell_or_checkout_tools() {
     let agent = available(0);
     let person = available(1);
     assert!(agent.contains("codemode"));
-    for tool in ["agent_peers", "agent_handoff", "app_publish", "workspace_read"] {
+    for tool in [
+        "agent_peers",
+        "agent_handoff",
+        "app_publish",
+        "workspace_read",
+    ] {
         assert!(agent.contains(tool), "Agent lacks {tool}");
         assert!(!person.contains(tool), "Personal session received {tool}");
     }
@@ -3266,7 +3271,7 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
 fn a_phone_can_override_models_only_for_shared_plugins() {
     use heiko_ui_state::{
         HostCommand,
-        models::PluginModelChoice,
+        models::{InferenceOverride, InferenceTarget},
         phones::PhoneUp,
     };
 
@@ -3274,9 +3279,11 @@ fn a_phone_can_override_models_only_for_shared_plugins() {
     for (plugin, allowed) in
         [(heiko_phones::NAME, false), (heiko_direnv::NAME, true)]
     {
-        let up = PhoneUp::Command(HostCommand::SetPluginModel {
-            plugin: plugin.into(),
-            choice: PluginModelChoice::Off,
+        let up = PhoneUp::Command(HostCommand::SetInference {
+            target: InferenceTarget::Plugin(
+                plugin.to_owned().try_into().unwrap(),
+            ),
+            choice: Some(InferenceOverride::Off),
         });
         let sent = heiko_crdt::canonical::encode(&up).unwrap();
         assert_eq!(heiko_ui::mirror::from_phone(sent), allowed.then_some(up));

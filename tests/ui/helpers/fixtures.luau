@@ -72,7 +72,6 @@ function fixtures.catalog(fields)
 				settings = {
 					composer = { model = "", effort = "auto", speed = "standard" },
 					hidden = empty,
-					app_model = { kind = "auto" },
 					plugin_models = {},
 				},
 				infer_plugins = empty,

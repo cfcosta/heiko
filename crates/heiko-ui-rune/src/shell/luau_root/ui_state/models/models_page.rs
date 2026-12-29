@@ -2,13 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use heiko_ui_client::bridge::state::models::{
-    AppModelSelector,
-    PickerOption,
-    PluginModelSelector,
-};
+use heiko_ui_client::bridge::state::models::{ModelSelector, PickerOption};
 use heiko_ui_state::{
-    models::{AppModel, Models, PluginModelChoice},
+    models::{
+        InferenceId,
+        InferenceOverride,
+        InferenceTarget,
+        ModelOption,
+        Models,
+    },
     route::Route,
     workspace::headless::HeadlessWorkspace,
 };
@@ -20,66 +22,120 @@ use crate::{
     shell::luau_root::{canonical_digest as digest, display_capped as capped},
 };
 
-pub(crate) fn app_model_label(models: &Models) -> String {
-    match &models.settings.app_model {
-        AppModel::Auto => "Auto (plugin default)".to_owned(),
-        AppModel::Off => "Off".to_owned(),
-        AppModel::Model(id) => models
-            .infer_options()
-            .into_iter()
-            .find(|option| option.id == *id)
-            .map(|option| capped(option.label(), 128))
-            .unwrap_or_else(|| capped(id, 128)),
+fn model_label(option: &ModelOption, limit: usize) -> String {
+    let label = capped(option.label(), limit);
+    if label.trim().is_empty() {
+        capped(&option.id, limit)
+    } else {
+        label
     }
 }
 
-pub(crate) fn capture_app_model(
-    models: &Models,
-    open_selector: Option<&str>,
-) -> AppModelSelector {
-    let current = &models.settings.app_model;
-    let mut options = vec![
-        PickerOption {
-            kind: "auto".to_owned(),
-            model: None,
-            label: "Auto (plugin default)".to_owned(),
-            detail: Some("Let each plugin choose its tier".to_owned()),
-            selected: matches!(current, AppModel::Auto),
+fn provider_label(option: &ModelOption) -> String {
+    capped(
+        if option.provider_label.is_empty() {
+            &option.provider
+        } else {
+            &option.provider_label
         },
-        PickerOption {
-            kind: "off".to_owned(),
-            model: None,
-            label: "Off".to_owned(),
-            detail: Some("Disable background & plugin model calls".to_owned()),
-            selected: matches!(current, AppModel::Off),
-        },
-    ];
-    for option in models.infer_options() {
-        let label = capped(option.label(), 128);
-        let provider = capped(
-            if option.provider_label.is_empty() {
-                &option.provider
-            } else {
-                &option.provider_label
-            },
-            80,
-        );
-        options.push(PickerOption {
-            kind: "model".to_owned(),
-            model: Some(option.id.clone()),
-            label: if label.trim().is_empty() {
-                capped(&option.id, 128)
-            } else {
-                label
-            },
-            detail: (!provider.trim().is_empty()).then_some(provider),
-            selected: matches!(current, AppModel::Model(id) if id == &option.id),
-        });
+        80,
+    )
+}
+
+/// The Models page and a plugin's settings show the same choices. Only
+/// the open selector needs an option list, even with many plugins.
+struct Selectors<'a> {
+    models: &'a Models,
+    open: Option<&'a InferenceTarget>,
+    app_label: String,
+}
+
+impl<'a> Selectors<'a> {
+    const AUTO: &'static str = "Auto (plugin default)";
+
+    fn new(models: &'a Models, open: Option<&'a InferenceTarget>) -> Self {
+        Self {
+            models,
+            open,
+            app_label: Self::label(
+                models,
+                models.settings.app_model.as_ref(),
+                Self::AUTO,
+            ),
+        }
     }
-    AppModelSelector {
-        current_label: app_model_label(models),
-        open: open_selector == Some("app"),
-        options,
+
+    fn label(
+        models: &Models,
+        choice: Option<&InferenceOverride>,
+        default: &str,
+    ) -> String {
+        match choice {
+            None => default.to_owned(),
+            Some(InferenceOverride::Off) => "Off".to_owned(),
+            Some(InferenceOverride::Model(id)) => models
+                .find(id.as_str())
+                .map(|option| model_label(option, 128))
+                .unwrap_or_else(|| capped(id.as_str(), 128)),
+        }
+    }
+
+    fn plugin(&self, plugin: &str, title: &str) -> Option<ModelSelector> {
+        let id = InferenceId::try_from(plugin.to_owned()).ok()?;
+        Some(self.render(InferenceTarget::Plugin(id), title))
+    }
+
+    fn render(&self, target: InferenceTarget, title: &str) -> ModelSelector {
+        let current = self.models.settings.inference_override(&target);
+        let (default, help, disable) = match &target {
+            InferenceTarget::App => (
+                Self::AUTO.to_owned(),
+                Some("Let each plugin choose its tier"),
+                "Disable background & plugin model calls",
+            ),
+            InferenceTarget::Plugin(_) => (
+                format!("App default ({})", self.app_label),
+                None,
+                "Disable model calls for this plugin",
+            ),
+        };
+        let current_label = Self::label(self.models, current, &default);
+        let options = (self.open == Some(&target)).then(|| {
+            let item = |choice: Option<InferenceOverride>, label, detail| {
+                PickerOption {
+                    selected: choice.as_ref() == current,
+                    choice,
+                    label,
+                    detail,
+                }
+            };
+            let mut options = vec![
+                item(None, default, help.map(str::to_owned)),
+                item(
+                    Some(InferenceOverride::Off),
+                    "Off".to_owned(),
+                    Some(disable.to_owned()),
+                ),
+            ];
+            options.extend(self.models.infer_options().into_iter().filter_map(
+                |option| {
+                    let id = InferenceId::try_from(option.id.clone()).ok()?;
+                    let provider = provider_label(option);
+                    Some(item(
+                        Some(InferenceOverride::Model(id)),
+                        model_label(option, 128),
+                        (!provider.trim().is_empty()).then_some(provider),
+                    ))
+                },
+            ));
+            options
+        });
+        ModelSelector {
+            target,
+            title: capped(title, 80),
+            current_label,
+            options,
+        }
     }
 }
 
@@ -87,67 +143,9 @@ pub(crate) fn capture_plugin_model(
     models: &Models,
     plugin: &str,
     title: &str,
-    open_selector: Option<&str>,
-) -> PluginModelSelector {
-    let current = models.settings.plugin_model(plugin);
-    let app_summary = app_model_label(models);
-    let default_label = format!("App default ({app_summary})");
-    let current_label = match &current {
-        PluginModelChoice::AppDefault => default_label.clone(),
-        PluginModelChoice::Off => "Off".to_owned(),
-        PluginModelChoice::Model(id) => models
-            .infer_options()
-            .into_iter()
-            .find(|option| option.id == *id)
-            .map(|option| capped(option.label(), 128))
-            .unwrap_or_else(|| capped(id, 128)),
-    };
-    let mut options = vec![
-        PickerOption {
-            kind: "app_default".to_owned(),
-            model: None,
-            label: default_label,
-            detail: None,
-            selected: matches!(current, PluginModelChoice::AppDefault),
-        },
-        PickerOption {
-            kind: "off".to_owned(),
-            model: None,
-            label: "Off".to_owned(),
-            detail: Some("Disable model calls for this plugin".to_owned()),
-            selected: matches!(current, PluginModelChoice::Off),
-        },
-    ];
-    for option in models.infer_options() {
-        let label = capped(option.label(), 128);
-        let provider = capped(
-            if option.provider_label.is_empty() {
-                &option.provider
-            } else {
-                &option.provider_label
-            },
-            80,
-        );
-        options.push(PickerOption {
-            kind: "model".to_owned(),
-            model: Some(option.id.clone()),
-            label: if label.trim().is_empty() {
-                capped(&option.id, 128)
-            } else {
-                label
-            },
-            detail: (!provider.trim().is_empty()).then_some(provider),
-            selected: matches!(&current, PluginModelChoice::Model(id) if id == &option.id),
-        });
-    }
-    let target = format!("plugin:{plugin}");
-    PluginModelSelector {
-        plugin: plugin.to_owned(),
-        title: capped(title, 80),
-        current_label,
-        open: open_selector == Some(target.as_str()),
-        options,
-    }
+    open: Option<&InferenceTarget>,
+) -> Option<ModelSelector> {
+    Selectors::new(models, open).plugin(plugin, title)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -159,8 +157,7 @@ pub(crate) struct View {
     pub(crate) anchor_index: Option<usize>,
     pub(crate) rows: Vec<Row>,
     pub(crate) has_accounts: bool,
-    pub(crate) app_model: AppModelSelector,
-    pub(crate) plugin_models: Vec<PluginModelSelector>,
+    pub(crate) selectors: Vec<ModelSelector>,
     /// How many panels plugins drew for the accounts' native slot.
     pub(crate) native_accounts: usize,
     /// Narrow windows and phones open accounts on [`Route::Accounts`].
@@ -174,46 +171,38 @@ pub(crate) struct View {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct AccountsView {
     pub(crate) has_accounts: bool,
-    pub(crate) app_model: AppModelSelector,
-    pub(crate) plugin_models: Vec<PluginModelSelector>,
+    pub(crate) selectors: Vec<ModelSelector>,
 }
 
 impl AccountsView {
     pub(crate) fn capture(
         workspace: &HeadlessWorkspace,
         native_accounts: usize,
-        open_selector: Option<&str>,
+        open_selector: Option<&InferenceTarget>,
     ) -> Self {
-        let (app_model, plugin_models) =
+        let selectors =
             capture_selectors(&workspace.synced.catalog.models, open_selector);
         Self {
             has_accounts: native_accounts > 0,
-            app_model,
-            plugin_models,
+            selectors,
         }
     }
 }
 
-/// The selectors of the models the app and each plugin that asks a
-/// model use.
 fn capture_selectors(
-    models: &heiko_ui_state::models::Models,
-    open_selector: Option<&str>,
-) -> (AppModelSelector, Vec<PluginModelSelector>) {
-    let app_model = capture_app_model(models, open_selector);
-    let plugin_models = models
-        .infer_plugins
-        .iter()
-        .map(|plugin| {
-            capture_plugin_model(
-                models,
-                &plugin.id,
-                &plugin.title,
-                open_selector,
-            )
-        })
-        .collect();
-    (app_model, plugin_models)
+    models: &Models,
+    open: Option<&InferenceTarget>,
+) -> Vec<ModelSelector> {
+    let selectors = Selectors::new(models, open);
+    let mut rows =
+        vec![selectors.render(InferenceTarget::App, "App / background model")];
+    rows.extend(
+        models
+            .infer_plugins
+            .iter()
+            .filter_map(|plugin| selectors.plugin(&plugin.id, &plugin.title)),
+    );
+    rows
 }
 
 /// The accounts and the list each need their own scrolling pane.
@@ -271,8 +260,7 @@ pub(crate) struct Index {
     choices: BTreeMap<String, (String, String)>,
     accounts: usize,
     accounts_page: bool,
-    app_model: AppModelSelector,
-    plugin_models: Vec<PluginModelSelector>,
+    selectors: Vec<ModelSelector>,
 }
 
 impl Index {
@@ -280,7 +268,7 @@ impl Index {
         workspace: &HeadlessWorkspace,
         accounts: usize,
         separate: bool,
-        open_selector: Option<&str>,
+        open_selector: Option<&InferenceTarget>,
     ) -> Option<Self> {
         let Screen::Models { accounts_page } =
             Screen::of(workspace.route(), separate)?
@@ -313,15 +301,6 @@ impl Index {
                 if model.trim().is_empty() {
                     return None;
                 }
-                let label = capped(option.label(), 144);
-                let provider = capped(
-                    if option.provider_label.is_empty() {
-                        &option.provider
-                    } else {
-                        &option.provider_label
-                    },
-                    80,
-                );
                 choices.insert(
                     id.clone(),
                     (option.provider.clone(), option.id.clone()),
@@ -329,13 +308,9 @@ impl Index {
                 Some(Row {
                     id,
                     active: option.id == saved.model,
-                    label: if label.trim().is_empty() {
-                        model.clone()
-                    } else {
-                        label
-                    },
+                    label: model_label(option, 144),
                     model,
-                    provider,
+                    provider: provider_label(option),
                     context: format_tokens(option.context),
                     unready: None,
                 })
@@ -364,15 +339,10 @@ impl Index {
                 if model.trim().is_empty() || listed.contains(&model) {
                     continue;
                 }
-                let name = capped(option.label(), 144);
                 rows.push(Row {
                     id: digest(("unready", &provider.id, &option.id)),
                     active: false,
-                    label: if name.trim().is_empty() {
-                        model.clone()
-                    } else {
-                        name
-                    },
+                    label: model_label(option, 144),
                     model,
                     provider: label.clone(),
                     context: format_tokens(option.context),
@@ -380,12 +350,10 @@ impl Index {
                 });
             }
         }
-        let (app_model, plugin_models) =
-            capture_selectors(models, open_selector);
+        let selectors = capture_selectors(models, open_selector);
         let revision = digest((
             rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
-            &app_model,
-            &plugin_models,
+            &selectors,
         ));
         Some(Self {
             revision,
@@ -393,8 +361,7 @@ impl Index {
             choices,
             accounts,
             accounts_page,
-            app_model,
-            plugin_models,
+            selectors,
         })
     }
 
@@ -408,8 +375,7 @@ impl Index {
             has_accounts: self.accounts > 0,
             native_accounts: self.accounts,
             accounts_page: self.accounts_page,
-            app_model: self.app_model,
-            plugin_models: self.plugin_models,
+            selectors: self.selectors,
             error: error.map(str::to_owned),
         }
     }
