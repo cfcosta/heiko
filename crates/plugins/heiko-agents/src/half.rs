@@ -141,6 +141,19 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
         })
     }
 
+    fn before_checkout_resume<'a>(
+        &'a self,
+        agent: crate::AgentId,
+        run: &'a heiko_agent::tool::RunId,
+    ) -> heiko_ui_plugin::registry::HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.upgrade()
+                .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?
+                .before_resume(agent, run)
+                .await
+        })
+    }
+
     fn home(&self, actor: crate::AgentId) -> Option<std::path::PathBuf> {
         self.upgrade()?.roster().home(actor)
     }

@@ -717,6 +717,46 @@ fn checkout(run: &str) -> Checkout {
 }
 
 #[test]
+fn checkout_results_must_be_durable_before_the_next_turn() {
+    use heiko_ui_plugin::agents::AgentsControl;
+
+    let mut f = Fixture::with(COMMAND_ONLY);
+    let agent = f.id();
+    let control = f.agents.downgrade();
+    let work = checkout("a");
+    let resume =
+        || block_on_io(control.before_checkout_resume(agent, &work.run));
+    resume().unwrap(); // A regular change has no pending watch.
+    block_on_io(control.admit_change(agent, work.clone())).unwrap();
+    f.host.conversation.checkouts.lock().unwrap().extend([
+        (
+            work.clone(),
+            Err(anyhow::anyhow!("temporarily unavailable")),
+        ),
+        (work.clone(), Ok(CheckoutStatus::Running)),
+        (
+            work.clone(),
+            Ok(CheckoutStatus::Finished(CheckoutResult::Interrupted)),
+        ),
+    ]);
+    assert!(resume().is_err());
+    assert!(resume().is_err());
+    assert_eq!(f.agent().queued, 0);
+    resume().unwrap();
+    resume().unwrap(); // The second turn must never be read as the first.
+    assert_eq!(f.agent().queued, 1);
+    f.agents = f.restarted();
+    f.clock.advance(30);
+    f.tick();
+    let turns = f.turns();
+    assert_eq!(turns.len(), 1);
+    let message = Message::parse(&turns[0].input.text).unwrap();
+    assert_eq!(message.events.len(), 1);
+    let data = serde_json::from_str::<Value>(&message.events[0].data).unwrap();
+    assert_eq!(data["result"]["status"], "interrupted");
+}
+
+#[test]
 fn checkout_results_survive_restart_and_reach_the_inbox_once_after_resume() {
     use heiko_ui_plugin::agents::AgentsControl;
 

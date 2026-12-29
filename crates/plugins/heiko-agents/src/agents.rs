@@ -25,13 +25,7 @@ use heiko_ui_plugin::{
     ScopedHostCx,
     Turn,
     Waking,
-    agents::{
-        AgentId,
-        Directory,
-        Identity,
-        authored::Edition,
-        work::{Checkout, CheckoutStatus},
-    },
+    agents::{AgentId, Directory, Identity, authored::Edition},
 };
 use serde_json::{Value, json};
 use tokio::{sync::Mutex, task::JoinSet};
@@ -57,6 +51,7 @@ pub(crate) mod scheduled;
 pub(crate) mod talk;
 
 mod apps;
+mod changes;
 mod jobs;
 pub(crate) mod outbox;
 mod polling;
@@ -443,103 +438,6 @@ impl Agents {
             .get(&id)
             .filter(|usage| usage.since == since)
             .cloned()
-    }
-
-    pub(crate) async fn admit_change(
-        &self,
-        id: AgentId,
-        work: Checkout,
-    ) -> anyhow::Result<()> {
-        let now = self.0.clock.now();
-        let since = clock::midnight(self.0.clock.as_ref(), now);
-        let used = self
-            .measure_usage(id, now, since)
-            .await
-            .count
-            .map_err(anyhow::Error::msg)?;
-        self.0
-            .store
-            .transact(id, |kept| {
-                let settings =
-                    self.0.roster.settings(id).context("Unknown agent")?;
-                anyhow::ensure!(!kept.paused(), "This agent is paused");
-                let allowance = kept.allowance(since, settings.daily_cap);
-                anyhow::ensure!(
-                    used < allowance.limit(),
-                    "This agent has reached today's limit"
-                );
-                if let Some(old) =
-                    kept.checkouts.iter().find(|c| c.run == work.run)
-                {
-                    anyhow::ensure!(
-                        old == &work,
-                        "Checkout assignment changed"
-                    );
-                } else {
-                    kept.checkouts.push(work);
-                }
-                Ok(())
-            })
-            .await
-    }
-
-    /// Observe without holding the Inbox lock. Retire a watch and queue
-    /// its result together, even if delivery is paused or waiting to retry.
-    async fn collect_changes(
-        &self,
-        agent: AgentId,
-        now: i64,
-    ) -> anyhow::Result<bool> {
-        let snapshot = self.0.store.snapshot(agent).await?;
-        if snapshot.checkouts.is_empty() {
-            return Ok(false);
-        }
-        let Some(chats) = self.0.env.conversations() else {
-            return Ok(false);
-        };
-        let mut ended = Vec::new();
-        for work in &snapshot.checkouts {
-            match chats.checkout_status(agent, work).await {
-                Ok(CheckoutStatus::Running) => {}
-                Ok(CheckoutStatus::Absent) => ended.push((work, None)),
-                Ok(CheckoutStatus::Finished(result)) => {
-                    ended.push((work, Some(result)))
-                }
-                Err(error) => {
-                    eprintln!("{NAME}: {agent}: checkout status: {error:#}")
-                }
-            }
-        }
-        if ended.is_empty() {
-            return Ok(false);
-        }
-        self.0
-            .store
-            .commit(agent, |kept| {
-                for (work, result) in ended {
-                    let Some(index) =
-                        kept.checkouts.iter().position(|c| c == work)
-                    else {
-                        continue;
-                    };
-                    kept.checkouts.remove(index);
-                    if let Some(result) = result {
-                        kept.enqueue(Event {
-                            trigger: "change".into(),
-                            kind: Kind::Change(work.via),
-                            id: format!("change:{}", work.run.0),
-                            at: now,
-                            data: json!({
-                                "run": work.run, "issue": work.issue,
-                                "repository": work.repository, "result": result,
-                            }),
-                        });
-                    }
-                }
-                Ok(())
-            })
-            .await
-            .map(|(_, changed)| changed)
     }
 
     /// Cached totals are for display. Dispatch needs a fresh count.

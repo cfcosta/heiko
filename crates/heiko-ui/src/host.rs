@@ -1224,6 +1224,13 @@ impl Host {
         choice: &ModelChoice,
     ) -> anyhow::Result<()> {
         let run = &claim.run;
+        if target.checkout().is_some()
+            && let OwnerId::Agent(id) = target.owner.id()
+        {
+            self.agent_control()?
+                .before_checkout_resume(id, run)
+                .await?;
+        }
         self.stop_compacting(run).await;
         let choice = &self.models().fit(choice.clone());
         let built = self.agent_for_run(choice, &target, run, issue).await?;

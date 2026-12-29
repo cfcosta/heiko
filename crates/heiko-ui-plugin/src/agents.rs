@@ -176,6 +176,17 @@ pub trait AgentsControl: Send + Sync {
         Box::pin(async { anyhow::bail!("Checkout work is unavailable") })
     }
 
+    /// Under the host's exclusive claim, save any pending checkout
+    /// outcome before another turn can replace it. Read-only hosts
+    /// cannot admit changes and have no such outcomes.
+    fn before_checkout_resume<'a>(
+        &'a self,
+        _agent: AgentId,
+        _run: &'a heiko_agent::tool::RunId,
+    ) -> HostFuture<'a, anyhow::Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// An active registration's private workspace. Resolve from the session
     /// owner, never from a path supplied by a plugin.
     fn home(&self, actor: AgentId) -> Option<std::path::PathBuf>;
