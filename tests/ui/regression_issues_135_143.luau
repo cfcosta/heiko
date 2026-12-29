@@ -66,7 +66,7 @@ end
 both("#135 filtering reveals the newly active result", function(app)
 	ui.click_button(app, "Search")
 	for _ = 1, 22 do app:key("down") end
-	app:type("a")
+	app:type("accounts")
 	local models = assert(palette_button(app, "Models and accounts"), "missing Models search result")
 	app:assert_hittable(models.id)
 	app:key("enter")

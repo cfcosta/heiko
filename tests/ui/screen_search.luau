@@ -141,7 +141,7 @@ t.screen_property("editing search resets the active result and scroll position",
 	end
 
 	app:type("a")
-	assert_palette_hittable(app, "Models and accounts")
+	assert_palette_hittable(app, "Conversations")
 	app:type("zz")
 	app:assert_text('No matches for "azz"')
 	local origin = app:route()
@@ -150,11 +150,11 @@ t.screen_property("editing search resets the active result and scroll position",
 	for _ = 1, 3 do app:key("backspace") end
 	assert_palette_hittable(app, "Inbox")
 
-	local query = draw(g.sampled_from({ "a", "conversations" }))
+	local query = draw(g.sampled_from({ "accounts", "a" }))
 	app:type(query)
-	assert_palette_hittable(app, query == "a" and "Models and accounts" or "Conversations")
+	assert_palette_hittable(app, query == "accounts" and "Models and accounts" or "Conversations")
 	app:key("enter")
-	app:assert_route(query == "a" and "Models" or "Conversations")
+	app:assert_route(query == "accounts" and "Models" or "Conversations")
 end, { cases = 12 })
 
 for _, mode in ipairs({ "desktop", "phone" }) do

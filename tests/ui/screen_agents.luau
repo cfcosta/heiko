@@ -47,12 +47,14 @@ t.screen("an agent's events stay inside a phone", function(app)
 	app:phone()
 	app:open("agent")
 	app:assert_layout_clean()
-	local data = {}
+	t.equal(ui.has_text_substr(app, '"number":412'), false, "the event payload stays private")
+	t.equal(ui.has_text_substr(app, "pulls:412"), false, "the delivery ID stays private")
+	local visible = false
 	for _, el in ipairs(app:elements()) do
-		if el.kind == "text" and el.text ~= nil and string.find(el.text, '"number":412', 1, true) ~= nil then
-			table.insert(data, el)
+		if el.kind == "text" and el.text and string.find(el.text, "Update · pulls", 1, true) then
+			t.equal(el.x >= 0 and el.x + el.w <= 391, true, "the update fits inside the phone")
+			visible = true
 		end
 	end
-	t.equal(#data >= 1, true, "the first event's data is drawn")
-	t.equal(data[1].x + data[1].w <= 391, true, "it wraps inside the phone")
+	t.equal(visible, true, "the event shows what woke the agent")
 end)
