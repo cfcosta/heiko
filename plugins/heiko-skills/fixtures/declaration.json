@@ -125,7 +125,6 @@
     "before_stop": false,
     "turn_end": false,
     "on_event": false,
-    "title": false,
     "notify": false,
     "owner_data": true,
     "recover": false,
