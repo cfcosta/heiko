@@ -25,6 +25,7 @@ use std::{
 use anyhow::Context;
 use heiko_ui_plugin::{
     AgentName,
+    Conversations,
     PluginHost,
     ScopedHostCx,
     Turn,
@@ -634,6 +635,13 @@ impl Agents {
     /// The UI and a timer can ask to open the agent at the same time.
     /// Only opening a session waits, so incoming events still get through.
     pub async fn chat(&self, agent: AgentId) -> anyhow::Result<String> {
+        self.open_chat(agent).await.map(|(_, id)| id)
+    }
+
+    async fn open_chat(
+        &self,
+        agent: AgentId,
+    ) -> anyhow::Result<(Arc<dyn Conversations>, String)> {
         anyhow::ensure!(
             self.0.roster.lookup(agent).is_some(),
             "unknown agent {agent}"
@@ -654,7 +662,7 @@ impl Agents {
                 .await?;
             self.0.env.refresh();
         }
-        Ok(run)
+        Ok((conversations, run))
     }
 
     async fn record_delivery(
@@ -1006,6 +1014,17 @@ impl Agents {
             }
             Act::Chat { agent } => {
                 return Ok(Some(json!({"run":self.chat(agent).await?})));
+            }
+            Act::Say { agent, text } => {
+                let (conversations, chat) = self.open_chat(agent).await?;
+                conversations
+                    .steer(
+                        agent.scope(),
+                        heiko_agent::tool::RunId(chat.into()),
+                        text.0,
+                    )
+                    .await?;
+                return Ok(None);
             }
             Act::Configure { agent, change } => {
                 self.0

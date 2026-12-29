@@ -6,10 +6,11 @@ local ui = require("ui")
 
 local version = "0199b283-f06a-722b-8c75-476700ee0200"
 local target = { app = "book", version = version }
-local function publish(app, title, installation)
+local function publish(app, title, installation, chat)
 	local agent = {
 		id = f.actor("beta"),
 		name = "Milo",
+		chat = chat,
 		purpose = "Manage sales",
 		status = { state = "waiting" },
 		triggers = f.empty,
@@ -128,3 +129,42 @@ for _, mode in { "desktop", "phone" } do
 		t.equal(fresh.action.submit.fields, { name = "" })
 	end)
 end
+
+t.screen("client_agent_apps talk to the owner without leaving the page",function(app)
+    app:desktop()
+    app:open("client-inbox")
+    publish(app,"Address book",nil,"milo-chat")
+    local chat = f.live_run("milo-chat",f.scope("beta"))
+    chat.items = {{User="Build a customer tracker"},{Heiko="Private event"},{Text="The address book is ready."}}
+    app:host_update({Run=chat})
+    app:click("Milo")
+    app:click("Address book")
+    ui.assert_default_root(app)
+    t.equal(ui.has_text(app,"Build a customer tracker"),true)
+    t.equal(ui.has_text(app,"The address book is ready."),true)
+    t.equal(ui.has_text(app,"Private event"),false)
+    app:take_events()
+    app:click("Send")
+    t.equal(ui.has_text(app,"Write a message first"),true)
+    ui.quiet(app)
+    app:click("team-message")
+    app:type("Export contacts")
+    local sent=send(app,"Send")
+    t.equal(sent.action,{act="say",agent=f.actor("beta"),text="Export contacts"})
+    app:click("team-message")
+    app:key("ctrl+a")
+    app:type("Include a header")
+    finish(app,sent)
+    local second=send(app,"Send")
+    t.equal(second.action.text,"Include a header")
+    finish(app,second,"Chat is unavailable")
+    t.equal(ui.has_text(app,"Chat is unavailable"),true)
+    local retry=send(app,"Send")
+    t.equal(second.action,retry.action)
+    finish(app,retry)
+    app:assert_layout_clean()
+    app:phone()
+    app:take_events()
+    local full=send(app,"Chat with Milo")
+    t.equal(full.action,{act="chat",agent=f.actor("beta")})
+end)

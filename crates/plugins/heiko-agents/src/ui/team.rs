@@ -1,0 +1,157 @@
+//! Keep the conversation close to the work. A draft belongs to the
+//! selected agent, independently of which of its pages is open.
+
+use std::collections::BTreeMap;
+
+use heiko_agent::tool::RunId;
+use heiko_ui_plugin::{
+    PluginValue,
+    client_surface::{
+        ClientActionHost,
+        ClientSurface,
+        ClientSurfaceExt,
+        ClientSurfaceHost,
+        ClientSurfaceOutput,
+        InputKind,
+        InputSlot,
+        PluginActionFinished,
+        SurfaceRoute,
+        canonical_digest as digest,
+        plugin_input_key,
+    },
+};
+use serde_json::{Value, json};
+
+use super::submission::{Phase, Reply};
+use crate::{Act, Agent, AgentId, ChatMessage, NAME, Overview};
+
+const TEAM: &str = "agent_team";
+type Drafts = BTreeMap<AgentId, Phase>;
+
+fn field(agent: AgentId) -> String {
+    plugin_input_key(NAME, &format!("chat/{agent}"), false)
+}
+
+fn selected<'a>(
+    host: &dyn ClientSurfaceHost,
+    catalog: &'a PluginValue,
+) -> Option<&'a Agent> {
+    if host.plugin_scope_denied(NAME) {
+        return None;
+    }
+    let (owner, _) = host.active_owner_data(NAME);
+    match host.route() {
+        SurfaceRoute::Inbox | SurfaceRoute::Issues => (),
+        SurfaceRoute::Plugin {
+            plugin,
+            page,
+            params,
+        } if plugin == NAME
+            && page == super::apps::PAGE
+            && params.get("owner")? == &owner.to_string() =>
+        {
+            ()
+        }
+        _ => return None,
+    }
+    catalog.get::<Overview>().owner(owner)
+}
+
+pub(super) struct TeamSurface;
+
+impl ClientSurface for TeamSurface {
+    fn key(&self) -> &'static str {
+        TEAM
+    }
+
+    fn capture(
+        &self,
+        host: &dyn ClientSurfaceHost,
+    ) -> Option<ClientSurfaceOutput> {
+        let catalog = host.catalog_plugin_data(NAME)?;
+        let agent = selected(host, &catalog)?;
+        let recent = agent
+            .chat
+            .as_deref()
+            .and_then(|id| host.recent_chat(&RunId(id.into())));
+        let drafts: Drafts = host.local_ui(NAME, TEAM);
+        let mut view = json!({
+            "name": agent.name, "purpose":agent.purpose, "token":digest(agent.id),
+        });
+        if let Some(recent) = recent {
+            view["recent"] = json!(recent);
+        }
+        match drafts.get(&agent.id) {
+            Some(Phase::Submitting { .. }) => view["pending"] = json!(true),
+            Some(Phase::Rejected(error)) => view["error"] = json!(error),
+            _ => (),
+        }
+        view["revision"] = json!(digest(&view));
+        let slot = InputSlot {
+            field_key: field(agent.id),
+            dom_key: "team-message".into(),
+            label: format!("Message {}", agent.name),
+            placeholder: format!("Message {}…", agent.name),
+            kind: InputKind::Paragraph(String::new()),
+            on_change: None,
+        };
+        Some(ClientSurfaceOutput::with_slots(view, vec![slot.mount()]))
+    }
+
+    fn dispatch(
+        &self,
+        kind: &str,
+        payload: &Value,
+        host: &mut dyn ClientActionHost,
+    ) -> bool {
+        if !matches!(kind, "agent_message" | "agent_open_chat") {
+            return false;
+        }
+        let Some(agent) = host
+            .catalog_plugin_data(NAME)
+            .and_then(|catalog| selected(host, &catalog).map(|a| a.id))
+            .filter(|&agent| payload["token"] == digest(agent))
+        else {
+            return true;
+        };
+        if kind == "agent_open_chat" {
+            host.emit_plugin_act(NAME, json!(Act::Chat { agent }));
+            return true;
+        }
+        let mut drafts: Drafts = host.local_ui(NAME, TEAM);
+        let raw = host.plugin_input_text(&field(agent));
+        let act = ChatMessage::try_from(raw.as_str())
+            .map(|text| Act::Say { agent, text })
+            .map_err(String::from);
+        let request = drafts.entry(agent).or_default().begin(act, &raw);
+        host.save_local_ui(NAME, TEAM, &drafts);
+        if let Some((id, act)) = request {
+            host.emit_plugin_act_with_request(NAME, json!(act), Some(id));
+        }
+        true
+    }
+
+    fn on_plugin_action_finished(
+        &self,
+        event: &PluginActionFinished,
+        host: &mut dyn ClientActionHost,
+    ) {
+        if event.plugin != NAME {
+            return;
+        }
+        let mut drafts: Drafts = host.local_ui(NAME, TEAM);
+        for (&agent, phase) in &mut drafts {
+            let key = field(agent);
+            match phase.finish(event, || host.plugin_input_text(&key)) {
+                Reply::Unrelated => continue,
+                Reply::Keep => (),
+                Reply::Clear => {
+                    host.remove_plugin_input(&key);
+                    drafts.remove(&agent);
+                }
+            }
+            host.save_local_ui(NAME, TEAM, &drafts);
+            break;
+        }
+    }
+}

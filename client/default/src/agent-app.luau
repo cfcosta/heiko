@@ -2,6 +2,7 @@
 -- An app describes the page. Only this renderer can make client actions.
 local heiko = require("@heiko")
 local ui = heiko.ui
+local team = require("./agent-team")
 local kit = require("./ui-kit")
 
 type Piece = { piece: "stack" | "row" | "card", children: { Piece } }
@@ -49,7 +50,7 @@ local function render(
 		elseif node.piece == "table" then
 			local cards: { heiko.Piece } = {}
 			local rows: { { string | heiko.Piece } } = {}
-			local narrow = compact or window.viewport.width - 300 < 125 * #node.head
+			local narrow = compact or window.viewport.width - 300 - team.width(window) < 110 * #node.head
 			for _, cells in node.rows do
 				local row: { string | heiko.Piece } = {}
 				local fields: { heiko.Piece } = {}

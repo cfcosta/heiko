@@ -35,7 +35,7 @@ use crate::{
     apps::{App, Field, FieldText, Page, Submit},
 };
 
-const PAGE: &str = "app";
+pub(super) const PAGE: &str = "app";
 const SURFACE: &str = "agent_app";
 
 pub(super) fn entries(agent: &Agent) -> Vec<NavEntry> {

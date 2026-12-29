@@ -164,6 +164,8 @@ impl ClientSurfaceOutput {
 /// Toolkit-free projection of the current shell route.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SurfaceRoute {
+    Inbox,
+    Issues,
     Run(RunId),
     PullRequest(RunId),
     Plugin {
@@ -172,6 +174,21 @@ pub enum SurfaceRoute {
         params: BTreeMap<String, String>,
     },
     Other,
+}
+
+/// Only the two speakers' recent messages. Tool calls, reasoning and
+/// background instructions belong in the full session.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "from", content = "text", rename_all = "snake_case")]
+pub enum ChatLine {
+    Person(String),
+    Assistant(String),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RecentChat {
+    pub running: bool,
+    pub messages: Vec<ChatLine>,
 }
 
 /// Toolkit-free snapshot of a run's tool cards and plugin state for surface projection.
@@ -257,6 +274,10 @@ pub trait ClientSurfaceHost {
         plugin: &str,
     ) -> (OwnerId, Option<serde_json::Value>);
     fn active_runs(&self, plugin: &str) -> Vec<SurfaceRunSummary>;
+    /// A session must still belong to the selected owner.
+    fn recent_chat(&self, _run: &RunId) -> Option<RecentChat> {
+        None
+    }
     fn connection(&self) -> SurfaceConnection;
     fn plugin_scope_denied(&self, plugin: &str) -> bool {
         let _ = plugin;

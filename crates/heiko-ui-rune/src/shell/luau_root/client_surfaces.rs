@@ -10,15 +10,18 @@ use heiko_ui_plugin::{
     OwnerId,
     PluginValue,
     client_surface::{
+        ChatLine,
         ClientActionHost,
         ClientSurfaceHost,
         MountedNativeSlot,
         NativeSlot,
         OperationId,
+        RecentChat,
         SurfaceConnection,
         SurfaceRoute,
         SurfaceRun,
         SurfaceRunSummary,
+        display_multiline_capped,
     },
     points::{self, AtCard},
     step::Step,
@@ -49,6 +52,8 @@ use crate::{
 
 fn convert_route(route: &Route) -> SurfaceRoute {
     match route {
+        Route::Inbox { .. } => SurfaceRoute::Inbox,
+        Route::Issue { .. } | Route::Issues { .. } => SurfaceRoute::Issues,
         Route::Run(id) => SurfaceRoute::Run(id.clone()),
         Route::PullRequest(id) => SurfaceRoute::PullRequest(id.clone()),
         Route::Plugin {
@@ -181,6 +186,36 @@ impl ClientSurfaceHost for RuneShellState {
                     state: run.plugin_states.get(plugin).cloned(),
                 })
                 .collect()
+        })
+    }
+
+    fn recent_chat(&self, id: &RunId) -> Option<RecentChat> {
+        self.with_workspace(|ws| {
+            let run = ws.owned_run(id)?;
+            if ws.synced.is_closed(id) || run.ending.is_some() {
+                return None;
+            }
+            let mut messages: Vec<_> = run
+                .items
+                .iter()
+                .rev()
+                .filter_map(|item| {
+                    let (line, text): (fn(String) -> ChatLine, &str) =
+                        match item {
+                            Item::User(text) => (ChatLine::Person, text),
+                            Item::Text(text) => (ChatLine::Assistant, text),
+                            _ => return None,
+                        };
+                    (!text.trim().is_empty())
+                        .then(|| line(display_multiline_capped(text, 1024)))
+                })
+                .take(8)
+                .collect();
+            messages.reverse();
+            Some(RecentChat {
+                running: run.status.is_live(),
+                messages,
+            })
         })
     }
 

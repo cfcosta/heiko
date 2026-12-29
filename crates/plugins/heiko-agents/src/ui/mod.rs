@@ -6,6 +6,8 @@
 
 mod apps;
 pub mod client_surface;
+mod submission;
+mod team;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_data::{assets::Icon, theme::Tone};
@@ -169,6 +171,7 @@ impl UiPlugin for AgentsUi {
             })
             .client_surface(client_surface::AgentSettingsSurface)
             .client_surface(apps::AppSurface)
+            .client_surface(team::TeamSurface)
     }
 }
 

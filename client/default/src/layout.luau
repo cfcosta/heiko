@@ -141,7 +141,10 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 		window,
 		{ navigation = navigation, children = children }
 	)
-	local overlays: { heiko.Overlay } = {}
+	if state and state.agent_team then
+        content = require("./agent-team").wrap(state.agent_team, content, window, children)
+    end
+    local overlays: { heiko.Overlay } = {}
 	local insp = state and state.inspector
 	local inspector_drawer_id: string? = nil
 	if insp and insp.placement == "drawer" then

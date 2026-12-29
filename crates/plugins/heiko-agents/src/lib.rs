@@ -157,6 +157,32 @@ impl Setting {
     }
 }
 
+/// The person's message from a workspace. Only the host selects a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct ChatMessage(String);
+
+impl TryFrom<String> for ChatMessage {
+    type Error = &'static str;
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        Self::try_from(raw.as_str())
+    }
+}
+
+impl TryFrom<&str> for ChatMessage {
+    type Error = &'static str;
+    fn try_from(raw: &str) -> Result<Self, Self::Error> {
+        let text = raw.trim();
+        if text.is_empty() {
+            return Err("Write a message first");
+        }
+        if text.len() > 64 * 1024 {
+            return Err("Send a message smaller than 64 KiB");
+        }
+        Ok(Self(text.to_owned()))
+    }
+}
+
 /// What the interface asks the host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
@@ -167,6 +193,10 @@ pub enum Act {
     },
     Chat {
         agent: AgentId,
+    },
+    Say {
+        agent: AgentId,
+        text: ChatMessage,
     },
     Rename {
         agent: AgentId,
@@ -243,6 +273,7 @@ impl Act {
         match self {
             Self::Create { .. } => None,
             Self::Chat { agent }
+            | Self::Say { agent, .. }
             | Self::Configure { agent, .. }
             | Self::Rename { agent, .. }
             | Self::SubmitApp { agent, .. }

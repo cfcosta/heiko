@@ -10,7 +10,6 @@ use heiko_ui_plugin::client_surface::{
     ClientSurfaceOutput,
     InputKind,
     InputSlot,
-    OperationId,
     PluginActionFinished,
     SurfaceRoute,
     canonical_digest as digest,
@@ -21,7 +20,14 @@ use heiko_ui_plugin::client_surface::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{Form, NAME_INPUT, NEW, OVERVIEW, PURPOSE_INPUT};
+use super::{
+    Form,
+    NAME_INPUT,
+    NEW,
+    OVERVIEW,
+    PURPOSE_INPUT,
+    submission::{Phase, Reply},
+};
 use crate::{Act, AgentId, NAME, Overview, ReasoningEffort, Setting, Settings};
 
 const CAPS: [u64; 5] = [250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
@@ -46,17 +52,6 @@ struct Row {
 }
 
 const CREATE: &str = "registration";
-
-#[derive(Default, Serialize, Deserialize)]
-enum Phase {
-    #[default]
-    Editing,
-    Rejected(String),
-    Submitting {
-        request: OperationId,
-        draft: String,
-    },
-}
 
 /// Registration lives in this window. Only the submitted action crosses
 /// the bridge. A reply belongs to its own request even after navigation.
@@ -103,20 +98,11 @@ impl Registration {
             settings: self.settings.clone(),
             servers: self.servers.clone(),
         };
-        let act = match form.act() {
-            Ok(act) => act,
-            Err(error) => {
-                self.phase = Phase::Rejected(error);
-                return self.update(host);
-            }
-        };
-        let request = OperationId::new();
-        self.phase = Phase::Submitting {
-            request,
-            draft: digest((&form.name, &form.purpose)),
-        };
+        let request = self.phase.begin(form.act(), (&form.name, &form.purpose));
         self.update(host);
-        host.emit_plugin_act_with_request(NAME, json!(act), Some(request));
+        if let Some((id, act)) = request {
+            host.emit_plugin_act_with_request(NAME, json!(act), Some(id));
+        }
     }
 }
 
@@ -410,26 +396,17 @@ impl ClientSurface for AgentSettingsSurface {
             return;
         }
         let mut form: Registration = host.local_ui(NAME, CREATE);
-        let Phase::Submitting { request, draft } = &form.phase else {
-            return;
-        };
-        if *request != event.request {
-            return;
-        }
-        if let Some(error) = &event.error {
-            form.phase = Phase::Rejected(error.clone());
-            form.update(host);
-        } else if *draft != digest(text(host)) {
-            // A new /agent command arrived while this registration was pending.
-            form.phase = Phase::Editing;
-            form.update(host);
-        } else {
-            host.local_ui_remove(NAME, CREATE);
-            for field in [NAME_INPUT, PURPOSE_INPUT] {
-                host.remove_plugin_input(&input(field));
-            }
-            if creating(host) {
-                host.navigate_plugin(NAME, OVERVIEW, Default::default());
+        match form.phase.finish(event, || text(host)) {
+            Reply::Unrelated => (),
+            Reply::Keep => form.update(host),
+            Reply::Clear => {
+                host.local_ui_remove(NAME, CREATE);
+                for field in [NAME_INPUT, PURPOSE_INPUT] {
+                    host.remove_plugin_input(&input(field));
+                }
+                if creating(host) {
+                    host.navigate_plugin(NAME, OVERVIEW, Default::default());
+                }
             }
         }
     }

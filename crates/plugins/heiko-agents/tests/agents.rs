@@ -75,9 +75,22 @@ struct Conversation {
     no_chat: AtomicBool,
     primary: std::sync::OnceLock<heiko_agents::AgentId>,
     turns: Mutex<Vec<Turn>>,
+    messages: Mutex<
+        Vec<(heiko_ui_plugin::OwnerId, heiko_agent::tool::RunId, String)>,
+    >,
 }
 
 impl Conversations for Conversation {
+    fn steer(
+        &self,
+        owner: heiko_ui_plugin::OwnerId,
+        run: heiko_agent::tool::RunId,
+        text: String,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
+        self.messages.lock().unwrap().push((owner, run, text));
+        Box::pin(async { Ok(()) })
+    }
+
     fn chat(
         &self,
         repo: heiko_agents::AgentId,
@@ -468,6 +481,40 @@ fn a_schedule_missed_while_heiko_was_closed_fires_once() {
         ],
         "each with the first time it missed"
     );
+}
+
+#[test]
+fn a_message_from_an_app_reuses_the_agents_chat_and_never_wakes_a_peer() {
+    let f = Fixture::new();
+    let say = |text: &str| {
+        serde_json::from_value::<Act>(
+            json!({"act":"say","agent":f.id(),"text":text}),
+        )
+    };
+    assert!(say("  ").is_err());
+    let forged =
+        json!({"act":"say","agent":f.id(),"text":"Hello","run":"chat-of-zeta"});
+    assert!(serde_json::from_value::<Act>(forged).is_err());
+    assert!(f.agent().chat.is_none());
+    for text in ["Add follow-ups", " And a way to export them "] {
+        assert!(
+            block_on_io(f.agents.act(say(text).unwrap()))
+                .unwrap()
+                .is_none()
+        );
+    }
+    let chat = "chat-of-greet";
+    assert_eq!(f.agent().chat.as_deref(), Some(chat));
+    let sent = f.host.conversation.messages.lock().unwrap();
+    let expected = ["Add follow-ups", "And a way to export them"].map(|text| {
+        (
+            f.id().scope(),
+            heiko_agent::tool::RunId(chat.into()),
+            text.to_string(),
+        )
+    });
+    assert_eq!(sent.as_slice(), expected);
+    assert!(f.turns().is_empty());
 }
 
 #[test]
