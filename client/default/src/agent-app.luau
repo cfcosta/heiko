@@ -23,7 +23,8 @@ type View = {
 	token: string,
 	body: Piece,
 	can_restore: boolean,
-	draft: { page: string, labels: { string }? }?,
+	draft_limit: number?,
+	draft: { count: number, review: { index: number, page: string, labels: { string } }? }?,
 } & ({ confirm: true, pending: nil, error: nil }
 	| { confirm: nil, pending: true, error: nil }
 	| { confirm: nil, pending: nil, error: string? })
@@ -71,17 +72,24 @@ local function render(
 	local width = window.viewport.width - team.width(window) - (if phone then 40 else 300)
 	local compact = width < 520
 	local draft = view.draft
-	if draft and draft.labels then
+	if draft and draft.review then
+		local review = draft.review
 		local fields = {
 			kit.body("Copy anything you want to keep. This text stays in this window."),
 		}
-		for index, label in draft.labels do
+		if draft.count > 1 then
+			table.insert(fields, kit.between({
+				kit.caption(`Draft {review.index} of {draft.count}`),
+				kit.button("Next draft", action(view, { op = "review_draft" }), "app-draft-next", "secondary"),
+			}, "small", "center"))
+		end
+		for index, label in review.labels do
 			table.insert(fields, kit.caption(label))
 			table.insert(fields, assert(children["native/previous-field-" .. index]))
 		end
 		table.insert(fields, kit.button("Discard old draft", action(view, { op = "discard_draft" }), "app-draft-discard", "ghost"))
 		return ui.with_header(kit.between({
-			kit.heading("Unsent text · " .. draft.page),
+			kit.heading("Unsent text · " .. review.page),
 			kit.button("Close", action(view, { op = "close_draft" }), "app-draft-close", "secondary"),
 		}, "small"), kit.stack(fields, "small"))
 	end
@@ -226,6 +234,9 @@ local function render(
 	end
 
 	local contents = { draw(view.body) }
+	if view.draft_limit then
+		table.insert(contents, 1, kit.body(`This app has {view.draft_limit} unsent forms. Save or discard one before editing here. An app update could lose new edits to this form.`))
+	end
 	if draft then
 		table.insert(contents, 1, kit.button("Review unsent text", action(view, { op = "review_draft" }), "app-draft-review", "secondary"))
 	end

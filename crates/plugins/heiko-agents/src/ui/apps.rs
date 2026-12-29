@@ -91,10 +91,14 @@ enum Action {
     Cancel,
 }
 
-/// Only native field references, never their contents. Keep one form per
-/// owner and app until the person has dealt with an older installation.
+// Two full sets of the app's twelve pages, including record-specific forms.
+// A new form must never silently evict another record's unsent edits.
+const MAX_DRAFTS: usize = 24;
+
+/// Only native field references, never their contents or record ids.
 #[derive(Serialize, Deserialize)]
 struct EditedForm {
+    id: String,
     installation: Edition,
     page: Label,
     fields: Vec<EditedField>,
@@ -172,8 +176,8 @@ impl<'a> Open<'a> {
         })
     }
 
-    fn token(&self) -> String {
-        digest((&self.key, self.app.target.version, self.ordinal))
+    fn token(&self, reviewing: Option<&EditedForm>) -> String {
+        digest((&self.key, self.app.target.version, self.ordinal, reviewing))
     }
 
     fn field(&self, field: &Field) -> String {
@@ -194,18 +198,26 @@ impl<'a> Open<'a> {
         digest(("draft", self.agent.id, &self.app.target.app))
     }
 
-    fn previous(&self, host: &dyn ClientSurfaceHost) -> Option<EditedForm> {
-        let mut form =
-            host.local_ui::<Option<EditedForm>>(NAME, &self.draft_key())?;
-        if form.installation == self.app.installation {
-            return None;
-        }
-        form.fields.retain(|field| field.unsent(host));
-        (!form.fields.is_empty()).then_some(form)
+    fn form_id(&self) -> String {
+        digest((&self.key, &self.page.title, &self.page.record))
+    }
+
+    // A receipt may have cleared native edits after a tab or app change.
+    fn drafts(&self, host: &dyn ClientSurfaceHost) -> Vec<EditedForm> {
+        let mut forms =
+            host.local_ui::<Vec<EditedForm>>(NAME, &self.draft_key());
+        forms.retain_mut(|form| {
+            form.fields.retain(|field| field.unsent(host));
+            !form.fields.is_empty()
+        });
+        forms
     }
 
     fn remember(&self, host: &mut dyn ClientActionHost) {
-        if self.previous(host).is_some() {
+        let id = self.form_id();
+        let mut forms = self.drafts(host);
+        forms.retain(|form| form.id != id);
+        if forms.len() >= MAX_DRAFTS {
             return;
         }
         let fields: Vec<_> = self
@@ -218,19 +230,31 @@ impl<'a> Open<'a> {
             })
             .filter(|field| field.unsent(host))
             .collect();
-        if fields.is_empty() {
-            host.local_ui_remove(NAME, &self.draft_key());
-        } else {
-            host.save_local_ui(
-                NAME,
-                &self.draft_key(),
-                &EditedForm {
-                    installation: self.app.installation,
-                    page: self.page.title.clone(),
-                    fields,
-                },
-            );
+        if !fields.is_empty() {
+            forms.push(EditedForm {
+                id,
+                installation: self.app.installation,
+                page: self.page.title.clone(),
+                fields,
+            });
         }
+        host.save_local_ui(NAME, &self.draft_key(), &forms);
+    }
+
+    fn previous(
+        &self,
+        host: &dyn ClientSurfaceHost,
+    ) -> (Vec<EditedForm>, Option<usize>, bool) {
+        let mut forms = self.drafts(host);
+        let current = self.form_id();
+        let full = forms.len() >= MAX_DRAFTS
+            && self.page.inputs().next().is_some()
+            && !forms.iter().any(|form| form.id == current);
+        forms.retain(|form| form.installation != self.app.installation);
+        let selected = host
+            .local_ui_str(NAME, &format!("review/{}", self.key))
+            .and_then(|id| forms.iter().position(|form| form.id == id));
+        (forms, selected, full)
     }
 
     fn capture(&self, host: &dyn ClientSurfaceHost) -> ClientSurfaceOutput {
@@ -256,20 +280,25 @@ impl<'a> Open<'a> {
             .collect();
         let pages: Vec<_> =
             self.app.view.pages().iter().map(|p| &p.title).collect();
+        let (forms, selected, full) = self.previous(host);
         let mut view = json!({
             "agent": self.agent.name, "title": self.app.view.title(),
-            "token": self.token(), "pages": pages, "selected": self.ordinal,
+            "token": self.token(selected.map(|i| &forms[i])), "pages": pages, "selected": self.ordinal,
             "body": self.page.body, "can_restore": self.app.can_revert,
         });
-        if let Some(form) = self.previous(host) {
-            view["draft"] = json!({"page":form.page});
-            if host.local_ui_bool(NAME, &format!("review/{}", self.key)) {
+        if full {
+            view["draft_limit"] = json!(MAX_DRAFTS);
+        }
+        if !forms.is_empty() {
+            view["draft"] = json!({ "count": forms.len() });
+            if let Some(i) = selected {
+                let form = &forms[i];
                 let mut labels = Vec::new();
                 slots.clear();
-                for (index, field) in form.fields.into_iter().enumerate() {
+                for (index, field) in form.fields.iter().enumerate() {
                     slots.push(
                         InputSlot {
-                            field_key: field.key,
+                            field_key: field.key.clone(),
                             dom_key: format!("previous-field-{}", index + 1),
                             label: format!("Previous {}", field.label.as_str()),
                             placeholder: String::new(),
@@ -278,9 +307,9 @@ impl<'a> Open<'a> {
                         }
                         .mount(),
                     );
-                    labels.push(field.label);
+                    labels.push(&field.label);
                 }
-                view["draft"]["labels"] = json!(labels);
+                view["draft"]["review"] = json!({ "page": form.page, "index": i + 1, "labels": labels });
             }
         }
         match self.session.state() {
@@ -398,7 +427,8 @@ impl ClientSurface for AppSurface {
             open.remember(host);
             return true;
         }
-        if payload["token"] != open.token() {
+        let (forms, selected, _) = open.previous(host);
+        if payload["token"] != open.token(selected.map(|i| &forms[i])) {
             return true;
         }
         let Ok(action) = serde_json::from_value(payload["action"].clone())
@@ -406,26 +436,25 @@ impl ClientSurface for AppSurface {
             return true;
         };
         let review = format!("review/{}", open.key);
-        if let Some(form) = open.previous(host) {
-            if matches!(action, Action::ReviewDraft) {
-                host.save_local_ui(NAME, &review, &true);
-                return true;
-            }
-            if host.local_ui_bool(NAME, &review) {
-                // While the person reviews a draft, there are no app actions.
-                match action {
-                    Action::CloseDraft => host.local_ui_remove(NAME, &review),
-                    Action::DiscardDraft => {
-                        host.local_ui_remove(NAME, &review);
-                        for field in form.fields {
-                            host.remove_plugin_input(&field.key);
-                        }
-                        open.remember(host);
+        if !forms.is_empty() && matches!(action, Action::ReviewDraft) {
+            let next = selected.map_or(0, |i| (i + 1) % forms.len());
+            host.save_local_ui(NAME, &review, &forms[next].id);
+            return true;
+        }
+        if let Some(i) = selected {
+            // Bind discard to the displayed form, even after a late save.
+            match action {
+                Action::CloseDraft => host.local_ui_remove(NAME, &review),
+                Action::DiscardDraft => {
+                    host.local_ui_remove(NAME, &review);
+                    for field in &forms[i].fields {
+                        host.remove_plugin_input(&field.key);
                     }
-                    _ => (),
+                    open.remember(host);
                 }
-                return true;
+                _ => (),
             }
+            return true;
         }
         if let Some(event) = open.event(action, host) {
             let mut effect = Effect::None;
