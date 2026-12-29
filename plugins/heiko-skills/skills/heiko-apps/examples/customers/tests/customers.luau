@@ -10,6 +10,14 @@ local function add(data, values)
 	return app.update(data, "save", {}, values)
 end
 
+local function pages(data)
+	local by_title = {}
+	for _, page in app.view(data, today).pages do
+		by_title[page.title] = page
+	end
+	return by_title
+end
+
 t.case("one deal moves across three views without copying a customer", function()
 	local data = add(app.init(), fields)
 	local rows, stages, due, open = customers.query(data, today.today)
@@ -30,11 +38,11 @@ t.case("editor drafts follow the customer even when form values match", function
 	local data = add(add(app.init(), fields), fields)
 	for id = 1, 2 do
 		app.update(data, "edit", { id = id, page = "Customers" }, {})
-		t.equal(app.view(data, today).pages[1].record, "customer-" .. tostring(id))
+		t.equal(pages(data).Customers.record, "customer-" .. tostring(id))
 		app.update(data, "cancel", {}, {})
 	end
 	app.update(data, "new", {}, {})
-	t.equal(app.view(data, today).pages[1].record, nil)
+	t.equal(pages(data).Customers.record, nil)
 end)
 
 t.case("editing after a revert keeps fields added by a newer version", function()
@@ -77,8 +85,10 @@ t.case("search and removal address stable ids across pages", function()
 	app.update(data, "remove", {}, {})
 	t.equal(#data.records, 19)
 	t.equal(customers.find(data, 13).company, "Customer 13")
-	local view = app.view(data, today)
-	t.equal(#view.pages, 3)
+	local visible = pages(data)
+	for _, title in { "Customers", "Pipeline", "Follow-ups" } do
+		assert(visible[title], "Missing page " .. title)
+	end
 end)
 
 t.case("export includes every matching page and keeps numeric amounts", function()

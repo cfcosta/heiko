@@ -51,10 +51,10 @@ and build apps without connecting a repository. Plugins that use the
 3. Once Milo publishes the app, open **Customers** in Milo’s Inbox or sidebar.
    Choose **Add customer**, enter a company and a deal value, set **Follow up
    on** to today in `YYYY-MM-DD` format, and choose **Save customer**.
-4. Open **Pipeline** and move the deal to **In talks**. Open **Follow-ups**
-   and choose **Mark done**. All three pages use the same customer record.
-5. Ask Milo to change the app. For example, “Show the deal value on each
-   follow-up card. Keep my records, add a test and publish the update.”
+4. Open **Pipeline** and move the deal to **In talks**. In Milo’s Inbox,
+   ask “Show the deal value on each follow-up card. Keep my records, add a
+   test and publish the update.”
+5. After publication, open **Follow-ups**, check the value and choose **Mark done**.
 
 The [example source and tests](plugins/heiko-skills/skills/heiko-apps/examples/customers/)
 show how the pages work. The [app guide](plugins/heiko-skills/skills/heiko-apps/SKILL.md)
