@@ -216,41 +216,22 @@ impl Host {
         }
         let title = assignment.ready()?.to_owned();
         let model = self.conversation_choice(owner, None)?;
-        let (repo, grant) = self
-            .catalog_state()
-            .list
-            .manageable(&repository)
-            .and_then(|repo| {
-                repo.checkout_grant(agent)
-                    .map(|grant| (repo.clone(), grant))
-            })
-            .ok_or_else(|| {
-                anyhow::anyhow!("Choose a repository granted in Agent settings")
-            })?;
-        let target = entering::Target::agent(
+        let target = entering::Target::from_inbox(
+            self,
             self.identity(agent)?,
-            Some(repo),
             actor.via,
-        );
+            inbox,
+            &repository,
+        )?;
         let issue = assignment.id.clone();
         let opening = target.reserve(Some(assignment));
         let watch = heiko_ui_plugin::agents::work::Checkout {
             via: actor.via,
             run: opening.session.id().clone(),
             issue,
-            repository: repository.clone(),
+            repository,
         };
         control.admit_change(agent, watch).await?;
-        anyhow::ensure!(
-            self.is_running(&inbox)
-                && self
-                    .catalog_state()
-                    .list
-                    .repo_by_id(&repository)
-                    .and_then(|repo| repo.checkout_grant(agent))
-                    == Some(grant),
-            "Inbox or repository access changed before work could start"
-        );
         let mut prompt = Prompt::heiko(
             "Work on the local issue assigned to this checkout. Call issue_show with no id to read the request and acceptance criteria. Make and verify the change here, commit with the VCS tools, then report the result on the issue. Leave publication for review.",
         );

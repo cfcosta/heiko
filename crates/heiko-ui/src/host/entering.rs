@@ -3,7 +3,11 @@
 use std::path::PathBuf;
 
 use heiko_agent::plugin::Plugin;
-use heiko_ui_plugin::agents::{Identity, SessionOwner};
+use heiko_ui_plugin::agents::{
+    Identity,
+    SessionOwner,
+    work::RepositoryGrantId,
+};
 
 use super::*;
 
@@ -15,6 +19,11 @@ pub(super) struct Target {
 
 enum Work {
     Direct(Option<Listed>),
+    FromInbox {
+        inbox: RunId,
+        repo: Listed,
+        grant: RepositoryGrantId,
+    },
     Inbox(Option<heiko_ui_plugin::host::RequestId>),
 }
 
@@ -94,6 +103,57 @@ impl Target {
         }
     }
 
+    /// Only an autonomous launch depends on the issuing Inbox and grant.
+    /// Once stored, the session reopens from its ordinary checkout origin.
+    pub(super) fn from_inbox(
+        host: &Host,
+        profile: Identity,
+        via: Option<heiko_ui_plugin::agents::Hop>,
+        inbox: RunId,
+        repository: &RepoId,
+    ) -> anyhow::Result<Self> {
+        let (repo, grant) = host
+            .catalog_state()
+            .list
+            .manageable(repository)
+            .and_then(|repo| {
+                repo.checkout_grant(profile.id)
+                    .map(|grant| (repo.clone(), grant))
+            })
+            .ok_or_else(|| {
+                anyhow::anyhow!("Choose a repository granted in Agent settings")
+            })?;
+        Ok(Self {
+            owner: SessionOwner::work(profile, via),
+            work: Work::FromInbox { inbox, repo, grant },
+        })
+    }
+
+    /// Keep the final grant check and synchronous launch together. No
+    /// catalog lock is held while the workspace and model are prepared.
+    pub(super) fn admitted<T>(
+        &self,
+        host: &Host,
+        begin: impl FnOnce() -> T,
+    ) -> anyhow::Result<T> {
+        let Work::FromInbox { inbox, repo, grant } = &self.work else {
+            return Ok(begin());
+        };
+        anyhow::ensure!(
+            host.is_running(inbox),
+            "The issuing Inbox is no longer active"
+        );
+        let catalog = host.catalog_state();
+        let current = self.owner.actor().and_then(|actor| {
+            catalog.list.repo_by_id(&repo.id)?.checkout_grant(actor.id)
+        });
+        anyhow::ensure!(
+            current == Some(*grant),
+            "Repository access changed before work could start"
+        );
+        Ok(begin())
+    }
+
     pub(super) fn origin(&self) -> SessionOrigin {
         SessionOrigin {
             owner: self.owner.id(),
@@ -124,6 +184,7 @@ impl Target {
     pub(super) fn checkout(&self) -> Option<&Listed> {
         match &self.work {
             Work::Direct(repo) => repo.as_ref(),
+            Work::FromInbox { repo, .. } => Some(repo),
             Work::Inbox(_) => None,
         }
     }
@@ -173,6 +234,7 @@ impl Target {
                 plugins: Vec::new(),
             });
         };
+        self.admitted(host, || ())?;
         let repository = host.repository(repo).await?;
         let workspace = repository.run_workspace(name)?;
         host.attach_keep_push_commit_hook(run.clone(), &workspace.turns);
@@ -195,5 +257,96 @@ impl Target {
             services,
             plugins: workspace.plugins,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_testing::scripted::ScriptedModel;
+    use heiko_ui_plugin::agents::{
+        AgentId,
+        work::{RepositoryGrant, RepositoryPermission},
+    };
+
+    use super::*;
+
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "test driving an in-memory host (ADR 0028)"
+    )]
+    fn a_reserved_checkout_cannot_start_under_a_replacement_grant() {
+        let (dir, host) = crate::test_support::test_host();
+        let repo = host
+            .catalog_state()
+            .list
+            .register(&dir.path().join("checkout"), RepoSource::Existing)
+            .unwrap();
+        let profile = Identity {
+            id: AgentId::allocate(),
+            name: "milo".to_owned().try_into().unwrap(),
+            purpose: "Review changes".to_owned().try_into().unwrap(),
+            servers: Default::default(),
+        };
+        let grant = |allow| {
+            let mut catalog = host.catalog_state();
+            let view = catalog.list.repo_by_id(&repo.id).unwrap().describe();
+            let choice = view
+                .agent_access
+                .unwrap()
+                .choice(&repo.id, &repo.name, profile.id);
+            catalog
+                .list
+                .grant(&RepositoryGrant {
+                    agent: profile.id,
+                    repo: repo.id.clone(),
+                    permission: RepositoryPermission::Checkout,
+                    version: choice.version,
+                    allow,
+                })
+                .unwrap();
+        };
+        host.block_on(async {
+            let model = Agent::new(ScriptedModel::new().turn(|t| t.text("ok")));
+            let turn = model.start("first", &host.store);
+            let inbox = turn.id();
+            host.run_table().entry(&inbox).turn.start(7, turn.control());
+            let request = || {
+                Target::from_inbox(
+                    &host,
+                    profile.clone(),
+                    None,
+                    inbox.clone(),
+                    &repo.id,
+                )
+            };
+            assert!(request().is_err());
+            grant(true);
+            let reserved = request().unwrap().reserve(None);
+            reserved.target.admitted(&host, || ()).unwrap();
+            grant(false);
+            grant(true);
+            assert!(
+                reserved
+                    .target
+                    .admitted(&host, || panic!("stale launch"))
+                    .is_err()
+            );
+
+            let fresh = request().unwrap();
+            fresh.admitted(&host, || ()).unwrap();
+            host.run_table().entry(&inbox).turn.finish(7);
+            assert!(
+                fresh.admitted(&host, || panic!("inactive Inbox")).is_err()
+            );
+
+            grant(false);
+            let direct = Target::agent(
+                profile.clone(),
+                Some(host.checkout_by_id(&repo.id).unwrap()),
+                None,
+            );
+            direct.admitted(&host, || ()).unwrap();
+        });
     }
 }

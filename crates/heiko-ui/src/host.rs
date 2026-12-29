@@ -1112,7 +1112,9 @@ impl Host {
         let built = self
             .agent_for_run(choice, &target, session.id(), issue)
             .await?;
-        let running = session.start(&built.agent, prompt.clone(), &self.store);
+        let running = target.admitted(self, || {
+            session.start(&built.agent, prompt.clone(), &self.store)
+        })?;
         {
             let mut rt = self.run_table();
             rt.entry(&running.id()).unshown = Some(Vec::new());
