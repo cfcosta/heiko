@@ -136,7 +136,15 @@ fn capture_transcript_page(
         .map(|(_, item)| item.as_str());
     let start = range.start;
     let mut rows = Vec::with_capacity(range.len());
+    // Each event adds a stack and up to three captions. Share the detail
+    // budget across batches, preserving a sample and total for every card.
+    let batches = run.items[range.clone()]
+        .iter()
+        .filter(|item| matches!(item, Item::Events(_)))
+        .count();
+    let events_per_batch = (MAX_EVENTS / batches.max(1)).max(1);
     let mut preview_bytes = 0;
+    let mut preview_fields = 0;
     for idx in range {
         let item = &run.items[idx];
         let id = logical_item_id(&run.id, idx, item);
@@ -155,12 +163,13 @@ fn capture_transcript_page(
                 ended,
                 state,
                 &info,
-                &id,
-                idx,
+                (idx, &id),
+                events_per_batch,
                 native.as_mut().map(|n| &mut n.text),
             ),
         };
-        if let Some(text) = preview(&mut item) {
+        for text in previews(&mut item) {
+            preview_fields += 1;
             preview_bytes += text.len();
         }
         rows.push(TranscriptPageRow {
@@ -184,13 +193,11 @@ fn capture_transcript_page(
     // still renders the original body, even on a page of long messages.
     let preview_limit = heiko_ui_client::plan::Limits::default().bytes / 3;
     if preview_bytes > preview_limit {
-        let per_row = preview_limit / rows.len();
-        for row in &mut rows {
-            if let Some(text) = preview(&mut row.item)
-                && text.len() > per_row
-            {
+        let per_field = preview_limit / preview_fields;
+        for text in rows.iter_mut().flat_map(|row| previews(&mut row.item)) {
+            if text.len() > per_field {
                 text.truncate(
-                    text.floor_char_boundary(per_row - '…'.len_utf8()),
+                    text.floor_char_boundary(per_field - '…'.len_utf8()),
                 );
                 text.push('…');
             }
@@ -219,13 +226,29 @@ fn capture_transcript_page(
     }
 }
 
-fn preview(item: &mut TranscriptPageItem) -> Option<&mut String> {
-    match item {
+fn previews(
+    item: &mut TranscriptPageItem,
+) -> impl Iterator<Item = &mut String> {
+    let fields = match item {
         TranscriptPageItem::User { text, .. }
-        | TranscriptPageItem::Assistant { text, .. } => Some(text),
-        TranscriptPageItem::Notice { detail, .. } => detail.as_mut(),
-        _ => None,
-    }
+        | TranscriptPageItem::Assistant { text, .. } => {
+            [Some(text), None, None]
+        }
+        TranscriptPageItem::Notice { detail, .. } => {
+            [detail.as_mut(), None, None]
+        }
+        TranscriptPageItem::Tool(tool) => {
+            tool.fallback.as_mut().map_or([None, None, None], |body| {
+                [
+                    body.args.as_mut(),
+                    body.output.as_mut(),
+                    body.error.as_mut(),
+                ]
+            })
+        }
+        _ => [None, None, None],
+    };
+    fields.into_iter().flatten()
 }
 
 fn project_item(
@@ -233,27 +256,35 @@ fn project_item(
     ended: bool,
     state: &RuneShellState,
     run: &RunInfo,
-    id: &str,
-    idx: usize,
+    (idx, id): (usize, &str),
+    events_per_batch: usize,
     native: Option<&mut TranscriptText>,
 ) -> TranscriptPageItem {
     match item {
-        Item::Events(card) => TranscriptPageItem::Events {
-            span: card.span.clone(),
-            events: card
+        Item::Events(card) => {
+            let events = card
                 .events
                 .iter()
+                .take(events_per_batch)
                 .map(|event| EventLine {
-                    heading: format!(
-                        "{} · {} · {}",
-                        event.kind, event.trigger, event.time
+                    heading: capped(
+                        &format!(
+                            "{} · {} · {}",
+                            event.kind, event.trigger, event.time
+                        ),
+                        MAX_LABEL_BYTES,
                     ),
-                    id: event.id.clone(),
-                    preview: event.data_preview.clone(),
+                    id: capped(&event.id, MAX_LABEL_BYTES),
+                    preview: capped(&event.data_preview, MAX_LABEL_BYTES),
                 })
-                .collect(),
-            omitted: card.omitted,
-        },
+                .collect::<Vec<_>>();
+            TranscriptPageItem::Events {
+                span: capped(&card.span, MAX_LABEL_BYTES),
+                omitted: card.count() - events.len(),
+                events,
+            }
+        }
+
         Item::User(body) => TranscriptPageItem::User {
             slot: native.and_then(|n| n.user(state, run, id, idx, body)),
             text: capped(body, MAX_TEXT_BYTES),

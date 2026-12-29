@@ -554,6 +554,7 @@ fn a_done_answer_never_previews_another_owners_transcript() {
 
 #[test]
 fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
+    use heiko_ai::message::{EventCard, EventPreview};
     use heiko_ui_client::PackageId;
     use heiko_ui_client_luau::{Program, root::Root};
     use heiko_ui_plugin::agents::{AgentId, NAME, NoticeId};
@@ -587,8 +588,15 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
             ((), vec![])
         });
         state.navigate_workspace(Route::Run(run.clone()));
+        state
+            .expanded_cards
+            .extend((0..65).map(|i| ("run-b".into(), format!("lookup-{i}"))));
         let mut slots = SliceMounts::default();
         let mut render = |items: Vec<Item>| {
+            let event_batches = items
+                .iter()
+                .filter(|item| matches!(item, Item::Events(_)))
+                .count();
             state.update_workspace(|ws| {
                 ws.synced
                     .runs
@@ -604,17 +612,30 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
                 false,
                 Default::default(),
             );
-            let mounts = input.mounts(&mut slots);
-            assert!(mounts.contains_key("composer"));
+            let page = input.ui_state.get("transcript_page").unwrap();
+            if event_batches > 0 {
+                let rows = page["rows"].as_array().unwrap();
+                assert_eq!(rows.len(), event_batches);
+                for row in rows {
+                    let item = &row["item"];
+                    assert_eq!(item["events"].as_array().unwrap().len(), 1);
+                    assert_eq!(item["omitted"], 18);
+                }
+            }
+            let mut mounts = input.mounts(&mut slots);
             assert!(mounts.contains_key(&format!(
                 "native/agent-notice-answer/{agent}/{question}"
             )));
-            root.render_window(
-                &input.window_props(),
-                &mounts,
-                &Default::default(),
-            )
-            .unwrap();
+            let frame = root
+                .render_window(
+                    &input.window_props(),
+                    &mounts,
+                    &Default::default(),
+                )
+                .unwrap();
+            mounts
+                .retain(|_, id| frame.children.values().any(|used| used == id));
+            assert!(mounts.contains_key("composer"));
             mounts
         };
         render(vec![Item::User("🚀".repeat(1024)); 64]);
@@ -625,21 +646,29 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
                 .count(),
             64
         );
-        let mut cards = (0..32)
+        let cards = (0..65)
             .map(|i| {
                 let mut card = ToolCard::new(
                     format!("lookup-{i}"),
                     "lookup",
                     json!({"query":"x".repeat(4096)}),
                 );
+                std::sync::Arc::make_mut(&mut card.data).result =
+                    Some(heiko_ui_plugin::CallResult {
+                        text: "y".repeat(4096),
+                        details: None,
+                        error: false,
+                    });
+                card.summary = "s".repeat(256);
                 card.state = ToolState::Done {
-                    summary: Some("Found".into()),
+                    summary: Some("r".repeat(256)),
                 };
                 Item::Tool(Box::new(card))
             })
             .collect::<Vec<_>>();
-        cards.push(cards[0].clone());
-        let tools = render(cards);
+        let mut duplicate = cards[..32].to_vec();
+        duplicate.push(cards[0].clone());
+        let tools = render(duplicate);
         assert_eq!(
             tools
                 .keys()
@@ -647,6 +676,30 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
                 .count(),
             32
         );
+        let expanded = render(cards[..64].to_vec());
+        assert_eq!(
+            expanded
+                .keys()
+                .filter(|k| k.starts_with("native/tool-body/"))
+                .count(),
+            64
+        );
+        let virtual_tools = render(cards);
+        assert!(!virtual_tools.keys().any(|k| k.starts_with("native/tool-")));
+        let event = EventPreview {
+            kind: "poll".into(),
+            trigger: "t".repeat(80),
+            id: "e".repeat(120),
+            time: "07:30:00".into(),
+            data_preview: "🚀".repeat(200),
+        };
+        let batch = Item::Events(Box::new(EventCard {
+            span: "07:30:00".into(),
+            events: vec![event; 16],
+            omitted: 3,
+        }));
+        render(vec![batch.clone(); 64]);
+        render(vec![batch; 65]);
         let window = render(vec![Item::Text("x".repeat(4096)); 65]);
         assert!(!window.keys().any(|k| k.starts_with("native/tool-")
             || k.starts_with("native/transcript-")));
