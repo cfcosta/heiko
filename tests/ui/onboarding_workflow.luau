@@ -13,11 +13,11 @@ t.screen_property("onboarding workflow never launches a run on a clone update", 
 	checkout.complete(app, first, "Added")
 	t.equal(#app:take_events(), 0)
 	if phone then app:desktop() else app:phone() end
-	if skip then app:click("Skip to app") end
+	if skip then app:click("Back to repositories") end
 	checkout.complete(app, last, "Added")
 	checkout.complete(app, first, "Failed")
 	checkout.complete(app, last, "Failed")
 	t.equal(#app:take_events(), 0)
-	app:assert_route(skip and "Inbox { done: false, item: None }" or "Setup(Ready)")
+	app:assert_route("Inbox { done: false, item: None }")
 	require("ui").assert_not_hittable(app, "Retry clone")
 end, { cases = 8 })

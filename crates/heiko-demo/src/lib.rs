@@ -430,7 +430,7 @@ pub fn pairing(step: PairStep) -> Pairing {
 
 pub fn setup(step: SetupStep) -> Setup {
     let mut setup = repo_picker();
-    if step == SetupStep::Ready {
+    if step == SetupStep::Cloning {
         setup.begin_clones();
         let request = setup.clones()[0].request;
         setup.update(SetupUpdate::CloneFinished {
@@ -441,15 +441,19 @@ pub fn setup(step: SetupStep) -> Setup {
     setup
 }
 
-pub const GITHUB_STEP: SetupStep = SetupStep::Plugin {
-    plugin: heiko_luau_plugins::NAME,
-    step: github::STEP,
-};
+pub const GITHUB_STEP: SetupStep =
+    SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
+        plugin: heiko_luau_plugins::NAME,
+        step: github::STEP,
+        at: heiko_ui_plugin::points::SetupAt::Forge,
+    });
 
-pub const CHATGPT_STEP: SetupStep = SetupStep::Plugin {
-    plugin: heiko_chatgpt::NAME,
-    step: heiko_chatgpt::ui::STEP,
-};
+pub const CHATGPT_STEP: SetupStep =
+    SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
+        plugin: heiko_chatgpt::NAME,
+        step: heiko_chatgpt::ui::STEP,
+        at: heiko_ui_plugin::points::SetupAt::Model,
+    });
 
 pub fn chatgpt_data(
     ws: &mut HeadlessWorkspace,

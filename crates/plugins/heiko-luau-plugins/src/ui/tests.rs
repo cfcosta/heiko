@@ -1168,7 +1168,7 @@ fn a_plugins_pages_of_the_app_are_opened_from_its_places() {
         ..crate::AppView::default()
     };
     let setup = Some(json!({
-        "step": "memories", "at": "after_repositories", "title": "Memories",
+        "step": "memories", "at": "extension", "title": "Memories",
         "heading": "h", "detail": "d", "body": { "piece": "text", "text": "none picked" },
     }));
     let overview = Overview {

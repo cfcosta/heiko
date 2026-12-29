@@ -80,7 +80,7 @@ function ScriptedHost:step()
 			self.app:seed_run({
 				id = id,
 				title = req.prompt,
-				owner = req.owner,
+				owner = "personal",
 				checkout = req.checkout,
 				model = req.model.model ~= "" and req.model.model or self.default_model,
 				prompt = req.prompt,
@@ -129,14 +129,21 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 		fail_first_clone = true,
 	})
 
-	-- Advance from Welcome into ChatGPT model setup, sign in via the scripted host, then Continue to Repos.
+	-- Advance from Welcome into ChatGPT model setup, sign in via the scripted host, then request a checkout separately.
 	app:click("Get started")
 	app:assert_text("ChatGPT")
 	app:click("Continue with ChatGPT →")
 	host:step()
 	app:assert_visible("Continue")
 	app:click("Continue")
+	app:assert_route("Inbox { done: false, item: None }")
+	for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
+	app:click("Personal")
+	app:click("More")
+	app:click("Repositories")
+	app:click("Add a repository")
 	app:assert_route("Setup(Repos)")
+	app:take_events()
 	app:assert_layout_clean()
 
 	-- Simulate initial offline repo load failure, then retry via the scripted host.
@@ -154,16 +161,14 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 	-- Clone triggers first-attempt failure on Ready, then Retry clone succeeds.
 	app:click("Clone 1 repository")
 	host:step()
-	app:assert_route("Setup(Ready)")
+	app:assert_route("Setup(Cloning)")
 	app:assert_visible("Retry clone")
 
 	app:click("Retry clone")
 	host:step()
 	app:assert_layout_clean()
 
-	app:assert_text("Cloned")
-	app:click("Skip to app")
-	app:assert_route("NewRun")
+	app:assert_route("Repositories")
 	t.equal(host.repos[1].name, "acme/api")
 	app:assert_layout_clean()
 end)
@@ -185,7 +190,8 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 	-- Exit setup into NewRun.
 	app:click("Get started")
 	app:click("Continue")
-	app:click("Skip for now")
+	app:assert_route("Inbox { done: false, item: None }")
+	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
 
 	-- Pick GPT-5.4 from the inline composer model picker.
@@ -247,7 +253,7 @@ t.screen("phone onboarding clones a selected repository and opens the workspace"
 
 	local host = ScriptedHost.new(app, "phone", { signed_in = false, pull_requests = true })
 
-	-- Welcome -> ChatGPT model sign-in -> Continue -> Repos.
+	-- Welcome -> ChatGPT model sign-in -> Continue -> Inbox.
 	app:click("Get started")
 	app:assert_text("ChatGPT")
 	app:assert_layout_clean()
@@ -256,7 +262,13 @@ t.screen("phone onboarding clones a selected repository and opens the workspace"
 	app:assert_visible("Continue")
 	app:assert_layout_clean()
 	app:click("Continue")
+	app:assert_route("Inbox { done: false, item: None }")
+	for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
+	app:click("More")
+	app:click("Repositories")
+	app:click("Add a repository")
 	app:assert_route("Setup(Repos)")
+	app:take_events()
 	app:assert_layout_clean()
 
 	-- Pick one repository and enter the app.
@@ -267,11 +279,8 @@ t.screen("phone onboarding clones a selected repository and opens the workspace"
 
 	app:click("Clone 1 repository")
 	host:step()
-	app:assert_route("Setup(Ready)")
+	app:assert_route("Repositories")
 	app:assert_layout_clean()
-
-	app:click("Skip to app")
-	app:assert_route("NewRun")
 	t.equal(host.repos[1].name, "acme/mobile")
 	app:assert_layout_clean()
 end)
@@ -293,7 +302,8 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 	-- Exit setup into NewRun.
 	app:click("Get started")
 	app:click("Continue")
-	app:click("Skip for now")
+	app:assert_route("Inbox { done: false, item: None }")
+	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
 	app:assert_layout_clean()
 

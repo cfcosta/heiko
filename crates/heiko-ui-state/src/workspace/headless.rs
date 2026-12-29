@@ -25,7 +25,6 @@ use super::{
     AppliedUpdate,
     ClassAEdit,
     HostCommand,
-    SetupGoal,
     Synced,
     WorkspaceEvent,
     replies,
@@ -37,7 +36,7 @@ use crate::{
     pairing::{PairRequest, PairStep, Pairing, PairingUpdate},
     phones::PhoneUp,
     route::{InboxSelection, Route, Tab},
-    setup::{Setup, SetupStep, SetupUpdate, Stage},
+    setup::{Setup, SetupPage, SetupStep, SetupUpdate},
     update::HostUpdate,
     view::RunView,
 };
@@ -90,18 +89,31 @@ pub struct WorkspaceFields {
     pub repo_filter: TextFieldState,
 }
 
-/// A plugin's step of first-run setup, as onboarding's transitions need
-/// it: the plugins' `points::SETUP` contributions, without what they
-/// draw.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The switcher can explain why an unavailable provider cannot be chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PluginSetupStep {
-    pub step: SetupStep,
-    /// What the step bar calls it.
-    pub title: String,
-    /// Where it sits among setup's steps.
-    pub at: SetupAt,
-    /// Shown in the provider switcher but skipped by onboarding.
+    pub page: SetupPage,
     pub disabled: bool,
+}
+
+enum SetupOutcome {
+    Connected,
+    Skipped,
+}
+
+fn next_setup_page(
+    steps: &[PluginSetupStep],
+    at: SetupAt,
+    after: Option<SetupPage>,
+) -> Option<SetupPage> {
+    let start = match after {
+        Some(page) => steps.iter().position(|s| s.page == page)? + 1,
+        None => 0,
+    };
+    steps[start..]
+        .iter()
+        .find(|s| !s.disabled && s.page.at == at)
+        .map(|s| s.page)
 }
 
 /// What applying a host update gives back: updates to pass on to
@@ -258,7 +270,6 @@ pub struct HeadlessWorkspace {
     back_stack: Vec<NavigationEntry>,
     /// What onboarding knows: the forge's repositories and the clones.
     pub setup: Setup,
-    pub setup_goal: SetupGoal,
     pub pairing: Pairing,
     /// Replies of each run the person has seen on this device.
     seen_replies: HashMap<RunId, usize>,
@@ -304,7 +315,6 @@ impl HeadlessWorkspace {
             route,
             back_stack: Vec::new(),
             setup: Setup::default(),
-            setup_goal: SetupGoal::Onboarding,
             pairing: Pairing::default(),
             seen_replies: HashMap::new(),
             owner: OwnerId::Personal,
@@ -711,8 +721,7 @@ impl HeadlessWorkspace {
         match update {
             HostUpdate::Setup(update) => {
                 self.setup.update(update.clone());
-                if self.setup_goal == SetupGoal::AddRepositories
-                    && self.route == Route::Setup(SetupStep::Ready)
+                if self.route == Route::Setup(SetupStep::Cloning)
                     && self.setup.finished()
                 {
                     events.extend(self.leave_setup());
@@ -1036,7 +1045,6 @@ impl HeadlessWorkspace {
             self.owner = owner;
         }
         if !matches!(self.route, Route::Setup(_)) {
-            self.setup_goal = SetupGoal::Onboarding;
             self.setup.reset();
         } else if self.route == Route::Setup(SetupStep::Repos) {
             // Returning from progress ends this view of the prior requests.
@@ -1044,9 +1052,7 @@ impl HeadlessWorkspace {
             if !self.setup.clones().is_empty() {
                 self.setup.reset();
             }
-            if self.setup_goal == SetupGoal::AddRepositories {
-                events.push(self.retry_repos());
-            }
+            events.push(self.retry_repos());
         }
         let pairing = matches!(
             self.route,
@@ -1159,176 +1165,122 @@ impl HeadlessWorkspace {
     /// Opens onboarding at `step`, with no way back until it is done.
     pub fn start_setup(&mut self, step: SetupStep) -> Vec<WorkspaceEvent> {
         self.back_stack.clear();
-        self.setup_goal = SetupGoal::Onboarding;
         self.setup.reset();
         self.route = Route::Setup(step);
         self.entered()
     }
 
-    /// Leaves the welcome for setup's first step.
     pub fn start_setup_steps(
         &mut self,
-        plugin_steps: &[PluginSetupStep],
+        steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
-        let signed_in = self.synced.catalog.models.access.signed_in;
-        self.advance_setup(SetupStep::Welcome, plugin_steps, false, signed_in)
-    }
-
-    /// Whether the repositories' step has something to pick:
-    /// repositories listed, a forge signed in to list them, or the
-    /// person asked for it.
-    fn repos_to_pick(&self) -> bool {
-        self.setup.available_count() > 0
-            || self.synced.catalog.pull_requests
-            || self.setup_goal == SetupGoal::AddRepositories
-    }
-
-    /// Goes on from `from` to the next of setup's steps: the model's
-    /// sign-in, the steps before the repositories (the forge's sign-in),
-    /// the repositories when there are some to pick, the steps after
-    /// them, then the end. Disabled steps are skipped. Past the welcome,
-    /// once a provider signed in (`skip_remaining_models`, `signed_in`,
-    /// or the catalog says so) the other model steps are skipped too. A
-    /// step that is gone goes on from after the repositories.
-    fn advance_setup(
-        &mut self,
-        from: SetupStep,
-        plugin_steps: &[PluginSetupStep],
-        skip_remaining_models: bool,
-        signed_in: bool,
-    ) -> Vec<WorkspaceEvent> {
-        let found = |step: SetupStep| {
-            plugin_steps.iter().find(|plugin| plugin.step == step)
-        };
-        let is_model = |step| {
-            found(step).is_some_and(|plugin| plugin.at == SetupAt::Model)
-        };
-        let is_disabled =
-            |step| found(step).is_some_and(|plugin| plugin.disabled);
-        let sequence: Vec<SetupStep> = Stage::all(
-            plugin_steps
-                .iter()
-                .map(|plugin| (plugin.step, plugin.title.clone(), plugin.at)),
+        if self.route != Route::Setup(SetupStep::Welcome) {
+            return Vec::new();
+        }
+        let account = next_setup_page(steps, SetupAt::Model, None);
+        self.continue_setup(
+            account
+                .or_else(|| next_setup_page(steps, SetupAt::Extension, None)),
         )
-        .into_iter()
-        .flat_map(|stage| stage.steps)
-        .filter(|step| *step != SetupStep::Ready)
-        .collect();
-        let after_repos = sequence
-            .iter()
-            .position(|step| *step == SetupStep::Repos)
-            .map_or(0, |n| n + 1);
-        let start = match from {
-            SetupStep::Welcome => 0,
-            _ => sequence
-                .iter()
-                .position(|step| *step == from)
-                .map_or(after_repos, |n| n + 1),
-        };
-        let repos_to_pick = self.repos_to_pick();
-        let skip_models = skip_remaining_models
-            || signed_in
-            || self.synced.catalog.models.access.signed_in;
-        let next = sequence.into_iter().skip(start).find(|step| {
-            !is_disabled(*step)
-                && (*step != SetupStep::Repos || repos_to_pick)
-                && !(skip_models
-                    && from != SetupStep::Welcome
-                    && is_model(*step))
-        });
-        match next {
-            Some(step) => self.navigate(Route::Setup(step)),
-            None => self.end_setup_steps(),
-        }
     }
 
-    fn end_setup_steps(&mut self) -> Vec<WorkspaceEvent> {
-        if self.setup.clones().is_empty() {
-            self.finish_setup()
-        } else {
-            self.navigate(Route::Setup(SetupStep::Ready))
+    fn continue_setup(
+        &mut self,
+        next: Option<SetupPage>,
+    ) -> Vec<WorkspaceEvent> {
+        if let Some(page) = next {
+            return self.navigate(Route::Setup(SetupStep::Plugin(page)));
         }
+        self.back_stack.clear();
+        self.route = Route::inbox();
+        self.entered()
     }
 
-    /// The plugin on screen reports its step done: on to the next stage,
-    /// skipping the other providers' steps once a provider's is done.
     pub fn plugin_setup_step_done(
         &mut self,
         plugin: &str,
-        plugin_steps: &[PluginSetupStep],
+        steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
-        let Some(step) = self.plugin_step_on_screen(plugin) else {
-            return Vec::new();
-        };
-        let is_model = plugin_steps
-            .iter()
-            .any(|found| found.step == step && found.at == SetupAt::Model);
-        let signed_in = self.synced.catalog.models.access.signed_in;
-        self.advance_setup(step, plugin_steps, is_model, signed_in)
+        self.advance_setup(plugin, steps, SetupOutcome::Connected)
     }
 
-    /// The person skips the plugin's step on screen: another provider
-    /// is offered while none is signed in, else the next stage.
     pub fn skip_plugin_setup_step(
         &mut self,
         plugin: &str,
-        plugin_steps: &[PluginSetupStep],
+        steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
-        let signed_in = self.synced.catalog.models.access.signed_in;
-        match self.plugin_step_on_screen(plugin) {
-            Some(step) => {
-                self.advance_setup(step, plugin_steps, false, signed_in)
-            }
-            None => Vec::new(),
-        }
+        self.advance_setup(plugin, steps, SetupOutcome::Skipped)
     }
 
-    fn plugin_step_on_screen(&self, plugin: &str) -> Option<SetupStep> {
-        match self.route {
-            Route::Setup(step @ SetupStep::Plugin { plugin: on, .. })
-                if on == plugin =>
-            {
-                Some(step)
-            }
-            _ => None,
-        }
-    }
-
-    /// The forge signed in: a step before the repositories on screen,
-    /// its sign-in, is done, and the picker comes next.
-    pub fn forge_signed_in(
+    fn advance_setup(
         &mut self,
-        plugin_steps: &[PluginSetupStep],
+        plugin: &str,
+        steps: &[PluginSetupStep],
+        outcome: SetupOutcome,
     ) -> Vec<WorkspaceEvent> {
-        let Route::Setup(step @ SetupStep::Plugin { .. }) = self.route else {
+        let Route::Setup(SetupStep::Plugin(page)) = self.route else {
             return Vec::new();
         };
-        let before = plugin_steps.iter().any(|found| {
-            found.step == step && found.at == SetupAt::BeforeRepositories
-        });
-        if before {
-            let signed_in = self.synced.catalog.models.access.signed_in;
-            self.advance_setup(step, plugin_steps, false, signed_in)
+        if page.plugin != plugin {
+            return Vec::new();
+        }
+        let next = match page.at {
+            SetupAt::Forge => {
+                return match outcome {
+                    SetupOutcome::Connected => self.forge_signed_in(),
+                    SetupOutcome::Skipped => self.leave_setup(),
+                };
+            }
+            SetupAt::Model => {
+                if matches!(outcome, SetupOutcome::Skipped)
+                    && !self.synced.catalog.models.access.signed_in
+                    && let Some(next) =
+                        next_setup_page(steps, SetupAt::Model, Some(page))
+                {
+                    return self.continue_setup(Some(next));
+                }
+                next_setup_page(steps, SetupAt::Extension, None)
+            }
+            SetupAt::Extension => {
+                next_setup_page(steps, SetupAt::Extension, Some(page))
+            }
+        };
+        self.continue_setup(next)
+    }
+
+    /// An unrelated catalog update must never turn setup into a clone request.
+    pub fn forge_signed_in(&mut self) -> Vec<WorkspaceEvent> {
+        if matches!(
+            self.route,
+            Route::Setup(SetupStep::Plugin(SetupPage {
+                at: SetupAt::Forge,
+                ..
+            }))
+        ) {
+            self.navigate(Route::Setup(SetupStep::Repos))
         } else {
             Vec::new()
         }
     }
 
-    /// Switches to another step of the same stage, such as another model
-    /// provider, without remembering the one left; a disabled step is no
-    /// change.
     pub fn select_setup_step(
         &mut self,
-        step: SetupStep,
-        plugin_steps: &[PluginSetupStep],
+        page: SetupPage,
+        steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
-        let disabled = plugin_steps
-            .iter()
-            .any(|found| found.step == step && found.disabled);
-        if disabled || self.route == Route::Setup(step) {
+        if !matches!(
+            self.route,
+            Route::Setup(SetupStep::Plugin(SetupPage {
+                at: SetupAt::Model,
+                ..
+            }))
+        ) || page.at != SetupAt::Model
+            || !steps.iter().any(|s| s.page == page && !s.disabled)
+            || self.route == Route::Setup(SetupStep::Plugin(page))
+        {
             return Vec::new();
         }
-        self.route = Route::Setup(step);
+        self.route = Route::Setup(SetupStep::Plugin(page));
         self.entered()
     }
 
@@ -1348,17 +1300,12 @@ impl HeadlessWorkspace {
         plugin_steps: &[PluginSetupStep],
     ) -> Vec<WorkspaceEvent> {
         self.setup.reset();
-        let first = plugin_steps
-            .iter()
-            .find(|found| {
-                found.at == SetupAt::BeforeRepositories && !found.disabled
-            })
-            .map(|found| found.step);
-        let step = match first {
-            Some(step) if !self.synced.catalog.pull_requests => step,
+        let step = match next_setup_page(plugin_steps, SetupAt::Forge, None) {
+            Some(page) if !self.synced.catalog.pull_requests => {
+                SetupStep::Plugin(page)
+            }
             _ => SetupStep::Repos,
         };
-        self.setup_goal = SetupGoal::AddRepositories;
         self.navigate(Route::Setup(step))
     }
 
@@ -1367,59 +1314,15 @@ impl HeadlessWorkspace {
         WorkspaceEvent::Command(HostCommand::RefreshRepos)
     }
 
-    pub fn clone_selected(
-        &mut self,
-        plugin_steps: &[PluginSetupStep],
-    ) -> Vec<WorkspaceEvent> {
+    pub fn clone_selected(&mut self) -> Vec<WorkspaceEvent> {
         if self.route != Route::Setup(SetupStep::Repos) {
             return Vec::new();
         }
         let mut events = self.setup.begin_clones();
-        if events.is_empty() {
-            return events;
-        }
-        match self.setup_goal {
-            SetupGoal::AddRepositories => {
-                self.route = Route::Setup(SetupStep::Ready);
-                events.extend(self.entered());
-            }
-            SetupGoal::Onboarding => {
-                let signed_in = self.synced.catalog.models.access.signed_in;
-                events.extend(self.advance_setup(
-                    SetupStep::Repos,
-                    plugin_steps,
-                    false,
-                    signed_in,
-                ));
-            }
+        if !events.is_empty() {
+            events.extend(self.navigate(Route::Setup(SetupStep::Cloning)));
         }
         events
-    }
-
-    pub fn skip_repos(
-        &mut self,
-        plugin_steps: &[PluginSetupStep],
-    ) -> Vec<WorkspaceEvent> {
-        if self.setup_goal == SetupGoal::AddRepositories {
-            self.leave_setup()
-        } else {
-            let signed_in = self.synced.catalog.models.access.signed_in;
-            self.advance_setup(SetupStep::Repos, plugin_steps, false, signed_in)
-        }
-    }
-
-    /// Leaves onboarding for a new run, or the inbox when there are runs.
-    pub fn finish_setup(&mut self) -> Vec<WorkspaceEvent> {
-        if self.setup_goal == SetupGoal::AddRepositories {
-            return self.leave_setup();
-        }
-        self.back_stack.clear();
-        self.route = if self.synced.runs.is_empty() {
-            Route::NewRun
-        } else {
-            Route::inbox()
-        };
-        self.entered()
     }
 
     // The collaborative composer draft.

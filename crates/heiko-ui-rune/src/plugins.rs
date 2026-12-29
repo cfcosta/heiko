@@ -21,7 +21,7 @@ use heiko_ui_plugin::{
 use heiko_ui_state::{
     plugins::{Origin, intern, registry},
     route::Route,
-    setup::SetupStep,
+    setup::SetupPage,
     view::RunView,
     workspace::{HostCommand, WorkspaceEvent, headless::PluginSetupStep},
 };
@@ -177,11 +177,12 @@ pub fn contributions_by<Cx: PointCx, Out: 'static>(
 /// All `points::SETUP` plugin contributions for the current workspace setup.
 pub fn plugin_setup_steps(
     state: &RuneShellState,
-) -> Vec<(SetupStep, SetupView)> {
+) -> Vec<(SetupPage, SetupView)> {
     contributions_by(state, points::SETUP, &AtSetup)
         .into_iter()
         .map(|(plugin, view)| {
-            let step = SetupStep::Plugin {
+            let step = SetupPage {
+                at: view.at,
                 plugin,
                 step: view.step,
             };
@@ -195,10 +196,8 @@ pub fn plugin_setup_steps(
 pub fn plugin_setup_meta(state: &RuneShellState) -> Vec<PluginSetupStep> {
     plugin_setup_steps(state)
         .into_iter()
-        .map(|(step, view)| PluginSetupStep {
-            step,
-            title: view.title,
-            at: view.at,
+        .map(|(page, view)| PluginSetupStep {
+            page,
             disabled: view.disabled.is_some(),
         })
         .collect()

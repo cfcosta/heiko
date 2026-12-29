@@ -30,32 +30,12 @@ use super::{
 };
 use crate::{Overview, PluginOrigin};
 
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum RawSetupAt {
-    Model,
-    BeforeRepositories,
-    #[default]
-    #[serde(other)]
-    AfterRepositories,
-}
-
-impl From<RawSetupAt> for SetupAt {
-    fn from(at: RawSetupAt) -> Self {
-        match at {
-            RawSetupAt::Model => Self::Model,
-            RawSetupAt::BeforeRepositories => Self::BeforeRepositories,
-            RawSetupAt::AfterRepositories => Self::AfterRepositories,
-        }
-    }
-}
-
 #[derive(Deserialize)]
 struct RawSetupStep {
     #[serde(default)]
     step: Option<String>,
     #[serde(default)]
-    at: Option<RawSetupAt>,
+    at: SetupAt,
     #[serde(default)]
     title: Option<String>,
     #[serde(default)]
@@ -152,7 +132,7 @@ fn non_empty(value: Option<String>) -> Option<String> {
 
 /// The step of first-run setup one of heiko's own plugins draws (ADR 0050,
 /// gap E): `{ step, at, title, heading, detail, body }`, `at` one of
-/// `model`, `before_repositories` and `after_repositories`. A person's
+/// `model`, `forge` and `extension`. A person's
 /// plugin draws none: setup runs before theirs load.
 pub(super) fn setup_steps(overview: &Overview) -> Vec<SetupView> {
     overview
@@ -173,7 +153,7 @@ pub(super) fn setup_steps(overview: &Overview) -> Vec<SetupView> {
                     "{plugin}/{}",
                     raw.step.unwrap_or_default()
                 )),
-                at: raw.at.unwrap_or_default().into(),
+                at: raw.at,
                 title: raw.title.unwrap_or_default(),
                 tab: raw.tab,
                 heading: raw.heading.unwrap_or_default(),
@@ -413,15 +393,13 @@ pub(super) fn issue_book(
             .into_iter()
             .flatten()
             .filter_map(|view| {
-                let view: RawLabeledLink =
-                    serde_json::from_value(view.clone()).ok()?;
                 Some(IssueView {
-                    label: view.label,
+                    label: view["label"].as_str()?.to_owned(),
                     link: contributed_link(
                         entry.name,
                         Scope::Owner(owner),
-                        view.target,
-                    ),
+                        view,
+                    )?,
                 })
             })
             .collect();

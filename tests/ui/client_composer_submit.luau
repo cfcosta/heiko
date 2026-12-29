@@ -38,7 +38,7 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 	local events = app:take_events()
 	t.equal(count_kind(events, "NewRun"), 1, "double-activate must emit at most one NewRun")
 	local launched = assert(first_event(events, "NewRun"), "missing NewRun event")
-	t.equal(launched.owner, "personal")
+	t.equal(launched.owner, nil, "a personal request cannot supply an agent identity")
 	t.equal(launched.prompt, "Launch task v1")
 
 	-- Reject -> edit -> retry emits the edited revision.

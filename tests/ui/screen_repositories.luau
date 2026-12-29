@@ -136,7 +136,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		local checkout = require("checkout")
 		local request = checkout.requests(app, {"team/lib"})["team/lib"]
 		checkout.complete(app, "00000000-0000-4000-8000-000000000000", "Added")
-		app:assert_route("Setup(Ready)")
+		app:assert_route("Setup(Cloning)")
 		checkout.complete(app, request, "Failed")
 		app:assert_text("Clone failed")
 		ui.click_button(app, "Retry clone")

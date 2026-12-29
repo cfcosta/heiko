@@ -100,7 +100,7 @@ local function step(m, action)
 		t.equal(#starts, 1)
 		m.ask = starts[1]
 		t.equal(m.ask.prompt, prompt)
-		t.equal(m.ask.owner, "personal")
+		t.equal(m.ask.owner, nil, "a personal request cannot supply an agent identity")
 		t.equal(type(m.ask.request), "string")
 		t.equal(m.ask.request ~= "" and not m.seen[m.ask.request], true, "fresh launch ID")
 		m.seen[m.ask.request] = true
@@ -211,7 +211,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		end
 		t.equal(#launches, 1)
 		t.equal(launches[1].prompt, "BC")
-		t.equal(launches[1].owner, "personal")
+		t.equal(launches[1].owner, nil, "a personal request cannot supply an agent identity")
 		t.equal(launches[1].request == a.request, false)
 	end)
 

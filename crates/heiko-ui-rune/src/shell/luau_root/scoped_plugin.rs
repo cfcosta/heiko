@@ -58,7 +58,9 @@ impl Scope {
             && (self.setup_revision.is_none()
                 || crate::plugins::plugin_setup_steps(state).iter().any(
                     |(step, view)| {
-                        Route::Setup(*step) == self.route
+                        Route::Setup(heiko_ui_state::setup::SetupStep::Plugin(
+                            *step,
+                        )) == self.route
                             && view.disabled.is_none()
                     },
                 ))

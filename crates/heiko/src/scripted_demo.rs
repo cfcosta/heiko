@@ -238,7 +238,9 @@ fn build_demo_api(
                     Some(DemoEffect::StartSetup(SetupStep::Welcome))
                 }
                 "setup:repos" => Some(DemoEffect::StartSetup(SetupStep::Repos)),
-                "setup:ready" => Some(DemoEffect::StartSetup(SetupStep::Ready)),
+                "setup:ready" => {
+                    Some(DemoEffect::StartSetup(SetupStep::Cloning))
+                }
                 "new-run" | "new" => Some(DemoEffect::Navigate(Route::NewRun)),
                 "inbox" => Some(DemoEffect::Navigate(Route::Inbox {
                     done: false,

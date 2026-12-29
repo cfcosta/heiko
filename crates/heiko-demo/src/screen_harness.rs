@@ -742,10 +742,10 @@ impl RuneSession {
                         "removed" => state.update_workspace(|ws| {
                             (
                                 true,
-                                ws.start_setup(SetupStep::Plugin {
+                                ws.start_setup(SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
                                     plugin: "removed-provider",
                                     step: "removed-sign-in",
-                                }),
+                                at:heiko_ui_plugin::points::SetupAt::Model,})),
                             )
                         }),
                         _ => self.host.as_ref().is_some_and(|host| {

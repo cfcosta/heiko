@@ -574,9 +574,9 @@ impl OAuthProviderConfig {
 
     fn placement(&self, route: &Route) -> Option<Placement> {
         match route {
-            Route::Setup(SetupStep::Plugin { plugin, step })
-                if *plugin == self.plugin && *step == SIGN_IN_STEP =>
-            {
+            Route::Setup(SetupStep::Plugin(
+                heiko_ui_state::setup::SetupPage { plugin, step, .. },
+            )) if *plugin == self.plugin && *step == SIGN_IN_STEP => {
                 Some(Placement::Setup)
             }
             Route::Models | Route::Accounts => Some(Placement::Models),

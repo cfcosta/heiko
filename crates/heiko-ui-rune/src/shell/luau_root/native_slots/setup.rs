@@ -19,7 +19,7 @@ use heiko_ui_plugin::points::{LinkState, SetupView};
 use heiko_ui_state::{
     plugins::{Origin, registry},
     route::Route,
-    setup::SetupStep,
+    setup::{SetupPage, SetupStep},
 };
 use rune::{
     El,
@@ -54,7 +54,7 @@ const STEP_WIDTH: f32 = 880.0;
 #[derive(PartialEq)]
 pub(crate) struct SetupProviderSlot {
     scope: Scope,
-    current: SetupStep,
+    current: SetupPage,
     provider: SetupView,
 }
 
@@ -64,7 +64,7 @@ impl SetupProviderSlot {
         route: &Route,
         owner: heiko_ui_plugin::OwnerId,
     ) -> Option<Self> {
-        let Route::Setup(current) = *route else {
+        let Route::Setup(SetupStep::Plugin(current)) = *route else {
             return None;
         };
         let provider = plugin_setup_steps(state).into_iter().find_map(
@@ -81,12 +81,9 @@ impl SetupProviderSlot {
     }
 
     pub(crate) fn mount_spec(&self) -> Option<ScopedSlotSpec<'_>> {
-        let SetupStep::Plugin { plugin, .. } = self.current else {
-            return None;
-        };
         Some(ScopedSlotSpec {
             scope: &self.scope,
-            provider: plugin,
+            provider: self.current.plugin,
             fetch_prefix: FETCH_PREFIX,
         })
     }
@@ -97,9 +94,7 @@ impl SetupProviderSlot {
         frame: &ContentFrame<'_>,
         mounted: &Mounted,
     ) -> Option<El> {
-        let SetupStep::Plugin { plugin, step } = self.current else {
-            return None;
-        };
+        let SetupPage { plugin, step, .. } = self.current;
         Some(scoped_provider_body(
             state,
             plugin,

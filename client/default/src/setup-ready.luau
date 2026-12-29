@@ -7,7 +7,7 @@ local KEY = "setup-clones"
 
 type Clone = { id: string, name: string, state: { kind: "fetching" | "failed" | "ready" } }
 export type Ready = {
-	exit_label: string, count: number, clone_revision: string, start: number, clones: { Clone },
+	count: number, clone_revision: string, start: number, clones: { Clone },
 }
 
 local function clone_row(repo: Clone): heiko.Piece
@@ -28,7 +28,7 @@ end
 
 local function render(ready: Ready, viewport: heiko.VirtualViewport?): heiko.Piece
 	local title = kit.heading("Repository setup")
-	local skip = ui.button(ready.exit_label, kit.dispatch({kind = "setup_ready_skip"}), "skip")
+	local skip = ui.button("Back to repositories", kit.dispatch({kind = "setup_ready_skip"}), "skip")
 	local area = kit.virtual_list({
 		key = KEY,
 		count = ready.count,

@@ -28,9 +28,6 @@ pub struct SetupProviderChoice {
 pub struct SetupState {
     pub current: SetupStepRef,
     pub revision: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub active_stage: Option<usize>,
-    pub stages: Vec<String>,
     pub providers: Vec<SetupProviderChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancel: Option<&'static str>,
@@ -69,13 +66,11 @@ pub struct SetupReposState {
     pub total_repositories: usize,
     pub selected: usize,
     pub unavailable_selected: usize,
-    pub title: &'static str,
     pub state: SetupReposFetchState,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more: Option<String>,
     pub submit: String,
     pub can_submit: bool,
-    pub can_skip: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -95,7 +90,6 @@ pub struct SetupCloneRow {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SetupReadyState {
-    pub exit_label: &'static str,
     pub count: usize,
     pub clone_revision: String,
     pub start: usize,

@@ -136,7 +136,7 @@ function sign_in.step(state, token)
 	end
 	return {
 		step = "sign-in",
-		at = "before_repositories",
+		at = "forge",
 		title = "GitHub",
 		heading = heading,
 		detail = "Clone repositories, push changes, and open pull requests.",

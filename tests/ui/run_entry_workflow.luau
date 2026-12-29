@@ -6,11 +6,12 @@ local g = t.gen
 
 local click = ui.click
 
-local function launch(app, owner, prompt)
+local function launch(app, prompt)
+	t.equal(app:active_owner(), "personal")
 	click(app, "composer-submit")
 	local sent = ui.events(app, "NewRun")
 	t.equal(#sent, 1)
-	t.equal(sent[1].owner, owner)
+	t.equal(sent[1].owner, nil, "a personal request cannot supply an agent identity")
 	t.equal(sent[1].prompt, prompt)
 	return sent[1].request
 end
@@ -113,23 +114,23 @@ end
 
 for _, via in ipairs({ "history", "active", "recent", "sidebar", "search" }) do
 	for _, mode in ipairs({ "desktop", "phone" }) do
-		t.screen(mode .. " workflow inherits run owner via " .. via, function(app)
+		t.screen(mode .. " new personal work after viewing a run via " .. via, function(app)
 			enter(app, mode == "phone", via)
 			click(app, "composer-input")
 			app:type("doc work")
-			launch(app, fixtures.scope("docbert"), "doc work")
+			launch(app, "doc work")
 		end)
 	end
 end
 
-t.screen_property("run entry workflow isolates a failed launch while typing in another workspace", function(draw, app)
+t.screen_property("run entry workflow preserves a new draft while an earlier launch fails", function(draw, app)
 	local phone = draw(g.booleans())
 	local via = draw(g.sampled_from({ "history", "active", "recent", "sidebar", "search" }))
 	local resize = draw(g.booleans())
 	enter(app, phone, via)
 	click(app, "composer-input")
 	app:type("doc work")
-	local id = launch(app, fixtures.scope("docbert"), "doc work")
+	local id = launch(app, "doc work")
 	ui.click_button(app, "Search")
 	app:type("Personal")
 	click_search_result(app, "Personal")
@@ -143,6 +144,6 @@ t.screen_property("run entry workflow isolates a failed launch while typing in a
 	app:host_update({ LaunchFailed = { request = id, error = "offline" } })
 	app:assert_route("NewRun")
 	app:type(" task")
-	local other = launch(app, "personal", "second task")
+	local other = launch(app, "second task")
 	t.equal(id ~= other, true)
 end, { cases = 12 })

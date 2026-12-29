@@ -1,8 +1,4 @@
-//! What onboarding shows: the repositories to clone from the forge and
-//! how their clones are going. Plugins add their own steps
-//! (`points::SETUP`): the provider's sign-in first, the forge's before
-//! the repositories.
-//!
+//! First launch connects a model. Adding a checkout is a separate flow.
 //! The host fills it in as sign-ins and clones progress, through
 //! [`Workspace::update_setup`](crate::Workspace::update_setup).
 
@@ -16,101 +12,41 @@ use serde::{Deserialize, Serialize};
 
 use crate::RequestId;
 
-/// The screens of onboarding, in order.
+/// The role comes from the registered plugin, never a client route.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetupPage {
+    pub plugin: &'static str,
+    pub step: &'static str,
+    pub at: SetupAt,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SetupStep {
     Welcome,
+    Plugin(SetupPage),
     Repos,
-    /// A plugin's step (`points::SETUP`), before the repositories or
-    /// after them as it says: `step` is the plugin's name for it.
-    Plugin {
-        plugin: &'static str,
-        step: &'static str,
-    },
-    /// Clones, and the first run's prompt.
-    Ready,
-}
-
-/// A stage of onboarding's step bar: its name, its leading step, and
-/// every step that belongs to it (multiple model providers share one
-/// stage).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Stage {
-    pub name: String,
-    pub step: SetupStep,
-    pub steps: Vec<SetupStep>,
-}
-
-impl Stage {
-    /// Whether `step` belongs to this stage.
-    pub fn contains(&self, step: SetupStep) -> bool {
-        self.step == step || self.steps.contains(&step)
-    }
-
-    /// heiko's stages around the plugins' `steps`, each a step, what the
-    /// bar calls it and where it sits: the plugins' model steps (grouped
-    /// under one `"Model"` stage when more than one provider offers
-    /// setup), the plugins' before the repositories, Repositories, the
-    /// plugins' after them, then Ready; plugins' in the order given.
-    pub fn all(
-        steps: impl IntoIterator<Item = (SetupStep, String, SetupAt)>,
-    ) -> Vec<Self> {
-        let single = |name: String, step| Self {
-            name,
-            step,
-            steps: vec![step],
-        };
-        let steps: Vec<_> = steps.into_iter().collect();
-        let at = |place: SetupAt| {
-            steps
-                .iter()
-                .filter(move |(_, _, at)| *at == place)
-                .map(move |(step, name, _)| single(name.clone(), *step))
-        };
-        let mut stages: Vec<Self> = Vec::new();
-        let models: Vec<_> = steps
-            .iter()
-            .filter(|(_, _, place)| *place == SetupAt::Model)
-            .collect();
-        match models.as_slice() {
-            [] => {}
-            [(step, name, _)] => stages.push(single(name.clone(), *step)),
-            [(first, _, _), ..] => stages.push(Self {
-                name: "Model".to_owned(),
-                step: *first,
-                steps: models.iter().map(|(step, _, _)| *step).collect(),
-            }),
-        }
-        stages.extend(at(SetupAt::BeforeRepositories));
-        stages.push(single("Repositories".to_owned(), SetupStep::Repos));
-        stages.extend(at(SetupAt::AfterRepositories));
-        stages.push(single("Ready".to_owned(), SetupStep::Ready));
-        stages
-    }
+    Cloning,
 }
 
 impl SetupStep {
-    /// The stage the step bar marks among `stages`: none for the welcome,
-    /// which comes before any. A plugin's step that is not among them
-    /// marks the repositories', where it would follow.
-    pub fn stage(self, stages: &[Stage]) -> Option<usize> {
-        let of =
-            |step: Self| stages.iter().position(|stage| stage.contains(step));
-        match self {
-            Self::Welcome => None,
-            Self::Plugin { .. } => of(self).or_else(|| of(Self::Repos)),
-            step => of(step),
-        }
+    pub fn is_import(self) -> bool {
+        matches!(
+            self,
+            Self::Repos
+                | Self::Cloning
+                | Self::Plugin(SetupPage {
+                    at: SetupAt::Forge,
+                    ..
+                })
+        )
     }
 
-    /// The screen's name in the title bar and the phone's header; a
-    /// plugin's step names itself (`Workspace::route_title`).
     pub fn title(self) -> &'static str {
         match self {
             Self::Welcome => "Welcome",
-            Self::Repos => "Pick repositories",
-            Self::Plugin { .. } => "Set up",
-            Self::Ready => "First run",
+            Self::Repos => "Add a repository",
+            Self::Plugin(_) => "Set up",
+            Self::Cloning => "Cloning repositories",
         }
     }
 }
@@ -522,7 +458,7 @@ mod tests {
             .update(SetupUpdate::Repos(vec![repo("team/lib", "Library")]));
         let start = |ws: &mut HeadlessWorkspace| {
             ws.setup.toggle("team/lib");
-            let events = ws.clone_selected(&[]);
+            let events = ws.clone_selected();
             let [
                 WorkspaceEvent::Command(HostCommand::CloneRepo {
                     request, ..
@@ -531,7 +467,7 @@ mod tests {
             else {
                 panic!("{events:?}")
             };
-            assert_eq!(ws.route(), &Route::Setup(SetupStep::Ready));
+            assert_eq!(ws.route(), &Route::Setup(SetupStep::Cloning));
             *request
         };
         let old = start(&mut ws);
@@ -567,14 +503,14 @@ mod tests {
             heiko_crdt::dot::ReplicaId::from_bytes([7; 16]),
         );
         ws.navigate(Route::Repositories);
-        let sign_in = SetupStep::Plugin {
+        let page = SetupPage {
             plugin: "forge-test",
             step: "sign-in",
+            at: SetupAt::Forge,
         };
+        let sign_in = SetupStep::Plugin(page);
         let steps = [PluginSetupStep {
-            step: sign_in,
-            title: "Forge".into(),
-            at: SetupAt::BeforeRepositories,
+            page,
             disabled: false,
         }];
         assert!(ws.pick_repos(&steps).is_empty());
@@ -585,21 +521,21 @@ mod tests {
         ws.pick_repos(&steps);
         ws.synced.catalog.pull_requests = true;
         assert_eq!(
-            ws.forge_signed_in(&steps),
+            ws.forge_signed_in(),
             [WorkspaceEvent::Command(HostCommand::RefreshRepos)]
         );
         assert_eq!(ws.route(), &Route::Setup(SetupStep::Repos));
         ws.setup
             .update(SetupUpdate::Repos(vec![repo("team/lib", "Library")]));
         ws.setup.toggle("team/lib");
-        let events = ws.clone_selected(&steps);
+        let events = ws.clone_selected();
         let [WorkspaceEvent::Command(HostCommand::CloneRepo { name, request })] =
             events.as_slice()
         else {
             panic!("{events:?}");
         };
         assert_eq!(name.as_str(), "team/lib");
-        assert_eq!(ws.route(), &Route::Setup(SetupStep::Ready));
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Cloning));
         ws.apply(
             &HostUpdate::Setup(SetupUpdate::CloneFinished {
                 request: *request,
@@ -707,67 +643,40 @@ mod tests {
         assert!(s.clones().is_empty());
     }
 
-    /// Plugins' steps sit first, before the repositories or between
-    /// them and Ready, as each says, in the order given; each step marks
-    /// its own stage, and the welcome none.
     #[test]
-    fn plugins_steps_sit_around_the_repositories() {
-        let step = |step| SetupStep::Plugin { plugin: "p", step };
-        let (model, sign_in, one, two) =
-            (step("model"), step("sign-in"), step("one"), step("two"));
-        let stages = Stage::all([
-            (one, "One".to_owned(), SetupAt::AfterRepositories),
-            (sign_in, "Sign in".to_owned(), SetupAt::BeforeRepositories),
-            (model, "Model".to_owned(), SetupAt::Model),
-            (two, "Two".to_owned(), SetupAt::AfterRepositories),
-        ]);
-        let names: Vec<&str> =
-            stages.iter().map(|stage| stage.name.as_str()).collect();
-        assert_eq!(
-            names,
-            ["Model", "Sign in", "Repositories", "One", "Two", "Ready"]
+    fn first_launch_connects_a_model_then_opens_the_team_even_with_a_forge() {
+        use crate::{
+            route::Route,
+            workspace::headless::{HeadlessWorkspace, PluginSetupStep},
+        };
+        let mut ws = HeadlessWorkspace::new(
+            heiko_crdt::dot::ReplicaId::from_bytes([7; 16]),
         );
-        assert_eq!(sign_in.stage(&stages), Some(1));
-        assert_eq!(one.stage(&stages), Some(3));
-        assert_eq!(SetupStep::Ready.stage(&stages), Some(5));
-        assert_eq!(model.stage(&stages), Some(0));
-        assert_eq!(SetupStep::Welcome.stage(&stages), None);
-        let gone = step("gone");
-        assert_eq!(gone.stage(&stages), Some(2), "where it would follow");
-        assert_eq!(Stage::all([]).len(), 2);
-    }
-
-    /// Multiple model providers share one `"Model"` stage in the step bar,
-    /// keeping both steps in order so either can be selected and both
-    /// mark stage 0.
-    #[test]
-    fn multiple_model_steps_share_one_model_stage() {
-        let chatgpt = SetupStep::Plugin {
-            plugin: "heiko-chatgpt",
-            step: "sign-in",
+        let page = |plugin, at, disabled| PluginSetupStep {
+            page: SetupPage {
+                plugin,
+                step: "sign-in",
+                at,
+            },
+            disabled,
         };
-        let google = SetupStep::Plugin {
-            plugin: "heiko-google",
-            step: "sign-in",
-        };
-        let forge = SetupStep::Plugin {
-            plugin: "heiko-github",
-            step: "sign-in",
-        };
-        let stages = Stage::all([
-            (chatgpt, "ChatGPT".to_owned(), SetupAt::Model),
-            (google, "Google".to_owned(), SetupAt::Model),
-            (forge, "Sign in".to_owned(), SetupAt::BeforeRepositories),
-        ]);
-        let names: Vec<&str> =
-            stages.iter().map(|stage| stage.name.as_str()).collect();
-        assert_eq!(names, ["Model", "Sign in", "Repositories", "Ready"]);
-        assert_eq!(stages[0].steps, [chatgpt, google]);
-        assert_eq!(chatgpt.stage(&stages), Some(0));
-        assert_eq!(google.stage(&stages), Some(0));
-        assert_eq!(forge.stage(&stages), Some(1));
-        assert_eq!(SetupStep::Repos.stage(&stages), Some(2));
-        assert_eq!(SetupStep::Ready.stage(&stages), Some(3));
+        let pages = [
+            page("github", SetupAt::Forge, false),
+            page("missing", SetupAt::Model, true),
+            page("provider", SetupAt::Model, false),
+            page("other", SetupAt::Model, false),
+        ];
+        ws.synced.catalog.pull_requests = true;
+        ws.start_setup(SetupStep::Welcome);
+        ws.start_setup_steps(&pages);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[2].page)));
+        assert!(ws.plugin_setup_step_done("github", &pages).is_empty());
+        ws.plugin_setup_step_done("provider", &pages);
+        assert_eq!(ws.route(), &Route::inbox());
+        assert!(ws.back_stack().next().is_none());
+        ws.start_setup(SetupStep::Welcome);
+        ws.start_setup_steps(&pages[..2]);
+        assert_eq!(ws.route(), &Route::inbox());
     }
 
     struct SetupModel {

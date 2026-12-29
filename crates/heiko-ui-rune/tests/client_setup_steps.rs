@@ -103,7 +103,11 @@ impl UiPlugin for Provider {
 }
 
 fn setup(plugin: &'static str) -> Route {
-    Route::Setup(SetupStep::Plugin { plugin, step: STEP })
+    Route::Setup(SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
+        plugin,
+        step: STEP,
+        at: SetupAt::Model,
+    }))
 }
 
 fn click(runner: &mut RuneScreenRunner, label: &str) {

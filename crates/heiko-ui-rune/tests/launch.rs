@@ -267,11 +267,12 @@ fn new_run_returns_to_the_personal_issue() {
 }
 
 #[test]
-fn onboarding_returns_to_the_regular_composer_and_late_clones_never_launch() {
-    use heiko_ui_state::setup::{ImportOutcome, SetupStep, SetupUpdate};
+fn import_returns_to_the_repository_list_and_late_clones_never_launch() {
+    use heiko_ui_state::setup::{ImportOutcome, SetupUpdate};
     let mut ws = HeadlessWorkspace::new(ReplicaId::from_bytes([4; 16]));
     ws.apply(&HostUpdate::Catalog(Box::new(catalog())), 1);
-    ws.start_setup(SetupStep::Repos);
+    ws.navigate(Route::Repositories);
+    ws.pick_repos(&[]);
     ws.setup.update(SetupUpdate::Repos(vec![
         heiko_ui_plugin::forge::ForgeRepo {
             name: "org/web".parse().unwrap(),
@@ -281,7 +282,7 @@ fn onboarding_returns_to_the_regular_composer_and_late_clones_never_launch() {
     ]));
     ws.setup.toggle("org/web");
     let [WorkspaceEvent::Command(HostCommand::CloneRepo { request, .. })] =
-        ws.clone_selected(&[])[..]
+        ws.clone_selected()[..]
     else {
         panic!("expected a clone");
     };
@@ -295,13 +296,13 @@ fn onboarding_returns_to_the_regular_composer_and_late_clones_never_launch() {
     runner.state_mut().take_workspace_events();
     runner.settle();
     assert!(has_text_substr(&runner, "Fetching…"));
-    click_label(&mut runner, "Skip to app");
+    click_label(&mut runner, "Back to repositories");
     runner.state_mut().apply_host_update(&late, 4);
     runner.invalidate();
     runner.settle();
     assert_eq!(
         runner.state().with_workspace(|ws| ws.route().clone()),
-        Route::NewRun
+        Route::Repositories
     );
     assert!(!runner.state_mut().take_workspace_events().iter().any(
         |e| matches!(e, WorkspaceEvent::Command(HostCommand::NewRun { .. }))

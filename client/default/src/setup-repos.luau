@@ -11,11 +11,11 @@ type View = {
 	revision: string, count: number, start: number, rows: { Repository },
 	total_repositories: number, selected: number, unavailable_selected: number,
 	state: { kind: "idle" | "loading" | "empty" | "ready" } | { kind: "failed", message: string },
-	title: string, more: string?, submit: string, can_submit: boolean, can_skip: boolean,
+	more: string?, submit: string, can_submit: boolean,
 }
 
 local function render(repos: View, viewport: heiko.VirtualViewport?, compact: boolean, children: heiko.RootChildren): heiko.Piece
-	local header: { heiko.Piece } = { kit.heading(repos.title) }
+	local header: { heiko.Piece } = { kit.heading("Add a repository") }
 	local filter = children["native/setup-repository-filter"]
 	if filter then table.insert(header, filter) end
 	if repos.total_repositories > 0 or repos.state.kind == "ready" then
@@ -65,9 +65,6 @@ local function render(repos: View, viewport: heiko.VirtualViewport?, compact: bo
 	table.insert(footer, ui.style(ui.button(repos.submit, kit.dispatch({ kind = "setup_repos_submit" }), "clone"), { disabled = not repos.can_submit, variant = "primary" }))
 	if not repos.can_submit and repos.unavailable_selected > 0 then
 		table.insert(header, kit.caption("Review unavailable selections before cloning."))
-	end
-	if repos.can_skip then
-		table.insert(footer, ui.style(ui.button("Skip for now", kit.dispatch({ kind = "setup_repos_skip" }), "skip"), { variant = "ghost" }))
 	end
 	return ui.with_header(
 		ui.style(ui.stack(header), { spacing = "small", max_width = 640 }),

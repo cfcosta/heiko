@@ -41,7 +41,7 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 
 		publish_chatgpt(app, { sign_in = { state = "none" }, accounts = json.decode("[]") })
 		click(app, "Get started")
-		owner(app, 'Setup(Plugin { plugin: "heiko-chatgpt", step: "sign-in" })')
+		owner(app, 'Setup(Plugin(SetupPage { plugin: "heiko-chatgpt", step: "sign-in", at: Model }))')
 		app:assert_text("Connect heiko to ChatGPT")
 		app:take_events()
 

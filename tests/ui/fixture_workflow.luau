@@ -41,9 +41,9 @@ end
 local function setup(app, name)
 	if name == "welcome" or name == "setup" then
 		click(app, "Get started")
-		app:assert_route('Setup(Plugin { plugin: "heiko-chatgpt", step: "sign-in" })')
+		app:assert_route('Setup(Plugin(SetupPage { plugin: "heiko-chatgpt", step: "sign-in", at: Model }))')
 	elseif name == "ready" then
-		click(app, "Skip to app")
+		click(app, "Back to repositories")
 		app:assert_route("Inbox { done: false, item: None }")
 	elseif name == "repos" then
 		local before = selection(app)
@@ -58,10 +58,10 @@ local function setup(app, name)
 		app:assert_route("Inbox { done: false, item: None }")
 	elseif name == "github" or name == "github-signed-in" or name == "token" then
 		click(app, "Skip for now")
-		app:assert_route("Setup(Repos)")
+		app:assert_route("Inbox { done: false, item: None }")
 	else
 		click(app, "OpenRouter")
-		app:assert_route('Setup(Plugin { plugin: "heiko-openrouter", step: "sign-in" })')
+		app:assert_route('Setup(Plugin(SetupPage { plugin: "heiko-openrouter", step: "sign-in", at: Model }))')
 	end
 end
 

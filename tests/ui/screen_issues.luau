@@ -324,7 +324,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		local events = app:take_events()
 		t.equal(#events, 1)
 		local launch = events[1].NewRun
-		t.equal(launch.owner, "personal")
+		t.equal(launch.owner, nil, "a personal request cannot supply an agent identity")
 		t.equal(launch.issue, "is-14cd")
 		t.equal(type(launch.request), "string")
 

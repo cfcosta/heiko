@@ -22,12 +22,12 @@ local function roundTrip(app, phone, choice, switches)
 	app:take_events()
 	for _ = 1, switches do
 		click(app, "OpenRouter")
-		app:assert_route('Setup(Plugin { plugin: "heiko-openrouter", step: "sign-in" })')
+		app:assert_route('Setup(Plugin(SetupPage { plugin: "heiko-openrouter", step: "sign-in", at: Model }))')
 		quiet(app)
 		phone = not phone
 		if phone then app:phone() else app:desktop() end
 		click(app, "ChatGPT")
-		app:assert_route('Setup(Plugin { plugin: "heiko-chatgpt", step: "sign-in" })')
+		app:assert_route('Setup(Plugin(SetupPage { plugin: "heiko-chatgpt", step: "sign-in", at: Model }))')
 		app:assert_layout_clean()
 		quiet(app)
 	end

@@ -1,5 +1,4 @@
-local fixtures = require("fixtures")
--- Model just the user's draft per workspace. Never derive a destination or
+-- Model just the user's one personal draft. Never derive a destination or
 -- expected prompt from the UI under test.
 local t = require("heiko").test
 local ui = require("ui")
@@ -17,7 +16,7 @@ local function check(m)
 	for _, element in ipairs(m.app:elements()) do
 		if element.id == "composer-input" then text = element.text end
 	end
-	t.equal(text, m.drafts[m.owner] or "", "draft for " .. m.owner)
+	t.equal(text, m.draft or "", "personal draft after visiting " .. m.owner)
 	for _, event in ipairs(m.app:take_events()) do
 		if type(event) == "table" and event.NewRun then
 			error("unexpected launch in " .. m.owner)
@@ -44,29 +43,29 @@ local function append(m, text)
 	-- A center click can land inside a long draft, particularly on a
 	-- phone. Move to the end before modeling an append. Byte length is
 	-- an upper bound on the number of right presses even for Unicode.
-	local before = m.drafts[m.owner] or ""
+	local before = m.draft or ""
 	for _ = 1, #before do m.app:key("right") end
 	m.app:type(text)
-	m.drafts[m.owner] = before .. text
+	m.draft = before .. text
 end
 
 local function send(m)
 	click(m.app, "composer-submit")
 	local starts = ui.events(m.app, "NewRun")
 	t.equal(#starts, 1)
-	t.equal(starts[1].owner, if m.owner == "personal" then "personal" else fixtures.scope(m.owner))
-	t.equal(starts[1].prompt, m.drafts[m.owner])
-	m.drafts[m.owner] = nil
+	t.equal(starts[1].owner, nil, "a personal request cannot supply an agent identity")
+	t.equal(starts[1].prompt, m.draft)
+	m.draft = nil
 end
 
 local function start(app, phone)
 	if phone then app:phone() else app:desktop() end
 	app:open("new-run")
-	return { app = app, owner = owners[1], phone = phone, drafts = {} }
+	return { app = app, owner = owners[1], phone = phone }
 end
 
 for _, phone in ipairs({ false, true }) do
-	t.screen((phone and "phone" or "desktop") .. " owner workflow sends only the selected draft", function(app)
+	t.screen((phone and "phone" or "desktop") .. " personal draft survives visits to other trackers", function(app)
 		local m = start(app, phone)
 		for _, owner in ipairs(owners) do
 			if owner ~= m.owner then switch(m, owner) end
@@ -74,18 +73,14 @@ for _, phone in ipairs({ false, true }) do
 			append(m, "work for " .. owner)
 			check(m)
 		end
-		for _, owner in ipairs(owners) do
-			switch(m, owner)
-			check(m)
-			send(m)
-			check(m)
-		end
+		send(m)
+		check(m)
 		switch(m, owners[1])
 		check(m)
 	end)
 end
 
-t.screen_machine("owner workflow keeps drafts isolated across navigation", {
+t.screen_machine("personal composer keeps its one draft across navigation", {
 	init = function(draw, app)
 		return start(app, draw(g.booleans()))
 	end,
@@ -101,7 +96,7 @@ t.screen_machine("owner workflow keeps drafts isolated across navigation", {
 			switch(m, owner)
 		end,
 		send = function(m)
-			t.assume(m.drafts[m.owner] ~= nil)
+			t.assume(m.draft ~= nil)
 			send(m)
 		end,
 		resize = function(m)

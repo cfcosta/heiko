@@ -2,43 +2,29 @@ local t = require("heiko").test
 local ui = require("ui")
 local click, owner, quiet = ui.click, ui.assert_default_root, ui.quiet
 
--- The header names the active stage after the brand: "heiko Setup / <stage>".
-local function assert_stage(app, stage)
-	local elements = app:elements()
-	for index, element in ipairs(elements) do
-		if element.text == "/" then
-			t.equal(elements[index + 1].text, stage)
-			return
-		end
-	end
-	error("the setup header shows no active stage")
-end
-
 local function provider(app, package, step)
-	owner(app, string.format('Setup(Plugin { plugin: "%s", step: "%s" })', package, step))
+	owner(app, string.format('Setup(Plugin(SetupPage { plugin: "%s", step: "%s", at: Model }))', package, step))
 end
 
-t.screen("client_setup_steps shares Model progress while switching providers and keeps sign-in native", function(app)
+t.screen("client_setup_steps switches providers without opening the repository picker and keeps sign-in native", function(app)
 	for _, width in {390, 1440} do
 		app:fresh()
 		app:resize(width, 900)
 		app:open("client-setup-welcome")
 		owner(app)
-		app:assert_text("Coding agents on your repositories")
+		app:assert_text("Meet your team")
 		app:take_events()
 		click(app, "Get started")
 		if app:root().platform == "phone" then
-			app:assert_route("NewRun")
+			app:assert_route("Inbox { done: false, item: None }")
 			t.equal(#app:take_events(), 0)
 			quiet(app)
 		else
 			provider(app, "heiko-chatgpt", "sign-in")
-			assert_stage(app, "Model")
 			quiet(app)
 			for _ = 1, 2 do
 				click(app, "OpenRouter")
 				provider(app, "heiko-openrouter", "sign-in")
-				assert_stage(app, "Model")
 				app:assert_layout_clean()
 				quiet(app)
 				click(app, "ChatGPT")
@@ -65,12 +51,9 @@ t.screen("client_setup_steps shares Model progress while switching providers and
 			t.equal(events[1].PluginAct.action, { ["do"] = "cancel" })
 			click(app, "OpenRouter")
 			provider(app, "heiko-openrouter", "sign-in")
-			-- Skipping offers the next provider while none is signed in; past
-			-- the last one it reaches the next stage.
 			click(app, "Skip for now")
-			app:assert_route("Setup(Repos)")
-			owner(app)
-			for _, event in app:take_events() do t.equal(event, "RefreshRepos") end
+			owner(app, "Inbox { done: false, item: None }")
+			for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
 			quiet(app)
 		end
 	end
@@ -85,8 +68,7 @@ t.screen("client_setup_steps recovers from a removed step and leaves clipboard u
 		app:assert_text("This setup step is unavailable.")
 		quiet(app)
 		click(app, "Continue")
-		owner(app, "NewRun")
-		app:assert_text("Waiting for the workspace…")
+		owner(app, "Inbox { done: false, item: None }")
 		t.equal(ui.find_by_id(app, "composer-input"), nil)
 		t.equal(#app:take_events(), 0)
 		quiet(app)
@@ -95,7 +77,7 @@ t.screen("client_setup_steps recovers from a removed step and leaves clipboard u
 			app:assert_route("Setup(Repos)")
 			owner(app)
 			app:open("ready")
-			app:assert_route("Setup(Ready)")
+			app:assert_route("Setup(Cloning)")
 			owner(app)
 		end
 		if app:root().platform == "desktop" then

@@ -1,12 +1,11 @@
 //! Direct Luau dispatch handlers for Setup, Pairing, and Repositories screens.
 
 use heiko_ui_client::bridge::SetupCommand as SetupDispatchEvent;
-use heiko_ui_plugin::points::{SetupAt, SetupView};
 use heiko_ui_state::{
     pairing::{PairRequest, PairStep, PairingUpdate, Progress as PairProgress},
     route::Route,
     setup::{ReposState, SetupStep},
-    workspace::{SetupGoal, WorkspaceEvent, headless::PluginSetupStep},
+    workspace::WorkspaceEvent,
 };
 
 use crate::{
@@ -40,8 +39,8 @@ pub(super) fn apply(
         SetupDispatchEvent::SetupSkip => apply_setup_skip(state),
         SetupDispatchEvent::SetupCancel => {
             if state.with_workspace(|ws| {
-                matches!(ws.route(), Route::Setup(_))
-                    && ws.setup_goal == SetupGoal::AddRepositories
+                matches!(*ws.route(),Route::Setup(step) if step.is_import())
+
             }) {
                 state.update_workspace(|ws| ((), ws.leave_setup()));
             }
@@ -54,20 +53,11 @@ pub(super) fn apply(
             state.repos_expanded = !state.repos_expanded;
         }
         SetupDispatchEvent::SetupReposSubmit => apply_setup_repos_submit(state),
-        SetupDispatchEvent::SetupReposSkip => {
-            let can_skip = state.with_workspace(|ws| {
-                ws.route() == &Route::Setup(SetupStep::Repos)
-            });
-            if can_skip {
-                let steps = plugin_setup_meta(state);
-                state.update_workspace(|ws| ((), ws.skip_repos(&steps)));
-            }
-        }
         SetupDispatchEvent::SetupReadySkip => {
             if state.with_workspace(|ws| {
-                ws.route() == &Route::Setup(SetupStep::Ready)
+                ws.route() == &Route::Setup(SetupStep::Cloning)
             }) {
-                state.update_workspace(|ws| ((), ws.finish_setup()));
+                state.update_workspace(|ws| ((), ws.leave_setup()));
             }
         }
         SetupDispatchEvent::SetupReadyRetry { row } => {
@@ -146,69 +136,33 @@ pub(super) fn apply(
     }
 }
 
-fn setup_meta_from(
-    contributions: &[(SetupStep, SetupView)],
-) -> Vec<PluginSetupStep> {
-    contributions
+fn apply_setup_select(state: &mut RuneShellState, package: &str, step: &str) {
+    let pages = plugin_setup_meta(state);
+    if let Some(chosen) = pages
         .iter()
-        .map(|(step, view)| PluginSetupStep {
-            step: *step,
-            title: view.title.clone(),
-            at: view.at,
-            disabled: view.disabled.is_some(),
-        })
-        .collect()
-}
-
-fn apply_setup_select(
-    state: &mut RuneShellState,
-    target_package: &str,
-    target_step: &str,
-) {
-    let Route::Setup(current) = state.with_workspace(|ws| ws.route().clone())
-    else {
-        return;
-    };
-    let contributions = plugin_setup_steps(state);
-    let active_is_model = contributions
-        .iter()
-        .find(|(step, _)| *step == current)
-        .is_some_and(|(_, view)| view.at == SetupAt::Model);
-    if !active_is_model {
-        return;
+        .find(|s| s.page.plugin == package && s.page.step == step)
+    {
+        state.update_workspace(|ws| {
+            ((), ws.select_setup_step(chosen.page, &pages))
+        });
     }
-    let Some(chosen) = contributions.iter().find_map(|(step, view)| {
-        (view.at == SetupAt::Model
-            && view.disabled.is_none()
-            && matches!(
-                *step,
-                SetupStep::Plugin { plugin, step: id }
-                    if plugin == target_package && id == target_step
-            ))
-        .then_some(*step)
-    }) else {
-        return;
-    };
-    let meta = setup_meta_from(&contributions);
-    state.update_workspace(|ws| ((), ws.select_setup_step(chosen, &meta)));
 }
 
 fn apply_setup_skip(state: &mut RuneShellState) {
-    let Route::Setup(current @ SetupStep::Plugin { plugin, .. }) =
+    let Route::Setup(SetupStep::Plugin(page)) =
         state.with_workspace(|ws| ws.route().clone())
     else {
         return;
     };
-    let contributions = plugin_setup_steps(state);
-    let can_skip = contributions
-        .iter()
-        .find(|(step, view)| *step == current && view.disabled.is_none())
-        .is_none_or(|(_, view)| !view.required);
-    if !can_skip {
+    if plugin_setup_steps(state).iter().any(|(candidate, view)| {
+        *candidate == page && view.disabled.is_none() && view.required
+    }) {
         return;
     }
-    let meta = setup_meta_from(&contributions);
-    state.update_workspace(|ws| ((), ws.skip_plugin_setup_step(plugin, &meta)));
+    let pages = plugin_setup_meta(state);
+    state.update_workspace(|ws| {
+        ((), ws.skip_plugin_setup_step(page.plugin, &pages))
+    });
 }
 
 fn apply_setup_repos_toggle(state: &mut RuneShellState, row: &str) {
@@ -246,8 +200,7 @@ fn apply_setup_repos_retry(state: &mut RuneShellState) {
 }
 
 fn apply_setup_repos_submit(state: &mut RuneShellState) {
-    let steps = plugin_setup_meta(state);
-    state.update_workspace(|ws| ((), ws.clone_selected(&steps)));
+    state.update_workspace(|ws| ((), ws.clone_selected()));
 }
 
 fn apply_setup_ready_retry(state: &mut RuneShellState, row: &str) {
@@ -259,7 +212,7 @@ fn apply_setup_ready_retry(state: &mut RuneShellState, row: &str) {
             .find(|c| c.request.to_string() == row)
             .map(|c| c.request);
         let retry = request
-            .filter(|_| ws.route() == &Route::Setup(SetupStep::Ready))
+            .filter(|_| ws.route() == &Route::Setup(SetupStep::Cloning))
             .and_then(|request| ws.setup.retry_clone(request));
         ((), retry.into_iter().collect())
     });

@@ -103,7 +103,8 @@ fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
         ShellCommand::NavigateRoute { route } => {
             let steps: Vec<_> = crate::plugins::plugin_setup_meta(state)
                 .into_iter()
-                .map(|s| s.step)
+                .filter(|s| !s.disabled)
+                .map(|s| heiko_ui_state::setup::SetupStep::Plugin(s.page))
                 .collect();
             if let Ok(target) = Route::from_client(route, &steps) {
                 state.apply(ShellAction::Navigate(target));

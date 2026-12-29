@@ -18,7 +18,7 @@ local function seed_launch_reply(app, ask, id)
 	app:seed_run({
 		id = id,
 		title = "Settled " .. id,
-		owner = ask.owner,
+		owner = "personal",
 		model = ask.model.model,
 		prompt = ask.prompt,
 		request = ask.request,
@@ -52,7 +52,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:seed_run({
 				id = "peer-unknown",
 				title = "Peer run",
-				owner = ask_a.owner,
+				owner = "personal",
 				model = ask_a.model.model,
 				prompt = ask_a.prompt,
 				request = "91659c8f-532e-4ee4-bb73-e4497bb2f888",

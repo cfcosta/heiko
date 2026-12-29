@@ -187,7 +187,7 @@ end
 -- The host's answer to a New run request: the run it asked for.
 function fixtures.answer_new_run(app, ask)
 	app:seed_run({
-		id = "reply-" .. ask.prompt, title = ask.prompt, owner = ask.owner, checkout = ask.checkout,
+		id = "reply-" .. ask.prompt, title = ask.prompt, owner = "personal", checkout = ask.checkout,
 		model = ask.model.model, prompt = ask.prompt, request = ask.request,
 	})
 end

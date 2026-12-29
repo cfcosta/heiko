@@ -20,10 +20,10 @@ t.screen("client_setup_ready retries the exact clone without scheduling a run", 
 		ui.assert_not_hittable(app, "Retry clone")
 		app:assert_text("Fetching…")
 		app:assert_text("Cloned")
-		ui.click(app, "Skip to app")
+		ui.click(app, "Back to repositories")
 		checkout.complete(app, retry, "Added")
 		checkout.complete(app, retry, "Failed")
-		app:assert_route("NewRun")
+		app:assert_route("Inbox { done: false, item: None }")
 		t.equal(app:take_events(), {})
 	end
 end)

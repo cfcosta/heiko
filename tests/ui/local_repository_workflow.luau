@@ -163,7 +163,7 @@ for _, phone in ipairs({false, true}) do
 		click(app, "Clone 1 repository")
 		local checkout = require("checkout")
 		local first = checkout.requests(app, {"team/client-lib"})["team/client-lib"]
-		app:assert_route("Setup(Ready)")
+		app:assert_route("Setup(Cloning)")
 		app:assert_text("Fetching…")
 		checkout.complete(app, first, "Failed")
 		click(app, "Retry clone")

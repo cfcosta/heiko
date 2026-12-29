@@ -10,8 +10,6 @@ local kit = require("./ui-kit")
 type Step = { kind: "welcome" | "repos" | "ready" } | { kind: "plugin", package: string, step: string }
 type View = {
 	current: Step,
-	stages: { string },
-	active_stage: number?,
 	providers: { { step: Step, label: string, disabled: string? } },
 	cancel: string?, skip: string?, slot: string?,
 }
@@ -37,55 +35,15 @@ local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigat
 	local setup_repos = window.state.setup_repos
 	local compact = window.viewport.width < 720
 
-	local active_stage_name: string? = nil
-	local progress: {heiko.Piece} = {}
-	for index, stage in setup_view.stages do
-		local active = setup_view.active_stage == index
-		if active then
-			active_stage_name = stage
-		end
-		-- A phone header has no room for the stepper: the brand names the
-		-- active stage and the count below places it.
-		if not compact then
-			table.insert(
-				progress,
-				ui.style(
-					ui.row({
-						ui.badge(tostring(index), active),
-						ui.style(ui.text(stage), {
-							text = if active then "body" else "caption",
-						}),
-					}),
-					{ spacing = "small", align = "center" }
-				)
-			)
-		end
+	local header_items = {kit.heading("Heiko")}
+	local cancel = kit.non_empty(setup_view.cancel)
+	if cancel then
+		table.insert(header_items, ui.style(
+			ui.button(cancel, kit.dispatch({ kind = "setup_cancel" }), "setup-cancel"),
+			{ variant = "ghost" }
+		))
 	end
-	if compact and type(setup_view.active_stage) == "number" then
-		local active_stage: number = setup_view.active_stage
-		local stage_count: number = #setup_view.stages
-		table.insert(progress, kit.caption(string.format("%d of %d", active_stage, stage_count)))
-	end
-	local cancel_label = kit.non_empty(setup_view.cancel)
-	if cancel_label then
-		table.insert(progress, ui.style(ui.button(cancel_label, kit.dispatch({kind = "setup_cancel"}), "setup-cancel"), { variant = "ghost" }))
-	end
-
-	local brand_parts: { heiko.Piece } = {
-		kit.heading("heiko"),
-		kit.caption("Setup"),
-	}
-	if active_stage_name ~= nil then
-		table.insert(brand_parts, kit.caption("/"))
-		table.insert(brand_parts, kit.body(active_stage_name))
-	end
-	local header = ui.style(
-		ui.row({
-			ui.style(ui.row(brand_parts), { spacing = "small", align = "center" }),
-			ui.style(ui.row(progress), { spacing = "normal", align = "center" }),
-		}),
-		{ justify = "between", align = "center", spacing = "normal" }
-	)
+	local header = ui.style(ui.row(header_items), { justify = "between", align = "center" })
 
 	if setup_ready then
 		return ui.with_header(header, ready.render(setup_ready, window.virtual_lists["setup-clones"]))
@@ -96,31 +54,13 @@ local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigat
 	if setup_view.current.kind == "welcome" then
 		local welcome_column = ui.style(
 			ui.stack({
-				kit.title("Coding agents on your repositories"),
-				ui.style(
-					ui.text("Give agents work, review changes and open pull requests."),
-					{ text = "body" }
-				),
-				ui.style(
-					ui.stack({
-						ui.style(
-							ui.row({
-								kit.caption("Three steps"),
-								kit.caption("about a minute"),
-							}),
-							{ justify = "between", align = "center" }
-						),
-						ui.style(
-							ui.stack({
-								welcome_step("1", "Connect a provider", "Runs use your configured model plan."),
-								welcome_step("2", "Connect a forge", "Clone what you pick, open pull requests."),
-								welcome_step("3", "Pick repositories", "Cloned into heiko's storage, with every turn versioned."),
-							}),
-							{ spacing = "none" }
-						),
-					}),
-					{ spacing = "small" }
-				),
+				kit.title("Meet your team"),
+				kit.body("Give an agent a job to keep doing. Your team can share work, follow up and build apps you can use here."),
+				kit.stack({
+					welcome_step("1", "Connect a model", "Sign in with an account for your team to use."),
+					welcome_step("2", "Create your first agent", "Choose a name, a responsibility and what the agent can access."),
+					welcome_step("3", "Give it work", "Try “Track our customers and remind me who needs a follow-up each morning.”"),
+				}, "small"),
 				ui.style(
 					ui.row({
 						ui.style(

@@ -22,13 +22,13 @@ t.screen("client_setup_ownership_empty_home_providers_repos_to_ready", function(
 	app:root()
 	app:assert_layout_clean()
 
-	-- Verify Ready -> Skip to app transitions cleanly to Inbox.
+	-- Verify Ready -> Back to repositories transitions cleanly to Inbox.
 	app:open("ready")
 	app:take_events()
-	app:assert_route("Setup(Ready)")
+	app:assert_route("Setup(Cloning)")
 	app:root()
 	app:assert_layout_clean()
-	ui.click(app, "Skip to app")
+	ui.click(app, "Back to repositories")
 	app:assert_route("Inbox { done: false, item: None }")
 	app:root()
 

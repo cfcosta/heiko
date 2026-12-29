@@ -24,8 +24,8 @@ use heiko_ui_state::{
     pairing::{PairStep, Progress as PairProgress},
     route::Route,
     run_display::RunDisplay,
-    setup::{CloneState, ReposState, SetupStep, Stage},
-    workspace::{SetupGoal, headless::HeadlessWorkspace},
+    setup::{CloneState, ReposState, SetupPage, SetupStep},
+    workspace::headless::HeadlessWorkspace,
 };
 use serde_json::{Map, Value};
 
@@ -69,11 +69,13 @@ fn step_ref(step: SetupStep) -> SetupStepRef {
     match step {
         SetupStep::Welcome => SetupStepRef::Welcome,
         SetupStep::Repos => SetupStepRef::Repos,
-        SetupStep::Ready => SetupStepRef::Ready,
-        SetupStep::Plugin { plugin, step } => SetupStepRef::Plugin {
-            package: plugin,
-            step,
-        },
+        SetupStep::Cloning => SetupStepRef::Ready,
+        SetupStep::Plugin(SetupPage { plugin, step, .. }) => {
+            SetupStepRef::Plugin {
+                package: plugin,
+                step,
+            }
+        }
     }
 }
 
@@ -82,14 +84,9 @@ fn capture_setup(state: &RuneShellState, route: &Route) -> Option<SetupState> {
         return None;
     };
     let contributions = plugin_setup_steps(state);
-    let stages = Stage::all(
-        contributions
-            .iter()
-            .map(|(step, view)| (*step, view.title.clone(), view.at)),
-    );
     let active = contributions
         .iter()
-        .find(|(step, _)| *step == current)
+        .find(|(page, _)| SetupStep::Plugin(*page) == current)
         .map(|(_, view)| view);
     let providers: Vec<SetupProviderChoice> =
         if active.is_some_and(|view| view.at == SetupAt::Model) {
@@ -97,7 +94,7 @@ fn capture_setup(state: &RuneShellState, route: &Route) -> Option<SetupState> {
                 .iter()
                 .filter(|(_, view)| view.at == SetupAt::Model)
                 .map(|(step, view)| SetupProviderChoice {
-                    step: step_ref(*step),
+                    step: step_ref(SetupStep::Plugin(*step)),
                     label: provider_name(view).to_owned(),
                     disabled: view.disabled.clone(),
                 })
@@ -107,27 +104,19 @@ fn capture_setup(state: &RuneShellState, route: &Route) -> Option<SetupState> {
         };
     let provider = active.filter(|view| view.disabled.is_none());
     let skip = match (&current, provider) {
-        (SetupStep::Plugin { .. }, None) => Some("Continue"),
-        (SetupStep::Plugin { .. }, Some(view)) if !view.required => {
+        (SetupStep::Plugin(_), None) => Some("Continue"),
+        (SetupStep::Plugin(_), Some(view)) if !view.required => {
             Some("Skip for now")
         }
         _ => None,
     };
-    let cancel = state.with_workspace(|ws| {
-        (ws.setup_goal == SetupGoal::AddRepositories
-            && current != SetupStep::Ready)
-            .then_some("Cancel")
-    });
-    let active_stage = current.stage(&stages).map(|index| index + 1);
-    let stage_names: Vec<String> =
-        stages.into_iter().map(|stage| stage.name).collect();
     Some(SetupState {
         current: step_ref(current),
         revision: state.setup_revision.to_string(),
-        active_stage,
-        stages: stage_names,
+
         providers,
-        cancel,
+        cancel: (current.is_import() && current != SetupStep::Cloning)
+            .then_some("Cancel"),
         skip,
         slot: provider.map(|_| SETUP_PROVIDER_SLOT),
     })
@@ -187,23 +176,18 @@ fn capture_setup_repos(
         total_repositories: total,
         selected: selected.len(),
         unavailable_selected,
-        title: if workspace.setup_goal == SetupGoal::AddRepositories {
-            "Add a repository"
-        } else {
-            "Pick repositories"
-        },
+
         state: fetch_state,
         more,
         submit,
         can_submit: workspace.setup.can_clone(),
-        can_skip: workspace.setup_goal == SetupGoal::Onboarding,
     })
 }
 
 fn capture_setup_ready(
     workspace: &HeadlessWorkspace,
 ) -> Option<SetupReadyState> {
-    if workspace.route() != &Route::Setup(SetupStep::Ready) {
+    if workspace.route() != &Route::Setup(SetupStep::Cloning) {
         return None;
     }
     let clones = workspace
@@ -223,11 +207,6 @@ fn capture_setup_ready(
     Some(SetupReadyState {
         count: clones.len(),
         clone_revision: digest(&clones),
-        exit_label: if workspace.setup_goal == SetupGoal::AddRepositories {
-            "Back to repositories"
-        } else {
-            "Skip to app"
-        },
         start: 0,
         clones,
     })

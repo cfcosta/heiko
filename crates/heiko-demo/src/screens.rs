@@ -134,10 +134,11 @@ pub static SCREENS: &[(&str, Screen)] = &[
     ("memory-import-setup", |ws, _| {
         setup_at(
             ws,
-            SetupStep::Plugin {
+            SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
                 plugin: heiko_luau_plugins::NAME,
                 step: MEMORY_STEP,
-            },
+                at: heiko_ui_plugin::points::SetupAt::Extension,
+            }),
         );
     }),
     ("memory-import-banner", |ws, _| {
@@ -267,7 +268,7 @@ pub static SCREENS: &[(&str, Screen)] = &[
         )
     }),
     ("repos", |ws, _| setup_at(ws, SetupStep::Repos)),
-    ("ready", |ws, _| setup_at(ws, SetupStep::Ready)),
+    ("ready", |ws, _| setup_at(ws, SetupStep::Cloning)),
     // Pairing & Phones
     ("pair", |ws, _| pair_at(ws, PairStep::Welcome)),
     ("pair-scan", |ws, _| pair_at(ws, PairStep::Scan)),

@@ -19,7 +19,6 @@ use heiko_ui_state::{
     view::{Item, RunView},
     workspace::{
         HostCommand,
-        SetupGoal,
         WorkspaceEvent,
         headless::{BACK_STACK_DEPTH, HeadlessWorkspace, PluginSetupStep},
     },
@@ -168,6 +167,7 @@ impl NavigationModel {
                 .unwrap()
         };
         let screen_matches = match &self.route {
+            Route::NewRun => id == OwnerId::Personal,
             Route::Run(run_id) => {
                 (run_id.0.as_ref() == "r-1" && id == OwnerId::Personal)
                     || (run_id.0.as_ref() == "r-2"
@@ -274,34 +274,18 @@ const SYNTHETIC_AFTERS: [(&str, &str); 2] =
 
 fn draw_plugin_steps(tc: &TestCase) -> Vec<PluginSetupStep> {
     let mut steps = Vec::new();
-    for &(plugin, step) in &SYNTHETIC_MODELS {
-        if tc.draw(gs::booleans()) {
-            steps.push(PluginSetupStep {
-                step: SetupStep::Plugin { plugin, step },
-                title: format!("Title {plugin}"),
-                at: SetupAt::Model,
-                disabled: tc.draw(gs::booleans()),
-            });
-        }
-    }
-    for &(plugin, step) in &SYNTHETIC_FORGES {
-        if tc.draw(gs::booleans()) {
-            steps.push(PluginSetupStep {
-                step: SetupStep::Plugin { plugin, step },
-                title: format!("Title {plugin}"),
-                at: SetupAt::BeforeRepositories,
-                disabled: tc.draw(gs::booleans()),
-            });
-        }
-    }
-    for &(plugin, step) in &SYNTHETIC_AFTERS {
-        if tc.draw(gs::booleans()) {
-            steps.push(PluginSetupStep {
-                step: SetupStep::Plugin { plugin, step },
-                title: format!("Title {plugin}"),
-                at: SetupAt::AfterRepositories,
-                disabled: tc.draw(gs::booleans()),
-            });
+    for (pages, at) in [
+        (&SYNTHETIC_MODELS[..], SetupAt::Model),
+        (&SYNTHETIC_FORGES[..], SetupAt::Forge),
+        (&SYNTHETIC_AFTERS[..], SetupAt::Extension),
+    ] {
+        for &(plugin, step) in pages {
+            if tc.draw(gs::booleans()) {
+                steps.push(PluginSetupStep {
+                    page: heiko_ui_state::setup::SetupPage { plugin, step, at },
+                    disabled: tc.draw(gs::booleans()),
+                });
+            }
         }
     }
     steps
@@ -310,7 +294,7 @@ fn draw_plugin_steps(tc: &TestCase) -> Vec<PluginSetupStep> {
 struct OnboardingModel {
     ws: HeadlessWorkspace,
     plugin_steps: Vec<PluginSetupStep>,
-    provider_signed_in: bool,
+    import_requested: bool,
 }
 
 impl OnboardingModel {
@@ -334,7 +318,7 @@ impl OnboardingModel {
         Self {
             ws,
             plugin_steps,
-            provider_signed_in: false,
+            import_requested: false,
         }
     }
 }
@@ -347,14 +331,10 @@ impl OnboardingModel {
             Route::Setup(SetupStep::Welcome) => {
                 self.ws.start_setup_steps(&self.plugin_steps)
             }
-            Route::Setup(SetupStep::Plugin { plugin, .. }) => {
+            Route::Setup(SetupStep::Plugin(page)) => {
+                let plugin = page.plugin;
                 if tc.draw(gs::booleans()) {
-                    let is_model = self.plugin_steps.iter().any(|s| {
-                        matches!(s.step, SetupStep::Plugin { plugin: p, .. } if p == plugin)
-                            && s.at == SetupAt::Model
-                    });
-                    if is_model {
-                        self.provider_signed_in = true;
+                    if page.at == SetupAt::Model {
                         self.ws.synced.catalog.models.access.signed_in = true;
                     }
                     self.ws.plugin_setup_step_done(plugin, &self.plugin_steps)
@@ -362,14 +342,12 @@ impl OnboardingModel {
                     self.ws.skip_plugin_setup_step(plugin, &self.plugin_steps)
                 }
             }
-            Route::Setup(SetupStep::Repos) => {
-                if tc.draw(gs::booleans()) {
-                    self.ws.clone_selected(&self.plugin_steps)
-                } else {
-                    self.ws.skip_repos(&self.plugin_steps)
-                }
+            Route::Setup(SetupStep::Repos) if tc.draw(gs::booleans()) => {
+                self.ws.clone_selected()
             }
-            Route::Setup(SetupStep::Ready) => self.ws.finish_setup(),
+            Route::Setup(SetupStep::Repos | SetupStep::Cloning) => {
+                self.ws.leave_setup()
+            }
             _ => Vec::new(),
         };
     }
@@ -377,7 +355,7 @@ impl OnboardingModel {
     #[rule(weight = 2)]
     fn forge_signs_in(&mut self, _tc: TestCase) {
         self.ws.synced.catalog.pull_requests = true;
-        self.ws.forge_signed_in(&self.plugin_steps);
+        self.ws.forge_signed_in();
     }
 
     #[rule(weight = 2)]
@@ -388,10 +366,10 @@ impl OnboardingModel {
         let idx = tc.draw(
             gs::integers::<usize>().max_value(self.plugin_steps.len() - 1),
         );
-        let target = self.plugin_steps[idx].clone();
+        let target = self.plugin_steps[idx];
         let stack_before = self.ws.back_stack().cloned().collect::<Vec<_>>();
         let route_before = self.ws.route().clone();
-        self.ws.select_setup_step(target.step, &self.plugin_steps);
+        self.ws.select_setup_step(target.page, &self.plugin_steps);
         // Switching tabs never pushes onto the back stack, and disabled steps
         // are never entered.
         assert_eq!(
@@ -415,7 +393,7 @@ impl OnboardingModel {
         };
         self.ws.setup.toggle(name);
         if self.ws.setup.selected().next().is_none() {
-            assert!(self.ws.clone_selected(&self.plugin_steps).is_empty());
+            assert!(self.ws.clone_selected().is_empty());
             assert_eq!(self.ws.route(), &Route::Setup(SetupStep::Repos));
         }
     }
@@ -429,6 +407,7 @@ impl OnboardingModel {
                 self.ws.leave_setup()
             }
         } else {
+            self.import_requested = true;
             self.ws.pick_repos(&self.plugin_steps)
         };
     }
@@ -436,13 +415,14 @@ impl OnboardingModel {
     #[invariant(always_run)]
     fn onboarding_never_enters_disabled_steps(&self, _tc: TestCase) {
         if let Route::Setup(step) = *self.ws.route() {
-            let disabled = self
-                .plugin_steps
-                .iter()
-                .any(|s| s.step == step && s.disabled);
-            assert!(!disabled, "onboarding landed on disabled step {step:?}");
-        } else {
-            assert_eq!(self.ws.setup_goal, SetupGoal::Onboarding);
+            assert_eq!(step.is_import(), self.import_requested);
+            if let SetupStep::Plugin(page) = step {
+                assert!(
+                    self.plugin_steps
+                        .iter()
+                        .any(|s| s.page == page && !s.disabled)
+                );
+            }
         }
     }
 }

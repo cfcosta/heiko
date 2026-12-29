@@ -30,19 +30,14 @@ pub struct AtSetup;
 
 impl PointCx for AtSetup {}
 
-/// Where a plugin's step sits in first-run setup ([`SETUP`]): first,
-/// or around the Repositories step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// A forge is connected on demand. Other setup pages run at first launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SetupAt {
-    /// First: connecting heiko to a model, which what follows runs on
-    /// (the provider's sign-in, ADR 0045).
     Model,
-    /// Before the person picks repositories: a sign-in the list of
-    /// repositories comes from.
-    BeforeRepositories,
-    /// Once the repositories are picked, before Ready.
+    Forge,
     #[default]
-    AfterRepositories,
+    Extension,
 }
 
 /// A plugin's step in first-run setup ([`SETUP`]).

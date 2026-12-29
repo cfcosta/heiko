@@ -66,9 +66,9 @@ local t = heiko.test
 t.screen("example", function(app)
 	app:phone()
 	app:open("ready")
-	app:assert_visible("Skip to app")
+	app:assert_visible("Back to repositories")
 	app:assert_layout_clean()
-	app:click("Skip to app")
+	app:click("Back to repositories")
 	t.equal(app:route(), "Inbox { done: false, item: None }")
 end)
 ```
@@ -187,10 +187,9 @@ generated cases per machine. Its seed is the GitHub run ID. To repeat a
 night locally use the same revision, the runner built above and the logged
 seed in `target/release/heiko-plugin test tests/ui --filter workflow --cases 100 --timeout 600 --seed <run-id>`.
 
-[project_workflow.luau](project_workflow.luau) keeps one expected draft per
-project, independently of the rendered text. It checks the desktop sidebar
-and phone search paths, verifies each submitted project and prompt, then
-returns to the first project to check the sent draft was cleared.
+[Personal drafts](personal_workflow.luau) tracks the draft while the user
+visits agents on desktop and phone. Only an explicit submit can start work.
+The request carries the text and has no agent identity.
 
 [fixture_workflow.luau](fixture_workflow.luau) assigns each registered demo
 fixture to a route family. Both viewports exercise search, cancellation and
@@ -198,10 +197,10 @@ submission or the corresponding onboarding action. Add new fixtures to the
 family table. [fault_workflow.luau](fault_workflow.luau) injects unrelated
 and matching shipping failures and repeated repository fetch failures.
 
-[Run entry](run_entry_workflow.luau) checks project inheritance across
-five entry paths and a failed request arriving during typing elsewhere.
-[Onboarding](onboarding_workflow.luau) varies clone completion order,
-retry, Skip and keyboard submission. [Model retries](model_workflow.luau)
+[Run entry](run_entry_workflow.luau) checks that personal requests stay
+personal after visiting agent sessions through five entry paths.
+[Import](onboarding_workflow.luau) varies clone completion order, early
+exits and late replies. [Model retries](model_workflow.luau)
 check the original model and effort after a default change.
 [Plugin workflows](plugin_workflow.luau) exercise agent configuration,
 failed creation, retry and delayed scheduling.

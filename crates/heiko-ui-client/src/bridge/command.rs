@@ -235,7 +235,6 @@ pub enum SetupCommand {
     SetupReposRetry,
     SetupReposMore,
     SetupReposSubmit,
-    SetupReposSkip,
     SetupReadySkip,
     SetupReadyRetry { row: String },
     PairFlowScan,

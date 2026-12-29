@@ -14,9 +14,9 @@ t.screen("failed repo fetch can retry and skip", function(app)
 	local events = app:take_events()
 	t.equal(events[1], "RefreshRepos", "clicking Try again emits RefreshRepos")
 
-	app:click("Skip for now")
+	app:click("Cancel")
 	local route = app:route()
-	t.equal(route ~= "Setup(Repos)", true, "Skip for now leaves the Repos step")
+	t.equal(route ~= "Setup(Repos)", true, "Cancel leaves the Repos step")
 end)
 
 t.screen("a filtered repository list keeps the hidden selection", function(app)
@@ -30,10 +30,10 @@ t.screen("a filtered repository list keeps the hidden selection", function(app)
 	app:assert_layout_clean()
 	require("ui").click(app, "Clone 2 repositories")
 	require("checkout").requests(app, {"cfcosta/heiko-agent", "cfcosta/docbert"})
-	app:assert_route("Setup(Ready)")
+	app:assert_route("Setup(Cloning)")
 end)
 
-t.screen("onboarding advances from welcome through model and github skip to repos", function(app)
+t.screen("first launch connects a model and GitHub remains optional", function(app)
 	app:desktop()
 	app:open("welcome")
 	app:click("Get started")
@@ -45,16 +45,11 @@ t.screen("onboarding advances from welcome through model and github skip to repo
 	app:assert_text("ChatGPT")
 	app:assert_layout_clean()
 
-	-- GitHub step is optional: clicking Skip for now advances to Setup(Repos).
+	-- Skipping GitHub cancels an import.
 	app:open("github")
 	app:assert_visible("Skip for now")
 	app:click("Skip for now")
-	local after_github = app:route()
-	t.equal(
-		after_github ~= 'Setup(Plugin { plugin: "heiko-luau-plugins", step: "heiko-github/sign-in" })',
-		true,
-		"Skip for now leaves GitHub step, got: " .. after_github
-	)
+	app:assert_route("Inbox { done: false, item: None }")
 	app:assert_layout_clean()
 end)
 
@@ -79,7 +74,7 @@ t.screen("onboarding welcome advances to model setup and renders plugin steps", 
 
 	app:open("repos")
 	app:assert_layout_clean()
-	app:assert_visible("Skip for now")
+	app:assert_visible("Cancel")
 
 	app:open("ready")
 	app:assert_layout_clean()

@@ -1,4 +1,3 @@
-local fixtures = require("fixtures")
 local t = require("heiko").test
 local ui = require("ui")
 local g = t.gen
@@ -60,21 +59,21 @@ t.screen_machine("slash toolbar preserves drafts across dismissal, resize and ow
 		local phone = draw(g.booleans())
 		if phone then app:phone() else app:desktop() end
 		app:open("new-run")
-		return { app = app, phone = phone, owner = "personal", drafts = {}, open = false }
+		return { app = app, phone = phone, owner = "personal", open = false }
 	end,
 	steps = 12,
 	invariant = function(m)
 		m.app:assert_route("NewRun")
-		t.equal(element(m.app, "composer-input").text, m.drafts[m.owner] or "")
+		t.equal(element(m.app, "composer-input").text, m.draft or "")
 		t.equal(element(m.app, "slash-popover") ~= nil, m.open)
 	end,
 	rules = {
 		edit = function(m, draw)
-			t.assume(not m.open and m.drafts[m.owner] == nil)
+			t.assume(not m.open and m.draft == nil)
 			local value = draw(g.sampled_from({ "work", "café", "ação" }))
 			m.app:click("composer-input")
 			m.app:type(value)
-			m.drafts[m.owner] = value
+			m.draft = value
 		end,
 		toggle = function(m)
 			m.app:take_events()
@@ -95,14 +94,14 @@ t.screen_machine("slash toolbar preserves drafts across dismissal, resize and ow
 			choose_owner(m, m.owner == "personal" and "docbert" or "personal")
 		end,
 		submit = function(m)
-			t.assume(not m.open and m.drafts[m.owner] ~= nil)
+			t.assume(not m.open and m.draft ~= nil)
 			m.app:take_events()
 			m.app:click("composer-submit")
 			local launches = ui.events(m.app, "NewRun")
 			t.equal(#launches, 1)
-			t.equal(launches[1].prompt, m.drafts[m.owner])
-			t.equal(launches[1].owner, if m.owner == "personal" then "personal" else fixtures.scope(m.owner))
-			m.drafts[m.owner] = nil
+			t.equal(launches[1].prompt, m.draft)
+			t.equal(launches[1].owner, nil, "a personal request cannot supply an agent identity")
+			m.draft = nil
 		end,
 	},
 }, { cases = 12 })

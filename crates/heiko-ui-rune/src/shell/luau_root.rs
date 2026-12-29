@@ -1984,7 +1984,9 @@ fn apply_navigation_effect(state: &mut RuneShellState, effect: &Effect) {
             let setup: Vec<_> = crate::plugins::plugin_setup_meta(state)
                 .into_iter()
                 .filter(|entry| !entry.disabled)
-                .map(|entry| entry.step)
+                .map(|entry| {
+                    heiko_ui_state::setup::SetupStep::Plugin(entry.page)
+                })
                 .collect();
             if let Ok(target) = StateRoute::from_client(route.clone(), &setup) {
                 state.navigate_workspace(target);

@@ -390,13 +390,15 @@ impl From<&Route> for client::Route {
                 step: match step {
                     SetupStep::Welcome => client::SetupStep::Welcome,
                     SetupStep::Repos => client::SetupStep::Repos,
-                    SetupStep::Ready => client::SetupStep::Ready,
-                    SetupStep::Plugin { plugin, step } => {
-                        client::SetupStep::Plugin {
-                            package: PackageId::new(*plugin),
-                            step: (*step).to_owned(),
-                        }
-                    }
+                    SetupStep::Cloning => client::SetupStep::Ready,
+                    SetupStep::Plugin(crate::setup::SetupPage {
+                        plugin,
+                        step,
+                        ..
+                    }) => client::SetupStep::Plugin {
+                        package: PackageId::new(*plugin),
+                        step: (*step).to_owned(),
+                    },
                 },
             },
             Route::Pair(step) => Self::Pair {
@@ -490,12 +492,12 @@ impl Route {
             client::Route::Setup { step } => Self::Setup(match step {
                 client::SetupStep::Welcome => SetupStep::Welcome,
                 client::SetupStep::Repos => SetupStep::Repos,
-                client::SetupStep::Ready => SetupStep::Ready,
+                client::SetupStep::Ready => SetupStep::Cloning,
                 client::SetupStep::Plugin { package, step } => {
                     id(package.as_str(), "step.package")?;
                     id(&step, "step.step")?;
                     setup.iter().copied().find(|entry| {
-                        matches!(entry, SetupStep::Plugin { plugin, step: name } if *plugin == package.as_str() && *name == step)
+                        matches!(entry, SetupStep::Plugin(crate::setup::SetupPage { plugin, step: name,.. }) if *plugin == package.as_str() && *name == step)
                     }).ok_or_else(|| ContractError {
                         path: "step.step".to_owned(),
                         message: "unknown plugin setup step".to_owned(),
@@ -568,14 +570,16 @@ mod tests {
     use super::*;
 
     const KNOWN: &[SetupStep] = &[
-        SetupStep::Plugin {
+        SetupStep::Plugin(crate::setup::SetupPage {
             plugin: "forge",
             step: "sign-in",
-        },
-        SetupStep::Plugin {
+            at: heiko_ui_plugin::points::SetupAt::Forge,
+        }),
+        SetupStep::Plugin(crate::setup::SetupPage {
             plugin: "other",
             step: "sign-in",
-        },
+            at: heiko_ui_plugin::points::SetupAt::Forge,
+        }),
     ];
 
     #[hegel::test(test_cases = 32)]
@@ -616,7 +620,7 @@ mod tests {
             },
         ];
         routes.extend(
-            [SetupStep::Welcome, SetupStep::Repos, SetupStep::Ready]
+            [SetupStep::Welcome, SetupStep::Repos, SetupStep::Cloning]
                 .into_iter()
                 .chain(KNOWN.iter().copied())
                 .map(Route::Setup),

@@ -34,7 +34,7 @@ function checkout.pick_pair(app)
 	ui.click(app, "team/api")
 	ui.click(app, "team/web")
 	ui.click(app, "Clone 2 repositories")
-	ui.assert_default_root(app, "Setup(Ready)")
+	ui.assert_default_root(app, "Setup(Cloning)")
 	return checkout.requests(app, {"team/api", "team/web"})
 end
 

@@ -317,12 +317,6 @@ impl HostCommand {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SetupGoal {
-    Onboarding,
-    AddRepositories,
-}
-
 #[derive(
     Debug,
     Clone,

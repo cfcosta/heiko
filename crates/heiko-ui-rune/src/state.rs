@@ -605,19 +605,11 @@ impl RuneShellState {
             self.select_owner(owner);
         }
         match update {
-            // If the forge just signed in during a BeforeRepositories plugin
-            // step, advance onboarding to the Repos step automatically.
             HostUpdate::Catalog(_) => {
-                let steps = crate::plugins::plugin_setup_meta(self);
-                let forge_events = {
-                    let mut ws = self.lock_workspace();
-                    if ws.synced.catalog.pull_requests {
-                        ws.forge_signed_in(&steps)
-                    } else {
-                        Vec::new()
-                    }
-                };
-                events.extend(forge_events);
+                let mut ws = self.lock_workspace();
+                if ws.synced.catalog.pull_requests {
+                    events.extend(ws.forge_signed_in());
+                }
             }
             HostUpdate::PluginReply {
                 plugin,

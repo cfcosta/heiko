@@ -66,7 +66,7 @@ t.screen("client_setup_repos preserves filter and exact picks through a failed f
 	end
 end)
 
-t.screen("client_setup_repos can remove an unavailable choice and skip through the existing transition", function(app)
+t.screen("client_setup_repos can remove an unavailable choice and cancel the import", function(app)
 	app:fresh()
 	app:resize(390, 844)
 	app:open("client-setup-repos")
@@ -81,7 +81,7 @@ t.screen("client_setup_repos can remove an unavailable choice and skip through t
 	click(app, "team/alpha")
 	unavailable(app, "team/alpha")
 	t.equal(#app:take_events(), 0)
-	click(app, "Skip for now")
+	click(app, "Cancel")
 	t.equal(app:route() ~= "Setup(Repos)", true)
 	t.equal(#app:take_events(), 0)
 end)

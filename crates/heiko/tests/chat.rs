@@ -112,10 +112,11 @@ fn chatgpt_setup_opens_the_same_authorization_page_on_retry() {
     let mut ui = HostScreen::new(
         host,
         events,
-        Route::Setup(SetupStep::Plugin {
+        Route::Setup(SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
             plugin: heiko_chatgpt::NAME,
             step: "sign-in",
-        }),
+            at: heiko_ui_plugin::points::SetupAt::Model,
+        })),
     );
     click_button(&mut ui.screen, "Continue with ChatGPT →");
     let url = ui.wait_for(|_, output| match output {

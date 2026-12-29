@@ -121,7 +121,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			click_row(app, "beta · #99", "Shared run title", min_x)
 			app:assert_route('Run(RunId("beta-idle"))')
 
-			-- Navigating to NewRun inherits the opened run's owner (beta).
+			-- A new request always returns to the personal workspace.
 			if mode == "desktop" then click_button(app, "More") end
 			click_button(app, "New run")
 			app:assert_route("NewRun")
@@ -130,7 +130,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			ui.click(app, "composer-submit")
 			local launched = ui.events(app, "NewRun")
 			t.equal(#launched, 1, "NewRun emitted once")
-			t.equal(launched[1].owner, fixtures.scope("beta"), "NewRun destination inherits beta workspace")
+			t.equal(launched[1].owner, nil, "a personal request cannot supply an agent identity")
 		end
 	)
 end
