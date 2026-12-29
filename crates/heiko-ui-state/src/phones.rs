@@ -139,6 +139,12 @@ impl HostCommand {
                     RepositoryPermission::GithubRead => {
                         "read-only GitHub access"
                     }
+                    RepositoryPermission::GithubPublish => {
+                        "permission to open pull requests on GitHub"
+                    }
+                    RepositoryPermission::GithubMerge => {
+                        "permission to merge pull requests on GitHub"
+                    }
                 };
                 (format!("{action} {permission}"), None)
             }

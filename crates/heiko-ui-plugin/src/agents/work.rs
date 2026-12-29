@@ -53,14 +53,17 @@ pub enum CheckoutResult {
     Limit,
 }
 
-/// Reading GitHub and starting a local checkout are independent decisions.
+/// Each permission is granted independently for one agent and registration.
 #[derive(
     Debug,
     Clone,
     Copy,
     PartialEq,
     Eq,
+    PartialOrd,
+    Ord,
     Serialize,
+    Deserialize,
     minicbor::Encode,
     minicbor::Decode,
 )]
@@ -71,6 +74,10 @@ pub enum RepositoryPermission {
     Checkout,
     #[n(1)]
     GithubRead,
+    #[n(2)]
+    GithubPublish,
+    #[n(3)]
+    GithubMerge,
 }
 
 /// A client may act on one repository as it appeared in Agent settings.
@@ -152,75 +159,95 @@ pub struct RepositoryAccess {
     #[n(0)]
     version: RequestId,
     #[n(1)]
-    checkout: BTreeMap<AgentId, RepositoryGrantId>,
+    grants:
+        BTreeMap<RepositoryPermission, BTreeMap<AgentId, RepositoryGrantId>>,
     #[n(2)]
     pub registration: RepositoryRegistration,
-    #[n(3)]
-    github_read: BTreeMap<AgentId, RepositoryGrantId>,
 }
 
 impl Default for RepositoryAccess {
     fn default() -> Self {
         Self {
             version: RequestId::fresh(),
-            checkout: Default::default(),
-            github_read: Default::default(),
+            grants: BTreeMap::new(),
             registration: RepositoryRegistration(RequestId::fresh()),
         }
     }
 }
 
 impl RepositoryAccess {
+    pub fn grant(
+        &self,
+        agent: AgentId,
+        permission: RepositoryPermission,
+    ) -> Option<RepositoryGrantId> {
+        self.grants.get(&permission)?.get(&agent).copied()
+    }
+
     pub fn checkout_grant(&self, agent: AgentId) -> Option<RepositoryGrantId> {
-        self.checkout.get(&agent).copied()
+        self.grant(agent, RepositoryPermission::Checkout)
     }
+
     pub fn github_grant(&self, agent: AgentId) -> Option<RepositoryGrantId> {
-        self.github_read.get(&agent).copied()
+        self.grant(agent, RepositoryPermission::GithubRead)
     }
+
     pub fn choice(
         &self,
         id: &RepoId,
         name: &str,
         agent: AgentId,
     ) -> RepositoryChoice {
-        RepositoryChoice {
-            permission: RepositoryPermission::Checkout,
-            id: id.clone(),
-            name: name.to_owned(),
-            granted: self.checkout_grant(agent).is_some(),
-            version: self.version,
-        }
+        self.permission_choice(id, name, agent, RepositoryPermission::Checkout)
     }
+
     pub fn github_choice(
         &self,
         id: &RepoId,
         remote: &str,
         agent: AgentId,
     ) -> RepositoryChoice {
+        self.permission_choice(
+            id,
+            remote,
+            agent,
+            RepositoryPermission::GithubRead,
+        )
+    }
+
+    pub fn permission_choice(
+        &self,
+        id: &RepoId,
+        name: &str,
+        agent: AgentId,
+        permission: RepositoryPermission,
+    ) -> RepositoryChoice {
         RepositoryChoice {
-            permission: RepositoryPermission::GithubRead,
+            permission,
             id: id.clone(),
-            name: remote.to_owned(),
-            granted: self.github_grant(agent).is_some(),
+            name: name.to_owned(),
+            granted: self.grant(agent, permission).is_some(),
             version: self.version,
         }
     }
+
     pub fn apply(&mut self, change: &RepositoryGrant) -> anyhow::Result<()> {
-        let allowed = match change.permission {
-            RepositoryPermission::Checkout => &mut self.checkout,
-            RepositoryPermission::GithubRead => &mut self.github_read,
-        };
-        if allowed.contains_key(&change.agent) == change.allow {
+        if self.grant(change.agent, change.permission).is_some() == change.allow
+        {
             return Ok(());
         }
         anyhow::ensure!(
             self.version == change.version,
             "Repository access changed. Choose again."
         );
+        let allowed = self.grants.entry(change.permission).or_default();
         if change.allow {
             allowed.insert(change.agent, RepositoryGrantId(RequestId::fresh()));
         } else {
             allowed.remove(&change.agent);
+            if allowed.is_empty() {
+                self.grants.remove(&change.permission);
+            }
         }
         self.version = RequestId::fresh();
         Ok(())

@@ -76,14 +76,33 @@ fn repositories(
         caption: "Allow read-only access to issues and pull requests on GitHub.",
         choices: Vec::new(),
     };
+    let mut publish = Row {
+        field: "github",
+        label: "Open pull requests",
+        caption: "This agent can push its own changes to GitHub and open pull requests without asking you. Requires local access under Repositories.",
+        choices: Vec::new(),
+    };
+    let mut merge = Row {
+        field: "github",
+        label: "Merge pull requests",
+        caption: "Once its own pull requests are reviewed and ready, this agent can merge them without asking you. Requires local access under Repositories.",
+        choices: Vec::new(),
+    };
     for repo in options {
-        let row = match repo.permission {
-            RepositoryPermission::Checkout => &mut checkouts,
-            RepositoryPermission::GithubRead => &mut github,
+        let id = digest(("repository", agent, &repo));
+        let (row, label) = match repo.permission {
+            RepositoryPermission::Checkout => (&mut checkouts, repo.name),
+            RepositoryPermission::GithubRead => (&mut github, repo.name),
+            RepositoryPermission::GithubPublish => {
+                (&mut publish, format!("Open PRs · {}", repo.name))
+            }
+            RepositoryPermission::GithubMerge => {
+                (&mut merge, format!("Merge PRs · {}", repo.name))
+            }
         };
         row.choices.push(Choice {
-            id: digest(("repository", agent, &repo)),
-            label: repo.name,
+            id,
+            label,
             active: repo.granted,
             change: Change::Repository(RepositoryGrant {
                 agent,
@@ -97,9 +116,15 @@ fn repositories(
     if github.choices.is_empty() {
         github.caption = "Choose Add a repository and clone from GitHub. Return here to grant read access to issues and pull requests.";
     }
-    [checkouts, github]
-        .into_iter()
-        .filter(|row| row.field == "github" || !row.choices.is_empty())
+    let populated = |row: Row| (!row.choices.is_empty()).then_some(row);
+    [
+        populated(checkouts),
+        Some(github),
+        populated(publish),
+        populated(merge),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 const CREATE: &str = "registration";

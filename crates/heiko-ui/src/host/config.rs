@@ -207,9 +207,20 @@ impl Listed {
         &self,
         agent: heiko_ui_plugin::agents::AgentId,
     ) -> Option<(&RepositoryName, RepositoryGrantId)> {
+        self.github_permission(agent, RepositoryPermission::GithubRead)
+    }
+
+    pub(super) fn github_permission(
+        &self,
+        agent: heiko_ui_plugin::agents::AgentId,
+        permission: RepositoryPermission,
+    ) -> Option<(&RepositoryName, RepositoryGrantId)> {
+        if permission == RepositoryPermission::Checkout {
+            return None;
+        }
         Some((
             self.source.origin()?.github()?,
-            self.access()?.github_grant(agent)?,
+            self.access()?.grant(agent, permission)?,
         ))
     }
 
@@ -366,7 +377,7 @@ impl Repositories {
         change: &heiko_ui_plugin::agents::work::RepositoryGrant,
     ) -> anyhow::Result<()> {
         let repo = self.editable(&change.repo)?;
-        if change.permission == RepositoryPermission::GithubRead {
+        if change.permission != RepositoryPermission::Checkout {
             anyhow::ensure!(
                 repo.source.origin().and_then(CloneSource::github).is_some(),
                 "GitHub access requires a GitHub clone"
@@ -468,14 +479,24 @@ impl StoredSettings {
 #[cfg(test)]
 mod tests {
     use heiko_ui_plugin::{
-        agents::{AgentId, work::RepositoryGrant},
+        agents::{
+            AgentId,
+            work::{
+                RepositoryAccess,
+                RepositoryGrant,
+                RepositoryPermission::*,
+            },
+        },
         forge::ForgeId,
     };
 
     use super::*;
 
+    const GITHUB: [RepositoryPermission; 3] =
+        [GithubRead, GithubPublish, GithubMerge];
+
     #[test]
-    fn github_read_is_independent_revocable_and_bound_to_one_registration() {
+    fn github_permissions_are_independent_and_bound_to_one_registration() {
         let agent = AgentId::allocate();
         let other = AgentId::allocate();
         let source = RepoSource::Clone(CloneSource {
@@ -486,74 +507,96 @@ mod tests {
         let path = Path::new("core");
         let view = list.register(path, source.clone()).unwrap();
         let id = &view.id;
-        let grant = |list: &Repositories, permission, allow| {
+        let change = |list: &Repositories, permission, allow| {
             let repo = list.repo_by_id(id).unwrap();
-            let choice =
-                repo.access().unwrap().github_choice(id, "acme/core", agent);
+            let choice = repo.access().unwrap().permission_choice(
+                id,
+                "acme/core",
+                agent,
+                permission,
+            );
+            assert_ne!(choice.granted, allow);
             RepositoryGrant {
                 agent,
-                repo: id.clone(),
+                repo: choice.id,
                 version: choice.version,
-                permission,
+                permission: choice.permission,
                 allow,
             }
         };
-        let check = |list: &Repositories, checkout, github| {
+        let grant_id = |list: &Repositories, permission| {
             let repo = list.repo_by_id(id).unwrap();
-            assert_eq!(repo.allows(agent), checkout);
-            let expected = source.forge().filter(|_| github).cloned();
+            repo.access().unwrap().grant(agent, permission).unwrap()
+        };
+        let check = |list: &Repositories, granted: &[RepositoryPermission]| {
+            let repo = list.repo_by_id(id).unwrap();
+            assert_eq!(repo.allows(agent), granted.contains(&Checkout));
+            assert!(repo.github_permission(agent, Checkout).is_none());
+            for permission in GITHUB {
+                let actual = repo.github_permission(agent, permission);
+                assert_eq!(
+                    actual.map(|(remote, _)| remote),
+                    source.forge().filter(|_| granted.contains(&permission)),
+                );
+                assert!(repo.github_permission(other, permission).is_none());
+            }
+            let expected = source
+                .forge()
+                .filter(|_| granted.contains(&GithubRead))
+                .cloned();
             assert_eq!(list.github_repos(agent), expected.as_slice());
             assert!(list.github_repos(other).is_empty());
         };
-        check(&list, false, false);
-        let read = grant(&list, RepositoryPermission::GithubRead, true);
-        let wire = minicbor::to_vec(&read).unwrap();
-        assert_eq!(minicbor::decode::<RepositoryGrant>(&wire).unwrap(), read);
-        list.grant(&read).unwrap();
-        list = serde_json::from_value(serde_json::to_value(&list).unwrap())
-            .unwrap();
-        check(&list, false, true);
-        let observed =
-            list.repo_by_id(id).unwrap().github_grant(agent).unwrap().1;
-        list.grant(&grant(&list, RepositoryPermission::Checkout, true))
-            .unwrap();
-        check(&list, true, true);
+
+        check(&list, &[]);
+        for permission in [GithubPublish, GithubMerge, GithubRead, Checkout] {
+            let enable = change(&list, permission, true);
+            let wire = minicbor::to_vec(&enable).unwrap();
+            assert_eq!(
+                minicbor::decode::<RepositoryGrant>(&wire).unwrap(),
+                enable
+            );
+            list.grant(&enable).unwrap();
+            check(&list, &[permission]);
+            let original = grant_id(&list, permission);
+            list.grant(&change(&list, permission, false)).unwrap();
+            check(&list, &[]);
+            assert!(list.grant(&enable).is_err());
+            list.grant(&change(&list, permission, true)).unwrap();
+            assert_ne!(grant_id(&list, permission), original);
+            list.grant(&change(&list, permission, false)).unwrap();
+        }
+
+        list.grant(&change(&list, Checkout, true)).unwrap();
+        let checkout = grant_id(&list, Checkout);
+        for permission in GITHUB {
+            list.grant(&change(&list, permission, true)).unwrap();
+        }
+        let saved = serde_json::to_value(&list).unwrap();
+        let restored: Repositories = serde_json::from_value(saved).unwrap();
+        assert_eq!(restored, list);
+        let access = restored.repo_by_id(id).unwrap().access().unwrap();
+        let wire = minicbor::to_vec(access).unwrap();
         assert_eq!(
-            list.repo_by_id(id).unwrap().github_grant(agent).unwrap().1,
-            observed
+            &minicbor::decode::<RepositoryAccess>(&wire).unwrap(),
+            access
         );
-        let checkout =
-            list.repo_by_id(id).unwrap().checkout_grant(agent).unwrap();
-        list.grant(&grant(&list, RepositoryPermission::GithubRead, false))
-            .unwrap();
-        check(&list, true, false);
-        list.grant(&grant(&list, RepositoryPermission::GithubRead, true))
-            .unwrap();
-        assert_ne!(
-            list.repo_by_id(id).unwrap().github_grant(agent).unwrap().1,
-            observed
-        );
-        list.grant(&grant(&list, RepositoryPermission::GithubRead, false))
-            .unwrap();
-        assert!(list.grant(&read).is_err());
-        assert_eq!(
-            list.repo_by_id(id).unwrap().checkout_grant(agent),
-            Some(checkout)
-        );
-        list.grant(&grant(&list, RepositoryPermission::Checkout, false))
-            .unwrap();
-        list.grant(&grant(&list, RepositoryPermission::Checkout, true))
-            .unwrap();
-        assert_ne!(
-            list.repo_by_id(id).unwrap().checkout_grant(agent),
-            Some(checkout)
-        );
-        let stale = grant(&list, RepositoryPermission::GithubRead, true);
+        assert_eq!(access.checkout_grant(agent), Some(checkout));
+
+        list.grant(&change(&list, GithubMerge, false)).unwrap();
+        check(&list, &[Checkout, GithubRead, GithubPublish]);
+        for permission in [Checkout, GithubRead, GithubPublish] {
+            assert_eq!(
+                grant_id(&list, permission),
+                grant_id(&restored, permission)
+            );
+        }
+        let stale = change(&list, GithubMerge, true);
         list.hide(id, view.agent_access.unwrap().registration)
             .unwrap();
         list.register(path, source.clone()).unwrap();
         assert!(list.grant(&stale).is_err());
-        check(&list, false, false);
+        check(&list, &[]);
     }
 
     #[test]
@@ -574,15 +617,31 @@ mod tests {
             let view = list.register(Path::new("core"), source).unwrap();
             let repo = list.repo_by_id(&view.id).unwrap();
             let access = repo.registration.as_ref().unwrap();
-            let forged = RepositoryGrant {
-                agent,
-                version: access.choice(&view.id, &view.name, agent).version,
-                permission: RepositoryPermission::GithubRead,
-                repo: view.id.clone(),
-                allow: true,
-            };
+            let version = access.choice(&view.id, &view.name, agent).version;
             let original = list.clone();
-            assert!(list.grant(&forged).is_err());
+            for permission in GITHUB {
+                let forged = RepositoryGrant {
+                    agent,
+                    version,
+                    permission,
+                    repo: view.id.clone(),
+                    allow: true,
+                };
+                assert!(list.grant(&forged).is_err());
+                // Even a grant injected into the stored map cannot change
+                // the origin of an existing checkout.
+                let mut tampered =
+                    original.repo_by_id(&view.id).unwrap().clone();
+                tampered
+                    .registration
+                    .as_mut()
+                    .unwrap()
+                    .apply(&forged)
+                    .unwrap();
+                assert!(
+                    tampered.github_permission(agent, permission).is_none()
+                );
+            }
             assert_eq!(list, original);
             assert!(list.github_repos(agent).is_empty());
         }
