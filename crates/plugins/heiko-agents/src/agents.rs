@@ -877,10 +877,6 @@ impl Agents {
                 self.0.registry.revert_app(agent, target).await?;
                 return Ok(None);
             }
-            Act::Install { agent, files } => {
-                let version = self.0.registry.install(agent, files).await?;
-                return Ok(Some(serde_json::to_value(version)?));
-            }
             Act::AllowMore { agent, expected } => {
                 self.0
                     .store

@@ -84,7 +84,7 @@ pub use half::AgentsHost;
 /// plugins' local times go by too.
 #[cfg(feature = "host")]
 pub use heiko_clock as clock;
-use heiko_ui_plugin::agents::authored::{Entry, Files, Program};
+use heiko_ui_plugin::agents::authored::{Entry, Program};
 /// One case of an agent's tests, as a Luau plugin's come out.
 pub use heiko_ui_plugin::luau::TestResult;
 use serde::{Deserialize, Serialize};
@@ -188,10 +188,6 @@ pub enum Act {
         agent: AgentId,
         target: apps::Target,
     },
-    Install {
-        agent: AgentId,
-        files: Files<Program>,
-    },
     /// Registers an agent. No checkout, session or model turn is needed.
     /// Use the host defaults when settings are omitted. Access to MCP
     /// servers always requires an explicit grant.
@@ -257,7 +253,6 @@ impl Act {
             | Self::SubmitApp { agent, .. }
             | Self::ExportApp { agent, .. }
             | Self::RevertApp { agent, .. }
-            | Self::Install { agent, .. }
             | Self::AllowMore { agent, .. }
             | Self::Pause { agent }
             | Self::Resume { agent }
