@@ -1612,6 +1612,77 @@ fn a_timer_cannot_shadow_a_declared_trigger() {
 }
 
 #[test]
+fn a_program_cannot_take_an_existing_timers_name() {
+    let f = Fixture::with(QUIET);
+    block_on_io(
+        f.agents
+            .schedule(f.id(), plan("morning", json!({"in":"30m"}))),
+    )
+    .unwrap();
+    let edit: Value = script(
+        &f,
+        "greet",
+        r#"
+        return {base=tools.program_read({}).version, files=tools.program_guide({}).example}
+    "#,
+    );
+    let reason = call(&f, "program_publish", edit).unwrap_err();
+    assert!(reason.contains("timer named `morning`"), "{reason}");
+    assert_eq!(f.agent().triggers.len(), 1);
+    assert_eq!(f.agent().scheduled.len(), 1);
+    f.clock.advance(1800);
+    f.tick();
+    f.clock.advance(30);
+    f.tick();
+    assert_eq!(heard_data(&f.turns()[0])[0].1["note"], "morning, then");
+}
+
+#[test]
+fn a_reused_trigger_name_preserves_both_queued_events_and_blocks_revert() {
+    let mut f = Fixture::with(QUIET);
+    let installed: Value = script(
+        &f,
+        "greet",
+        r#"
+        return tools.program_publish({base=tools.program_read({}).version, files=tools.program_guide({}).example})
+    "#,
+    );
+    f.tick();
+    f.clock.advance(1800);
+    f.tick();
+    assert_eq!(f.agent().queued, 1);
+
+    let restored: Value = script(
+        &f,
+        "greet",
+        r#"
+        return tools.program_revert({version=tools.program_read({}).version})
+    "#,
+    );
+    assert_ne!(restored["version"], installed["version"]);
+    // A clock correction lets the new timer hit the same due timestamp.
+    f.clock.set(MONDAY_EIGHT);
+    block_on_io(
+        f.agents
+            .schedule(f.id(), plan("morning", json!({"in":"30m"}))),
+    )
+    .unwrap();
+    let reason =
+        call(&f, "program_revert", json!({"version":restored["version"]}))
+            .unwrap_err();
+    assert!(reason.contains("timer named `morning`"), "{reason}");
+    f.agents = f.restarted();
+    f.clock.advance(1800);
+    f.tick();
+    assert_eq!(f.agent().queued, 2);
+    f.clock.advance(30);
+    f.tick();
+    let events = heard_data(&f.turns()[0]);
+    assert_eq!(events[0].1["due"], MONDAY_EIGHT + 1800);
+    assert_eq!(events[1].1["note"], "morning, then");
+}
+
+#[test]
 fn at_most_a_hundred_and_a_name_again_replaces_it() {
     let f = Fixture::with(QUIET);
     for n in 0..heiko_agents::MAX_SCHEDULED {

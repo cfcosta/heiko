@@ -167,6 +167,9 @@ impl Agents {
             when,
             action,
         } = plan;
+        // Serialize the live trigger check and timer insertion with activation.
+        let slot = self.0.store.slot(agent);
+        let _guard = slot.publishing.lock().await;
         if name == "ask"
             || self.0.registry.live(agent).is_some_and(|live| {
                 live.declared
@@ -339,7 +342,8 @@ impl crate::state::Kept {
                 TimerAction::Wake => events.push(Event {
                     trigger: name.clone(),
                     kind: Kind::Scheduled,
-                    id: format!("{name}:{due}"),
+                    // A previous owner of this name may still be queued.
+                    id: format!("timer:{}:{due}", timer.id),
                     at: now,
                     data: json!({
                     "note": timer.note,

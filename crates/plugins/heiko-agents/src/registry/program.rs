@@ -199,6 +199,15 @@ impl Edit {
                         kept.definition == before,
                         "Agent program changed during testing"
                     );
+                    if let Change::Install(live) = &change {
+                        for trigger in &live.declared.triggers {
+                            ensure!(
+                                !kept.scheduled.contains_key(&trigger.name),
+                                "A timer named `{}` already exists. Choose another trigger name.",
+                                trigger.name
+                            );
+                        }
+                    }
                     if let Change::Reject(failure) = &change
                         && before.rejected.as_ref().map(|last| last.revision)
                             != Some(failure.revision)
