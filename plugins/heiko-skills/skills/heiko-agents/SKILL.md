@@ -7,7 +7,7 @@ description: Set up or revise how a named Heiko agent works across sessions. Loa
 
 Your identity, inbox, local issues, programs and apps survive the conversation. A work session can end when its job is done. Heiko listens for events between sessions while the host runs.
 
-Start with the outcome. If the person wants a reminder, use a timer. If the person wants you to respond to new events, write a trigger. If they want to work with records or buttons, load the `heiko-apps` skill. Acquire a checkout only for work that needs one.
+Start with the outcome. Use a timer for a fixed reminder and a poll for a reminder that depends on current data. If the person wants you to respond to new events, write a trigger. If they want to work with records or buttons, load the `heiko-apps` skill. Acquire a checkout only for work that needs one.
 
 ## Your workspace
 
@@ -91,6 +91,16 @@ Call `tools.program_read({})` to see published files, version and granted server
 | A poll finds new work      | `build = {poll = {tool = "mcp__ci__checks", args = {}}, every = "15m", key = "id"}` |
 
 Use the actual tool name, arguments and result shape of a granted server. A program cannot add permissions. Direct HTTP polls and streams require installation by the person.
+
+## Remind the person when records need attention
+
+Publish your `customers` app first. Load `tools.skill_example({name = "heiko-agents", example = "due-follow-ups"})` for an optional program that checks every 15 minutes. When a follow-up is due or overdue, the person gets one Inbox notice per local day. Marking a follow-up done clears its date. The notice includes only a count.
+
+Merge the trigger, module and tests into your program draft. Keep the inbox handler and existing commands. If the starter already uses `programs/follow-up-reminder.luau`, save the new module as `programs/due-follow-ups.luau` and add `followup = require("due-follow-ups")` to the triggers. Update any tests that depend on trigger order. Save, test and publish the merged program.
+
+- `poll = {app = "customers"}` reads your own published app. It supplies `{data = ..., today = "YYYY-MM-DD"}` with the current saved records and local date. Check the app's actual data shape before adapting the example.
+- Any poll can use `notify(snapshot)` to send a notice directly without waking you. Return `nil` to stay quiet or `{key = snapshot.today, text = "..."}` to send on the first occurrence, even on the first poll. Both strings must be nonempty. The key may contain up to 256 bytes and the text up to 4,000 characters. Heiko remembers the latest 10,000 keys. Test with `local agent = t.agent({})` and `agent:notice("followup", snapshot)`, which returns the text or `nil` for silent or repeated results.
+- Omit trigger fields `items` and `key` when using `notify`. To wake yourself for new app records, supply `items(snapshot)` and a stable `key` instead. The first poll establishes a baseline. Later polls wake you for new keys.
 
 ## Check for new failures
 

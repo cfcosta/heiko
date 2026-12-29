@@ -59,6 +59,20 @@ controls MCP access in settings. For example, the agent can check a
 service and decide whether to send a reminder. An app button by itself
 has no access to those credentials.
 
+## Checking saved records
+
+A program can poll a published app owned by the same agent. For
+`poll = {app = "customers"}`, the host gives the trigger a snapshot of
+the app’s saved data and the local date (`data` and `today`). The trigger
+cannot change the records or read another agent’s app through this poll.
+
+The optional [due-follow-ups example](../../plugins/heiko-skills/skills/heiko-agents/examples/due-follow-ups/)
+checks every 15 minutes. Its `notify(snapshot)` returns `nil` when nothing
+is due. Otherwise it returns a count in `text` and uses `today` as the
+`key`. The host saves the key and Inbox notice together, even on the first
+check, and skips repeated keys. Neither checking nor delivery needs
+inference.
+
 ## Publishing an edit
 
 1. Read the working files with `workspace_read`. The reply carries the

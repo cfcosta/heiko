@@ -60,6 +60,20 @@ The [example source and tests](plugins/heiko-skills/skills/heiko-apps/examples/c
 show how the pages work. The [app guide](plugins/heiko-skills/skills/heiko-apps/SKILL.md)
 covers editing, testing, CSV exports and sharing a change with a teammate.
 
+### Add an optional Inbox reminder
+
+After publishing Customers, ask Milo to add the
+[`due-follow-ups` example](plugins/heiko-skills/skills/heiko-agents/examples/due-follow-ups/).
+
+> Merge the due-follow-ups example from the heiko-agents skill into your
+> program. Keep your existing triggers and tests. Save, test and publish.
+
+Set a customer’s follow-up date to today and leave it open. While Heiko
+runs, Milo’s program checks the saved records every 15 minutes without
+starting a model session. The first check that finds due or overdue
+follow-ups posts the count in Milo’s Inbox. Further checks stay quiet
+until the next local day. If nothing is due, there’s no notice.
+
 ## Inside an agent’s workspace
 
 A new agent starts with `agent.luau` and empty folders. Here is what Milo’s

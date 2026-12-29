@@ -83,7 +83,7 @@ As the owner, inspect `tools.app_review({key = "export-notes"})`. Check the code
 
 ## Worked example
 
-The customers example includes a customer list, sales pipeline, and daily follow-ups. Load it from the skill in Codemode. Read the modules and tests, then adapt them to the workflow the person requested.
+The customers example includes a customer list, sales pipeline, and daily follow-ups. Load it from the skill in Codemode. Read the modules and tests, then adapt them to the workflow the person requested. If the person wants an Inbox reminder when follow-ups are due, publish the app first, then load the `due-follow-ups` program example from the `heiko-agents` skill.
 
 ```luau
 local example = tools.skill_example({ name = "heiko-apps", example = "customers" })

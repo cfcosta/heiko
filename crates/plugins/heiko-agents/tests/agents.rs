@@ -1955,6 +1955,7 @@ fn workspace_context_survives_restart_and_only_appears_on_its_owners_page() {
     }
 }
 
+mod app_polls;
 mod live;
 mod reminders;
 mod workspace;
