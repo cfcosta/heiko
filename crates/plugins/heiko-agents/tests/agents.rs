@@ -1747,13 +1747,13 @@ fn a_skill_can_load_a_reference_in_codemode_without_a_checkout() {
         "greet",
         r#"
         local private = tools.skill({name="triage", reference="references/guide.md"})
-        local public = tools.skill({name="humanizer", reference="references/patterns.md"})
+        local public = tools.skill({name="heiko-agents", reference="references/checks.md"})
         return { private.instructions, string.match(public.instructions, "^[^\n]+") }
     "#,
     );
     assert_eq!(
         response,
-        json!(["Escalate urgent reports.", "# Pattern catalogue"])
+        json!(["Escalate urgent reports.", "# Check for new failures"])
     );
     let read = |owner, reference| {
         call_as(

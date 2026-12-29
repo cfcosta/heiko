@@ -9,10 +9,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Skills a shipped one may mention without heiko shipping them: the
-/// person's own, used when the run has them.
-const OPTIONAL: [&str; 2] = ["diataxis", "asd-ste100"];
-
 /// The package, whose `skills/` holds what it ships.
 fn package() -> PathBuf {
     heiko_luau_plugins::packages::find()
@@ -95,7 +91,15 @@ fn every_shipped_skill_is_offered_and_none_is_a_problem() {
     let shipped: Vec<String> =
         shipped().into_iter().map(|(name, _)| name).collect();
     assert_eq!(found, shipped);
-    assert_eq!(shipped.len(), 18, "{shipped:?}");
+    assert_eq!(
+        found,
+        [
+            "context-management",
+            "heiko-agents",
+            "heiko-apps",
+            "recursive-decomposition"
+        ]
+    );
     for skill in &skills.found {
         assert!(skill.builtin, "{}", skill.name);
         assert!(
@@ -116,9 +120,7 @@ fn every_skill_and_reference_a_skill_names_is_there() {
     for (name, files) in &skills {
         for (path, text) in files {
             for named in skills_named(text) {
-                if !names.contains(named.as_str())
-                    && !OPTIONAL.contains(&named.as_str())
-                {
+                if !names.contains(named.as_str()) {
                     missing.push(format!(
                         "{name}/{path} names the `{named}` skill"
                     ));

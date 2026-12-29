@@ -2,8 +2,11 @@
 
 A skill is a folder with a `SKILL.md` file. YAML frontmatter gives its
 name and description. The rest of the file holds the instructions.
-A message beginning with `/name` requests that skill. The composer
-omits skills named `principle-*` from its command menu.
+A message beginning with `/name` requests that skill.
+
+The four built-in skills cover agent workspaces, apps, context
+management and recursive analysis. Add [optional skills](../../examples/skills/)
+to the workspace that needs them.
 
 ## Where Heiko looks
 
@@ -23,9 +26,9 @@ Use `search_skills` to find a skill by description or body.
 ## Load a skill in Codemode
 
 ```luau
-local guide = tools.skill({name = "humanizer"})
-local patterns = tools.skill({name = "humanizer", reference = "references/patterns.md"})
-return {guide = guide.instructions, patterns = patterns.instructions}
+local guide = tools.skill({name = "heiko-agents"})
+local checks = tools.skill({name = "heiko-agents", reference = "references/checks.md"})
+return {guide = guide.instructions, checks = checks.instructions}
 ```
 
 The same tool can load a named Markdown reference without shell or
@@ -49,4 +52,4 @@ private mount and Codemode.
 
 See the [plugin reference](../../docs/reference/plugins.md) and
 [third-party notices](../../THIRD_PARTY_NOTICES.md) for details of
-the package and the skills adapted from pstack and humanizer.
+the package and the optional skills adapted from pstack and humanizer.

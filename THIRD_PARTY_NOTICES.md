@@ -44,12 +44,9 @@ SOFTWARE.
 
 ## pstack
 
-<https://github.com/cursor/plugins/tree/main/pstack>. The skills
-`heiko-skills` ships (`plugins/heiko-skills/skills`) are adapted
-from pstack's: its principles, the poteto-mode playbooks, and `how`,
-`why`, `architect`, `arena`, `interrogate`, `blast-radius`, `tdd`,
-`technical-writing`, `correct`, `reflect`, `figure-it-out`, `teach` and
-the verification skills, rewritten for heiko's tools.
+<https://github.com/cursor/plugins/tree/main/pstack>. The optional skills
+in [examples/skills](examples/skills/) include adaptations of pstack’s
+coding and review guides for Heiko’s tools.
 
 MIT License
 
@@ -75,8 +72,8 @@ SOFTWARE.
 
 ## humanizer
 
-<https://github.com/blader/humanizer>. `heiko-skills` ships an adaptation
-of its skill (version 2.4.1) as `humanizer`.
+<https://github.com/blader/humanizer>. [Optional humanizer](examples/skills/humanizer/)
+adapts version 2.4.1 of this skill.
 
 MIT License
 

@@ -31,11 +31,6 @@ scan.DIRS_LIMIT = 500
 -- The heading the list goes under in a run's instructions.
 scan.HEADING = "# Skills"
 
--- The prefix of a principle's name. Principles are left out of the
--- composer's menu: the model applies them, and the person rarely asks
--- for one by name.
-scan.PRINCIPLE = "principle-"
-
 -- `text` on one line, its runs of white space one space, cut to
 -- `DESCRIPTION_LIMIT` characters and an ellipsis after them.
 function scan.one_line(text)

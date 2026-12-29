@@ -218,9 +218,7 @@ end
 local function commands(skills)
 	local listed = {}
 	for _, skill in ipairs(skills.found) do
-		if not heiko.text.starts_with(skill.name, scan.PRINCIPLE) then
-			listed[skill.name] = skill.description
-		end
+		listed[skill.name] = skill.description
 	end
 	return listed
 end
@@ -391,9 +389,7 @@ return heiko.plugin({
 		end,
 	},
 
-	-- Each skill but the principles as `/name` in the composer's menu,
-	-- with what to do after it; sending it asks the model to load the
-	-- skill first. A principle still loads when a message names it.
+	-- A slash command requests the matching skill in this owner's session.
 	commands = {
 		list = function(app)
 			local listed = {}

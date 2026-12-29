@@ -53,7 +53,10 @@ end)
 t.case("a workspace lists commands without exposing instructions or folder actions", function()
 	local r = t.run({ owner = "milo", files = FILES, roots = ROOTS })
 	local kept = r:owner_data()
-	t.equal(kept.commands, { ["release-notes"] = "Writes release notes" })
+	t.equal(kept.commands, {
+		["principle-small"] = "Keep it small",
+		["release-notes"] = "Writes release notes",
+	})
 	t.equal(kept.nav, { detail = "2 skills" })
 	t.equal(string.find(json.encode(kept), "Group the commits", 1, true), nil)
 	local page = json.encode(r:page("library", {}))
@@ -63,11 +66,11 @@ t.case("a workspace lists commands without exposing instructions or folder actio
 	t.equal(string.find(page, "heiko.reveal", 1, true), nil)
 end)
 
-t.case("each skill but the principles is a command that sends its name", function()
+t.case("every listed skill is a command, regardless of its name", function()
 	local r = run()
 	local listed = r:commands(r:app())
 	t.equal(listed["release-notes"], { description = "Writes release notes", args = "what to do", icon = "skill" })
-	t.equal(listed["principle-small"], nil)
+	t.equal(listed["principle-small"], { description = "Keep it small", args = "what to do", icon = "skill" })
 	r:action("/release-notes", { text = "since v1" })
 	t.equal(r.interfaces[#r.interfaces], { action = "send", args = { text = "/release-notes since v1" } })
 	r:action("/release-notes", { text = "" })
