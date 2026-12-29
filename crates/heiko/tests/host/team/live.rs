@@ -48,13 +48,11 @@ async fn provider() -> OpenAi {
     let id = store
         .active_async()
         .await
-        .ok()
-        .flatten()
+        .expect("Cannot read active account selection")
         .expect("No active account");
     let account = store
         .load_async(&id)
         .await
-        .ok()
         .expect("Cannot read active account");
     assert_eq!(
         account.status(),

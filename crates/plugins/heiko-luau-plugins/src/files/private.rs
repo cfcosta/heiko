@@ -217,113 +217,122 @@ mod tests {
     use super::*;
     use crate::files::Folders;
 
-    #[tokio::test]
-    async fn a_named_run_never_falls_back_to_the_persons_skills() {
-        let mut reader = Declaration::named(names::SKILLS);
-        reader.uses.files.push(SKILLS.into());
-        let folders = Folders {
-            skills: Some("/mine".into()),
-            ..Folders::default()
-        };
-        let owner = AgentId::allocate().scope();
-        let files =
-            Files::for_declaration(&reader, &folders, Some(owner)).unwrap();
-        assert_eq!(files.named_roots(), json!({}));
-        let home = tempfile::tempdir().unwrap();
-        let files =
-            files.with_agent_home(&reader, home.path().to_owned(), true);
-        assert_eq!(files.named_roots(), json!({"skills":"/home/agent/skills"}));
-        assert!(files.root_paths().is_empty());
-        for path in [
-            "/home/agent/skills/../memory/context.md",
-            "/home/agent/skills/test/SKILL.md",
-        ] {
-            assert!(
-                files
-                    .call("files_write", &json!({"path":path,"text":"bad"}))
-                    .await
-                    .is_err()
+    #[test]
+    fn a_named_run_never_falls_back_to_the_persons_skills() {
+        heiko_testing::block_on_io(async {
+            let mut reader = Declaration::named(names::SKILLS);
+            reader.uses.files.push(SKILLS.into());
+            let folders = Folders {
+                skills: Some("/mine".into()),
+                ..Folders::default()
+            };
+            let owner = AgentId::allocate().scope();
+            let files =
+                Files::for_declaration(&reader, &folders, Some(owner)).unwrap();
+            assert_eq!(files.named_roots(), json!({}));
+            let home = tempfile::tempdir().unwrap();
+            let files =
+                files.with_agent_home(&reader, home.path().to_owned(), true);
+            assert_eq!(
+                files.named_roots(),
+                json!({"skills":"/home/agent/skills"})
             );
-        }
-        let mut writer = Declaration::named(names::AGENTS_TOOLS);
-        writer.uses.files.push(SKILLS.into());
-        writer.uses.writes.push(SKILLS.into());
-        let files = Files::for_declaration(&writer, &folders, None).unwrap();
-        assert_eq!(files.named_roots(), json!({}));
+            assert!(files.root_paths().is_empty());
+            for path in [
+                "/home/agent/skills/../memory/context.md",
+                "/home/agent/skills/test/SKILL.md",
+            ] {
+                assert!(
+                    files
+                        .call("files_write", &json!({"path":path,"text":"bad"}))
+                        .await
+                        .is_err()
+                );
+            }
+            let mut writer = Declaration::named(names::AGENTS_TOOLS);
+            writer.uses.files.push(SKILLS.into());
+            writer.uses.writes.push(SKILLS.into());
+            let files =
+                Files::for_declaration(&writer, &folders, None).unwrap();
+            assert_eq!(files.named_roots(), json!({}));
+        });
     }
 
-    #[tokio::test]
-    async fn context_writes_preserve_competing_saves_and_local_edits() {
-        let mut memory = Declaration::named(names::MEMORY);
-        memory.uses.files.push(MEMORY.into());
-        memory.uses.writes.push(MEMORY.into());
-        let home = tempfile::tempdir().unwrap();
-        let mount = || {
-            Files::new(&memory.uses.files, None, None)
-                .writing(&memory.uses.writes)
-                .with_agent_home(&memory, home.path().to_owned(), true)
-        };
-        let path = "/home/agent/memory/context.md";
-        let first = mount();
-        let second = mount();
-        let a = json!({"path": path, "text": "first"});
-        let b = json!({"path": path, "text": "second"});
-        for run in [&first, &second] {
-            assert_eq!(run.call("files_read", &a).await.unwrap().value, "");
-        }
-        let (one, two) = tokio::join!(
-            first.call("files_write", &a),
-            second.call("files_write", &b)
-        );
-        assert_ne!(one.is_ok(), two.is_ok());
-        let next = mount();
-        assert_eq!(
-            next.call("files_read", &a).await.unwrap().value,
-            if one.is_ok() { "first" } else { "second" }
-        );
-        let dir = Dir::open(home.path()).unwrap().child("memory").unwrap();
-        dir.write("context.md", "local edit").unwrap();
-        assert!(next.call("files_write", &a).await.is_err());
-        assert_eq!(
-            dir.read("context.md", CONTEXT_LIMIT).unwrap(),
-            "local edit"
-        );
+    #[test]
+    fn context_writes_preserve_competing_saves_and_local_edits() {
+        heiko_testing::block_on_io(async {
+            let mut memory = Declaration::named(names::MEMORY);
+            memory.uses.files.push(MEMORY.into());
+            memory.uses.writes.push(MEMORY.into());
+            let home = tempfile::tempdir().unwrap();
+            let mount = || {
+                Files::new(&memory.uses.files, None, None)
+                    .writing(&memory.uses.writes)
+                    .with_agent_home(&memory, home.path().to_owned(), true)
+            };
+            let path = "/home/agent/memory/context.md";
+            let first = mount();
+            let second = mount();
+            let a = json!({"path": path, "text": "first"});
+            let b = json!({"path": path, "text": "second"});
+            for run in [&first, &second] {
+                assert_eq!(run.call("files_read", &a).await.unwrap().value, "");
+            }
+            let (one, two) = tokio::join!(
+                first.call("files_write", &a),
+                second.call("files_write", &b)
+            );
+            assert_ne!(one.is_ok(), two.is_ok());
+            let next = mount();
+            assert_eq!(
+                next.call("files_read", &a).await.unwrap().value,
+                if one.is_ok() { "first" } else { "second" }
+            );
+            let dir = Dir::open(home.path()).unwrap().child("memory").unwrap();
+            dir.write("context.md", "local edit").unwrap();
+            assert!(next.call("files_write", &a).await.is_err());
+            assert_eq!(
+                dir.read("context.md", CONTEXT_LIMIT).unwrap(),
+                "local edit"
+            );
+        });
     }
 
-    #[tokio::test]
-    async fn context_is_read_only_on_pages_and_bounded_in_runs() {
-        let mut memory = Declaration::named(names::MEMORY);
-        memory.uses.files.push(MEMORY.into());
-        memory.uses.writes.push(MEMORY.into());
-        let home = tempfile::tempdir().unwrap();
-        let files = |run| {
-            Files::new(&memory.uses.files, None, None)
-                .writing(&memory.uses.writes)
-                .with_agent_home(&memory, home.path().to_owned(), run)
-        };
-        let page = files(false);
-        let run = files(true);
-        let args =
-            json!({"path":"/home/agent/memory/context.md","text":"remember"});
-        assert_eq!(page.call("files_read", &args).await.unwrap().value, "");
-        assert!(page.call("files_write", &args).await.is_err());
-        assert!(run.call("files_write", &args).await.is_err());
-        run.call("files_read", &args).await.unwrap();
-        let mut oversized = args.clone();
-        oversized["text"] = json!("x".repeat(4097));
-        assert!(run.call("files_write", &oversized).await.is_err());
-        run.call("files_write", &args).await.unwrap();
-        assert_eq!(
-            page.call("files_read", &args).await.unwrap().value,
-            "remember"
-        );
-        assert!(
-            run.call(
-                "files_read",
-                &json!({"path":"/home/agent/memory/other.md"})
-            )
-            .await
-            .is_err()
-        );
+    #[test]
+    fn context_is_read_only_on_pages_and_bounded_in_runs() {
+        heiko_testing::block_on_io(async {
+            let mut memory = Declaration::named(names::MEMORY);
+            memory.uses.files.push(MEMORY.into());
+            memory.uses.writes.push(MEMORY.into());
+            let home = tempfile::tempdir().unwrap();
+            let files = |run| {
+                Files::new(&memory.uses.files, None, None)
+                    .writing(&memory.uses.writes)
+                    .with_agent_home(&memory, home.path().to_owned(), run)
+            };
+            let page = files(false);
+            let run = files(true);
+            let args = json!({"path":"/home/agent/memory/context.md","text":"remember"});
+            assert_eq!(page.call("files_read", &args).await.unwrap().value, "");
+            assert!(page.call("files_write", &args).await.is_err());
+            assert!(run.call("files_write", &args).await.is_err());
+            run.call("files_read", &args).await.unwrap();
+            let mut oversized = args.clone();
+            oversized["text"] = json!("x".repeat(4097));
+            assert!(run.call("files_write", &oversized).await.is_err());
+            run.call("files_write", &args).await.unwrap();
+            assert_eq!(
+                page.call("files_read", &args).await.unwrap().value,
+                "remember"
+            );
+            assert!(
+                run.call(
+                    "files_read",
+                    &json!({"path":"/home/agent/memory/other.md"})
+                )
+                .await
+                .is_err()
+            );
+        });
     }
 }

@@ -673,38 +673,40 @@ mod tests {
         assert_eq!(serde_json::to_string(&valid).unwrap(), r#""Client_0-1""#);
     }
 
-    #[tokio::test]
-    async fn a_record_cannot_be_loaded_under_another_account() {
-        let dir = tempfile::tempdir().unwrap();
-        let store =
+    #[test]
+    fn a_record_cannot_be_loaded_under_another_account() {
+        heiko_testing::block_on_io(async {
+            let dir = tempfile::tempdir().unwrap();
+            let store =
             DirAccountStore::<crate::openrouter::AccountRecord>::open_async(
                 dir.path(),
             )
             .await
             .unwrap();
-        let expected = AccountId::from_seed("expected");
-        let record = crate::openrouter::AccountRecord {
-            id: AccountId::from_seed("different"),
-            label: "other".into(),
-            api_key: "test".into(),
-            user_id: None,
-        };
-        store.save(&record).await.unwrap();
-        assert_eq!(store.load(&record.id).unwrap().as_ref(), Some(&record));
-        tokio::fs::rename(
-            store.account_path(&record.id),
-            store.account_path(&expected),
-        )
-        .await
-        .unwrap();
-        assert!(matches!(
-            store.load(&expected),
-            Err(DirStoreError::Corrupt { .. })
-        ));
-        assert!(matches!(
-            store.load_async(&expected).await,
-            Err(DirStoreError::Corrupt { .. })
-        ));
+            let expected = AccountId::from_seed("expected");
+            let record = crate::openrouter::AccountRecord {
+                id: AccountId::from_seed("different"),
+                label: "other".into(),
+                api_key: "test".into(),
+                user_id: None,
+            };
+            store.save(&record).await.unwrap();
+            assert_eq!(store.load(&record.id).unwrap().as_ref(), Some(&record));
+            tokio::fs::rename(
+                store.account_path(&record.id),
+                store.account_path(&expected),
+            )
+            .await
+            .unwrap();
+            assert!(matches!(
+                store.load(&expected),
+                Err(DirStoreError::Corrupt { .. })
+            ));
+            assert!(matches!(
+                store.load_async(&expected).await,
+                Err(DirStoreError::Corrupt { .. })
+            ));
+        });
     }
 
     #[test]

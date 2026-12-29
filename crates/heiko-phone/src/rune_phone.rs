@@ -994,7 +994,12 @@ mod tests {
         let (width, height, rgba) =
             rt.capture_subtree_pixels("qr").unwrap().to_rgba().unwrap();
         let (width, height) = (width as usize, height as usize);
-        let luma: Vec<_> = rgba.chunks_exact(4).map(|pixel| pixel[0]).collect();
+        let luma: Vec<_> = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|pixel| pixel[0])
+            .collect();
         let frame = Frame::new(&luma, width, height, width).expect("frame");
         let mut phone = PhoneRuneState::new("Pixel 9");
         let decoded = phone.scan_frame(frame);
@@ -1024,20 +1029,26 @@ mod tests {
         let other = AgentId::allocate();
         let id = NoticeId::allocate();
         let catalog = |items: &[NoticeId]| {
-            let mut catalog = Catalog::default();
-            catalog.owners = Some(OwnerCatalog::new([
-                (agent.scope(), "Milo"),
-                (other.scope(), "Bea"),
-            ]));
+            let mut catalog = Catalog {
+                owners: Some(OwnerCatalog::new([
+                    (agent.scope(), "Milo"),
+                    (other.scope(), "Bea"),
+                ])),
+                ..Catalog::default()
+            };
             let rows: Vec<_> = items.iter().map(|id| json!({
                 "id": id, "at": 123, "kind": "note", "text": "private reminder"
             })).collect();
-            catalog.plugin_data.insert(NAME.into(), json!({"agents": [{
-                "id": agent, "name": "Milo", "purpose": "Remind me",
-                "status": {"state": "waiting"}, "triggers": [],
-                "used_today": 0, "grant": {"since": 86400, "tokens": 0},
-                "queued": 0, "notices": rows
-            }]}).into());
+            catalog.plugin_data.insert(
+                NAME.into(),
+                json!({"agents": [{
+                    "id": agent, "name": "Milo", "purpose": "Remind me",
+                    "status": {"state": "waiting"}, "triggers": [],
+                    "used_today": 0, "grant": {"since": 86400, "tokens": 0},
+                    "queued": 0, "notices": rows
+                }]})
+                .into(),
+            );
             RemoteOut::Host(HostUpdate::catalog(catalog).for_phones().unwrap())
         };
         let connected = RemoteOut::Pairing(PairingUpdate::Connected(
@@ -1273,8 +1284,10 @@ mod tests {
         let target = json!({
             "app": "stock", "version": "0199b283-f06a-722b-8c75-476700ee0200"
         });
-        let mut catalog = Catalog::default();
-        catalog.owners = Some(OwnerCatalog::new([(agent.scope(), "Milo")]));
+        let mut catalog = Catalog {
+            owners: Some(OwnerCatalog::new([(agent.scope(), "Milo")])),
+            ..Catalog::default()
+        };
         catalog.plugin_data.insert(NAME.into(), json!({"agents": [{
             "id": agent, "name": "Milo", "purpose": "Track inventory",
             "status": {"state": "waiting"}, "triggers": [],

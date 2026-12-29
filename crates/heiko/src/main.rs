@@ -2000,11 +2000,14 @@ mod tests {
         let milo = AgentId::allocate();
         let bea = AgentId::allocate();
         let catalog = |agents: &[(AgentId, &str)]| {
-            let mut catalog = Catalog::default();
-            catalog.owners = Some(OwnerCatalog::new(
-                std::iter::once((OwnerId::Personal, "Personal"))
-                    .chain(agents.iter().map(|(id, name)| (id.scope(), *name))),
-            ));
+            let mut catalog = Catalog {
+                owners: Some(OwnerCatalog::new(
+                    std::iter::once((OwnerId::Personal, "Personal")).chain(
+                        agents.iter().map(|(id, name)| (id.scope(), *name)),
+                    ),
+                )),
+                ..Catalog::default()
+            };
             let rows: Vec<_> = agents.iter().map(|(id, name)| json!({
                 "id":id, "name":name, "purpose":"Follow up",
                 "status":{"state":"waiting"},
