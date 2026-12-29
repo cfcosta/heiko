@@ -158,7 +158,7 @@ t.screen("client_agent_settings grants and revokes one agent's repository access
 	require_client_root(app)
 	app:assert_layout_clean()
 
-	t.equal(has_text(app, "GitHub", 244), false)
+	t.equal(has_text(app, "Manage repositories", 244), true)
 	click_button(app, "acme/api", 244)
 	t.equal(ui.events(app, "AgentRepository"), {
 		{ agent = agent, repo = "repo-1", permission = "checkout", version = initial, allow = true },
@@ -206,11 +206,17 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:open("page:heiko-agents/settings?owner=" .. fixtures.scope("alpha"))
 		app:take_events()
 		require_client_root(app)
-		t.equal(has_text(app, "GitHub", min_x), false)
+		t.equal(has_text(app, "Manage repositories", min_x), true)
 		t.equal(has_text(app, "acme/api", min_x), false)
 		t.equal(has_text(app, "✓ api", min_x), true)
+		app:scroll_into_view(assert(ui.button_id(app, "Manage repositories", min_x)))
+		click_button(app, "Manage repositories", min_x)
+		app:assert_route("Repositories")
+		app:assert_visible("Add a repository")
+		app:open("page:heiko-agents/settings?owner=" .. fixtures.scope("alpha"))
 		refresh(initial, {})
 		app:assert_layout_clean()
+		t.equal(has_text(app, "Manage repositories", min_x), false)
 		local function toggle(label, version, allow)
 			t.equal(has_text(app, "✓ api", min_x), true)
 			app:scroll_into_view(assert(ui.button_id(app, label, min_x)))

@@ -94,9 +94,12 @@ fn repositories(
             }),
         });
     }
+    if github.choices.is_empty() {
+        github.caption = "Choose Add a repository and clone from GitHub. Return here to grant read access to issues and pull requests.";
+    }
     [checkouts, github]
         .into_iter()
-        .filter(|row| !row.choices.is_empty())
+        .filter(|row| row.field == "github" || !row.choices.is_empty())
 }
 
 const CREATE: &str = "registration";
@@ -532,7 +535,9 @@ mod tests {
     #[test]
     fn repository_choices_bind_the_owner_listing_and_current_permission() {
         let agent = AgentId::allocate();
-        assert!(repositories(agent, vec![]).next().is_none());
+        let hint = repositories(agent, vec![]).next().unwrap();
+        assert_eq!(hint.field, "github");
+        assert!(hint.choices.is_empty());
         let original = RepositoryChoice {
             permission: RepositoryPermission::Checkout,
             id: RepoId("first".into()),

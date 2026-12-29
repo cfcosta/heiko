@@ -33,6 +33,9 @@ local function render_choice(field: Field, choice: Choice): heiko.Piece
 end
 
 local function render_choices(row: Row): heiko.Piece
+	if row.field == "github" and #row.choices == 0 then
+		return kit.button("Manage repositories", kit.dispatch({ kind = "navigate", route = "repositories" }), "agent-github-repos", "secondary")
+	end
 	local buttons: { heiko.Piece } = {}
 	for _, choice in row.choices do
 		table.insert(buttons, render_choice(row.field, choice))
