@@ -374,3 +374,53 @@ fn a_checkout_is_explicit_on_desktop_and_phone_and_used_only_once() {
         );
     }
 }
+
+#[test]
+fn an_unavailable_checkout_requires_an_explicit_replacement_before_launch() {
+    let owner = "agent-0199b283-f06a-722b-8c75-476700ee1001";
+    for (size, replacement) in
+        [(DESKTOP, Some("org/heiko")), ((390.0, 844.0), None)]
+    {
+        let mut next = catalog();
+        let mut runner =
+            make_workspace_runner(1, size, &next, owner, Route::NewRun);
+        runner.click("composer-checkout-picker").unwrap();
+        runner.click("pick-checkout-org/docbert").unwrap();
+        runner.set_composer("Review private code");
+        if replacement.is_some() {
+            next.repos[1].hidden = true;
+        } else {
+            next.repos.clear();
+        }
+        runner
+            .state_mut()
+            .apply_host_update(&HostUpdate::catalog(next), 2);
+        runner.invalidate();
+        runner.settle();
+        assert!(has_text_substr(&runner, "Checkout unavailable"));
+        runner.click("composer-submit").unwrap();
+        assert_eq!(runner.state().composer_text(), "Review private code");
+        let sent = runner.state_mut().take_workspace_events();
+        assert!(
+            !sent.iter().any(|event| matches!(
+                event,
+                WorkspaceEvent::Command(
+                    HostCommand::NewRun { .. } | HostCommand::Say { .. }
+                )
+            )),
+            "{sent:?}"
+        );
+
+        runner
+            .click(&format!("pick-checkout-{}", replacement.unwrap_or("none")))
+            .unwrap();
+        runner.click("composer-submit").unwrap();
+        let sent = runner.state_mut().take_workspace_events();
+        assert!(sent.iter().any(|event| matches!(
+            event,
+            WorkspaceEvent::Command(HostCommand::NewRun {owner: target, prompt, checkout, ..})
+                if target.to_string() == owner && prompt == "Review private code"
+                    && checkout.as_ref().map(|id| id.0.as_str()) == replacement
+        )), "{sent:?}");
+    }
+}

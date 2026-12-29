@@ -1307,6 +1307,11 @@ impl RuneShellState {
                 }
             },
             ShellAction::SubmitPrompt => {
+                if self.with_workspace(crate::composer::checkout_unavailable) {
+                    self.dismiss_slash_suggestions();
+                    self.composer_popover = ComposerPopover::Checkout;
+                    return;
+                }
                 let mut prompt = self.composer.text.trim().to_owned();
                 if self.submit_command(&prompt) {
                     return;

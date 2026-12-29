@@ -9,7 +9,10 @@ use heiko_ui_kit_rune::{
     theme::{Theme, Type, control, radius, size, sp, text_style},
 };
 use heiko_ui_plugin::points::{self, AtRun};
-use heiko_ui_state::{route::Route, workspace::headless::ComposerTarget};
+use heiko_ui_state::{
+    route::Route,
+    workspace::headless::{ComposerTarget, HeadlessWorkspace},
+};
 use rune::{
     Cursor,
     El,
@@ -244,6 +247,26 @@ fn work_option(
             .grow(1.0)
             .min_w(0.0),
     )
+}
+
+// A missing repository still binds its draft until the person chooses again.
+struct UnavailableCheckout;
+
+fn checkout_label(
+    ws: &HeadlessWorkspace,
+) -> Result<Option<&str>, UnavailableCheckout> {
+    let mut listed = ws.synced.catalog.listed();
+    match ws.new_run_checkout() {
+        Some(id) => listed
+            .find(|repo| &repo.id == id)
+            .map(|repo| Some(repo.name.as_str()))
+            .ok_or(UnavailableCheckout),
+        None => Ok(listed.next().map(|_| "no checkout")),
+    }
+}
+
+pub(crate) fn checkout_unavailable(ws: &HeadlessWorkspace) -> bool {
+    ws.route() == &Route::NewRun && checkout_label(ws).is_err()
 }
 
 fn new_work_picker(
@@ -756,22 +779,17 @@ fn draw_composer(
     };
 
     let mut sentence = Vec::new();
-    if is_new {
+    let unavailable = if is_new {
         let (issue, checkout) = s.with_workspace(|ws| {
-            let catalog = &ws.synced.catalog;
-            let checkout = match ws.new_run_checkout() {
-                Some(id) => Some(catalog.checkout_name(id).to_owned()),
-                None if catalog.listed().next().is_some() => {
-                    Some("no checkout".to_owned())
-                }
-                None => None,
-            };
             (
                 ws.new_run_issue().unwrap_or("no issue").to_owned(),
-                checkout,
+                checkout_label(ws).map(|label| label.map(str::to_owned)),
             )
         });
-        if let Some(label) = checkout {
+        let unavailable = checkout.is_err();
+        if let Some(label) =
+            checkout.unwrap_or_else(|_| Some("unavailable checkout".to_owned()))
+        {
             sentence.push(Phrase::Said("in".to_owned()));
             sentence.push(Phrase::Word(picker_word_btn(
                 editor,
@@ -793,7 +811,10 @@ fn draw_composer(
             ComposerPopover::Issue,
             t,
         )));
-    }
+        unavailable
+    } else {
+        false
+    };
     if let Some(choice) = assigned {
         sentence.push(Phrase::Said(format!(
             "with {} · {}",
@@ -886,7 +907,13 @@ fn draw_composer(
         actions.push(save_button.key("composer-save-later"));
     }
     if !matches!(composer, Composer::Inbox) {
-        let verb = if is_new { "Start" } else { "Send" };
+        let verb = if unavailable {
+            "Choose"
+        } else if is_new {
+            "Start"
+        } else {
+            "Send"
+        };
         actions.push(
             pieces::btn_with(
                 None,
@@ -943,6 +970,13 @@ fn draw_composer(
                             .press(|state| state.dismiss_composer_save(false)),
                     ),
             ),
+        );
+    }
+    if unavailable {
+        container = container.child(
+            text("Checkout unavailable. Choose another repository or select No checkout.")
+                .color(t.red)
+                .wrap(),
         );
     }
     if let Some(error) = s.slash_error {
