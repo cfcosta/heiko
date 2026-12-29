@@ -57,6 +57,9 @@ local function run_tx(model, f)
 			end
 		end
 		retry = true
+		-- A prefix read guards only the keys it found. Pin the revision
+		-- before reading so concurrent inserts also retry this attempt.
+		store.get("rev")
 		return f(store)
 	end)
 end
@@ -425,7 +428,8 @@ local tools = {
 		description = "One local issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on, or that it has none yet.",
 		parameters = object({ id = ID }),
 		call = function(args, model, env, store)
-			local all = issues.all(store)
+			-- This direct read needs the assignment first. Once attached,
+			-- the issue cannot be deleted.
 			local id = opt(args.id) or issues.of_run(store, env.run.id)
 			if id == nil then
 				local hint = if opt(env.run.checkout)
@@ -433,6 +437,7 @@ local tools = {
 					else "Use issue_show with an id to read a specific issue."
 				return { none = "this run works on no issue yet. " .. hint }
 			end
+			local all = issues.all(store)
 			return { issue = whole(all, issues.find(all, id), issues.move_of(store, id)) }
 		end,
 		step = read_step,

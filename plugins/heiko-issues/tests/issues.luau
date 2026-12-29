@@ -526,6 +526,36 @@ t.case("blocked takes what an issue waits on: an issue, or what outside heiko", 
 	end, "is done")
 end)
 
+-- Simulate an Open commit just as another call first reads the run's assignment.
+local function opening()
+	local opened = t.run({ id = "r1" })
+	local id = opened:tool("issue_open", { title = "fix it" }).issue.id
+	local store, _, run = pair()
+	setmetatable(store, {
+		__index = function(_, key)
+			if key == "assignment/r1" then
+				for k, value in pairs(opened.store) do
+					store[k] = value
+				end
+				return opened.store[key]
+			end
+		end,
+	})
+	return run, id
+end
+
+t.case("opening an issue during run end retries with its assignment and issue together", function()
+	local run, id = opening()
+	run:run_end({ stop = "Stop", text = "Done." })
+	t.equal(move_of(run, id).to, "in_review")
+	t.equal(listed(run, id).runs, { "r1" })
+end)
+
+t.case("opening an issue during issue_show resolves the new assignment", function()
+	local run, id = opening()
+	t.equal(run:tool("issue_show", {}).issue.id, id)
+end)
+
 t.case("a run that ended by itself proposes In review with its last words, and moves nothing", function()
 	local store, person, run = pair()
 	local id = open_in(person, "r1", "fix it")
