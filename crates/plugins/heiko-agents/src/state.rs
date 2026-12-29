@@ -274,11 +274,25 @@ where
         agent: AgentId,
         change: impl FnOnce(&mut D) -> anyhow::Result<T>,
     ) -> anyhow::Result<(T, bool)> {
+        self.stage(agent, |data| {
+            Ok((change(data)?, std::future::ready(Ok(()))))
+        })
+        .await
+    }
+
+    /// After selecting a valid transition, prepare its external files
+    /// while the same snapshot is locked. Only then make it visible.
+    pub(crate) async fn stage<T, F: Future<Output = anyhow::Result<()>>>(
+        &self,
+        agent: AgentId,
+        change: impl FnOnce(&mut D) -> anyhow::Result<(T, F)>,
+    ) -> anyhow::Result<(T, bool)> {
         let current = self.open(agent).await?.lock_owned().await;
         let mut next = current.data.clone();
-        let result = change(&mut next)?;
+        let (result, prepare) = change(&mut next)?;
         let changed = next != current.data;
         if changed {
+            prepare.await?;
             Self::write(current, Some(next)).await?;
         }
         Ok((result, changed))

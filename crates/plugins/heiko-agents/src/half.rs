@@ -155,6 +155,11 @@ impl Agents {
                 .program_command(agent, request)
                 .await
                 .map_err(|e| format!("{e:#}"))?,
+            Command::Workspace(request) => self
+                .registry()
+                .workspace_command(agent, request)
+                .await
+                .map_err(|e| format!("{e:#}"))?,
             Command::App(request) => self
                 .app_command(actor, request)
                 .await

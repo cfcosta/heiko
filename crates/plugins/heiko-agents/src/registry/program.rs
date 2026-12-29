@@ -10,7 +10,7 @@ use heiko_ui_plugin::agents::{
     Identity,
     PollSource,
     TriggerKind,
-    authored::{Command, Edition},
+    authored::{Command, Edition, ProgramEdit},
     mcp_namespace,
 };
 use serde::{Deserialize, Serialize};
@@ -60,7 +60,7 @@ impl History {
         }
     }
 
-    fn version(self) -> Option<Edition> {
+    pub(super) fn version(self) -> Option<Edition> {
         match self {
             Self::New => None,
             Self::Installed { version, .. } | Self::Removed { version, .. } => {
@@ -194,7 +194,7 @@ impl Edit {
             registry
                 .0
                 .store
-                .transact(id, |kept| {
+                .stage(id, |kept| {
                     ensure!(
                         kept.definition == before,
                         "Agent program changed during testing"
@@ -209,7 +209,15 @@ impl Edit {
                         ));
                     }
                     kept.definition = after;
-                    Ok(())
+                    let old = before.history.current();
+                    let host = &registry;
+                    Ok(((), async move {
+                        if old != history.current() {
+                            host.sync_program(id, old, history.current())
+                                .await?;
+                        }
+                        Ok(())
+                    }))
                 })
                 .await?;
             let mut read = registry
@@ -337,14 +345,17 @@ impl Registry {
         let edit = Edit::begin(self, id).await?;
         match command {
             Command::Read {} => edit.files().await,
-            Command::Test { files } => {
+            Command::Test(ProgramEdit { base, files }) => {
+                if base.is_some() {
+                    edit.before.history.expect(base)?;
+                }
                 let (package, declared) =
                     edit.prepare(Package::new(files)?).await?;
                 let triggers: Vec<_> =
                     declared.triggers.iter().map(|t| &t.name).collect();
                 Ok(json!({"tests":package.stage.tests,"triggers":triggers}))
             }
-            Command::Publish { base, files } => {
+            Command::Publish(ProgramEdit { base, files }) => {
                 edit.before.history.expect(base)?;
                 let (package, declared) =
                     edit.prepare(Package::new(files)?).await?;

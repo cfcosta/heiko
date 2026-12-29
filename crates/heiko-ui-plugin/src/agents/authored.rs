@@ -136,6 +136,14 @@ impl<E: Entry> From<Files<E>> for Unit {
 }
 
 impl<E: Entry> Files<E> {
+    pub fn entry(&self) -> &str {
+        &self.main
+    }
+
+    pub fn to_modules(&self) -> Modules {
+        self.paths().map(|(k, v)| (k, v.to_owned())).collect()
+    }
+
     pub fn paths(&self) -> impl Iterator<Item = (String, &str)> {
         let one =
             std::iter::once((E::ROOT.entry.to_owned(), self.main.as_str()));
@@ -160,22 +168,63 @@ impl<E: Entry> Serialize for Files<E> {
     }
 }
 
-/// A version is the receipt for one activation, not a hash of its files.
+/// A working tree may be edited without replacing a running revision.
+/// Its content stamp prevents simultaneous file edits from clobbering
+/// each other. Only an explicit publish can activate the result.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Workspace {
+    List {},
+    Read { app: Option<super::apps::AppId> },
+    Save { stamp: Stamp, change: Edit },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Edit {
+    Application(super::apps::Publish),
+    Program(ProgramEdit),
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Stamp(String);
+
+impl TryFrom<String> for Stamp {
+    type Error = &'static str;
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        if s.len() == 64
+            && s.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f'))
+        {
+            Ok(Self(s))
+        } else {
+            Err("Read the workspace to get its current stamp")
+        }
+    }
+}
+
+impl Stamp {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProgramEdit {
+    pub base: Option<Edition>,
+    pub files: Files<Program>,
+}
+
+/// A version is the receipt for one activation, independent of its files.
 /// Reverting and republishing identical source invalidate stale edits.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Read {},
-    Test {
-        files: Files<Program>,
-    },
-    Publish {
-        base: Option<Edition>,
-        files: Files<Program>,
-    },
-    Revert {
-        version: Edition,
-    },
+    Test(ProgramEdit),
+    Publish(ProgramEdit),
+    Revert { version: Edition },
 }
 
 #[cfg(test)]

@@ -53,7 +53,7 @@ pub(super) type Collection = BTreeMap<AppId, Installed>;
 pub(super) struct Installed {
     code: Revision,
     previous: Option<Revision>,
-    edition: Edition,
+    pub(super) edition: Edition,
     installation: Edition,
     data: Data,
     view: View,
@@ -572,10 +572,13 @@ impl Registry {
         let registry = self.clone();
         // Finish the durable selection and refresh even if the caller goes away.
         tokio::spawn(async move {
-            let app = registry
+            let slot = registry.0.apps.slot(owner);
+            let _guard = slot.publishing.lock().await;
+            let host = &registry;
+            let (app, _) = registry
                 .0
                 .apps
-                .transact(owner, move |apps| {
+                .stage(owner, move |apps| {
                     ensure!(
                         apps.get(&id).map(|a| a.edition) == base,
                         "App changed during this operation. Read it again."
@@ -585,8 +588,15 @@ impl Registry {
                         "This agent already has 12 apps"
                     );
                     let public = next.public(&id);
-                    apps.insert(id, next);
-                    Ok(public)
+                    let code = next.code;
+                    let previous =
+                        apps.insert(id.clone(), next).map(|app| app.code);
+                    Ok((public, async move {
+                        if previous != Some(code) {
+                            host.sync_app(owner, id, previous, code).await?;
+                        }
+                        Ok(())
+                    }))
                 })
                 .await?;
             (registry.0.refresh)();

@@ -74,6 +74,7 @@ impl From<Identity> for SessionOwner {
 pub enum Command {
     App(apps::Command),
     Program(authored::Command),
+    Workspace(authored::Workspace),
     Notify {
         text: String,
     },

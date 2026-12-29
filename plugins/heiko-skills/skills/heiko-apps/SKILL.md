@@ -21,9 +21,22 @@ return { title = installed.view.title, pages = #installed.view.pages }
 
 An app needs no repository. Its short lowercase id stays fixed. The title in its view becomes a link in the agent’s workspace.
 
+## Resume an edit
+
+`workspace_list({})` includes unpublished apps. Read `local draft = tools.workspace_read({app = id})` to pick up another session’s work or an edit made directly on disk. Its `change.files` contains the editable source. `app_read` always returns the published version and current records.
+
+```luau
+local draft = tools.workspace_read({ app = "customers" })
+-- Edit draft.change.files and call workspace_save(draft) to pause here.
+local checked = tools.app_test(draft.change)
+return { pages = #checked.view.pages, tests = checked.tests }
+```
+
+Publish `draft.change` when the intended work is ready. Re-read if either the draft or live copy changed. Preserve edits the person made.
+
 ## Write the program
 
-Paths in `files` are relative to `apps/<id>/`. Put the entry in `app.luau` and its modules alongside it. In `apps/customers/`, the entry loads `customers.luau`, `pipeline.luau` and `follow-ups.luau` with `require("customers")`, `require("pipeline")` and `require("follow-ups")`.
+Paths in `files` are relative to `apps/<id>/`. Keep `app.luau` small. Use it to assemble the pages and route actions. Give each page its own sibling module and add a test in `tests/` for each new workflow. In `apps/customers/`, the entry loads `customers.luau`, `pipeline.luau` and `follow-ups.luau` with `require("customers")`, `require("pipeline")` and `require("follow-ups")`.
 
 The host starts fresh Luau for every call. Keep records in the returned data. All pages see the same records.
 

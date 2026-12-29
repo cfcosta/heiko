@@ -52,6 +52,12 @@ mod tests {
                 "agents_program",
                 json!({"op":"publish","files":{"agent.luau":"return {}"},"servers":["private"]}),
             ),
+            ("agents_workspace", json!({"op":"read","app":"../foreign"})),
+            ("agents_workspace", json!({"op":"read","owner":"peer"})),
+            (
+                "agents_workspace",
+                json!({"op":"save","stamp":"forged","change":{"files":{"agent.luau":"return {}"}}}),
+            ),
             ("agents_app", json!({"op":"list","agent":"someone-else"})),
             ("agents_app", json!({"op":"read","app":"../other"})),
             (

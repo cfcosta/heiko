@@ -26,6 +26,7 @@ local RECEIPT = author.object({
 
 local apps = require("apps")
 local program = require("program")
+local workspace = require("workspace")
 
 return heiko.plugin({
 	audience = "agent",
@@ -61,6 +62,9 @@ return heiko.plugin({
 				return "Saved " .. path .. ". Available next session."
 			end,
 		},
+		workspace_list = workspace.list,
+		workspace_read = workspace.read,
+		workspace_save = workspace.save,
 		program_guide = program.guide,
         program_read = program.read,
         program_test = program.test,

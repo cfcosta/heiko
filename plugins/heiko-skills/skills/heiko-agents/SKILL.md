@@ -9,6 +9,28 @@ Your identity, inbox, local issues, programs and apps survive the conversation. 
 
 Start with the outcome. If the person wants a reminder, use a timer. If the person wants you to respond to new events, write a trigger. If they want to work with records or buttons, load the `heiko-apps` skill. Acquire a checkout only for work that needs one.
 
+## Your workspace
+
+```text
+milo/
+├── agent.luau
+├── memory/
+│   └── context.md
+├── skills/
+├── programs/
+│   ├── morning-briefing.luau
+│   └── follow-up-reminder.luau
+└── apps/
+    └── customers/
+        ├── app.luau
+        ├── customers.luau
+        ├── pipeline.luau
+        ├── follow-ups.luau
+        └── tests/
+```
+
+A new agent starts with a message handler and empty folders. The programs and app above illustrate what you can add. Use `workspace_read({})` for the editable agent program or `workspace_read({app = id})` for a single app. Edit `draft.change.files` and use `workspace_save(draft)` to leave work for another session. Save a complete file set. Only `program_publish(draft.change)` or `app_publish(draft.change)` activates it. A rename preserves the same workspace.
+
 ## Keep facts for future sessions
 
 Use `memory/context.md` for a short set of facts you need every session. Read it with `local current = tools.memory_context({})`. Save the complete revision with `tools.memory_context({ previous = current.text, text = revised })`. Preserve unrelated facts and keep the file under 4096 UTF-8 bytes. Your Memory page shows this file alongside your chronological notes. Use `memory_note` for individual findings.

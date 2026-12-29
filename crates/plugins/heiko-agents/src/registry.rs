@@ -39,6 +39,7 @@ pub const VERSION_TRIGGER: &str = crate::ENTRY;
 mod apps;
 pub(crate) use apps::{Proposal, SharedApp};
 mod program;
+mod workspace;
 use program::{Change, Edit, History};
 mod package;
 pub type Source = Files<AgentEntry>;
