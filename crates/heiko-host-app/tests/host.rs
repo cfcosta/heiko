@@ -1643,11 +1643,10 @@ fn conversations_go_back_to_their_connections() {
     assert!(received[3].cached_tokens >= received[1].input_tokens);
 }
 
-/// Unless the person turned it off, memory saves what each run taught as
-/// it ends: one request after the run's own, with the consolidation
-/// prompt, on the newest luna at low.
+/// By default, an explicit preference triggers one consolidation request
+/// after the run, using the newest Luna at low reasoning effort.
 #[test]
-fn memory_saves_after_each_run_on_luna_by_default() {
+fn memory_consolidates_a_preference_on_luna_by_default() {
     heiko_host_app::install();
     let llm = ScriptedModel::new()
         .turn(|t| t.text("hello"))
@@ -1659,7 +1658,7 @@ fn memory_saves_after_each_run_on_luna_by_default() {
         heiko_luau_plugins::names::MEMORY,
         serde_json::json!({}),
     );
-    let main = top_level(&host, "hi");
+    let main = top_level(&host, "Remember that I prefer concise answers.");
     finish_run(&host, &mut events, &main);
     let deadline = std::time::Instant::now() + WAIT;
     while llm.requests().len() < 2 && std::time::Instant::now() < deadline {
