@@ -281,28 +281,70 @@ pub struct Request {
 /// Runs `request` against `host` to its end.
 pub async fn run(host: Arc<dyn Host>, request: Request) -> Outcome {
     let started = Instant::now();
-    let timeout = request.source.options.timeout_ms.map(Duration::from_millis);
-    let deadline = timeout.map(|d| started + d);
-    let state = Arc::new(State::new(
-        host,
-        request.call_id,
-        request.store,
-        request.cancel,
-        timeout,
-        deadline,
-    ));
-    let failure =
-        match drive(&state, &request.source.code, &request.inputs).await {
-            Ok(items) => items
-                .into_iter()
-                .find_map(|item| state.push(item).err().map(Failure::Error)),
-            Err(failure) => Some(failure),
+    let (state, result) = request.execute(host).await;
+    let output = result.and_then(|items| {
+        items
+            .into_iter()
+            .flatten()
+            .try_for_each(|item| state.push(item).map_err(Failure::Error))
+    });
+    state.finish(output.err(), started.elapsed())
+}
+
+/// Each slot corresponds to one returned Luau value, including nil. A
+/// script that exits early returns no values. Diagnostics are separate.
+type ScriptReturns = Vec<Option<Item>>;
+
+impl Request {
+    /// A published module must return exactly one table. A diagnostic
+    /// emitted before an exit or missing return cannot stand in for it.
+    pub async fn evaluate_table(
+        self,
+        host: Arc<dyn Host>,
+    ) -> Result<Value, Failure> {
+        let (state, result) = self.execute(host).await;
+        let invalid =
+            || Failure::Error("Expected exactly one returned table".into());
+        let returned = result?;
+        let [Some(Item::Json(text))] = returned.as_slice() else {
+            return Err(invalid());
         };
-    state.finish(
-        failure,
-        started.elapsed(),
-        request.source.options.timeout_ms,
-    )
+        state.account(text.len()).map_err(Failure::Error)?;
+        match serde_json::from_str(text) {
+            Ok(value @ (Value::Array(_) | Value::Object(_))) => Ok(value),
+            Ok(_) => Err(invalid()),
+            Err(error) => {
+                Err(Failure::Error(format!("Invalid returned table: {error}")))
+            }
+        }
+    }
+
+    async fn execute(
+        self,
+        host: Arc<dyn Host>,
+    ) -> (Arc<State>, Result<ScriptReturns, Failure>) {
+        let timeout_ms = self.source.options.timeout_ms;
+        let timeout = timeout_ms.map(Duration::from_millis);
+        let state = Arc::new(State::new(
+            host,
+            self.call_id,
+            self.store,
+            self.cancel,
+            timeout,
+            timeout.map(|d| Instant::now() + d),
+        ));
+        let result = match drive(&state, &self.source.code, &self.inputs).await
+        {
+            Err(Failure::TimedOut { .. }) => Err(Failure::TimedOut {
+                timeout_ms: timeout_ms.unwrap_or(0),
+            }),
+            Ok(_) if state.output_exceeded.load(Ordering::SeqCst) => {
+                Err(Failure::Error(state.output_limit_error()))
+            }
+            result => result,
+        };
+        (state, result)
+    }
 }
 
 /// Derives a deterministic 64-bit PRNG seed from `call_id` (FNV-1a).
@@ -358,7 +400,7 @@ struct ParallelGroup {
 }
 
 enum Turn {
-    Finished(Result<Vec<Item>, Failure>),
+    Finished(Result<ScriptReturns, Failure>),
     Pending(Vec<(u64, Op)>),
 }
 
@@ -868,7 +910,7 @@ impl Scheduler {
         &mut self,
         tid: u64,
         result: mlua::Result<MultiValue>,
-    ) -> Option<Result<Vec<Item>, Failure>> {
+    ) -> Option<Result<ScriptReturns, Failure>> {
         let entry = self.threads.remove(&tid)?;
         match entry.kind {
             ThreadKind::Root => {
@@ -1196,7 +1238,7 @@ async fn drive(
     state: &Arc<State>,
     code: &str,
     inputs: &[(String, Value)],
-) -> Result<Vec<Item>, Failure> {
+) -> Result<ScriptReturns, Failure> {
     let mut tag_slot: Option<AnyUserData> = None;
     let lua = VmConfig::new()
         .with_clock(Arc::new(MonotonicClock::new()))
@@ -1338,24 +1380,25 @@ async fn drive(
 }
 
 enum Ended {
-    Finished(Result<Vec<Item>, Failure>),
+    Finished(Result<ScriptReturns, Failure>),
     Exited,
     Cancelled,
     TimedOut,
 }
 
 /// The items `return a, b` appends, in order; `nil` appends nothing.
-fn returned(lua: &Lua, values: MultiValue) -> Result<Vec<Item>, Failure> {
-    let mut items = Vec::new();
-    for value in values {
-        if value.is_nil() {
-            continue;
-        }
-        items.push(item(lua, &value).map_err(|error| {
-            Failure::Error(format!("The script's return value: {error}"))
-        })?);
-    }
-    Ok(items)
+fn returned(lua: &Lua, values: MultiValue) -> Result<ScriptReturns, Failure> {
+    values
+        .into_iter()
+        .map(|value| {
+            if value.is_nil() {
+                return Ok(None);
+            }
+            item(lua, &value).map(Some).map_err(|error| {
+                Failure::Error(format!("The script's return value: {error}"))
+            })
+        })
+        .collect()
 }
 
 /// The text of a Lua error, without its traceback. A message with no
@@ -1531,15 +1574,24 @@ impl State {
             Item::Text(text) | Item::Json(text) => text.len(),
             Item::Image(image) => image.data.len(),
         };
+        self.account(size)?;
+        self.items.lock().expect("not poisoned").push(item);
+        Ok(())
+    }
+
+    fn output_limit_error(&self) -> String {
+        format!(
+            "the script's output passed {} bytes",
+            self.output_byte_limit
+        )
+    }
+
+    fn account(&self, size: usize) -> Result<(), String> {
         let total = self.output_bytes.fetch_add(size, Ordering::SeqCst) + size;
         if total > self.output_byte_limit {
             self.output_exceeded.store(true, Ordering::SeqCst);
-            return Err(format!(
-                "the script's output passed {} bytes",
-                self.output_byte_limit
-            ));
+            return Err(self.output_limit_error());
         }
-        self.items.lock().expect("not poisoned").push(item);
         Ok(())
     }
 
@@ -1603,27 +1655,7 @@ impl State {
         guard
     }
 
-    fn finish(
-        &self,
-        failure: Option<Failure>,
-        wall: Duration,
-        timeout_ms: Option<u64>,
-    ) -> Outcome {
-        let failure = failure
-            .map(|failure| match failure {
-                Failure::TimedOut { .. } => Failure::TimedOut {
-                    timeout_ms: timeout_ms.unwrap_or(0),
-                },
-                other => other,
-            })
-            .or_else(|| {
-                self.output_exceeded.load(Ordering::SeqCst).then(|| {
-                    Failure::Error(format!(
-                        "the script's output passed {} bytes",
-                        self.output_byte_limit
-                    ))
-                })
-            });
+    fn finish(&self, failure: Option<Failure>, wall: Duration) -> Outcome {
         let mut calls =
             std::mem::take(&mut *self.calls.lock().expect("not poisoned"));
         for (row, started) in calls.rows.iter_mut().zip(&calls.started) {
@@ -3069,6 +3101,44 @@ mod tests {
         ) -> Result<crate::ToolReply, String> {
             Err("no tools".into())
         }
+    }
+
+    #[tokio::test]
+    async fn table_evaluation_ignores_diagnostics_and_preserves_codemode_output()
+     {
+        let request = |script: &str| Request {
+            call_id: "table".into(),
+            source: crate::options::parse(script).unwrap(),
+            store: Snapshot::default(),
+            cancel: CancellationToken::new(),
+            inputs: Vec::new(),
+        };
+        let host = Arc::new(EmptyHost);
+        let script = "text({debug=true}) return nil, {saved=true}";
+        let output = run(host.clone(), request(script)).await;
+        assert_eq!(
+            output.items,
+            [
+                Item::Json(r#"{"debug":true}"#.into()),
+                Item::Json(r#"{"saved":true}"#.into()),
+            ]
+        );
+        for invalid in [
+            script,
+            "text({debug=true}) exit()",
+            "text({debug=true}) return 'error'",
+        ] {
+            assert!(
+                request(invalid).evaluate_table(host.clone()).await.is_err()
+            );
+        }
+        assert_eq!(
+            request("text({debug=true}) return {saved=true}")
+                .evaluate_table(host)
+                .await
+                .unwrap(),
+            json!({"saved":true})
+        );
     }
 
     #[tokio::test]

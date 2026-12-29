@@ -963,7 +963,12 @@ pub async fn evaluate(
     limit: Duration,
     cancel: CancellationToken,
 ) -> Result<Value, String> {
-    evaluate_with_inputs(name, modules, script, Vec::new(), limit, cancel).await
+    let (value, error) =
+        run(name, modules, None, script, Vec::new(), limit, cancel).await;
+    match error {
+        Some(failed) => Err(failed.why),
+        None => Ok(value),
+    }
 }
 
 pub(crate) async fn evaluate_with_inputs(
@@ -974,11 +979,39 @@ pub(crate) async fn evaluate_with_inputs(
     limit: Duration,
     cancel: CancellationToken,
 ) -> Result<Value, String> {
-    let (value, error) =
-        run(name, modules, None, script, inputs, limit, cancel).await;
-    match error {
-        Some(failed) => Err(failed.why),
-        None => Ok(value),
+    // Only the authored package evaluator uses this entry point. Ordinary
+    // plugin tests and scripts retain their transcript semantics.
+    let host = Arc::new(TestHost {
+        modules,
+        hegel: None,
+        screen: None,
+        search: Default::default(),
+    });
+    request(name, script, inputs, limit, cancel)
+        .evaluate_table(host)
+        .await
+        .map_err(|failure| failure_text(&failure))
+}
+
+fn request(
+    name: &str,
+    script: String,
+    inputs: Vec<(String, Value)>,
+    limit: Duration,
+    cancel: CancellationToken,
+) -> Request {
+    Request {
+        call_id: format!("plugin:{name}"),
+        source: Source {
+            options: Options {
+                max_output_tokens: None,
+                timeout_ms: Some(limit.as_millis() as u64),
+            },
+            code: script,
+        },
+        store: Default::default(),
+        cancel,
+        inputs,
     }
 }
 
@@ -1128,19 +1161,7 @@ async fn run_with_screen(
         screen,
         search: Default::default(),
     });
-    let request = Request {
-        call_id: format!("plugin:{name}"),
-        source: Source {
-            options: Options {
-                max_output_tokens: None,
-                timeout_ms: Some(limit.as_millis() as u64),
-            },
-            code: script,
-        },
-        store: Default::default(),
-        cancel,
-        inputs,
-    };
+    let request = request(name, script, inputs, limit, cancel);
     let outcome = heiko_luau::run(host, request).await;
     if let Some(failure) = outcome.failure {
         let why = failure_text(&failure);
