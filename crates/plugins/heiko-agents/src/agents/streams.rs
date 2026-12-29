@@ -233,23 +233,16 @@ impl Agents {
             .registry
             .live(agent)
             .ok_or("no version of it is live")?;
-        let (frame, state) = (frame.to_string(), state.to_string());
-        if state.len() > heiko_net::http::MAX_JSON_BYTES {
+        if state.to_string().len() > heiko_net::http::MAX_JSON_BYTES {
             return Err("its state is longer than a stream keeps".into());
         }
-        let script = format!(
-            "local heiko = require(\"heiko\")\n\
-             return heiko._parse_frame(require(\"agent\"), {trigger}, \
-             json.decode({frame}), json.decode({state}))\n",
-            trigger = long_string(trigger),
-            frame = long_string(&frame),
-            state = long_string(&state),
-        );
+        let script = r#"return require("heiko")._parse_frame(require("agent"), input.trigger, input.frame, input.state)"#;
         let parsed = live
             .package
             .evaluate(
                 &agent.to_string(),
                 script,
+                json!({"trigger": trigger, "frame": frame, "state": state}),
                 PARSE_LIMIT,
                 CancellationToken::new(),
             )

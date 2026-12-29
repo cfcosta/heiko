@@ -398,11 +398,13 @@ pub trait CompiledPackage: Send + Sync {
     /// Its checked `heiko.toml`.
     fn manifest(&self) -> &Manifest;
 
-    /// Evaluates `script` against the package's modules, reaching nothing.
+    /// Runs trusted host glue against the package in a fresh, isolated VM.
+    /// User values arrive as the `input` global, never as source text.
     fn evaluate<'a>(
         &'a self,
         name: &'a str,
-        script: String,
+        script: &'static str,
+        input: Value,
         limit: Duration,
         cancel: CancellationToken,
     ) -> HostFuture<'a, Result<Value, String>>;

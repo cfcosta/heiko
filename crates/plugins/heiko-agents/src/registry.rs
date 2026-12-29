@@ -15,7 +15,7 @@ use heiko_ui_plugin::{
     luau::{CompiledPackage, LuauPackages},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
@@ -363,7 +363,8 @@ impl Registry {
         let value = package
             .evaluate(
                 name,
-                script.into(),
+                script,
+                Value::Null,
                 DESCRIBE_LIMIT,
                 CancellationToken::new(),
             )

@@ -1407,6 +1407,7 @@ pub const REWRITE_LIMIT: Duration = Duration::from_secs(600);
 
 /// How long a test file may run.
 mod runner;
+pub(crate) use runner::evaluate_with_inputs;
 pub use runner::{
     Made,
     Progress,

@@ -33,15 +33,17 @@ impl heiko_ui_plugin::luau::CompiledPackage for LoadedPackage {
     fn evaluate<'a>(
         &'a self,
         name: &'a str,
-        script: String,
+        script: &'static str,
+        input: Value,
         limit: std::time::Duration,
         cancel: tokio_util::sync::CancellationToken,
     ) -> heiko_ui_plugin::registry::HostFuture<'a, Result<Value, String>> {
         Box::pin(async move {
-            crate::runtime::evaluate(
+            crate::runtime::evaluate_with_inputs(
                 name,
                 self.modules.clone(),
-                script,
+                script.into(),
+                vec![("input".into(), input)],
                 limit,
                 cancel,
             )

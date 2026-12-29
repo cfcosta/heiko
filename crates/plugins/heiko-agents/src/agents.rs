@@ -30,7 +30,6 @@ use heiko_ui_plugin::{
     Turn,
     Waking,
     agents::{AgentId, Directory, Identity},
-    luau::long_string,
 };
 use serde_json::{Value, json};
 use tokio::{sync::Mutex, task::JoinSet};
@@ -543,22 +542,16 @@ impl Agents {
             .registry
             .live(agent)
             .ok_or("no version of it is live")?;
-        let result = result.to_string();
-        if result.len() > heiko_net::http::MAX_JSON_BYTES {
+        if result.to_string().len() > heiko_net::http::MAX_JSON_BYTES {
             return Err("the answer is longer than a poll reads".into());
         }
-        let script = format!(
-            "local heiko = require(\"heiko\")\n\
-             return heiko._poll_items(require(\"agent\"), {trigger}, \
-             json.decode({result}))\n",
-            trigger = long_string(trigger),
-            result = long_string(&result),
-        );
+        let script = r#"return require("heiko")._poll_items(require("agent"), input.trigger, input.result)"#;
         let found = live
             .package
             .evaluate(
                 &agent.to_string(),
                 script,
+                json!({"trigger": trigger, "result": result}),
                 ITEMS_LIMIT,
                 CancellationToken::new(),
             )
