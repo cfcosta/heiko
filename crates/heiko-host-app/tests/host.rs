@@ -1476,20 +1476,19 @@ fn conversations_go_back_to_their_connections() {
     assert!(received[3].cached_tokens >= received[1].input_tokens);
 }
 
-/// By default, an explicit preference triggers one consolidation request
-/// after the run, using the newest Luna at low reasoning effort.
+/// With post-session extraction enabled, an explicit preference triggers one
+/// consolidation request using the newest Luna at low reasoning effort.
 #[test]
-fn memory_consolidates_a_preference_on_luna_by_default() {
+fn memory_consolidates_a_preference_on_luna_when_enabled() {
     heiko_host_app::install();
     let llm = ScriptedModel::new()
         .turn(|t| t.text("hello"))
         .turn(|t| t.text("nothing worth keeping"));
-    let (host, mut events) =
-        host_on(llm.clone(), &tempfile::tempdir().unwrap().keep());
-    // Memory's own defaults, not the quiet ones the other tests take.
+    let data = tempfile::tempdir().unwrap();
+    let (host, mut events) = host_on(llm.clone(), data.path());
     let host = host.with_luau_settings(
         heiko_luau_plugins::names::MEMORY,
-        serde_json::json!({}),
+        serde_json::json!({ "after_each_run": true }),
     );
     let main = top_level(&host, "Remember that I prefer concise answers.");
     finish_run(&host, &mut events, &main);

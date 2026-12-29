@@ -42,11 +42,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "Luau root UI state projects enabled heiko-tools state",
     ),
     (
-        "heiko-ui-state/src/route.rs",
-        "heiko_issues",
-        "route classification recognizes heiko-issues pages",
-    ),
-    (
         "heiko-ui-plugin/src/decide.rs",
         "heiko_decide",
         "the shared decision service contract declares its plugin identifier",

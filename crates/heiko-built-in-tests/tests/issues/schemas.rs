@@ -125,9 +125,27 @@ fn with_nulls(schema: &Value, value: &Value) -> Value {
 #[test]
 fn every_tool_is_named_for_the_plugin_and_has_a_strict_schema() {
     let issues = Plugin::named(heiko_luau_plugins::names::ISSUES).tools();
-    assert_eq!(issues.len(), 13, "13 local issue_* tools");
+    let mut names: Vec<_> =
+        issues.iter().map(|tool| tool.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "issue_check",
+            "issue_comment",
+            "issue_create",
+            "issue_link",
+            "issue_link_github",
+            "issue_list",
+            "issue_open",
+            "issue_propose",
+            "issue_ready",
+            "issue_search",
+            "issue_show",
+            "issue_update",
+        ]
+    );
     for tool in &issues {
-        assert!(tool.name.starts_with("issue_"), "{}", tool.name);
         let strict = to_strict(&tool.parameters)
             .unwrap_or_else(|why| panic!("{}: {why:?}", tool.name));
         closed_and_required(&strict);
