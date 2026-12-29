@@ -1146,6 +1146,36 @@ mod tests {
                 Err(oneshot::error::TryRecvError::Empty)
             );
         }
+        // Retry on a second connection at the first possible instant:
+        // the first channel wakes its reader inside send().
+        struct Retry {
+            host: Arc<Host>,
+            event: WorkspaceEvent,
+            out: OutTx,
+        }
+        impl std::task::Wake for Retry {
+            fn wake(self: Arc<Self>) {
+                handle_workspace_event(
+                    &self.host,
+                    self.event.clone(),
+                    &self.out,
+                    None,
+                );
+            }
+        }
+        let (out, mut retried) = out_channel(&host);
+        let waker = std::task::Waker::from(Arc::new(Retry {
+            host: host.clone(),
+            event: event.clone(),
+            out,
+        }));
+        let mut cx = std::task::Context::from_waker(&waker);
+        assert!(rx.poll_recv(&mut cx).is_pending());
+        let HostOut::Update(HostUpdate::Launched { view: replay, .. }) =
+            recv_out(&host, &mut retried)
+        else {
+            panic!("expected a reply to the retry")
+        };
         let HostOut::Update(HostUpdate::Launched { view, .. }) =
             recv_out(&host, &mut rx)
         else {
@@ -1158,14 +1188,7 @@ mod tests {
             .unwrap();
         assert_eq!(record.id, view.id.0.as_ref());
         assert!(host.launching.0.lock().unwrap().is_empty());
-        let again = deliver();
-        let ack = block_on(&host, async {
-            tokio::time::timeout(std::time::Duration::from_secs(5), again)
-                .await
-                .unwrap()
-                .unwrap()
-        });
-        assert!(ack);
+        assert_eq!(replay.id, view.id);
         assert_eq!(block_on(&host, host.history()).unwrap().len(), 1);
         host.cancel_all();
         host.detach();

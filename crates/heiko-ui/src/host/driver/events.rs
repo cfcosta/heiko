@@ -99,8 +99,11 @@ impl<'a> EventCtx<'a> {
             },
             move |(view, launch), out| {
                 let run = view.id.clone();
+                // A retry can arrive as soon as send_update wakes a client.
+                // It must find the durable receipt, never join a spent reply.
+                let commits = started.launching.finish(request);
                 send_update(out, HostUpdate::started(view, request));
-                for commit in started.launching.finish(request) {
+                for commit in commits {
                     commit.confirm();
                 }
                 if let Launch::Started { prompt } = launch {
