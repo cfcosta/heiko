@@ -28,20 +28,22 @@ pub struct IssueSavedView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum IssueActivity {
+    Start,
+    Run { title: String, status: &'static str },
+    Blocked { dependency: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct IssueCardView {
     pub target: IssueTarget,
     pub title: String,
     pub column: String,
     pub column_title: String,
     pub priority: String,
-    pub runs: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub run_title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub run_status: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub blocked_by: Option<String>,
-    pub can_start_run: bool,
+    pub activity: Option<IssueActivity>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]

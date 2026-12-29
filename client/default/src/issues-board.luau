@@ -7,17 +7,16 @@ local editor = require("./issue-editor")
 local triage = require("./issue-triage")
 
 type Column = { id: string, title: string, count: number, selected: boolean }
+type Activity = { kind: "start" }
+	| { kind: "run", title: string, status: kit.RunWord }
+	| { kind: "blocked", dependency: string }
 export type Card = {
 	target: triage.Target,
 	title: string,
 	column: string,
 	column_title: string,
 	priority: string,
-	runs: number,
-	run_title: string?,
-	run_status: kit.RunWord?,
-	blocked_by: string?,
-	can_start_run: boolean,
+	activity: Activity?,
 }
 export type Board = {
 	revision: string,
@@ -38,39 +37,8 @@ local LIST_KEY = "issues-list"
 local COLUMN_LIST_KEY = "issues-column-list"
 local chunk_rows = kit.chunk_rows
 
--- The mark an issue with runs draws when the newest is not on this
--- computer: what its column says of it.
-local function column_mark(column: string): string
-	if column == "in_progress" then
-		return "working"
-	elseif column == "review" then
-		return "review"
-	elseif column == "done" then
-		return "done"
-	elseif column == "blocked" then
-		return "held"
-	end
-	return "idle"
-end
-
-local function issue_piece(item: Card): heiko.Piece
-	local top_right: { heiko.Piece } = {}
-	if kit.non_empty(item.priority) then
-		table.insert(top_right, ui.badge(item.priority, false))
-	end
-
-	local id_text = kit.mono(item.target.id)
-	local top_row: heiko.Piece = if #top_right > 0
-		then ui.style(
-			ui.row({
-				id_text,
-				ui.style(ui.row(top_right), { spacing = "small", align = "center" }),
-			}),
-			{ justify = "between", align = "center", spacing = "small" }
-		)
-		else id_text
-
-	local open = ui.style(
+local function open_issue(item: Card): heiko.Piece
+	return ui.style(
 		ui.button(
 			item.title,
 			kit.dispatch({ kind = "issues_board_open_issue", target = item.target }),
@@ -78,58 +46,49 @@ local function issue_piece(item: Card): heiko.Piece
 		),
 		{ accessible_name = item.title, variant = "ghost", grow = true }
 	)
+end
+
+local function activity_cell(item: Card, layout: "card" | "list"): heiko.Piece?
+	local activity = item.activity
+	if not activity then
+		return nil
+	elseif activity.kind == "run" then
+		return ui.style(ui.text(activity.title), { text = "caption", mark = activity.status })
+	elseif activity.kind == "blocked" then
+		return kit.row({ kit.caption("Waits on"), kit.mono(activity.dependency) }, "small", "center")
+	end
+
+	local start = ui.style(
+		ui.button(
+			if item.target.owner == "personal" then "Start a run" else "Set up run",
+			kit.dispatch({ kind = "issues_board_start_run", target = item.target }),
+			"issue-start-run-" .. item.target.id
+		),
+		{ variant = "secondary" }
+	)
+	return if layout == "card" then ui.style(ui.row({ start }), { justify = "end", align = "center" }) else start
+end
+
+local function issue_piece(item: Card): heiko.Piece
+	local id_text = kit.mono(item.target.id)
+	local top_row: heiko.Piece = if kit.non_empty(item.priority)
+		then ui.style(
+			ui.row({
+				id_text,
+				kit.row({ ui.badge(item.priority, false) }, "small", "center"),
+			}),
+			{ justify = "between", align = "center", spacing = "small" }
+		)
+		else id_text
 
 	local card_items: { heiko.Piece } = {
 		top_row,
-		ui.style(ui.row({ open }), { spacing = "none", align = "center" }),
+		kit.row({ open_issue(item) }, "none", "center"),
 	}
 
-	if item.can_start_run then
-		table.insert(
-			card_items,
-			ui.style(
-				ui.row({
-					ui.style(
-						ui.button(
-							if item.target.owner == "personal" then "Start a run" else "Set up run",
-							kit.dispatch({ kind = "issues_board_start_run", target = item.target }),
-							"issue-start-run-" .. item.target.id
-						),
-						{ variant = "secondary" }
-					),
-				}),
-				{ justify = "end", align = "center" }
-			)
-		)
-	elseif item.run_title and item.run_title ~= "" then
-		local mark = item.run_status or column_mark(item.column)
-		table.insert(
-			card_items,
-			ui.style(ui.text(item.run_title), {
-				text = "caption",
-				mark = mark,
-			})
-		)
-	elseif item.runs > 0 then
-		local run_label = if item.runs == 1 then "1 run" else string.format("%d runs", item.runs)
-		table.insert(
-			card_items,
-			ui.style(ui.text(run_label), {
-				text = "caption",
-				mark = column_mark(item.column),
-			})
-		)
-	elseif item.blocked_by and item.blocked_by ~= "" then
-		table.insert(
-			card_items,
-			ui.style(
-				ui.row({
-					kit.caption("Waits on"),
-					kit.mono(item.blocked_by),
-				}),
-				{ spacing = "small", align = "center" }
-			)
-		)
+	local activity = activity_cell(item, "card")
+	if activity then
+		table.insert(card_items, activity)
 	end
 
 	return ui.style(ui.stack(card_items), { surface = "card", spacing = "small" })
@@ -137,49 +96,16 @@ end
 
 local function issue_list_row(item: Card, compact: boolean): heiko.Piece
 	local id_text = kit.mono(item.target.id)
-	local open = ui.style(
-		ui.button(
-			item.title,
-			kit.dispatch({ kind = "issues_board_open_issue", target = item.target }),
-			"issue-" .. item.target.id
-		),
-		{ accessible_name = item.title, variant = "ghost", grow = true }
-	)
+	local open = open_issue(item)
 	if compact then
 		local left = ui.style(ui.row({ id_text, open }), { spacing = "normal", align = "center", grow = true })
-		local right: { heiko.Piece } = {}
 		if kit.non_empty(item.priority) then
-			table.insert(right, ui.badge(item.priority, false))
-		end
-		if #right > 0 then
-			return kit.action_row({ left, ui.style(ui.row(right), { spacing = "small", align = "center" }) })
+			return kit.action_row({ left, kit.row({ ui.badge(item.priority, false) }, "small", "center") })
 		end
 		return kit.action_row({ left })
 	end
 
-	local run_cell: heiko.Piece? = nil
-	if item.can_start_run then
-		run_cell = ui.style(
-			ui.button(
-				if item.target.owner == "personal" then "Start a run" else "Set up run",
-				kit.dispatch({ kind = "issues_board_start_run", target = item.target }),
-				"issue-start-run-" .. item.target.id
-			),
-			{ variant = "secondary" }
-		)
-	elseif item.run_title and item.run_title ~= "" then
-		local mark = item.run_status or column_mark(item.column)
-		run_cell = ui.style(ui.text(item.run_title), { text = "caption", mark = mark })
-	elseif item.blocked_by and item.blocked_by ~= "" then
-		run_cell = ui.style(
-			ui.row({
-				kit.caption("Waits on"),
-				kit.mono(item.blocked_by),
-			}),
-			{ spacing = "small", align = "center" }
-		)
-	end
-
+	local run_cell = activity_cell(item, "list")
 	local id_col = ui.style(ui.row({ id_text }), { max_width = 96, align = "center" })
 	local title_col = ui.style(ui.row({ open }), { grow = true, align = "center" })
 	local runs_col =

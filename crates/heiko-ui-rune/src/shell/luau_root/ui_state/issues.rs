@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use heiko_ui_client::bridge::{
     command::IssueTarget,
     state::issues::{
+        IssueActivity,
         IssueCardView,
         IssueColumnView,
         IssueDepLink,
@@ -95,10 +96,11 @@ pub(super) fn insert(
 }
 
 fn label_or(primary: &str, fallback: &str, limit: usize) -> String {
-    if primary.is_empty() {
+    let label = display(primary, limit);
+    if label.is_empty() {
         fallback.to_owned()
     } else {
-        display(primary, limit)
+        label
     }
 }
 
@@ -115,16 +117,15 @@ fn capture_issues_board(
             else {
                 return None;
             };
-            let ws_runs: BTreeMap<String, (String, &'static str)> = workspace
+            let ws_runs: BTreeMap<_, _> = workspace
                 .synced
                 .runs
                 .iter()
                 .filter(|run| workspace.run_in_active_owner(run))
                 .map(|run| {
-                    let id = run.id.0.to_string();
-                    let title = label_or(&run.title, &id, 180);
+                    let title = label_or(&run.title, &run.id.0, 180);
                     let status = RunDisplay::of(run).word();
-                    (id, (title, status))
+                    (run.id.clone(), IssueActivity::Run { title, status })
                 })
                 .collect();
             Some((
@@ -310,22 +311,24 @@ fn capture_issues_board(
                 .find(|(id, _, _)| id == column)
                 .map(|(_, title, _)| title.as_str())
                 .unwrap_or(issue.column.as_str());
-            let mut linked = issue
-                .runs
-                .iter()
-                .filter_map(|id| ws_runs.get(id.0.as_ref()));
-            let run_count = linked.clone().count();
-            let latest = linked.next_back();
-            let (run_title, run_status) = latest
-                .map(|(title, status)| (title.clone(), (*status).to_owned()))
-                .unzip();
-            let blocked_by = issue
-                .waits_on
-                .first()
-                .map(|dep| display(&dep.id, 64))
-                .filter(|id| !id.is_empty());
-            let can_start_run = !pending_issue_launches.contains(&issue.id)
-                && issue.can_start_change();
+            // A linked run takes precedence over a blocker on the card.
+            // The detail view still lists every dependency.
+            let activity = if issue.can_start_change()
+                && !pending_issue_launches.contains(&issue.id)
+            {
+                Some(IssueActivity::Start)
+            } else if let Some(run) =
+                issue.runs.iter().rev().find_map(|id| ws_runs.get(id))
+            {
+                Some(run.clone())
+            } else {
+                issue
+                    .waits_on
+                    .first()
+                    .map(|dep| display(&dep.id, 64))
+                    .filter(|id| !id.is_empty())
+                    .map(|dependency| IssueActivity::Blocked { dependency })
+            };
 
             IssueCardView {
                 target: IssueTarget {
@@ -336,11 +339,7 @@ fn capture_issues_board(
                 column: column.to_owned(),
                 column_title: column_title.to_owned(),
                 priority: display(&issue.priority, 32),
-                runs: run_count,
-                run_title,
-                run_status,
-                blocked_by,
-                can_start_run,
+                activity,
             }
         })
         .collect();
