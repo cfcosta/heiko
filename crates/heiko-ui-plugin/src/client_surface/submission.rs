@@ -205,6 +205,14 @@ impl<R: Clone + 'static> Submission<R> {
         self.attempt().map(|a| a.request)
     }
 
+    /// Read a reply or an attached value only for the same outstanding request.
+    pub fn receipt(&self, request: OperationId) -> Option<&R> {
+        let attempt = self.attempt()?;
+        (attempt.request == request)
+            .then_some(attempt.receipt.as_ref())
+            .flatten()
+    }
+
     pub fn pending(&self) -> bool {
         matches!(self.0.state(), State::Sending { .. })
     }

@@ -3,13 +3,14 @@
 
 use heiko_ui_plugin::client_surface::{
     ActionResult,
+    ClientActionHost,
     OperationId,
     SaveDocument,
-    submission::Resolution,
+    submission::{Reply, Submission},
 };
 use serde::{Deserialize, Serialize};
 use statig::{
-    Outcome::{self, Handled, Super, Transition},
+    Outcome::{self, Handled, Transition},
     blocking::StateMachine,
     state_machine,
 };
@@ -57,61 +58,85 @@ pub(super) enum Effect {
     Save(SaveDocument),
 }
 
-fn send(effect: &mut Effect, act: Act, drafts: Vec<Draft>) -> Outcome<State> {
+/// The app decides what a success releases. The shared submission owns the
+/// request, its failure and the ability to recover after a lost reply.
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) enum Release {
+    Fields(Vec<Draft>),
+    Export(AppId),
+}
+
+type Save = Submission<Release>;
+
+fn send(effect: &mut Effect, act: Act, release: Release) -> Outcome<State> {
     let request = OperationId::new();
     *effect = Effect::Send(request, act);
-    Transition(State::sending(request, drafts))
+    Transition(State::form(Save::tracking(NAME, request, Some(release))))
 }
 
 #[state_machine(
-    initial = "State::ready()",
+    initial = "State::form(Save::default())",
     state(derive(Serialize, Deserialize)),
     visibility = "pub(super)"
 )]
 impl Panel {
-    #[state(superstate = "editing")]
-    fn ready() -> Outcome<State> {
-        Super
-    }
-
-    #[state(superstate = "editing")]
-    fn rejected(message: &mut String) -> Outcome<State> {
-        let _ = message;
-        Super
-    }
-
-    #[state(superstate = "editing")]
-    fn unconfirmed() -> Outcome<State> {
-        Super
-    }
-
-    #[superstate]
-    fn editing(
-        &mut self,
+    #[state]
+    fn form(
+        save: &mut Save,
         event: &Event<'_>,
         context: &mut Effect,
     ) -> Outcome<State> {
         match event {
+            Event::Finished(done) => {
+                match save.finish(done, || ()) {
+                    Reply::Clear(Some(Release::Fields(drafts))) => {
+                        *context = Effect::Clear(drafts)
+                    }
+                    Reply::Clear(Some(Release::Export(_))) => {
+                        *save = Save::failed(
+                            "The export did not arrive. Try again.",
+                        );
+                    }
+                    _ => {}
+                }
+                Handled
+            }
+            Event::Table(request, raw) => {
+                let Some(Release::Export(app)) = save.receipt(*request) else {
+                    return Handled;
+                };
+                let Ok(table) = Sheet::deserialize(*raw) else {
+                    return Transition(State::form(Save::failed(
+                        "The export is not a valid table.",
+                    )));
+                };
+                let local = OperationId::new();
+                *context = Effect::Save(SaveDocument {
+                    plugin: NAME,
+                    request: local,
+                    file_name: format!("{}.csv", app.as_str()),
+                    contents: table.csv(),
+                });
+                Transition(State::form(Save::tracking(NAME, local, None)))
+            }
+            _ if save.pending() => Handled,
             Event::Select(page) => {
                 *context = Effect::Select((*page).clone());
-                Transition(State::ready())
+                Transition(State::form(Save::default()))
             }
             Event::Invalid(reason) => {
-                Transition(State::rejected((*reason).into()))
+                Transition(State::form(Save::failed(reason)))
             }
             Event::Press(agent, submit, drafts) => send(
                 context,
                 AgentAction::SubmitApp(submit.clone()).for_agent(*agent),
-                drafts.clone(),
+                Release::Fields(drafts.clone()),
             ),
-            Event::Export(agent, export) => {
-                let request = OperationId::new();
-                *context = Effect::Send(
-                    request,
-                    AgentAction::ExportApp(export.clone()).for_agent(*agent),
-                );
-                Transition(State::exporting(request, export.target.app.clone()))
-            }
+            Event::Export(agent, export) => send(
+                context,
+                AgentAction::ExportApp(export.clone()).for_agent(*agent),
+                Release::Export(export.target.app.clone()),
+            ),
             Event::AskToRestore(version) => {
                 Transition(State::confirming(*version))
             }
@@ -126,89 +151,58 @@ impl Panel {
         context: &mut Effect,
     ) -> Outcome<State> {
         match event {
-            Event::Cancel => Transition(State::ready()),
+            Event::Cancel => Transition(State::form(Save::default())),
             Event::Restore(agent, target) if target.version == *version => {
                 send(
                     context,
                     AgentAction::RevertApp(target.clone()).for_agent(*agent),
-                    Vec::new(),
+                    Release::Fields(Vec::new()),
                 )
             }
-            Event::Restore(..) => Transition(State::rejected(
-                "This app changed. Review it again before restoring.".into(),
-            )),
-            _ => Handled,
-        }
-    }
-
-    /// Only the initiating window can redeem a table. Replace its
-    /// network receipt with a fresh, local one for the save picker.
-    #[state]
-    fn exporting(
-        request: &mut OperationId,
-        app: &mut AppId,
-        event: &Event<'_>,
-        context: &mut Effect,
-    ) -> Outcome<State> {
-        match event {
-            Event::Table(id, reply) if id == request => {
-                let Ok(table) = Sheet::deserialize(*reply) else {
-                    return Transition(State::rejected(
-                        "The export is not a valid table.".into(),
-                    ));
-                };
-                let local = OperationId::new();
-                *context = Effect::Save(SaveDocument {
-                    plugin: NAME,
-                    request: local,
-                    file_name: format!("{}.csv", app.as_str()),
-                    contents: table.csv(),
-                });
-                Transition(State::sending(local, vec![]))
-            }
-            Event::Finished(done) if done.request == *request => {
-                let error = match done.outcome {
-                    Resolution::Unconfirmed => {
-                        return Transition(State::unconfirmed());
-                    }
-                    Resolution::Rejected(message) => message.into(),
-                    Resolution::Applied => {
-                        "The export did not arrive. Try again.".into()
-                    }
-                };
-                Transition(State::rejected(error))
-            }
-            _ => Handled,
-        }
-    }
-
-    #[state]
-    fn sending(
-        request: &mut OperationId,
-        drafts: &mut Vec<Draft>,
-        event: &Event<'_>,
-        context: &mut Effect,
-    ) -> Outcome<State> {
-        match event {
-            Event::Finished(done) if done.request == *request => {
-                match done.outcome {
-                    Resolution::Unconfirmed => Transition(State::unconfirmed()),
-                    Resolution::Rejected(message) => {
-                        Transition(State::rejected(message.into()))
-                    }
-                    Resolution::Applied => {
-                        *context = Effect::Clear(std::mem::take(drafts));
-                        Transition(State::ready())
-                    }
-                }
-            }
+            Event::Restore(..) => Transition(State::form(Save::failed(
+                "This app changed. Review it again before restoring.",
+            ))),
             _ => Handled,
         }
     }
 }
 
+impl State {
+    fn request(&self) -> Option<OperationId> {
+        match self {
+            State::Form { save } => save.request(),
+            State::Confirming { .. } => None,
+        }
+    }
+}
+
+/// Keep a reverse lookup only while this session can consume the receipt.
+/// Opening a local dialog replaces the export's network request.
+pub(super) fn step(
+    host: &mut dyn ClientActionHost,
+    key: &str,
+    session: &mut Session,
+    event: Event<'_>,
+) -> Effect {
+    let old = session.state().request();
+    let mut effect = Effect::None;
+    session.handle_with_context(&event, &mut effect);
+    let next = session.state().request();
+    if next != old {
+        if let Some(request) = old {
+            host.local_ui_remove(NAME, &request.to_string());
+        }
+        if let Some(request) = next {
+            host.save_local_ui(NAME, &request.to_string(), &key);
+        }
+    }
+    host.save_local_ui(NAME, key, session);
+    effect
+}
+
 #[test]
 fn resync_during_a_local_file_dialog_keeps_waiting_for_its_own_result() {
+    use heiko_ui_plugin::client_surface::submission::Resolution;
     let mut session = Session::default();
     let mut effect = Effect::None;
     let export = serde_json::from_value(serde_json::json!({
@@ -222,6 +216,17 @@ fn resync_during_a_local_file_dialog_keeps_waiting_for_its_own_result() {
     let Effect::Send(remote, _) = effect else {
         panic!("missing export request")
     };
+    session.handle_with_context(
+        &Event::Finished(&ActionResult {
+            plugin: NAME,
+            request: remote,
+            outcome: Resolution::Unconfirmed,
+        }),
+        &mut Effect::None,
+    );
+    assert_eq!(session.state().request(), Some(remote));
+    let mut session: Session =
+        serde_json::from_value(serde_json::to_value(session).unwrap()).unwrap();
     let table = serde_json::json!({"columns":["Item"],"rows":[["Pen"]]});
     session.handle_with_context(&Event::Table(remote, &table), &mut effect);
     let Effect::Save(dialog) = effect else {
@@ -236,9 +241,11 @@ fn resync_during_a_local_file_dialog_keeps_waiting_for_its_own_result() {
             }),
             &mut Effect::None,
         );
-        matches!(session.state(), State::Sending{request,..} if *request == dialog.request)
+        session.state().request() == Some(dialog.request)
     };
     assert!(finish(remote, Resolution::Unconfirmed));
     assert!(!finish(dialog.request, Resolution::Applied));
-    assert!(matches!(session.state(), State::Ready {}));
+    assert!(
+        matches!(session.state(), State::Form {save} if save.request().is_none() && save.error().is_none())
+    );
 }

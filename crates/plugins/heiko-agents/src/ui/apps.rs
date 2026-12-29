@@ -28,7 +28,7 @@ use heiko_ui_plugin::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use self::session::{Draft, Effect, Event, Session, State};
+use self::session::{Draft, Effect, Event, Release, Session, State};
 use crate::{
     Agent,
     NAME,
@@ -327,17 +327,15 @@ impl<'a> Open<'a> {
             }
         }
         match self.session.state() {
-            State::Ready { .. } => (),
-            State::Rejected { message } => view["error"] = json!(message),
-            State::Unconfirmed {} => {
-                view["error"] = json!(
-                    heiko_ui_plugin::client_surface::submission::UNCONFIRMED
-                )
-            }
-            State::Confirming { .. } => view["confirm"] = json!(true),
-            State::Sending { .. } | State::Exporting { .. } => {
+            State::Form { save } if save.pending() => {
                 view["pending"] = json!(true)
             }
+            State::Form { save } => {
+                if let Some(error) = save.error() {
+                    view["error"] = json!(error);
+                }
+            }
+            State::Confirming { .. } => view["confirm"] = json!(true),
         }
         view["revision"] = json!(digest(&view));
         ClientSurfaceOutput::with_slots(view, slots)
@@ -476,9 +474,8 @@ impl ClientSurface for AppSurface {
             return true;
         }
         if let Some(event) = open.event(action, host) {
-            let mut effect = Effect::None;
-            open.session.handle_with_context(&event, &mut effect);
-            host.save_local_ui(NAME, &open.key, &open.session);
+            let effect =
+                session::step(host, &open.key, &mut open.session, event);
             if let Effect::Select(title) = effect {
                 host.save_local_ui(
                     NAME,
@@ -486,7 +483,6 @@ impl ClientSurface for AppSurface {
                     &title,
                 );
             } else if let Effect::Send(request, act) = effect {
-                host.save_local_ui(NAME, &request.to_string(), &open.key);
                 host.emit_plugin_act_with_request(
                     NAME,
                     json!(act),
@@ -512,31 +508,30 @@ impl ClientSurface for AppSurface {
             return false;
         };
         let mut session: Session = host.local_ui(NAME, &key);
-        if !matches!(session.state(), State::Exporting { request: pending, .. } if *pending == request)
+        if !matches!(session.state(), State::Form {save} if matches!(save.receipt(request),Some(Release::Export(_))))
         {
             return false;
         }
-        host.local_ui_remove(NAME, &receipt);
-        let mut effect = Effect::None;
-        session.handle_with_context(&Event::Table(request, reply), &mut effect);
-        if let Effect::Save(document) = effect {
-            let local = document.request;
-            match host.save_document(document) {
-                Ok(()) => host.save_local_ui(NAME, &local.to_string(), &key),
-                Err(reason) => {
-                    let error = ActionResult {
-                        plugin: NAME,
-                        request: local,
-                        outcome: heiko_ui_plugin::client_surface::submission::Resolution::Rejected(reason),
-                    };
-                    session.handle_with_context(
-                        &Event::Finished(&error),
-                        &mut Effect::None,
-                    );
-                }
+        if let Effect::Save(document) = session::step(
+            host,
+            &key,
+            &mut session,
+            Event::Table(request, reply),
+        ) {
+            let request = document.request;
+            if let Err(reason) = host.save_document(document) {
+                let error = ActionResult {
+                    plugin: NAME, request,
+                    outcome: heiko_ui_plugin::client_surface::submission::Resolution::Rejected(reason),
+                };
+                session::step(
+                    host,
+                    &key,
+                    &mut session,
+                    Event::Finished(&error),
+                );
             }
         }
-        host.save_local_ui(NAME, &key, &session);
         true
     }
 
@@ -552,12 +547,10 @@ impl ClientSurface for AppSurface {
         let Some(key) = host.local_ui_str(NAME, &receipt) else {
             return;
         };
-        host.local_ui_remove(NAME, &receipt);
         let mut session: Session = host.local_ui(NAME, &key);
-        let mut effect = Effect::None;
-        session.handle_with_context(&Event::Finished(event), &mut effect);
-        host.save_local_ui(NAME, &key, &session);
-        if let Effect::Clear(drafts) = effect {
+        if let Effect::Clear(drafts) =
+            session::step(host, &key, &mut session, Event::Finished(event))
+        {
             for draft in drafts {
                 if draft.fingerprint
                     == digest(host.plugin_input_text(&draft.field))
