@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use heiko_ui_plugin::agents::authored::{Application, Entry, Program};
 use serde::Serialize;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -69,13 +70,6 @@ fn choose(
 
     let mut out = Vec::new();
     for folder in folders {
-        if folder.join(MANIFEST).is_file() {
-            out.push(Package {
-                folder: folder.clone(),
-                files: read(folder)?,
-            });
-            continue;
-        }
         let before = out.len();
         if folder.is_dir() {
             discover_root(folder, include_suites, &mut out)?;
@@ -88,6 +82,34 @@ fn choose(
         }
     }
     Ok(out)
+}
+
+fn in_tests(dir: &Path) -> bool {
+    dir.ancestors()
+        .any(|path| path.file_name().is_some_and(|name| name == "tests"))
+}
+
+/// A loose test file can itself be called app.luau. An explicit plugin
+/// manifest and the tests/ namespace both take precedence over that name.
+fn authored(dir: &Path) -> bool {
+    [Program::ROOT.entry, Application::ROOT.entry]
+        .iter()
+        .any(|name| dir.join(name).is_file())
+        && !in_tests(dir)
+}
+
+fn loose_suite(dir: &Path, include: bool) -> Result<Option<Files>, String> {
+    if authored(dir) {
+        return Err(format!(
+            "This folder contains agent code. Run `heiko test {}` to check it.",
+            dir.display()
+        ));
+    }
+    if include && dir.is_dir() {
+        Files::read_suite(dir)
+    } else {
+        Ok(None)
+    }
 }
 
 /// Discovers plugin packages (and, when `include_suites` is set, standalone
@@ -104,16 +126,8 @@ fn discover_root(
         });
         return Ok(());
     }
-    let loose = if include_suites {
-        Files::read_suite(root)?
-    } else {
-        None
-    };
-    let suite_root = (loose.is_some()
-        || root
-            .ancestors()
-            .any(|dir| dir.file_name().is_some_and(|name| name == "tests")))
-    .then_some(root);
+    let loose = loose_suite(root, include_suites)?;
+    let suite_root = (loose.is_some() || in_tests(root)).then_some(root);
     if let Some(files) = loose {
         out.push(Package {
             folder: root.to_owned(),
@@ -162,6 +176,9 @@ fn discover_children(
                     files: read(&subdir)?,
                 });
             }
+            continue;
+        }
+        if authored(&subdir) {
             continue;
         }
         let child_root = suite_root
@@ -215,9 +232,7 @@ fn skip_dir(name: &str) -> bool {
 /// as `tests/ui/`). It blocks.
 pub fn read(folder: &Path) -> Result<Files, String> {
     if !folder.join(MANIFEST).is_file() {
-        if folder.is_dir()
-            && let Some(suite) = Files::read_suite(folder)?
-        {
+        if let Some(suite) = loose_suite(folder, true)? {
             return Ok(suite);
         }
         return Err(format!(
@@ -762,6 +777,24 @@ mod tests {
         std::fs::create_dir_all(&runtime_dir).unwrap();
         std::fs::write(runtime_dir.join("lib.luau"), "return {}\n").unwrap();
 
+        // An authored package has a different compiler. It must not be
+        // collected as loose suites even when it has a tests/ directory.
+        for entry in [Program::ROOT.entry, Application::ROOT.entry] {
+            let dir = p.join("examples").join(entry.trim_end_matches(".luau"));
+            let tests = dir.join("tests");
+            std::fs::create_dir_all(&tests).unwrap();
+            std::fs::write(dir.join(entry), "return {}").unwrap();
+            std::fs::write(tests.join("broken.luau"), "error('wrong host')")
+                .unwrap();
+            let hint = format!("heiko test {}", dir.display());
+            assert!(
+                chosen_for_test(std::slice::from_ref(&dir), p)
+                    .err()
+                    .unwrap()
+                    .contains(&hint)
+            );
+            assert!(read(&dir).err().unwrap().contains(&hint));
+        }
         let found = chosen_for_test(&[], p).unwrap();
         let names: Vec<&str> = found
             .iter()
