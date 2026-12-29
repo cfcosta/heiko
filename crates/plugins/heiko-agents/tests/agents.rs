@@ -2539,6 +2539,8 @@ fn codemode_can_publish_edit_and_restore_a_working_app_from_its_guide() {
     let f = Fixture::with(QUIET);
     let script = r#"
 local example = tools.app_guide({}).example
+local trial = tools.app_test(example)
+assert(trial.view.title == "Notes" and #trial.tests > 0 and trial.target == nil)
 assert(#tools.app_list({}) == 0)
 local app = tools.app_publish(example)
 local saved = tools.app_press({target=app.target, page=1, button=1, fields={note="Call Ana"}})
@@ -2546,7 +2548,11 @@ local live = tools.app_read({app=app.target.app})
 assert(live.data.notes[1] == "Call Ana")
 local files = live.files
 files["src/app.luau"] = files["src/app.luau"]:gsub("Notes", "Calls")
-local edited = tools.app_publish({app=example.app, base=saved.target.version, files=files})
+local edit = {app=example.app, base=saved.target.version, files=files}
+local preview = tools.app_test(edit)
+assert(preview.view.title == "Calls" and json.encode(preview.view):find("Call Ana"))
+assert(tools.app_read({app=example.app}).app.target.version == saved.target.version)
+local edited = tools.app_publish(edit)
 assert(edited.view.title == "Calls")
 local restored = tools.app_revert(edited.target)
 return {title=restored.view.title, count=#tools.app_read({app=example.app}).data.notes}

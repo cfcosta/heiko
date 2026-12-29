@@ -6,6 +6,7 @@ local command = author.commands(require("heiko").cmd.agents.app)
 local empty, strings, version = author.empty, author.files, author.version
 local id = { type = "string", pattern = "^[a-z][a-z0-9-]{0,39}$" }
 local target = object({ app = id, version = version }, { "app", "version" })
+local candidate = object({ app = id, base = version, files = strings }, { "app", "files" })
 local index = { type = "integer", minimum = 1 }
 
 local text = { type = "string" }
@@ -19,7 +20,7 @@ local published = object({
 local listing = object({ target = target, title = text, can_revert = { type = "boolean" } }, { "target", "title", "can_revert" })
 
 local guide = [==[
-Build a persistent app in your own workspace. Use app_list first. Use app_read for the current files, data and app.target. Write a complete set of files and call app_publish. Omit base for a new id. For an edit set base to app.target.version. The new view must render the existing data. Never reset the user's data to change the layout.
+Build a persistent app in your own workspace. Use app_list first. Use app_read for the current files, data and app.target. Use app_test to preview a complete set of files without saving. Call app_publish when ready. Omit base for a new id. For an edit set base to app.target.version. The new view must render the existing data. Never reset the user's data to change the layout.
 
 Each file is Luau. Put the entry in src/app.luau, modules in src/<name>.luau and tests in tests/<name>.luau. Require siblings by name. The host creates the manifest. No filesystem, network, secrets or agent commands are available to the app. Every evaluation starts fresh. Return JSON tables and use array({}) for empty lists.
 Export init(ctx), view(data, ctx) and update(data, action, args, fields, ctx). ctx.today is the host's local date as YYYY-MM-DD. Put daily = true next to title and pages for a view that changes with the date. The host will render it again at local midnight or after a restart without waking you.
@@ -75,9 +76,12 @@ return {
 	list = command("list", "List your installed applications and their current targets.", empty, { type = "array", items = listing }),
 	read = command("read", "Read one of your apps. Returns { app, files, data }. Use app.target for edits.",
 		object({ app = id }, { "app" }), object({ app = published, files = strings, data = {} }, { "app", "files", "data" })),
+	test = command("test",
+		"Run the tests and preview the view without installing an app. Include base to preview against your current data.",
+		candidate, object({ view = { type = "object" }, tests = { type = "array", items = { type = "object" } } }, { "view", "tests" })),
 	publish = command("publish",
 		"Test and install a complete Luau app. Call app_guide for the contract. Supply base only for updates. Returns the live app.",
-		object({ app = id, base = version, files = strings }, { "app", "files" }), published),
+		candidate, published),
 	press = command("press",
 		"Press a visible app button by its one-based page and button positions. Supply text fields by id.",
 		object({ target = target, page = index, button = index, fields = strings }, { "target", "page", "button" }), published),

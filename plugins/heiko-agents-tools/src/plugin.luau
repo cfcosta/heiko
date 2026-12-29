@@ -38,6 +38,7 @@ return heiko.plugin({
         app_guide = apps.guide,
 		app_list = apps.list,
 		app_read = apps.read,
+		app_test = apps.test,
 		app_publish = apps.publish,
 		app_press = apps.press,
 		app_revert = apps.revert,

@@ -36,7 +36,7 @@ use super::{
     Registry,
     Revision,
     Source,
-    package::Package,
+    package::{Package, Passed},
     rejected,
 };
 
@@ -157,13 +157,102 @@ impl<'a> Runtime<'a> {
             local app = require("app")
             assert(type(app.init) == "function", "Export init(ctx)")
             assert(type(app.update) == "function", "Export update(data, action, args, fields, ctx)")
-            return app.view(input.payload, input.ctx)
+            return {view = app.view(input.payload, input.ctx), export = type(app.export) == "function"}
         "#,data.0.clone()).await?;
         ensure!(
-            value.to_string().len() <= MAX_VIEW,
+            value["view"].to_string().len() <= MAX_VIEW,
             "The rendered app exceeds 32 KiB"
         );
-        serde_json::from_value(value).context("Invalid app view")
+        #[derive(Deserialize)]
+        struct Render {
+            view: View,
+            export: bool,
+        }
+        let Render { view, export } =
+            serde_json::from_value(value).context("Invalid app view")?;
+        ensure!(
+            export
+                || view.pages().iter().all(|p| p.downloads().next().is_none()),
+            "A CSV action requires export(data, action, args, ctx)"
+        );
+        Ok(view)
+    }
+}
+
+/// Both preview and publication use a fully tested program rendered
+/// with the same data. Only installation can issue a live target.
+struct Candidate {
+    owner: AgentId,
+    id: AppId,
+    base: Option<(Edition, Revision)>,
+    package: Package<Passed>,
+    data: Data,
+    view: View,
+}
+
+impl Candidate {
+    async fn prepare(
+        registry: &Registry,
+        owner: AgentId,
+        id: AppId,
+        old: Option<Installed>,
+        source: Package<Source>,
+    ) -> anyhow::Result<Self> {
+        let package = source
+            .compile(registry, Application::ROOT)
+            .await
+            .map_err(rejected)?
+            .test()
+            .await
+            .map_err(rejected)?;
+        let runtime = Runtime::new(registry, package.stage.code.as_ref());
+        let (base, data) = match old {
+            Some(app) => (Some((app.edition, app.code)), app.data),
+            None => (
+                None,
+                runtime
+                    .data(
+                        r#"return require("app").init(input.ctx)"#,
+                        Value::Null,
+                    )
+                    .await?,
+            ),
+        };
+        let view = runtime.render(&data).await?;
+        Ok(Self {
+            owner,
+            id,
+            base,
+            package,
+            data,
+            view,
+        })
+    }
+
+    fn preview(&self) -> Value {
+        json!({"view": self.view, "tests": self.package.stage.tests})
+    }
+
+    async fn install(self, registry: &Registry) -> anyhow::Result<App> {
+        let (base, previous) = self.base.unzip();
+        let code = self.package.revision();
+        ensure!(previous != Some(code), "This program is already installed");
+        self.package.save(registry).await?;
+        registry
+            .publish(
+                self.owner,
+                self.id,
+                base,
+                Installed {
+                    code,
+                    previous,
+                    edition: Edition::fresh(),
+                    installation: Edition::fresh(),
+                    data: self.data,
+                    view: self.view,
+                },
+            )
+            .await
     }
 }
 
@@ -190,6 +279,9 @@ impl Registry {
                 ));
             }
             Command::Read { app } => return self.read_app(owner, &app).await,
+            Command::Test(request) => {
+                return Ok(self.candidate(owner, request).await?.preview());
+            }
             Command::Publish(publish) => {
                 self.publish_app(owner, publish).await?
             }
@@ -244,19 +336,27 @@ impl Registry {
         Ok(json!({"app":app.public(id),"files":files,"data":app.data}))
     }
 
-    pub async fn publish_app(
+    async fn candidate(
         &self,
         owner: AgentId,
         request: Publish,
-    ) -> anyhow::Result<App> {
+    ) -> anyhow::Result<Candidate> {
         let Publish { app, base, files } = request;
         let old = self.current(owner, &app).await?;
         ensure!(
             base == old.as_ref().map(|a| a.edition),
             "App changed. Read it before replacing it."
         );
-        let package = Package::new(files.package(app.as_str()))?;
-        self.activate(owner, app, old, package).await
+        let source = Package::new(files.package(app.as_str()))?;
+        Candidate::prepare(self, owner, app, old, source).await
+    }
+
+    pub async fn publish_app(
+        &self,
+        owner: AgentId,
+        request: Publish,
+    ) -> anyhow::Result<App> {
+        self.candidate(owner, request).await?.install(self).await
     }
 
     pub async fn revert_app(
@@ -267,60 +367,10 @@ impl Registry {
         let old = self.selected(owner, &target).await?;
         let previous = old.previous.context("No previous version")?;
         let package = Package::open(self, previous).await?;
-        self.activate(owner, target.app, Some(old), package).await
-    }
-
-    async fn activate(
-        &self,
-        owner: AgentId,
-        id: AppId,
-        old: Option<Installed>,
-        source: Package<Source>,
-    ) -> anyhow::Result<App> {
-        let tested = source
-            .compile(self, Application::ROOT)
+        Candidate::prepare(self, owner, target.app, Some(old), package)
+            .await?
+            .install(self)
             .await
-            .map_err(rejected)?
-            .test()
-            .await
-            .map_err(rejected)?;
-        let runtime = Runtime::new(self, tested.stage.code.as_ref());
-        let revision = tested.revision();
-        let base = old.as_ref().map(|a| a.edition);
-        let (previous, data) = match old {
-            Some(app) => {
-                ensure!(
-                    app.code != revision,
-                    "This program is already installed"
-                );
-                (Some(app.code), app.data)
-            }
-            None => (
-                None,
-                runtime
-                    .data(
-                        r#"return require("app").init(input.ctx)"#,
-                        Value::Null,
-                    )
-                    .await?,
-            ),
-        };
-        let view = runtime.render(&data).await?;
-        tested.save(self).await?;
-        self.publish(
-            owner,
-            id,
-            base,
-            Installed {
-                code: revision,
-                previous,
-                edition: Edition::fresh(),
-                installation: Edition::fresh(),
-                data,
-                view,
-            },
-        )
-        .await
     }
 
     /// Export the records that produced the selected view. The app

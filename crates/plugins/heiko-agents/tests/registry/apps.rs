@@ -106,6 +106,15 @@ fn rejects_unusable_replacements_and_failed_interactions_before_writing() {
         tests.files = files.try_into().unwrap();
         let failure = r.publish_app(f.id, tests).await.unwrap_err().to_string();
         assert!(failure.contains("missing column"), "{failure}");
+        let missing =
+            LIST.replace("ui.card(data.items)", r#"ui.csv("Export","all")"#);
+        assert!(
+            r.publish_app(f.id, publish(&missing, Some(&first)))
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("requires export")
+        );
         let incompatible =
             LIST.replace("ui.card(data.items)", "ui.card(data.address.items)");
         assert!(

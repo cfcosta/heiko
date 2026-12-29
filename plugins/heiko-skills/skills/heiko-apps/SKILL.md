@@ -43,6 +43,8 @@ Export every matching page. Label the action when a filter is active. Keep the e
 
 Place tests in `tests/<name>.luau`. Require the app with `require("app")` and use `require("heiko").test`. Exercise a real change and an invalid edit. Include an existing record when testing a replacement.
 
+Use `tools.app_test({ app = id, files = files, base = version })` to run tests and preview the view. It leaves the workspace unchanged. Omit the base for a new app.
+
 Publish the complete file set. For an edit, pass `base = current.app.target.version`. A failure leaves the current program and records in place. If someone edited a record in the meantime, read the latest version and reapply your change.
 
 `tools.app_press` takes the current target and one-based page and button numbers. Count buttons in reading order, including table cells. Use the returned target for the next press. A press changes real records. Use the package tests for experiments.

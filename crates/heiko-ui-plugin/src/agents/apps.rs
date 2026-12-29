@@ -22,6 +22,7 @@ use super::authored::{Application, Files};
 pub enum Command {
     List {},
     Read { app: AppId },
+    Test(Publish),
     Publish(Publish),
     Press(Submit),
     Revert(Target),
