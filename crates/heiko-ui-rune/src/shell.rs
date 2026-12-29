@@ -293,7 +293,7 @@ mod sidebar_parity_tests {
 
         let new_run = button_rect("New run");
         let search = button_rect("Search");
-        let row_step = search[1] - new_run[1];
+        let row_step = new_run[1] - search[1];
         assert!(
             (row_step - 28.0).abs() < 1.0,
             "desktop sidebar row height should be 28pt, got {row_step}"
