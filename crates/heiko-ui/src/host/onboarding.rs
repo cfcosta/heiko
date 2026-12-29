@@ -28,10 +28,10 @@ impl Host {
             let mut ids = settings.models.hidden.clone();
             ids.extend(settings.models.pinned_models().map(str::to_owned));
             let current = &settings.models.composer.model;
-            if !current.is_empty() && !ids.contains(current) {
-                ids.push(current.clone());
+            if !current.is_empty() {
+                ids.insert(current.clone());
             }
-            ids
+            ids.into_iter().collect::<Vec<_>>()
         };
         let providers = self.providers();
         let results = futures_util::future::join_all(

@@ -3173,14 +3173,7 @@ fn saving_model_choices_preserves_plugin_changes_made_since_the_form_opened() {
     }
     let (host, _events) = open();
     let catalog = host.block_on(host.catalog());
-    assert!(
-        catalog
-            .models
-            .settings
-            .hidden
-            .iter()
-            .any(|m| m == "gpt-6-luna")
-    );
+    assert!(catalog.models.settings.hidden.contains("gpt-6-luna"));
     assert_eq!(catalog.settings.defaults[plugin].json(), &config);
 }
 

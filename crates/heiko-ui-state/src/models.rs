@@ -36,7 +36,7 @@ pub struct ModelSettings {
     pub composer: ModelChoice,
     /// Models the picker leaves out.
     #[n(1)]
-    pub hidden: Vec<String>,
+    pub hidden: std::collections::BTreeSet<String>,
     /// None lets each plugin use its own declared default.
     #[n(2)]
     pub app_model: Option<InferenceOverride>,
@@ -99,11 +99,9 @@ impl ModelSettings {
     /// Leaves `id` out of the picker, or shows it again.
     pub fn set_hidden(&mut self, id: &str, hidden: bool) {
         if hidden {
-            if !self.hidden.iter().any(|existing| existing == id) {
-                self.hidden.push(id.to_owned());
-            }
+            self.hidden.insert(id.to_owned());
         } else {
-            self.hidden.retain(|existing| existing != id);
+            self.hidden.remove(id);
         }
     }
 }
@@ -320,13 +318,7 @@ impl Models {
         let filter = filter.trim().to_lowercase();
         self.options
             .iter()
-            .filter(|option| {
-                !self
-                    .settings
-                    .hidden
-                    .iter()
-                    .any(|hidden| hidden == &option.id)
-            })
+            .filter(|option| !self.settings.hidden.contains(&option.id))
             .filter(|option| {
                 filter.is_empty()
                     || option.id.to_lowercase().contains(&filter)
