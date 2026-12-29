@@ -333,6 +333,7 @@
       "step": true,
       "subject": "title",
       "kind": "change",
+      "audience": "work",
       "exposure": "direct"
     },
     {

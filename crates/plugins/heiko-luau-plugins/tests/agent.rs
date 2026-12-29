@@ -55,11 +55,11 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
     use heiko_agent::plugin::Plugin;
     use heiko_luau_plugins::{
         built_in,
-        names::{AGENTS_TOOLS, MEMORY},
+        names::{AGENTS_TOOLS, ISSUES, MEMORY},
     };
     use heiko_ui_plugin::agents::{Actor, AgentId, AgentSession, SessionOwner};
 
-    let loaded = [MEMORY, AGENTS_TOOLS].map(|name| {
+    let loaded = [MEMORY, AGENTS_TOOLS, ISSUES].map(|name| {
         block_on_io(load(name, built_in::files(name).unwrap())).unwrap()
     });
     let id = AgentId::allocate();
@@ -94,6 +94,8 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
             assert_eq!(offers("agent_peers"), context);
             assert_eq!(offers("agent_repositories"), checkout);
             assert_eq!(offers("agent_change"), checkout);
+            assert_eq!(offers("issue_open"), !checkout);
+            assert!(offers("issue_create"));
         }
     }
 }

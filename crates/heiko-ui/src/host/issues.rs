@@ -139,6 +139,7 @@ impl Host {
                 },
                 None => Tracking::Linked,
             },
+            None if run.owner.is_inbox() => Tracking::Linked,
             None => {
                 let link = heiko_ui_plugin::IssueLink::default();
                 run.services = std::mem::take(&mut run.services)

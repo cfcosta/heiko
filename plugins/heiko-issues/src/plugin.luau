@@ -547,6 +547,7 @@ local tools = {
 		subject = "id",
 	},
 	issue_open = {
+		audience = "work",
 		kind = "change",
 		description = "For code changes in this checkout, open an issue with a title or join one by id. This assigns the current run and prevents a separate checkout. Never use in an agent Inbox. Investigation needs no issue.",
 		parameters = object({
@@ -992,7 +993,9 @@ return heiko.plugin({
 		-- The same words every turn, so the prompt's prefix stays cached:
 		-- whether the run has an issue yet changes as it works. The run
 		-- reads its issue from issue_show, with no id.
-		local start = heiko.start({ instructions = PROMPT })
+		local start = heiko.start({ instructions = if env.run.inbox
+			then "Keep local work in your tracker. Use issue_show with an explicit issue id in the Inbox. The person confirms proposed moves."
+			else PROMPT })
 		-- Recover an attachment committed just before a host interruption.
 		start.assignment = issues.of_run(heiko.store, env.run.id)
 		return start

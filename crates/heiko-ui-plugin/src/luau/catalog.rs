@@ -498,12 +498,18 @@ pub enum Audience {
     All,
     Interactive,
     Agent,
+    /// A one-off work session can claim an issue. A persistent Inbox cannot.
+    Work,
     Inbox,
 }
 
 impl Audience {
     pub fn includes(self, owner: &crate::agents::SessionOwner) -> bool {
-        self.workspace(owner.id()) || self == Self::Inbox && owner.is_inbox()
+        match self {
+            Self::Work => !owner.is_inbox(),
+            Self::Inbox => owner.is_inbox(),
+            _ => self.workspace(owner.id()),
+        }
     }
 
     /// A page action has a workspace owner, never an Inbox turn.
@@ -512,7 +518,7 @@ impl Audience {
             Self::All => true,
             Self::Interactive => owner == crate::OwnerId::Personal,
             Self::Agent => matches!(owner, crate::OwnerId::Agent(_)),
-            Self::Inbox => false,
+            Self::Inbox | Self::Work => false,
         }
     }
 

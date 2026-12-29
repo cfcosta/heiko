@@ -854,6 +854,16 @@ grant access to services. The [agent](../../plugins/heiko-skills/skills/heiko-ag
 and [application](../../plugins/heiko-skills/skills/heiko-apps/) skills
 include executable examples and tests.
 
+A Luau tool's `audience` controls discovery and invocation. `interactive`
+means the personal workspace, `agent` means a named agent, and `all`
+is the default. Two narrower audiences depend on the session. `inbox`
+is the agent's persistent conversation. `work` is a personal or named
+work session. Neither applies to an action on a standalone plugin page.
+A start hook can use `env.run.inbox` to explain the available tools.
+For example, the Inbox can file an issue and request a separate change.
+Only a work session can attach itself to an issue with `issue_open`.
+The host also checks repository grants when it starts the change.
+
 Use `heiko test milo` for a workspace folder or `heiko test milo/apps/customers`
 for one app. These offline checks use initial app data. In a registered
 workspace, `program_test` and `app_test` check against current records.
