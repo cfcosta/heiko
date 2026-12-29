@@ -52,7 +52,7 @@ impl ScriptedDemoHost {
     /// Compiles and loads a Luau demo script from source text.
     pub fn from_source(source: &str, name: &str) -> Result<Self> {
         let lua = heiko_luau::vm::VmConfig::new()
-            .build()
+            .build_with(heiko_luau::install_pure_globals)
             .map_err(|err| anyhow!("failed to build demo VM: {err}"))?;
         let queue: Arc<Mutex<Vec<DemoEffect>>> =
             Arc::new(Mutex::new(Vec::new()));
@@ -337,13 +337,11 @@ mod tests {
             end
             function M.on_event(demo, ev)
                 if ev == "RefreshRepos" then
-                    demo.host_update({
-                        Setup = {
-                            Repos = {
-                                { name = "org/app", description = "App", branch = "main", selected = false },
-                            },
-                        },
-                    })
+                    demo.host_update(json.decode([[
+                        {"Setup":{"Repos":[
+                            {"name":"org/app","description":"App","branch":"main","selected":false}
+                        ]}}
+                    ]]))
                 end
             end
             return M

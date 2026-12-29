@@ -950,11 +950,6 @@ fn warm_fetched_trees(
 fn build_rich_demo_state(
     args: &Args,
 ) -> anyhow::Result<(RuneShellState, RichDemoBridge)> {
-    heiko::install();
-    let cores = std::thread::available_parallelism().map_or(1, usize::from);
-    heiko_luau_plugins::pool::set_jobs((cores / 2).max(1));
-    let _ = heiko::load_built_in_plugins();
-
     let viewport = args.viewport_size();
     let phone_preview = args.phone_preview();
     let mut state = new_configured_shell_state(viewport, phone_preview);
@@ -1116,6 +1111,12 @@ fn open_rich_demo_screen(
 fn build_demo_state(
     args: &Args,
 ) -> anyhow::Result<(RuneShellState, DemoDriver)> {
+    // Scripted hosts supply their own catalog. They still need the same
+    // client contributions as the full demo to render that catalog.
+    heiko::install();
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    heiko_luau_plugins::pool::set_jobs((cores / 2).max(1));
+    let _ = heiko::load_built_in_plugins();
     if args.uses_rich_demo() {
         let (state, bridge) = build_rich_demo_state(args)?;
         return Ok((state, DemoDriver::Rich(bridge)));
