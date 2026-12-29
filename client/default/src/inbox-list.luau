@@ -175,11 +175,7 @@ local function render(inbox_view: heiko.InboxList, window: heiko.Window, nav: he
 	if #inbox_view.rows > 0 and plugins then
 		body = ui.with_footer(body, plugins)
 	end
-	-- Keep waiting items, notices and selected previews in place. Use
-	-- the free pane for direct links to the agent’s published work.
-	local apps = if show_pending and not preview_view and state.agent_team
-		then team.apps(state.agent_team, compact or window.viewport.width < 1280)
-		else nil
+	local apps = team.apps(window, children, "inline")
 	if apps and #inbox_view.rows == 0 and not top_banners and not plugins then
 		return ui.with_header(header, apps)
 	end

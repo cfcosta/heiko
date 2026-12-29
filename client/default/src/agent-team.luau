@@ -134,8 +134,20 @@ local function first_request(view: View, children: heiko.RootChildren): heiko.Pi
     return ui.style(welcome, { spacing = "large", max_width = 640 })
 end
 
-local function apps(view: View, compact: boolean): heiko.Piece?
-    if not view.apps then return nil end
+-- An unread reply needs the preview pane. On phones even the list
+-- fills the screen. Only build the links in the slot that can show them.
+local function apps(window: heiko.Window, children: heiko.RootChildren, slot: "inline" | "picker"): heiko.Piece?
+    local state = window.state
+    local view: View? = state.agent_team
+    local inbox = state.inbox_list
+    if not view or not view.apps or not inbox or inbox.showing_done then return nil end
+    local notices, env = state.agents_notices, state.direnv_contributions
+    local occupied = state.inbox_preview ~= nil or (window.viewport.width < 720 and (
+        #inbox.rows > 0 or children["native/inbox-plugin-rows"] ~= nil
+        or (notices ~= nil and #notices.notices > 0) or (env ~= nil and #env.inbox_pending > 0)
+    ))
+    if slot ~= (if occupied then "picker" else "inline") then return nil end
+    local compact = occupied or window.viewport.width < 1280
     local cards = { kit.heading(view.name .. "’s apps") }
     for _, app in view.apps do
         local function link(tab: Tab, first: boolean): heiko.Piece
@@ -163,27 +175,14 @@ local function apps(view: View, compact: boolean): heiko.Piece?
     return ui.style(ui.stack(cards), { max_width = 560, spacing = "normal" })
 end
 
--- A new reply can take over the preview just as an app is published.
--- Keep the same links in reach without replacing the waiting message.
-local function app_picker(view: View, overlays: { heiko.Overlay }): heiko.Piece
+local function app_picker(view: View, links: heiko.Piece, overlays: { heiko.Overlay }): heiko.Piece
     local id = "team-apps"
     local close = kit.button("Close", kit.dispatch({ kind = "dismiss_overlay", id = id }), "team-apps-close", "ghost")
     table.insert(overlays, ui.overlay({
         id = id, anchor = "team-apps-open", kind = "sheet", label = view.name .. "’s apps",
-        content = kit.stack({ close, assert(apps(view, true)) }, "small"),
+        content = kit.stack({ close, links }, "small"),
     }))
     return kit.button("Apps", kit.dispatch({ kind = "open_overlay", id = id }), "team-apps-open", "secondary")
-end
-
-local function busy_inbox(window: heiko.Window, children: heiko.RootChildren): boolean
-    local state = window.state
-    local inbox = state.inbox_list
-    if not inbox or inbox.showing_done then return false end
-    if state.inbox_preview then return true end
-    if window.viewport.width >= 720 then return false end
-    local notices, env = state.agents_notices, state.direnv_contributions
-    return #inbox.rows > 0 or children["native/inbox-plugin-rows"] ~= nil
-        or (notices ~= nil and #notices.notices > 0) or (env ~= nil and #env.inbox_pending > 0)
 end
 
 local function wrap(
@@ -210,9 +209,8 @@ local function wrap(
     end
     local tools: { heiko.Piece } = {}
     if inbox then table.insert(tools, settings(view)) end
-    if view.apps and busy_inbox(window, children) then
-        table.insert(tools, app_picker(view, overlays))
-    end
+    local links = apps(window, children, "picker")
+    if links then table.insert(tools, app_picker(view, links, overlays)) end
     if handoffs then table.insert(tools, handoffs) end
     if size == 0 then
         local chat = kit.button("Chat with " .. view.name, open, "team-open-chat", "secondary")

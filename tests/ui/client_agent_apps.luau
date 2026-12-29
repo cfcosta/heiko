@@ -386,6 +386,32 @@ for _, mode in { "desktop", "phone" } do
 	end)
 end
 
+t.screen("client_agent_apps a reminder and app links share the Inbox across a resize", function(app)
+	app:desktop()
+	app:open("client-inbox")
+	publish(app, nil)
+	app:click("Milo")
+	local catalog = publish(app, "Address book", nil, "milo-chat")
+	local milo = catalog.Catalog.plugin_data["heiko-agents"].agents[1]
+	milo.notices = { {
+		id = "0199b283-f06a-722b-8c75-476700ee0012", at = 1700000003, kind = "note",
+		text = "Follow up with Orbit",
+	} }
+	app:host_update(catalog)
+	app:phone()
+	local open = "Open Address book · Contacts"
+	app:assert_text("Follow up with Orbit")
+	ui.assert_button_absent(app, open)
+	ui.click_button(app, "Apps")
+	ui.only_hittable_button(app, open)
+	app:desktop()
+	app:assert_layout_clean()
+	app:assert_text("Follow up with Orbit")
+	ui.assert_button_absent(app, "Apps")
+	app:click(ui.only_hittable_button(app, open))
+	app:assert_text("Orbit")
+end)
+
 t.screen("client_agent_apps talk to the owner without leaving the page",function(app)
     app:desktop()
     app:open("client-inbox")
