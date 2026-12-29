@@ -76,26 +76,9 @@ fn content(item: &Value) -> Value {
 /// The digest of `contents`: whether a read differs from the last. Keys
 /// go in their sorted order, as JSON's equality has them in none.
 pub fn digest(contents: &Value) -> String {
-    let hash = Sha256::digest(sorted(contents).to_string().as_bytes());
-    hash.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// `value` with each object's keys sorted, at every depth.
-fn sorted(value: &Value) -> Value {
-    match value {
-        Value::Object(object) => {
-            let mut fields: Vec<(&String, &Value)> = object.iter().collect();
-            fields.sort_by_key(|(key, _)| *key);
-            Value::Object(
-                fields
-                    .into_iter()
-                    .map(|(key, value)| (key.clone(), sorted(value)))
-                    .collect(),
-            )
-        }
-        Value::Array(items) => Value::Array(items.iter().map(sorted).collect()),
-        other => other.clone(),
-    }
+    let mut ordered = contents.clone();
+    ordered.sort_all_objects();
+    hex::encode(Sha256::digest(ordered.to_string().as_bytes()))
 }
 
 /// The id of the event a read of `uri` with `digest` fires.
