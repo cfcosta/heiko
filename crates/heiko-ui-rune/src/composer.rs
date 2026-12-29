@@ -448,8 +448,9 @@ fn draw_composer(
     };
     let suggestions = s.slash_suggestions();
     let is_new = look == ComposerLook::New;
-    let model = composer_model_name(s).to_owned();
-    let has_speed_picker = s.composer_speeds().count() > 1;
+    let assigned = s.inbox_choice();
+    let has_speed_picker =
+        assigned.is_none() && s.composer_speeds().count() > 1;
 
     let mut container = col().w_full().min_w(0.0).gap(sp(2.0));
 
@@ -515,7 +516,7 @@ fn draw_composer(
         container = container.child(popover);
     }
 
-    if s.composer_popover == ComposerPopover::Model {
+    if assigned.is_none() && s.composer_popover == ComposerPopover::Model {
         let models: Vec<(String, String, bool)> = s.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
             let active_model = catalog.models.composer_choice().model;
@@ -571,7 +572,7 @@ fn draw_composer(
         }
     }
 
-    if s.composer_popover == ComposerPopover::Effort {
+    if assigned.is_none() && s.composer_popover == ComposerPopover::Effort {
         let mut picker = popover_box("effort-picker-popover", None, t);
         let efforts = s.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
@@ -747,23 +748,6 @@ fn draw_composer(
         col().w_full().min_w(0.0).child(chips).child(field)
     };
 
-    let model_btn = picker_word_btn(
-        editor,
-        "composer-model-picker",
-        &model,
-        model.clone(),
-        ComposerPopover::Model,
-        t,
-    );
-    let effort_label = s.selected_effort.label();
-    let effort_btn = picker_word_btn(
-        editor,
-        "composer-effort-picker",
-        effort_label,
-        effort_label,
-        ComposerPopover::Effort,
-        t,
-    );
     let mut sentence = Vec::new();
     if is_new {
         let (issue, checkout) = s.with_workspace(|ws| {
@@ -801,11 +785,37 @@ fn draw_composer(
             t,
         )));
     }
-    sentence.extend([
-        Phrase::Said("with".to_owned()),
-        Phrase::Word(model_btn),
-        Phrase::Word(effort_btn),
-    ]);
+    if let Some(choice) = assigned {
+        sentence.push(Phrase::Said(format!(
+            "with {} · {}",
+            choice.model,
+            choice.effort.label()
+        )));
+    } else {
+        let model = composer_model_name(s);
+        let model_btn = picker_word_btn(
+            editor,
+            "composer-model-picker",
+            &model,
+            model.clone(),
+            ComposerPopover::Model,
+            t,
+        );
+        let effort_label = s.selected_effort.label();
+        let effort_btn = picker_word_btn(
+            editor,
+            "composer-effort-picker",
+            effort_label,
+            effort_label,
+            ComposerPopover::Effort,
+            t,
+        );
+        sentence.extend([
+            Phrase::Said("with".to_owned()),
+            Phrase::Word(model_btn),
+            Phrase::Word(effort_btn),
+        ]);
+    }
     if has_speed_picker {
         let speed_label = s.selected_speed.label();
         sentence.push(Phrase::Word(picker_word_btn(

@@ -158,6 +158,60 @@ fn identical_messages_keep_distinct_ids_across_overlapping_windows() {
 }
 
 #[test]
+fn full_chat_shows_and_sends_the_agents_current_model() {
+    use heiko_ui_plugin::agents::{AgentId, NAME};
+    use heiko_ui_state::catalog::OwnerCatalog;
+    use serde_json::json;
+
+    let mut state = seeded_run_state(390., 844., true);
+    let id = AgentId::allocate();
+    state.update_workspace(|ws| {
+        ws.synced.catalog.owners =
+            Some(OwnerCatalog::new([(id.scope(), "Milo")]));
+        ws.synced.catalog.plugin_data.insert(
+            NAME.into(),
+            json!({"agents":[{
+                "id":id, "name":"Milo", "purpose":"Plan the week",
+                "status":{"state":"waiting"}, "triggers":[], "versions":[],
+                "used_today":0, "grant":{"since":86400,"tokens":0}, "queued":0,
+                "chat":"run-b", "model":"gpt-6-sol", "effort":"high"
+            }]})
+            .into(),
+        );
+        let run = ws
+            .synced
+            .runs
+            .iter_mut()
+            .find(|run| run.id.0.as_ref() == "run-b")
+            .unwrap();
+        run.owner = id.scope();
+        run.checkout = None;
+        ((), vec![])
+    });
+    state.navigate_workspace(Route::Run(RunId("run-b".into())));
+    let mut roots = Roots::default();
+    let root = register_default_root(&mut roots);
+    let mut runner = RuneScreenRunner::with_root(
+        state,
+        (390., 844.),
+        &roots,
+        &Choice::Installed(root),
+    )
+    .unwrap();
+    runner.settle();
+    assert!(has_text(&runner, "with gpt-6-sol · high"));
+    runner.click("composer-input").unwrap();
+    runner.ime(Ime::Commit("Add a page".into()));
+    runner.click("composer-submit").unwrap();
+    assert!(runner.state_mut().take_workspace_events().iter().any(
+        |event| matches!(
+            event, WorkspaceEvent::Command(HostCommand::Say { model, .. })
+                if model.model == "gpt-6-sol" && model.effort.label() == "high"
+        )
+    ));
+}
+
+#[test]
 fn client_run_ownership_shared_composer_single_dispatch_and_draft_isolation() {
     let mut roots = Roots::default();
     let installed = register_default_root(&mut roots);

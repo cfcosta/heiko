@@ -1126,8 +1126,39 @@ impl RuneShellState {
         });
     }
 
+    /// The saved Inbox follows its agent's settings. Other sessions in
+    /// the same workspace still have their own composer controls.
+    pub(crate) fn inbox_choice(&self) -> Option<ModelChoice> {
+        use heiko_ui_plugin::{
+            agents::{NAME, Overview},
+            choice::Effort,
+        };
+
+        self.with_workspace(|ws| {
+            let run = ws.composer_target()?.run()?;
+            let catalog = &ws.synced.catalog;
+            let team = catalog.plugin_data.get(NAME)?.get::<Overview>();
+            let agent = team.owner(run.owner)?;
+            if agent.chat.as_deref()? != run.id.0.as_ref() {
+                return None;
+            }
+            let choice = ModelChoice::new(
+                agent
+                    .settings
+                    .model
+                    .clone()
+                    .unwrap_or_else(|| team.default_model()),
+                Effort::Exact(agent.settings.effort),
+            );
+            Some(catalog.models.fit(choice))
+        })
+    }
+
     /// Active model, reasoning effort, and generation speed for a turn.
     pub fn active_model_choice(&self) -> ModelChoice {
+        if let Some(choice) = self.inbox_choice() {
+            return choice;
+        }
         let mut choice = self
             .with_workspace(|ws| ws.synced.catalog.models.composer_choice());
         choice.effort = self.selected_effort;
