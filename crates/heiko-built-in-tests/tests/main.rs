@@ -34,6 +34,7 @@ fn turn(
             id: heiko_agent::tool::RunId(run.into()),
             checkout: None,
             activity: Activity::Turn {
+                inbox: false,
                 model: "m".into(),
                 external: false,
                 turn: 1,
