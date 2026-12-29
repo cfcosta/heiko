@@ -1,8 +1,8 @@
 //! Headless Chromium browser automation over Chrome DevTools Protocol (CDP),
 //! exposed to agents as Luau `browser.*` tools in `heiko-codemode`.
 //!
-//! Without the `host` feature, only the UI half ([`BrowserUi`], [`Settings`],
-//! [`Record`], [`Act`]) compiles so clients do not link WebSocket or process
+//! Clients only need the UI registration and browser settings.
+//! The host owns browser processes and protocol connections.
 //! dependencies (ADR 0030).
 
 #[cfg(feature = "host")]
@@ -41,27 +41,6 @@ pub struct Settings {
     /// Optional local CDP debugging port to attach to instead of launching
     /// a managed headless Chromium instance.
     pub debug_port: Option<u16>,
-}
-
-/// The browser stores instruction digests and lifecycle events together.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Publication {
-    Context {
-        digest: Option<String>,
-    },
-    #[serde(untagged)]
-    Status(Record),
-}
-
-/// A change in the browser's status.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Record {
-    Launched { port: u16 },
-    Connected { port: u16 },
-    Closed,
-    Failed { message: String },
 }
 
 /// Actions sent from `BrowserUi` to `BrowserHost`.

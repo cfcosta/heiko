@@ -23,14 +23,7 @@ use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use heiko_agent::{
     error::{PluginError, ToolError},
-    plugin::{
-        Plugin,
-        PluginCtx,
-        PluginRun,
-        RunPlan,
-        context_digest,
-        last_context_digest,
-    },
+    plugin::{Plugin, PluginCtx, PluginRun, RunPlan, ToolInstructions},
     tool::{AgentTool, Catalog, ExecutionMode, Exposure, ToolCtx, ToolOutput},
 };
 use heiko_ai_types::message::{ImageContent, InputBlock, Usage};
@@ -197,13 +190,12 @@ impl Plugin for Codemode {
     async fn start(
         &self,
         plan: &mut RunPlan,
-        ctx: &PluginCtx,
+        _ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
         if plan.tools().iter().any(|tool| tool.name() == "infer") {
             return Err("codemode cannot add infer: a tool with that name already exists".into());
         }
-        let records = ctx.records().await.map_err(PluginError::from)?;
-        let restored = inference_trace::restore_budget(&records)
+        let restored = inference_trace::restore_budget(plan.records())
             .map_err(PluginError::from)?;
         let budget = Budget::restored(self.inference_limits, restored);
         let infer = Arc::new(crate::infer_recursive::InferTool::new(
@@ -229,16 +221,9 @@ impl Plugin for Codemode {
             .collect();
         plan.nest_direct_tools_except(&self.keep_direct);
         if let Some(text) = context(&tools) {
-            let digest = context_digest(&text);
-            if last_context_digest(&records).as_deref() != Some(digest.as_str())
-            {
-                plan.context.push(text);
-                let _ = ctx
-                    .record(&json!({ "kind": "context", "digest": digest }))
-                    .await;
-            }
+            plan.add_tool_instructions(text);
         }
-        Ok(Box::new(CodemodeRun))
+        Ok(Box::new(ToolInstructions))
     }
 
     async fn start_idle(
@@ -246,28 +231,7 @@ impl Plugin for Codemode {
         _plan: &RunPlan,
         _ctx: &PluginCtx,
     ) -> Result<Option<Box<dyn PluginRun>>, PluginError> {
-        Ok(Some(Box::new(CodemodeRun)))
-    }
-}
-
-/// Resets the recorded context digest after a conversation-dropping
-/// compaction so the next turn re-injects the `codemode` tool catalog.
-struct CodemodeRun;
-
-#[async_trait]
-impl PluginRun for CodemodeRun {
-    async fn rewritten(
-        &mut self,
-        _before: &[heiko_ai_types::message::Message],
-        rewrite: &heiko_agent::plugin::Rewrite,
-        ctx: &PluginCtx,
-    ) -> Result<(), PluginError> {
-        if rewrite.drops_conversation {
-            let _ = ctx
-                .record(&json!({ "kind": "context", "digest": Value::Null }))
-                .await;
-        }
-        Ok(())
+        Ok(Some(Box::new(ToolInstructions)))
     }
 }
 

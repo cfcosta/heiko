@@ -5,23 +5,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use heiko_agent::{
     error::PluginError,
-    plugin::{
-        Plugin,
-        PluginCtx,
-        PluginRun,
-        Rewrite,
-        RunPlan,
-        context_digest,
-        last_context_digest,
-    },
+    plugin::{Plugin, PluginCtx, PluginRun, RunPlan, ToolInstructions},
     tool::ToolSource,
 };
 use heiko_decide::Decider;
 
-use crate::{
-    Publication,
-    tools::{BrowserFactory, BrowserToolSource, LazyBrowser},
-};
+use crate::tools::{BrowserFactory, BrowserToolSource, LazyBrowser};
 
 /// Concise instructions block added to a run's context describing the
 /// `tools.browser_*` Luau API (normal mode, without a configured decider).
@@ -125,25 +114,15 @@ impl Plugin for BrowserPlugin {
     async fn start(
         &self,
         plan: &mut RunPlan,
-        ctx: &PluginCtx,
+        _ctx: &PluginCtx,
     ) -> Result<Box<dyn PluginRun>, PluginError> {
         let instructions = if self.source.has_decider() {
             BROWSER_DECIDE_INSTRUCTIONS
         } else {
             BROWSER_INSTRUCTIONS
         };
-        let digest = context_digest(instructions);
-        if last_context_digest(plan.records()).as_deref()
-            != Some(digest.as_str())
-        {
-            plan.context.push(instructions.to_owned());
-            let _ = ctx
-                .record(&Publication::Context {
-                    digest: Some(digest),
-                })
-                .await;
-        }
-        Ok(Box::new(BrowserRun))
+        plan.add_tool_instructions(instructions);
+        Ok(Box::new(ToolInstructions))
     }
 
     async fn start_idle(
@@ -151,24 +130,7 @@ impl Plugin for BrowserPlugin {
         _plan: &RunPlan,
         _ctx: &PluginCtx,
     ) -> Result<Option<Box<dyn PluginRun>>, PluginError> {
-        Ok(Some(Box::new(BrowserRun)))
-    }
-}
-
-struct BrowserRun;
-
-#[async_trait]
-impl PluginRun for BrowserRun {
-    async fn rewritten(
-        &mut self,
-        _before: &[heiko_messages::Message],
-        rewrite: &Rewrite,
-        ctx: &PluginCtx,
-    ) -> Result<(), PluginError> {
-        if rewrite.drops_conversation {
-            let _ = ctx.record(&Publication::Context { digest: None }).await;
-        }
-        Ok(())
+        Ok(Some(Box::new(ToolInstructions)))
     }
 }
 

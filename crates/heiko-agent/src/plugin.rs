@@ -523,6 +523,24 @@ impl RunPlan {
         }
     }
 
+    /// The instruction block and its receipt become durable with the same input.
+    /// If another plugin rejects startup, a retry must still add this block.
+    pub fn add_tool_instructions(
+        &mut self,
+        text: impl AsRef<str> + Into<String>,
+    ) {
+        let digest = context_digest(text.as_ref());
+        if InstructionReceipt::latest(self.records())
+            == Some(InstructionReceipt::Context(&digest))
+        {
+            return;
+        }
+        self.context.push(text.into());
+        self.record_with_input(serde_json::json!(InstructionReceipt::Context(
+            &digest
+        )));
+    }
+
     /// Stores `record` as the plugin being started's in the same write as
     /// the run's input, so no heiko closing stores the input without it:
     /// what has to hold from the run's first entry on, as where it works.
@@ -1208,7 +1226,7 @@ pub enum AskError {
 /// A digest of `text`, the context a plugin gave a run, as the plugin's
 /// record of it keeps it: the run is given the text again only when it
 /// changed. Stored in runs' records, so its form does not change.
-pub fn context_digest(text: &str) -> String {
+fn context_digest(text: &str) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in text.as_bytes() {
         hash ^= u64::from(*byte);
@@ -1217,21 +1235,39 @@ pub fn context_digest(text: &str) -> String {
     format!("fnv1a64:{hash:016x}:{}", text.len())
 }
 
-/// The digest in the last of a plugin's `records` of the kind `context`
-/// ([`context_digest`]); none when it has no such record, or the last
-/// one has no digest.
-pub fn last_context_digest(records: &[Value]) -> Option<String> {
-    records.iter().rev().find_map(|record| {
-        if record.get("kind").and_then(Value::as_str) != Some("context") {
-            return None;
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "digest", rename_all = "snake_case")]
+enum InstructionReceipt<'a> {
+    Context(&'a str),
+    ContextCleared,
+}
+
+impl<'a> InstructionReceipt<'a> {
+    fn latest(records: &'a [Value]) -> Option<Self> {
+        use serde::Deserialize;
+        records
+            .iter()
+            .rev()
+            .find_map(|record| Self::deserialize(record).ok())
+    }
+}
+
+/// Plugins that install a tool catalog must restore it after compaction.
+pub struct ToolInstructions;
+
+#[async_trait]
+impl PluginRun for ToolInstructions {
+    async fn rewritten(
+        &mut self,
+        _before: &[heiko_ai::message::Message],
+        rewrite: &Rewrite,
+        ctx: &PluginCtx,
+    ) -> Result<(), PluginError> {
+        if rewrite.drops_conversation {
+            ctx.record(&InstructionReceipt::ContextCleared).await?;
         }
-        Some(
-            record
-                .get("digest")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        )
-    })?
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -1248,25 +1284,29 @@ mod tests {
     }
 
     #[test]
-    fn the_last_context_record_gives_its_digest() {
-        let records = [
-            serde_json::json!({ "kind": "context", "digest": "first" }),
-            serde_json::json!({ "kind": "other", "digest": "no" }),
-            serde_json::json!({ "kind": "context", "digest": "last" }),
-            serde_json::json!({ "kind": "other" }),
-        ];
-        assert_eq!(last_context_digest(&records).as_deref(), Some("last"));
-        assert_eq!(
-            last_context_digest(&records[..2]).as_deref(),
-            Some("first")
-        );
-        assert_eq!(last_context_digest(&records[3..]), None);
-        // The last context record counts, with or without a digest.
-        let bare = [
-            serde_json::json!({ "kind": "context", "digest": "old" }),
-            serde_json::json!({ "kind": "context" }),
-        ];
-        assert_eq!(last_context_digest(&bare), None);
+    fn instructions_follow_the_input_and_are_restored_after_a_rewrite() {
+        let start = |records: Vec<Value>, text: &str| {
+            let mut plan =
+                RunPlan::new("go".into(), None, None, "model".into());
+            plan.set_starting(Some(2));
+            plan.set_records(records);
+            plan.add_tool_instructions(text);
+            plan
+        };
+        let mut attempt = start(vec![], "first");
+        assert_eq!(attempt.context, ["first"]);
+        let [(2, receipt)]: [(usize, Value); 1] =
+            attempt.take_with_input().try_into().unwrap()
+        else {
+            panic!("expected one receipt for the plugin that added its tools")
+        };
+        let mut records = vec![receipt, serde_json::json!({"kind":"usage"})];
+        let mut same = start(records.clone(), "first");
+        assert!(same.context.is_empty());
+        assert!(same.take_with_input().is_empty());
+        assert_eq!(start(records.clone(), "second").context, ["second"]);
+        records.push(serde_json::json!(InstructionReceipt::ContextCleared));
+        assert_eq!(start(records, "first").context, ["first"]);
     }
 
     #[derive(Debug, Clone, Copy)]

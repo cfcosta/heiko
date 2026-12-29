@@ -18,8 +18,7 @@ use heiko_agent::{
         PluginError,
         PluginRun,
         RunPlan,
-        context_digest,
-        last_context_digest,
+        ToolInstructions,
     },
     tool::{AgentTool, Exposure as ToolExposure, Namespace, ToolSource},
 };
@@ -643,41 +642,16 @@ impl Plugin for McpPlugin {
             }
         }
         if let Some(block) = self.shared.servers_block() {
-            let digest = context_digest(&block);
-            if last_context_digest(plan.records()).as_deref()
-                != Some(digest.as_str())
-            {
-                plan.context.push(block);
-                let _ = ctx
-                    .record(&serde_json::json!({
-                        "kind": "context",
-                        "digest": digest,
-                    }))
-                    .await;
-            }
+            plan.add_tool_instructions(block);
         }
-        Ok(Box::new(McpRun))
+        Ok(Box::new(ToolInstructions))
     }
-}
 
-struct McpRun;
-
-#[async_trait]
-impl heiko_agent::plugin::PluginRun for McpRun {
-    async fn rewritten(
-        &mut self,
-        _before: &[heiko_ai::message::Message],
-        rewrite: &heiko_agent::plugin::Rewrite,
-        ctx: &PluginCtx,
-    ) -> Result<(), PluginError> {
-        if rewrite.drops_conversation {
-            let _ = ctx
-                .record(&serde_json::json!({
-                    "kind": "context",
-                    "digest": serde_json::Value::Null,
-                }))
-                .await;
-        }
-        Ok(())
+    async fn start_idle(
+        &self,
+        _: &RunPlan,
+        _: &PluginCtx,
+    ) -> Result<Option<Box<dyn PluginRun>>, PluginError> {
+        Ok(Some(Box::new(ToolInstructions)))
     }
 }
