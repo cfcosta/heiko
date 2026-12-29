@@ -278,7 +278,7 @@ pub enum HostCommand {
     },
     /// A versioned, explicit setting from a trusted interface.
     #[n(22)]
-    AgentRepository(#[n(0)] heiko_ui_plugin::agents::work::RepositoryGrant),
+    AgentRepository(#[n(0)] heiko_ui_plugin::agents::work::RepositoryChange),
 }
 
 /// The device routes local inputs itself. Only shared commands can

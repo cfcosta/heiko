@@ -265,11 +265,15 @@ impl ClientSurfaceHost for RuneShellState {
     fn agent_repositories(
         &self,
         agent: heiko_ui_plugin::agents::AgentId,
-    ) -> Vec<heiko_ui_plugin::client_surface::AgentRepository> {
-        use heiko_ui_plugin::client_surface::AgentRepository;
+        input: &str,
+    ) -> heiko_ui_plugin::client_surface::AgentRepositories {
+        use heiko_ui_plugin::client_surface::{
+            AgentRepositories,
+            AgentRepository,
+        };
         self.with_workspace(|ws| {
-            ws.synced
-                .catalog
+            let catalog = &ws.synced.catalog;
+            let local = catalog
                 .registrations()
                 .map(|(repo, access)| {
                     AgentRepository::new(
@@ -280,7 +284,8 @@ impl ClientSurfaceHost for RuneShellState {
                         repo.origin.as_ref().and_then(|origin| origin.github()),
                     )
                 })
-                .collect()
+                .collect();
+            AgentRepositories::new(agent, local, &catalog.github_reads, input)
         })
     }
 
@@ -294,7 +299,7 @@ impl ClientSurfaceHost for RuneShellState {
 impl ClientActionHost for RuneShellState {
     fn set_agent_repository(
         &mut self,
-        change: heiko_ui_plugin::agents::work::RepositoryGrant,
+        change: heiko_ui_plugin::agents::work::RepositoryChange,
     ) {
         self.pending_workspace_events.push(WorkspaceEvent::Command(
             HostCommand::AgentRepository(change),

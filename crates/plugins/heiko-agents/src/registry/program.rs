@@ -365,7 +365,7 @@ impl<'a> Edit<'a> {
             for repo in github {
                 ensure!(
                     granted.contains(repo),
-                    "No GitHub read grant for {repo}. Ask the person to turn on Read GitHub in Agent settings → Repositories."
+                    "No GitHub read grant for {repo}. Ask the person to turn on Read GitHub in Agent settings → GitHub reads."
                 );
             }
         }

@@ -164,13 +164,13 @@ t.screen("client_agent_settings grants and revokes one agent's repository access
 	t.equal(has_text(app, "Manage repositories", 244), true)
 	change_access(app, "acme/api · Local changes · Off")
 	t.equal(ui.events(app, "AgentRepository"), {
-		{ agent = agent, repo = "repo-1", permission = "checkout", version = initial, allow = true },
+		{ scope = "registered", agent = agent, repo = "repo-1", permission = "checkout", version = initial, allow = true },
 	})
 
 	refresh(granted, { [agent] = "497c3364-985f-4b3c-ba19-96dc9afa2dd0" })
 	change_access(app, "acme/api · Local changes · On")
 	t.equal(ui.events(app, "AgentRepository"), {
-		{ agent = agent, repo = "repo-1", permission = "checkout", version = granted, allow = false },
+		{ scope = "registered", agent = agent, repo = "repo-1", permission = "checkout", version = granted, allow = false },
 	})
 
 	refresh("256a4251-5d53-4065-8cee-c76dde8bb53c", {})
@@ -215,12 +215,35 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			end
 			app:host_update(update)
 		end
+		local read_id = "042917ca-3a22-4a6e-953f-f6370977b82b"
 		local initial = "8b984bd1-2325-4f28-a310-d6c26507c4fc"
 		local granted = "14afd492-a059-4b88-8225-c4ec08278bdc"
 		app:open("client-inbox")
-		refresh(initial, nil, "another")
+		local no_clone = make_catalog({ settings.model }, settings.model, settings, settings)
+		app:host_update(no_clone)
 		app:open("page:heiko-agents/settings?owner=" .. fixtures.scope("alpha"))
 		app:take_events()
+		app:scroll_into_view("agent-github-remote")
+		ui.click(app, "agent-github-remote")
+		app:type("acme/")
+		t.equal(has_text(app, "Expected a repository name of the form owner/name", min_x), true)
+		t.equal(#ui.events(app, "AgentRepository"), 0)
+		app:type("tools")
+		app:assert_layout_clean()
+		change_access(app, "acme/tools · Read GitHub · Off")
+		local addition = ui.events(app, "AgentRepository")
+		t.equal(#addition, 1)
+		t.equal(addition[1].scope, "github")
+		t.equal(addition[1].agent, agent)
+		t.equal(addition[1].remote, "acme/tools")
+		t.equal(addition[1].action.kind, "grant")
+		no_clone.Catalog.github_reads = { [agent] = { version = initial, grants = { ["acme/tools"] = read_id } } }
+		app:host_update(no_clone)
+		change_access(app, "acme/tools · Read GitHub · On")
+		t.equal(ui.events(app, "AgentRepository"), {
+			{ scope = "github", agent = agent, remote = "acme/tools", action = { kind = "revoke", version = read_id } },
+		})
+		refresh(initial, nil, "another")
 		require_client_root(app)
 		t.equal(has_text(app, "Manage repositories", min_x), true)
 		t.equal(has_text(app, "acme/api", min_x), false)
@@ -241,11 +264,10 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(has_text(app, "acme/api · Local changes · On", min_x), true)
 			change_access(app, "acme/api · " .. label .. (if allow then " · Off" else " · On"))
 			t.equal(ui.events(app, "AgentRepository"), {
-				{ agent = agent, repo = "repo-1", permission = permission, version = version, allow = allow },
+				{ scope = "registered", agent = agent, repo = "repo-1", permission = permission, version = version, allow = allow },
 			})
 		end
 		for _, choice in {
-			{ "Read GitHub", "github_read" },
 			{ "Open pull requests", "github_publish" },
 			{ "Merge pull requests", "github_merge" },
 		} do
@@ -265,7 +287,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(has_text(app, "Local name · api-2", min_x), true)
 		change_access(app, "other/api · Local changes · Off")
 		t.equal(ui.events(app, "AgentRepository"), {
-			{ agent = agent, repo = "repo-2", permission = "checkout", version = granted, allow = true },
+			{ scope = "registered", agent = agent, repo = "repo-2", permission = "checkout", version = granted, allow = true },
 		})
 	end)
 end

@@ -121,13 +121,12 @@ attempting another creation. Check **Review** if GitHub is unavailable.
 ## Following a GitHub issue or pull request
 
 Sign in with the built-in GitHub connection. In **Agent settings →
-Repositories**, find the full name, such as `acme/widgets`, and turn
-on **Read GitHub**. If no clones
-are available, choose **Manage repositories → Add a repository**, clone
-the repository in Heiko and return to grant access. This lets
-one agent read individual issues and pull request status. A local folder
-with a GitHub remote does not qualify. The **Local changes** setting
-independently controls whether the agent can work in a checkout.
+GitHub reads**, enter the full name, such as `acme/widgets`, or choose
+a suggested remote. Turn on **Read GitHub** to let this agent read
+individual issues and pull request status. The permission follows the
+remote name and works without a checkout. Turn it off here to revoke it,
+even if you already removed a local clone. **Local changes**, **Open pull
+requests** and **Merge pull requests** are separate permissions.
 
 Ask in the agent's Inbox. Give it the repository, the number and whether
 you mean an issue or a pull request. The Inbox tools use exact names from

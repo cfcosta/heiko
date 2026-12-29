@@ -17,7 +17,13 @@ impl Host {
         agent: AgentId,
     ) -> anyhow::Result<Vec<RepositoryName>> {
         self.identity(agent)?;
-        Ok(self.catalog_state().list.github_repos(agent))
+        Ok(self
+            .catalog_state()
+            .list
+            .github_reads
+            .repos(agent)
+            .cloned()
+            .collect())
     }
 
     fn github_grant(
@@ -28,10 +34,8 @@ impl Host {
         self.identity(agent)?;
         self.catalog_state()
             .list
-            .entries()
-            .iter()
-            .filter_map(|repo| repo.github_grant(agent))
-            .find_map(|(name, version)| (name == target).then_some(version))
+            .github_reads
+            .grant(agent, target)
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "Turn on Read GitHub for the repository in Agent settings"

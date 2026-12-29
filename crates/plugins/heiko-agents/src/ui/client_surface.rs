@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use heiko_ui_plugin::client_surface::{
     ActionResult,
-    AgentRepository,
+    AgentRepositories,
     ClientActionHost,
     ClientSurface,
     ClientSurfaceExt,
@@ -69,6 +69,12 @@ struct Registration {
     phase: Submission<AgentId>,
 }
 
+const GITHUB_INPUT: &str = "agent-github-remote";
+
+fn github_input(agent: AgentId) -> String {
+    input(&format!("{GITHUB_INPUT}/{agent}"))
+}
+
 fn input(field: &str) -> String {
     plugin_input_key(NAME, field, false)
 }
@@ -121,7 +127,7 @@ enum Target {
     New(Registration),
     Agent {
         id: AgentId,
-        repositories: Vec<AgentRepository>,
+        repositories: AgentRepositories,
     },
     Defaults,
 }
@@ -155,7 +161,10 @@ impl Page {
                 (
                     Target::Agent {
                         id: agent.id,
-                        repositories: host.agent_repositories(agent.id),
+                        repositories: host.agent_repositories(
+                            agent.id,
+                            &host.plugin_input_text(&github_input(agent.id)),
+                        ),
                     },
                     agent.name.clone(),
                     agent.settings.clone(),
@@ -277,8 +286,7 @@ impl Page {
             .find(|choice| choice.id == id)
         else {
             if let Target::Agent { repositories, .. } = self.target
-                && let Some(grant) =
-                    repositories.into_iter().find_map(|repo| repo.select(id))
+                && let Some(grant) = repositories.select(id)
             {
                 host.set_agent_repository(grant);
             }
@@ -322,7 +330,18 @@ impl ClientSurface for AgentSettingsSurface {
             "rows":page.rows,
         });
         let mut slots = Vec::new();
-        if let Target::Agent { repositories, .. } = &page.target {
+        if let Target::Agent { id, repositories } = &page.target {
+            slots.push(
+                InputSlot {
+                    field_key: github_input(*id),
+                    dom_key: GITHUB_INPUT.into(),
+                    label: "GitHub repository".into(),
+                    placeholder: "owner/repository".into(),
+                    kind: InputKind::Line(String::new()),
+                    on_change: None,
+                }
+                .mount(),
+            );
             view["repositories"] = json!(repositories);
         }
         if let Target::Agent { id, .. } = &page.target

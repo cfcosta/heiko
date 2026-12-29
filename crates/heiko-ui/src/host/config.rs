@@ -6,6 +6,7 @@ use heiko_ui_plugin::{
         NoticeId,
         work::{
             CheckoutListing,
+            GitHubReads,
             Repository as AgentRepository,
             RepositoryGrantId,
             RepositoryPermission,
@@ -104,8 +105,22 @@ pub(super) fn dir_name(path: &Path) -> String {
 /// The catalog remembers hidden checkouts for changes that refer to them.
 /// Mutation and deserialization share the same identity constraints.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "Vec<Listed>")]
-pub(super) struct Repositories(Vec<Listed>);
+#[serde(deny_unknown_fields)]
+pub(super) struct Repositories {
+    #[serde(deserialize_with = "read_checkouts")]
+    entries: Vec<Listed>,
+    pub(super) github_reads: GitHubReads,
+}
+
+fn read_checkouts<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Vec<Listed>, D::Error> {
+    let mut repos = Repositories::default();
+    for entry in Vec::<Listed>::deserialize(input)? {
+        repos.insert(entry).map_err(serde::de::Error::custom)?;
+    }
+    Ok(repos.entries)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -168,13 +183,6 @@ impl Listed {
         )
     }
 
-    pub(super) fn github_grant(
-        &self,
-        agent: AgentId,
-    ) -> Option<(&RepositoryName, RepositoryGrantId)> {
-        self.github_permission(agent, RepositoryPermission::GithubRead)
-    }
-
     pub(super) fn github_permission(
         &self,
         agent: AgentId,
@@ -199,17 +207,6 @@ impl Listed {
     }
 }
 
-impl TryFrom<Vec<Listed>> for Repositories {
-    type Error = anyhow::Error;
-    fn try_from(entries: Vec<Listed>) -> anyhow::Result<Self> {
-        let mut repos = Self::default();
-        for entry in entries {
-            repos.insert(entry)?;
-        }
-        Ok(repos)
-    }
-}
-
 impl Repositories {
     pub(super) async fn load(path: &Path) -> anyhow::Result<Self> {
         Ok(read_config(path, "repository catalog")
@@ -218,7 +215,7 @@ impl Repositories {
     }
 
     pub(super) fn entries(&self) -> &[Listed] {
-        &self.0
+        &self.entries
     }
 
     /// A local alias is never evidence of a particular GitHub checkout.
@@ -226,7 +223,7 @@ impl Repositories {
         &'a self,
         remote: &'a RepositoryName,
     ) -> impl Iterator<Item = &'a Listed> {
-        self.0.iter().filter(|entry| {
+        self.entries.iter().filter(|entry| {
             entry
                 .source
                 .origin()
@@ -306,19 +303,11 @@ impl Repositories {
         Ok(entry.describe())
     }
 
-    pub(super) fn github_repos(&self, agent: AgentId) -> Vec<RepositoryName> {
-        self.entries()
-            .iter()
-            .filter_map(|repo| {
-                repo.github_grant(agent).map(|(remote, _)| remote.clone())
-            })
-            .collect()
-    }
     pub(super) fn repo(&self, name: &str) -> Option<&Listed> {
-        self.0.iter().find(|repo| repo.name == name)
+        self.entries.iter().find(|repo| repo.name == name)
     }
     pub(super) fn repo_by_id(&self, id: &RepoId) -> Option<&Listed> {
-        self.0.iter().find(|repo| repo.id == *id)
+        self.entries.iter().find(|repo| repo.id == *id)
     }
     pub(super) fn manageable(&self, id: &RepoId) -> Option<&Listed> {
         self.repo_by_id(id).filter(|repo| repo.registered())
@@ -337,13 +326,13 @@ impl Repositories {
             "A checkout needs a name and a directory"
         );
         anyhow::ensure!(
-            !self.0.iter().any(|other| other.id == entry.id
+            !self.entries.iter().any(|other| other.id == entry.id
                 || other.name == entry.name
                 || other.path == entry.path),
             "Repository ID, name or directory already in use for {}",
             entry.name
         );
-        self.0.push(entry);
+        self.entries.push(entry);
         Ok(())
     }
 
@@ -377,7 +366,9 @@ impl Repositories {
         path: &Path,
         source: RepoSource,
     ) -> anyhow::Result<Repo> {
-        if let Some(entry) = self.0.iter_mut().find(|repo| repo.path == path) {
+        if let Some(entry) =
+            self.entries.iter_mut().find(|repo| repo.path == path)
+        {
             anyhow::ensure!(
                 entry.source == source,
                 "Checkout already belongs to {}",
@@ -409,7 +400,7 @@ impl Repositories {
     }
 
     fn editable(&mut self, id: &RepoId) -> anyhow::Result<&mut Listed> {
-        self.0
+        self.entries
             .iter_mut()
             .find(|repo| repo.id == *id)
             .ok_or_else(|| anyhow::anyhow!("Repository unavailable"))
@@ -535,8 +526,7 @@ mod tests {
 
     use super::*;
 
-    const GITHUB: [RepositoryPermission; 3] =
-        [GithubRead, GithubPublish, GithubMerge];
+    const GITHUB: [RepositoryPermission; 2] = [GithubPublish, GithubMerge];
 
     #[test]
     fn github_permissions_are_independent_and_bound_to_one_registration() {
@@ -579,16 +569,10 @@ mod tests {
                 );
                 assert!(repo.github_permission(other, permission).is_none());
             }
-            let expected = source
-                .forge()
-                .filter(|_| granted.contains(&GithubRead))
-                .cloned();
-            assert_eq!(list.github_repos(agent), expected.as_slice());
-            assert!(list.github_repos(other).is_empty());
         };
 
         check(&list, &[]);
-        for permission in [GithubPublish, GithubMerge, GithubRead, Checkout] {
+        for permission in [GithubPublish, GithubMerge, Checkout] {
             let enable = change(&list, permission, true);
             let wire = minicbor::to_vec(&enable).unwrap();
             assert_eq!(
@@ -628,8 +612,8 @@ mod tests {
         assert_eq!(access.checkout_grant(agent), Some(checkout));
 
         list.grant(&change(&list, GithubMerge, false)).unwrap();
-        check(&list, &[Checkout, GithubRead, GithubPublish]);
-        for permission in [Checkout, GithubRead, GithubPublish] {
+        check(&list, &[Checkout, GithubPublish]);
+        for permission in [Checkout, GithubPublish] {
             assert_eq!(
                 grant_id(&list, permission),
                 grant_id(&restored, permission)
@@ -677,7 +661,6 @@ mod tests {
                 );
             }
             assert_eq!(list, original);
-            assert!(list.github_repos(agent).is_empty());
         }
     }
 
@@ -751,14 +734,14 @@ mod tests {
         let data = serde_json::to_value(&list).unwrap();
         for field in ["id", "path", "name"] {
             let mut changed = data.clone();
-            changed[1][field] = data[0][field].clone();
+            changed["entries"][1][field] = data["entries"][0][field].clone();
             assert!(
                 serde_json::from_value::<Repositories>(changed).is_err(),
                 "{field}"
             );
         }
         let mut changed = data;
-        changed[1]["id"] = serde_json::json!("../other");
+        changed["entries"][1]["id"] = serde_json::json!("../other");
         assert!(serde_json::from_value::<Repositories>(changed).is_err());
     }
 

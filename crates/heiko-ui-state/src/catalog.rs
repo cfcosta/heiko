@@ -59,6 +59,10 @@ pub struct Catalog {
     pub settings: heiko_ui_plugin::PluginSettings,
     #[n(12)]
     pub jobs: Vec<heiko_ui_plugin::JobInfo>,
+    /// A remote can be readable without a local listing.
+    #[n(13)]
+    #[serde(default)]
+    pub github_reads: heiko_ui_plugin::agents::work::GitHubReads,
 }
 
 impl Catalog {

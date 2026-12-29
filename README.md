@@ -193,7 +193,9 @@ Milo can then act on its own change without asking again. A squash merge
 requires approval of the published commit. Any checks must pass.
 
 For [GitHub updates](docs/reference/vcs.md#following-a-github-issue-or-pull-request),
-enable **Read GitHub** for a clone under **Agent settings → Repositories**.
+enter `acme/widgets` under **Agent settings → GitHub reads** and turn on
+**Read GitHub**. No clone is needed. Removing a checkout leaves this
+permission in place until you switch it off.
 Ask Milo to “Use the PR checks example to follow PR #42 in acme/widgets
 every 15 minutes. Notify me when checks pass or fail.” The
 [program](plugins/heiko-skills/skills/heiko-agents/examples/pr-checks/)

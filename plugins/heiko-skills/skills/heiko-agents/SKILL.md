@@ -131,7 +131,7 @@ Include the example’s `tests/follow-ups.luau`, then save, test and publish. Ch
 
 ## Follow a GitHub pull request or issue
 
-In your Inbox, use the exact repository name from `tools.agent_repositories({}).github`. If it is missing, ask the person to turn on **Read GitHub** for the clone under **Agent settings → Repositories**. This grant is separate from local checkout access.
+In your Inbox, use the exact repository name from `tools.agent_repositories({}).github`. If it is missing, ask the person to turn on **Read GitHub** for the exact remote name under **Agent settings → GitHub reads**. This grant is separate from local checkout access.
 
 Load `tools.skill_example({name = "heiko-agents", example = "pr-checks"})`. Set the repository and PR number in `programs/pr-checks.luau` and merge its trigger and tests into your program. Every 15 minutes it checks one open PR and sends a notice once per commit and outcome (passed or failed), without waking you. Remove the trigger when tracking ends.
 

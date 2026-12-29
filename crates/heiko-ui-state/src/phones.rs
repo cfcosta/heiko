@@ -131,14 +131,27 @@ impl HostCommand {
             Self::Ui { event, .. } => {
                 (format!("Screen of {}", event.plugin), None)
             }
-            Self::AgentRepository(change) => {
+            Self::AgentRepository(
+                heiko_ui_plugin::agents::work::RepositoryChange::Github(change),
+            ) => {
+                let action = if change.allows() { "Grant" } else { "Revoke" };
+                (
+                    format!(
+                        "{action} read-only GitHub access to {}",
+                        change.remote
+                    ),
+                    None,
+                )
+            }
+            Self::AgentRepository(
+                heiko_ui_plugin::agents::work::RepositoryChange::Registered(
+                    change,
+                ),
+            ) => {
                 use heiko_ui_plugin::agents::work::RepositoryPermission;
                 let action = if change.allow { "Grant" } else { "Revoke" };
                 let permission = match change.permission {
                     RepositoryPermission::Checkout => "checkout access",
-                    RepositoryPermission::GithubRead => {
-                        "read-only GitHub access"
-                    }
                     RepositoryPermission::GithubPublish => {
                         "permission to open pull requests on GitHub"
                     }

@@ -19,7 +19,7 @@ use serde_json::Value;
 
 mod repositories;
 pub mod submission;
-pub use repositories::AgentRepository;
+pub use repositories::{AgentRepositories, AgentRepository};
 pub use submission::ActionResult;
 
 pub use crate::view_types::{ToolCard, ToolState};
@@ -346,8 +346,9 @@ pub trait ClientSurfaceHost {
     fn agent_repositories(
         &self,
         _agent: crate::agents::AgentId,
-    ) -> Vec<AgentRepository> {
-        Vec::new()
+        _input: &str,
+    ) -> AgentRepositories {
+        AgentRepositories::default()
     }
     fn agent_folder_available(&self) -> bool {
         false
@@ -391,7 +392,7 @@ pub trait ClientActionHost: ClientSurfaceHost {
     fn navigate_owner(&mut self, _owner: OwnerId) {}
     fn set_agent_repository(
         &mut self,
-        _change: crate::agents::work::RepositoryGrant,
+        _change: crate::agents::work::RepositoryChange,
     ) {
     }
     /// Only the local desktop can resolve a registered agent to a folder.

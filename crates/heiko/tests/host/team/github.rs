@@ -26,6 +26,13 @@ pub(super) fn remote_repo(
     (bare, Arc::new(FakeForge::at(url).signed_in("owner")))
 }
 
+fn set_read(host: &Host, agent: AgentId, allow: bool) {
+    let reads = host.block_on(host.catalog()).github_reads;
+    let change = reads.toggle(agent, REPO_NAME.parse().unwrap());
+    assert_eq!(change.allows(), allow);
+    host.block_on(host.set_agent_repository(change)).unwrap();
+}
+
 fn set_grant(
     host: &Host,
     repo: &heiko_ui_state::catalog::Repo,
@@ -56,7 +63,7 @@ fn github_reads_require_the_same_grant_from_dispatch_to_delivery() {
     let model = ScriptedModel::new();
     let (host, events) = reopen(data.path(), model.clone());
     let host = host.with_forge(forge.clone());
-    let repo = host.block_on(host.clone_from_forge(REPO_NAME)).unwrap();
+    assert!(host.block_on(host.catalog()).repos.is_empty());
     let milo = register(&host, "milo");
     let atlas = register(&host, "atlas");
     let opened = host
@@ -98,9 +105,7 @@ fn github_reads_require_the_same_grant_from_dispatch_to_delivery() {
         .turn(|t| t.tool_call("codemode", json!({"code":code})))
         .turn(|t| t.text("Checks passed"));
     let (host, channels) = host.drive(events);
-    let grant = |allow| {
-        set_grant(&host, &repo, milo, RepositoryPermission::GithubRead, allow)
-    };
+    let grant = |allow| set_read(&host, milo, allow);
     let chats = host.conversations();
     let pull = Read {
         repo: REPO_NAME.parse().unwrap(),
@@ -153,12 +158,7 @@ fn github_reads_require_the_same_grant_from_dispatch_to_delivery() {
 
 #[test]
 fn an_inbox_needs_separate_permission_to_publish_and_merge_its_change() {
-    use RepositoryPermission::{
-        Checkout,
-        GithubMerge,
-        GithubPublish,
-        GithubRead,
-    };
+    use RepositoryPermission::{Checkout, GithubMerge, GithubPublish};
 
     let data = tempfile::tempdir().unwrap();
     let remote = tempfile::tempdir().unwrap();
@@ -185,7 +185,7 @@ fn an_inbox_needs_separate_permission_to_publish_and_merge_its_change() {
     let grant =
         |permission, allow| set_grant(&host, &repo, milo, permission, allow);
     grant(Checkout, true);
-    grant(GithubRead, true);
+    set_read(&host, milo, true);
     say(&host, milo, "Start a report");
     let finished = |in_checkout| {
         let history = host.block_on(host.history()).unwrap();
@@ -239,7 +239,7 @@ fn an_inbox_needs_separate_permission_to_publish_and_merge_its_change() {
     assert!(host.review(&change).is_none());
     assert!(forge.pulls().is_empty());
 
-    grant(GithubRead, false);
+    set_read(&host, milo, false);
     grant(GithubPublish, true);
     forge.lose_next_open_reply();
     ask(

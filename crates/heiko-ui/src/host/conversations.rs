@@ -393,7 +393,7 @@ impl Host {
                 .iter()
                 .filter_map(|repo| repo.for_agent(agent))
                 .collect(),
-            github: catalog.list.github_repos(agent),
+            github: catalog.list.github_reads.repos(agent).cloned().collect(),
         })
     }
 }

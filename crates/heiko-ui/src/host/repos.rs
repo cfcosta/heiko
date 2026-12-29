@@ -591,11 +591,18 @@ impl Host {
 
     pub async fn set_agent_repository(
         &self,
-        change: heiko_ui_plugin::agents::work::RepositoryGrant,
+        change: impl Into<heiko_ui_plugin::agents::work::RepositoryChange>,
     ) -> anyhow::Result<()> {
-        self.identity(change.agent)?;
-        self.edit_catalog(move |catalog| catalog.list.grant(&change))
-            .await?;
+        use heiko_ui_plugin::agents::work::RepositoryChange;
+        let change = change.into();
+        self.identity(change.agent())?;
+        self.edit_catalog(move |catalog| match change {
+            RepositoryChange::Registered(edit) => catalog.list.grant(&edit),
+            RepositoryChange::Github(edit) => {
+                catalog.list.github_reads.apply(edit)
+            }
+        })
+        .await?;
         self.catalog_changed();
         Ok(())
     }

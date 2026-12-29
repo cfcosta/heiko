@@ -106,6 +106,43 @@ pub enum CheckoutResult {
     Limit,
 }
 
+mod github_reads;
+pub use github_reads::{GitHubReadChange, GitHubReads};
+
+/// Only a person can change access. Read access names a remote and can
+/// never implicitly authorize a local checkout or a write.
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
+)]
+#[serde(tag = "scope", rename_all = "snake_case")]
+pub enum RepositoryChange {
+    #[n(0)]
+    Registered(#[n(0)] RepositoryGrant),
+    #[n(1)]
+    Github(#[n(0)] GitHubReadChange),
+}
+
+impl RepositoryChange {
+    pub fn agent(&self) -> AgentId {
+        match self {
+            Self::Registered(edit) => edit.agent,
+            Self::Github(edit) => edit.agent,
+        }
+    }
+}
+
+impl From<RepositoryGrant> for RepositoryChange {
+    fn from(value: RepositoryGrant) -> Self {
+        Self::Registered(value)
+    }
+}
+
+impl From<GitHubReadChange> for RepositoryChange {
+    fn from(value: GitHubReadChange) -> Self {
+        Self::Github(value)
+    }
+}
+
 /// Each permission is granted independently for one agent and registration.
 #[derive(
     Debug,
@@ -125,8 +162,6 @@ pub enum CheckoutResult {
 pub enum RepositoryPermission {
     #[n(0)]
     Checkout,
-    #[n(1)]
-    GithubRead,
     #[n(2)]
     GithubPublish,
     #[n(3)]
@@ -168,7 +203,7 @@ pub struct RepositoryGrant {
 #[cbor(transparent)]
 pub struct RepositoryRegistration(#[n(0)] RequestId);
 
-/// The registration owns all grants. Hiding and re-adding a checkout
+/// The registration owns local and publication grants. Hiding and re-adding a checkout
 /// cannot restore permissions.
 #[derive(
     Debug,
@@ -212,10 +247,6 @@ impl RepositoryAccess {
 
     pub fn checkout_grant(&self, agent: AgentId) -> Option<RepositoryGrantId> {
         self.grant(agent, RepositoryPermission::Checkout)
-    }
-
-    pub fn github_grant(&self, agent: AgentId) -> Option<RepositoryGrantId> {
-        self.grant(agent, RepositoryPermission::GithubRead)
     }
 
     pub fn for_agent(

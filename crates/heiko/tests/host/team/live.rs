@@ -17,7 +17,7 @@ use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_plugin::{
     agents::work::{
         CheckoutListing,
-        RepositoryPermission::{GithubMerge, GithubPublish, GithubRead},
+        RepositoryPermission::{GithubMerge, GithubPublish},
     },
     vcs::Repository,
 };
@@ -218,7 +218,8 @@ fn exercise(
         let repo = catalog.repo("widgets").unwrap();
         let access = repo.agent_access.as_ref().unwrap();
         assert!(access.checkout_grant(milo).is_some());
-        for permission in [GithubRead, GithubPublish, GithubMerge] {
+        assert!(catalog.github_reads.repos(milo).next().is_none());
+        for permission in [GithubPublish, GithubMerge] {
             assert!(access.grant(milo, permission).is_none());
         }
         let answer = notice.id.to_string();

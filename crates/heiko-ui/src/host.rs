@@ -787,7 +787,7 @@ impl Host {
             rewrites_keep_transcript: false,
             accent: None,
         }];
-        let (repos, maintenance) = {
+        let (repos, maintenance, github_reads) = {
             let catalog = self.catalog_state();
             let repos = catalog
                 .list
@@ -795,7 +795,11 @@ impl Host {
                 .iter()
                 .map(|entry| entry.describe())
                 .collect();
-            (repos, catalog.maintenance.clone())
+            (
+                repos,
+                catalog.maintenance.clone(),
+                catalog.list.github_reads.clone(),
+            )
         };
         let cx = self.host_cx();
         let stored =
@@ -845,6 +849,7 @@ impl Host {
             forge: forge.map(|forge| forge.name().to_owned()),
             slots: self.slot_infos(),
             maintenance,
+            github_reads,
             models: self.models(),
             jobs: self
                 .plugin_jobs
