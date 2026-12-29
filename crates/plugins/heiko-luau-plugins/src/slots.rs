@@ -530,8 +530,13 @@ impl Forge for LuauForge {
         &self.fill.name
     }
 
-    fn id(&self) -> anyhow::Result<ForgeId> {
-        Ok(self.fill.id.clone())
+    fn id(&self) -> &ForgeId {
+        &self.fill.id
+    }
+
+    fn permits_agent_reads(&self) -> bool {
+        self.active.loaded.declaration.name == crate::names::GITHUB
+            && self.registry.is_bundled(&self.active)
     }
 
     fn clone_url(&self, full_name: &RepositoryName) -> String {

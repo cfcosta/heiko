@@ -403,7 +403,13 @@ pub trait Forge: Send + Sync {
 
     /// A name for its clones' directory under heiko's repositories, such
     /// as `github`.
-    fn id(&self) -> anyhow::Result<ForgeId>;
+    fn id(&self) -> &ForgeId;
+
+    /// A trusted connection may read on behalf of an agent. Selecting a
+    /// provider for personal use alone grants no access to agent requests.
+    fn permits_agent_reads(&self) -> bool {
+        false
+    }
 
     /// The URL `full_name` clones from.
     fn clone_url(&self, full_name: &RepositoryName) -> String;

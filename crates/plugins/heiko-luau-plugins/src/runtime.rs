@@ -1166,6 +1166,17 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
                 match &declaration.forge {
                     None => Some("a `forge` table"),
                     Some(forge)
+                        if forge.id.is_github()
+                            && (folder != crate::names::GITHUB
+                                || !forge
+                                    .host
+                                    .eq_ignore_ascii_case("github.com")) =>
+                    {
+                        return Err(format!(
+                            "{entry}: the github forge ID belongs to heiko-github on github.com"
+                        ));
+                    }
+                    Some(forge)
                         if [&forge.name, &forge.host]
                             .iter()
                             .any(|field| field.is_empty()) =>

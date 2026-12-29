@@ -719,6 +719,47 @@ fn forge_source(
 }
 
 #[test]
+fn a_github_grant_uses_only_the_bundled_connection() {
+    use heiko_luau_plugins::{built_in, names::GITHUB};
+    let declaration = FORGE.replace(r#"id = "home""#, r#"id = "github""#);
+    let source = declaration.replace("git.home.lan", "github.com");
+    for (name, script) in [("greet", &source), (GITHUB, &declaration)] {
+        let files = Files {
+            source: script.clone(),
+            ..Files::named(name)
+        };
+        let message = block_on_io(load(name, files)).unwrap_err();
+        assert!(message.contains("github forge ID"), "{message}");
+    }
+    // A personal replacement with the same name and host is still a
+    // different program. It must not inherit delegated reads.
+    let home = tempfile::tempdir().unwrap();
+    let local = crate::common::loaded_registry(
+        home.path(),
+        GITHUB,
+        "Local forge",
+        &source,
+        None,
+    );
+    let provider = forge_source(&local)().unwrap();
+    assert!(provider.id().is_github());
+    assert!(!provider.permits_agent_reads());
+
+    let installed = tempfile::tempdir().unwrap();
+    let connection =
+        block_on_io(load(GITHUB, built_in::files(GITHUB).unwrap())).unwrap();
+    let registry = open_with(
+        installed.path(),
+        Setup {
+            built_in: vec![connection],
+            ..Default::default()
+        },
+    );
+    block_on_io(registry.load_built_in());
+    assert!(forge_source(&registry)().unwrap().permits_agent_reads());
+}
+
+#[test]
 fn a_forge_request_keeps_the_plugin_that_was_authorized() {
     let home = tempfile::tempdir().unwrap();
     let second = FORGE.replace("home", "other").replace("abc", "def");
@@ -728,10 +769,10 @@ fn a_forge_request_keeps_the_plugin_that_was_authorized() {
     );
     let acquire = forge_source(&registry);
     let first = acquire().unwrap();
-    assert_eq!(first.id().unwrap().as_str(), "home");
+    assert_eq!(first.id().as_str(), "home");
     block_on_io(registry.set_enabled("alpha", false)).unwrap();
     let next = acquire().unwrap();
-    assert_eq!(next.id().unwrap().as_str(), "other");
+    assert_eq!(next.id().as_str(), "other");
     let repo = "me/heiko".parse().unwrap();
     assert_eq!(first.clone_url(&repo), "https://git.home.lan/me/heiko.git");
     assert_eq!(
@@ -771,7 +812,7 @@ fn a_plugin_fills_the_forge_slot() {
     let forge = acquire().unwrap();
     let me = "me/heiko".parse().unwrap();
     assert_eq!(
-        (forge.name(), forge.id().unwrap().as_str()),
+        (forge.name(), forge.id().as_str()),
         ("Gitea at home", "home")
     );
     assert_eq!(forge.clone_url(&me), "https://git.home.lan/me/heiko.git");

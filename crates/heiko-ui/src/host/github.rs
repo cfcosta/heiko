@@ -54,10 +54,10 @@ impl Host {
         let grant = self.github_grant(agent, &read.repo)?;
         let forge = self
             .forge()
-            .filter(|forge| forge.id().is_ok_and(|id| id.is_github()))
+            .filter(|forge| forge.id().is_github() && forge.permits_agent_reads())
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "Enable the GitHub connection to read this repository"
+                    "Enable the built-in GitHub connection to read this repository"
                 )
             })?;
         let repo = read.repo.as_str();

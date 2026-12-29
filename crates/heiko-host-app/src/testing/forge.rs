@@ -376,8 +376,12 @@ impl Forge for FakeForge {
         "GitHub"
     }
 
-    fn id(&self) -> anyhow::Result<ForgeId> {
-        Ok(self.id.clone())
+    fn id(&self) -> &ForgeId {
+        &self.id
+    }
+
+    fn permits_agent_reads(&self) -> bool {
+        self.id.is_github()
     }
 
     fn clone_url(&self, full_name: &RepositoryName) -> String {

@@ -362,7 +362,7 @@ impl Host {
     ) -> anyhow::Result<Repo> {
         let forge = self.forge().ok_or_else(no_forge)?;
         let origin = CloneSource {
-            forge: forge.id()?,
+            forge: forge.id().clone(),
             remote: full_name,
         };
         let dir = self
@@ -529,7 +529,7 @@ impl Host {
         };
         let forge = self.forge().ok_or_else(no_forge)?;
         anyhow::ensure!(
-            forge.id()? == origin.forge,
+            forge.id() == &origin.forge,
             "Switch back to {} to work with {}.",
             origin.forge.as_str(),
             origin.remote,
