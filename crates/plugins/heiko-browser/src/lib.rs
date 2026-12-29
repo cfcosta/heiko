@@ -3,7 +3,6 @@
 //!
 //! Clients only need the UI registration and browser settings.
 //! The host owns browser processes and protocol connections.
-//! dependencies (ADR 0030).
 
 #[cfg(feature = "host")]
 pub mod backend;
@@ -33,20 +32,16 @@ pub const NAME: &str = "heiko-browser";
 
 /// Persisted settings for `heiko-browser`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(deny_unknown_fields)]
 pub struct Settings {
     /// Optional explicit path to a Chromium-based browser binary.
     /// When `None`, `HEIKO_BROWSER_BIN` and `PATH` are searched.
     pub binary: Option<String>,
-    /// Optional local CDP debugging port to attach to instead of launching
-    /// a managed headless Chromium instance.
-    pub debug_port: Option<u16>,
 }
 
 /// Actions sent from `BrowserUi` to `BrowserHost`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "act", rename_all = "snake_case")]
+#[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Act {
     SetBinary { binary: Option<String> },
-    SetDebugPort { port: Option<u16> },
 }

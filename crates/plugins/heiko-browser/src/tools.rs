@@ -19,7 +19,7 @@ use heiko_decide::Decider;
 use heiko_messages::{ImageContent, InputBlock};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::{
@@ -38,7 +38,7 @@ pub type BrowserFactory = Box<
 
 /// Lazily initialized browser connection shared across all `browser_*` tools.
 ///
-/// The underlying browser is launched or connected on the first [`Self::get`]
+/// The underlying browser is launched on the first [`Self::get`]
 /// call, cached for subsequent calls, and torn down on [`Self::close`]. A later
 /// [`Self::get`] call after [`Self::close`] launches a fresh connection via the
 /// factory.
@@ -104,7 +104,7 @@ impl LazyBrowser {
 }
 
 /// [`ToolSource`] exposing the `browser_*` tools under the `"browser"`
-/// namespace for Luau codemode scripts (13 core tools, plus 3 decision-model
+/// namespace for Luau codemode scripts (12 core tools, plus 3 decision-model
 /// tools `browser_find`, `browser_act`, `browser_verify` when a [`Decider`] is
 /// configured).
 pub struct BrowserToolSource {
@@ -166,12 +166,12 @@ impl ToolSource for BrowserToolSource {
     }
 }
 
-/// Builds the 13 core `browser_*` tools sharing `browser`.
+/// Builds the 12 core `browser_*` tools sharing `browser`.
 pub fn build_tools(browser: Arc<LazyBrowser>) -> Vec<Arc<dyn AgentTool>> {
     build_tools_with_decider(browser, None)
 }
 
-/// Builds the 13 core `browser_*` tools plus `browser_find`, `browser_act`,
+/// Builds the 12 core `browser_*` tools plus `browser_find`, `browser_act`,
 /// and `browser_verify` when `decider` is `Some`.
 pub fn build_tools_with_decider(
     browser: Arc<LazyBrowser>,
@@ -190,7 +190,6 @@ pub fn build_tools_with_decider(
         browser_tool(BrowserEvalTool(Arc::clone(&browser))),
         browser_tool(BrowserHtmlTool(Arc::clone(&browser))),
         browser_tool(BrowserNetTool(Arc::clone(&browser))),
-        browser_tool(BrowserRawTool(Arc::clone(&browser))),
     ];
     if let Some(decider) = decider {
         tools.push(browser_tool(BrowserFindTool(
@@ -324,11 +323,10 @@ impl TypedTool for BrowserListTool {
                         "type": "object",
                         "properties": {
                             "id": { "type": "string" },
-                            "target_type": { "type": "string" },
                             "title": { "type": "string" },
                             "url": { "type": "string" }
                         },
-                        "required": ["id", "target_type", "title", "url"]
+                        "required": ["id", "title", "url"]
                     }
                 }
             },
@@ -990,7 +988,7 @@ impl TypedTool for BrowserNetTool {
         let entries = ops::net(&*client, args.target.as_deref())
             .await
             .map_err(tool_err)?;
-        let text = ops::format_net_entries(&entries);
+        let text = crate::cdp::format_net_entries(&entries);
         Ok(ToolOutput {
             content: vec![InputBlock::text(text)],
             details: None,
@@ -1000,63 +998,7 @@ impl TypedTool for BrowserNetTool {
 }
 
 // ---------------------------------------------------------------------------
-// 13. browser_raw
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct RawArgs {
-    /// CDP method name (e.g. 'Page.reload' or 'Browser.getVersion').
-    method: NonEmptyString,
-    /// Optional JSON object of CDP parameters (defaults to {}).
-    params: Option<Map<String, Value>>,
-    /// Optional target ID prefix. Omit for browser-level commands; pass '' for the default page target.
-    target: Option<String>,
-}
-
-struct BrowserRawTool(Arc<LazyBrowser>);
-
-#[async_trait]
-impl TypedTool for BrowserRawTool {
-    type Args = RawArgs;
-    const NAME: &'static str = "browser_raw";
-    const DESCRIPTION: &'static str = "Send an arbitrary CDP method with JSON params (browser-level when target is omitted, or page-scoped when target is provided).";
-
-    fn output_schema(&self) -> Option<Value> {
-        Some(json!({
-            "type": "object",
-            "properties": {
-                "result": {}
-            },
-            "required": ["result"]
-        }))
-    }
-
-    async fn call(
-        &self,
-        args: RawArgs,
-        _ctx: ToolCtx,
-    ) -> Result<ToolOutput, ToolError> {
-        let params = Value::Object(args.params.unwrap_or_default());
-        let client = self.0.get().await.map_err(tool_err)?;
-        let result = ops::raw(
-            &*client,
-            args.target.as_deref(),
-            args.method.as_str(),
-            params,
-        )
-        .await
-        .map_err(tool_err)?;
-        Ok(ToolOutput {
-            content: vec![InputBlock::text(result.to_string())],
-            details: None,
-            structured: Some(json!({ "result": result })),
-        })
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 14. browser_find (active when `heiko.decide` is configured)
+// 13. browser_find (active when `heiko.decide` is configured)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1112,7 +1054,7 @@ impl TypedTool for BrowserFindTool {
 }
 
 // ---------------------------------------------------------------------------
-// 15. browser_act (active when `heiko.decide` is configured)
+// 14. browser_act (active when `heiko.decide` is configured)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1174,7 +1116,7 @@ impl TypedTool for BrowserActTool {
 }
 
 // ---------------------------------------------------------------------------
-// 16. browser_verify (active when `heiko.decide` is configured)
+// 15. browser_verify (active when `heiko.decide` is configured)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1252,7 +1194,6 @@ mod tests {
 
     #[derive(Debug, Clone)]
     struct RecordedCall {
-        session_id: Option<String>,
         method: String,
         params: Value,
     }
@@ -1287,12 +1228,11 @@ mod tests {
     impl CdpClient for FakeCdpClient {
         async fn send(
             &self,
-            session_id: Option<&str>,
+            _session_id: Option<&str>,
             method: &str,
             params: Value,
         ) -> anyhow::Result<Value> {
             self.calls.lock().unwrap().push(RecordedCall {
-                session_id: session_id.map(ToOwned::to_owned),
                 method: method.to_owned(),
                 params: params.clone(),
             });
@@ -1468,11 +1408,6 @@ mod tests {
                         }))
                     }
                 }
-                "Browser.getVersion" => Ok(json!({
-                    "protocolVersion": "1.3",
-                    "product": "HeadlessChrome/130.0"
-                })),
-                "Page.reload" => Ok(json!({ "reloaded": true })),
                 other => anyhow::bail!("unexpected CDP method `{other}`"),
             }
         }
@@ -1554,7 +1489,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn all_13_operations_work_against_fake_cdp_client() {
+    async fn browser_operations_work_against_fake_cdp_client() {
         let fake = FakeCdpClient::new(sample_targets());
 
         // 1. list
@@ -1581,7 +1516,8 @@ mod tests {
         assert!(nav_err.to_string().contains("ERR_NAME_NOT_RESOLVED"));
 
         // 4. snap
-        let tree = ops::snap(&fake, None).await.unwrap();
+        let (_, tree) = ops::snap_indexed(&fake, None, None).await.unwrap();
+        let tree = tree.tree;
         assert!(tree.contains("RootWebArea \"Example Domain\""));
         assert!(tree.contains("  button \"Submit\" [focused]"));
         assert!(tree.contains("  textbox \"Email\" val=\"alice@example.com\""));
@@ -1648,34 +1584,13 @@ mod tests {
 
         // 11. net
         let net_val = ops::net(&fake, None).await.unwrap();
-        let formatted = ops::format_net_entries(&net_val);
+        let formatted = crate::cdp::format_net_entries(&net_val);
         assert!(
             formatted
                 .contains("[script] 200 13ms 4.0KB https://example.com/app.js")
         );
 
-        // 12. raw (browser-level and target-scoped)
-        let ver = ops::raw(&fake, None, "Browser.getVersion", json!({}))
-            .await
-            .unwrap();
-        assert_eq!(ver["protocolVersion"], json!("1.3"));
-        let reloaded = ops::raw(&fake, Some("aa11"), "Page.reload", json!({}))
-            .await
-            .unwrap();
-        assert_eq!(reloaded["reloaded"], json!(true));
-
-        let raw_calls: Vec<RecordedCall> = fake
-            .recorded_calls()
-            .into_iter()
-            .filter(|c| {
-                c.method == "Browser.getVersion" || c.method == "Page.reload"
-            })
-            .collect();
-        assert_eq!(raw_calls.len(), 2);
-        assert_eq!(raw_calls[0].session_id, None);
-        assert_eq!(raw_calls[1].session_id.as_deref(), Some("sid-AA1111BBBB"));
-
-        // 13. close_tab
+        // 12. close_tab
         let closed_id = ops::close_tab(&fake, Some(&opened_id)).await.unwrap();
         assert_eq!(closed_id, opened_id);
     }
@@ -1800,17 +1715,17 @@ mod tests {
     }
 
     #[test]
-    fn browser_tool_source_exposes_all_13_tools_in_browser_namespace() {
+    fn browser_tool_source_exposes_managed_tools_in_browser_namespace() {
         let lazy = Arc::new(LazyBrowser::new(|| async {
             Ok(Arc::new(FakeCdpClient::new(vec![])) as Arc<dyn CdpClient>)
         }));
         let source = BrowserToolSource::new(lazy);
         let tools = source.tools();
-        assert_eq!(tools.len(), 13);
+        assert_eq!(tools.len(), 12);
         let namespaces = source.namespaces();
         assert_eq!(namespaces.len(), 1);
         assert_eq!(namespaces[0].name, "browser");
-        assert_eq!(namespaces[0].tools.len(), 13);
+        assert_eq!(namespaces[0].tools.len(), 12);
         for tool in &tools {
             assert_eq!(tool.exposure(), Exposure::Nested);
             assert_eq!(tool.execution_mode(), ExecutionMode::Sequential);

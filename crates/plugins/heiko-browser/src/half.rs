@@ -18,10 +18,9 @@ use serde_json::Value;
 use crate::{
     Act,
     BrowserUi,
-    NAME,
     Settings,
     backend::CdpClient,
-    browser::{LaunchConfig, WsCdpClient},
+    browser::WsCdpClient,
     plugin::BrowserPlugin,
 };
 
@@ -30,13 +29,10 @@ use crate::{
 pub struct BrowserHost;
 
 fn catalog_info(settings: &Settings) -> PluginInfo {
-    let note = match (settings.debug_port, settings.binary.as_deref()) {
-        (Some(port), _) => Some(Note::new(format!("port {port}"), Tone::Quiet)),
-        (None, Some(binary)) if !binary.trim().is_empty() => {
-            Some(Note::new(binary.trim().to_owned(), Tone::Quiet))
-        }
-        _ => None,
-    };
+    let note = settings
+        .binary
+        .as_ref()
+        .map(|_| Note::new("Custom browser", Tone::Quiet));
     PluginInfo {
         group: Group::Tools,
         note,
@@ -45,19 +41,6 @@ fn catalog_info(settings: &Settings) -> PluginInfo {
             .into(),
         page: None,
         ..Default::default()
-    }
-}
-
-fn apply_act(settings: &mut Settings, act: Act) {
-    match act {
-        Act::SetBinary { binary } => {
-            settings.binary = binary
-                .map(|value| value.trim().to_owned())
-                .filter(|value| !value.is_empty());
-        }
-        Act::SetDebugPort { port } => {
-            settings.debug_port = port;
-        }
     }
 }
 
@@ -72,17 +55,12 @@ impl HostHalf for BrowserHost {
         settings: &Settings,
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
         let decider = run.services.get::<Arc<dyn Decider>>().cloned();
-        let config = LaunchConfig {
-            binary: settings.binary.clone(),
-            debug_port: settings.debug_port,
-            user_data_dir: None,
-        };
+        let binary = settings.binary.clone();
         let plugin = BrowserPlugin::from_factory_with_decider(
             Box::new(move || {
-                let config = config.clone();
+                let binary = binary.clone();
                 Box::pin(async move {
-                    let client =
-                        WsCdpClient::launch_or_connect(&config).await?;
+                    let client = WsCdpClient::launch(binary.as_deref()).await?;
                     Ok(Arc::new(client) as Arc<dyn CdpClient>)
                 })
             }),
@@ -106,9 +84,12 @@ impl HostHalf for BrowserHost {
         action: Value,
         cx: &ScopedHostCx,
     ) -> anyhow::Result<Option<Value>> {
-        let act: Act = serde_json::from_value(action)?;
-        let mut settings: Settings = cx.settings(NAME);
-        apply_act(&mut settings, act);
+        let Act::SetBinary { binary } = serde_json::from_value(action)?;
+        let settings = Settings {
+            binary: binary
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty()),
+        };
         cx.save_settings(&settings).await?;
         Ok(None)
     }
@@ -116,73 +97,28 @@ impl HostHalf for BrowserHost {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
-    fn apply_act_updates_and_normalizes_settings() {
-        let mut settings = Settings::default();
-
-        apply_act(
-            &mut settings,
-            Act::SetBinary {
-                binary: Some("  /usr/bin/chromium  ".into()),
-            },
+    fn managed_browser_settings_never_accept_attach_commands() {
+        assert!(
+            serde_json::from_value::<Settings>(json!({"debug_port": 9222}))
+                .is_err()
         );
+        assert!(
+            serde_json::from_value::<Act>(
+                json!({"act":"set_debug_port","port":9222})
+            )
+            .is_err()
+        );
+        let settings = Settings {
+            binary: Some("/private/chromium".into()),
+        };
         assert_eq!(
-            settings,
-            Settings {
-                binary: Some("/usr/bin/chromium".into()),
-                debug_port: None,
-            }
-        );
-
-        apply_act(&mut settings, Act::SetDebugPort { port: Some(9222) });
-        assert_eq!(
-            settings,
-            Settings {
-                binary: Some("/usr/bin/chromium".into()),
-                debug_port: Some(9222),
-            }
-        );
-
-        apply_act(
-            &mut settings,
-            Act::SetBinary {
-                binary: Some("   ".into()),
-            },
-        );
-        assert_eq!(
-            settings,
-            Settings {
-                binary: None,
-                debug_port: Some(9222),
-            }
-        );
-    }
-
-    #[test]
-    fn catalog_reports_group_and_settings_note() {
-        let default_info = catalog_info(&Settings::default());
-        assert_eq!(default_info.group, Group::Tools);
-        assert_eq!(default_info.note, None);
-        assert!(default_info.description.contains("CDP"));
-
-        let port_info = catalog_info(&Settings {
-            binary: Some("/usr/bin/chromium".into()),
-            debug_port: Some(9222),
-        });
-        assert_eq!(
-            port_info.note.as_ref().map(|note| note.text.as_str()),
-            Some("port 9222")
-        );
-
-        let binary_info = catalog_info(&Settings {
-            binary: Some("/usr/bin/chromium".into()),
-            debug_port: None,
-        });
-        assert_eq!(
-            binary_info.note.as_ref().map(|note| note.text.as_str()),
-            Some("/usr/bin/chromium")
+            catalog_info(&settings).note.unwrap().text,
+            "Custom browser"
         );
     }
 }

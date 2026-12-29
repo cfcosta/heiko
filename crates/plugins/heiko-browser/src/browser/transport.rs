@@ -18,11 +18,10 @@ use tokio::{
     task::JoinHandle,
 };
 use tokio_tungstenite::tungstenite::Message;
-use url::Url;
 
 use crate::{
     backend::{CdpClient, TargetInfo},
-    browser::launch::{LaunchConfig, LaunchedBrowser, fetch_ws_url_from_port},
+    browser::launch::LaunchedBrowser,
 };
 
 enum DriverCommand {
@@ -39,30 +38,26 @@ pub struct WsCdpClient {
     cmd_tx: mpsc::UnboundedSender<DriverCommand>,
     next_id: AtomicU64,
     sessions: Arc<Mutex<HashMap<String, String>>>,
-    driver_handle: Mutex<Option<JoinHandle<()>>>,
-    child: Mutex<Option<LaunchedBrowser>>,
-    port: Option<u16>,
+    driver_handle: Mutex<Option<JoinHandle<anyhow::Result<()>>>>,
 }
 
 impl WsCdpClient {
-    /// Connects to a CDP WebSocket debugger URL and optionally takes ownership
-    /// of a spawned [`LaunchedBrowser`] process to tear down on [`CdpClient::close`].
-    pub async fn connect(
-        ws_url: &str,
-        child: Option<LaunchedBrowser>,
-    ) -> anyhow::Result<Self> {
-        let port = child
-            .as_ref()
-            .map(LaunchedBrowser::port)
-            .or_else(|| Url::parse(ws_url).ok().and_then(|u| u.port()));
+    /// The driver owns the browser until the connection ends.
+    pub async fn launch(binary: Option<&str>) -> anyhow::Result<Self> {
+        let browser = LaunchedBrowser::spawn(binary).await?;
+        let url = browser.ws_url().clone();
+        Self::connect(url.as_str(), browser.close()).await
+    }
 
+    async fn connect(
+        ws_url: &str,
+        shutdown: impl Future<Output = anyhow::Result<()>> + Send + 'static,
+    ) -> anyhow::Result<Self> {
         let (ws_stream, _response) =
             match tokio_tungstenite::connect_async(ws_url).await {
                 Ok(pair) => pair,
                 Err(err) => {
-                    if let Some(mut browser) = child {
-                        let _ = browser.close().await;
-                    }
+                    let _ = shutdown.await;
                     return Err(err).with_context(|| {
                         format!("connecting to CDP WebSocket at {ws_url}")
                     });
@@ -131,6 +126,7 @@ impl WsCdpClient {
                     }
                 }
             }
+            shutdown.await
         });
 
         Ok(Self {
@@ -138,27 +134,7 @@ impl WsCdpClient {
             next_id: AtomicU64::new(1),
             sessions,
             driver_handle: Mutex::new(Some(driver_handle)),
-            child: Mutex::new(child),
-            port,
         })
-    }
-
-    /// Connects to an existing Chromium instance on `cfg.debug_port`, or spawns
-    /// a managed headless Chromium process when `cfg.debug_port` is `None`.
-    pub async fn launch_or_connect(cfg: &LaunchConfig) -> anyhow::Result<Self> {
-        if let Some(port) = cfg.debug_port {
-            let ws_url = fetch_ws_url_from_port(port).await?;
-            return Self::connect(&ws_url, None).await;
-        }
-
-        let browser = LaunchedBrowser::spawn(cfg).await?;
-        let ws_url = browser.ws_url().to_string();
-        Self::connect(&ws_url, Some(browser)).await
-    }
-
-    /// Returns the DevTools TCP port if known.
-    pub fn port(&self) -> Option<u16> {
-        self.port
     }
 }
 
@@ -376,14 +352,10 @@ impl CdpClient for WsCdpClient {
         let _ = self.cmd_tx.send(DriverCommand::Close);
 
         if let Some(handle) = self.driver_handle.lock().await.take() {
-            let _ = handle.await;
+            handle.await??;
         }
 
         self.sessions.lock().await.clear();
-
-        if let Some(mut child) = self.child.lock().await.take() {
-            child.close().await?;
-        }
 
         Ok(())
     }
@@ -537,7 +509,7 @@ mod tests {
     async fn ws_cdp_client_send_list_attach_evict_and_close() {
         let (ws_url, attach_count, detach_tx, server_handle) =
             spawn_fake_cdp_server().await;
-        let client = WsCdpClient::connect(&ws_url, None)
+        let client = WsCdpClient::connect(&ws_url, async { Ok(()) })
             .await
             .expect("connect to fake cdp server");
 

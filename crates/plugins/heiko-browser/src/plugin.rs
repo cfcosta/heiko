@@ -29,7 +29,6 @@ Headless Chromium automation is available inside `codemode` Luau scripts via `to
 - `tools.browser_eval({ expression, target? })` -> evaluates JS (`returnByValue`, `awaitPromise`) `{ value }`
 - `tools.browser_html({ ref?, selector?, target? })` -> outerHTML string of ref, selector, or document
 - `tools.browser_net({ target? })` -> resource timing entries `{ entries }`
-- `tools.browser_raw({ method, params?, target? })` -> raw CDP call `{ result }`
 </browser>"#;
 
 /// Instructions block used automatically when `heiko.decide` is configured,
@@ -46,7 +45,7 @@ Core CDP tools (prefer `[ref=eN]` from `browser_snap` over CSS selectors):
 - `tools.browser_list({})`, `tools.browser_open({ url? })`, `tools.browser_close({ target?, browser? })`, `tools.browser_nav({ url, target? })`
 - `tools.browser_snap({ target? })`, `tools.browser_shot({ target?, full_page? })`
 - `tools.browser_click({ ref?, selector?, target? })`, `tools.browser_clickxy({ x, y, target? })`, `tools.browser_type({ text, ref?, selector?, target? })`
-- `tools.browser_eval({ expression, target? })`, `tools.browser_html({ ref?, selector?, target? })`, `tools.browser_net({ target? })`, `tools.browser_raw({ method, params?, target? })`
+- `tools.browser_eval({ expression, target? })`, `tools.browser_html({ ref?, selector?, target? })`, `tools.browser_net({ target? })`
 </browser>"#;
 
 /// Agent plugin that exposes headless Chromium CDP tools under the `"browser"`
@@ -145,7 +144,7 @@ mod tests {
         })));
         assert_eq!(plugin.name(), crate::NAME);
         let source = plugin.tool_source().expect("plugin exposes tool_source");
-        assert_eq!(source.tools().len(), 13);
+        assert_eq!(source.tools().len(), 12);
         assert_eq!(source.namespaces()[0].name, "browser");
         assert!(BROWSER_INSTRUCTIONS.contains("<browser>"));
         assert!(BROWSER_INSTRUCTIONS.contains("tools.browser_open"));

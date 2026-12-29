@@ -486,32 +486,6 @@ async fn wait_for_document_ready(client: &dyn CdpClient, session_id: &str) {
     }
 }
 
-/// Captures a compact, indented accessibility tree snapshot of the resolved
-/// target (`Accessibility.enable` + `Accessibility.getFullAXTree`).
-pub async fn snap(
-    client: &dyn CdpClient,
-    target: Option<&str>,
-) -> Result<String> {
-    let (_info, session_id) = attach_resolved(client, target).await?;
-    send_typed(
-        client,
-        Some(&session_id),
-        "Accessibility.enable",
-        &EmptyParams {},
-    )
-    .await
-    .context("Accessibility.enable failed")?;
-    let raw = send_typed(
-        client,
-        Some(&session_id),
-        "Accessibility.getFullAXTree",
-        &EmptyParams {},
-    )
-    .await
-    .context("Accessibility.getFullAXTree failed")?;
-    Ok(format_ax_tree(&raw))
-}
-
 /// Captures an indexed accessibility tree with `[ref=eN]` tags on addressable
 /// DOM nodes, updating `refs` (when provided) so follow-up `click_ref`,
 /// `type_text`, and `html_ref` calls can target elements directly without CSS
@@ -841,45 +815,6 @@ pub async fn net(
         responseStatus: e.responseStatus || 0\
     }))";
     eval_in_session(client, &session_id, expr, false).await
-}
-
-/// Sends an arbitrary CDP command (`method` + `params`).
-///
-/// When `target` is `None`, sends the command at the browser level
-/// (`session_id = None`). When `target` is `Some(prefix)` (including
-/// `Some("")` for the default page target), resolves and attaches to that
-/// target first.
-pub async fn raw(
-    client: &dyn CdpClient,
-    target: Option<&str>,
-    method: &str,
-    params: Value,
-) -> Result<Value> {
-    match target {
-        None => client
-            .send(None, method, params)
-            .await
-            .with_context(|| format!("CDP `{method}` failed")),
-        Some(prefix) => {
-            let (_info, session_id) =
-                attach_resolved(client, Some(prefix)).await?;
-            client
-                .send(Some(&session_id), method, params)
-                .await
-                .with_context(|| format!("CDP `{method}` failed"))
-        }
-    }
-}
-
-/// Formats CDP `Accessibility.getFullAXTree` JSON into a compact indented tree.
-pub fn format_ax_tree(raw: &Value) -> String {
-    crate::cdp::ax::format_ax_tree(raw)
-}
-
-/// Formats resource timing entries from [`net`] into a concise line-per-entry
-/// summary.
-pub fn format_net_entries(raw: &Value) -> String {
-    crate::cdp::net::format_net_entries(raw)
 }
 
 async fn attach_resolved(

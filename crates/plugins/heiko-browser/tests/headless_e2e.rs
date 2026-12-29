@@ -13,7 +13,7 @@ use heiko_agent::{
 };
 use heiko_browser::{
     backend::CdpClient,
-    browser::{LaunchConfig, WsCdpClient, find_browser_binary},
+    browser::{WsCdpClient, find_browser_binary},
     plugin::BrowserPlugin,
 };
 use heiko_decide::{Answer, DecideUsage, Decider, Response, fake::FakeDecider};
@@ -142,9 +142,7 @@ async fn headless_chromium_luau_end_to_end() {
 
     let plugin = BrowserPlugin::from_factory(Box::new(|| {
         Box::pin(async {
-            let client =
-                WsCdpClient::launch_or_connect(&LaunchConfig::default())
-                    .await?;
+            let client = WsCdpClient::launch(None).await?;
             Ok(Arc::new(client) as Arc<dyn CdpClient>)
         })
     }));
@@ -232,17 +230,15 @@ async fn headless_chromium_luau_ref_ids_and_decider_mode() {
 
     let (url, server) = start_test_http_server().await;
 
-    // 1. Verify normal mode (no decider) exposes 13 tools and `[ref=eN]` works.
+    // 1. Verify normal mode (no decider) exposes 12 tools and `[ref=eN]` works.
     let normal_plugin = BrowserPlugin::from_factory(Box::new(|| {
         Box::pin(async {
-            let client =
-                WsCdpClient::launch_or_connect(&LaunchConfig::default())
-                    .await?;
+            let client = WsCdpClient::launch(None).await?;
             Ok(Arc::new(client) as Arc<dyn CdpClient>)
         })
     }));
     let normal_source = normal_plugin.tool_source().expect("tool_source");
-    assert_eq!(normal_source.tools().len(), 13);
+    assert_eq!(normal_source.tools().len(), 12);
     assert!(
         !normal_source
             .tools()
@@ -304,7 +300,7 @@ return {{ count = count.value, typed = typed.value }}
     assert_eq!(normal_val["count"], "1");
     assert_eq!(normal_val["typed"], "ref-mode");
 
-    // 2. Verify decider mode exposes 16 tools and drives real Chromium via
+    // 2. Verify decider mode exposes 15 tools and drives real Chromium via
     //    `browser_act` + `browser_verify`.
     let fixed_answers: BTreeMap<String, Answer> = BTreeMap::from([
         ("exists".to_owned(), Answer::Predicate { predicate: 0.97 }),
@@ -339,16 +335,14 @@ return {{ count = count.value, typed = typed.value }}
     let decide_plugin = BrowserPlugin::from_factory_with_decider(
         Box::new(|| {
             Box::pin(async {
-                let client =
-                    WsCdpClient::launch_or_connect(&LaunchConfig::default())
-                        .await?;
+                let client = WsCdpClient::launch(None).await?;
                 Ok(Arc::new(client) as Arc<dyn CdpClient>)
             })
         }),
         Some(decider),
     );
     let decide_source = decide_plugin.tool_source().expect("tool_source");
-    assert_eq!(decide_source.tools().len(), 16);
+    assert_eq!(decide_source.tools().len(), 15);
 
     let decide_host = Arc::new(TestLuauHost {
         source: decide_source,
