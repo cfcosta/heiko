@@ -4,10 +4,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{OwnerId, PluginValue};
+use crate::{OwnerId, PluginValue, UiPlugin};
 
 /// Application data has its own namespace. Even an unlisted workspace
 /// must have a real owner, and no owner can address the application DB.
@@ -224,25 +224,39 @@ impl SavedSettings {
         (self.save)(plugin, Box::new(move |_| Ok(edit))).await
     }
 
-    /// Change only the requested fields, preserving edits from other windows.
-    pub async fn update_defaults<T: DeserializeOwned + Default + Serialize>(
+    /// A plugin's identity determines the settings type on both paths.
+    pub fn defaults<P: UiPlugin>(
         &self,
-        plugin: &str,
-        change: impl FnOnce(&mut T) + Send + 'static,
+        plugin: &P,
+    ) -> anyhow::Result<P::Settings> {
+        decode_defaults::<P>(self.read(plugin.name(), Scope::App).as_ref())
+    }
+
+    /// Change only the requested fields, preserving edits from other windows.
+    pub async fn update_defaults<P: UiPlugin>(
+        &self,
+        plugin: &P,
+        change: impl FnOnce(&mut P::Settings) + Send + 'static,
     ) -> anyhow::Result<()> {
         (self.save)(
-            plugin,
+            plugin.name(),
             Box::new(move |current| {
-                let mut settings = current
-                    .map(T::deserialize)
-                    .transpose()?
-                    .unwrap_or_default();
+                let mut settings = decode_defaults::<P>(current)?;
                 change(&mut settings);
                 Ok(SettingsEdit::Defaults(serde_json::to_value(settings)?))
             }),
         )
         .await
     }
+}
+
+fn decode_defaults<P: UiPlugin>(
+    current: Option<&Value>,
+) -> anyhow::Result<P::Settings> {
+    Ok(current
+        .map(P::Settings::deserialize)
+        .transpose()?
+        .unwrap_or_default())
 }
 
 impl std::fmt::Debug for SavedSettings {

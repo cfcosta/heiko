@@ -20,7 +20,6 @@ use heiko_ui_plugin::{
     AgentName,
     Conversations,
     PluginHost,
-    Scope,
     ScopedHostCx,
     Turn,
     Waking,
@@ -35,6 +34,7 @@ use crate::{
     Act,
     Agent,
     AgentAction,
+    AgentsUi,
     DeliveryControl,
     NAME,
     Overview,
@@ -848,7 +848,7 @@ impl Agents {
                     .env
                     .saved_settings()
                     .context("This host saves no settings")?
-                    .update_defaults(NAME, move |settings| {
+                    .update_defaults(&AgentsUi, move |settings| {
                         change.apply(settings)
                     })
                     .await?;
@@ -861,14 +861,11 @@ impl Agents {
                 settings,
                 servers,
             } => {
-                let settings = settings.unwrap_or_else(|| {
-                    self.0
-                        .env
-                        .saved_settings()
-                        .and_then(|saved| saved.read(NAME, Scope::App))
-                        .and_then(|value| serde_json::from_value(value).ok())
-                        .unwrap_or_default()
-                });
+                let settings = match (settings, self.0.env.saved_settings()) {
+                    (Some(explicit), _) => explicit,
+                    (None, Some(saved)) => saved.defaults(&AgentsUi)?,
+                    (None, None) => Settings::default(),
+                };
                 let profile = self
                     .0
                     .roster
