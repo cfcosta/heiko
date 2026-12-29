@@ -16,8 +16,7 @@ const DEVTOOLS_PREFIX: &str = "DevTools listening on ";
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(15);
 /// Parses a `DevTools listening on ws://...` line from Chromium's stderr.
 fn parse_devtools_ws_url(line: &str) -> Option<Url> {
-    let idx = line.find(DEVTOOLS_PREFIX)?;
-    let rest = line[idx + DEVTOOLS_PREFIX.len()..].trim();
+    let (_, rest) = line.split_once(DEVTOOLS_PREFIX)?;
     let candidate = rest.split_whitespace().next()?;
     let parsed = Url::parse(candidate).ok()?;
     let local = match parsed.host()? {

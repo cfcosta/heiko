@@ -85,9 +85,6 @@ pub fn resolve_target_from_list(
 ) -> Result<TargetInfo> {
     let trimmed = prefix.map(str::trim).filter(|s| !s.is_empty());
     let Some(needle) = trimmed else {
-        if let Some(page) = targets.iter().find(|t| t.target_type == "page") {
-            return Ok(page.clone());
-        }
         if let Some(first) = targets.first() {
             return Ok(first.clone());
         }

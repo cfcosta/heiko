@@ -311,7 +311,7 @@ impl TypedTool for BrowserListTool {
     type Args = EmptyArgs;
     const NAME: &'static str = "browser_list";
     const DESCRIPTION: &'static str =
-        "List open browser tabs/targets (id, target_type, title, url).";
+        "List open browser tabs (id, title, url).";
 
     fn output_schema(&self) -> Option<Value> {
         Some(json!({
@@ -346,12 +346,7 @@ impl TypedTool for BrowserListTool {
         } else {
             targets
                 .iter()
-                .map(|t| {
-                    format!(
-                        "{} [{}] {} — {}",
-                        t.id, t.target_type, t.title, t.url
-                    )
-                })
+                .map(|t| format!("{} {} — {}", t.id, t.title, t.url))
                 .collect::<Vec<_>>()
                 .join("\n")
         };
@@ -1249,7 +1244,6 @@ mod tests {
                         .to_owned();
                     self.targets.lock().unwrap().push(TargetInfo {
                         id: id.clone(),
-                        target_type: "page".to_owned(),
                         title: format!("Tab {seq}"),
                         url,
                     });
@@ -1432,20 +1426,12 @@ mod tests {
     fn sample_targets() -> Vec<TargetInfo> {
         vec![
             TargetInfo {
-                id: "SW0001".to_owned(),
-                target_type: "service_worker".to_owned(),
-                title: "sw.js".to_owned(),
-                url: "https://example.com/sw.js".to_owned(),
-            },
-            TargetInfo {
                 id: "AA1111BBBB".to_owned(),
-                target_type: "page".to_owned(),
                 title: "Home".to_owned(),
                 url: "https://example.com/".to_owned(),
             },
             TargetInfo {
                 id: "AA2222CCCC".to_owned(),
-                target_type: "page".to_owned(),
                 title: "Docs".to_owned(),
                 url: "https://example.com/docs".to_owned(),
             },
@@ -1456,7 +1442,6 @@ mod tests {
     async fn resolve_target_handles_default_unique_and_ambiguous_prefixes() {
         let fake = FakeCdpClient::new(sample_targets());
 
-        // Default picks first `page` target (skipping service_worker).
         let default_target = ops::resolve_target(&fake, None).await.unwrap();
         assert_eq!(default_target.id, "AA1111BBBB");
 
@@ -1494,7 +1479,7 @@ mod tests {
 
         // 1. list
         let listed = ops::list(&fake).await.unwrap();
-        assert_eq!(listed.len(), 3);
+        assert_eq!(listed.len(), 2);
 
         // 2. open
         let opened_id =

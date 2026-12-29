@@ -15,11 +15,9 @@ host = [
   "dep:heiko-messages",
   "dep:heiko-decide",
   "dep:schemars",
-  "dep:statig",
   "dep:tempfile",
   "dep:tokio",
   "dep:tokio-tungstenite",
-  "dep:tokio-util",
   "dep:url",
   "dep:which",
 ]
@@ -36,7 +34,6 @@ heiko-ui-plugin.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-statig = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, optional = true, features = [
@@ -52,12 +49,10 @@ tokio-tungstenite = { workspace = true, optional = true, features = [
   "connect",
   "handshake",
 ] }
-tokio-util = { workspace = true, optional = true }
 url = { workspace = true, optional = true }
 which = { workspace = true, optional = true }
 
 [dev-dependencies]
-hegeltest.workspace = true
 heiko-codemode.workspace = true
 heiko-luau.workspace = true
 heiko-ui-plugin = { workspace = true, features = ["testing"] }

@@ -456,7 +456,6 @@ mod tests {
             Self {
                 targets: vec![TargetInfo {
                     id: "TAB1".into(),
-                    target_type: "page".into(),
                     title: "Checkout".into(),
                     url: "https://shop.example/checkout".into(),
                 }],

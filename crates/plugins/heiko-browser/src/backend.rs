@@ -9,7 +9,6 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetInfo {
     pub id: String,
-    pub target_type: String,
     pub title: String,
     pub url: String,
 }

@@ -17,7 +17,7 @@ use crate::tools::{BrowserFactory, BrowserToolSource, LazyBrowser};
 pub const BROWSER_INSTRUCTIONS: &str = r#"<browser>
 Headless Chromium automation is available inside `codemode` Luau scripts via `tools.browser_*` (namespace `"browser"`). The browser launches lazily on the first call; `target` accepts any unique target ID prefix and defaults to the first page tab when omitted. Prefer `tools.browser_snap({})` to get `[ref=eN]` element IDs, then pass `ref` to `browser_click`, `browser_type`, or `browser_html`.
 
-- `tools.browser_list({})` -> `{ targets: [{ id, target_type, title, url }] }`
+- `tools.browser_list({})` -> `{ targets: [{ id, title, url }] }`
 - `tools.browser_open({ url? })` -> `{ target_id, url }`
 - `tools.browser_close({ target?, browser? })` -> closes a tab, or shuts down the browser when `browser = true`
 - `tools.browser_nav({ url, target? })` -> `{ target_id, url, frame_id }`
