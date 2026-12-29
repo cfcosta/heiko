@@ -9,7 +9,7 @@ use heiko_ui_plugin::agents::{
     Directory,
     Identity,
     apps::{AppId, Target},
-    authored::{Command, Edition, Program as AgentEntry, Stamp},
+    authored::{Command, Edition, Program as AgentEntry},
     mcp_namespace,
 };
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ use super::{
     Registry,
     Revision,
     Rule,
-    workspace::{Activation, Saved},
+    workspace::{Activation, Input},
 };
 use crate::Agents;
 
@@ -84,13 +84,38 @@ impl History {
 
 enum Change {
     Install(Arc<Live>, Activation<AgentEntry>, Vec<Target>),
-    Remove,
+    Remove(Revision),
+}
+
+impl Change {
+    async fn sync(
+        self,
+        registry: &Registry,
+        owner: AgentId,
+        before: Option<Revision>,
+    ) -> anyhow::Result<()> {
+        match self {
+            Self::Install(_, source, _) => {
+                source.commit(registry, before).await
+            }
+            Self::Remove(previous) => {
+                registry.restore_starter(owner, previous).await
+            }
+        }
+    }
 }
 
 struct Edit {
     registry: Registry,
     profile: Identity,
     before: History,
+}
+
+/// The only input to commit. The tested live code can never be submitted
+/// with another agent's preflight or another starting history.
+struct Publication {
+    edit: Edit,
+    change: Change,
 }
 
 impl Passed<Declared> {
@@ -137,13 +162,19 @@ impl Edit {
             before,
         })
     }
+}
 
+impl Publication {
     /// Finish a started commit even when the author closes the chat.
-    async fn commit(self, change: Change) -> anyhow::Result<History> {
+    async fn commit(self) -> anyhow::Result<History> {
         let Self {
-            registry,
-            profile,
-            before,
+            edit:
+                Edit {
+                    registry,
+                    profile,
+                    before,
+                },
+            change,
         } = self;
         let id = profile.id;
         let slot = registry.0.store.slot(id);
@@ -159,14 +190,6 @@ impl Edit {
                 _stable = apps.publishing.lock().await;
                 registry.check_observations(id, observed).await?;
             }
-            let restoring = match &change {
-                Change::Install(_, Activation::Saved(draft), _) => {
-                    draft.read(&registry).await?;
-                    false
-                }
-                Change::Install(_, Activation::Restore(_), _)
-                | Change::Remove => true,
-            };
             let current =
                 registry.0.roster.lookup(id).context("Unknown agent")?;
             ensure!(
@@ -180,6 +203,7 @@ impl Edit {
                 && Some(active.edition) == before.active()
                 && active.revision == candidate.revision
             {
+                change.sync(&registry, id, before.current()).await?;
                 return Ok(before);
             }
             let ((history, program), _) = registry
@@ -190,7 +214,7 @@ impl Edit {
                         kept.definition == before,
                         "Agent program changed during testing"
                     );
-                    let (history, program) = match change {
+                    let (history, program) = match &change {
                         Change::Install(live, ..) => {
                             kept.configure(
                                 &live.declared.triggers,
@@ -208,33 +232,25 @@ impl Edit {
                                     code: live.revision,
                                     previous,
                                 },
-                                Program::Installed(live),
+                                Program::Installed(Arc::clone(live)),
                             )
                         }
-                        Change::Remove => {
-                            let previous = before
-                                .current()
-                                .context("No program to revert")?;
+                        Change::Remove(previous) => {
                             kept.cursors = Default::default();
                             (
                                 History::Removed {
                                     version: Edition::fresh(),
-                                    previous,
+                                    previous: *previous,
                                 },
                                 Program::None,
                             )
                         }
                     };
                     kept.definition = history;
-                    let old = before.current();
-                    let host = &registry;
-                    Ok(((history, program), async move {
-                        if restoring {
-                            host.restore_program(id, old, history.current())
-                                .await?;
-                        }
-                        Ok(())
-                    }))
+                    Ok((
+                        (history, program),
+                        change.sync(&registry, id, before.current()),
+                    ))
                 })
                 .await?;
             registry.show(id, program);
@@ -242,37 +258,37 @@ impl Edit {
         })
         .await
     }
+}
 
-    fn draft(&self, stamp: Stamp) -> Activation<AgentEntry> {
-        Activation::Saved(Saved::new(
-            self.profile.id,
-            (),
-            self.before.version(),
-            stamp,
-        ))
+impl Edit {
+    fn source(&self, input: Input) -> Activation<AgentEntry> {
+        Activation {
+            owner: self.profile.id,
+            key: (),
+            base: self.before.version(),
+            input,
+        }
     }
 
     async fn publish(
         self,
         agents: &Agents,
-        source: Activation<AgentEntry>,
+        input: Input,
     ) -> anyhow::Result<History> {
-        let install = self.installation(agents, source).await?;
-        self.commit(install).await
+        self.installation(agents, input).await?.commit().await
     }
 
     async fn installation(
-        &self,
+        self,
         agents: &Agents,
-        source: Activation<AgentEntry>,
-    ) -> anyhow::Result<Change> {
+        input: Input,
+    ) -> anyhow::Result<Publication> {
+        let source = self.source(input);
         let (package, observed) = self.prepare(agents, &source).await?;
         package.save(&self.registry).await?;
-        Ok(Change::Install(
-            package.agent(Edition::fresh()),
-            source,
-            observed,
-        ))
+        let change =
+            Change::Install(package.agent(Edition::fresh()), source, observed);
+        Ok(Publication { edit: self, change })
     }
 
     async fn files(&self) -> anyhow::Result<Value> {
@@ -379,9 +395,16 @@ impl Edit {
                 ..
             }
             | History::Removed { previous: code, .. } => {
-                self.publish(agents, Activation::Restore(code)).await
+                self.publish(agents, Input::Archive(code)).await
             }
-            History::Installed { .. } => self.commit(Change::Remove).await,
+            History::Installed { code, .. } => {
+                Publication {
+                    edit: self,
+                    change: Change::Remove(code),
+                }
+                .commit()
+                .await
+            }
         }
     }
 }
@@ -396,16 +419,16 @@ impl Agents {
         match command {
             Command::Read {} => edit.files().await,
             Command::Test { stamp } => {
-                let (package, _) =
-                    edit.prepare(self, &edit.draft(stamp)).await?;
+                let (package, _) = edit
+                    .prepare(self, &edit.source(Input::Draft(stamp)))
+                    .await?;
                 let stage = package.stage;
                 let triggers: Vec<_> =
                     stage.declared.triggers.iter().map(|t| &t.name).collect();
                 Ok(json!({"tests":stage.tests,"triggers":triggers}))
             }
             Command::Publish { stamp } => {
-                let draft = edit.draft(stamp);
-                Ok(edit.publish(self, draft).await?.summary())
+                Ok(edit.publish(self, Input::Draft(stamp)).await?.summary())
             }
             Command::Revert { version } => {
                 Ok(edit.revert(self, version).await?.summary())
@@ -440,9 +463,9 @@ fn program_publication_rejects_records_changed_after_probing()
         let mut draft = registry.workspace_command(owner, read).await?;
         let stamp = serde_json::from_value(draft["revision"]["stamp"].take())?;
         let edit = Edit::begin(registry, owner).await?;
-        let install = edit.installation(&agents, edit.draft(stamp)).await?;
+        let install = edit.installation(&agents, Input::Draft(stamp)).await?;
         increment(registry, owner, target).await?;
-        let error = edit.commit(install).await.unwrap_err();
+        let error = install.commit().await.unwrap_err();
         assert!(error.to_string().contains("counter"), "{error:#}");
         assert!(registry.live(owner).is_none());
         assert_eq!(

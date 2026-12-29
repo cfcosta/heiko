@@ -36,7 +36,7 @@ use super::{
     Registry,
     Revision,
     package::{Package, Passed},
-    workspace::{Activation, Saved},
+    workspace::{Activation, Input},
 };
 
 // Keep a single agent's catalog bounded even if authored code returns
@@ -52,7 +52,7 @@ pub(super) type Collection = BTreeMap<AppId, Installed>;
 pub(super) struct Installed {
     code: Revision,
     previous: Option<Revision>,
-    edition: ViewVersion,
+    version: ViewVersion,
     pub(super) installation: Edition,
     data: Data,
     view: View,
@@ -86,7 +86,7 @@ impl Installed {
         App {
             target: Target {
                 app: app.clone(),
-                version: self.edition,
+                version: self.version,
             },
             view: self.view.clone(),
             installation: self.installation,
@@ -263,8 +263,6 @@ impl super::Sandbox<'_> {
 /// Only an owner's candidate has a publication path. A teammate's
 /// proposal or an offline test can produce a Trial, never a Candidate.
 struct Candidate {
-    owner: AgentId,
-    id: AppId,
     base: Option<(ViewVersion, Revision)>,
     trial: Trial,
     source: Activation<Application>,
@@ -281,15 +279,19 @@ impl Candidate {
         owner: AgentId,
         id: AppId,
         old: Option<Installed>,
-        source: Activation<Application>,
+        input: Input,
     ) -> anyhow::Result<Self> {
+        let source = Activation::<Application> {
+            owner,
+            key: id,
+            base: old.as_ref().map(|app| app.installation),
+            input,
+        };
         let package = source.package(registry).await?;
         let (base, data) =
-            old.map(|app| ((app.edition, app.code), app.data)).unzip();
+            old.map(|app| ((app.version, app.code), app.data)).unzip();
         let trial = Trial::run(registry.sandbox()?, data, package).await?;
         Ok(Self {
-            owner,
-            id,
             base,
             trial,
             source,
@@ -298,12 +300,11 @@ impl Candidate {
 
     async fn install(self, registry: &Registry) -> anyhow::Result<Attempt> {
         let Self {
-            owner,
-            id,
             base,
             trial,
             source,
         } = self;
+        let owner = source.owner;
         let (version, previous) = base.unzip();
         let code = trial.package.revision();
         ensure!(previous != Some(code), "This program is already installed");
@@ -317,15 +318,23 @@ impl Candidate {
             let current = registry
                 .0
                 .apps
-                .read(owner, |apps| apps.get(&id).map(|app| app.edition))
+                .read(owner, |apps| {
+                    apps.get(&source.key)
+                        .map(|app| (app.installation, app.version))
+                })
                 .await?;
-            if version != current {
+            let (installation, current_view) = current.unzip();
+            ensure!(
+                source.base == installation,
+                "The installed app changed. Read the workspace again."
+            );
+            if version != current_view {
                 return Ok(Attempt::RecordsChanged);
             }
             let next = Installed {
                 code,
                 previous,
-                edition: ViewVersion::fresh(),
+                version: ViewVersion::fresh(),
                 installation: Edition::fresh(),
                 data: trial.data,
                 view: trial.view,
@@ -338,19 +347,9 @@ impl Candidate {
                         previous.is_some() || apps.len() < MAX_APPS,
                         "This agent already has 12 apps"
                     );
-                    let public = next.public(&id);
-                    apps.insert(id.clone(), next);
-                    Ok((public, async move {
-                        match source {
-                            Activation::Saved(saved) => {
-                                saved.read(host).await.map(drop)
-                            }
-                            Activation::Restore(_) => {
-                                host.restore_app(owner, id, previous, code)
-                                    .await
-                            }
-                        }
-                    }))
+                    let public = next.public(&source.key);
+                    apps.insert(source.key.clone(), next);
+                    Ok((public, source.commit(host, previous)))
                 })
                 .await?;
             (registry.0.refresh)();
@@ -468,7 +467,7 @@ impl Registry {
             .await?
             .context("Unknown app")?;
         ensure!(
-            target.version == app.edition,
+            target.version == app.version,
             "App changed. Open its latest version."
         );
         Ok(app)
@@ -503,7 +502,7 @@ impl Registry {
         })?;
         let target = Target {
             app: id.clone(),
-            version: app.edition,
+            version: app.version,
         };
         Ok((app.data.snapshot(self.0.clock.as_ref()), target))
     }
@@ -517,7 +516,7 @@ impl Registry {
         let apps = self.0.apps.snapshot(owner).await?;
         for target in observed {
             ensure!(
-                apps.get(&target.app).map(|app| app.edition)
+                apps.get(&target.app).map(|app| app.version)
                     == Some(target.version),
                 "App '{}' changed during testing. Publish the program again.",
                 target.app.as_str()
@@ -543,10 +542,7 @@ impl Registry {
     ) -> anyhow::Result<Candidate> {
         let AppRevision { app, stamp } = request;
         let old = self.current(owner, &app).await?;
-        let base = old.as_ref().map(|a| a.installation);
-        let source =
-            Activation::Saved(Saved::new(owner, app.clone(), base, stamp));
-        Candidate::prepare(self, owner, app, old, source).await
+        Candidate::prepare(self, owner, app, old, Input::Draft(stamp)).await
     }
 
     pub async fn publish_app(
@@ -579,7 +575,7 @@ impl Registry {
             owner,
             target.app,
             Some(old),
-            Activation::Restore(previous),
+            Input::Archive(previous),
         )
         .await?;
         match candidate.install(self).await? {
@@ -686,7 +682,7 @@ impl Registry {
         if view != app.view {
             let target = Target {
                 app: id,
-                version: app.edition,
+                version: app.version,
             };
             self.commit_view(owner, target, app.data, view).await?;
         }
@@ -711,11 +707,11 @@ impl Registry {
                 .transact(owner, |apps| {
                     let app = apps
                         .get_mut(&target.app)
-                        .filter(|a| a.edition == target.version)
+                        .filter(|a| a.version == target.version)
                         .context("App changed. Open its latest version.")?;
                     app.data = data;
                     app.view = view;
-                    app.edition = ViewVersion::fresh();
+                    app.version = ViewVersion::fresh();
                     Ok(app.public(&target.app))
                 })
                 .await?;

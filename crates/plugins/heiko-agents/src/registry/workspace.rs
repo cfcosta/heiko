@@ -217,21 +217,35 @@ impl<'a, E: Layout> Tree<'a, E> {
         owner: AgentId,
         base: Option<Edition>,
         expected: Stamp,
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<Editable<'a, E>> {
         ensure!(
             Stamp::of(owner, E::app(self.key), base, &self.files)? == expected,
             "The draft or its active version changed. Read the workspace again."
         );
-        Ok(self)
+        Ok(Editable(self))
     }
 
+    fn clean(self, baseline: &Modules) -> anyhow::Result<Editable<'a, E>> {
+        ensure!(
+            &self.files == baseline,
+            "The workspace has unpublished edits. Read them with workspace_read before replacing them."
+        );
+        Ok(Editable(self))
+    }
+}
+
+/// Only a matched read or an unchanged undo baseline permits replacement.
+struct Editable<'a, E: Layout>(Tree<'a, E>);
+
+impl<E: Layout> Editable<'_, E> {
     fn replace(self, files: Files<E>) -> anyhow::Result<Modules> {
+        let Self(tree) = self;
         let next = files.to_modules();
-        let root = self.root.create()?;
+        let root = tree.root.create()?;
         let mut changes = next
             .keys()
-            .filter(|path| self.files.get(*path) != next.get(*path))
-            .chain(self.files.keys().filter(|path| !next.contains_key(*path)))
+            .filter(|path| tree.files.get(*path) != next.get(*path))
+            .chain(tree.files.keys().filter(|path| !next.contains_key(*path)))
             .collect::<Vec<_>>();
         changes.sort_by_key(|path| path.as_str() == E::ROOT.entry);
         // Keep the exact directories for both the write and any undo.
@@ -263,13 +277,13 @@ impl<'a, E: Layout> Tree<'a, E> {
         let mut written = 0;
         let result = (|| -> anyhow::Result<()> {
             for path in &changes {
-                update(path, &self.files, &next)?;
+                update(path, &tree.files, &next)?;
                 written += 1;
             }
             // Catch an editor changing an untouched module, adding a file,
             // or replacing the whole directory while the entry was saved.
             ensure!(
-                Self::open(self.path, self.key)?.files == next,
+                Tree::<E>::open(tree.path, tree.key)?.files == next,
                 "Workspace changed during save"
             );
             Ok(())
@@ -278,7 +292,7 @@ impl<'a, E: Layout> Tree<'a, E> {
             // Undo only files still containing exactly what we wrote.
             let mut incomplete = false;
             for path in changes[..written].iter().rev() {
-                incomplete |= update(path, &next, &self.files).is_err();
+                incomplete |= update(path, &next, &tree.files).is_err();
             }
             if incomplete {
                 return Err(error.context("Could not restore all draft files. Read the workspace again."));
@@ -314,103 +328,84 @@ impl Registry {
             if next.matches(&tree.files) {
                 return Ok(());
             }
-            ensure!(
-                tree.files == baseline,
-                "The workspace has unpublished edits. Read them with workspace_read before replacing them."
-            );
-            tree.replace(next).map(drop)
-        }).await?
+            tree.clean(&baseline)?.replace(next).map(drop)
+        })
+        .await?
     }
 
-    pub(super) async fn restore_program(
+    pub(super) async fn restore_starter(
         &self,
         owner: AgentId,
-        before: Option<Revision>,
-        after: Option<Revision>,
+        before: Revision,
     ) -> anyhow::Result<()> {
-        let next = match after {
-            Some(code) => Package::open(self, code).await?.stage,
-            None => Files::try_from(Program::initial())
-                .map_err(anyhow::Error::msg)?,
-        };
-        self.restore_tree::<Program>(owner, (), before, next).await
-    }
-
-    pub(super) async fn restore_app(
-        &self,
-        owner: AgentId,
-        app: AppId,
-        before: Option<Revision>,
-        after: Revision,
-    ) -> anyhow::Result<()> {
-        let next = Package::open(self, after).await?.stage;
-        self.restore_tree::<Application>(owner, app, before, next)
+        let starter =
+            Files::try_from(Program::initial()).map_err(anyhow::Error::msg)?;
+        self.restore_tree::<Program>(owner, (), Some(before), starter)
             .await
     }
 }
 
-/// Bound once to an owner and code activation. Neither a successful
-/// preview nor a caller-provided file map is authority to activate.
-#[derive(Clone)]
-pub(super) struct Saved<E: Layout> {
-    owner: AgentId,
-    key: E::Key,
-    base: Option<Edition>,
-    stamp: Stamp,
+/// A saved draft is editable. An archived revision is immutable and
+/// may replace the working tree only if it still matches the active code.
+#[derive(Clone, Copy)]
+pub(super) enum Input {
+    Draft(Stamp),
+    Archive(Revision),
 }
 
-impl<E: Layout> Saved<E> {
-    pub(super) fn new(
-        owner: AgentId,
-        key: E::Key,
-        base: Option<Edition>,
-        stamp: Stamp,
-    ) -> Self {
-        Self {
-            owner,
-            key,
-            base,
-            stamp,
-        }
-    }
-
-    /// Read exactly these bytes for the trial. Repeat at commit under
-    /// the publication lock, after all the untrusted Luau has finished.
-    pub(super) async fn read(
-        &self,
-        registry: &Registry,
-    ) -> anyhow::Result<Modules> {
-        let home = registry.workspace(self.owner)?;
-        let (owner, key, base, stamp) =
-            (self.owner, self.key.clone(), self.base, self.stamp);
-        tokio::task::spawn_blocking(move || {
-            Ok(Tree::<E>::open(&home, &key)?.at(owner, base, stamp)?.files)
-        })
-        .await?
-    }
-}
-
-/// Installation always starts with an exact working copy or an immutable
-/// revision selected by the owner's undo history.
-pub(super) enum Activation<E: Layout> {
-    Saved(Saved<E>),
-    Restore(Revision),
+/// Bind source, owner and installation together before running any Luau.
+/// Publication uses this same binding when it acquires the owner's lock.
+pub(super) struct Activation<E: Layout> {
+    pub(super) owner: AgentId,
+    pub(super) key: E::Key,
+    pub(super) base: Option<Edition>,
+    pub(super) input: Input,
 }
 
 impl<E: Layout> Activation<E> {
+    async fn draft(
+        &self,
+        registry: &Registry,
+        expected: Stamp,
+    ) -> anyhow::Result<Modules> {
+        let home = registry.workspace(self.owner)?;
+        let (owner, key, base) = (self.owner, self.key.clone(), self.base);
+        tokio::task::spawn_blocking(move || {
+            let tree =
+                Tree::<E>::open(&home, &key)?.at(owner, base, expected)?;
+            Ok(tree.0.files)
+        })
+        .await?
+    }
+
     pub(super) async fn package(
         &self,
         registry: &Registry,
     ) -> anyhow::Result<Package<Files<E>>> {
-        match self {
-            Self::Saved(saved) => Package::new(
-                saved
-                    .read(registry)
+        match self.input {
+            Input::Draft(stamp) => Package::new(
+                self.draft(registry, stamp)
                     .await?
                     .try_into()
                     .map_err(anyhow::Error::msg)?,
             ),
-            Self::Restore(code) => Package::open(registry, *code).await,
+            Input::Archive(code) => Package::open(registry, code).await,
+        }
+    }
+
+    pub(super) async fn commit(
+        self,
+        registry: &Registry,
+        previous: Option<Revision>,
+    ) -> anyhow::Result<()> {
+        match self.input {
+            Input::Draft(stamp) => self.draft(registry, stamp).await.map(drop),
+            Input::Archive(code) => {
+                let next = Package::open(registry, code).await?.stage;
+                registry
+                    .restore_tree::<E>(self.owner, self.key, previous, next)
+                    .await
+            }
         }
     }
 }
@@ -499,6 +494,8 @@ mod tests {
             fs::write(home.join("agent.luau"), "original").unwrap();
             fs::write(home.join("programs/before.luau"), "old").unwrap();
             let tree = Tree::<Program>::open(&home, &()).unwrap();
+            let baseline = tree.files.clone();
+            let tree = tree.clean(&baseline).unwrap();
             fs::write(home.join(external), "edited").unwrap();
             let next = Files::<Program>::try_from(Modules::from([
                 ("agent.luau".into(), "next".into()),
