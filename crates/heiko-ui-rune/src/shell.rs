@@ -293,11 +293,16 @@ mod sidebar_parity_tests {
 
         let new_run = button_rect("New run");
         let search = button_rect("Search");
-        let row_step = new_run[1] - search[1];
-        assert!(
-            (row_step - 28.0).abs() < 1.0,
-            "desktop sidebar row height should be 28pt, got {row_step}"
-        );
+        let conversations = button_rect("Conversations");
+        for [previous, next] in
+            [[search, conversations], [conversations, new_run]]
+        {
+            let row_step = next[1] - previous[1];
+            assert!(
+                (row_step - 28.0).abs() < 1.0,
+                "desktop sidebar row spacing should be 28pt, got {row_step}"
+            );
+        }
 
         let plugins = button_rect("Plugins");
         assert!(

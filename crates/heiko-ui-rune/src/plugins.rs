@@ -927,8 +927,12 @@ mod tests {
         }
         let trigger = nodes
             .iter()
-            .find(|element| element.text.as_deref() == Some("Run check"))
-            .unwrap();
+            .find(|element| {
+                !element.exiting
+                    && element.role == "button"
+                    && element.label.as_deref() == Some("Run check")
+            })
+            .expect("Run check button");
         runtime
             .try_click(trigger.key.as_deref().unwrap_or(&trigger.path))
             .unwrap();
