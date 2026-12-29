@@ -1,6 +1,6 @@
 ---
 name: how
-description: "Load when asked how X works, for a walkthrough before you change code, or where something should live (which module or package owns it, is this the right layer). Makes you explore angle by angle and write an architectural explanation. For motivation and history, load `why`."
+description: "Load when asked how X works, for a walkthrough before you change code, or where something should live (which module or package owns it, is this the right layer). Trace real behavior and explain the architecture. For motivation and history, load `why`."
 ---
 
 # How
@@ -9,37 +9,32 @@ Answer "how does X work?" at the level a senior engineer needs when they join a 
 
 Change no files while you do this. There is nothing to commit.
 
-## 1. Size the question
+## 1. Trace the behavior
 
-If the scope is unclear, state how you read it and go on. The person can redirect you.
+Work in this session. If the question is vague, state your reading and proceed. For a small utility or a single function, read the implementation and its callers and explain it in one pass.
 
-- **Simple.** One module, a small utility, a narrow question such as "how does function X work". Explore and explain in one pass yourself. Use the output sections in `references/explainer-prompt.md` and skip the explorer findings. Go to step 4.
-- **Complex.** A subsystem across several files, packages or services, a feature that cuts across layers, or a full architectural overview. Go to step 2.
+For a subsystem, trace two to four angles separately. Start with a real request or action. Follow its data through entry points, storage, decisions, failure and retry paths, and configuration as relevant. At each boundary, record the input, output, owning code and the file and symbol that prove it. Look for tests that exercise the surprising cases.
 
-When in doubt, take the simple path.
+Use `grep`, `find`, `ls` and `read` where available. If the checkout is missing, use the evidence the person supplied and identify what you cannot verify.
 
-## 2. Explore (complex only)
+## 2. Check the difficult parts
 
-Split the question into 2 to 4 angles. Each angle is a distinct slice of the subsystem: for example the entry point and request flow, the storage layer, the error and retry paths, the configuration and wiring. Read `references/explorer-prompt.md` from this skill's folder.
+For a large checkout, Codemode can investigate a bounded question with read-only recursive inference. For example, adapt the paths and question to the code you found.
 
-**On the main chat**, spawn one sub-agent per angle with `spawn {task, land: false}`. Build each task from the explorer template with its angle filled in. The template opens with "Do not edit files. Commit nothing." Keep that line: there is no read-only flag, so the brief is the only thing that keeps an explorer from writing. `spawn` refuses while `@` holds changes. If your uncommitted work is a finished unit, commit it first. If it is not, explore yourself as on a chat. Spawn all the explorers in one turn, then end the turn. Each explorer's report arrives in a later turn. When a report arrives and others are still running, note it and end the turn again. Synthesize only when every angle has reported or dropped out. Name any dropout in the answer.
+```luau
+return tools.infer({
+    depth = 1,
+    context = { entry = "src/router.rs", symbol = "dispatch" },
+    task = "Trace retry handling from the supplied entry. Use tools.repo_read and tools.repo_list on the pinned snapshot. Cite files and lines. Flag gaps.",
+})
+```
 
-Let the explorers fork your conversation (no `fresh`): they inherit the question and what you have already read, so they do not re-read it, and independence buys nothing here. `land: false` keeps anything an explorer touches from landing. The template still matters: it fixes the angle and the report shape.
+Use this only when inference and a repository snapshot are available. Pass the relevant context explicitly. Check the result against the source yourself. If the call fails, continue with direct reads. Reconcile conflicting evidence and name any paths you could not trace.
 
-**On a chat or a sub-agent**, `spawn` is refused. Explore yourself, one angle after another. For each angle, write its report in your notes in the explorer template's sections before you start the next one. Use `codemode` for bulk reads and greps, so only the result enters your context.
+## 3. Explain
 
-## 3. Synthesize (complex only)
+Lead with an overview and introduce only the concepts needed to follow the flow. Walk through the example in order. Say which component makes each decision and where the data goes. A short diagram can clarify boundaries between components.
 
-Write the explanation yourself, following `references/explainer-prompt.md` with every explorer's findings as its input. Reconcile overlaps. Where two explorers disagree, read the code and settle it. Do not re-explore from scratch.
+Give a compact map of relevant files and call out non-obvious behavior. For placement questions, name the module that should own the change, the boundary it sits behind and the closest existing example.
 
-## 4. Present
-
-Present the explanation. Keep the sections in the explainer template and drop any that do not apply.
-
-Load the `humanizer` skill and apply it to the prose before you send it.
-
-## Output format
-
-From `references/explainer-prompt.md`, dropping any section that does not apply: Overview, Key Concepts, How It Works, Where Things Live, Gotchas.
-
-For "where should this live" questions, end How It Works with the placement answer: the module or package that should own it, the boundary it sits behind, and the existing code that already does the closest thing.
+Use the `humanizer` skill for a final prose pass.

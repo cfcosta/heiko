@@ -25,4 +25,4 @@ Use this for any MCP server in the run that holds tickets or issues, long-form d
 
 ## What to return
 
-Use the investigator template's output format. For each item, give its kind (ticket, doc, thread, dashboard, error group, query), title, location or URL, date, and the verbatim text or numbers that bear on the question.
+For each item, give its kind (ticket, doc, thread, dashboard, error group, query), title, location or URL, date, and the verbatim text or numbers that bear on the question.

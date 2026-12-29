@@ -14,10 +14,10 @@
 
 heiko's version control tools work on jj. Do not run `git` or `jj` through `exec_command`.
 
-- `vcs_log {limit}` lists `@` and its ancestors, newest first, with the first line of each description. Pass a large `limit` to reach old history.
-- `vcs_show {change}` gives one commit's full description and its diff. The output is cut at 50KB.
-- The log cannot filter by path or by text. Use `codemode` for that: walk the log, call `vcs_show` on each commit in parallel, and return only the commits whose diff touches the target path, or adds or removes the exact string you care about. This stands in for `git log --follow -- <file>` and `git log -S '<string>'`.
-- Renames are not followed. If the file or symbol had another name, search the diffs for the old name too. A commit that deletes one path and adds a near-identical one is a rename.
+- `vcs_log {limit}` lists `@` and its ancestors, newest first, with the first line of each description. The default is 10 and the maximum is 100. State the search boundary if the relevant history may be older.
+- `vcs_show {change}` gives one commit's full description and its diff. For a truncated diff, continue with `vcs_diff {change, paths, offset}`, starting at zero and using the continuation offset printed on each truncated page.
+- The log cannot filter by path or text. For a batch of candidate changes, use Codemode to filter diffs by path or by lines adding or removing the exact string. Check truncated pages before ruling a match out.
+- Renames are not followed. If the file or symbol had another name, search the diffs for the old name too. A deletion and a near-identical addition in one commit suggest a rename.
 - There is no line-level blame. To date a line, search the diffs for the commit that added its exact text. Say in your report that blame was not available.
 
 Look in the tree as well:

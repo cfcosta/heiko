@@ -13,11 +13,11 @@ Teach sits on top of the `how` and `why` skills. Get your bearings on what the w
 
 Pick the few things they should understand at the end. Choose them from why they are asking (about to change it, reviewing it, debugging it, new to it) and what they already know. Read both from the conversation. Do not quiz them for it. Skip what they plainly know. Put the depth where their question is.
 
-## 2. Let `how` and `why` do the digging
+## 2. Check the mechanism and motivation
 
-Read the code yourself first, enough to get oriented. Then load the `how` skill and the `why` skill and follow them. On the main chat, start both skills' fan-outs in the same turn so they run in parallel, and end the turn until their reports are in. On a chat, run them one after another.
+Read enough code to get oriented. In this session, use `how` to trace a concrete example, then `why` for the decisions that matter to the person. Reuse the same source evidence. A small change may need just one of these steps.
 
-Match the size to the question. A subsystem needs both. A small change may need only one. Keep `why` narrow by default, because its full sweep is slow: put the narrowing in the question itself (one scoped question, the history from `vcs_log` and `vcs_show`, plus a source or two), so `why` records which sources it skipped. Widen it only when the reasons are the point.
+For a narrow question, check the relevant commit and a linked issue or design note where available. Widen the search when the reasons are the point. If you can verify the behavior but cannot establish the reason, say so.
 
 ## 3. Start with a plain definition, then build in layers
 
@@ -33,11 +33,11 @@ Do not print framing labels: "the one idea to hold onto", "the thing to walk awa
 
 Offer to go deeper or move on, and follow their lead. No quizzes. No pacing theater: do not print "Pause", do not ask them to say it back, do not announce "the sentence to nail", and do not flag a part as important or hard ("here is the part worth slowing down on", "this is the tricky part"). Just say it. Where you would pause, stop and let them answer.
 
-When no person is reading live (a sub-agent, or a one-shot request), deliver the whole explanation cleanly and put any offer to go deeper at the end.
+For a one-shot request, give the full explanation in one response.
 
 ## 5. Show it, and build the picture one part at a time
 
-Open the diff or the code when that is the fastest way to land a point. Draw when a picture lands faster than words.
+Use a short excerpt from the diff or code when it clarifies a point. Draw when a picture is clearer.
 
 For anything with three or more moving parts, do not draw one diagram with all of them. Draw a short series where each diagram redraws the last and adds one part, so the person watches the system assemble. To teach a flow from A to B to C, draw it three times: A to B, then the same with C added, then with the return edge or the next piece. A single diagram of everything, especially one saved for the end, is reference, not teaching.
 
@@ -45,7 +45,7 @@ Match the medium to the idea. Mermaid fits a flow or a structure where the label
 
 ## How to write it
 
-Load the `humanizer` skill and write every response through it, in plain spoken English, the way you would explain it to a colleague. Be tight, not terse. Cut filler and hedging, and keep the part that makes it click. State the concrete mechanism, not a metaphor, a framing, or a preview of what is coming.
+Load the `humanizer` skill and write every response through it, in plain spoken English, the way you would explain it to a colleague. Be tight, not terse. Cut filler and preserve uncertainty about the evidence. State the concrete mechanism, not a metaphor, a framing, or a preview of what is coming.
 
 This is the target density: "Virtualization runs in two parts, one for rendering and one for loading from disk. When an item scrolls out past the buffer, both its rendered view and its in-memory data are evicted."
 
