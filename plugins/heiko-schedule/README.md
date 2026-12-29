@@ -22,21 +22,21 @@ package, with the tests and the fixtures the demo shows of it.
 | `tests/plugin.luau`     | The tools, the job, `start` and the view, as cases                        |
 | `tests/wake.luau`       | Names and the message, as properties                                      |
 | `tests/wakes.luau`      | Waking against a model, with heiko closing as it wakes chats              |
-| `tests/projects.luau`   | Several projects against a model: each keeps only its own wake-ups        |
+| `tests/owners.luau`     | Model tests for wake-ups in separate workspaces                           |
 | `fixtures/`             | What the demo shows of it, and what it declares                           |
 
 ## How it fits
 
-What a chat has waiting is in the plugin's store in the chat's
-project, `wake/<chat>/<name>` each, and in the chat's state, which
-its view draws; each turn's `start` reads the store again. Its job,
-`wake`, ticks each second (`uses.chats`): it reads every project's
-store, and wakes each chat with something due through
-`ctx.chats.wake`, once its turn may start. A wake-up leaves the store
-only once its turn started, so it wakes its chat at least once.
+The [job](src/plugin.luau) checks each owner’s store once a second.
+Follow-ups use the key `wake/<chat>/<name>` within that store.
+Due notes for a chat travel together. If a turn is already running, the
+notes wait. A successful start clears only the entries that still match
+the delivered notes. Rescheduling a note during delivery preserves the new
+time. If the host stops between starting a turn and clearing its notes,
+the same notes can arrive again.
 
-An agent's runs leave it out: an agent's own `schedule` also repeats
-(ADR 0037). A sub-agent's `schedule` refuses, as nothing would wake it.
+This plugin supplies one-time follow-ups for interactive chats. For a
+recurring activity, use the named agent’s [program](../heiko-skills/skills/heiko-agents/SKILL.md#reminders-and-scheduled-work).
 
 ## Testing
 
