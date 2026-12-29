@@ -127,6 +127,43 @@ for _, mode in { "desktop", "phone" } do
 		t.equal(next.action.operation.submit_app.fields, { team = "Layers only" })
 	end)
 
+	t.screen("client_agent_apps " .. mode .. " keeps edits when another device updates the same record", function(app)
+		app:desktop()
+		app:open("client-inbox")
+		local catalog = publish(app, "Address book", nil, nil, nil, nil, "orbit")
+		app:click("Milo")
+		app[mode](app)
+		app:click("New contact")
+		app:click("app-field-team")
+		app:type("Sales")
+		local book = catalog.Catalog.plugin_data["heiko-agents"].agents[1].apps[1]
+		local function update(name, revision)
+			app:click("app-field-name")
+			app:key("ctrl+a")
+			app:type(name)
+			book.target = { app = "book", version = "0199b283-f06a-722b-8c75-476700ee02" .. revision }
+			book.view.pages[2].body.children[1].initial = "Saved " .. revision
+			app:host_update(catalog)
+		end
+
+		update("First draft", "41")
+		ui.click_button(app, "Review unsent text")
+		t.equal(ui.find_by_id(app, "previous-field-1").text, "First draft")
+		t.equal(ui.find_by_id(app, "previous-field-2"), nil)
+		ui.click_button(app, "Close")
+		update("Second draft", "42")
+		ui.click_button(app, "Review unsent text")
+		ui.click_button(app, "Next draft")
+		t.equal(ui.find_by_id(app, "previous-field-1").text, "Second draft")
+		ui.click_button(app, "Discard old draft")
+		ui.click_button(app, "Review unsent text")
+		t.equal(ui.find_by_id(app, "previous-field-1").text, "First draft")
+		ui.click_button(app, "Close")
+		t.equal(ui.pick(app:take_events(), "PluginAct"), {})
+		local sent = send(app, "Preview")
+		t.equal(sent.action.operation.submit_app.fields, { name = "Saved 42", team = "Sales" })
+	end)
+
 	t.screen("client_agent_apps " .. mode .. " recovers unsent forms across tabs and records", function(app)
 		local function edit(record, installation)
 			publish(app, "Address book", installation, nil, nil, {

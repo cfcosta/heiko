@@ -98,7 +98,7 @@ const MAX_DRAFTS: usize = 24;
 /// Only native field references, never their contents or record ids.
 #[derive(Serialize, Deserialize)]
 struct EditedForm {
-    id: String,
+    record: String,
     installation: Edition,
     page: Label,
     fields: Vec<EditedField>,
@@ -202,21 +202,33 @@ impl<'a> Open<'a> {
         digest((&self.key, &self.page.title, &self.page.record))
     }
 
-    // A receipt may have cleared native edits after a tab or app change.
-    fn drafts(&self, host: &dyn ClientSurfaceHost) -> Vec<EditedForm> {
+    // Keep only unsent edits outside the current editors. A refresh can
+    // change one field's initial value without replacing the whole record.
+    fn drafts(
+        &self,
+        host: &dyn ClientSurfaceHost,
+        record: &str,
+    ) -> Vec<EditedForm> {
         let mut forms =
             host.local_ui::<Vec<EditedForm>>(NAME, &self.draft_key());
+        if forms.is_empty() {
+            return forms;
+        }
+        let active: Vec<_> =
+            self.page.inputs().map(|input| self.field(input)).collect();
         forms.retain_mut(|form| {
-            form.fields.retain(|field| field.unsent(host));
+            form.fields.retain(|field| {
+                (form.record != record || !active.contains(&field.key))
+                    && field.unsent(host)
+            });
             !form.fields.is_empty()
         });
         forms
     }
 
     fn remember(&self, host: &mut dyn ClientActionHost) {
-        let id = self.form_id();
-        let mut forms = self.drafts(host);
-        forms.retain(|form| form.id != id);
+        let record = self.form_id();
+        let mut forms = self.drafts(host, &record);
         if forms.len() >= MAX_DRAFTS {
             return;
         }
@@ -232,7 +244,7 @@ impl<'a> Open<'a> {
             .collect();
         if !fields.is_empty() {
             forms.push(EditedForm {
-                id,
+                record,
                 installation: self.app.installation,
                 page: self.page.title.clone(),
                 fields,
@@ -245,15 +257,17 @@ impl<'a> Open<'a> {
         &self,
         host: &dyn ClientSurfaceHost,
     ) -> (Vec<EditedForm>, Option<usize>, bool) {
-        let mut forms = self.drafts(host);
         let current = self.form_id();
-        let full = forms.len() >= MAX_DRAFTS
-            && self.page.inputs().next().is_some()
-            && !forms.iter().any(|form| form.id == current);
-        forms.retain(|form| form.installation != self.app.installation);
+        let mut forms = self.drafts(host, &current);
+        let full =
+            forms.len() >= MAX_DRAFTS && self.page.inputs().next().is_some();
+        forms.retain(|form| {
+            form.installation != self.app.installation || form.record == current
+        });
+        // Multiple revisions of one record can have distinct older drafts.
         let selected = host
             .local_ui_str(NAME, &format!("review/{}", self.key))
-            .and_then(|id| forms.iter().position(|form| form.id == id));
+            .and_then(|id| forms.iter().position(|form| digest(form) == id));
         (forms, selected, full)
     }
 
@@ -443,7 +457,7 @@ impl ClientSurface for AppSurface {
         let review = format!("review/{}", open.key);
         if !forms.is_empty() && matches!(action, Action::ReviewDraft) {
             let next = selected.map_or(0, |i| (i + 1) % forms.len());
-            host.save_local_ui(NAME, &review, &forms[next].id);
+            host.save_local_ui(NAME, &review, &digest(&forms[next]));
             return true;
         }
         if let Some(i) = selected {
