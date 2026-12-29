@@ -363,3 +363,132 @@ fn interruption_or_a_manual_follow_up_cannot_approve_a_candidate() {
         assert!(f.agent().notices.is_empty());
     }
 }
+
+/// Compare durable effects to a first-decision-wins model. The injected
+/// receipt and SQL snapshots belong to the real host, across restarts.
+#[hegel::test(test_cases = 24)]
+fn only_the_first_review_or_follow_up_can_settle_a_candidate(
+    tc: hegel::TestCase,
+) {
+    use Action::*;
+    use Step::*;
+    use hegel::generators::{self as gs, Generator as _};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Action {
+        Accept,
+        Reject,
+        Resume,
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Step {
+        Restart,
+        Tick,
+        WrongReceipt,
+        Take(Action),
+    }
+
+    let steps = tc.draw(
+        gs::vecs(gs::sampled_from(vec![
+            Restart,
+            Tick,
+            Take(Accept),
+            Take(Reject),
+            WrongReceipt,
+            Take(Resume),
+        ]))
+        .min_size(5)
+        .max_size(12)
+        .print_as_debug(),
+    );
+    let mut f = Fixture::with(COMMAND_ONLY);
+    let id = f.id();
+    block_on_io(f.agents.chat(id)).unwrap();
+    let work = assign(id, checkout("review"));
+    let run = work.checkout.run.clone();
+    let lead = |f: &Fixture| {
+        f.agents
+            .downgrade()
+            .supervisor(id, run.clone(), work.inbox.clone())
+            .unwrap()
+    };
+    {
+        let control = f.agents.downgrade();
+        block_on_io(control.admit_change(id, work.clone())).unwrap();
+        let worker = control.executor(id, run.clone()).unwrap();
+        block_on_io(worker.submit(report(&["report.txt exists"]))).unwrap();
+    }
+    f.delivery(DeliveryControl::Pause);
+    f.host.conversation.checkouts.lock().unwrap().push_back((
+        work.checkout.clone(),
+        Ok(CheckoutStatus::Finished(CheckoutResult::Completed {
+            summary: "finished".into(),
+        })),
+    ));
+    f.tick();
+    let Progress::Review(review) =
+        block_on_io(lead(&f).inspect()).unwrap().progress
+    else {
+        panic!("expected one settled candidate");
+    };
+    let accept = approval(&["file in diff"]);
+    let reject = Decision::Reject {
+        reason: "The totals are wrong".try_into().unwrap(),
+    };
+    let mut first = None;
+    for step in steps {
+        match step {
+            Restart => f.agents = f.restarted(),
+            Tick => f.tick(),
+            Take(Resume) => {
+                block_on_io(
+                    f.agents.downgrade().before_checkout_resume(id, &run),
+                )
+                .unwrap();
+                first.get_or_insert(Resume);
+            }
+            WrongReceipt => {
+                let stale = ReviewId(heiko_ui_plugin::host::RequestId::fresh());
+                assert!(
+                    block_on_io(lead(&f).decide(stale, accept.clone()))
+                        .is_err()
+                );
+            }
+            Take(step @ (Accept | Reject)) => {
+                let choice = if step == Accept { &accept } else { &reject };
+                let replay = *first.get_or_insert(step) == step;
+                assert_eq!(
+                    block_on_io(
+                        lead(&f).decide(review.receipt, choice.clone())
+                    )
+                    .is_ok(),
+                    replay
+                );
+            }
+        }
+        let (expected, note) = match first {
+            None => (Progress::Review(review.clone()), None),
+            Some(Resume) => (Progress::Superseded, None),
+            Some(Accept) => (
+                Progress::Decided {
+                    review: review.clone(),
+                    decision: accept.clone(),
+                },
+                Some("The report is ready"),
+            ),
+            Some(Reject) => (
+                Progress::Decided {
+                    review: review.clone(),
+                    decision: reject.clone(),
+                },
+                Some("The totals are wrong"),
+            ),
+        };
+        assert_eq!(block_on_io(lead(&f).inspect()).unwrap().progress, expected);
+        let owner = f.agent();
+        assert_eq!(owner.queued, 1);
+        assert_eq!(owner.notices.len(), usize::from(note.is_some()));
+        assert_eq!(owner.notices.first().map(|n| n.text.as_str()), note);
+    }
+}

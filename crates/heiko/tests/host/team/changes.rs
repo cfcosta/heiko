@@ -1,4 +1,9 @@
 //! Inbox work enters an independent, issue-linked checkout.
+use std::time::{Duration, Instant};
+
+use heiko_agent::tool::RunId;
+use heiko_agents::{AgentAction, DeliveryControl, Overview};
+use heiko_ai::message::{InputSource, Message};
 use heiko_ui_plugin::agents::work::{
     Checkout,
     CheckoutResult,
@@ -38,14 +43,13 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
         let milo = register(&host, "milo");
         let catalog = host.block_on(host.catalog());
         let repo = catalog.repo(REPO).unwrap();
-        let access = repo.agent_access.as_ref().unwrap();
-        host.block_on(host.set_agent_repository(access.change(
-            &repo.id,
+        github::set_grant(
+            &host,
+            repo,
             milo,
             RepositoryPermission::Checkout,
             true,
-        )))
-        .unwrap();
+        );
         let (host, channels) = host.drive(events);
         say(&host, milo, "Start a report");
         let inbox = host
@@ -192,16 +196,20 @@ fn a_known_repository_id_grants_nothing_to_an_inbox() {
     host.detach();
 }
 
-#[test]
-fn milo_answers_a_second_request_then_reviews_the_exact_checkout_after_restart()
-{
-    use std::{
-        sync::{Arc, Mutex, mpsc},
-        time::{Duration, Instant},
-    };
+/// A committed report whose completion cannot wake the original Inbox
+/// until delivery resumes. The last worker step may amend the checkout.
+struct WaitingChange {
+    data: tempfile::TempDir,
+    milo: AgentId,
+    inbox: RunId,
+    change: RunId,
+    issue: String,
+}
 
-    use heiko_agents::{AgentAction, DeliveryControl, Overview};
-    use heiko_ai::message::{InputSource, Message};
+fn reported_change(
+    after_report: impl FnOnce(ScriptedModel) -> ScriptedModel,
+) -> WaitingChange {
+    use std::sync::{Arc, Mutex, mpsc};
 
     let data = tempfile::tempdir().unwrap();
     let (entered, started) = mpsc::channel();
@@ -241,7 +249,11 @@ fn milo_answers_a_second_request_then_reviews_the_exact_checkout_after_restart()
             assert!(another.content.text().contains("still available"));
             t.text("Yes, I am available.")
         })
-        .turn(|t|t.tool_call("codemode",crate::common::vcs_commit("docs: write report")))
+        .turn(|t| t.tool_call("codemode", json!({"code":r#"
+            local candidate = {kind="candidate",summary="file",evidence={"content", "newline"}}
+            assert(not pcall(tools.agent_report, candidate), "uncommitted edits cannot be submitted")
+            return tools.vcs_commit({message="docs: write report"})
+        "#})))
         .turn(|t|t.tool_call("codemode",json!({"code":r#"
             local issue = tools.issue_show({}).issue
             assert(not pcall(tools.agent_change_status,{issue=issue.id}))
@@ -252,8 +264,8 @@ fn milo_answers_a_second_request_then_reviews_the_exact_checkout_after_restart()
             })
             assert(submitted.status=="submitted")
             return "candidate recorded"
-        "#})))
-        .turn(|t| t.text("Submitted for review."));
+        "#})));
+    let script = after_report(script).turn(|t| t.text("Submitted for review."));
 
     let (milo, inbox, change, issue) = {
         let (host, events) = reopen(data.path(), script.clone());
@@ -263,15 +275,13 @@ fn milo_answers_a_second_request_then_reviews_the_exact_checkout_after_restart()
         let milo = register(&host, "milo");
         let catalog = host.block_on(host.catalog());
         let repo = catalog.repo(REPO).unwrap();
-        host.block_on(host.set_agent_repository(
-            repo.agent_access.as_ref().unwrap().change(
-                &repo.id,
-                milo,
-                RepositoryPermission::Checkout,
-                true,
-            ),
-        ))
-        .unwrap();
+        github::set_grant(
+            &host,
+            repo,
+            milo,
+            RepositoryPermission::Checkout,
+            true,
+        );
         let (host, channels) = host.drive(events);
         say(
             &host,
@@ -315,7 +325,46 @@ fn milo_answers_a_second_request_then_reviews_the_exact_checkout_after_restart()
         (milo, inbox, change, issue)
     };
 
-    let expected = issue.clone();
+    WaitingChange {
+        data,
+        milo,
+        inbox,
+        change,
+        issue,
+    }
+}
+
+fn resume_delivery(
+    host: &Host,
+    milo: AgentId,
+    inbox: &RunId,
+    reviewer: &ScriptedModel,
+) {
+    let immediate = json!({"act":"for","agent":milo,"operation":{"configure":{"field":"window_secs","value":0}}});
+    host.block_on(host.plugin_act(NAME, immediate)).unwrap();
+    let resume = AgentAction::Delivery(DeliveryControl::Resume).for_agent(milo);
+    host.block_on(host.plugin_act(NAME, json!(resume))).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while reviewer.remaining() > 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the original Inbox did not receive its candidate"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    wait_until_done(host, inbox);
+}
+
+#[test]
+fn milo_answers_a_second_request_then_reviews_the_exact_checkout_after_restart()
+{
+    let WaitingChange {
+        data,
+        milo,
+        inbox,
+        change,
+        issue: expected,
+    } = reported_change(std::convert::identity);
     let reviewer = ScriptedModel::new()
         .turn_for(move |messages, t| {
             let Some(Message::User(event)) = messages.last() else { panic!("expected a checkout event") };
@@ -352,19 +401,7 @@ fn milo_answers_a_second_request_then_reviews_the_exact_checkout_after_restart()
 
     let (host, events) = reopen(data.path(), reviewer.clone());
     let (host, channels) = host.drive(events);
-    let immediate = json!({"act":"for","agent":milo,"operation":{"configure":{"field":"window_secs","value":0}}});
-    host.block_on(host.plugin_act(NAME, immediate)).unwrap();
-    let resume = AgentAction::Delivery(DeliveryControl::Resume).for_agent(milo);
-    host.block_on(host.plugin_act(NAME, json!(resume))).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while reviewer.remaining() > 0 {
-        assert!(
-            Instant::now() < deadline,
-            "the original Inbox did not receive its candidate"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    wait_until_done(&host, &inbox);
+    resume_delivery(&host, milo, &inbox, &reviewer);
     let revision = host.block_on(host.revision(&change)).unwrap().unwrap();
     assert_tools_succeeded(&reviewer, &format!("checked {revision}"));
     let catalog = host.block_on(host.catalog());
@@ -380,4 +417,70 @@ fn milo_answers_a_second_request_then_reviews_the_exact_checkout_after_restart()
     channels.closed.cancel();
     drop(channels);
     host.detach();
+}
+
+fn refused_review(work: WaitingChange, renew: bool, expected: &str) {
+    let WaitingChange {
+        data,
+        milo,
+        inbox,
+        issue,
+        ..
+    } = work;
+    let reviewer = ScriptedModel::new()
+        .turn(|t| t.tool_call("codemode",json!({"code":format!(r#"
+            local ok, reason = pcall(tools.agent_change_status, {{issue="{issue}"}})
+            assert(not ok, "the stale checkout leaked a review receipt")
+            return tostring(reason)
+        "#)})))
+        .turn(|t|t.text("I can't review that revision."));
+    let (host, events) = reopen(data.path(), reviewer.clone());
+    if renew {
+        let catalog = host.block_on(host.catalog());
+        let repo = catalog.repo(REPO).unwrap();
+        for allow in [false, true] {
+            github::set_grant(
+                &host,
+                repo,
+                milo,
+                RepositoryPermission::Checkout,
+                allow,
+            );
+        }
+    }
+    let (host, channels) = host.drive(events);
+    resume_delivery(&host, milo, &inbox, &reviewer);
+    assert_tools_succeeded(&reviewer, expected);
+    let catalog = host.block_on(host.catalog());
+    let team = catalog.plugin_data[NAME].get::<Overview>();
+    assert!(team.owner(milo.scope()).unwrap().notices.is_empty());
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
+}
+
+#[test]
+fn a_later_worker_commit_cannot_substitute_for_the_submitted_revision() {
+    let work = reported_change(|script| {
+        script
+            .turn(|t| {
+                t.tool_call("write", super::super::write_x("unexpected.txt"))
+            })
+            .turn(|t| {
+                t.tool_call(
+                    "codemode",
+                    crate::common::vcs_commit("docs: change after submitting"),
+                )
+            })
+    });
+    refused_review(work, false, "moved since submission");
+}
+
+#[test]
+fn renewing_checkout_access_cannot_reauthorize_an_earlier_report() {
+    refused_review(
+        reported_change(std::convert::identity),
+        true,
+        "original checkout grant",
+    );
 }

@@ -33,7 +33,7 @@ fn set_read(host: &Host, agent: AgentId, allow: bool) {
     host.block_on(host.set_agent_repository(change)).unwrap();
 }
 
-fn set_grant(
+pub(super) fn set_grant(
     host: &Host,
     repo: &heiko_ui_state::catalog::Repo,
     agent: AgentId,

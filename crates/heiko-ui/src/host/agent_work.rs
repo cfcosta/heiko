@@ -5,6 +5,7 @@ use anyhow::{Context, Result, ensure};
 use heiko_ui_plugin::agents::{
     AgentId,
     work::{
+        Assignment,
         Candidate,
         Decide,
         Decision,
@@ -13,6 +14,8 @@ use heiko_ui_plugin::agents::{
         Progress,
         Report,
         RepositoryGrantId,
+        Review,
+        ReviewId,
         Snapshot,
         Subject,
         Submission,
@@ -26,6 +29,34 @@ pub(super) struct Change {
     pub(super) run: RunId,
     pub(super) checkout: RepoId,
     pub(super) grant: RepositoryGrantId,
+}
+
+enum Supervision {
+    Inspect,
+    Decide {
+        receipt: ReviewId,
+        decision: Decision,
+    },
+}
+
+/// The host holds the run and issue until the operation completes. A
+/// manual follow-up competes for the same run and supersedes old reviews.
+struct CurrentCandidate {
+    _claim: Claim,
+    _issue: issues::OpeningIssue,
+    repo: Arc<dyn Repository>,
+    subject: Subject,
+}
+
+impl CurrentCandidate {
+    async fn diff(&self) -> Result<Value> {
+        let files = self
+            .repo
+            .diff(&self.subject.base, &self.subject.head)
+            .await?;
+        ensure!(!files.is_empty(), "This candidate contains no file changes");
+        Ok(json!(files))
+    }
 }
 
 impl Change {
@@ -56,6 +87,39 @@ impl Change {
         repo.review_range(&self.run)
             .await?
             .context("There is no committed change to review")
+    }
+
+    async fn claim_candidate(
+        &self,
+        host: &Host,
+        agent: AgentId,
+        assignment: &Assignment,
+        review: &Review,
+    ) -> Result<CurrentCandidate> {
+        let claim = host.claim_open(&self.run).await?;
+        let repo = self.repository(host).await?;
+        let subject = self.subject(repo.as_ref()).await?;
+        ensure!(
+            subject == review.candidate.subject,
+            "The committed change has moved since submission"
+        );
+        let issue = host
+            .open_issue(agent.scope(), assignment.checkout.issue.clone())
+            .await?;
+        ensure!(
+            issue.snapshot.brief == assignment.brief,
+            "The brief changed after delegation"
+        );
+        ensure!(
+            matches!(&issue.snapshot.eligibility, Eligibility::Assigned { run } if run == &self.run),
+            "This change must be the only active assignment on an unblocked issue"
+        );
+        Ok(CurrentCandidate {
+            _claim: claim,
+            _issue: issue,
+            repo,
+            subject,
+        })
     }
 }
 
@@ -98,15 +162,20 @@ impl Host {
                 self.report_change(caller, report).await
             }
             Operation::Inspect(issue) => {
-                self.supervise_change(caller, issue, None).await
+                self.supervise_change(caller, issue, Supervision::Inspect)
+                    .await
             }
             Operation::Decide(Decide {
                 issue,
                 receipt,
                 decision,
             }) => {
-                self.supervise_change(caller, issue, Some((receipt, decision)))
-                    .await
+                self.supervise_change(
+                    caller,
+                    issue,
+                    Supervision::Decide { receipt, decision },
+                )
+                .await
             }
         }
     }
@@ -153,7 +222,7 @@ impl Host {
         &self,
         caller: &ToolCaller,
         issue: IssueId,
-        decision: Option<(heiko_ui_plugin::agents::work::ReviewId, Decision)>,
+        action: Supervision,
     ) -> Result<Value> {
         let agent = caller.agent;
         let control = self.inbox_control(agent, &caller.run).await?;
@@ -166,64 +235,47 @@ impl Host {
             progress,
         } = supervisor.inspect().await?;
         ensure!(
-            decision.is_none()
-                || matches!(
-                    progress,
-                    Progress::Review(_) | Progress::Decided { .. }
-                ),
-            "There is no settled candidate to review"
-        );
-        ensure!(
             assignment.checkout.issue == issue
                 && assignment.checkout.repository == work.checkout,
             "The checkout no longer matches this issue"
         );
-        let mut view = json!({
-            "issue":issue, "run":work.run, "repository":work.checkout,
-            "brief":assignment.brief, "outcomes":assignment.brief.outcomes(),
-            "progress":progress,
-        });
-
-        // A manual resume has the same exclusive claim. It removes the
-        // right to accept the old candidate before replacing the completion.
-        let _claim;
-        let _reservation;
-        if let Progress::Review(review) = &progress {
-            _claim = self.claim_open(&work.run).await?;
-            let repo = work.repository(self).await?;
-            let subject = work.subject(repo.as_ref()).await?;
-            ensure!(
-                subject == review.candidate.subject,
-                "The committed change has moved since submission"
-            );
-            if decision.is_none() {
-                let files = repo.diff(&subject.base, &subject.head).await?;
-                ensure!(
-                    !files.is_empty(),
-                    "This candidate contains no file changes"
-                );
-                view["diff"] = json!(files);
+        match action {
+            Supervision::Inspect => {
+                let mut view = json!({
+                    "issue":issue, "run":work.run, "repository":work.checkout,
+                    "brief":assignment.brief, "outcomes":assignment.brief.outcomes(),
+                    "progress":progress,
+                });
+                if let Progress::Review(review) = &progress {
+                    let current = work
+                        .claim_candidate(self, agent, &assignment, review)
+                        .await?;
+                    view["diff"] = current.diff().await?;
+                }
+                work.current(self, caller)?;
+                Ok(view)
             }
-            _reservation = self.open_issue(agent.scope(), issue).await?;
-            let current = &_reservation.snapshot;
-            ensure!(
-                current.brief == assignment.brief,
-                "The brief changed after delegation"
-            );
-            ensure!(
-                matches!(&current.eligibility, Eligibility::Assigned { run } if run == &work.run),
-                "This change must be the only active assignment on an unblocked issue"
-            );
+            Supervision::Decide { receipt, decision } => {
+                let _current = match &progress {
+                    Progress::Review(review) => Some(
+                        work.claim_candidate(self, agent, &assignment, review)
+                            .await?,
+                    ),
+                    // A retry after a lost answer has no new effect. The
+                    // durable machine requires the exact original decision.
+                    Progress::Decided { .. } => None,
+                    _ => {
+                        anyhow::bail!("There is no settled candidate to review")
+                    }
+                };
+                work.current(self, caller)?;
+                let result = match decision {
+                    Decision::Accept { .. } => "accepted",
+                    Decision::Reject { .. } => "rejected",
+                };
+                supervisor.decide(receipt, decision).await?;
+                Ok(json!({"status":result}))
+            }
         }
-        work.current(self, caller)?;
-        if let Some((receipt, decision)) = decision {
-            let result = match decision {
-                Decision::Accept { .. } => "accepted",
-                Decision::Reject { .. } => "rejected",
-            };
-            supervisor.decide(receipt, decision).await?;
-            return Ok(json!({"status":result}));
-        }
-        Ok(view)
     }
 }
