@@ -5,7 +5,7 @@
 use std::{
     fs::File,
     io::{self, Read as _, Write as _},
-    os::unix::fs::MetadataExt as _,
+    os::unix::{ffi::OsStrExt as _, fs::MetadataExt as _},
     path::Path,
 };
 
@@ -47,6 +47,27 @@ impl Dir {
             directory_flags(),
             Mode::empty(),
         )?))
+    }
+
+    /// Allocate a new directory, never reuse a pre-existing entry.
+    pub fn create_child(&self, name: &str) -> io::Result<Self> {
+        fs::mkdirat(&self.0, component(name)?, Mode::RWXU)?;
+        self.child(name)
+    }
+
+    pub fn remove_empty(&self, name: &str) -> io::Result<()> {
+        Ok(fs::unlinkat(&self.0, component(name)?, AtFlags::REMOVEDIR)?)
+    }
+
+    /// Only public addresses are links. File and directory access above
+    /// always uses the real identity directory.
+    pub fn link(&self, name: &str, target: &Path) -> io::Result<()> {
+        Ok(fs::symlinkat(target, &self.0, component(name)?)?)
+    }
+
+    pub fn links_to(&self, name: &str, target: &Path) -> io::Result<bool> {
+        let value = fs::readlinkat(&self.0, component(name)?, Vec::new())?;
+        Ok(value.as_bytes() == target.as_os_str().as_bytes())
     }
 
     pub fn ensure_child(&self, name: &str) -> io::Result<Self> {

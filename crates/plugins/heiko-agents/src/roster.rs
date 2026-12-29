@@ -173,7 +173,7 @@ impl Roster {
             book.reserve(&name, Some(id))?;
             let who = &mut book.edit(id)?.identity;
             let before = std::mem::replace(&mut who.name, name);
-            let reserved = Reservation::rename(path, &before, who)
+            let reserved = Reservation::rename(path, before, who)
                 .context("cannot rename the workspace")?;
             Ok(((), reserved))
         })
@@ -205,6 +205,10 @@ impl Roster {
 }
 
 impl Directory for Roster {
+    fn workspace(&self, id: AgentId) -> Option<PathBuf> {
+        address::workspace(&self.0.path, &self.lookup(id)?)
+    }
+
     fn settings(&self, id: AgentId) -> Option<Settings> {
         self.settings(id)
     }
@@ -310,8 +314,12 @@ mod tests {
 
             fs::remove_file(&alias).await.unwrap();
             fs::write(&alias, "user file").await.unwrap();
-            Roster::open(path).await.unwrap();
+            let roster = Roster::open(path).await.unwrap();
+            assert_eq!(roster.workspace(id), None);
             assert_eq!(fs::read_to_string(&alias).await.unwrap(), "user file");
+            fs::remove_file(&alias).await.unwrap();
+            fs::symlink("../homes/wrong-agent", &alias).await.unwrap();
+            assert_eq!(roster.workspace(id), None);
         });
     }
 
@@ -353,6 +361,7 @@ mod tests {
             assert_eq!(roster.list().len(), 1);
             let homes = tmp.path().join("user/workspaces");
             let folder = homes.join("triage");
+            assert_eq!(roster.workspace(id).as_ref(), Some(&folder));
             for name in ["memory", "skills", "programs", "apps"] {
                 assert!(
                     tokio::fs::metadata(folder.join(name))
@@ -377,6 +386,8 @@ mod tests {
             roster.rename(id, name("review")).await.unwrap();
             let fresh = create().await.unwrap();
             assert_ne!(fresh.id, id);
+            assert_eq!(roster.workspace(id), Some(homes.join("review")));
+            assert_eq!(roster.workspace(fresh.id).as_ref(), Some(&folder));
             assert_eq!(
                 tokio::fs::read_to_string(homes.join("review/memory/note.md"))
                     .await

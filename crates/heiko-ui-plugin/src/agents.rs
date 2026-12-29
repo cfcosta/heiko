@@ -190,6 +190,9 @@ pub struct Identity {
 /// Read access for the session host. Plugins receive only their current
 /// actor through the invocation's scoped services.
 pub trait Directory: Send + Sync {
+    /// Resolve the named workspace for a local file manager. This can
+    /// read the filesystem. Call only on an explicit desktop request.
+    fn workspace(&self, id: AgentId) -> Option<std::path::PathBuf>;
     fn lookup(&self, id: AgentId) -> Option<Identity>;
     fn settings(&self, id: AgentId) -> Option<Settings>;
     fn named(&self, name: &AgentName) -> Option<Identity>;

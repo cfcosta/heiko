@@ -2,9 +2,7 @@
 //! immutable identity's home. A rename never redirects an issued grant.
 
 use std::{
-    fs,
     io,
-    os::unix::fs::{DirBuilderExt as _, symlink},
     path::{Path, PathBuf},
 };
 
@@ -25,63 +23,65 @@ pub(super) fn home(roster: &Path, id: AgentId) -> PathBuf {
     roster.with_file_name("homes").join(id.to_string())
 }
 
-/// A reservation rolls back on a failed roster write. Retiring an address
-/// removes only the exact link issued to that identity.
-struct Address {
-    path: PathBuf,
-    target: PathBuf,
-}
-
-impl Address {
-    fn for_agent(roster: &Path, id: AgentId, name: &AgentName) -> Self {
-        Self {
-            path: roster.with_file_name("workspaces").join(name.as_str()),
-            target: Path::new("../homes").join(id.to_string()),
-        }
-    }
-
-    fn retire(&self) {
-        if fs::read_link(&self.path).is_ok_and(|target| target == self.target)
-            && let Err(error) = fs::remove_file(&self.path)
-        {
-            eprintln!(
-                "Cannot retire workspace {}: {error}",
-                self.path.display()
-            );
-        }
-    }
-}
-
 const FOLDERS: [&str; 4] = ["memory", "skills", "programs", "apps"];
 
-/// These two roots are host-owned. The links under workspaces are for
-/// people. Never use them as the path to an agent's private files.
-fn roots(roster: &Path) -> io::Result<Dir> {
-    let parent = roster
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    create_private_dir(parent)?;
-    let root = Dir::open(parent)?;
-    root.ensure_child("workspaces")?;
-    root.ensure_child("homes")
+fn layout(home: &Dir) -> io::Result<()> {
+    for folder in FOLDERS {
+        home.ensure_child(folder)?;
+    }
+    Ok(())
 }
 
-/// Repair missing addresses, never replace a person's file or regenerate
+fn target(id: AgentId) -> PathBuf {
+    Path::new("../homes").join(id.to_string())
+}
+
+/// Resolve only an existing address for an explicit desktop action.
+/// Never create a missing folder or return a path supplied by a client.
+pub(super) fn workspace(roster: &Path, who: &Identity) -> Option<PathBuf> {
+    let names = roster.with_file_name("workspaces");
+    Dir::open(&roster.with_file_name("homes"))
+        .ok()?
+        .child(&who.id.to_string())
+        .ok()?;
+    Dir::open(&names)
+        .ok()?
+        .links_to(who.name.as_str(), &target(who.id))
+        .ok()?
+        .then(|| names.join(who.name.as_str()))
+}
+
+struct Roots {
+    homes: Dir,
+    names: Dir,
+}
+
+impl Roots {
+    fn open(roster: &Path) -> io::Result<Self> {
+        let parent = roster
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        create_private_dir(parent)?;
+        let root = Dir::open(parent)?;
+        Ok(Self {
+            homes: root.ensure_child("homes")?,
+            names: root.ensure_child("workspaces")?,
+        })
+    }
+}
+
+/// Repair a lost name without replacing an editor's file or regenerating
 /// a working copy from the starter on an existing registration.
 pub(super) fn restore(roster: &Path, book: &Book) -> io::Result<()> {
     if book.0.is_empty() {
         return Ok(());
     }
-    let homes = roots(roster)?;
+    let root = Roots::open(roster)?;
     for entry in &book.0 {
         let who = &entry.identity;
-        let dir = homes.ensure_child(&who.id.to_string())?;
-        for folder in FOLDERS {
-            dir.ensure_child(folder)?;
-        }
-        let address = Address::for_agent(roster, who.id, &who.name);
-        if let Err(error) = symlink(&address.target, &address.path)
+        layout(&root.homes.ensure_child(&who.id.to_string())?)?;
+        if let Err(error) = root.names.link(who.name.as_str(), &target(who.id))
             && error.kind() != io::ErrorKind::AlreadyExists
         {
             return Err(error);
@@ -90,85 +90,112 @@ pub(super) fn restore(roster: &Path, book: &Book) -> io::Result<()> {
     Ok(())
 }
 
-/// A new address is reserved before writing the roster. A failed write
-/// releases that link and a newly allocated home. A successful rename
-/// releases the old link instead.
-#[derive(Default)]
-pub(super) struct Reservation {
-    new: Option<Address>,
-    old: Option<Address>,
-    fresh: Option<PathBuf>,
+enum Origin {
+    New { homes: Dir, home: Dir },
+    Rename(AgentName),
 }
+
+struct Address {
+    names: Dir,
+    id: AgentId,
+    new: AgentName,
+    origin: Origin,
+}
+
+impl Address {
+    fn retire(&self, name: &AgentName) {
+        let key = name.as_str();
+        if self.names.links_to(key, &target(self.id)).unwrap_or(false)
+            && let Err(error) = self.names.remove(key)
+        {
+            eprintln!("Cannot retire workspace {key}: {error}");
+        }
+    }
+
+    /// Only undo the untouched scaffold. Leave any other edits intact.
+    fn discard_starter(&self) {
+        let Origin::New { homes, home } = &self.origin else {
+            return;
+        };
+        if home
+            .read(crate::ENTRY, STARTER.len() as u64)
+            .is_ok_and(|text| text == STARTER)
+        {
+            let _ = home.remove(crate::ENTRY);
+        }
+        for folder in FOLDERS {
+            let _ = home.remove_empty(folder);
+        }
+        let _ = homes.remove_empty(&self.id.to_string());
+    }
+
+    fn reserve(self) -> io::Result<Reservation> {
+        let prepare = || -> io::Result<()> {
+            if let Origin::New { home, .. } = &self.origin {
+                layout(home)?;
+                home.write(crate::ENTRY, STARTER)?;
+            }
+            self.names.link(self.new.as_str(), &target(self.id))
+        };
+        if let Err(error) = prepare() {
+            self.discard_starter();
+            return Err(error);
+        }
+        Ok(Reservation(Some(self)))
+    }
+}
+
+/// The roster writer owns the new address until its transaction ends.
+/// On commit retire the old name. On abort release the new one.
+#[derive(Default)]
+pub(super) struct Reservation(Option<Address>);
 
 impl Reservation {
     pub(super) fn create(roster: &Path, who: &Identity) -> io::Result<Self> {
-        let homes = roots(roster)?;
-        let path = home(roster, who.id);
-        fs::DirBuilder::new().mode(0o700).create(&path)?;
-        let mut pending = Self {
-            fresh: Some(path),
-            new: None,
-            old: None,
-        };
-        let root = homes.child(&who.id.to_string())?;
-        for folder in FOLDERS {
-            root.ensure_child(folder)?;
+        let Roots { homes, names } = Roots::open(roster)?;
+        let home = homes.create_child(&who.id.to_string())?;
+        Address {
+            names,
+            id: who.id,
+            new: who.name.clone(),
+            origin: Origin::New { homes, home },
         }
-        root.write(crate::ENTRY, STARTER)?;
-        pending.link(roster, who)?;
-        Ok(pending)
+        .reserve()
     }
 
     pub(super) fn rename(
         roster: &Path,
-        before: &AgentName,
+        before: AgentName,
         after: &Identity,
     ) -> io::Result<Self> {
-        let mut pending = Self::default();
-        if *before != after.name {
-            roots(roster)?.child(&after.id.to_string())?;
-            pending.old = Some(Address::for_agent(roster, after.id, before));
-            pending.link(roster, after)?;
+        if before == after.name {
+            return Ok(Self::default());
         }
-        Ok(pending)
-    }
-
-    fn link(&mut self, roster: &Path, who: &Identity) -> io::Result<()> {
-        let address = Address::for_agent(roster, who.id, &who.name);
-        symlink(&address.target, &address.path)?;
-        self.new = Some(address);
-        Ok(())
+        let Roots { homes, names } = Roots::open(roster)?;
+        homes.child(&after.id.to_string())?;
+        Address {
+            names,
+            id: after.id,
+            new: after.name.clone(),
+            origin: Origin::Rename(before),
+        }
+        .reserve()
     }
 
     pub(super) fn commit(mut self) {
-        self.new = None;
-        self.fresh = None;
-        if let Some(old) = self.old.take() {
-            old.retire();
+        if let Some(address) = self.0.take()
+            && let Origin::Rename(old) = &address.origin
+        {
+            address.retire(old);
         }
     }
 }
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        if let Some(link) = &self.new {
-            link.retire();
-        }
-        // Remove only our untouched scaffold, never files an editor may
-        // have added while the roster was being written.
-        if let Some(home) = &self.fresh
-            && let Ok(dir) = Dir::open(home)
-        {
-            if dir
-                .read(crate::ENTRY, STARTER.len() as u64)
-                .is_ok_and(|text| text == STARTER)
-            {
-                let _ = dir.remove(crate::ENTRY);
-            }
-            for folder in FOLDERS {
-                let _ = fs::remove_dir(home.join(folder));
-            }
-            let _ = fs::remove_dir(home);
+        if let Some(address) = &self.0 {
+            address.retire(&address.new);
+            address.discard_starter();
         }
     }
 }
