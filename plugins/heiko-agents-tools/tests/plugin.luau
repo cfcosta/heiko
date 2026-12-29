@@ -121,17 +121,49 @@ t.case("a checkout uses the granted repository ID and returns the host's change"
 	local run = agent_run({
 		repositories = function(args)
 			t.equal(args, {})
-			return { repositories = { { id = "repo-a", name = "api" } } }
+			return { repositories = { { id = "repo-a", name = "api" } }, github = {} }
 		end,
 		change = function(args)
 			t.equal(args, { issue = "is-abc1", repository = "repo-a" })
 			return { run = "run-change", issue = args.issue, repository = args.repository }
 		end,
 	})
-	local repo = run:tool("agent_repositories", {}).repositories[1]
+	local access = run:tool("agent_repositories", {})
+	t.equal(json.encode(access.github), "[]")
+	local repo = access.repositories[1]
 	t.equal(repo.name, "api")
 	local change = run:tool("agent_change", { issue = "is-abc1", repository = repo.id })
 	t.equal(change, { run = "run-change", issue = "is-abc1", repository = "repo-a" })
+end)
+
+t.case("GitHub reads use the granted name even without a local checkout", function()
+	local item = { repo = "team/api", number = 42 }
+	local pull = {
+		repo = item.repo, number = item.number, state = "open", head_sha = "abc",
+		mergeable = json.null, review = "pending", checks = "running",
+	}
+	local issue = {
+		repo = item.repo, number = item.number, state = "open", title = "Fix login",
+		body = "Login fails.", url = "https://github.com/team/api/issues/42",
+	}
+	local run = agent_run({
+		repositories = function()
+			return { repositories = {}, github = { item.repo } }
+		end,
+		github = function(args)
+			if args.repo ~= item.repo then error("GitHub read not granted", 0) end
+			t.equal(args, { repo = item.repo, number = item.number, kind = args.kind })
+			return if args.kind == "pull" then pull elseif args.kind == "issue" then issue else nil
+		end,
+	})
+	local access = run:tool("agent_repositories", {})
+	t.equal(json.encode(access.repositories), "[]")
+	t.equal(access.github, { item.repo })
+	t.equal(run:tool("github_pull", item), pull)
+	t.equal(run:tool("github_issue", item), issue)
+	local ok, why = pcall(run.tool, run, "github_issue", { repo = "team/web", number = 42 })
+	t.equal(ok, false)
+	t.contains(tostring(why), "GitHub read not granted")
 end)
 
 t.case("agent_change reports a refused checkout without starting other work", function()

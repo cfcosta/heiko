@@ -7,6 +7,8 @@ use heiko_ui_plugin::{
     Waking,
     agents::{
         AgentId,
+        AgentsControl,
+        github,
         work::{
             Checkout as Watched,
             CheckoutResult,
@@ -15,6 +17,7 @@ use heiko_ui_plugin::{
             StartChange,
         },
     },
+    forge::RepositoryName,
     registry::HostFuture,
 };
 use tokio::sync::oneshot;
@@ -41,7 +44,16 @@ pub(super) enum Ask {
     Repositories {
         agent: AgentId,
         inbox: RunId,
-        done: oneshot::Sender<anyhow::Result<Vec<AgentRepository>>>,
+        done: oneshot::Sender<anyhow::Result<github::Access>>,
+    },
+    GithubAccess {
+        agent: AgentId,
+        done: oneshot::Sender<anyhow::Result<Vec<RepositoryName>>>,
+    },
+    Github {
+        caller: github::Caller,
+        read: github::Read,
+        done: oneshot::Sender<anyhow::Result<serde_json::Value>>,
     },
     Start {
         opening: Opening,
@@ -238,8 +250,23 @@ impl Conversations for HostConversations {
         &self,
         agent: AgentId,
         inbox: RunId,
-    ) -> HostFuture<'_, anyhow::Result<Vec<AgentRepository>>> {
+    ) -> HostFuture<'_, anyhow::Result<github::Access>> {
         self.ask(move |done| Ask::Repositories { agent, inbox, done })
+    }
+
+    fn github_access(
+        &self,
+        agent: AgentId,
+    ) -> HostFuture<'_, anyhow::Result<Vec<RepositoryName>>> {
+        self.ask(move |done| Ask::GithubAccess { agent, done })
+    }
+
+    fn github(
+        &self,
+        caller: github::Caller,
+        read: github::Read,
+    ) -> HostFuture<'_, anyhow::Result<serde_json::Value>> {
+        self.ask(move |done| Ask::Github { caller, read, done })
     }
 
     fn agent_change(
@@ -290,6 +317,47 @@ impl Conversations for HostConversations {
                 done,
             })
             .await
+        })
+    }
+}
+
+impl Host {
+    /// A run under the same identity may be working in a checkout or be
+    /// an independent direct chat. Only the registered Inbox can dispatch.
+    pub(super) async fn inbox_control(
+        &self,
+        agent: AgentId,
+        run: &RunId,
+    ) -> anyhow::Result<Arc<dyn AgentsControl>> {
+        let control = self.agent_control()?;
+        anyhow::ensure!(
+            self.is_running(run)
+                && control.inbox(agent).await?.as_ref() == Some(run)
+                && HostRecord::load(&self.store, &run.0).await?.origin.inbox()
+                    == Some(agent),
+            "Use this tool from the agent's Inbox"
+        );
+        Ok(control)
+    }
+
+    pub(super) async fn agent_repositories(
+        &self,
+        agent: AgentId,
+        inbox: &RunId,
+    ) -> anyhow::Result<github::Access> {
+        self.inbox_control(agent, inbox).await?;
+        let catalog = self.catalog_state();
+        let entries = catalog.list.entries();
+        Ok(github::Access {
+            repositories: entries
+                .iter()
+                .filter(|repo| repo.allows(agent))
+                .map(|repo| AgentRepository {
+                    id: repo.id.clone(),
+                    name: repo.name.clone(),
+                })
+                .collect(),
+            github: catalog.list.github_repos(agent),
         })
     }
 }

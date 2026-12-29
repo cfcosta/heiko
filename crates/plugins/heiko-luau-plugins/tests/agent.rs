@@ -68,7 +68,7 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
         name: "milo".to_owned().try_into().unwrap(),
         purpose: "Track customers".to_owned().try_into().unwrap(),
     };
-    for (owner, context, checkout) in [
+    for (owner, context, inbox) in [
         (SessionOwner::Personal, false, false),
         (named(AgentSession::Work(Actor::direct(id))), true, false),
         (named(AgentSession::Inbox(Actor::direct(id))), true, true),
@@ -92,9 +92,11 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
             assert!(offers("memory_note"));
             assert_eq!(offers("memory_context"), context);
             assert_eq!(offers("agent_peers"), context);
-            assert_eq!(offers("agent_repositories"), checkout);
-            assert_eq!(offers("agent_change"), checkout);
-            assert_eq!(offers("issue_open"), !checkout);
+            assert_eq!(offers("agent_repositories"), inbox);
+            assert_eq!(offers("agent_change"), inbox);
+            assert_eq!(offers("github_pull"), inbox);
+            assert_eq!(offers("github_issue"), inbox);
+            assert_eq!(offers("issue_open"), !inbox);
             assert!(offers("issue_create"));
         }
     }

@@ -3,6 +3,7 @@
 
 pub mod apps;
 pub mod authored;
+pub mod github;
 mod keys;
 mod overview;
 pub use keys::{KeyEdit, KeyWriter};

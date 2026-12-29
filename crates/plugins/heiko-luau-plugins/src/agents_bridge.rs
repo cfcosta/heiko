@@ -4,6 +4,7 @@ use heiko_ui_plugin::agents::{
     Actor,
     AgentsControl,
     Command,
+    github::Read,
     work::StartChange,
 };
 use serde_json::{Value, json};
@@ -12,7 +13,7 @@ pub fn handles(name: &str) -> bool {
     name.starts_with("agents_")
 }
 
-// Checkout requests require the live tool context. They never enter
+// Repository requests require the live tool context. They never enter
 // the shared command enum used by lifecycle hooks.
 pub(crate) fn repositories(args: &Value) -> Result<(), String> {
     if args.as_object().is_some_and(serde_json::Map::is_empty) {
@@ -27,6 +28,13 @@ pub(crate) fn change(args: Value) -> Result<StartChange, String> {
         return Err("cmd.agents.change expects an issue and repository".into());
     }
     serde_json::from_value(args).map_err(|e| format!("cmd.agents.change: {e}"))
+}
+
+pub(crate) fn github(args: Value) -> Result<Read, String> {
+    if !args.is_object() {
+        return Err("cmd.agents.github expects a repo, kind and number".into());
+    }
+    serde_json::from_value(args).map_err(|e| format!("cmd.agents.github: {e}"))
 }
 
 fn parse(name: &str, args: &Value) -> Result<Command, String> {
@@ -53,6 +61,28 @@ pub async fn call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn github_reads_are_tool_only_and_cannot_supply_authority() {
+        let request = json!({"repo":"team/api","kind":"pull","number":42});
+        assert!(parse("agents_github", &request).is_err());
+        assert_eq!(github(request.clone()).unwrap().number.get(), 42);
+        for (field, value) in [
+            ("repo", json!("team/api/other")),
+            ("number", json!(0)),
+            ("number", json!(1.5)),
+            ("number", json!(9_007_199_254_740_992_u64)),
+            ("kind", json!("merge")),
+            ("caller", json!({"agent":"other","run":"some-run"})),
+            ("run", json!("some-run")),
+            ("agent", json!("other")),
+        ] {
+            let mut invalid = request.clone();
+            invalid[field] = value;
+            assert!(github(invalid).is_err(), "{field}");
+        }
+        assert!(github(json!(["team/api", "issue", 42])).is_err());
+    }
 
     #[test]
     fn checkout_requests_are_tool_only_and_cannot_choose_a_caller() {

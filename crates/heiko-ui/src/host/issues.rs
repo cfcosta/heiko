@@ -3,14 +3,7 @@
 
 use heiko_ui_plugin::agents::{
     AgentId,
-    AgentsControl,
-    work::{
-        PublishedChange,
-        Repository as AgentRepository,
-        StartChange,
-        Tracker,
-        Update,
-    },
+    work::{PublishedChange, StartChange, Tracker, Update},
 };
 
 use super::*;
@@ -180,43 +173,6 @@ impl Host {
         })
     }
 
-    /// A run under the same identity may be working in a checkout or be
-    /// an independent direct chat. Only the registered Inbox can dispatch.
-    async fn change_source(
-        &self,
-        agent: AgentId,
-        run: &RunId,
-    ) -> anyhow::Result<Arc<dyn AgentsControl>> {
-        let control = self.agent_control()?;
-        anyhow::ensure!(
-            self.is_running(run)
-                && control.inbox(agent).await?.as_ref() == Some(run)
-                && HostRecord::load(&self.store, &run.0).await?.origin.inbox()
-                    == Some(agent),
-            "Start checkout work from this agent's Inbox"
-        );
-        Ok(control)
-    }
-
-    pub(super) async fn agent_repositories(
-        &self,
-        agent: AgentId,
-        inbox: &RunId,
-    ) -> anyhow::Result<Vec<AgentRepository>> {
-        self.change_source(agent, inbox).await?;
-        Ok(self
-            .catalog_state()
-            .list
-            .entries()
-            .iter()
-            .filter(|repo| repo.allows(agent))
-            .map(|repo| AgentRepository {
-                id: repo.id.clone(),
-                name: repo.name.clone(),
-            })
-            .collect())
-    }
-
     /// An issue can be retried after a crash without creating a second
     /// checkout. A different repository needs a separate local issue.
     pub(super) async fn issue_change(
@@ -227,7 +183,7 @@ impl Host {
     ) -> anyhow::Result<conversations::Opened> {
         use conversations::Opened;
         let agent = actor.id;
-        let control = self.change_source(agent, &inbox).await?;
+        let control = self.inbox_control(agent, &inbox).await?;
         let StartChange { issue, repository } = change;
         let owner = agent.scope();
         let request = issue_request(agent, &issue);

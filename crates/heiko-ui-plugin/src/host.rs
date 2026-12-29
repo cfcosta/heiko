@@ -515,9 +515,30 @@ pub trait Conversations: Send + Sync {
         _inbox: RunId,
     ) -> crate::registry::HostFuture<
         '_,
-        anyhow::Result<Vec<crate::agents::work::Repository>>,
+        anyhow::Result<crate::agents::github::Access>,
     > {
-        Box::pin(async { anyhow::bail!("Checkout work is unavailable") })
+        Box::pin(async { anyhow::bail!("Repository access is unavailable") })
+    }
+
+    /// A program can test its dependencies without making a remote call.
+    fn github_access(
+        &self,
+        _agent: crate::agents::AgentId,
+    ) -> crate::registry::HostFuture<
+        '_,
+        anyhow::Result<Vec<crate::forge::RepositoryName>>,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// Read a single resource through the active forge within a live grant.
+    fn github(
+        &self,
+        _caller: crate::agents::github::Caller,
+        _read: crate::agents::github::Read,
+    ) -> crate::registry::HostFuture<'_, anyhow::Result<serde_json::Value>>
+    {
+        Box::pin(async { anyhow::bail!("GitHub is unavailable") })
     }
 
     fn agent_change(

@@ -262,6 +262,7 @@ mod conversations;
 mod crdt;
 mod driver;
 mod entering;
+mod github;
 mod going;
 mod history;
 mod hosted;

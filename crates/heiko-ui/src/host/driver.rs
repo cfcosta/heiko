@@ -440,6 +440,27 @@ fn wake(
     });
 }
 
+/// A host read or delivery returns one reply to its original caller.
+fn reply<
+    T: Send + 'static,
+    F: Future<Output = anyhow::Result<T>> + Send + 'static,
+>(
+    host: &Arc<Host>,
+    out: &OutTx,
+    done: oneshot::Sender<anyhow::Result<T>>,
+    job: impl FnOnce(Arc<Host>) -> F + Send + 'static,
+) {
+    let done = Answer::new(done);
+    let failed = done.clone();
+    spawn_host_job(
+        host,
+        out,
+        job,
+        move |value, _| done.send(Ok(value)),
+        move |error, _| failed.send(Err(anyhow::anyhow!(error))),
+    );
+}
+
 /// Answers what a plugin's host half asked of the conversations (ADR 0037).
 fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
     match ask {
@@ -463,29 +484,23 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
             );
         }
         conversations::Ask::Turn { turn, done } => {
-            let done = Answer::new(done);
-            let failed = done.clone();
-            spawn_host_job(
-                host,
-                out,
-                async move |host| host.receive(turn).await,
-                move |receipt, _| done.send(Ok(receipt)),
-                move |error, _| failed.send(Err(anyhow::anyhow!(error))),
-            );
+            reply(host, out, done, async move |host| host.receive(turn).await);
         }
         conversations::Ask::Wake { run, text, done } => {
             wake_chat(host, run, text, done, out);
         }
         conversations::Ask::Repositories { agent, inbox, done } => {
-            let done = Answer::new(done);
-            let failed = done.clone();
-            spawn_host_job(
-                host,
-                out,
-                async move |host| host.agent_repositories(agent, &inbox).await,
-                move |repos, _| done.send(Ok(repos)),
-                move |error, _| failed.send(Err(anyhow::anyhow!(error))),
-            );
+            reply(host, out, done, async move |host| {
+                host.agent_repositories(agent, &inbox).await
+            });
+        }
+        conversations::Ask::GithubAccess { agent, done } => {
+            let _ = done.send(host.github_access(agent));
+        }
+        conversations::Ask::Github { caller, read, done } => {
+            reply(host, out, done, async move |host| {
+                host.github_read(caller, read).await
+            });
         }
         conversations::Ask::Start { opening, done } => {
             start_for_plugin(host, opening, Answer::new(done), out);

@@ -10,7 +10,10 @@ use heiko_agent::{
 use heiko_ai::message::{Message, Usage};
 use heiko_decide::Decider;
 use heiko_luau::{ToolCall as ScriptCall, ToolReply};
-use heiko_ui_plugin::{Conversations, agents::Actor};
+use heiko_ui_plugin::{
+    Conversations,
+    agents::{Actor, github::Caller},
+};
 use serde_json::{Value, json};
 
 use super::{Dispatch, mailbox::Asks};
@@ -37,7 +40,7 @@ impl ToolReach {
             .dispatch
             .as_ref()
             .and_then(|dispatch| dispatch.chats.as_deref())
-            .ok_or("Checkout work is unavailable")?;
+            .ok_or("Repository access is unavailable")?;
         Ok((*actor, chats))
     }
 }
@@ -54,13 +57,24 @@ impl Reach for ToolReach {
             "agents_repositories" => {
                 let (actor, chats) = self.inbox()?;
                 crate::agents_bridge::repositories(&call.args)?;
-                let repositories = chats
+                let access = chats
                     .agent_repositories(actor.id, self.ctx.run.clone())
                     .await
                     .map_err(|error| format!("{error:#}"))?;
-                return Ok(ToolReply::success(
-                    json!({"repositories": repositories}),
-                ));
+                return Ok(ToolReply::success(json!(access)));
+            }
+            "agents_github" => {
+                let (actor, chats) = self.inbox()?;
+                let caller = Caller::Inbox {
+                    agent: actor.id,
+                    run: self.ctx.run.clone(),
+                };
+                let read = crate::agents_bridge::github(call.args)?;
+                let result = chats
+                    .github(caller, read)
+                    .await
+                    .map_err(|error| format!("{error:#}"))?;
+                return Ok(ToolReply::success(result));
             }
             "agents_change" => {
                 let (actor, chats) = self.inbox()?;
