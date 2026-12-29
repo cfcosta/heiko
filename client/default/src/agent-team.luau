@@ -159,7 +159,32 @@ local function apps(view: View, compact: boolean): heiko.Piece?
     return ui.style(ui.stack(cards), { max_width = 560, spacing = "normal" })
 end
 
-local function wrap(view: View, content: heiko.Piece, window: heiko.Window, children: heiko.RootChildren): heiko.Piece
+-- A new reply can take over the preview just as an app is published.
+-- Keep the same links in reach without replacing the waiting message.
+local function app_picker(view: View, overlays: { heiko.Overlay }): heiko.Piece
+    local id = "team-apps"
+    local close = kit.button("Close", kit.dispatch({ kind = "dismiss_overlay", id = id }), "team-apps-close", "ghost")
+    table.insert(overlays, ui.overlay({
+        id = id, anchor = "team-apps-open", kind = "sheet", label = view.name .. "’s apps",
+        content = kit.stack({ close, assert(apps(view, true)) }, "small"),
+    }))
+    return kit.button("Apps", kit.dispatch({ kind = "open_overlay", id = id }), "team-apps-open", "secondary")
+end
+
+local function busy_inbox(window: heiko.Window, children: heiko.RootChildren): boolean
+    local state = window.state
+    local inbox = state.inbox_list
+    if not inbox or inbox.showing_done then return false end
+    if state.inbox_preview then return true end
+    if window.viewport.width >= 720 then return false end
+    local notices, env = state.agents_notices, state.direnv_contributions
+    return #inbox.rows > 0 or children["native/inbox-plugin-rows"] ~= nil
+        or (notices ~= nil and #notices.notices > 0) or (env ~= nil and #env.inbox_pending > 0)
+end
+
+local function wrap(
+    view: View, content: heiko.Piece, window: heiko.Window, children: heiko.RootChildren, overlays: { heiko.Overlay }
+): heiko.Piece
     local inbox = window.state.inbox_list
     if view.first_request and inbox and inbox.waiting == 0 and inbox.done == 0 and not inbox.showing_done
         and not window.state.inbox_preview and not children["native/inbox-plugin-rows"] then
@@ -179,15 +204,22 @@ local function wrap(view: View, content: heiko.Piece, window: heiko.Window, chil
         handoffs = ui.style(ui.button("Handoffs", { kind = "agent_show_handoffs", token = view.token }, "team-handoffs"),
             { variant = "secondary", badge = tostring(#orders) })
     end
+    local tools: { heiko.Piece } = {}
+    if view.apps and busy_inbox(window, children) then
+        table.insert(tools, app_picker(view, overlays))
+    end
+    if handoffs then table.insert(tools, handoffs) end
     if size == 0 then
         local chat = kit.button("Chat with " .. view.name, open, "team-open-chat", "secondary")
-        return ui.with_header(if handoffs then kit.between({ chat, handoffs }, "small", "center") else chat, content)
+        local bar = if #tools == 0 then chat elseif #tools == 1 then kit.between({ chat, tools[1] }, "small", "center")
+            else kit.stack({ chat, kit.row(tools, "small") }, "small")
+        return ui.with_header(bar, content)
     end
     local header = kit.between({
         kit.heading("Chat with " .. view.name),
         kit.button("Full chat", open, "team-open-chat", "ghost"),
     }, "small", "center")
-    if handoffs then header = kit.stack({ header, handoffs }, "small") end
+    if #tools > 0 then header = kit.stack({ header, kit.row(tools, "small") }, "small") end
     local lines: { heiko.Piece } = {}
     local recent = view.recent
     if recent and #recent.messages > 0 then

@@ -6,7 +6,7 @@ local ui = require("ui")
 
 local version = "0199b283-f06a-722b-8c75-476700ee0200"
 local target = { app = "book", version = version }
-local function publish(app, title, installation, chat, body, extra_page, record)
+local function publish(app, title, installation, chat, body, extra_page, record, others)
 	local agent = {
 		id = f.actor("beta"),
 		name = "Milo",
@@ -55,6 +55,9 @@ local function publish(app, title, installation, chat, body, extra_page, record)
 		agent.apps = f.empty
 	elseif extra_page then
 		table.insert(agent.apps[1].view.pages, extra_page)
+	end
+	for _, other in others or {} do
+		table.insert(agent.apps, other)
 	end
 	app:host_update(f.catalog({
 		owners = f.owners({
@@ -142,6 +145,44 @@ for _, mode in { "desktop", "phone" } do
 		ui.click_button(app, "Contacts")
 		app:assert_text("Orbit")
 		t.equal(ui.pick(app:take_events(), "PluginAct"), {})
+	end)
+
+	t.screen("client_agent_apps " .. mode .. " opens a new page alongside the unread reply", function(app)
+		app:desktop()
+		app:open("client-inbox")
+		publish(app, nil)
+		app:click("Milo")
+		app[mode](app)
+		publish(app, "Address book", nil, "milo-chat")
+		local chat = f.live_run("milo-chat", f.scope("beta"))
+		chat.title = "Add a pipeline"
+		chat.items = { { User = "Add a pipeline" }, { Text = "The Pipeline page is ready." } }
+		chat.status = { Finished = "Stop" }
+		local others = {}
+		for index, name in { "Inventory", "Notes" } do
+			table.insert(others, {
+				installation = "0199b283-f06a-722b-8c75-476700ee023" .. index,
+				target = { app = string.lower(name), version = version },
+				can_revert = false,
+				view = { title = name, pages = { { title = "All", body = { piece = "text", text = name } } } },
+			})
+		end
+		publish(app, "Address book", "0199b283-f06a-722b-8c75-476700ee0220", "milo-chat", nil, {
+			title = "Pipeline", body = { piece = "heading", text = "Active deals" },
+		}, nil, others)
+		app:host_update({ Run = chat })
+		app:assert_text("Add a pipeline")
+		ui.click_button(app, "Apps")
+		ui.assert_default_root(app)
+		app:assert_layout_clean()
+		app:assert_text("Open Notes")
+		ui.click_button(app, "Close")
+		app:assert_text("Add a pipeline")
+		ui.click_button(app, "Apps")
+		ui.click_button(app, "Open Address book · Pipeline")
+		app:assert_text("Active deals")
+		ui.click_button(app, "Inbox")
+		app:assert_text("Add a pipeline")
 	end)
 
 	t.screen("client_agent_apps " .. mode .. " keeps record details together and dispatches in view order", function(app)
