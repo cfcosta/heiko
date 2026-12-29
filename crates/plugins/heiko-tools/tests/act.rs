@@ -118,8 +118,9 @@ fn artifact_grants_service_publishes_only_validated_grants_under_heiko_tools() {
     );
     let registry = Registry::new().with_host(ToolsUi, ToolsHost);
     let plugin = registry.plugins().next().unwrap();
-    let state = runtime.block_on(plugin.host(&cx)).unwrap();
-    let services = plugin.provide(&state, Services::default());
+    let start = plugin.clone().host(&cx).expect("tools has a host half");
+    let hosted = runtime.block_on(start).unwrap();
+    let services = hosted.provide(Services::default());
 
     // Undeclared consumer does not get the service.
     assert!(

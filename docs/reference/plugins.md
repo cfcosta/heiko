@@ -438,22 +438,21 @@ heiko-decide's data. Tests give it a decider in place of TypeSafe's with
 
 ## A plugin's UI
 
-`heiko-agent`'s `Plugin` has no UI. In this repository, each plugin has
-two halves (`heiko-ui-plugin`). Its `UiPlugin` folds what it publishes
-(`PluginCtx::publish`) into its state for the run, live and from
-history alike, and adds its pages and contributions to the interface
-at extension points. Its `HostHalf` builds its agent plugin for a run,
-and keeps what the plugin needs on the host. `heiko-plugins` lists the
-plugins, the one place they are named; `heiko-ui` gives each its host
-half (`Registry::host`), installs them, and builds a run's plugins only
-through that registry
-([0030](../decisions/0030-host-halves-are-crates.md)). `heiko-ui-state`
-and `heiko-ui-rune`, the kernel and UI shell, name and link none: a process
-that installs nothing, a phone, has none
-([0046](../decisions/0046-the-phone-draws-what-the-computer-builds.md)),
-and `tests/core_names_no_plugin.rs` checks that neither core sources nor
-heiko-phone's name a plugin crate, a plugin's name or its tools, and that
-neither links one.
+A `UiPlugin` folds the records its plugin publishes into the run, live
+and from history. Its manifest contributes pages, commands and client
+surfaces. [`heiko-plugins`](../../crates/heiko-plugins/src/lib.rs)
+registers these interfaces with `Registry::with`.
+
+On the computer, [`heiko`](../../crates/heiko/src/lib.rs) binds the
+matching `HostHalf` implementations with `Registry::with_host`.
+Each initialized plugin owns its typed state and uses it to supply
+tools, services and data. A UI-only plugin such as the output reader
+has no host initialization step. See [the plugin interfaces](../../crates/heiko-ui-plugin/README.md)
+and [ADR 0030](../decisions/0030-host-halves-are-crates.md).
+
+The UI kernel, Rune shell and phone remain independent of individual
+plugin crates. A paired phone receives views from the host as described
+in [ADR 0046](../decisions/0046-the-phone-draws-what-the-computer-builds.md).
 
 A phone draws each plugin view from what the computer builds for it
 (`Workspace::build_view` of a `ViewKey`): it asks for the views it drew

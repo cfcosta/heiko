@@ -395,10 +395,8 @@ impl Host {
                 .lock()
                 .expect("not poisoned")
                 .plugins
-                .effective(hosted.plugin.as_ref(), Scope::App);
-            launchers.extend(
-                hosted.plugin.launcher(&hosted.state, &ctx, &settings).await,
-            );
+                .effective(hosted.ui(), Scope::App);
+            launchers.extend(hosted.launcher(&ctx, &settings).await);
         }
         match launchers.len() {
             0 => None,
@@ -418,7 +416,7 @@ impl Host {
                 .map(|hosted| {
                     let value = settings
                         .plugins
-                        .effective(hosted.plugin.as_ref(), owner.id().into());
+                        .effective(hosted.ui(), owner.id().into());
                     (hosted.clone(), value)
                 })
                 .collect()
@@ -458,7 +456,7 @@ impl Host {
     /// Release the session's background commands and environment caches.
     pub(super) async fn workspace_closed(&self, dir: &Path) {
         for hosted in &self.hosted {
-            hosted.plugin.workspace_closed(&hosted.state, dir).await;
+            hosted.workspace_closed(dir).await;
         }
     }
 
@@ -555,9 +553,11 @@ impl Registered {
             parts.push("This is your Inbox. Ordinary file edits are private to this session.");
         } else if self.checkout.is_some() {
             parts.push("You are working in the user's repository.");
-            parts.extend(self.hosted.iter().filter_map(|(hosted, _)| {
-                hosted.plugin.checkout_instructions()
-            }));
+            parts.extend(
+                self.hosted
+                    .iter()
+                    .filter_map(|(hosted, _)| hosted.checkout_instructions()),
+            );
         } else {
             if self.owner.actor().is_some() {
                 parts.push("This is a direct chat.");
@@ -583,8 +583,7 @@ impl Registered {
     ) -> anyhow::Result<Agent> {
         for (hosted, settings) in &self.hosted {
             agent = hosted
-                .plugin
-                .run_tools(&hosted.state, run, settings)
+                .run_tools(run, settings)
                 .await?
                 .into_iter()
                 .fold(agent, Agent::boxed_plugin);
@@ -601,8 +600,7 @@ impl Registered {
         let mut agent = agent;
         for (hosted, settings) in self.hosted.iter() {
             agent = hosted
-                .plugin
-                .agent_plugins(&hosted.state, run, settings)
+                .agent_plugins(run, settings)
                 .await?
                 .into_iter()
                 .fold(agent, Agent::boxed_plugin);

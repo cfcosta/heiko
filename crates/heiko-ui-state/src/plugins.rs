@@ -21,9 +21,8 @@ pub fn installed() -> bool {
     INSTALLED.get().is_some()
 }
 
-/// Makes `registry` the plugins this process has: a host gives the ones
-/// heiko-plugins lists their host halves (`Registry::host`) and installs
-/// them before it asks any for its host state.
+/// Install the process's interfaces and optional host implementations
+/// before starting the registered plugins.
 ///
 /// # Panics
 ///

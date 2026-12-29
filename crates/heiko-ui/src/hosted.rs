@@ -2,36 +2,23 @@
 //! host, and what the host asks of it. The host and the demo both hold
 //! them.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
-use heiko_ui_plugin::{
-    ErasedPlugin,
-    PluginValue,
-    Services,
-    UnscopedHostCx,
-    registry::HostState,
-    slots::Fills,
-};
+pub use heiko_ui_plugin::registry::Hosted;
+use heiko_ui_plugin::{PluginValue, Services, UnscopedHostCx, slots::Fills};
 use heiko_ui_state::{catalog::PluginInfo, plugins::registry};
 use serde_json::Value;
 
-/// A plugin with its UI, and its state on this host.
-#[derive(Clone)]
-pub struct Hosted {
-    pub plugin: Arc<dyn ErasedPlugin>,
-    pub state: Arc<HostState>,
-}
-
-/// Each plugin's host state; a plugin whose state cannot be made is left
-/// out, and says why.
+/// Start each registered host half once. Report failures and leave the
+/// affected plugin disabled.
 pub async fn host_all(cx: &UnscopedHostCx) -> Vec<Hosted> {
     let mut hosted = Vec::new();
     for plugin in registry().plugins() {
-        match plugin.host(cx).await {
-            Ok(state) => hosted.push(Hosted {
-                plugin: plugin.clone(),
-                state: Arc::new(state),
-            }),
+        let Some(start) = plugin.clone().host(cx) else {
+            continue;
+        };
+        match start.await {
+            Ok(instance) => hosted.push(instance),
             Err(error) => {
                 eprintln!("heiko-ui: {} is off: {error:#}", plugin.name());
             }
@@ -45,7 +32,7 @@ pub async fn host_all(cx: &UnscopedHostCx) -> Vec<Hosted> {
 pub fn fills(hosted: &[Hosted]) -> Fills {
     let mut fills = registry().fills();
     for hosted in hosted {
-        hosted.plugin.fill(&hosted.state, &mut fills);
+        hosted.fill(&mut fills);
     }
     fills
 }
@@ -89,16 +76,16 @@ pub async fn open_store(
 /// `services` and those each plugin provides now
 /// (`HostHalf::provide`), in the registry's order.
 pub fn provided(hosted: &[Hosted], services: Services) -> Services {
-    hosted.iter().fold(services, |services, hosted| {
-        hosted.plugin.provide(&hosted.state, services)
-    })
+    hosted
+        .iter()
+        .fold(services, |services, hosted| hosted.provide(services))
 }
 
 /// Asks each plugin to start again the jobs a restart cut off, in the
 /// registry's order (`HostHalf::resume`).
 pub async fn resume(hosted: &[Hosted], cx: &UnscopedHostCx) {
     for hosted in hosted {
-        hosted.plugin.resume(&hosted.state, cx).await;
+        hosted.resume(cx).await;
     }
 }
 
@@ -120,13 +107,13 @@ pub async fn catalog(
     let mut plugins = Vec::new();
     let mut data = BTreeMap::new();
     for hosted in hosted {
-        let name = hosted.plugin.name().to_owned();
+        let name = hosted.name().to_owned();
         let value = settings
             .defaults
             .entry(name.clone())
-            .or_insert_with(|| hosted.plugin.default_settings());
-        plugins.push(hosted.plugin.catalog(&hosted.state, cx, value).await);
-        data.insert(name, hosted.plugin.data(&hosted.state, cx).await);
+            .or_insert_with(|| hosted.ui().default_settings());
+        plugins.push(hosted.catalog(cx, value).await);
+        data.insert(name, hosted.data(cx).await);
     }
     settings.retain(|plugin| data.contains_key(plugin));
     (plugins, data, settings)
@@ -140,7 +127,7 @@ fn lookup<'a>(
 ) -> anyhow::Result<&'a Hosted> {
     hosted
         .iter()
-        .find(|hosted| hosted.plugin.name() == plugin)
+        .find(|hosted| hosted.name() == plugin)
         .ok_or_else(|| anyhow::anyhow!("No plugin {plugin} here"))
 }
 
@@ -151,7 +138,7 @@ pub async fn fetch(
     cx: &UnscopedHostCx,
 ) -> anyhow::Result<heiko_ui_plugin::tree::Node> {
     let hosted = lookup(hosted, plugin)?;
-    hosted.plugin.fetch(&hosted.state, query, cx).await
+    hosted.fetch(query, cx).await
 }
 
 pub async fn act(
@@ -161,5 +148,5 @@ pub async fn act(
     cx: &UnscopedHostCx,
 ) -> anyhow::Result<Option<Value>> {
     let hosted = lookup(hosted, plugin)?;
-    hosted.plugin.act(&hosted.state, action, cx).await
+    hosted.act(action, cx).await
 }

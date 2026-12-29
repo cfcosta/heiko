@@ -131,18 +131,7 @@ impl DemoHost {
         let built_in = runtime
             .block_on(heiko_luau_plugins::built_in::loaded())
             .map_err(anyhow::Error::msg)?;
-        let hosted = runtime.block_on(async {
-            let mut hosted = Vec::new();
-            for plugin in heiko_ui_state::plugins::registry().plugins() {
-                if let Ok(state) = plugin.host(&cx).await {
-                    hosted.push(Hosted {
-                        plugin: plugin.clone(),
-                        state: Arc::new(state),
-                    });
-                }
-            }
-            hosted
-        });
+        let hosted = runtime.block_on(hosted::host_all(&cx));
         Ok(Self {
             cx,
             hosted,

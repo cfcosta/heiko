@@ -10,7 +10,7 @@ use std::sync::Once;
 use heiko_ui_plugin::Registry;
 use heiko_ui_state::plugins;
 
-/// Every plugin heiko-plugins lists, each with its host half.
+/// Register the computer's host implementations alongside the UI plugins.
 pub fn plugins() -> Registry {
     heiko_plugins::plugins()
         .with_host(heiko_tools::ToolsUi, heiko_tools::ToolsHost)

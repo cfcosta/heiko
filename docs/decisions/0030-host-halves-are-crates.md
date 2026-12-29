@@ -37,10 +37,10 @@ asking for it. A crate boundary can.
   (`type Host`), `agent_plugins`, `starting`, `launcher`, `catalog`,
   `data`, `repo_data` and `act`. `type Plugin` names the `UiPlugin` it
   is the half of, so its data and settings are that plugin's types.
-- The registry holds both. `Registry::with(plugin)` adds a plugin
-  without its host half (`NoHost`): asked to make its host state, it
-  fails, naming the plugin. `Registry::host(half)` gives a plugin its
-  half, in its place.
+- `Registry::with(plugin)` adds an interface. `Registry::with_host(plugin, half)`
+  binds its host implementation. Only bound plugins start on the host.
+  Each instance owns the state belonging to its implementation. See the
+  [current registration API](../../crates/heiko-ui-plugin/README.md).
 
 ### Heavy host halves are crates of their own
 

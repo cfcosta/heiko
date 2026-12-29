@@ -1,12 +1,9 @@
 # heiko-ui-plugin
 
-The interface a heiko plugin brings its UI through. In heiko, every plugin has
-two halves: a `UiPlugin`, which folds what the plugin publishes into state
-and says where its UI goes, and a `HostHalf`, which does the plugin's work
-on the machine that runs agents. This crate defines both traits, the
-extension points the interface offers, and the `Registry` that holds the
-plugins. There is no plugin without a UI: `heiko-ui` builds a run's plugins
-only through the registry.
+A Rust plugin registers its interface with `UiPlugin`. Its manifest says
+where views appear and how to fold records into the run. A plugin that
+also runs on the computer supplies a matching `HostHalf`. A UI-only
+registration can contribute client surfaces without any host state.
 
 ## What it provides
 
@@ -19,8 +16,8 @@ only through the registry.
 | `Manifest`, `Page`, `Point`             | Where the UI goes: pages, points a plugin declares, and contributions to points                                       |
 | `SlashCommand`                          | A composer command a plugin adds                                                                                      |
 | `points`                                | The points `heiko-ui` declares (`STATUS`, `CARD`, `TRANSCRIPT`, `SIDEBAR`, `ACTIVITY`, `SETUP`, …) and their contexts |
-| `Registry`                              | The plugins, in order: `with` adds a UI half, `host` gives it its host half                                           |
-| `RunCtx`, `RepoCtx`, `HostCx`           | What a host half gets: the run, its repository, and the host's context                                                |
+| `Registry`                              | `with` registers a UI and `with_host` binds a matching host implementation                                            |
+| `RunCtx`, `RepoCtx`, `ScopedHostCx`     | What a host half gets: the run, its repository, and the host's context                                                |
 | `RepoId`                                | A repository's own id, kept when its folder moves: what plugins key its data on                                       |
 | `RunCx`                                 | What a fold reaches in a run: transcript anchors and tool cards                                                       |
 | `ViewCx`, `Handle`                      | What a view gets as it draws, and a window's way back to its plugin                                                   |
@@ -33,91 +30,27 @@ only through the registry.
 
 ## How it fits
 
-It builds on `heiko-agent` (the `Plugin` trait a host half returns),
-`heiko-ai`, `heiko-store` and `heiko-ui-data`. Every plugin crate under
-`crates/plugins` implements its traits: the plugin's own crate holds the
-`UiPlugin` (and the `HostHalf` when it is light), and a `heiko-<plugin>-host`
-crate holds a heavy host half.
-
-`heiko-plugins` lists the plugins with `Registry::with`, UI halves only, so
-neither `heiko-ui-state` nor `heiko-ui-rune` nor `heiko-phone` links any
-plugin crate. The `heiko` binary gives them their host halves with
-`Registry::host` and installs the registry once at startup.
-
-## Usage
-
-heiko-compaction's two halves, trimmed. The UI half adds a line to a run's
-plugin list; the host half builds the agent plugin for each run:
+[`heiko-plugins`](../heiko-plugins/src/lib.rs) registers interfaces.
+[`heiko`](../heiko/src/lib.rs) adds host implementations once at startup.
+For example, the browser has an interface and a host implementation.
+The output reader and destination picker need only an interface.
 
 ```rust
-use heiko_agent::plugin::Plugin;
-use heiko_ui_kit::theme::Tone;
-use heiko_ui_plugin::{
-    Declaration, Group, HostCx, HostHalf, Manifest, PluginInfo, PluginStatus, RunCtx,
-    Seam, UiPlugin, points::{self, AtRun},
-};
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct CompactionUi;
-
-impl UiPlugin for CompactionUi {
-    type State = ();
-    type Data = ();
-    type Settings = ();
-
-    fn name(&self) -> &'static str {
-        "heiko-compaction"
-    }
-
-    // Where it steps into a run; the host calls no other seam.
-    fn declaration(&self) -> Declaration {
-        Declaration::new().seams(&[Seam::Start, Seam::Rewrite])
-    }
-
-    fn manifest(&self) -> Manifest<Self> {
-        Manifest::new().contribute(points::STATUS, |_: &AtRun, _| {
-            Some(PluginStatus {
-                name: "heiko-compaction".into(),
-                state: "watching the window".into(),
-                tone: Tone::Quiet,
-            })
-        })
-    }
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct CompactionHost;
-
-impl HostHalf for CompactionHost {
-    type Plugin = CompactionUi;
-    type Host = ();
-
-    async fn agent_plugins(
-        &self,
-        _host: &(),
-        _run: &RunCtx,
-        _settings: &(),
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        Ok(vec![Box::new(heiko_compaction::Compaction::default())])
-    }
-
-    async fn catalog(&self, _: &(), _: &HostCx, _: &()) -> PluginInfo {
-        PluginInfo {
-            group: Group::Context,
-            description: "Summarizes the context when it nears the window"
-                .into(),
-            ..Default::default()
-        }
-    }
-}
-
 let registry = heiko_ui_plugin::Registry::new()
-    .with(CompactionUi)
-    .host(CompactionHost);
+    .with(heiko_outputs::OutputsUi)
+    .with_host(heiko_browser::BrowserUi, heiko_browser::BrowserHost);
 ```
 
-`Registry::host` panics when the plugin is not in the registry yet, or
-already has a host half.
+`with_host` can also replace an interface registration of the same
+name. The registry orders contributions by the plugin declarations.
+At startup, each configured host creates the state of its declared
+`HostHalf::Host` type. [Its instance](src/registry/hosted.rs) owns that
+state together with the matching plugin. Cloning a handle shares the
+same instance. Starting a second host creates independent state.
+
+A UI-only registration has no initialization step. If a registered host
+implementation fails to start, Heiko reports its name and omits its
+instance. Other plugins can still start.
 
 ## Features
 

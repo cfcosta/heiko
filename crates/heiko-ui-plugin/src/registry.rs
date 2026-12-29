@@ -7,18 +7,17 @@ use std::{
     sync::Arc,
 };
 
-use heiko_agent::plugin::Plugin;
+mod hosted;
+use hosted::Binding;
+pub use hosted::{Hosted, HostedPlugin};
 use serde_json::Value;
 
 use crate::{
     Fold,
     HostHalf,
-    PluginHost,
-    PluginInfo,
     PluginValue,
-    SettingsOf,
     UiPlugin,
-    host::{RepoCtx, RunCtx, ScopedHostCx, UnscopedHostCx},
+    host::{ScopedHostCx, UnscopedHostCx},
     manifest::Manifest,
     run::RunCx,
     tree::Node,
@@ -52,92 +51,22 @@ pub struct PageInfo {
     pub name: &'static str,
 }
 
-/// A host half's state, made once per host by [`ErasedPlugin::host`].
-pub type HostState = Box<dyn Any + Send + Sync>;
-
 /// What a host half's hook gives back: a future the host awaits on its
 /// runtime (ADR 0028).
 pub type HostFuture<'a, T> =
     std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// [`UiPlugin`] and its [`HostHalf`], with their types erased.
+/// An interface registration. UI-only plugins have no host initializer.
 pub trait ErasedPlugin: Send + Sync {
     fn name(&self) -> &'static str;
-
-    fn host<'a>(
-        &'a self,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, anyhow::Result<HostState>>;
     fn default_settings(&self) -> PluginValue;
-    fn agent_plugins<'a>(
-        &'a self,
-        host: &'a HostState,
-        run: &'a RunCtx,
-        settings: &'a PluginValue,
-    ) -> HostFuture<'a, anyhow::Result<Vec<Box<dyn Plugin>>>>;
-    /// Its tools with state per workspace, for one run or sub-agent.
-    fn run_tools<'a>(
-        &'a self,
-        host: &'a HostState,
-        run: &'a RunCtx,
-        settings: &'a PluginValue,
-    ) -> HostFuture<'a, anyhow::Result<Vec<Box<dyn Plugin>>>>;
-    /// The session using `dir` closed.
-    fn workspace_closed<'a>(
-        &'a self,
-        host: &'a HostState,
-        dir: &'a std::path::Path,
-    ) -> HostFuture<'a, ()>;
-    /// Stable instructions contributed by enabled plugins.
-    fn checkout_instructions(&self) -> Option<&'static str>;
-    fn catalog<'a>(
-        &'a self,
-        host: &'a HostState,
-        cx: &'a UnscopedHostCx,
-        settings: &'a PluginValue,
-    ) -> HostFuture<'a, PluginInfo>;
-    fn data<'a>(
-        &'a self,
-        host: &'a HostState,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, PluginValue>;
-    fn launcher<'a>(
-        &'a self,
-        host: &'a HostState,
-        repo: &'a RepoCtx,
-        settings: &'a PluginValue,
-    ) -> HostFuture<'a, Option<std::sync::Arc<dyn heiko_agent::launch::Launcher>>>;
-    fn fetch<'a>(
-        &'a self,
-        host: &'a HostState,
-        query: Value,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, anyhow::Result<Node>>;
-
-    fn act<'a>(
-        &'a self,
-        host: &'a HostState,
-        action: Value,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, anyhow::Result<Option<Value>>>;
-    /// Starts again the jobs a restart cut off, as the host starts.
-    fn resume<'a>(
-        &'a self,
-        host: &'a HostState,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, ()>;
-    /// Fills the slots it fills, from its host state.
-    fn fill(&self, host: &HostState, fills: &mut crate::slots::Fills);
+    fn host(
+        self: Arc<Self>,
+        cx: &UnscopedHostCx,
+    ) -> Option<HostFuture<'_, anyhow::Result<Hosted>>>;
     /// Fills the slots needed before any host state is made.
     fn fill_early(&self, fills: &mut crate::slots::Fills);
-    /// The repository initialized by this plugin.
     fn managed_repo(&self) -> Option<crate::ManagedRepo>;
-    /// `services` and those it provides now ([`HostHalf::provide`]).
-    fn provide(
-        &self,
-        host: &HostState,
-        services: crate::Services,
-    ) -> crate::Services;
 
     /// Folds `body`, a record the plugin published (or the details of a
     /// rewrite, [`crate::REWRITE`]), into its state in a run.
@@ -196,90 +125,28 @@ pub trait ErasedPlugin: Send + Sync {
     ) -> &[Box<dyn crate::client_surface::ClientSurface>];
 }
 
-/// The host half of a plugin whose own is not here: an interface's,
-/// which runs no agents. Asked for anything only a host does, it fails.
-pub struct NoHost<P>(std::marker::PhantomData<fn() -> P>);
-
-impl<P> Default for NoHost<P> {
-    fn default() -> Self {
-        Self(std::marker::PhantomData)
-    }
-}
-
-impl<P: UiPlugin> HostHalf for NoHost<P> {
-    type Plugin = P;
-    type Host = Missing;
-
-    async fn agent_plugins(
-        &self,
-        _: &Missing,
-        _: &RunCtx,
-        _: &SettingsOf<Self>,
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        unreachable!("a plugin without its host half has no host state")
-    }
-
-    async fn catalog(
-        &self,
-        _: &Missing,
-        _: &ScopedHostCx,
-        _: &SettingsOf<Self>,
-    ) -> PluginInfo {
-        unreachable!("a plugin without its host half has no host state")
-    }
-}
-
-/// The host state of a plugin without its host half, which cannot be
-/// made: a host that reaches such a plugin fails as it starts, naming it.
-pub struct Missing;
-
-impl PluginHost for Missing {
-    async fn new(_: &ScopedHostCx) -> anyhow::Result<Self> {
-        anyhow::bail!(
-            "its host half is not in this registry (Registry::with_host)"
-        )
-    }
-}
-
-struct Typed<P: UiPlugin, H: HostHalf<Plugin = P>> {
+struct Typed<P: UiPlugin> {
     plugin: P,
-    half: H,
+    half: Option<Arc<dyn Binding<P>>>,
     manifest: Manifest<P>,
     declaration: crate::Declaration,
 }
 
-impl<P: UiPlugin, H: HostHalf<Plugin = P>> Typed<P, H> {
-    /// `cx` as this plugin is given it: the services it declared.
-    fn scope_host(&self, cx: &UnscopedHostCx) -> ScopedHostCx {
-        cx.scoped(self.plugin.name(), &self.declaration.reach.services)
-    }
-
-    /// `run` as this plugin is given it: the services it declared.
-    fn scope_run(&self, run: &RunCtx) -> RunCtx {
-        RunCtx {
-            services: run
-                .services
-                .scoped(self.plugin.name(), &self.declaration.reach.services),
-            ..run.clone()
+impl<P: UiPlugin> Typed<P> {
+    fn new(plugin: P, half: Option<Arc<dyn Binding<P>>>) -> Self {
+        let manifest = plugin.manifest();
+        let declaration = plugin.declaration();
+        Self {
+            plugin,
+            half,
+            manifest,
+            declaration,
         }
     }
 
-    /// `plugins`, called only at the seams this plugin declared.
-    fn gate(
-        &self,
-        _run: &RunCtx,
-        plugins: anyhow::Result<Vec<Box<dyn Plugin>>>,
-    ) -> anyhow::Result<Vec<Box<dyn Plugin>>> {
-        let seams = &self.declaration.reach.seams;
-        Ok(plugins?
-            .into_iter()
-            .map(|plugin| crate::gate::gate(plugin, seams))
-            .collect())
-    }
-
-    fn host_of<'h>(&self, host: &'h HostState) -> &'h H::Host {
-        host.downcast_ref()
-            .expect("a host state is made by its own plugin")
+    /// `cx` as this plugin is given it: the services it declared.
+    fn scope_host(&self, cx: &UnscopedHostCx) -> ScopedHostCx {
+        cx.scoped(self.plugin.name(), &self.declaration.reach.services)
     }
 
     /// Runs `f` with a [`ViewCx`] made from `env`.
@@ -293,161 +160,21 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> Typed<P, H> {
     }
 }
 
-impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
+impl<P: UiPlugin> ErasedPlugin for Typed<P> {
     fn name(&self) -> &'static str {
         self.plugin.name()
-    }
-
-    fn host<'a>(
-        &'a self,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, anyhow::Result<HostState>> {
-        Box::pin(async move {
-            let cx = self.scope_host(cx);
-            let host =
-                <H::Host as PluginHost>::new(&cx).await.map_err(|error| {
-                    error.context(format!("plugin {}", self.plugin.name()))
-                })?;
-            Ok(Box::new(host) as HostState)
-        })
     }
 
     fn default_settings(&self) -> PluginValue {
         PluginValue::typed(P::Settings::default())
     }
 
-    fn agent_plugins<'a>(
-        &'a self,
-        host: &'a HostState,
-        run: &'a RunCtx,
-        settings: &'a PluginValue,
-    ) -> HostFuture<'a, anyhow::Result<Vec<Box<dyn Plugin>>>> {
-        Box::pin(async move {
-            let run = self.scope_run(run);
-            self.gate(
-                &run,
-                self.half
-                    .agent_plugins(self.host_of(host), &run, settings.get())
-                    .await,
-            )
-        })
-    }
-
-    fn run_tools<'a>(
-        &'a self,
-        host: &'a HostState,
-        run: &'a RunCtx,
-        settings: &'a PluginValue,
-    ) -> HostFuture<'a, anyhow::Result<Vec<Box<dyn Plugin>>>> {
-        Box::pin(async move {
-            let run = self.scope_run(run);
-            self.gate(
-                &run,
-                self.half
-                    .run_tools(self.host_of(host), &run, settings.get())
-                    .await,
-            )
-        })
-    }
-
-    fn workspace_closed<'a>(
-        &'a self,
-        host: &'a HostState,
-        dir: &'a std::path::Path,
-    ) -> HostFuture<'a, ()> {
-        Box::pin(self.half.workspace_closed(self.host_of(host), dir))
-    }
-
-    fn checkout_instructions(&self) -> Option<&'static str> {
-        H::CHECKOUT_INSTRUCTIONS
-    }
-
-    fn catalog<'a>(
-        &'a self,
-        host: &'a HostState,
-        cx: &'a UnscopedHostCx,
-        settings: &'a PluginValue,
-    ) -> HostFuture<'a, PluginInfo> {
-        Box::pin(async move {
-            let cx = self.scope_host(cx);
-            let info = self
-                .half
-                .catalog(self.host_of(host), &cx, settings.get())
-                .await;
-            let accent = info.accent.or(self.declaration.accent);
-            PluginInfo {
-                name: self.plugin.name().to_owned(),
-                settings: self.manifest.settings.is_some(),
-                ui: true,
-                rewrites_keep_transcript: self
-                    .plugin
-                    .rewrites_keep_transcript(),
-                reach: self.declaration.reach.clone(),
-                accent,
-                ..info
-            }
-        })
-    }
-
-    fn data<'a>(
-        &'a self,
-        host: &'a HostState,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, PluginValue> {
-        Box::pin(async move {
-            let cx = self.scope_host(cx);
-            PluginValue::typed(self.half.data(self.host_of(host), &cx).await)
-        })
-    }
-
-    fn launcher<'a>(
-        &'a self,
-        host: &'a HostState,
-        repo: &'a RepoCtx,
-        settings: &'a PluginValue,
-    ) -> HostFuture<'a, Option<std::sync::Arc<dyn heiko_agent::launch::Launcher>>>
-    {
-        Box::pin(self.half.launcher(self.host_of(host), repo, settings.get()))
-    }
-
-    fn fetch<'a>(
-        &'a self,
-        host: &'a HostState,
-        query: Value,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, anyhow::Result<Node>> {
-        Box::pin(async move {
-            let cx = self.scope_host(cx);
-            self.half.fetch(self.host_of(host), query, &cx).await
-        })
-    }
-
-    fn act<'a>(
-        &'a self,
-        host: &'a HostState,
-        action: Value,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, anyhow::Result<Option<Value>>> {
-        Box::pin(async move {
-            let cx = self.scope_host(cx);
-            self.half.act(self.host_of(host), action, &cx).await
-        })
-    }
-
-    fn resume<'a>(
-        &'a self,
-        host: &'a HostState,
-        cx: &'a UnscopedHostCx,
-    ) -> HostFuture<'a, ()> {
-        Box::pin(async move {
-            let cx = self.scope_host(cx);
-            self.half.resume(self.host_of(host), &cx).await
-        })
-    }
-
-    fn fill(&self, host: &HostState, fills: &mut crate::slots::Fills) {
-        fills.filling(self.plugin.name(), &self.declaration.reach.fills);
-        self.half.fill(self.host_of(host), fills);
+    fn host(
+        self: Arc<Self>,
+        cx: &UnscopedHostCx,
+    ) -> Option<HostFuture<'_, anyhow::Result<Hosted>>> {
+        let binding = self.half.clone()?;
+        Some(binding.open(self, cx))
     }
 
     fn managed_repo(&self) -> Option<crate::ManagedRepo> {
@@ -455,22 +182,10 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
     }
 
     fn fill_early(&self, fills: &mut crate::slots::Fills) {
-        fills.filling(self.plugin.name(), &self.declaration.reach.fills);
-        self.half.fill_early(fills);
-    }
-
-    fn provide(
-        &self,
-        host: &HostState,
-        services: crate::Services,
-    ) -> crate::Services {
-        let mut provide = crate::Provide::new(
-            self.plugin.name(),
-            &self.declaration.reach.provides,
-            services,
-        );
-        self.half.provide(self.host_of(host), &mut provide);
-        provide.into_services()
+        if let Some(half) = &self.half {
+            fills.filling(self.plugin.name(), &self.declaration.reach.fills);
+            half.early(fills);
+        }
     }
 
     fn apply(
@@ -659,21 +374,14 @@ impl Registry {
     }
 
     /// Adds `plugin`, with its UI and without its host half: what an
-    /// interface has. A host gives it its half with [`Self::host`].
+    /// interface has. A host gives it its half with [`Self::with_host`].
     ///
     /// # Panics
     ///
     /// When its `after` and `before` make a cycle with the plugins here,
     /// naming two in it ([`crate::declare::order`]).
     pub fn with<P: UiPlugin>(mut self, plugin: P) -> Self {
-        let manifest = plugin.manifest();
-        let declaration = plugin.declaration();
-        self.plugins.push(Arc::new(Typed {
-            plugin,
-            half: NoHost::<P>::default(),
-            manifest,
-            declaration,
-        }));
+        self.plugins.push(Arc::new(Typed::new(plugin, None)));
         self.order();
         self
     }
@@ -732,14 +440,8 @@ impl Registry {
         half: H,
     ) -> Self {
         let name = plugin.name();
-        let manifest = plugin.manifest();
-        let declaration = plugin.declaration();
-        let entry: Arc<dyn ErasedPlugin> = Arc::new(Typed {
-            plugin,
-            half,
-            manifest,
-            declaration,
-        });
+        let entry: Arc<dyn ErasedPlugin> =
+            Arc::new(Typed::new(plugin, Some(Arc::new(half))));
         if let Some(slot) = self.plugins.iter().position(|p| p.name() == name) {
             self.plugins[slot] = entry;
         } else {
@@ -870,6 +572,7 @@ mod tests {
     use super::*;
     use crate::{
         Manifest,
+        PluginInfo,
         points::{AtRun, STATUS},
         view::PluginStatus,
     };
@@ -953,11 +656,22 @@ mod tests {
 
     impl HostHalf for CounterHost {
         type Plugin = Counter;
-        type Host = ();
+        type Host = std::sync::atomic::AtomicUsize;
+
+        async fn act(
+            &self,
+            state: &Self::Host,
+            _: Value,
+            _: &ScopedHostCx,
+        ) -> anyhow::Result<Option<Value>> {
+            Ok(Some(json!(
+                state.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            )))
+        }
 
         async fn catalog(
             &self,
-            _: &(),
+            _: &Self::Host,
             _: &ScopedHostCx,
             _: &(),
         ) -> PluginInfo {
@@ -986,9 +700,8 @@ mod tests {
         }
     }
 
-    /// A host half takes its plugin's place: the order stays, the plugin
-    /// makes its host state, and one still without its half fails to,
-    /// naming itself.
+    /// A host binding preserves registry order. An interface-only plugin
+    /// contributes normally without attempting host initialization.
     #[test]
     #[allow(
         clippy::disallowed_methods,
@@ -1007,15 +720,31 @@ mod tests {
             std::path::PathBuf::from("/data/heiko"),
             Arc::new(|_| {}),
         );
-        let registry =
-            Registry::new().with(Other).with_host(Counter, CounterHost);
+        let registry = Registry::new()
+            .with(Other)
+            .with(Counter)
+            .with_host(Counter, CounterHost);
         let names: Vec<&str> =
             registry.plugins().map(|plugin| plugin.name()).collect();
         assert_eq!(names, ["counter", "other"]);
         let counter = registry.get("counter").unwrap();
-        assert!(runtime.block_on(counter.host(&cx)).is_ok());
+        let hosted = runtime
+            .block_on(counter.clone().host(&cx).unwrap())
+            .unwrap();
+        assert_eq!(hosted.name(), "counter");
+        let step = |instance: Hosted| {
+            runtime.block_on(instance.act(Value::Null, &cx)).unwrap()
+        };
+        assert_eq!(step(hosted.clone()), Some(json!(0)));
+        assert_eq!(step(hosted.clone()), Some(json!(1)));
+        let fresh = runtime
+            .block_on(counter.clone().host(&cx).unwrap())
+            .unwrap();
+        assert_eq!(step(fresh), Some(json!(0)));
+        let settings = hosted.ui().default_settings();
+        let info = runtime.block_on(hosted.catalog(&cx, &settings));
+        assert_eq!(info.name, "counter");
         let other = registry.get("other").unwrap();
-        let error = runtime.block_on(other.host(&cx)).err().unwrap();
-        assert!(format!("{error:#}").contains("plugin other"), "{error:#}");
+        assert!(other.clone().host(&cx).is_none());
     }
 }

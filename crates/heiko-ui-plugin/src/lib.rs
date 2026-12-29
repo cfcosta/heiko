@@ -120,7 +120,7 @@ pub use manifest::{
     SlashCommand,
 };
 pub use model::{AskSettings, Model, PluginModel};
-pub use registry::{Env, ErasedPlugin, NoHost, Registry};
+pub use registry::{Env, ErasedPlugin, Registry};
 pub use run::{
     CallData,
     CallResult,
