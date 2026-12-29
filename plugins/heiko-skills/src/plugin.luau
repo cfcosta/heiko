@@ -64,9 +64,9 @@ end
 
 -- The page's head: its title, how many skills there are, and the way
 -- to open the folder they are read from.
-local function header(skills)
+local function header(skills, private)
 	local actions = {}
-	if skills.dir then
+	if skills.dir and not private then
 		table.insert(actions, ui.button("Open folder", "heiko.reveal", { path = skills.dir }, "plain"))
 	end
 	return ui.header("Skills", { meta = { ui.badge(tostring(#skills.found)) }, actions = actions })
@@ -74,16 +74,18 @@ end
 
 -- A skill as a row: its name, and a pill when heiko comes with it;
 -- what it is for; and how many files it has.
-local function row(skill)
+local function row(skill, private)
 	local name = { ui.rich("**" .. skill.name .. "**") }
-	if skill.builtin then
+	if skill.builtin and not private then
 		table.insert(name, ui.pill("built in"))
 	end
 	local about = { ui.toned(skill.description, "neutral") }
 	if #skill.ignored > 0 then
 		table.insert(about, ui.toned("Ignores " .. table.concat(skill.ignored, ", "), "bad"))
 	end
-	return { ui.row(name), ui.stack(about), ui.num(heiko.count.plural(skill.files, "file")) }
+	local detail = if private then ui.pill(if skill.builtin then "built in" else "private")
+		else ui.num(heiko.count.plural(skill.files, "file"))
+	return { ui.row(name), ui.stack(about), detail }
 end
 
 -- A folder that is no skill: its name, why, and that the model is not
@@ -96,25 +98,25 @@ local function problem_row(problem)
 	}
 end
 
-local function list(skills)
+local function list(skills, private)
 	if #skills.found == 0 and #skills.problems == 0 then
 		return ui.empty("No skills yet. A skill is a folder with a " .. scan.SKILL_FILE .. ".")
 	end
 	local rows = {}
 	for _, skill in ipairs(skills.found) do
-		table.insert(rows, row(skill))
+		table.insert(rows, row(skill, private))
 	end
 	for _, problem in ipairs(skills.problems) do
 		table.insert(rows, problem_row(problem))
 	end
-	return ui.table({ "Skill", "What it is for", "Files" }, rows, { widths = { 2.2, 7, 1 } })
+	return ui.table({ "Skill", "What it is for", if private then "Source" else "Files" }, rows, { widths = { 2.2, 7, 1 } })
 end
 
 -- The folders that are no skill, as one item in the inbox (ADR 0075):
 -- each by name with why the model is not offered it, and the way to its
 -- folder, where the person fixes or removes it. It waits while any
--- such folder is there, in every workspace: skills are the app's.
-local function inbox(problems)
+-- such folder is there, in the workspace where it was found.
+local function inbox(problems, private)
 	if #problems == 0 then
 		return nil
 	end
@@ -123,7 +125,8 @@ local function inbox(problems)
 		table.insert(rows, {
 			ui.mono(string.match(problem.dir, "([^/]+)$") or problem.dir),
 			ui.stack({ ui.text(problem.reason), ui.mono(problem.dir) }),
-			ui.button("Open folder", "heiko.reveal", { path = problem.dir }, "plain", nil, "small"),
+			if private then ui.status("stopped", nil, "not offered")
+				else ui.button("Open folder", "heiko.reveal", { path = problem.dir }, "plain", nil, "small"),
 		})
 	end
 	return {
@@ -188,9 +191,28 @@ local function example(args, model)
 	return { files = files }
 end
 
+local function page(skills, private)
+	local pieces = { header(skills, private) }
+	if skills.dir and not private then
+		table.insert(pieces, ui.toned(skills.dir, "neutral", true))
+	end
+	table.insert(pieces, list(skills, private))
+	return ui.stack(pieces)
+end
+
+local function commands(skills)
+	local listed = {}
+	for _, skill in ipairs(skills.found) do
+		if not heiko.text.starts_with(skill.name, scan.PRINCIPLE) then
+			listed[skill.name] = skill.description
+		end
+	end
+	return listed
+end
+
 return heiko.plugin({
 	uses = { files = { OWNED, "package/skills", "data/skills" }, search = true },
-	nav = { label = "Skills", icon = "skill" },
+	owner_nav = { label = "Skills", icon = "skill", page = "library" },
 
 	-- Lists the skills in the run's instructions, as the folders hold them
 	-- as it starts: a skill added meanwhile is listed the next time.
@@ -336,16 +358,27 @@ return heiko.plugin({
 		}
 	end,
 
-	-- The screen: its header, where the skills are read from, then the
-	-- skills and the folders that are not.
 	page = function(app)
-		local pieces = { header(app.skills) }
-		if app.skills.dir then
-			table.insert(pieces, ui.toned(app.skills.dir, "neutral", true))
-		end
-		table.insert(pieces, list(app.skills))
-		return ui.stack(pieces)
+		return page(app.skills, false)
 	end,
+
+	-- Named workspaces send only the picker labels and sidebar metadata.
+	-- The full list is drawn on demand, never with a host folder action.
+	owner_data = function(_, _, env)
+		if env.owner.id == "personal" then return {} end
+		local skills = skills_of()
+		return {
+			commands = commands(skills),
+			nav = { detail = heiko.count.plural(#skills.found, "skill") },
+			inbox = inbox(skills.problems, true),
+		}
+	end,
+
+	pages = {
+		library = function()
+			return page(skills_of(), true)
+		end,
+	},
 
 	-- Each skill but the principles as `/name` in the composer's menu,
 	-- with what to do after it; sending it asks the model to load the
@@ -353,10 +386,8 @@ return heiko.plugin({
 	commands = {
 		list = function(app)
 			local listed = {}
-			for _, skill in ipairs(app.skills.found) do
-				if not heiko.text.starts_with(skill.name, scan.PRINCIPLE) then
-					listed[skill.name] = { description = skill.description, args = "what to do", icon = "skill" }
-				end
+			for name, description in commands(app.skills) do
+				listed[name] = { description = description, args = "what to do", icon = "skill" }
 			end
 			return listed
 		end,

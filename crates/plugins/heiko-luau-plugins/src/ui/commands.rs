@@ -2,7 +2,10 @@
 
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
+    CommandTarget,
     ListedCommand,
+    OwnerId,
+    OwnerInfo,
     ViewCx,
     tree::{Node, draft_key},
 };
@@ -12,10 +15,14 @@ use super::{LuauPluginsUi, actions::luau_action, embed::embed};
 use crate::{ActivePackage, Overview};
 
 /// The active plugins' slash commands, for the composer's menu.
-pub(super) fn commands(overview: &Overview) -> Vec<ListedCommand> {
-    available(overview)
+pub(super) fn commands(
+    overview: &Overview,
+    owner: OwnerId,
+    info: Option<&OwnerInfo>,
+) -> Vec<ListedCommand> {
+    let mut commands = available(overview, owner)
         .map(|(package, command)| ListedCommand {
-            target: heiko_ui_plugin::CommandTarget::Named {
+            target: CommandTarget::Named {
                 popover: command.popover.is_some(),
             },
             name: command.name.clone(),
@@ -27,7 +34,33 @@ pub(super) fn commands(overview: &Overview) -> Vec<ListedCommand> {
             args: command.args.clone(),
             icon: Icon::named(&command.icon).unwrap_or(Icon::Plug),
         })
-        .collect()
+        .collect::<Vec<_>>();
+    // Picking a skill writes a prompt for the current conversation. No
+    // agent command, plugin action or read of another workspace is involved.
+    if owner.agent().is_some()
+        && let Some(package) = overview.package(crate::names::SKILLS)
+        && matches!(
+            package.origin,
+            crate::PluginOrigin::BuiltIn {
+                overridden: false,
+                ..
+            }
+        )
+        && let Some(skills) =
+            info.and_then(|i| i.data.0.get(crate::names::SKILLS))
+        && let Some(names) = skills["commands"].as_object()
+    {
+        commands.extend(names.iter().filter_map(|(name, hint)| {
+            Some(ListedCommand {
+                target: CommandTarget::Prompt,
+                name: name.clone(),
+                hint: hint.as_str()?.to_owned(),
+                args: "what to do".into(),
+                icon: Icon::Skill,
+            })
+        }));
+    }
+    commands
 }
 
 /// What a prompt that is a plugin's command is about, for the run's
@@ -82,22 +115,29 @@ fn unquote(text: &str) -> Option<String> {
 /// The active plugin whose command `command` is, and the command.
 pub(super) fn command_of<'a>(
     overview: &'a Overview,
+    owner: OwnerId,
     command: &str,
 ) -> Option<(ActivePackage<'a>, &'a crate::CommandSpec)> {
-    available(overview).find(|(_, spec)| spec.name == command)
+    available(overview, owner).find(|(_, spec)| spec.name == command)
 }
 
 fn available(
     overview: &Overview,
+    owner: OwnerId,
 ) -> impl Iterator<Item = (ActivePackage<'_>, &crate::CommandSpec)> {
-    overview.active().flat_map(|plugin| {
-        plugin
-            .declaration
-            .commands
-            .iter()
-            .chain(plugin.app.into_iter().flat_map(|app| &app.commands))
-            .map(move |spec| (plugin, spec))
-    })
+    overview
+        .active()
+        .filter(move |p| {
+            owner == OwnerId::Personal || p.name != crate::names::SKILLS
+        })
+        .flat_map(|plugin| {
+            plugin
+                .declaration
+                .commands
+                .iter()
+                .chain(plugin.app.into_iter().flat_map(|app| &app.commands))
+                .map(move |spec| (plugin, spec))
+        })
 }
 
 pub(super) fn command_popover(
@@ -106,7 +146,11 @@ pub(super) fn command_popover(
     view: &mut ViewCx<'_, LuauPluginsUi>,
 ) -> Option<Node> {
     let keyed = heiko_decide::keyed(view);
-    let (plugin, spec) = command_of(view.data, command)?;
+    let (plugin, spec) = command_of(
+        view.data,
+        view.run.map_or(OwnerId::Personal, |run| run.owner),
+        command,
+    )?;
     let popover = spec.popover.as_ref()?;
     let pieces = if keyed {
         &popover.decide
@@ -162,7 +206,11 @@ pub(super) fn run_command(
     args: &str,
     view: &mut ViewCx<'_, LuauPluginsUi>,
 ) {
-    let Some((package, spec)) = command_of(view.data, command) else {
+    let Some((package, spec)) = command_of(
+        view.data,
+        view.run.map_or(OwnerId::Personal, |run| run.owner),
+        command,
+    ) else {
         return;
     };
     let drafts = drafts(package.name, spec, view);

@@ -217,6 +217,13 @@ pub(super) fn owner_nav_entries<'a>(
 ) -> impl Iterator<Item = NavEntry> + 'a {
     overview.active().filter_map(move |entry| {
         let nav = entry.declaration.owner_nav.as_ref()?;
+        if owner == OwnerId::Personal && entry.name == crate::names::SKILLS {
+            return Some(nav_entry(
+                nav,
+                entry_link(entry.name),
+                entry.app.map(|app| &app.value),
+            ));
+        }
         let to = page_link(entry.name, &nav.page, Scope::Owner(owner));
         Some(nav_entry(nav, to, kept.and_then(|v| v.0.get(entry.name))))
     })
@@ -264,7 +271,12 @@ pub(super) fn inbox_items(
     let mut notices = Vec::new();
     for entry in overview.active() {
         let local = kept.and_then(|kept| kept.0.get(entry.name));
-        let global = entry.app.map(|app| &app.value);
+        let global = entry
+            .app
+            .filter(|_| {
+                owner == OwnerId::Personal || entry.name != crate::names::SKILLS
+            })
+            .map(|app| &app.value);
         for (scope, value) in
             [(Scope::Owner(owner), local), (Scope::App, global)]
         {

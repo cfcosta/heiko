@@ -33,7 +33,7 @@ pub(super) struct Mount {
 }
 
 impl Files {
-    /// A page may read context. Only a running agent may change its files.
+    /// Pages may read skills or context. Only a running agent may write.
     pub(crate) fn with_agent_home(
         mut self,
         declaration: &Declaration,
@@ -42,7 +42,7 @@ impl Files {
     ) -> Self {
         let writes = |token: &str| self.writes.iter().any(|name| name == token);
         let access = match declaration.name.as_str() {
-            names::SKILLS if run => Access::LoadSkills,
+            names::SKILLS => Access::LoadSkills,
             names::AGENTS_TOOLS if run && writes(SKILLS) => Access::SaveSkill,
             names::MEMORY if run && writes(MEMORY) => {
                 Access::EditContext(Arc::default())

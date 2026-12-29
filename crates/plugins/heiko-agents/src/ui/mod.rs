@@ -144,7 +144,7 @@ impl UiPlugin for AgentsUi {
                 .args("<what it should do>")
                 .icon(Icon::Agent),
             )
-            .listed_commands(commands, fire)
+            .listed_commands(|overview, _, _| commands(overview), fire)
             .contribute(points::STATUS, |at: &AtRun, view| {
                 let agent = view.data.owner(at.run.owner)?;
                 Some(PluginStatus {

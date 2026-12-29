@@ -697,8 +697,10 @@ impl Registry {
         };
         // Workspace pages may show their owner's context, never act as it.
         #[cfg(unix)]
-        let files = if declaration.name == crate::names::MEMORY
-            && self.is_bundled(active)
+        let files = if matches!(
+            declaration.name.as_str(),
+            crate::names::MEMORY | crate::names::SKILLS
+        ) && self.is_bundled(active)
             && let Some(OwnerId::Agent(id)) = owner
             && let Some(home) = self.agents().and_then(|agents| agents.home(id))
         {

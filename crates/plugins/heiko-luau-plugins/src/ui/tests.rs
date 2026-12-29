@@ -383,10 +383,10 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
             version: String::new(),
             state: EntryState::Active {
                 declaration: std::sync::Arc::new(Declaration {
-                    nav: Some(crate::Nav {
+                    owner_nav: Some(crate::Nav {
                         label: "Skills".into(),
                         icon: "skill".into(),
-                        page: None,
+                        page: "library".into(),
                     }),
                     listed_commands: true,
                     ..Declaration::named("heiko-skills")
@@ -401,17 +401,37 @@ fn what_app_keeps_lists_commands_and_marks_the_sidebar() {
         }],
         ..Overview::default()
     };
-    let listed = commands(&overview);
+    let listed = commands(&overview, OwnerId::Personal, None);
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].name, "release-notes");
     assert_eq!(listed[0].hint, "Writes release notes");
     assert_eq!(
-        command_of(&overview, "release-notes").map(|(plugin, _)| plugin.name),
+        command_of(&overview, OwnerId::Personal, "release-notes")
+            .map(|(plugin, _)| plugin.name),
         Some("heiko-skills")
     );
-    let nav: Vec<NavEntry> = nav_entries(&overview).collect();
+    let nav: Vec<NavEntry> =
+        owner_nav_entries(&overview, None, OwnerId::Personal).collect();
     assert_eq!(nav.len(), 1);
     assert_eq!(nav[0].detail.as_deref(), Some("2 skills"));
+
+    let agent = heiko_ui_plugin::agents::AgentId::allocate().scope();
+    assert!(commands(&overview, agent, None).is_empty());
+    assert!(command_of(&overview, agent, "release-notes").is_none());
+    let mut info = heiko_ui_plugin::OwnerInfo::new("Milo");
+    std::sync::Arc::make_mut(&mut info.data).0.insert(
+        "heiko-skills".into(),
+        json!({"commands":{"receipts":"Read receipts"}, "nav":{"detail":"1 skill"}}),
+    );
+    let listed = commands(&overview, agent, Some(&info));
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].name, "receipts");
+    assert_eq!(listed[0].target, heiko_ui_plugin::CommandTarget::Prompt);
+    let nav = owner_nav_entries(&overview, Some(&info.data), agent)
+        .next()
+        .unwrap();
+    assert_eq!(nav.detail.as_deref(), Some("1 skill"));
+    assert_eq!(nav.to, page_link("heiko-skills", "library", agent.into()));
 }
 
 /// An active plugin's `inbox`, of what it keeps of a workspace, is its

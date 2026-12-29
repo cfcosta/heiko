@@ -349,7 +349,7 @@ impl UiPlugin for McpUi {
 
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
-            .listed_commands(Servers::commands, run_prompt)
+            .listed_commands(|servers, _, _| servers.commands(), run_prompt)
             .client_surface(client_surface::McpEditorSurface)
             .client_surface(client_surface::McpContributionsSurface)
     }

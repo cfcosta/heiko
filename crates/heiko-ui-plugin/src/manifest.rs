@@ -118,8 +118,15 @@ impl<P: UiPlugin> Page<P> {
 }
 
 type Run<P> = Box<dyn for<'a> Fn(&str, &mut ViewCx<'a, P>) + Send + Sync>;
-type List<P> =
-    Box<dyn Fn(&<P as UiPlugin>::Data) -> Vec<ListedCommand> + Send + Sync>;
+type List<P> = Box<
+    dyn Fn(
+            &<P as UiPlugin>::Data,
+            crate::OwnerId,
+            Option<&crate::OwnerInfo>,
+        ) -> Vec<ListedCommand>
+        + Send
+        + Sync,
+>;
 type RunListed<P> =
     Box<dyn for<'a> Fn(&str, &str, &mut ViewCx<'a, P>) + Send + Sync>;
 type ListedPopover<P> = Box<
@@ -207,8 +214,12 @@ impl<P: UiPlugin> SlashCommand<P> {
 /// reassignable display name, so the picker retains its stable key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandTarget {
-    Named { popover: bool },
+    Named {
+        popover: bool,
+    },
     Bound(String),
+    /// Insert a prompt for the current conversation, with no plugin action.
+    Prompt,
 }
 
 /// A command currently offered by a plugin.
@@ -378,11 +389,19 @@ impl<P: UiPlugin> Manifest<P> {
         self
     }
 
-    /// Dynamic commands from the plugin's data. The composer resolves
+    /// Dynamic commands from plugin data and the selected workspace.
+    /// The composer resolves
     /// static names first and runs the chosen name with its arguments.
     pub fn listed_commands(
         mut self,
-        list: impl Fn(&P::Data) -> Vec<ListedCommand> + Send + Sync + 'static,
+        list: impl Fn(
+            &P::Data,
+            crate::OwnerId,
+            Option<&crate::OwnerInfo>,
+        ) -> Vec<ListedCommand>
+        + Send
+        + Sync
+        + 'static,
         run: impl for<'a> Fn(&str, &str, &mut ViewCx<'a, P>) + Send + Sync + 'static,
     ) -> Self {
         self.listed = Some(Listed {

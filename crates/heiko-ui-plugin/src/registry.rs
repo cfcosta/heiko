@@ -166,7 +166,12 @@ pub trait ErasedPlugin: Send + Sync {
     /// The page's tree, and whether the interface frames it.
     fn draw_page(&self, page: &str, env: Env<'_>) -> Option<(Node, bool)>;
     /// Static commands take precedence over dynamic names in the composer.
-    fn commands(&self, data: &PluginValue) -> Vec<crate::ListedCommand>;
+    fn commands(
+        &self,
+        data: &PluginValue,
+        owner: crate::OwnerId,
+        info: Option<&crate::OwnerInfo>,
+    ) -> Vec<crate::ListedCommand>;
     fn run_command(&self, name: &str, args: &str, env: Env<'_>) -> bool;
     /// The popover of command `name` while it is written.
     fn command_popover(
@@ -560,7 +565,12 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
         Some(self.with_view(env, |view| page.draw(view)))
     }
 
-    fn commands(&self, data: &PluginValue) -> Vec<crate::ListedCommand> {
+    fn commands(
+        &self,
+        data: &PluginValue,
+        owner: crate::OwnerId,
+        info: Option<&crate::OwnerInfo>,
+    ) -> Vec<crate::ListedCommand> {
         let own =
             self.manifest
                 .commands
@@ -574,11 +584,9 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
                     args: command.args.to_owned(),
                     icon: command.icon,
                 });
-        let listed = self
-            .manifest
-            .listed
-            .iter()
-            .flat_map(|listed| (listed.list)(data.get::<P::Data>()));
+        let listed = self.manifest.listed.iter().flat_map(|listed| {
+            (listed.list)(data.get::<P::Data>(), owner, info)
+        });
         own.chain(listed).collect()
     }
 

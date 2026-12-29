@@ -16,6 +16,7 @@ use crate::{
 #[derive(Clone, PartialEq, Eq)]
 enum Action {
     Builtin,
+    Prompt(heiko_ui_plugin::OwnerId),
     Bound {
         plugin: &'static str,
         key: String,
@@ -63,6 +64,10 @@ impl RuneShellState {
             choices.iter().map(|item| item.name.clone()).collect();
         self.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
+            let owner = ws
+                .composer_target()
+                .and_then(|target| target.run())
+                .map_or(ws.owner, |run| run.owner);
             for plugin in registry().plugins() {
                 let id = plugin.name();
                 if plugin_scope_denied(self, ws, id)
@@ -77,7 +82,7 @@ impl RuneShellState {
                 // Each plugin decodes its own data type into a cached value.
                 let empty = PluginValue::default();
                 let data = catalog.plugin_data.get(id).unwrap_or(&empty);
-                for info in plugin.commands(data) {
+                for info in plugin.commands(data, owner, catalog.owner(owner)) {
                     let name =
                         format!("/{}", info.name.trim_start_matches('/'));
                     if name == "/" || !seen.insert(name.clone()) {
@@ -88,6 +93,7 @@ impl RuneShellState {
                         hint: info.args,
                         summary: info.hint,
                         action: match info.target {
+                            CommandTarget::Prompt => Action::Prompt(owner),
                             CommandTarget::Bound(key) => {
                                 Action::Bound { plugin: id, key }
                             }
@@ -159,8 +165,8 @@ impl RuneShellState {
             return;
         };
         self.dismiss_slash_suggestions();
-        if matches!(current.action, Action::Bound { .. }) {
-            // Picking an agent fills the readable command. Arguments remain
+        if matches!(current.action, Action::Bound { .. } | Action::Prompt(_)) {
+            // Picking an agent or skill fills the readable command. Arguments remain
             // editable, and only explicit submission sends them.
             if let Some(draft) = self.composer_draft_key.clone() {
                 self.set_composer_text(format!("{} ", current.name));
@@ -228,6 +234,7 @@ impl RuneShellState {
 
     fn consume_command(&mut self, command: &Command, args: &str) -> bool {
         let (plugin, name) = match &command.action {
+            Action::Prompt(_) => return false,
             Action::Builtin => {
                 return self.consume_builtin_slash_command(&command.name);
             }

@@ -1772,8 +1772,11 @@ fn script<T: serde::de::DeserializeOwned>(
 
 #[test]
 fn a_learned_skill_survives_sessions_and_is_private_to_its_owner() {
+    use heiko_luau_plugins::names::SKILLS;
+    use heiko_ui_plugin::{OwnerId, Scope};
+
     let f = Fixture::with(QUIET);
-    block_on_io(common::register(
+    let peer = block_on_io(common::register(
         &f.agents,
         "peer",
         QUIET,
@@ -1809,6 +1812,29 @@ fn a_learned_skill_survives_sessions_and_is_private_to_its_owner() {
             .text_content()
             .contains("check-invoices")
     );
+    let registry = tool_registry(&f, &[SKILLS]);
+    for (owner, visible) in [
+        (f.id().scope(), true),
+        (peer.scope(), false),
+        (OwnerId::Personal, false),
+    ] {
+        let values = block_on_io(registry.owner_data(owner));
+        let skills = &values.0[SKILLS];
+        assert_eq!(skills["commands"]["check-invoices"].is_string(), visible);
+        assert!(!skills.to_string().contains("dandelion"));
+        let page = block_on_io(registry.page(
+            SKILLS,
+            "library",
+            Scope::Owner(owner),
+            &Default::default(),
+            false,
+            &Default::default(),
+        ))
+        .value()
+        .to_string();
+        assert!(page.contains("Skills"), "{page}");
+        assert_eq!(page.contains("check-invoices"), visible, "{page}");
+    }
 }
 
 #[cfg(unix)]

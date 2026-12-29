@@ -801,14 +801,19 @@ fn prompts_are_commands_that_fill_the_composer() {
     let plugin = registry.get(NAME).unwrap();
     let global = heiko_ui_plugin::PluginValue::typed(servers());
     let empty = heiko_ui_plugin::PluginValue::typed(Servers::default());
-    let commands = plugin.commands(&global);
+    let commands =
+        plugin.commands(&global, heiko_ui_plugin::OwnerId::Personal, None);
     let prompt = commands
         .iter()
         .find(|command| command.name == "mcp__git__commit_message")
         .expect("the prompt's command");
     assert_eq!(prompt.args, "changes=… [style=…]");
     assert_eq!(prompt.hint, "Writes a commit message.");
-    assert!(plugin.commands(&empty).is_empty());
+    assert!(
+        plugin
+            .commands(&empty, heiko_ui_plugin::OwnerId::Personal, None)
+            .is_empty()
+    );
 
     let (ui, asked) = window_ui();
     let handle = {
