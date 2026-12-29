@@ -3,7 +3,7 @@
 
 use heiko_ui_plugin::{
     agents::work::PublishedChange,
-    forge::{Forge, MergeMethod, PullState, PullStatus, RepositoryName},
+    forge::{MergeMethod, PullState, PullStatus, RepositoryName},
     points::{IssuePr, IssuePrState},
     pr_draft::{PR_DRAFT, PrDraftInput},
     vcs::{MissingReplayBase, PreparedPush, Replayed, local_bookmark},
@@ -71,14 +71,16 @@ fn is_push_refused(error: &anyhow::Error) -> bool {
 
 async fn deliver(
     vcs: &dyn Repository,
-    forge: &dyn Forge,
-    repo: &RepositoryName,
+    source: &CloneTarget,
     push: PreparedPush,
 ) -> anyhow::Result<()> {
-    let remote = forge.remote(repo).await?;
+    let remote = source.forge.remote(&source.remote).await?;
     match vcs.push_branch(remote, push).await {
         Err(error) if is_push_refused(&error) => {
-            anyhow::bail!("{}", forge.push_refused(repo.as_str()).await)
+            anyhow::bail!(
+                "{}",
+                source.forge.push_refused(source.remote.as_str()).await
+            )
         }
         outcome => outcome,
     }
@@ -86,13 +88,15 @@ async fn deliver(
 
 async fn replay(
     vcs: &dyn Repository,
-    forge: &dyn Forge,
-    remote: &RepositoryName,
+    source: &CloneTarget,
     run: &RunId,
 ) -> anyhow::Result<(String, Replayed)> {
-    vcs.update(forge.remote(remote).await?).await.map_err(|e| {
-        anyhow::anyhow!("Could not fetch upstream for {remote}: {e:#}")
-    })?;
+    let remote = &source.remote;
+    vcs.update(source.forge.remote(remote).await?)
+        .await
+        .map_err(|e| {
+            anyhow::anyhow!("Could not fetch upstream for {remote}: {e:#}")
+        })?;
     let base = vcs.trunk_name().await?;
     anyhow::ensure!(
         vcs.has_upstream().await?,
@@ -129,6 +133,14 @@ async fn published_all(
     Ok(!vcs.has_local_edits(run).await?
         && vcs.run_head(run).await?.as_ref()
             == Some(&pull.published.source.tip))
+}
+
+impl CloneTarget {
+    async fn status(&self, pull: &Tracked) -> anyhow::Result<PullStatus> {
+        self.forge
+            .pull_status(self.remote.as_str(), pull.number())
+            .await
+    }
 }
 
 impl Host {
@@ -271,13 +283,14 @@ impl Host {
         &self,
         run: &RunId,
         repo: &RepositoryName,
-    ) -> anyhow::Result<Arc<dyn Repository>> {
+    ) -> anyhow::Result<(Listed, CloneTarget)> {
         let slot = self.checkout_for(run).await?;
+        let target = self.clone_target(&slot)?;
         anyhow::ensure!(
-            slot.source.forge() == Some(repo),
+            &target.remote == repo,
             "The checkout no longer points at {repo}"
         );
-        self.repository(&slot).await
+        Ok((slot, target))
     }
 
     pub(super) fn review_changed(&self, run: &RunId) {
@@ -306,7 +319,11 @@ impl Host {
         self.run_table()
             .iter()
             .filter_map(|(_, entry)| entry.publication.as_deref()?.tracked())
-            .filter(|pull| &pull.proposal.repo == repo && pull.live())
+            .filter(|pull| {
+                pull.proposal.label == slot.name
+                    && &pull.proposal.repo == repo
+                    && pull.live()
+            })
             .count() as u32
     }
 
@@ -365,18 +382,17 @@ impl Host {
             .as_ref()
             .map(|h| h.title.clone())
             .filter(|t| !t.trim().is_empty());
-        let proposal = if let Some(remote) = slot.source.forge() {
-            let forge = self.forge().ok_or_else(no_forge)?;
+        let proposal = if let RepoSource::Clone(origin) = &slot.source {
+            let source = self.clone_target(&slot)?;
             let (base, replayed) =
-                replay(repository.as_ref(), forge.as_ref(), remote, run)
-                    .await?;
+                replay(repository.as_ref(), &source, run).await?;
             let issue_id = issue_head.as_ref().map(|h| h.id.clone());
             let commits = replayed.commits;
-            let repo = remote.to_string();
+            let repo = source.remote.to_string();
             let closes = issue_head
                 .iter()
                 .flat_map(|head| &head.github_issues)
-                .filter(|gh| gh.repo == repo)
+                .filter(|gh| origin.github().is_some() && gh.repo == repo)
                 .map(|gh| format!("{}#{}", gh.repo, gh.number))
                 .collect();
             let drafter = self
@@ -412,7 +428,7 @@ impl Host {
             Publication::Prepared(Proposal {
                 id: DraftId::fresh(),
                 label: slot.name,
-                repo: remote.clone(),
+                repo: source.remote,
                 branch,
                 base,
                 onto: replayed.onto,
@@ -476,12 +492,21 @@ impl Host {
             (Publication::Pushing(job), Publish::Reconcile(id))
                 if id == job.proposal.id =>
             {
-                return self.push_submission(&claim, job.clone()).await;
+                let (slot, target) =
+                    self.source_for(run, &job.proposal.repo).await?;
+                let vcs = self.repository(&slot).await?;
+                return self
+                    .push_submission(&claim, job.clone(), &target, vcs.as_ref())
+                    .await;
             }
             (Publication::Opening(job), Publish::Reconcile(id))
                 if id == job.proposal.id =>
             {
-                return self.open_submission(&claim, job.clone(), true).await;
+                let (_, target) =
+                    self.source_for(run, &job.proposal.repo).await?;
+                return self
+                    .open_submission(&claim, job.clone(), &target, true)
+                    .await;
             }
             (Publication::Local(local), Publish::Bookmark(id))
                 if local.id == id =>
@@ -504,14 +529,13 @@ impl Host {
             }
             _ => anyhow::bail!("The reviewed draft is no longer current."),
         };
-        let vcs = self.source_for(run, &plan.repo).await?;
+        let (slot, source) = self.source_for(run, &plan.repo).await?;
+        let vcs = self.repository(&slot).await?;
         anyhow::ensure!(
             !vcs.has_local_edits(run).await?,
             "{run} has uncommitted local edits"
         );
-        let forge = self.forge().ok_or_else(no_forge)?;
-        let (base, replayed) =
-            replay(vcs.as_ref(), forge.as_ref(), &plan.repo, run).await?;
+        let (base, replayed) = replay(vcs.as_ref(), &source, run).await?;
         anyhow::ensure!(
             replayed.source.tip == plan.revision
                 && plan.base == base
@@ -533,37 +557,33 @@ impl Host {
             reviewers: edits.reviewers,
         };
         self.report(run, Publication::Pushing(job.clone())).await?;
-        self.push_submission(&claim, job).await
+        self.push_submission(&claim, job, &source, vcs.as_ref())
+            .await
     }
 
     async fn push_submission(
         &self,
         claim: &Claim,
         job: Submission,
+        source: &CloneTarget,
+        vcs: &dyn Repository,
     ) -> anyhow::Result<ChangeReview> {
         let run = &claim.run;
-        let vcs = self.source_for(run, &job.proposal.repo).await?;
-        let forge = self.forge().ok_or_else(no_forge)?;
-        deliver(
-            vcs.as_ref(),
-            forge.as_ref(),
-            &job.proposal.repo,
-            job.target.push.clone(),
-        )
-        .await?;
+        deliver(vcs, source, job.target.push.clone()).await?;
         self.checkpoint(run, Publication::Opening(job.clone()))
             .await?;
-        self.open_submission(claim, job, false).await
+        self.open_submission(claim, job, source, false).await
     }
 
     async fn open_submission(
         &self,
         claim: &Claim,
         job: Submission,
+        source: &CloneTarget,
         recover: bool,
     ) -> anyhow::Result<ChangeReview> {
         let run = &claim.run;
-        let forge = self.forge().ok_or_else(no_forge)?;
+        let forge = &source.forge;
         let request = job.request();
         let existing = if recover {
             forge.find_pull(&request).await?
@@ -586,7 +606,7 @@ impl Host {
             job.opened(opened)
         };
         if tracked.state() == PullState::Merged {
-            return self.finish_review(claim, tracked).await;
+            return self.finish_review(claim, tracked, source).await;
         }
         self.report(run, Publication::Tracked(tracked)).await
     }
@@ -595,12 +615,12 @@ impl Host {
         &self,
         run: &RunId,
         vcs: &dyn Repository,
+        source: &CloneTarget,
         pull: &Tracked,
     ) -> anyhow::Result<Option<Published>> {
         let replayed = match vcs.replay_run(run, Some(pull.after())).await {
             Err(error) if error.is::<MissingReplayBase>() => {
-                let slot = self.checkout_for(run).await?;
-                self.update_listed(&slot).await?;
+                source.fetch(vcs).await?;
                 vcs.replay_run(run, Some(pull.after())).await?
             }
             result => result?,
@@ -639,7 +659,8 @@ impl Host {
         pending: Option<&Published>,
         reviewed: Option<&str>,
     ) -> anyhow::Result<Option<ChangeReview>> {
-        let vcs = self.source_for(run, &pull.proposal.repo).await?;
+        let (slot, source) = self.source_for(run, &pull.proposal.repo).await?;
+        let vcs = self.repository(&slot).await?;
         if let Some(revision) = reviewed {
             anyhow::ensure!(
                 !revision.is_empty()
@@ -648,7 +669,7 @@ impl Host {
                     && !vcs.has_local_edits(run).await?,
                 "The local change differs from the reviewed revision."
             );
-            let status = self.status(pull).await?;
+            let status = source.status(pull).await?;
             anyhow::ensure!(
                 matches!(status.state, PullState::Open | PullState::Draft)
                     && status.head_sha == pull.head(),
@@ -664,7 +685,7 @@ impl Host {
         let target = if let Some(target) = pending {
             target.clone()
         } else {
-            match self.prepare_update(run, vcs.as_ref(), &pull).await {
+            match self.prepare_update(run, vcs.as_ref(), &source, &pull).await {
                 Ok(None) => {
                     if pull.push_error.take().is_some() {
                         self.report(run, Publication::Tracked(pull)).await?;
@@ -695,12 +716,8 @@ impl Host {
                 }
             }
         };
-        let forge = self.forge().ok_or_else(no_forge)?;
         let push = target.push.clone();
-        if let Err(error) =
-            deliver(vcs.as_ref(), forge.as_ref(), &pull.proposal.repo, push)
-                .await
-        {
+        if let Err(error) = deliver(vcs.as_ref(), &source, push).await {
             pull.push_error = Some(format!("{error:#}"));
             self.report(
                 run,
@@ -718,13 +735,6 @@ impl Host {
         Ok(Some(view))
     }
 
-    async fn status(&self, pull: &Tracked) -> anyhow::Result<PullStatus> {
-        self.forge()
-            .ok_or_else(no_forge)?
-            .pull_status(pull.proposal.repo.as_str(), pull.number())
-            .await
-    }
-
     pub async fn refresh_review(
         &self,
         run: &RunId,
@@ -735,7 +745,8 @@ impl Host {
         let Some(pull) = snapshot.tracked() else {
             return Ok(None);
         };
-        let observed = self.status(pull).await;
+        let (_, source) = self.source_for(run, &pull.proposal.repo).await?;
+        let observed = source.status(pull).await;
         let lock = self.shipping_lock(run);
         let _guard = lock.lock().await;
         let current = self.publication(run);
@@ -768,7 +779,7 @@ impl Host {
             let Some(claim) = self.try_claim(run) else {
                 return Ok(Some(snapshot.view()));
             };
-            return self.finish_review(&claim, pull).await.map(Some);
+            return self.finish_review(&claim, pull, &source).await.map(Some);
         }
         let state = match pending {
             Some(next) => Publication::Updating {
@@ -808,16 +819,17 @@ impl Host {
             pull.state() == PullState::Open,
             "The pull request is closed or still a draft"
         );
-        let vcs = self.source_for(run, &pull.proposal.repo).await?;
+        let (slot, source) = self.source_for(run, &pull.proposal.repo).await?;
+        let vcs = self.repository(&slot).await?;
         anyhow::ensure!(
             published_all(vcs.as_ref(), run, pull).await?,
             "Push the local changes before merging {run}"
         );
         let mut pull = pull.clone();
-        let status = self.status(&pull).await?;
+        let status = source.status(&pull).await?;
         if status.state == PullState::Merged {
             pull.observe(status);
-            return self.finish_review(&claim, pull).await;
+            return self.finish_review(&claim, pull, &source).await;
         }
         anyhow::ensure!(
             status.head_sha == pull.head(),
@@ -829,10 +841,10 @@ impl Host {
             self.report(run, ready).await?;
             anyhow::bail!("Pull request is not ready to merge");
         }
-        let forge = self.forge().ok_or_else(no_forge)?;
         self.checkpoint(run, Publication::Merging(pull.clone()))
             .await?;
-        let reply = forge
+        let reply = source
+            .forge
             .merge_pull(
                 pull.proposal.repo.as_str(),
                 pull.number(),
@@ -842,7 +854,7 @@ impl Host {
             .await;
         // A lost response can have succeeded. The intent stays durable if
         // the confirming read fails as well.
-        let status = self.status(&pull).await?;
+        let status = source.status(&pull).await?;
         pull.observe(status);
         if pull.state() != PullState::Merged {
             self.report(run, Publication::Tracked(pull)).await?;
@@ -851,13 +863,14 @@ impl Host {
                 "The forge has not confirmed the merge. Refresh before retrying."
             );
         }
-        self.finish_review(&claim, pull).await
+        self.finish_review(&claim, pull, &source).await
     }
 
     async fn finish_review(
         &self,
         claim: &Claim,
         pull: Tracked,
+        source: &CloneTarget,
     ) -> anyhow::Result<ChangeReview> {
         let run = &claim.run;
         let slot = self.checkout_for(run).await?;
@@ -870,7 +883,7 @@ impl Host {
         };
         let view = self.report(run, state).await?;
         // The remote result and any unpushed files survive a fetch outage.
-        if let Err(error) = self.update_listed(&slot).await {
+        if let Err(error) = source.fetch(vcs.as_ref()).await {
             eprintln!(
                 "Could not refresh {} after merging: {error:#}",
                 slot.name

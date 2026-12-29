@@ -515,21 +515,29 @@ impl Host {
         if let Some(error) = self.local_has_no_remote(name) {
             return Err(error);
         }
-        let forge = self.forge().ok_or_else(no_forge)?;
-        let full_name = slot.source.forge().ok_or_else(|| {
-            anyhow::anyhow!("{name} was not cloned from {}", forge.name())
-        })?;
-        // Signed in, fetch with the forge's token (even if the account display
-        // name has not been cached yet); signed out, fetch anonymously so
-        // public repositories still update.
-        let remote = match forge.remote(full_name).await {
-            Ok(remote) => remote,
-            Err(_) => Remote {
-                url: forge.clone_url(full_name),
-                token: None,
-            },
+        let target = self.clone_target(slot)?;
+        target.fetch(self.repository(slot).await?.as_ref()).await
+    }
+
+    /// Keep this exact provider for all steps of a single remote operation.
+    pub(super) fn clone_target(
+        &self,
+        slot: &Listed,
+    ) -> anyhow::Result<CloneTarget> {
+        let RepoSource::Clone(origin) = &slot.source else {
+            anyhow::bail!("{} was not cloned from a forge", slot.name);
         };
-        self.repository(slot).await?.update(remote).await
+        let forge = self.forge().ok_or_else(no_forge)?;
+        anyhow::ensure!(
+            forge.id()? == origin.forge,
+            "Switch back to {} to work with {}.",
+            origin.forge.as_str(),
+            origin.remote,
+        );
+        Ok(CloneTarget {
+            forge,
+            remote: origin.remote.clone(),
+        })
     }
 
     /// Whether the listed repository `name` is a local one, worked in
@@ -604,5 +612,29 @@ impl Host {
     ) -> anyhow::Result<()> {
         self.edit_catalog(move |catalog| catalog.list.hide(&id, registration))
             .await
+    }
+}
+
+/// A repository name is meaningful only on the forge it came from.
+pub(super) struct CloneTarget {
+    pub(super) forge: Arc<dyn heiko_ui_plugin::forge::Forge>,
+    pub(super) remote: heiko_ui_plugin::forge::RepositoryName,
+}
+
+impl CloneTarget {
+    pub(super) async fn fetch(
+        &self,
+        vcs: &dyn Repository,
+    ) -> anyhow::Result<Updated> {
+        // Public clones can still fetch anonymously while signed out.
+        let remote =
+            self.forge
+                .remote(&self.remote)
+                .await
+                .unwrap_or_else(|_| Remote {
+                    url: self.forge.clone_url(&self.remote),
+                    token: None,
+                });
+        vcs.update(remote).await
     }
 }

@@ -98,7 +98,7 @@ fn queue_repo_commit(
 }
 
 struct PrShippingMachine {
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
     data: tempfile::TempDir,
     upstream: PathBuf,
     destination: Destination,
@@ -192,7 +192,7 @@ impl PrShippingMachine {
             .unwrap();
         finish_run(&host, &mut events, &run.id);
         Self {
-            _root: root,
+            root,
             data,
             upstream,
             destination,
@@ -263,6 +263,11 @@ impl PrShippingMachine {
         ))
     }
 
+    fn select_forge(&mut self, forge: &Arc<FakeForge>) {
+        self.forge.clone_from(forge);
+        self.host = Some(self.host.take().unwrap().with_forge(forge.clone()));
+    }
+
     fn restart_and_restore(&mut self) -> Vec<(RunId, ChangeReview)> {
         self.host.take();
         let (reopened, events) =
@@ -294,6 +299,67 @@ impl PrShippingMachine {
         );
         assert_eq!(self.forge.pulls().len(), 1);
     }
+}
+
+#[test]
+fn publication_stays_with_the_original_forge_across_switches_and_restarts() {
+    let mut m = PrShippingMachine::new();
+    let run = m.run.clone();
+    commit_file(&mut m, "one.txt", "one\n");
+    let draft = m.prepare(&run);
+    let github = m.forge.clone();
+    // Even the same URL, full name and Git history cannot stand in for
+    // the provider the person selected when cloning the checkout.
+    let other = Arc::new(
+        FakeForge::at(format!("file://{}", m.root.path().display()))
+            .signed_in("cfcosta")
+            .with_id("another"),
+    );
+    m.select_forge(&other);
+    let host = m.host();
+    let second = host.block_on(host.clone_from_forge("cfcosta/api")).unwrap();
+    let before = other.asked();
+    assert!(host.block_on(host.update_repo(m.name)).is_err());
+    assert!(host.block_on(host.prepare_review(&run)).is_err());
+    assert!(m.try_ship(&run, &draft, false, true).is_err());
+    assert_eq!(other.asked(), before);
+    assert_eq!(host.review(&run).unwrap(), draft);
+
+    m.select_forge(&github);
+    github.lose_next_open_reply();
+    assert!(m.try_ship(&run, &draft, false, true).is_err());
+    m.select_forge(&other);
+    let pending = m.restart_and_restore().remove(0).1;
+    assert!(m.try_ship(&run, &pending, false, true).is_err());
+    assert_eq!(other.asked(), before);
+
+    m.select_forge(&github);
+    let tracked = m.try_ship(&run, &pending, false, true).unwrap();
+    m.check_open();
+    m.select_forge(&other);
+    let host = m.host();
+    let catalog = host.block_on(host.catalog());
+    assert_eq!(catalog.repo(&second.name).unwrap().open_prs, 0);
+    assert_eq!(catalog.repo(m.name).unwrap().open_prs, 1);
+    assert!(host.block_on(host.refresh_review(&run)).is_err());
+    assert!(m.try_merge(&run).is_err());
+    commit_file(&mut m, "two.txt", "two\n");
+    let host = m.host();
+    assert!(host.block_on(host.push_later_commits(&run)).is_err());
+    assert!(
+        host.block_on(host.publish(&run, manual_update(&m)))
+            .is_err()
+    );
+    assert_eq!(other.asked(), before);
+    assert_eq!(host.review(&run).unwrap(), tracked);
+
+    m.select_forge(&github);
+    assert!(
+        m.host()
+            .block_on(m.host().push_later_commits(&run))
+            .unwrap()
+    );
+    m.check_open();
 }
 
 /// Every generated sequence begins with a real published branch. Check

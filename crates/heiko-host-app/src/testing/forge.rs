@@ -110,6 +110,7 @@ impl Gate {
 
 /// A fake GitHub whose repositories are `<web>/<owner>/<name>.git`.
 pub struct FakeForge {
+    id: ForgeId,
     web: String,
     user: Mutex<Option<String>>,
     /// Whether the sign-in can push to each repository.
@@ -134,6 +135,7 @@ impl FakeForge {
     /// is one, can push to them.
     pub fn at(web: impl Into<String>) -> Self {
         Self {
+            id: ForgeId::try_from("github".to_owned()).unwrap(),
             web: web.into(),
             user: Mutex::new(None),
             push: true,
@@ -147,6 +149,12 @@ impl FakeForge {
             drop_reply: Default::default(),
             drop_merge_reply: Default::default(),
         }
+    }
+
+    #[allow(dead_code)]
+    pub fn with_id(mut self, id: &str) -> Self {
+        self.id = ForgeId::try_from(id.to_owned()).unwrap();
+        self
     }
 
     /// Injects a one-shot failure on the next `open_pull` for `full_name`.
@@ -369,7 +377,7 @@ impl Forge for FakeForge {
     }
 
     fn id(&self) -> anyhow::Result<ForgeId> {
-        Ok(ForgeId::try_from("github".to_owned()).unwrap())
+        Ok(self.id.clone())
     }
 
     fn clone_url(&self, full_name: &RepositoryName) -> String {
