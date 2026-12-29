@@ -128,6 +128,18 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
         })
     }
 
+    fn admit_change(
+        &self,
+        agent: crate::AgentId,
+    ) -> heiko_ui_plugin::registry::HostFuture<'_, anyhow::Result<()>> {
+        Box::pin(async move {
+            self.upgrade()
+                .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?
+                .admit_change(agent)
+                .await
+        })
+    }
+
     fn home(&self, actor: crate::AgentId) -> Option<std::path::PathBuf> {
         self.upgrade()?.roster().home(actor)
     }

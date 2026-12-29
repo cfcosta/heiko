@@ -12,6 +12,7 @@ use heiko_ui_plugin::{
     Services,
     SettingsEdit,
     UnscopedHostCx,
+    agents::work::{Tracker, Update},
     services::names,
 };
 use serde_json::Value;
@@ -31,7 +32,58 @@ impl Host {
         fills.picks_from(&self.ui_state());
         *self.slots.lock().expect("not poisoned") = fills;
         let cx = self.host_cx();
-        self.setting_up(hosted::resume(&self.hosted, &cx));
+        self.setting_up(async {
+            hosted::resume(&self.hosted, &cx).await;
+            self.restore_assignments().await;
+        });
+    }
+
+    /// A first input can be durable before TurnStart reaches the tracker.
+    /// Include earlier interruptions in case recovery itself was cut off.
+    async fn restore_assignments(&self) {
+        let Some(tracker) = self.tracker() else {
+            return;
+        };
+        let runs = match self.store.retained_runs().await {
+            Ok(runs) => runs,
+            Err(error) => {
+                eprintln!("Cannot check interrupted assignments: {error}");
+                return;
+            }
+        };
+        for row in runs {
+            if row.origin.is_none()
+                || row.completion != Some(Completion::Interrupted {})
+            {
+                continue;
+            }
+            if let Err(error) =
+                self.restore_assignment(tracker.as_ref(), &row).await
+            {
+                eprintln!("Cannot restore {}'s assignment: {error:#}", row.id);
+            }
+        }
+    }
+
+    async fn restore_assignment(
+        &self,
+        tracker: &dyn Tracker,
+        row: &heiko_store::RunRecord,
+    ) -> anyhow::Result<()> {
+        let record = HostRecord::for_run(&self.store, row).await?;
+        let Some(issue) = record.issue else {
+            return Ok(());
+        };
+        let run = RunId(row.id.as_str().into());
+        let owner = &record.origin.owner;
+        if let Some(head) = tracker.lookup(owner, &issue).await?
+            && !head.runs.contains(&run)
+        {
+            tracker
+                .record(owner, Update::Assigned { run, issue })
+                .await?;
+        }
+        Ok(())
     }
 
     /// The jobs the host keeps for plugins (ADR 0044), reading the

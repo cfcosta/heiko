@@ -10,6 +10,7 @@ use heiko_agent::{
 use heiko_ai::message::{Message, Usage};
 use heiko_decide::Decider;
 use heiko_luau::{ToolCall as ScriptCall, ToolReply};
+use heiko_ui_plugin::{Conversations, agents::AgentId};
 use serde_json::{Value, json};
 
 use super::{Dispatch, mailbox::Asks};
@@ -24,6 +25,23 @@ pub(super) struct ToolReach {
     pub(super) run: RunReach,
 }
 
+impl ToolReach {
+    fn inbox(&self) -> Result<(AgentId, &dyn Conversations), String> {
+        let actor = self
+            .run
+            .place
+            .actor()
+            .ok_or("Only a named agent can use cmd.agents")?;
+        let chats = self
+            .run
+            .dispatch
+            .as_ref()
+            .and_then(|dispatch| dispatch.chats.as_deref())
+            .ok_or("Checkout work is unavailable")?;
+        Ok((actor.id, chats))
+    }
+}
+
 #[async_trait]
 impl Reach for ToolReach {
     async fn call(&self, call: ScriptCall) -> Result<ToolReply, String> {
@@ -33,6 +51,28 @@ impl Reach for ToolReach {
             return files.call(&call.name, &call.args).await;
         }
         match call.name.as_str() {
+            "agents_repositories" => {
+                let (agent, chats) = self.inbox()?;
+                crate::agents_bridge::repositories(&call.args)?;
+                let repositories = chats
+                    .agent_repositories(agent, self.ctx.run.clone())
+                    .await
+                    .map_err(|error| format!("{error:#}"))?;
+                return Ok(ToolReply::success(
+                    json!({"repositories": repositories}),
+                ));
+            }
+            "agents_change" => {
+                let (agent, chats) = self.inbox()?;
+                let change = crate::agents_bridge::change(call.args)?;
+                let run = chats
+                    .agent_change(agent, self.ctx.run.clone(), change.clone())
+                    .await
+                    .map_err(|error| format!("{error:#}"))?;
+                return Ok(ToolReply::success(json!({
+                    "run": run, "issue": change.issue, "repository": change.repository,
+                })));
+            }
             "allow" => {
                 use crate::Outcome;
                 let ask = crate::chats::AllowRequest::parse(&call.args)?;

@@ -756,6 +756,8 @@ local AGENT_DEFAULTS = {
 	ask = function() return { id = "ask_1" } end,
 	waiting = function() return array({}) end,
 	peers = function() return array({}) end,
+	repositories = function() return { repositories = array({}) } end,
+	change = function() error("Supply the change handler for this test") end,
 	send = function() return { ok = true } end,
 	handoff = function() return { recipient = "peer", status = { kind = "queued" } } end,
 	receipt = function() error("No such handoff") end,
@@ -1034,7 +1036,10 @@ function test.run(spec)
 	end
 	if uses.agents then
 		for method, default_fn in pairs(AGENT_DEFAULTS) do
-			fakes["agents_" .. method] = function(args)
+			fakes["agents_" .. method] = function(args, site)
+				if (method == "repositories" or method == "change") and (site ~= "tool" or owner == "personal") then
+					error("Checkout work requires a named agent tool call", 0)
+				end
 				table.insert(agents_asked, { method = method, args = args })
 				return call_spec(spec.agents and spec.agents[method], args, default_fn)
 			end
@@ -1126,7 +1131,7 @@ function test.run(spec)
 	end
 	local function actor_for(site)
 		if site == "job" then return actor_of("job_state") end
-		if site == "action" or site == "turn" then return actor_of("state") end
+		if site == "action" or site == "turn" or site == "tool" then return actor_of("state") end
 		return heiko._actor(plugin, {})
 	end
 	local function environment(site, call)
@@ -1135,7 +1140,7 @@ function test.run(spec)
 			decide = spec.decide ~= nil,
 		}
 		if has_owner(site) then env.owner = run.data.owner end
-		if site == "turn" then
+		if site == "turn" or site == "tool" then
 			env.run = table.clone(run.data.run)
 			env.run.call = call
 		elseif site == "action" then
@@ -1211,19 +1216,19 @@ function test.run(spec)
 	end
 	function run:tool(name, args, call_id)
 		local tool = need((plugin.tools or {})[name], "tool " .. name)
-		return unwrap_reply(call_in("turn", tool.call, args or {}, call_id or "call_1"))
+		return unwrap_reply(call_in("tool", tool.call, args or {}, call_id or "call_1"))
 	end
 	function run:begin_tool(name, args, call_id)
 		local tool = need((plugin.tools or {})[name], "tool " .. name)
 		local actor = actor_of("state")
-		local env = environment("turn", call_id or "call_1")
+		local env = environment("tool", call_id or "call_1")
 		next_id += 1
 		local id = "h" .. next_id
 		local handle = { id = id, done = false }
 		local function take_step(msg)
 			local before = deep_copy(actor.model)
 			local step = actor.deliver(msg)
-			after(actor, before, step, id, "turn")
+			after(actor, before, step, id, "tool")
 			handle.waits = step.waits[id]
 			if step.ended[id] ~= nil then
 				handle.done = true

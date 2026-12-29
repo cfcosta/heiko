@@ -961,7 +961,7 @@ impl Host {
         let tag = RunTag {
             issue: issue.clone(),
             activation: target.activation(plan.clone()),
-            tracking,
+            tracking: tracking.clone(),
         };
         let agent = for_model(
             self.base_agent().instructions(instructions),
@@ -981,6 +981,7 @@ impl Host {
         };
         let agent = registered.with_tools(agent, &run, plugins).await?;
         Ok(entering::Built {
+            tracking,
             agent,
             run,
             workspace: dir,
@@ -1024,7 +1025,11 @@ impl Host {
         let checkout =
             checkout.map(|id| self.acquire(*owner, id)).transpose()?;
         let target = self.target(*owner, checkout)?;
-        self.start_session(prompt.into(), choice, target, issue)
+        let assignment = match issue {
+            Some(issue) => Some(self.open_issue(*owner, issue).await?),
+            None => None,
+        };
+        self.start_session(prompt.into(), choice, target, assignment)
             .await
     }
 
@@ -1083,11 +1088,9 @@ impl Host {
         prompt: Prompt,
         choice: &ModelChoice,
         target: entering::Target,
-        issue: Option<IssueId>,
+        assignment: Option<issues::OpeningIssue>,
     ) -> anyhow::Result<RunView> {
-        if let Some(issue) = &issue {
-            self.ensure_issue_in(&target.origin().owner, issue).await?;
-        }
+        let issue = assignment.as_ref().map(|claim| claim.id.clone());
         uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
         let choice = &self.models().fit(choice.clone());
         let session = NewSession::owned(target.origin());
@@ -1105,6 +1108,13 @@ impl Host {
         if let Err(error) = started.stored().await {
             self.take_unshown(&id);
             return Err(error);
+        }
+        if let Err(error) = built.tracking.notify(&id).await {
+            // The input is durable. The first turn or its replay can repair the projection.
+            eprintln!(
+                "{}'s tracker could not record its assignment: {error}",
+                id.0
+            );
         }
         Ok(built.view(id, &prompt))
     }

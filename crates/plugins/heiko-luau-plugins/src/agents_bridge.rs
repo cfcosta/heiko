@@ -1,10 +1,32 @@
 //! Typed commands gated by `uses.agents`. The run supplies the actor.
 
-use heiko_ui_plugin::agents::{Actor, AgentsControl, Command};
+use heiko_ui_plugin::agents::{
+    Actor,
+    AgentsControl,
+    Command,
+    work::StartChange,
+};
 use serde_json::{Value, json};
 
 pub fn handles(name: &str) -> bool {
     name.starts_with("agents_")
+}
+
+// Checkout requests require the live tool context. They never enter
+// the shared command enum used by lifecycle hooks.
+pub(crate) fn repositories(args: &Value) -> Result<(), String> {
+    if args.as_object().is_some_and(serde_json::Map::is_empty) {
+        Ok(())
+    } else {
+        Err("cmd.agents.repositories takes no arguments".into())
+    }
+}
+
+pub(crate) fn change(args: Value) -> Result<StartChange, String> {
+    if !args.is_object() {
+        return Err("cmd.agents.change expects an issue and repository".into());
+    }
+    serde_json::from_value(args).map_err(|e| format!("cmd.agents.change: {e}"))
 }
 
 fn parse(name: &str, args: &Value) -> Result<Command, String> {
@@ -31,6 +53,23 @@ pub async fn call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkout_requests_are_tool_only_and_cannot_choose_a_caller() {
+        let request = json!({"issue":"is-1","repository":"repo-a"});
+        assert!(parse("agents_repositories", &json!({})).is_err());
+        assert!(parse("agents_change", &request).is_err());
+        assert!(repositories(&json!({})).is_ok());
+        assert!(repositories(&json!({"agent":"other"})).is_err());
+        assert!(repositories(&json!([])).is_err());
+        assert!(change(request.clone()).is_ok());
+        for field in ["agent", "inbox", "run"] {
+            let mut forged = request.clone();
+            forged[field] = json!("other");
+            assert!(change(forged).is_err());
+        }
+        assert!(change(json!(["is-1", "repo-a"])).is_err());
+    }
 
     #[test]
     fn plugins_cannot_choose_their_sender_or_edit_a_peers_inbox() {

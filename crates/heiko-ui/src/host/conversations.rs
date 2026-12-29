@@ -1,7 +1,16 @@
 //! Conversations requested by host plugins. All starts go through
 //! the same host driver so that every interface sees the new session.
 
-use heiko_ui_plugin::{Conversations, Turn, Waking, registry::HostFuture};
+use heiko_ui_plugin::{
+    Conversations,
+    Turn,
+    Waking,
+    agents::{
+        AgentId,
+        work::{Repository as AgentRepository, StartChange},
+    },
+    registry::HostFuture,
+};
 use tokio::sync::oneshot;
 
 use super::*;
@@ -23,11 +32,13 @@ pub(super) enum Ask {
         text: String,
         done: oneshot::Sender<anyhow::Result<Waking>>,
     },
-    /// A new conversation in the requesting plugin’s scope.
+    Repositories {
+        agent: AgentId,
+        inbox: RunId,
+        done: oneshot::Sender<anyhow::Result<Vec<AgentRepository>>>,
+    },
     Start {
-        owner: OwnerId,
-        text: String,
-        issue: Option<IssueId>,
+        opening: Opening,
         done: oneshot::Sender<anyhow::Result<RunId>>,
     },
     Steer {
@@ -36,6 +47,49 @@ pub(super) enum Ask {
         prompt: heiko_agent::agent::Prompt,
         done: oneshot::Sender<anyhow::Result<()>>,
     },
+}
+
+pub(super) enum Opening {
+    Conversation {
+        owner: OwnerId,
+        text: String,
+        issue: Option<IssueId>,
+    },
+    Change {
+        agent: AgentId,
+        inbox: RunId,
+        change: StartChange,
+    },
+}
+
+pub(super) enum Opened {
+    Existing(RunId),
+    Started(Box<RunView>, String),
+}
+
+impl Opening {
+    pub(super) async fn start(self, host: &Host) -> anyhow::Result<Opened> {
+        match self {
+            Self::Conversation { owner, text, issue } => {
+                let model = host.conversation_choice(owner, None)?;
+                let view = host
+                    .start_scoped(
+                        Prompt::heiko(text.clone()),
+                        &model,
+                        &owner,
+                        None,
+                        issue,
+                    )
+                    .await?;
+                Ok(Opened::Started(Box::new(view), text))
+            }
+            Self::Change {
+                agent,
+                inbox,
+                change,
+            } => host.issue_change(agent, inbox, change).await,
+        }
+    }
 }
 
 /// [`Conversations`] on this host.
@@ -129,6 +183,30 @@ impl Conversations for HostConversations {
         })
     }
 
+    fn agent_repositories(
+        &self,
+        agent: AgentId,
+        inbox: RunId,
+    ) -> HostFuture<'_, anyhow::Result<Vec<AgentRepository>>> {
+        self.ask(move |done| Ask::Repositories { agent, inbox, done })
+    }
+
+    fn agent_change(
+        &self,
+        agent: AgentId,
+        inbox: RunId,
+        change: StartChange,
+    ) -> HostFuture<'_, anyhow::Result<RunId>> {
+        self.ask(move |done| Ask::Start {
+            opening: Opening::Change {
+                agent,
+                inbox,
+                change,
+            },
+            done,
+        })
+    }
+
     fn start(
         &self,
         owner: OwnerId,
@@ -136,9 +214,7 @@ impl Conversations for HostConversations {
         issue: Option<IssueId>,
     ) -> HostFuture<'_, anyhow::Result<String>> {
         let started = self.ask(move |done| Ask::Start {
-            owner,
-            text,
-            issue,
+            opening: Opening::Conversation { owner, text, issue },
             done,
         });
         Box::pin(async move { Ok(started.await?.0.to_string()) })

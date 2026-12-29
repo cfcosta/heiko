@@ -352,7 +352,7 @@ local heiko = require("heiko")
 local cmd = heiko.cmd
 local function keep(update)
   heiko.give(cmd.store.put("event", update))
-  return "cannot-reassign"
+  return update.issue
 end
 return heiko.plugin({
   uses = { store = true },

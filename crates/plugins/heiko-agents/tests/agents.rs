@@ -687,6 +687,40 @@ fn a_stored_receipt_can_clear_the_inbox_while_turns_are_blocked() {
 }
 
 #[test]
+fn change_admission_checks_saved_pause_and_fresh_usage_against_the_local_cap() {
+    use heiko_ui_plugin::agents::AgentsControl;
+
+    let mut f = Fixture::new();
+    let agent = f.id();
+    f.configure(Settings {
+        daily_cap: 250_000,
+        ..Settings::default()
+    });
+    block_on_io(f.agents.act(Act::Pause { agent })).unwrap();
+    f.agents = f.restarted();
+    let control = f.agents.downgrade();
+    let admit = || block_on_io(control.admit_change(agent));
+    assert!(admit().is_err());
+    assert_eq!(f.agent().status, Status::Paused);
+
+    block_on_io(f.agents.act(Act::Resume { agent })).unwrap();
+    let charge = |tokens| {
+        f.host.charges.lock().unwrap().push((MONDAY_EIGHT, tokens));
+    };
+    charge(249_999);
+    admit().unwrap();
+    // The meter changes before the next tick refreshes the display.
+    charge(1);
+    assert!(admit().is_err());
+    assert_eq!(f.agent().status, Status::AtCap);
+
+    block_on_io(f.agents.act(f.allow_more())).unwrap();
+    admit().unwrap();
+    charge(250_000);
+    assert!(admit().is_err());
+}
+
+#[test]
 fn at_its_cap_it_waits_until_the_person_allows_more() {
     let f = Fixture::new();
     // What it used before the day began does not count.

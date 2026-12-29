@@ -120,9 +120,30 @@ pub(super) struct RunEntry {
 #[derive(Default)]
 pub(super) struct RunTable {
     entries: HashMap<RunId, RunEntry>,
+    openings: HashMap<
+        (super::OwnerId, super::IssueId),
+        std::sync::Weak<tokio::sync::Mutex<()>>,
+    >,
 }
 
 impl RunTable {
+    /// The UI, paired clients and an Inbox compete for the same local issue.
+    /// Unrelated issues proceed independently. No lock lives past the start.
+    pub(super) fn admission(
+        &mut self,
+        owner: super::OwnerId,
+        issue: &super::IssueId,
+    ) -> Arc<tokio::sync::Mutex<()>> {
+        self.openings.retain(|_, lock| lock.strong_count() != 0);
+        let slot = self.openings.entry((owner, issue.clone())).or_default();
+        if let Some(gate) = slot.upgrade() {
+            return gate;
+        }
+        let gate = Arc::default();
+        *slot = Arc::downgrade(&gate);
+        gate
+    }
+
     pub(super) fn get(&self, run: &RunId) -> Option<&RunEntry> {
         self.entries.get(run)
     }

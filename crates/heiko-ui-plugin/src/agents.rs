@@ -133,6 +133,15 @@ pub trait AgentsControl: Send + Sync {
         agent: AgentId,
     ) -> HostFuture<'_, anyhow::Result<Option<heiko_agent::tool::RunId>>>;
 
+    /// Background work uses the same pause and daily spending limit
+    /// as other autonomous turns. A read-only host grants no starts.
+    fn admit_change(
+        &self,
+        _agent: AgentId,
+    ) -> HostFuture<'_, anyhow::Result<()>> {
+        Box::pin(async { anyhow::bail!("Checkout work is unavailable") })
+    }
+
     /// An active registration's private workspace. Resolve from the session
     /// owner, never from a path supplied by a plugin.
     fn home(&self, actor: AgentId) -> Option<std::path::PathBuf>;

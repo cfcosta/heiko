@@ -489,6 +489,28 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { anyhow::bail!("This host wakes no chats") })
     }
 
+    /// The bridge supplies the real calling session. Only the owner's
+    /// active Inbox can select repositories for a new issue.
+    fn agent_repositories(
+        &self,
+        _agent: crate::agents::AgentId,
+        _inbox: RunId,
+    ) -> crate::registry::HostFuture<
+        '_,
+        anyhow::Result<Vec<crate::agents::work::Repository>>,
+    > {
+        Box::pin(async { anyhow::bail!("Checkout work is unavailable") })
+    }
+
+    fn agent_change(
+        &self,
+        _agent: crate::agents::AgentId,
+        _inbox: RunId,
+        _change: crate::agents::work::StartChange,
+    ) -> crate::registry::HostFuture<'_, anyhow::Result<RunId>> {
+        Box::pin(async { anyhow::bail!("Checkout work is unavailable") })
+    }
+
     /// A plugin starts work in its own tracker. Repository acquisition
     /// requires a separate, explicit choice by the owner.
     fn start(

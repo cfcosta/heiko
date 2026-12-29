@@ -476,13 +476,19 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
         conversations::Ask::Wake { run, text, done } => {
             wake_chat(host, run, text, done, out);
         }
-        conversations::Ask::Start {
-            owner,
-            text,
-            issue,
-            done,
-        } => {
-            start_for_plugin(host, owner, text, issue, Answer::new(done), out);
+        conversations::Ask::Repositories { agent, inbox, done } => {
+            let done = Answer::new(done);
+            let failed = done.clone();
+            spawn_host_job(
+                host,
+                out,
+                async move |host| host.agent_repositories(agent, &inbox).await,
+                move |repos, _| done.send(Ok(repos)),
+                move |error, _| failed.send(Err(anyhow::anyhow!(error))),
+            );
+        }
+        conversations::Ask::Start { opening, done } => {
+            start_for_plugin(host, opening, Answer::new(done), out);
         }
         conversations::Ask::Steer {
             owner,
@@ -511,30 +517,28 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
     }
 }
 
-/// Start a new checkout-free session in a plugin's scope.
+/// Report a new session once. A replay only needs the original receipt.
 fn start_for_plugin(
     host: &Arc<Host>,
-    owner: OwnerId,
-    text: String,
-    issue: Option<IssueId>,
+    opening: conversations::Opening,
     done: Answer<RunId>,
     out: &OutTx,
 ) {
-    let (titler, prompt, failed) = (host.clone(), text.clone(), done.clone());
+    use conversations::Opened;
+    let (titler, failed) = (host.clone(), done.clone());
     spawn_host_job(
         host,
         out,
-        async move |host| {
-            let model = host.conversation_choice(owner, None)?;
-            host.start_scoped(Prompt::heiko(text), &model, &owner, None, issue)
-                .await
-        },
-        move |view, out| {
-            let run = view.id.clone();
-            send_update(out, HostUpdate::Run(Box::new(view)));
-            flush_unshown(&titler, &run, out);
-            done.send(Ok(run.clone()));
-            title_in_background(&titler, &run, &prompt, out);
+        async move |host| opening.start(&host).await,
+        move |opened, out| match opened {
+            Opened::Existing(id) => done.send(Ok(id)),
+            Opened::Started(view, title) => {
+                let run = view.id.clone();
+                send_update(out, HostUpdate::Run(view));
+                flush_unshown(&titler, &run, out);
+                done.send(Ok(run.clone()));
+                title_in_background(&titler, &run, &title, out);
+            }
         },
         move |error, _| failed.send(Err(anyhow::anyhow!(error))),
     );

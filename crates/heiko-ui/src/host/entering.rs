@@ -19,6 +19,7 @@ enum Work {
 }
 
 pub(super) struct Built {
+    pub(super) tracking: super::issues::Tracking,
     pub(super) agent: Agent,
     pub(super) run: heiko_ui_plugin::RunCtx,
     pub(super) workspace: PathBuf,

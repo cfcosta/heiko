@@ -207,7 +207,7 @@ pub enum Answer<Code = super::apps::Label> {
 }
 
 /// The recipient must return a local id before the host can acknowledge work.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String")]
 pub struct IssueId(String);
 

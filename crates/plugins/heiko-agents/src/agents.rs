@@ -438,6 +438,29 @@ impl Agents {
             .cloned()
     }
 
+    pub(crate) async fn admit_change(&self, id: AgentId) -> anyhow::Result<()> {
+        let now = self.0.clock.now();
+        let since = clock::midnight(self.0.clock.as_ref(), now);
+        let used = self
+            .measure_usage(id, now, since)
+            .await
+            .count
+            .map_err(anyhow::Error::msg)?;
+        let settings = self.0.roster.settings(id).context("Unknown agent")?;
+        self.0
+            .store
+            .read(id, |kept| {
+                anyhow::ensure!(!kept.paused(), "This agent is paused");
+                let allowance = kept.allowance(since, settings.daily_cap);
+                anyhow::ensure!(
+                    used < allowance.limit(),
+                    "This agent has reached today's limit"
+                );
+                Ok(())
+            })
+            .await?
+    }
+
     /// Cached totals are for display. Dispatch needs a fresh count.
     async fn measure_usage(&self, id: AgentId, now: i64, since: i64) -> Usage {
         let count = self.0.env.used_since(id, since).await.map_err(|error| {

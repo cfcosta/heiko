@@ -62,8 +62,14 @@ impl Tracker for WeakRegistry {
         Box::pin(async move {
             let input = serde_json::json!(update);
             match update {
-                Update::Assigned { .. } => {
-                    self.issue_hook(owner, Hook::RunStarted, input).await?;
+                Update::Assigned { issue, .. } => {
+                    let assigned =
+                        self.issue_hook(owner, Hook::RunStarted, input).await?;
+                    anyhow::ensure!(
+                        assigned.as_str() == Some(issue.as_str()),
+                        "Tracker did not confirm assignment to {}",
+                        issue.as_str()
+                    );
                     Ok(true)
                 }
                 Update::Published { .. } => {

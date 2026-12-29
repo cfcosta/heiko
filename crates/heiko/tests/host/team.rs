@@ -268,3 +268,6 @@ fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
     assert!(!choice(&host, milo).granted);
     assert!(!choice(&host, replacement).granted);
 }
+
+mod changes;
+mod restore;
