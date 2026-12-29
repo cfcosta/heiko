@@ -429,7 +429,7 @@ impl Agent {
         (self.used_today as f64 / cap as f64).min(1.0) as f32
     }
 
-    /// Its command triggers: `/command`, with the hint after it.
+    /// Its local command names and argument hints. The composer qualifies each by agent.
     pub fn commands(&self) -> impl Iterator<Item = (&str, Option<&str>)> {
         self.triggers
             .iter()
@@ -444,13 +444,13 @@ impl Agent {
 
 impl Trigger {
     /// What wakes it, in a few words: `every 15m`, `09:00 Mon Fri`,
-    /// `/triage <number>`.
-    pub fn label(&self) -> String {
+    /// `/triage:milo <number>`.
+    pub fn label(&self, agent: &str) -> String {
         match &self.kind {
             TriggerKind::Schedule(cadence) => cadence.label(),
             TriggerKind::Command { command, hint } => match hint {
-                Some(hint) => format!("/{command} {hint}"),
-                None => format!("/{command}"),
+                Some(hint) => format!("/{command}:{agent} {hint}"),
+                None => format!("/{command}:{agent}"),
             },
             TriggerKind::Poll(Poll { source, every, .. }) => {
                 format!("{source} every {every}")

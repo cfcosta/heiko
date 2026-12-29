@@ -1946,6 +1946,106 @@ mod tests {
     }
 
     #[test]
+    fn agent_commands_bind_the_picked_recipient_and_resolve_typed_names_on_submit()
+     {
+        use heiko_agents::{Act, AgentId, NAME};
+        use heiko_ui_state::catalog::OwnerCatalog;
+        use serde_json::json;
+
+        heiko::install();
+        let milo = AgentId::allocate();
+        let bea = AgentId::allocate();
+        let catalog = |agents: &[(AgentId, &str)]| {
+            let mut catalog = Catalog::default();
+            catalog.owners = Some(OwnerCatalog::new(
+                std::iter::once((OwnerId::Personal, "Personal"))
+                    .chain(agents.iter().map(|(id, name)| (id.scope(), *name))),
+            ));
+            let rows: Vec<_> = agents.iter().map(|(id, name)| json!({
+                "id":id, "name":name, "purpose":"Follow up",
+                "status":{"state":"waiting"}, "versions":[],
+                "triggers":[{"name":"reminder","kind":{
+                    "kind":"command","command":"followup","hint":"<customer>"
+                }}],
+                "used_today":0, "grant":{"since":0,"tokens":0}, "queued":0
+            })).collect();
+            catalog
+                .plugin_data
+                .insert(NAME.into(), json!({"agents": rows}).into());
+            catalog
+        };
+        let first = catalog(&[(milo, "milo"), (bea, "bea")]);
+        let mut state = build_live_state(&Args::default(), Some(first), true);
+        install_default_root(&mut state);
+        state.select_owner(milo.scope());
+        state.navigate_workspace(Route::NewRun);
+        let mut runner = RuneScreenRunner::new(state, DESKTOP_SIZE);
+        let submit = |runner: &mut RuneScreenRunner, text: &str| {
+            runner.set_composer(text);
+            let state = runner.state_mut();
+            state.take_workspace_events();
+            state.apply(ShellAction::SubmitPrompt);
+            state.take_workspace_events().into_iter().filter_map(|event| match event {
+                WorkspaceEvent::Command(HostCommand::PluginAct {plugin, action, ..}) if plugin == NAME =>
+                    Some(serde_json::from_value::<Act>(action).unwrap()),
+                WorkspaceEvent::Command(HostCommand::Say {..} | HostCommand::NewRun {..}) =>
+                    panic!("an agent command must never fall through to the active conversation"),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        let expected = |agent| Act::Command {
+            agent,
+            command: "followup".into(),
+            args: "Acme".into(),
+            from: None,
+        };
+
+        assert!(submit(&mut runner, "/followup Acme").is_empty());
+        assert_eq!(submit(&mut runner, "/followup:bea Acme"), [expected(bea)]);
+        runner.set_composer("/followup");
+        runner.click("slash-followup:milo").unwrap();
+        assert_eq!(runner.state().composer_text(), "/followup:milo ");
+        assert_eq!(
+            submit(&mut runner, "/followup:milo Acme"),
+            [expected(milo)]
+        );
+
+        runner.set_composer("/followup");
+        runner.click("slash-followup:bea").unwrap();
+        runner.set_composer("/followup:bea Ac");
+        let reused = AgentId::allocate();
+        runner.state_mut().apply_host_update(
+            &HostUpdate::catalog(catalog(&[
+                (milo, "milo"),
+                (bea, "lucy"),
+                (reused, "bea"),
+            ])),
+            2,
+        );
+        assert!(submit(&mut runner, "/followup:bea Acme").is_empty());
+        assert_eq!(runner.state().composer_text(), "/followup:bea Acme");
+        // Explicitly clearing the choice starts a new typed lookup.
+        runner.set_composer("");
+        assert_eq!(
+            submit(&mut runner, "/followup:bea Acme"),
+            [expected(reused)]
+        );
+        runner.state_mut().select_owner(OwnerId::Personal);
+        runner.state_mut().navigate_workspace(Route::NewRun);
+        assert_eq!(submit(&mut runner, "/followup:lucy Acme"), [expected(bea)]);
+        runner.state_mut().apply_host_update(
+            &HostUpdate::catalog(catalog(&[(milo, "milo")])),
+            3,
+        );
+        assert!(submit(&mut runner, "/followup:lucy Acme").is_empty());
+        runner.set_composer("/followup");
+        assert!(
+            runner.elements().iter().all(|el| el.exiting
+                || el.key.as_deref() != Some("slash-followup:lucy"))
+        );
+    }
+
+    #[test]
     fn only_local_agent_settings_can_open_the_workspace_folder() {
         use heiko_ui_plugin::client_surface::canonical_digest;
         use heiko_ui_state::plugins::registry;

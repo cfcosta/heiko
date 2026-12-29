@@ -203,10 +203,18 @@ impl<P: UiPlugin> SlashCommand<P> {
     }
 }
 
-/// A command a plugin lists from what it knows, so it comes and goes with
-/// it: an MCP server's prompt.
+/// A named command can provide a popover. A bound command has a
+/// reassignable display name, so the picker retains its stable key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandTarget {
+    Named { popover: bool },
+    Bound(String),
+}
+
+/// A command currently offered by a plugin.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListedCommand {
+    pub target: CommandTarget,
     /// Without the slash.
     pub name: String,
     /// What it does, in the composer's menu.
@@ -215,9 +223,6 @@ pub struct ListedCommand {
     /// nothing, and then picking it runs it.
     pub args: String,
     pub icon: heiko_ui_data::assets::Icon,
-    /// Whether it has a popover while it is written
-    /// ([`Manifest::listed_popover`]).
-    pub popover: bool,
 }
 
 /// Commands listed from the plugin's data ([`Manifest::listed_commands`]).

@@ -155,11 +155,13 @@ impl Servers {
             .filter(|server| server.enabled)
             .flat_map(|server| {
                 server.prompts.iter().map(|prompt| ListedCommand {
+                    target: heiko_ui_plugin::CommandTarget::Named {
+                        popover: false,
+                    },
                     name: prompt.command.clone(),
                     hint: prompt.hint(&server.name),
                     args: arguments_hint(&prompt.info()),
                     icon: Icon::Plug,
-                    popover: false,
                 })
             })
             .collect()

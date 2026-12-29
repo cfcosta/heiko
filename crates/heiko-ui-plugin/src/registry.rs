@@ -566,11 +566,13 @@ impl<P: UiPlugin, H: HostHalf<Plugin = P>> ErasedPlugin for Typed<P, H> {
                 .commands
                 .iter()
                 .map(|command| crate::ListedCommand {
+                    target: crate::CommandTarget::Named {
+                        popover: command.has_popover(),
+                    },
                     name: command.name.to_owned(),
                     hint: command.hint.to_owned(),
                     args: command.args.to_owned(),
                     icon: command.icon,
-                    popover: command.has_popover(),
                 });
         let listed = self
             .manifest

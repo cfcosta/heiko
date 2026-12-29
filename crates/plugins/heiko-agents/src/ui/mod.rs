@@ -307,24 +307,32 @@ pub fn commands(overview: &Overview) -> Vec<ListedCommand> {
         .iter()
         .flat_map(|agent| {
             agent.commands().map(|(command, hint)| ListedCommand {
-                name: command.to_owned(),
+                name: format!("{command}:{}", agent.name),
+                target: heiko_ui_plugin::CommandTarget::Bound(format!(
+                    "{command}:{}",
+                    agent.id
+                )),
                 hint: format!("Tell {}", agent.name),
                 args: hint.unwrap_or_default().to_owned(),
                 icon: Icon::Agent,
-                popover: false,
             })
         })
         .collect()
 }
 
-/// `/command args`: the event goes to the agent whose command it is,
-/// and nothing starts where it was typed.
-fn fire(command: &str, args: &str, view: &mut ViewCx<'_, AgentsUi>) {
+/// The picker resolves the readable name once. Only the identity bound to
+/// that choice can receive its arguments, even if a name has been reused.
+fn fire(binding: &str, args: &str, view: &mut ViewCx<'_, AgentsUi>) {
+    let Some((command, id)) = binding.split_once(':') else {
+        return;
+    };
+    let Ok(id) = id.parse::<crate::AgentId>() else {
+        return;
+    };
     let Some(agent) = view
         .data
-        .agents
-        .iter()
-        .find(|agent| agent.commands().any(|(name, _)| name == command))
+        .owner(id.scope())
+        .filter(|agent| agent.commands().any(|(name, _)| name == command))
     else {
         return;
     };

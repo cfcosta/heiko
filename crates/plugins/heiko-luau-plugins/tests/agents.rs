@@ -109,6 +109,13 @@ async fn a_trigger_that_is_not_one_says_why() {
         ("{ every = \"1h\", at = \"09:00\" }", "not both"),
         ("{ every = \"1h\", command = \"x\" }", "must be one of"),
         ("{}", "must be one of"),
+        (r#"{ command = "followup:milo" }"#, "must start with"),
+        (r#"{ command = "/followup" }"#, "must start with"),
+        (r#"{ command = "follow up" }"#, "must start with"),
+        (
+            r#"{ command = "followup" }, u = { command = "followup" }"#,
+            "same command",
+        ),
         ("{ poll = { tool = \"t\" }, every = \"1m\" }", "needs `key`"),
         (
             "{ poll = { tool = \"t\" }, every = \"1m\", key = 1 }",

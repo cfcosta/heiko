@@ -111,6 +111,7 @@ pub use host::{
 };
 pub use jobs::{JobCx, JobInfo, Jobs};
 pub use manifest::{
+    CommandTarget,
     ListedCommand,
     Manifest,
     Page,

@@ -1,9 +1,9 @@
 //! The same command list drives visible choices and dispatch. Resolve the
-//! name in the active catalog again when a rendered button is clicked.
+//! stable binding in the active catalog when a rendered button is clicked.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use heiko_ui_plugin::PluginValue;
+use heiko_ui_plugin::{CommandTarget, PluginValue};
 use heiko_ui_state::plugins::registry;
 
 use super::{RuneShellState, SLASH_COMMANDS};
@@ -16,6 +16,10 @@ use crate::{
 #[derive(Clone, PartialEq, Eq)]
 enum Action {
     Builtin,
+    Bound {
+        plugin: &'static str,
+        key: String,
+    },
     Plugin {
         plugin: &'static str,
         name: String,
@@ -83,10 +87,17 @@ impl RuneShellState {
                         name,
                         hint: info.args,
                         summary: info.hint,
-                        action: Action::Plugin {
-                            plugin: id,
-                            name: info.name,
-                            popover: info.popover,
+                        action: match info.target {
+                            CommandTarget::Bound(key) => {
+                                Action::Bound { plugin: id, key }
+                            }
+                            CommandTarget::Named { popover } => {
+                                Action::Plugin {
+                                    plugin: id,
+                                    name: info.name,
+                                    popover,
+                                }
+                            }
                         },
                     });
                 }
@@ -136,16 +147,42 @@ impl RuneShellState {
     }
 
     pub(crate) fn select_slash(&mut self, choice: &Command) {
-        if self.composer.is_composing()
-            || !self.slash_suggestions().contains(choice)
-        {
+        if self.composer.is_composing() {
             return;
         }
+        // Resolve the captured action, never another agent now using its name.
+        let Some(current) = self.slash_suggestions().into_iter().find(|row| {
+            matches!(choice.action, Action::Bound { .. })
+                && row.action == choice.action
+                || row == choice
+        }) else {
+            return;
+        };
         self.dismiss_slash_suggestions();
-        if matches!(choice.action, Action::Plugin { popover: true, .. })
-            || !self.consume_command(choice, "")
+        if matches!(current.action, Action::Bound { .. }) {
+            // Picking an agent fills the readable command. Arguments remain
+            // editable, and only explicit submission sends them.
+            if let Some(draft) = self.composer_draft_key.clone() {
+                self.set_composer_text(format!("{} ", current.name));
+                self.slash_choices.insert(draft, current);
+            }
+        } else if matches!(current.action, Action::Plugin { popover: true, .. })
+            || !self.consume_command(&current, "")
         {
-            self.set_composer_text(format!("{} ", choice.name));
+            self.set_composer_text(format!("{} ", current.name));
+        }
+    }
+
+    /// The dispatch key is local to a draft. Changing its command token
+    /// explicitly starts a new lookup. Editing arguments keeps the binding.
+    pub(super) fn update_slash_choice(&mut self) {
+        self.slash_error = None;
+        if let Some(key) = &self.composer_draft_key
+            && let Some(choice) = self.slash_choices.get(key)
+            && self.composer.text.split_whitespace().next()
+                != Some(choice.name.as_str())
+        {
+            self.slash_choices.remove(key);
         }
     }
 
@@ -156,17 +193,46 @@ impl RuneShellState {
         let (token, args) = prompt
             .split_once(char::is_whitespace)
             .unwrap_or((prompt, ""));
-        self.commands()
-            .into_iter()
-            .find(|item| item.name == token)
-            .is_some_and(|command| {
-                self.consume_command(&command, args.trim_start())
+        let commands = self.commands();
+        let current = commands.iter().find(|item| item.name == token);
+        if let Some(key) = &self.composer_draft_key
+            && let Some(picked) = self.slash_choices.get(key)
+            && picked.name == token
+            && current.is_none_or(|row| row.action != picked.action)
+        {
+            self.slash_error = Some(
+                "This agent command changed. Choose it again before sending.",
+            );
+            return true;
+        }
+        if let Some(command) = current {
+            return self.consume_command(command, args.trim_start());
+        }
+        // Unknown qualified commands and bare agent command names must not
+        // fall through as a normal prompt to the current conversation.
+        if token.contains(':')
+            || commands.iter().any(|row| {
+                matches!(row.action, Action::Bound { .. })
+                    && row
+                        .name
+                        .split_once(':')
+                        .is_some_and(|(name, _)| name == token)
             })
+        {
+            self.slash_error =
+                Some("Choose an agent command from the slash menu.");
+            return true;
+        }
+        false
     }
 
     fn consume_command(&mut self, command: &Command, args: &str) -> bool {
-        let Action::Plugin { plugin, name, .. } = &command.action else {
-            return self.consume_builtin_slash_command(&command.name);
+        let (plugin, name) = match &command.action {
+            Action::Builtin => {
+                return self.consume_builtin_slash_command(&command.name);
+            }
+            Action::Plugin { plugin, name, .. } => (plugin, name),
+            Action::Bound { plugin, key } => (plugin, key),
         };
         let Some(registered) = registry().get(plugin) else {
             return false;

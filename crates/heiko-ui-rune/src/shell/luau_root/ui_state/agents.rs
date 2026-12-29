@@ -195,7 +195,7 @@ fn capture_agents_overview(
             .take(8)
             .map(|t| AgentWakeChip {
                 kind: t.kind_label(),
-                label: display(&t.label(), 120),
+                label: display(&t.label(&agent.name), 120),
                 error: t.error.is_some(),
             })
             .collect();
@@ -458,7 +458,7 @@ fn capture_agent_wakes(
         triggers.push(AgentTriggerRow {
             name: display(&t.name, 80),
             kind_label: t.kind_label(),
-            label: clipped(&t.label(), room),
+            label: clipped(&t.label(&agent.name), room),
             connection: t.connection(),
             live: t.live,
             next_ms: t.next.map(secs_to_ms),

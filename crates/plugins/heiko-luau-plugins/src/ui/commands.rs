@@ -15,6 +15,9 @@ use crate::{ActivePackage, Overview};
 pub(super) fn commands(overview: &Overview) -> Vec<ListedCommand> {
     available(overview)
         .map(|(package, command)| ListedCommand {
+            target: heiko_ui_plugin::CommandTarget::Named {
+                popover: command.popover.is_some(),
+            },
             name: command.name.clone(),
             hint: if command.description.is_empty() {
                 package.name.to_owned()
@@ -23,7 +26,6 @@ pub(super) fn commands(overview: &Overview) -> Vec<ListedCommand> {
             },
             args: command.args.clone(),
             icon: Icon::named(&command.icon).unwrap_or(Icon::Plug),
-            popover: command.popover.is_some(),
         })
         .collect()
 }

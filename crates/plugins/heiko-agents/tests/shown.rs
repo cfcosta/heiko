@@ -56,6 +56,11 @@ fn every_command_trigger_is_a_composer_command() {
         ],
         ..Overview::default()
     };
+    let first = &overview.agents[0];
+    assert_eq!(
+        first.triggers[0].label(&first.name),
+        "/triage:pr-triage <number>"
+    );
     let listed: Vec<(String, String, String)> = commands(&overview)
         .into_iter()
         .map(|command| (command.name, command.args, command.hint))
@@ -63,10 +68,37 @@ fn every_command_trigger_is_a_composer_command() {
     assert_eq!(
         listed,
         [
-            ("triage".into(), "<number>".into(), "Tell pr-triage".into()),
-            ("digest".into(), String::new(), "Tell digest".into()),
+            (
+                "triage:pr-triage".into(),
+                "<number>".into(),
+                "Tell pr-triage".into()
+            ),
+            ("digest:digest".into(), String::new(), "Tell digest".into()),
         ]
     );
+}
+
+#[test]
+fn a_picked_command_belongs_to_the_agent_after_a_rename() {
+    let followup = || {
+        trigger(TriggerKind::Command {
+            command: "followup".into(),
+            hint: Some("<customer>".into()),
+        })
+    };
+    let mut overview = Overview {
+        agents: vec![agent("milo", vec![followup()])],
+        ..Overview::default()
+    };
+    let picked = commands(&overview).remove(0);
+    overview.agents[0].name = "bea".into();
+    overview.agents.push(agent("milo", vec![followup()]));
+    let now = commands(&overview);
+    assert_eq!(picked.name, "followup:milo");
+    assert_eq!(now[0].name, "followup:bea");
+    assert_eq!(now[0].target, picked.target);
+    assert_eq!(now[1].name, picked.name);
+    assert_ne!(now[1].target, picked.target);
 }
 
 #[test]

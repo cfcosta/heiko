@@ -78,7 +78,7 @@ Use `tools.skill_example({name="heiko-agents", example="review-desk"})` for a me
 Call `tools.program_read({})` to see published files, version and granted server names. `tools.program_guide({})` includes a starter and a test. Heiko supplies your identity. Make edits in Codemode.
 
 - `agent.luau` at the workspace root returns `require("heiko").agent({ triggers = { ... } })`.
-- Put reusable triggers in `programs/<slug>.luau`. The starter loads `programs/morning-briefing.luau` with `require("morning-briefing")` for weekday mornings and `programs/follow-up-reminder.luau` with `require("follow-up-reminder")` for the `/followup` command.
+- Put reusable triggers in `programs/<slug>.luau`. The starter loads `programs/morning-briefing.luau` with `require("morning-briefing")` for weekday mornings and `programs/follow-up-reminder.luau` with `require("follow-up-reminder")` for the followup command. Declare a unique local command starting with a lowercase letter, using lowercase letters, digits, dashes or underscores. The composer adds the agent name. For example, type `/followup`, pick `/followup:milo` and enter the customer.
 - `tests/<suite>.luau` exercises the program with `require("heiko").test`. Test a case that should wake you and a case that should stay quiet.
 - Keep an `inbox = {message = true}` trigger to hear other agents after installing a program. Keep any other behavior the person still needs.
 
@@ -86,7 +86,7 @@ Call `tools.program_read({})` to see published files, version and granted server
 | -------------------------- | ----------------------------------------------------------------------------------- |
 | Every hour                 | `hourly = {every = "1h"}`                                                           |
 | Monday at 09:00 local time | `weekly = {at = "09:00", days = {"Mon"}}`                                           |
-| Someone sends /digest      | `digest = {command = "digest", hint = "<topic>"}`                                   |
+| Someone sends /digest:milo | `digest = {command = "digest", hint = "<topic>"}`                                   |
 | A granted resource changes | `repo = {mcp = {server = "ci", uri = "builds://main"}}`                             |
 | A poll finds new work      | `build = {poll = {tool = "mcp__ci__checks", args = {}}, every = "15m", key = "id"}` |
 

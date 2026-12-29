@@ -926,6 +926,9 @@ fn draw_composer(
             ),
         );
     }
+    if let Some(error) = s.slash_error {
+        container = container.child(text(error).color(t.red).wrap());
+    }
     container.child(shell)
 }
 

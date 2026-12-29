@@ -1411,8 +1411,8 @@ local function trigger_kind(name: string, trigger: any): { [string]: any }
 		return { kind = "message" }
 	end
 	if trigger.command ~= nil then
-		if type(trigger.command) ~= "string" or trigger.command == "" then
-			error(`trigger \`{name}\`: \`command\` is the command's name`, 0)
+		if type(trigger.command) ~= "string" or not string.match(trigger.command, "^[a-z][a-z0-9_-]*$") then
+			error(`trigger \`{name}\`: \`command\` must start with a lowercase letter and use lowercase letters, digits, dashes or underscores`, 0)
 		end
 		return {
 			kind = "command",
@@ -1538,8 +1538,17 @@ function heiko._describe_agent(
 	end
 	table.sort(names)
 	local triggers: { { name: string, kind: { [string]: any } } } = array({})
+	local commands: { [string]: string } = {}
 	for _, name in names do
-		table.insert(triggers, { name = name, kind = trigger_kind(name, agent.triggers[name]) })
+		local kind = trigger_kind(name, agent.triggers[name])
+		if kind.kind == "command" then
+			local previous = commands[kind.command]
+			if previous then
+				error(`triggers {previous} and {name} use the same command {kind.command}`, 0)
+			end
+			commands[kind.command] = name
+		end
+		table.insert(triggers, { name = name, kind = kind })
 	end
 	-- The secrets its triggers name, for its page: the person fills them.
 	local secrets: { string }, seen: { [string]: boolean } = array({}), {}

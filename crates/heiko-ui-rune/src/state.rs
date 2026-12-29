@@ -231,6 +231,8 @@ pub struct RuneShellState {
     /// Mutually exclusive inline popover above the prompt composer.
     pub composer_popover: ComposerPopover,
     slash_index: Option<usize>,
+    slash_choices: std::collections::BTreeMap<String, commands::Command>,
+    pub(crate) slash_error: Option<&'static str>,
     /// Selected reasoning effort for new or steered runs.
     pub selected_effort: heiko_ui_state::models::Effort,
     pub selected_speed: Speed,
@@ -364,6 +366,8 @@ impl RuneShellState {
             repos_expanded: false,
             composer_popover: ComposerPopover::Closed,
             slash_index: Some(0),
+            slash_choices: Default::default(),
+            slash_error: None,
             selected_effort: heiko_ui_state::models::Effort::default(),
             selected_speed: Speed::Standard,
             inspector_events_open: false,
@@ -1649,6 +1653,7 @@ impl RuneShellState {
 
     /// A local edit takes over from the toolbar and can filter a typed command.
     pub(crate) fn composer_input_changed(&mut self) {
+        self.update_slash_choice();
         if self.composer_popover == ComposerPopover::Slash {
             self.composer_popover.close();
         }
@@ -1735,6 +1740,7 @@ impl RuneShellState {
     /// Deterministic-clock variant of [`Self::clear_composer_draft_in_workspace`].
     pub fn clear_composer_draft_in_workspace_at(&mut self, now_nanos: u64) {
         self.composer.clear();
+        self.update_slash_choice();
         self.emit_workspace_event(|ws| ws.clear_composer_draft(now_nanos));
     }
 
@@ -1834,6 +1840,7 @@ impl RuneShellState {
             self.slash_index = Some(0);
         }
         self.composer_draft_key = key;
+        let changed = key_changed || self.composer.text != workspace_text;
         if key_changed {
             if self.composer.text != workspace_text
                 || self.composer.is_composing()
@@ -1842,6 +1849,9 @@ impl RuneShellState {
             }
         } else if self.composer.text != workspace_text {
             merge_remote_text(&mut self.composer, workspace_text.to_owned());
+        }
+        if changed {
+            self.update_slash_choice();
         }
     }
 
