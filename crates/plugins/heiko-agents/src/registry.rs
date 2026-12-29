@@ -33,6 +33,7 @@ const VERSIONS: usize = 5;
 const DESCRIBE_LIMIT: Duration = Duration::from_secs(2);
 pub const VERSION_TRIGGER: &str = crate::ENTRY;
 
+mod apps;
 mod package;
 pub use package::Source;
 use package::{Package, Passed, Revision};
@@ -119,6 +120,7 @@ struct Shared {
     dir: PathBuf,
     roster: Roster,
     store: Arc<Store>,
+    apps: crate::state::Documents<apps::Collection>,
     luau: OnceLock<Arc<dyn LuauPackages>>,
     agents: RwLock<BTreeMap<AgentId, Read>>,
     clock: Arc<dyn Clock>,
@@ -139,6 +141,7 @@ impl Registry {
             let _ = runtime.set(luau);
         }
         Self(Arc::new(Shared {
+            apps: crate::state::Documents::at(dir.join("apps")),
             dir,
             roster,
             store,

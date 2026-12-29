@@ -339,3 +339,5 @@ fn a_page_sees_a_rename_without_a_roster_refresh_or_a_new_store() {
         assert!(fresh.0["notes"]["memo"].is_null());
     });
 }
+
+mod apps;
