@@ -8,7 +8,9 @@
 use std::sync::Arc;
 
 use heiko_ui_plugin::{
+    PluginModel,
     forge::{Forge, ForgeId, ForgeSource, RepositoryName},
+    model::InferenceOverride,
     notify::{Notice, Notify},
     pr_draft::{PrDraft, PrDraftInput, PrDraftOutput},
     title::Title,
@@ -31,8 +33,7 @@ pub(crate) struct InterfaceSink {
 /// through `chats`, `answer` through `forms`, and `interface` through
 /// `InterfaceSink`, gated strictly by `declaration.uses.*` (ADR 0067).
 pub(crate) struct ModelReach {
-    plugin_name: String,
-    model: Option<heiko_ui_plugin::PluginModel>,
+    model: Option<PluginModel>,
     /// The model `uses.model` names, if it names one.
     named: Option<String>,
     /// What `infer` asks when neither the call nor `uses.model` names a
@@ -47,8 +48,6 @@ pub(crate) struct ModelReach {
     /// The hook's own workspace and its first repository: where a chat
     /// starts, and the agent a call is about, when it names none.
     place: crate::place::Place,
-    /// What says which repositories another workspace has.
-    listed: Option<Registry>,
     /// Waiting forms, plugin name, and run id, for `answer`.
     forms: Option<(crate::forms::Forms, String, String)>,
     /// Interface command collector, for action hooks.
@@ -74,7 +73,6 @@ impl ModelReach {
         let chats = chats.or_else(|| registry.chats());
         let agents = registry.agents();
         std::sync::Arc::new(Self {
-            plugin_name: declaration.name.clone(),
             model: registry.model_of(&declaration.name),
             named: declaration.uses.model.clone(),
             fallback: fallback.map(str::to_owned),
@@ -82,7 +80,6 @@ impl ModelReach {
             chats,
             agents,
             place,
-            listed: Some(registry.clone()),
             forms,
             interface,
         })
@@ -147,17 +144,7 @@ impl crate::runtime::Reach for ModelReach {
     }
 }
 
-fn apply_model_policy(
-    policy: heiko_ui_plugin::model::PluginModelPolicy,
-) -> Result<Option<String>, crate::infer::Refused> {
-    match policy {
-        heiko_ui_plugin::model::PluginModelPolicy::Off => {
-            Err("model requests are turned off for this plugin".into())
-        }
-        heiko_ui_plugin::model::PluginModelPolicy::Model(id) => Ok(Some(id)),
-        heiko_ui_plugin::model::PluginModelPolicy::Auto => Ok(None),
-    }
-}
+const SIGNED_OUT: &str = "there is no model to ask: the person is signed out";
 
 #[async_trait::async_trait]
 impl crate::infer::InferBackend for ModelReach {
@@ -165,23 +152,17 @@ impl crate::infer::InferBackend for ModelReach {
         &self,
         requested: Option<&str>,
     ) -> Result<String, crate::infer::Refused> {
-        if let Some(reg) = &self.listed
-            && let Some(id) =
-                apply_model_policy(reg.policy_of(&self.plugin_name))?
-        {
-            return Ok(id);
-        }
-        let model = self
-            .model
-            .as_ref()
-            .ok_or("there is no model to ask: the person is signed out")?;
-        if let Some(id) = apply_model_policy(model.policy())? {
-            return Ok(id);
-        }
-        let named = requested.or(self.named.as_deref());
-        let offered = model.models();
-        model_named_in(named, self.fallback.as_deref(), &offered)
-            .ok_or_else(|| "name the model `infer` asks in `uses.model`".into())
+        let model = self.model.as_ref().ok_or(SIGNED_OUT)?;
+        resolve_inference(model, || {
+            if !model.signed_in() {
+                return Err(SIGNED_OUT.into());
+            }
+            let named = requested.or(self.named.as_deref());
+            model_named_in(named, self.fallback.as_deref(), &model.models())
+                .ok_or_else(|| {
+                    "name the model `infer` asks in `uses.model`".into()
+                })
+        })
     }
 
     async fn ask(
@@ -190,10 +171,7 @@ impl crate::infer::InferBackend for ModelReach {
         input: &[heiko_ai::message::Message],
     ) -> Result<heiko_ai::message::AssistantMessage, crate::infer::Refused>
     {
-        let model = self
-            .model
-            .as_ref()
-            .ok_or("there is no model to ask: the person is signed out")?;
+        let model = self.model.as_ref().ok_or(SIGNED_OUT)?;
         let mut ask_settings = heiko_ui_plugin::AskSettings::new(
             settings.model,
             settings.reasoning,
@@ -213,6 +191,33 @@ impl crate::infer::InferBackend for ModelReach {
             )
             .await
             .map_err(|error| error.to_string().into())
+    }
+}
+
+/// Only automatic selection can use tier aliases or a fallback. A pin
+/// identifies exactly one model in the current signed-in catalog.
+pub(crate) fn resolve_inference(
+    model: &PluginModel,
+    automatic: impl FnOnce() -> Result<String, crate::infer::Refused>,
+) -> Result<String, crate::infer::Refused> {
+    match model.policy() {
+        None => automatic(),
+        Some(InferenceOverride::Off) => {
+            Err("model requests are turned off for this plugin".into())
+        }
+        Some(InferenceOverride::Model(id)) => {
+            let mut matches = model
+                .models()
+                .into_iter()
+                .filter(|option| option.id == id.as_str());
+            let selected = matches.next().ok_or(
+                "The selected model is unavailable. Choose another in Models.",
+            )?;
+            if matches.next().is_some() {
+                return Err("Multiple providers offer the selected model. Choose another in Models.".into());
+            }
+            Ok(selected.id)
+        }
     }
 }
 
@@ -757,7 +762,6 @@ mod tests {
             store,
         );
         let reach = ModelReach {
-            plugin_name: "test".into(),
             model: Some(model.of("test")),
             named: Some("fake".into()),
             fallback: None,
@@ -765,7 +769,6 @@ mod tests {
             chats: None,
             agents: None,
             place: crate::place::Place::App,
-            listed: None,
             forms: None,
             interface: None,
         };
@@ -788,8 +791,18 @@ mod tests {
 
     #[tokio::test]
     async fn model_reach_honors_off_and_pinned_plugin_model_policy() {
-        use heiko_ui_plugin::model::PluginModelPolicy;
+        use heiko_ui_plugin::provider::ModelOption;
 
+        let offered = ModelOption::from_plan_model(
+            &heiko_ai::google::PLAN_MODELS[0],
+            "test",
+            "Test",
+            None,
+        );
+        let pin =
+            InferenceOverride::Model(offered.id.clone().try_into().unwrap());
+        let catalog = Arc::new(std::sync::Mutex::new(vec![offered.clone()]));
+        let live = catalog.clone();
         let store = heiko_store_sqlite::memory().await.unwrap();
         let llm = Arc::new(ScriptedModel::new().turn(|t| t.text("ok")));
         let llm_ref = llm.clone();
@@ -797,17 +810,15 @@ mod tests {
             move || Some(llm_ref.clone() as Arc<dyn heiko_ai::llm::Llm>),
             store,
         )
-        .with_policy(|plugin| match plugin {
-            "muted-plugin" => PluginModelPolicy::Off,
-            "pinned-plugin" => {
-                PluginModelPolicy::Model("custom-pinned-model".into())
-            }
-            _ => PluginModelPolicy::Auto,
+        .with_models(move || live.lock().unwrap().clone())
+        .with_policy(move |plugin| match plugin {
+            "muted-plugin" => Some(InferenceOverride::Off),
+            "pinned-plugin" => Some(pin.clone()),
+            _ => None,
         });
 
         // 1. Off refuses without ever calling the LLM.
         let muted = ModelReach {
-            plugin_name: "muted-plugin".into(),
             model: Some(model.of("muted-plugin")),
             named: Some("fast".into()),
             fallback: None,
@@ -815,7 +826,6 @@ mod tests {
             chats: None,
             agents: None,
             place: crate::place::Place::App,
-            listed: None,
             forms: None,
             interface: None,
         };
@@ -839,17 +849,8 @@ mod tests {
 
         // 2. Pinned model overrides `uses.model` ("fast") and routes to the pinned id.
         let pinned = ModelReach {
-            plugin_name: "pinned-plugin".into(),
             model: Some(model.of("pinned-plugin")),
-            named: Some("fast".into()),
-            fallback: None,
-            decide: None,
-            chats: None,
-            agents: None,
-            place: crate::place::Place::App,
-            listed: None,
-            forms: None,
-            interface: None,
+            ..muted
         };
         let reply = pinned
             .call(ToolCall {
@@ -861,7 +862,22 @@ mod tests {
             .unwrap();
         assert_eq!(reply.value["ok"], json!(true), "{reply:?}");
         assert_eq!(llm.requests().len(), 1);
-        assert_eq!(llm.requests()[0].settings.model, "custom-pinned-model");
+        assert_eq!(llm.requests()[0].settings.model, offered.id);
+
+        // The same hook must not fall back after a catalog refresh.
+        for options in [vec![], vec![offered.clone(), offered]] {
+            *catalog.lock().unwrap() = options;
+            let reply = pinned
+                .call(ToolCall {
+                    id: "c3".into(),
+                    name: "infer".into(),
+                    args: json!({ "task": "title", "context": "hello" }),
+                })
+                .await
+                .unwrap();
+            assert_eq!(reply.value["ok"], json!(false), "{reply:?}");
+            assert_eq!(llm.requests().len(), 1);
+        }
     }
 
     #[test]

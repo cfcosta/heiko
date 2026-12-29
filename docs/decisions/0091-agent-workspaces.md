@@ -59,6 +59,23 @@ controls MCP access in settings. For example, the agent can check a
 service and decide whether to send a reminder. An app button by itself
 has no access to those credentials.
 
+## Choosing a model
+
+The saved Inbox follows the agent’s model settings. Other chats can use
+their own composer choices. An agent can run a timer or render an app
+without making a model request.
+
+For Luau plugins that declare `uses.infer`, open **Models and accounts**
+and find **App & plugin models** under **Accounts**. A plugin follows
+the app until you choose **Off** or a specific model for that plugin.
+**App default** removes that override. **Auto (plugin default)** lets
+each plugin use its own requested model or tier.
+
+For example, you can turn off background inference at the app level
+and enable just one plugin by picking a model for it. If the pinned
+model disappears from the live catalog or more than one provider offers
+its ID, the plugin receives an error. The saved choice stays in place.
+
 ## Checking saved records
 
 A program can poll a published app owned by the same agent. For

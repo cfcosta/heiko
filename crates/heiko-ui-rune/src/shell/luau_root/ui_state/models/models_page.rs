@@ -117,17 +117,15 @@ impl<'a> Selectors<'a> {
                     Some(disable.to_owned()),
                 ),
             ];
-            options.extend(self.models.infer_options().into_iter().filter_map(
-                |option| {
-                    let id = InferenceId::try_from(option.id.clone()).ok()?;
-                    let provider = provider_label(option);
-                    Some(item(
-                        Some(InferenceOverride::Model(id)),
-                        model_label(option, 128),
-                        (!provider.trim().is_empty()).then_some(provider),
-                    ))
-                },
-            ));
+            options.extend(self.models.infer_options().filter_map(|option| {
+                let id = InferenceId::try_from(option.id.clone()).ok()?;
+                let provider = provider_label(option);
+                Some(item(
+                    Some(InferenceOverride::Model(id)),
+                    model_label(option, 128),
+                    (!provider.trim().is_empty()).then_some(provider),
+                ))
+            }));
             options
         });
         ModelSelector {
@@ -278,24 +276,10 @@ impl Index {
         let catalog = &workspace.synced.catalog;
         let models = &catalog.models;
         let saved = models.composer_choice();
-        let mut unique = BTreeSet::new();
-        let ambiguous = models
-            .options
-            .iter()
-            .filter(|option| !unique.insert(option.id.as_str()))
-            .map(|option| option.id.as_str())
-            .collect::<BTreeSet<_>>();
         let mut choices = BTreeMap::new();
         let rows = models
-            .options
-            .iter()
+            .choices()
             .filter_map(|option| {
-                if option.id.trim().is_empty()
-                    || ambiguous.contains(option.id.as_str())
-                    || !models.provider_offers_choices(&option.provider)
-                {
-                    return None;
-                }
                 let id = digest((&option.provider, &option.id));
                 let model = capped(&option.id, 128);
                 if model.trim().is_empty() {

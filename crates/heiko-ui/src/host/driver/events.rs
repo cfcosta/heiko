@@ -196,6 +196,15 @@ impl<'a> EventCtx<'a> {
         }
     }
 
+    fn reject_model(&mut self) {
+        self.alert(
+            heiko_ui_state::models::SELECTION_UNAVAILABLE,
+            String::new(),
+        );
+        // A rejected phone command must not replay when the provider returns.
+        self.confirm_now();
+    }
+
     fn send(&self, update: HostUpdate) {
         send_update(self.out, update);
     }
@@ -601,13 +610,19 @@ fn handle_command(
             catalog_provider: Some(ref provider),
             ..
         } if !ctx.host.models().admits_default(provider, &choice.model) => {
-            ctx.alert(
-                heiko_ui_state::models::SELECTION_UNAVAILABLE,
-                String::new(),
-            );
-            // The denial is terminal. A queued phone request cannot try again
-            // if the provider comes back after this selection was rejected.
-            ctx.confirm_now();
+            ctx.reject_model();
+        }
+        HostCommand::SetInference {
+            choice:
+                Some(heiko_ui_state::models::InferenceOverride::Model(ref id)),
+            ..
+        } if !ctx
+            .host
+            .models()
+            .infer_options()
+            .any(|option| option.id == id.as_str()) =>
+        {
+            ctx.reject_model();
         }
         HostCommand::SetDefaultModel {
             choice, class_a, ..

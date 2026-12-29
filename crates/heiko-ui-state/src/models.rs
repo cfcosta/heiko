@@ -15,10 +15,7 @@ pub use heiko_ui_client::bridge::state::models::{
 };
 pub use heiko_ui_plugin::choice::{Effort, ModelChoice, Speed};
 /// One model the picker can offer: the provider's (ADR 0045).
-pub use heiko_ui_plugin::{
-    model::{InferPlugin, PluginModelPolicy},
-    provider::ModelOption,
-};
+pub use heiko_ui_plugin::{model::InferPlugin, provider::ModelOption};
 use serde::{Deserialize, Serialize};
 
 /// What the user decided about models. Saved by the host.
@@ -77,14 +74,26 @@ impl ModelSettings {
         }
     }
 
-    pub fn resolve_plugin_model(&self, plugin: &str) -> PluginModelPolicy {
-        match self.plugin_models.get(plugin).or(self.app_model.as_ref()) {
-            Some(InferenceOverride::Off) => PluginModelPolicy::Off,
-            Some(InferenceOverride::Model(id)) => {
-                PluginModelPolicy::Model(id.as_str().to_owned())
-            }
-            None => PluginModelPolicy::Auto,
-        }
+    pub fn resolve_plugin_model(
+        &self,
+        plugin: &str,
+    ) -> Option<InferenceOverride> {
+        self.plugin_models
+            .get(plugin)
+            .or(self.app_model.as_ref())
+            .cloned()
+    }
+
+    /// Include pins in a filtered provider's next catalog even after the
+    /// composer moves on to a different model.
+    pub fn pinned_models(&self) -> impl Iterator<Item = &str> {
+        self.app_model
+            .iter()
+            .chain(self.plugin_models.values())
+            .filter_map(|choice| match choice {
+                InferenceOverride::Off => None,
+                InferenceOverride::Model(id) => Some(id.as_str()),
+            })
     }
 
     /// Leaves `id` out of the picker, or shows it again.
@@ -233,28 +242,32 @@ impl Models {
             .is_none_or(|access| access.signed_in && access.supports_infer)
     }
 
-    /// Offered models usable for app-level and plugin `infer` calls
-    /// (in-process LLM providers only, excluding external CLI agents).
-    pub fn infer_options(&self) -> Vec<&ModelOption> {
-        self.options
+    /// Preferences store only the model ID. If two providers advertise it
+    /// the preference cannot name a single route, even when one is offline.
+    pub fn choices(&self) -> impl Iterator<Item = &ModelOption> {
+        use std::collections::BTreeSet;
+        let mut seen = BTreeSet::new();
+        let ambiguous = self
+            .options
             .iter()
-            .filter(|option| {
-                !option.id.trim().is_empty()
-                    && self.provider_supports_infer(&option.provider)
-            })
-            .collect()
+            .map(|option| option.id.as_str())
+            .filter(|id| !seen.insert(*id))
+            .collect::<BTreeSet<_>>();
+        self.options.iter().filter(move |option| {
+            !option.id.trim().is_empty()
+                && !ambiguous.contains(option.id.as_str())
+                && self.provider_offers_choices(&option.provider)
+        })
     }
 
-    /// Preferences identify models by ID. An ID shared by multiple entries cannot
-    /// identify an exact choice even when the requesting page also knows a provider.
+    pub fn infer_options(&self) -> impl Iterator<Item = &ModelOption> {
+        self.choices()
+            .filter(|option| self.provider_supports_infer(&option.provider))
+    }
+
     pub fn admits_default(&self, provider: &str, id: &str) -> bool {
-        let mut matches = self.options.iter().filter(|option| option.id == id);
-        !id.trim().is_empty()
-            && self.provider_offers_choices(provider)
-            && matches
-                .next()
-                .is_some_and(|option| option.provider == provider)
-            && matches.next().is_none()
+        self.choices()
+            .any(|option| option.id == id && option.provider == provider)
     }
 
     pub fn find(&self, id: &str) -> Option<&ModelOption> {
@@ -620,48 +633,52 @@ mod tests {
         let pinned = |name: &str| Some(InferenceOverride::Model(id(name)));
         let off = Some(InferenceOverride::Off);
 
-        assert_eq!(
-            settings.resolve_plugin_model("heiko-memory"),
-            PluginModelPolicy::Auto
-        );
+        assert_eq!(settings.resolve_plugin_model("heiko-memory"), None);
         settings.set_inference(&app, pinned("gpt-5.4-mini"));
         settings.set_inference(&memory, off.clone());
         assert_eq!(
             settings.resolve_plugin_model("heiko-memory"),
-            PluginModelPolicy::Off
+            Some(InferenceOverride::Off)
         );
         assert_eq!(
             settings.resolve_plugin_model("heiko-titles"),
-            PluginModelPolicy::Model("gpt-5.4-mini".into())
+            pinned("gpt-5.4-mini")
         );
 
         settings.set_inference(&app, off);
         settings.set_inference(&titles, pinned("gemini-2.5-flash"));
         assert_eq!(
             settings.resolve_plugin_model("heiko-titles"),
-            PluginModelPolicy::Model("gemini-2.5-flash".into())
+            pinned("gemini-2.5-flash")
         );
         assert_eq!(
             settings.resolve_plugin_model("heiko-suggestions"),
-            PluginModelPolicy::Off
+            Some(InferenceOverride::Off)
         );
 
+        assert_eq!(
+            settings.pinned_models().collect::<Vec<_>>(),
+            ["gemini-2.5-flash"]
+        );
         settings.set_inference(&titles, None);
+        assert!(settings.pinned_models().next().is_none());
         assert_eq!(settings.inference_override(&titles), None);
         assert_eq!(
             settings.resolve_plugin_model("heiko-titles"),
-            PluginModelPolicy::Off
+            Some(InferenceOverride::Off)
         );
         settings.set_inference(&app, None);
-        assert_eq!(
-            settings.resolve_plugin_model("heiko-titles"),
-            PluginModelPolicy::Auto
-        );
+        assert_eq!(settings.resolve_plugin_model("heiko-titles"), None);
         assert_eq!(
             settings.resolve_plugin_model("heiko-memory"),
-            PluginModelPolicy::Off
+            Some(InferenceOverride::Off)
         );
         settings.set_inference(&app, pinned("gpt-5.4-mini"));
+
+        assert_eq!(
+            settings.pinned_models().collect::<Vec<_>>(),
+            ["gpt-5.4-mini"]
+        );
 
         // JSON and CBOR round-trips preserve both app_model and plugin_models.
         let json = serde_json::to_string(&settings).unwrap();
@@ -674,13 +691,13 @@ mod tests {
     }
 
     #[test]
-    fn infer_options_excludes_external_cli_providers() {
+    fn infer_options_exclude_offline_external_and_ambiguous_models() {
         let mut in_proc = option("gpt-5.4-mini");
         in_proc.provider = "chatgpt".into();
         let mut external = option("agy-pro");
         external.provider = "antigravity".into();
-        let models = Models {
-            options: vec![in_proc.clone(), external],
+        let mut models = Models {
+            options: vec![in_proc.clone(), external, option("  ")],
             access: AccessInfo {
                 label: "ChatGPT + Agy".into(),
                 signed_in: true,
@@ -701,8 +718,12 @@ mod tests {
             },
             ..Models::default()
         };
-        let infer = models.infer_options();
-        assert_eq!(infer.len(), 1);
-        assert_eq!(infer[0].id, "gpt-5.4-mini");
+        assert_eq!(models.infer_options().collect::<Vec<_>>(), [&in_proc]);
+        models.access.providers[0].signed_in = false;
+        assert!(models.infer_options().next().is_none());
+        models.access.providers[0].signed_in = true;
+        models.options.push(option(&in_proc.id));
+        assert!(!models.admits_default("chatgpt", &in_proc.id));
+        assert!(models.infer_options().next().is_none());
     }
 }

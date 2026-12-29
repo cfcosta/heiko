@@ -1517,28 +1517,42 @@ mod tests {
         let (_dir, host) = test_host();
         let prior = host.models().settings;
         let (out, mut rx) = out_channel(&host);
-        let (commit, resolution) = commit_oneshot();
-        handle_workspace_event(
-            &host,
-            WorkspaceEvent::Command(HostCommand::SetDefaultModel {
-                choice: heiko_ui_state::models::ModelChoice::new(
-                    "retired-model",
-                    heiko_ui_state::models::Effort::default(),
-                ),
+        use heiko_ui_state::models::{
+            Effort,
+            InferenceOverride,
+            InferenceTarget,
+            ModelChoice,
+        };
+
+        for command in [
+            HostCommand::SetDefaultModel {
+                choice: ModelChoice::new("retired-model", Effort::default()),
                 catalog_provider: Some("disconnected-provider".into()),
                 class_a: None,
-            }),
-            &out,
-            Some(commit),
-        );
-        assert!(block_on(&host, resolution).unwrap());
-        assert!(matches!(
-            rx.try_recv().unwrap().0,
-            HostOut::Update(HostUpdate::Alert { title, .. })
-                if title == heiko_ui_state::models::SELECTION_UNAVAILABLE
-        ));
-        assert!(rx.try_recv().is_err());
-        assert_eq!(host.models().settings, prior);
+            },
+            HostCommand::SetInference {
+                target: InferenceTarget::App,
+                choice: Some(InferenceOverride::Model(
+                    "retired-model".to_owned().try_into().unwrap(),
+                )),
+            },
+        ] {
+            let (commit, resolution) = commit_oneshot();
+            handle_workspace_event(
+                &host,
+                WorkspaceEvent::Command(command),
+                &out,
+                Some(commit),
+            );
+            assert!(block_on(&host, resolution).unwrap());
+            assert!(matches!(
+                rx.try_recv().unwrap().0,
+                HostOut::Update(HostUpdate::Alert { title, .. })
+                    if title == heiko_ui_state::models::SELECTION_UNAVAILABLE
+            ));
+            assert!(rx.try_recv().is_err());
+            assert_eq!(host.models().settings, prior);
+        }
     }
 
     #[test]

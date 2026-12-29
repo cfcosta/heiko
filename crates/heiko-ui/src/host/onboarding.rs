@@ -18,14 +18,15 @@ pub struct ModelSyncReport {
 impl Host {
     /// Syncs live model catalogs across all registered providers concurrently.
     ///
-    /// Passes all user-configured/saved model IDs (the composer and hidden
-    /// models) so filtered providers like OpenRouter can refresh metadata for
+    /// Includes hidden models, the composer choice and inference pins
+    /// so filtered providers like OpenRouter can refresh metadata for
     /// user-referenced models too. Broadcasts a catalog update whenever any
     /// provider's model list changes.
     pub async fn sync_models(&self) -> ModelSyncReport {
         let saved_ids: Vec<String> = {
             let settings = self.settings.lock().expect("not poisoned");
             let mut ids = settings.models.hidden.clone();
+            ids.extend(settings.models.pinned_models().map(str::to_owned));
             let current = &settings.models.composer.model;
             if !current.is_empty() && !ids.contains(current) {
                 ids.push(current.clone());

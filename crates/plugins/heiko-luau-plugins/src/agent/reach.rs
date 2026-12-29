@@ -273,32 +273,23 @@ impl crate::infer::InferBackend for RunReach {
         &self,
         requested: Option<&str>,
     ) -> Result<String, Refused> {
-        if let Some(dispatch) = &self.dispatch {
-            let reg = &dispatch.registry;
-            match reg.policy_of(&self.plugin_name) {
-                heiko_ui_plugin::model::PluginModelPolicy::Off => {
-                    return Err(
-                        "model requests are turned off for this plugin".into(),
-                    );
-                }
-                heiko_ui_plugin::model::PluginModelPolicy::Model(id) => {
-                    return Ok(id);
-                }
-                heiko_ui_plugin::model::PluginModelPolicy::Auto => {
-                    let named = requested.or(self.named.as_deref());
-                    let offered = reg.live_models();
-                    return Ok(crate::slots::model_named_in(
-                        named,
-                        Some(&self.run_model),
-                        &offered,
-                    )
-                    .unwrap_or_default());
-                }
-            }
-        }
         let named = requested.or(self.named.as_deref());
-        Ok(crate::slots::model_named(named, Some(&self.run_model))
-            .unwrap_or_default())
+        let fallback = Some(self.run_model.as_str());
+        let Some(model) = self
+            .dispatch
+            .as_ref()
+            .and_then(|dispatch| dispatch.registry.model_of(&self.plugin_name))
+        else {
+            return Ok(
+                crate::slots::model_named(named, fallback).unwrap_or_default()
+            );
+        };
+        crate::slots::resolve_inference(&model, || {
+            Ok(
+                crate::slots::model_named_in(named, fallback, &model.models())
+                    .unwrap_or_default(),
+            )
+        })
     }
 
     async fn ask(

@@ -13,6 +13,7 @@ use heiko_ai::{
     retry::RetryPolicy,
 };
 use heiko_store::Store;
+pub use heiko_ui_client::bridge::state::models::InferenceOverride;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -68,18 +69,6 @@ impl AskSettings {
     }
 }
 
-/// Resolved background/plugin model policy for a single plugin.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum PluginModelPolicy {
-    /// Use the plugin's own declared model/tier or the run's model.
-    #[default]
-    Auto,
-    /// Model requests are disabled for this plugin.
-    Off,
-    /// Route this plugin's `infer` calls to this specific in-process model id.
-    Model(String),
-}
-
 /// One plugin that declares `uses.infer = true`, for showing a per-plugin
 /// model selector on the Models and plugin settings pages.
 #[derive(
@@ -110,7 +99,7 @@ impl InferPlugins {
 }
 
 type Reach = Arc<dyn Fn() -> Option<Arc<dyn Llm>> + Send + Sync>;
-type Policy = Arc<dyn Fn(&str) -> PluginModelPolicy + Send + Sync>;
+type Policy = Arc<dyn Fn(&str) -> Option<InferenceOverride> + Send + Sync>;
 
 /// The person's model as the host reaches it now: the plan's client
 /// while they are signed in, none once they sign out. A host service
@@ -134,7 +123,7 @@ impl Model {
         Self {
             reach: Arc::new(reach),
             offered: Arc::new(Vec::new),
-            policy: Arc::new(|_| PluginModelPolicy::Auto),
+            policy: Arc::new(|_| None),
             store,
             retry: RetryPolicy::default(),
         }
@@ -157,7 +146,7 @@ impl Model {
     /// Supplies the host's live per-plugin / app-level model policy.
     pub fn with_policy(
         mut self,
-        policy: impl Fn(&str) -> PluginModelPolicy + Send + Sync + 'static,
+        policy: impl Fn(&str) -> Option<InferenceOverride> + Send + Sync + 'static,
     ) -> Self {
         self.policy = Arc::new(policy);
         self
@@ -177,11 +166,6 @@ impl Model {
     /// Models currently offered by all signed-in providers.
     pub fn models(&self) -> Vec<crate::provider::ModelOption> {
         (self.offered)()
-    }
-
-    /// Resolved model policy for `plugin` (`Auto`, `Off`, or `Model(id)`).
-    pub fn policy_for(&self, plugin: &str) -> PluginModelPolicy {
-        (self.policy)(plugin)
     }
 
     /// The model as `plugin` asks it.
@@ -221,9 +205,13 @@ impl PluginModel {
         self.model.models()
     }
 
-    /// Host model policy for this plugin (`Auto`, `Off`, or pinned model id).
-    pub fn policy(&self) -> PluginModelPolicy {
-        self.model.policy_for(&self.plugin)
+    pub fn signed_in(&self) -> bool {
+        self.model.signed_in()
+    }
+
+    /// The effective override, or none for automatic model selection.
+    pub fn policy(&self) -> Option<InferenceOverride> {
+        (self.model.policy)(&self.plugin)
     }
 
     /// Asks the model once: a session of its own, offering `tools`,

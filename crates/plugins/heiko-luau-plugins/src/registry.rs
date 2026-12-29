@@ -548,29 +548,12 @@ impl Registry {
         self.0.agents.get().cloned()
     }
 
-    /// The person's model as the Luau plugin `plugin` asks it outside
-    /// any run, booked to it.
-    pub fn model_of(
+    /// Keep the live policy available even when no provider is signed in.
+    pub(crate) fn model_of(
         &self,
         plugin: &str,
     ) -> Option<heiko_ui_plugin::PluginModel> {
-        let model = self.0.setup.model.as_ref()?;
-        model.signed_in().then(|| model.of(plugin))
-    }
-
-    /// Host model policy for `plugin` (`Auto`, `Off`, or pinned model id),
-    /// independent of whether any provider is signed in.
-    pub fn policy_of(
-        &self,
-        plugin: &str,
-    ) -> heiko_ui_plugin::model::PluginModelPolicy {
-        self.0
-            .setup
-            .model
-            .as_ref()
-            .map_or(heiko_ui_plugin::model::PluginModelPolicy::Auto, |model| {
-                model.policy_for(plugin)
-            })
+        self.0.setup.model.as_ref().map(|model| model.of(plugin))
     }
 
     /// Active plugins that declare `uses.infer = true`, sorted by id.
