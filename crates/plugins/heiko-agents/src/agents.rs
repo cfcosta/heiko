@@ -41,7 +41,7 @@ use crate::{
     clock::{self, Clock, SystemClock},
     env::{Env, HostEnv},
     event::{Batch, Event, Kind},
-    poll::{self, Polled},
+    poll,
     registry::{Live, Read, Registry, Rule},
     roster::Roster,
     state::{Delivery, Kept, Offer, Ready, Store},
@@ -322,93 +322,64 @@ impl Agents {
     async fn tick_agent(
         &self,
         name: AgentId,
-        read: Read,
+        read: Arc<Read>,
         now: i64,
     ) -> anyhow::Result<bool> {
         let read = self.0.registry.ready(name, read).await?;
-        let mut streams = BTreeMap::new();
-        let mut resources = BTreeMap::new();
-        let mut schedules = BTreeMap::new();
-        let mut polls = BTreeMap::new();
-        for trigger in read
-            .live()
-            .into_iter()
-            .flat_map(|live| live.declared.triggers.iter().cloned())
-        {
-            match trigger.kind {
-                Rule::Stream(stream) => {
-                    streams.insert(trigger.name, stream);
-                }
-                Rule::Mcp(resource) => {
-                    resources.insert(trigger.name, resource);
-                }
-                Rule::Poll(poll) => {
-                    polls.insert(trigger.name, poll);
-                }
-                Rule::Schedule(cadence) => {
-                    schedules.insert(trigger.name, cadence);
-                }
-                Rule::Command { .. } | Rule::Message => {}
-            }
-        }
-        let (due, mut changed) = self
+        let active = |kept: &Kept| {
+            read.live()
+                .filter(|live| Some(live.edition) == kept.definition.active())
+        };
+        // An idle second must not copy an inbox, stream state or thousands
+        // of remembered poll keys. Only a due timer needs a transaction.
+        let (timed, due, mut changed) = self
             .0
             .store
-            .commit(name, |kept| {
-                let clock = self.0.clock.as_ref();
-                if kept.definition.active()
-                    != read.live().map(|live| live.edition)
-                {
-                    kept.fire_scheduled(name, clock, now);
-                    return Ok(None);
-                }
-                kept.fire_due(name, clock, now, schedules);
-                kept.fire_scheduled(name, clock, now);
-                watchers::sync(
-                    &mut kept.streams,
-                    &streams,
-                    |s| &s.kind,
-                    crate::stream::Streamed::new,
+            .read(name, |kept| {
+                let Some(live) = active(kept) else {
+                    return (kept.due(false, now), Vec::new(), false);
+                };
+                let plan = &kept.cursors;
+                let mut changed = self.0.streams.reconcile(
+                    self,
+                    name,
+                    live,
+                    plan.streams.iter().map(|(n, s)| (n, &s.kind)),
+                    Self::run_stream,
                 );
-                watchers::sync(
-                    &mut kept.resources,
-                    &resources,
-                    |w| &w.kind,
-                    crate::resource::Watched::new,
+                changed |= self.0.resources.reconcile(
+                    self,
+                    name,
+                    live,
+                    plan.resources.iter().map(|(n, r)| (n, &r.kind)),
+                    Self::run_watch,
                 );
-                watchers::sync(
-                    &mut kept.polls,
-                    &polls,
-                    |p| &p.kind,
-                    Polled::new,
-                );
-                Ok(Some(
-                    polls
-                        .into_iter()
-                        .filter(|(name, _)| {
-                            kept.polls[name].next.is_none_or(|next| next <= now)
-                        })
-                        .collect::<Vec<_>>(),
-                ))
+                let due = plan
+                    .polls
+                    .iter()
+                    .filter(|(_, p)| p.next.is_none_or(|next| next <= now))
+                    .map(|(n, p)| (n.clone(), p.kind.clone()))
+                    .collect();
+                (kept.due(true, now), due, changed)
             })
             .await?;
-
-        if let (Some(active), Some(due)) = (read.live(), due) {
-            self.start_polls(name, active, due).await;
-            changed |= self.0.streams.reconcile(
-                self,
-                name,
-                active,
-                streams,
-                Self::run_stream,
-            );
-            changed |= self.0.resources.reconcile(
-                self,
-                name,
-                active,
-                resources,
-                Self::run_watch,
-            );
+        if timed {
+            let clock = self.0.clock.as_ref();
+            changed |= self
+                .0
+                .store
+                .commit(name, |kept| {
+                    if active(kept).is_some() {
+                        kept.fire_due(name, clock, now);
+                    }
+                    kept.fire_scheduled(name, clock, now);
+                    Ok(())
+                })
+                .await?
+                .1;
+        }
+        if let Some(live) = read.live() {
+            self.start_polls(name, live, due).await;
         }
         changed |= self.dispatch_work(name, now).await?;
         let queued = self.0.store.read(name, |kept| kept.queued() != 0).await?;
@@ -512,7 +483,8 @@ impl Agents {
         self.0
             .store
             .update(agent, |kept| {
-                let Some(polled) = watch.cursor(kept, |k| &mut k.polls) else {
+                let Some(polled) = watch.cursor(kept, |k| &mut k.cursors.polls)
+                else {
                     return;
                 };
                 match items {
@@ -798,21 +770,14 @@ impl Agents {
         let live_models = self.live_models();
         let mut agents = Vec::new();
         let mut handoffs = Vec::new();
-        for (name, read) in self.0.registry.agents() {
-            let profile = self
-                .0
-                .roster
-                .lookup(name)
-                .expect("agents belong to the roster");
-            let settings = self.0.roster.settings(name).expect("registered");
-            let (kept, inbox_error) =
-                match self.0.store.read(name, Clone::clone).await {
-                    Ok(kept) => (kept, None),
-                    Err(e) => (
-                        Kept::default(),
-                        Some(format!("Cannot load inbox: {e:#}")),
-                    ),
-                };
+        for (profile, settings, read) in self.0.registry.profiles() {
+            let name = profile.id;
+            let (kept, inbox_error) = match self.0.store.snapshot(name).await {
+                Ok(kept) => (kept, None),
+                Err(e) => {
+                    (Arc::default(), Some(format!("Cannot load inbox: {e:#}")))
+                }
+            };
             // Names only: the values stay in its store.
             let stored = self.0.env.secrets(name).names().await.unwrap_or_else(
                 |error| {

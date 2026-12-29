@@ -13,6 +13,7 @@ use heiko_ui_plugin::{
     agents::{
         AgentId,
         Directory,
+        Identity,
         authored::{Edition, Files, Program as AgentEntry},
     },
     luau::{CompiledPackage, LuauPackages},
@@ -22,6 +23,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    Settings,
     TestResult,
     Version,
     VersionState,
@@ -39,6 +41,7 @@ mod apps;
 pub(crate) use apps::{Proposal, SharedApp};
 mod program;
 mod triggers;
+pub(crate) use triggers::Cursors;
 mod workspace;
 use program::{Change, Edit, History};
 pub use triggers::{Poll, PollSource, Resource, Rule, Stream, StreamVia};
@@ -179,7 +182,7 @@ struct Shared {
     store: Arc<Store>,
     apps: crate::state::Documents<apps::Collection>,
     luau: OnceLock<Arc<dyn LuauPackages>>,
-    agents: RwLock<BTreeMap<AgentId, Read>>,
+    agents: RwLock<BTreeMap<AgentId, Arc<Read>>>,
     clock: Arc<dyn Clock>,
     refresh: Box<dyn Fn() + Send + Sync>,
 }
@@ -213,16 +216,25 @@ impl Registry {
         let _ = self.0.luau.set(luau);
     }
 
-    pub fn agents(&self) -> BTreeMap<AgentId, Read> {
+    pub fn agents(&self) -> BTreeMap<AgentId, Arc<Read>> {
         let loaded = self.0.agents.read().expect("not poisoned");
-        self.0
-            .roster
-            .list()
-            .into_iter()
-            .map(|agent| {
-                (agent.id, loaded.get(&agent.id).cloned().unwrap_or_default())
-            })
-            .collect()
+        self.0.roster.collect(|profile, _| {
+            (
+                profile.id,
+                loaded.get(&profile.id).cloned().unwrap_or_default(),
+            )
+        })
+    }
+
+    pub(crate) fn profiles(&self) -> Vec<(Identity, Settings, Arc<Read>)> {
+        let loaded = self.0.agents.read().expect("not poisoned");
+        self.0.roster.collect(|profile, settings| {
+            (
+                profile.clone(),
+                settings.clone(),
+                loaded.get(&profile.id).cloned().unwrap_or_default(),
+            )
+        })
     }
 
     pub fn live(&self, id: AgentId) -> Option<Arc<Live>> {
@@ -251,15 +263,15 @@ impl Registry {
     pub(crate) async fn ready(
         &self,
         id: AgentId,
-        read: Read,
-    ) -> anyhow::Result<Read> {
+        read: Arc<Read>,
+    ) -> anyhow::Result<Arc<Read>> {
         match read.program {
             Program::WaitingForInbox => self.restore_one(id).await,
             _ => Ok(read),
         }
     }
 
-    async fn restore_one(&self, id: AgentId) -> anyhow::Result<Read> {
+    async fn restore_one(&self, id: AgentId) -> anyhow::Result<Arc<Read>> {
         let slot = self.0.store.slot(id);
         let _publishing = slot.publishing.lock().await;
         let selection = self
@@ -271,21 +283,27 @@ impl Registry {
                 // Record this under the same lock as a successful activation.
                 self.0.agents.write().expect("not poisoned").insert(
                     id,
-                    Read {
+                    Arc::new(Read {
                         program: Program::WaitingForInbox,
                         versions: vec![],
-                    },
+                    }),
                 );
             })?;
-        let read = self.reopen(selection).await.unwrap_or_else(|error| Read {
-            program: Program::Broken(format!("{error:#}")),
-            versions: vec![],
-        });
-        self.show(id, read.clone());
-        Ok(read)
+        let read =
+            self.reopen(id, selection)
+                .await
+                .unwrap_or_else(|error| Read {
+                    program: Program::Broken(format!("{error:#}")),
+                    versions: vec![],
+                });
+        Ok(self.show(id, read))
     }
 
-    async fn reopen(&self, selection: Selection) -> anyhow::Result<Read> {
+    async fn reopen(
+        &self,
+        id: AgentId,
+        selection: Selection,
+    ) -> anyhow::Result<Read> {
         let mut read = Read::default();
         if let History::Installed { version, code, .. } = selection.history {
             let source = Package::open(self, code).await?;
@@ -293,7 +311,17 @@ impl Registry {
                 .try_package(source)
                 .await
                 .map_err(|rejection| anyhow::anyhow!(rejection.error))?;
-            Change::Install(tested.agent(version)).apply(&mut read);
+            let live = tested.agent(version);
+            self.0
+                .store
+                .transact(id, |kept| {
+                    kept.configure(
+                        &live.declared.triggers,
+                        self.0.clock.as_ref(),
+                    )
+                })
+                .await?;
+            Change::Install(live).apply(&mut read);
         }
         if let Some(rejection) = selection.rejected {
             Change::Reject(rejection).apply(&mut read);
@@ -301,13 +329,15 @@ impl Registry {
         Ok(read)
     }
 
-    fn show(&self, id: AgentId, read: Read) {
+    fn show(&self, id: AgentId, read: Read) -> Arc<Read> {
+        let read = Arc::new(read);
         self.0
             .agents
             .write()
             .expect("not poisoned")
-            .insert(id, read);
+            .insert(id, read.clone());
         (self.0.refresh)();
+        read
     }
 
     /// An explicit host installation may declare network sources. The

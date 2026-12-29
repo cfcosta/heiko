@@ -477,7 +477,8 @@ fn a_schedule_fires_and_its_turn_hears_it_after_the_window() {
 #[test]
 fn a_schedule_missed_while_heiko_was_closed_fires_once() {
     let f = Fixture::new();
-    f.tick();
+    // Even closing immediately after publication cannot lose the first wake.
+    assert_eq!(f.trigger("hourly").next(), Some(MONDAY_EIGHT + 3600));
     // heiko closes for five hours and a half.
     f.clock.set(MONDAY_EIGHT + 5 * 3600 + 1800);
     let again = f.restarted();
@@ -1032,9 +1033,9 @@ fn a_poll_records_what_is_there_then_fires_what_is_new() {
     f.host.answer(tool, pulls(&[1, 2]));
     let initial = f.agents.kept_writes();
     f.tick();
-    // One transaction installs all four timed triggers. One more
-    // transaction per poll records its first result.
-    assert_eq!(f.agents.kept_writes() - initial, 3);
+    // Both polls record their results. The timers were already armed
+    // in the same commit as the program itself.
+    assert_eq!(f.agents.kept_writes() - initial, 2);
     // The first poll ran at once, with its args, under the agent's identity.
     // it only recorded what is there.
     let called = f.host.called.lock().unwrap().clone();
@@ -1046,9 +1047,10 @@ fn a_poll_records_what_is_there_then_fires_what_is_new() {
     assert_eq!(f.trigger("pulls").next(), Some(MONDAY_EIGHT + 600));
     assert_eq!(f.trigger("pulls").error(), None);
 
-    // Not due yet: no call.
+    // An idle tick should neither call a tool nor write the inbox.
     f.clock.advance(300);
     f.tick();
+    assert_eq!(f.agents.kept_writes() - initial, 2);
     assert_eq!(f.host.called.lock().unwrap().len(), 1);
 
     // Due: what is new fires, once.

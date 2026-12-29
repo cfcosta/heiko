@@ -124,64 +124,62 @@ impl WatcherPool {
         self.going.lock().expect("not poisoned").clear();
     }
 
-    pub(super) fn retain_agents(&self, agents: &BTreeMap<AgentId, Read>) {
-        self.going
-            .lock()
-            .expect("not poisoned")
-            .retain(|name, _| agents.get(name).and_then(Read::live).is_some());
+    pub(super) fn retain_agents(&self, agents: &BTreeMap<AgentId, Arc<Read>>) {
+        self.going.lock().expect("not poisoned").retain(|name, _| {
+            agents
+                .get(name)
+                .and_then(|current| current.live())
+                .is_some()
+        });
     }
 
-    pub(super) fn reconcile<K, F: Future<Output = ()> + Send + 'static>(
+    pub(super) fn reconcile<
+        'a,
+        K: Clone + 'a,
+        F: Future<Output = ()> + Send + 'static,
+    >(
         &self,
         owner: &Agents,
         agent: AgentId,
         active: &Arc<Live>,
-        wanted: Triggers<K>,
+        wanted: impl ExactSizeIterator<Item = (&'a String, &'a K)>,
         run: fn(Agents, Watch<K>, Status) -> F,
     ) -> bool {
         let mut all = self.going.lock().expect("not poisoned");
+        if wanted.len() == 0 {
+            return all.remove(&agent).is_some();
+        }
         let going = all.entry(agent).or_default();
         let before = going.len();
-        going.retain(|name, item| {
-            item.edition == active.edition
-                && wanted.contains_key(name)
-                && !item.task.is_finished()
+        // A different declaration always has a different edition.
+        going.retain(|_, item| {
+            item.edition == active.edition && !item.task.is_finished()
         });
         let mut changed = before != going.len();
         for (name, kind) in wanted {
-            going.entry(name).or_insert_with_key(|name| {
-                let status = Status::default();
-                let task = run(
-                    owner.worker(),
-                    Watch::bind(agent, name.clone(), kind, active),
-                    status.clone(),
-                );
-                let task = tokio::spawn(
-                    owner.0.shutdown.clone().run_until_cancelled_owned(task),
-                );
-                changed = true;
+            if going.contains_key(name) {
+                continue;
+            }
+            let status = Status::default();
+            let task = run(
+                owner.worker(),
+                Watch::bind(agent, name.clone(), kind.clone(), active),
+                status.clone(),
+            );
+            let task = tokio::spawn(
+                owner.0.shutdown.clone().run_until_cancelled_owned(task),
+            );
+            changed = true;
+            going.insert(
+                name.clone(),
                 Going {
                     edition: active.edition,
                     status,
                     task: task.abort_handle(),
-                }
-            });
+                },
+            );
         }
         changed
-    }
-}
-
-/// Reuse a cursor only while its declaration is unchanged.
-pub(super) fn sync<K: PartialEq + Clone, V>(
-    map: &mut BTreeMap<String, V>,
-    declared: &Triggers<K>,
-    kind_of: impl Fn(&V) -> &K,
-    make: impl Fn(K) -> V,
-) {
-    map.retain(|name, entry| declared.get(name) == Some(kind_of(entry)));
-    for (name, kind) in declared {
-        map.entry(name.clone())
-            .or_insert_with(|| make(kind.clone()));
     }
 }
 
@@ -197,6 +195,7 @@ impl Agents {
         kept: &Kept,
         declared: &Declaration,
     ) -> Trigger {
+        let plan = &kept.cursors;
         let name = &declared.name;
         let kind = match &declared.kind {
             Rule::Message => TriggerKind::Message,
@@ -206,14 +205,14 @@ impl Agents {
             },
             Rule::Schedule(cadence) => TriggerKind::Schedule {
                 cadence: cadence.clone(),
-                next: kept
+                next: plan
                     .schedules
                     .get(name)
                     .filter(|s| &s.cadence == cadence)
                     .map(|s| s.next),
             },
             Rule::Poll(poll) => {
-                let state = kept.polls.get(name).filter(|p| &p.kind == poll);
+                let state = plan.polls.get(name).filter(|p| &p.kind == poll);
                 TriggerKind::Poll {
                     source: match &poll.poll {
                         PollSource::Tool { name, .. } => format!("tool {name}"),
@@ -226,7 +225,7 @@ impl Agents {
             }
             Rule::Stream(stream) => TriggerKind::Stream {
                 live: self.0.streams.is_open(owner, edition, name),
-                error: kept
+                error: plan
                     .streams
                     .get(name)
                     .filter(|s| &s.kind == stream)
@@ -235,7 +234,7 @@ impl Agents {
             Rule::Mcp(resource) => TriggerKind::Mcp {
                 server: resource.server.clone(),
                 live: self.0.resources.is_open(owner, edition, name),
-                error: kept
+                error: plan
                     .resources
                     .get(name)
                     .filter(|r| &r.kind == resource)

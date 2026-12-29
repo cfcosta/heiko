@@ -24,7 +24,6 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Last,
     Notice,
-    ScheduleCadence,
     Scheduled,
     event::{Batch, Event},
 };
@@ -40,26 +39,18 @@ pub struct Kept {
     /// Until acknowledged, a delivery always targets the original chat.
     offered: Option<Box<Offer>>,
     pub(crate) transfers: crate::agents::outbox::Transfers,
-    /// Each schedule's next due time, by trigger.
-    pub schedules: BTreeMap<String, Due>,
+    pub(crate) cursors: crate::registry::Cursors,
     /// When each trigger last fired, by trigger.
     pub fired: BTreeMap<String, i64>,
     pub(crate) delivery: Delivery,
     grant: Option<crate::DailyGrant>,
     pub last: Option<Last>,
-    /// Each poll's keys and when it polls next, by trigger.
-    pub polls: BTreeMap<String, crate::poll::Polled>,
     /// Its notes and questions the person has not dealt with yet,
     /// oldest first.
     pub notices: Vec<Notice>,
     /// Monotonic counter for command and agent-message event ids so distinct
     /// events within the same second never collide across restarts.
     pub event_seq: u64,
-    /// Each stream's last id, the ids it fired and its `parse`'s state,
-    /// by trigger.
-    pub streams: BTreeMap<String, crate::stream::Streamed>,
-    /// What each `mcp` trigger read last, by trigger.
-    pub resources: BTreeMap<String, crate::resource::Watched>,
     /// What it scheduled for itself from its conversation, by name.
     pub scheduled: BTreeMap<String, Scheduled>,
     /// The id of the chat it talks in, once its first turn made it: each
@@ -134,14 +125,6 @@ impl Kept {
     }
 }
 
-/// When a schedule is due next, and what it was when that was worked
-/// out: a schedule that changes starts over.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Due {
-    pub cadence: ScheduleCadence,
-    pub next: i64,
-}
-
 pub type Store = Documents<Kept>;
 
 /// Serialized, per-agent snapshots. Readers share a loaded snapshot, and
@@ -153,7 +136,7 @@ pub(crate) struct Slot<D> {
     pub(crate) publishing: tokio::sync::Mutex<()>,
 }
 
-impl<D: Send + 'static> Slot<D> {
+impl<D: Send + Sync + 'static> Slot<D> {
     /// A caller can close its chat at any await. Keep the publication lock
     /// with the task that finishes writing the draft and live selection.
     pub(crate) async fn publish<T: Send + 'static>(
@@ -185,7 +168,7 @@ enum Flush {
 #[derive(Debug)]
 struct Snapshot<D> {
     path: PathBuf,
-    data: D,
+    data: Arc<D>,
     flush: Flush,
     writes: Arc<AtomicU64>,
 }
@@ -198,6 +181,7 @@ where
         + Serialize
         + serde::de::DeserializeOwned
         + Send
+        + Sync
         + 'static,
 {
     pub fn at(dir: PathBuf) -> Self {
@@ -246,13 +230,22 @@ where
                     };
                     Ok(Arc::new(tokio::sync::Mutex::new(Snapshot {
                         path,
-                        data,
+                        data: Arc::new(data),
                         flush: Flush::Clean,
                         writes: self.writes.clone(),
                     })))
                 })
                 .await?;
         Ok(state.clone())
+    }
+
+    /// One coherent read across await points without copying the durable
+    /// poll history or holding a lock while assembling a client catalog.
+    pub(crate) async fn snapshot(
+        &self,
+        agent: AgentId,
+    ) -> anyhow::Result<Arc<D>> {
+        Ok(self.open(agent).await?.lock().await.data.clone())
     }
 
     pub async fn read<T>(
@@ -303,9 +296,9 @@ where
         change: impl FnOnce(&mut D) -> anyhow::Result<(T, F)>,
     ) -> anyhow::Result<(T, bool)> {
         let current = self.open(agent).await?.lock_owned().await;
-        let mut next = current.data.clone();
+        let mut next = (*current.data).clone();
         let (result, prepare) = change(&mut next)?;
-        let changed = next != current.data;
+        let changed = next != *current.data;
         if changed {
             prepare.await?;
             Self::write(current, Some(next)).await?;
@@ -325,7 +318,7 @@ where
                     format!("Cannot save {}", current.path.display())
                 })?;
             if let Some(next) = next {
-                current.data = next;
+                current.data = Arc::new(next);
             }
             current.flush = Flush::Clean;
             current.writes.fetch_add(1, Ordering::Relaxed);
@@ -345,7 +338,7 @@ impl Store {
     ) -> anyhow::Result<()> {
         let state = self.open(agent).await?;
         let mut current = state.lock().await;
-        change(&mut current.data);
+        change(Arc::make_mut(&mut current.data));
         if current.flush != Flush::Scheduled {
             current.flush = Flush::Scheduled;
             drop(current);

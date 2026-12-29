@@ -63,7 +63,7 @@ impl Agents {
                     .store
                     .update(agent, |kept| {
                         if let Some(watched) =
-                            source.cursor(kept, |k| &mut k.resources)
+                            source.cursor(kept, |k| &mut k.cursors.resources)
                         {
                             watched.error = Some(error.to_string());
                         }
@@ -110,7 +110,8 @@ impl Agents {
         self.0
             .store
             .update(agent, |kept| {
-                if let Some(watched) = source.cursor(kept, |k| &mut k.resources)
+                if let Some(watched) =
+                    source.cursor(kept, |k| &mut k.cursors.resources)
                 {
                     watched.error = None;
                 }
@@ -145,7 +146,8 @@ impl Agents {
         self.0
             .store
             .update(agent, |kept| {
-                let Some(watched) = source.cursor(kept, |k| &mut k.resources)
+                let Some(watched) =
+                    source.cursor(kept, |k| &mut k.cursors.resources)
                 else {
                     return;
                 };

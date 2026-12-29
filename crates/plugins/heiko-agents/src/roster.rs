@@ -180,6 +180,21 @@ impl Roster {
         .await
     }
 
+    /// Project the fields a reader needs from the same roster snapshot.
+    pub(crate) fn collect<T, C: FromIterator<T>>(
+        &self,
+        project: impl Fn(&Identity, &Settings) -> T,
+    ) -> C {
+        self.0
+            .book
+            .read()
+            .expect("not poisoned")
+            .0
+            .iter()
+            .map(|record| project(&record.identity, &record.settings))
+            .collect()
+    }
+
     pub fn settings(&self, id: AgentId) -> Option<Settings> {
         self.0
             .book
@@ -234,14 +249,7 @@ impl Directory for Roster {
             .map(|entry| entry.identity.clone())
     }
     fn list(&self) -> Vec<Identity> {
-        self.0
-            .book
-            .read()
-            .expect("not poisoned")
-            .0
-            .iter()
-            .map(|entry| entry.identity.clone())
-            .collect()
+        self.collect(|profile, _| profile.clone())
     }
 }
 

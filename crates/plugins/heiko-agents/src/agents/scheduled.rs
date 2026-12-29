@@ -13,7 +13,6 @@ use crate::{
     When,
     clock,
     event::{Event, Kind},
-    state::Due,
 };
 
 /// The most an agent may have scheduled at once: one that schedules in
@@ -262,35 +261,33 @@ impl Agents {
 }
 
 impl crate::state::Kept {
+    pub(super) fn due(&self, active: bool, now: i64) -> bool {
+        (active
+            && self
+                .cursors
+                .schedules
+                .values()
+                .any(|timer| timer.next <= now))
+            || self.scheduled.values().any(|timer| {
+                timer.next <= now
+                    && !(self.paused() && timer.action == TimerAction::Notify)
+            })
+    }
+
     /// Advance timers together with their effects in the tick transaction.
     pub(super) fn fire_due(
         &mut self,
         agent: AgentId,
         clock: &dyn clock::Clock,
         now: i64,
-        declared: std::collections::BTreeMap<String, ScheduleCadence>,
     ) {
-        self.schedules.retain(|name, due| {
-            declared
-                .get(name.as_str())
-                .is_some_and(|c| c == &due.cadence)
-        });
         let mut events = Vec::new();
-        for (name, cadence) in declared {
-            let Some(timer) = self.schedules.get_mut(&name) else {
-                match cadence.next(clock, now, now) {
-                    Ok(next) => {
-                        self.schedules.insert(name, Due { cadence, next });
-                    }
-                    Err(e) => eprintln!("{NAME}: {agent}: {name}: {e}"),
-                }
-                continue;
-            };
+        for (name, timer) in &mut self.cursors.schedules {
             let due = timer.next;
             if due > now {
                 continue;
             }
-            match cadence.next(clock, due, now) {
+            match timer.cadence.next(clock, due, now) {
                 Ok(next) => {
                     timer.next = next;
                     events.push(Event {

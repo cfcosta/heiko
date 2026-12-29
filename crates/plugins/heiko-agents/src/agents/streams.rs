@@ -51,7 +51,7 @@ impl Agents {
                     .store
                     .update(agent, |kept| {
                         if let Some(streamed) =
-                            watch.cursor(kept, |k| &mut k.streams)
+                            watch.cursor(kept, |k| &mut k.cursors.streams)
                         {
                             streamed.error = Some(error);
                         }
@@ -92,7 +92,8 @@ impl Agents {
             .0
             .store
             .read(agent, |kept| {
-                kept.streams
+                kept.cursors
+                    .streams
                     .get(trigger)
                     .and_then(|streamed| streamed.last_id.clone())
             })
@@ -106,7 +107,9 @@ impl Agents {
         self.0
             .store
             .update(agent, |kept| {
-                if let Some(streamed) = watch.cursor(kept, |k| &mut k.streams) {
+                if let Some(streamed) =
+                    watch.cursor(kept, |k| &mut k.cursors.streams)
+                {
                     streamed.error = None;
                 }
             })
@@ -149,7 +152,8 @@ impl Agents {
             .0
             .store
             .read(agent, |kept| {
-                kept.streams
+                kept.cursors
+                    .streams
                     .get(trigger)
                     .map(|streamed| streamed.state.clone())
             })
@@ -164,7 +168,8 @@ impl Agents {
         self.0
             .store
             .frame(agent, |kept| {
-                let Some(streamed) = watch.cursor(kept, |k| &mut k.streams)
+                let Some(streamed) =
+                    watch.cursor(kept, |k| &mut k.cursors.streams)
                 else {
                     return;
                 };

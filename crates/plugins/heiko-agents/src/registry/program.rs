@@ -208,14 +208,15 @@ impl Edit {
                         kept.definition == before,
                         "Agent program changed during testing"
                     );
-                    if let Change::Install(live) = &change {
-                        for trigger in &live.declared.triggers {
-                            ensure!(
-                                !kept.scheduled.contains_key(&trigger.name),
-                                "A timer named `{}` already exists. Choose another trigger name.",
-                                trigger.name
-                            );
+                    match &change {
+                        Change::Install(live) => kept.configure(
+                            &live.declared.triggers,
+                            registry.0.clock.as_ref(),
+                        )?,
+                        Change::Remove { .. } => {
+                            kept.cursors = Default::default()
                         }
+                        Change::Reject(_) => {}
                     }
                     if let Change::Reject(failure) = &change
                         && before.rejected.as_ref().map(|last| last.revision)
@@ -244,7 +245,7 @@ impl Edit {
                 .read()
                 .expect("not poisoned")
                 .get(&id)
-                .cloned()
+                .map(|read| read.as_ref().clone())
                 .unwrap_or_default();
             change.apply(&mut read);
             registry.show(id, read);
