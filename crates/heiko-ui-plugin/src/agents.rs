@@ -2,6 +2,7 @@
 //! The caller comes from the host. A peer can be sent a message or offered work.
 
 pub mod apps;
+pub mod authored;
 mod keys;
 mod overview;
 pub use keys::{KeyEdit, KeyWriter};

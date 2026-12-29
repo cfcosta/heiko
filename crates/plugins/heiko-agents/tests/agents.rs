@@ -2454,7 +2454,9 @@ return {
     let publish = heiko_agents::apps::Publish {
         app: "today".to_owned().try_into().unwrap(),
         base: None,
-        files: BTreeMap::from([("src/app.luau".into(), code.into())]),
+        files: BTreeMap::from([("src/app.luau".into(), code.into())])
+            .try_into()
+            .unwrap(),
     };
     let first =
         block_on_io(f.agents.registry().publish_app(f.agent().id, publish))

@@ -8,21 +8,11 @@ use std::{
 };
 
 pub use heiko_identity::AppId;
-use heiko_identity::RequestId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// Each publication and committed interaction gets a new version, even
-/// when the program or visible contents return to an earlier state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Edition(RequestId);
-
-impl Edition {
-    pub fn fresh() -> Self {
-        Self(RequestId::fresh())
-    }
-}
+pub use super::authored::Edition;
+use super::authored::{Application, Files};
 
 /// Only the host can bind a command to an owner.
 #[derive(Debug, Deserialize)]
@@ -42,7 +32,7 @@ pub enum Command {
 pub struct Publish {
     pub app: AppId,
     pub base: Option<Edition>,
-    pub files: BTreeMap<String, String>,
+    pub files: Files<Application>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

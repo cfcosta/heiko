@@ -13,8 +13,9 @@ use heiko_ui_plugin::{
         AgentId,
         Directory,
         apps::{App, AppId, Edition, Publish, Submit, Target, View},
+        authored::{Application, Entry},
     },
-    luau::{CompiledPackage, MANIFEST, Manifest, Root},
+    luau::{CompiledPackage, MANIFEST},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,18 +30,11 @@ use super::{
     package::Package,
 };
 
-const APP: Root = Root {
-    entry: "src/app.luau",
-    module: "app",
-    subject: "_app",
-};
-
 // Keep a single agent's catalog bounded even if authored code returns
 // a giant view. The model and source never travel in the UI catalog.
 const MAX_APPS: usize = 12;
 const MAX_VIEW: usize = 32 * 1024;
 const MAX_DATA: usize = 256 * 1024;
-const MAX_SOURCE: usize = 256 * 1024;
 
 pub(super) type Collection = BTreeMap<AppId, Installed>;
 
@@ -104,37 +98,6 @@ impl Installed {
             json!({"data":self.data,"action":action,"args":args,"fields":fields}),
         )
     }
-}
-
-fn source(id: &AppId, mut files: Source) -> anyhow::Result<Package<Source>> {
-    ensure!(files.contains_key(APP.entry), "Include src/app.luau");
-    ensure!(
-        files.len() <= 32
-            && files.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>()
-                <= MAX_SOURCE,
-        "Use at most 32 files and 256 KiB"
-    );
-    for path in files.keys() {
-        let module = path
-            .strip_prefix("src/")
-            .or_else(|| path.strip_prefix("tests/"))
-            .and_then(|path| path.strip_suffix(".luau"))
-            .context("Use src/<module>.luau or tests/<suite>.luau")?;
-        ensure!(
-            !module.is_empty()
-                && module.len() <= 80
-                && module
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric()
-                        || matches!(b, b'_' | b'-')),
-            "Invalid module name {module}"
-        );
-    }
-    files.insert(
-        MANIFEST.into(),
-        Manifest::text(id.as_str(), "An agent application."),
-    );
-    Package::new(files)
 }
 
 /// One interaction samples the host clock once, even if rendering the
@@ -295,7 +258,7 @@ impl Registry {
             base == old.as_ref().map(|a| a.edition),
             "App changed. Read it before replacing it."
         );
-        let package = source(&app, files)?;
+        let package = Package::new(files.package(app.as_str()))?;
         self.activate(owner, app, old, package).await
     }
 
@@ -318,7 +281,7 @@ impl Registry {
         source: Package<Source>,
     ) -> anyhow::Result<App> {
         let tested = source
-            .compile(self, APP)
+            .compile(self, Application::ROOT)
             .await
             .map_err(rejected)?
             .test()
@@ -388,7 +351,7 @@ impl Registry {
     ) -> anyhow::Result<Arc<dyn CompiledPackage>> {
         Ok(Package::open(self, revision)
             .await?
-            .compile(self, APP)
+            .compile(self, Application::ROOT)
             .await
             .map_err(rejected)?
             .stage)

@@ -34,7 +34,9 @@ fn publish(code: &str, base: Option<&App>) -> Publish {
     Publish {
         app: "notes".to_string().try_into().unwrap(),
         base: base.map(|a| a.target.version),
-        files: BTreeMap::from([("src/app.luau".into(), code.into())]),
+        files: BTreeMap::from([("src/app.luau".into(), code.into())])
+            .try_into()
+            .unwrap(),
     }
 }
 
@@ -92,7 +94,8 @@ fn rejects_unusable_replacements_and_failed_interactions_before_writing() {
         let r = &f.registry;
         let first = r.publish_app(f.id, publish(LIST, None)).await.unwrap();
         let mut tests = publish(LIST, Some(&first));
-        tests.files.insert(
+        let mut files = tests.files.into_modules();
+        files.insert(
             "tests/check.luau".into(),
             r#"
             local t=require("heiko").test
@@ -100,6 +103,7 @@ fn rejects_unusable_replacements_and_failed_interactions_before_writing() {
         "#
             .into(),
         );
+        tests.files = files.try_into().unwrap();
         let failure = r.publish_app(f.id, tests).await.unwrap_err().to_string();
         assert!(failure.contains("missing column"), "{failure}");
         let incompatible =
