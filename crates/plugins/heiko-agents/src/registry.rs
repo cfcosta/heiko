@@ -9,14 +9,13 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, ensure};
+use anyhow::ensure;
 use heiko_ui_plugin::{
     agents::{AgentId, Directory},
     luau::{CompiledPackage, LuauPackages},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -34,20 +33,9 @@ const VERSIONS: usize = 5;
 const DESCRIBE_LIMIT: Duration = Duration::from_secs(2);
 pub const VERSION_TRIGGER: &str = crate::ENTRY;
 
-/// Ordered paths give the same source the same revision across restarts.
-pub type Source = BTreeMap<String, String>;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-struct Revision([u8; 32]);
-
-impl Revision {
-    fn of(bytes: &[u8]) -> Self {
-        Self(Sha256::digest(bytes).into())
-    }
-    fn key(self) -> String {
-        hex::encode(self.0)
-    }
-}
+mod package;
+pub use package::Source;
+use package::{Package, Passed, Revision};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Rejection {
@@ -212,18 +200,12 @@ impl Registry {
             .await?;
         let mut read = Read::default();
         if let Some(active) = selection.active {
-            let bytes = tokio::fs::read(self.file(active))
-                .await
-                .context("cannot read the installed agent package")?;
-            ensure!(
-                Revision::of(&bytes) == active,
-                "installed agent package changed"
-            );
-            let source = serde_json::from_slice(&bytes)?;
-            let (version, live) = self
-                .try_package(active, source)
+            let source = Package::open(self, active).await?;
+            let (tested, declared) = self
+                .try_package(source)
                 .await
                 .map_err(|rejection| anyhow::anyhow!(rejection.error))?;
+            let (version, live) = tested.agent(declared);
             read.program = Program::Installed(live);
             read.versions.push(version);
         }
@@ -258,13 +240,15 @@ impl Registry {
             .store
             .read(id, |kept| kept.definition.clone())
             .await?;
-        let bytes = serde_json::to_vec(&source)?;
-        let revision = Revision::of(&bytes);
-        let tested = self.try_package(revision, source).await;
-        if tested.is_ok() {
-            heiko_ai::files::write_private_async(&self.file(revision), &bytes)
-                .await?;
-        }
+        let source = Package::new(source)?;
+        let revision = source.revision();
+        let tested = match self.try_package(source).await {
+            Ok((package, declared)) => {
+                package.save(self).await?;
+                Ok(package.agent(declared))
+            }
+            Err(failure) => Err(failure),
+        };
         // Complete publication even if the requesting UI closes.
         let registry = self.clone();
         tokio::spawn(async move {
@@ -337,27 +321,12 @@ impl Registry {
 
     async fn try_package(
         &self,
-        revision: Revision,
-        source: Source,
-    ) -> Result<(Version, Live), Rejection> {
-        let reject = |error: String| Rejection {
-            revision,
-            summary: "Rejected package".into(),
-            tests: vec![],
-            error,
-        };
-        let luau = self
-            .0
-            .luau
-            .get()
-            .ok_or_else(|| reject("no Luau runtime bound".into()))?;
-        let paths = source
-            .into_iter()
-            .map(|(path, text)| (path, text.into_bytes()))
-            .collect::<Vec<_>>();
-        let package = luau.compile(&paths, AGENT).await.map_err(reject)?;
+        source: Package<Source>,
+    ) -> Result<(Package<Passed>, Declared), Rejection> {
+        let compiled = source.compile(self, AGENT).await?;
+        let reject = compiled.revision().reject();
+        let package = &compiled.stage;
         let name = &package.manifest().name;
-        let summary = package.manifest().description.clone();
         let script = "local heiko = require(\"heiko\")\n\
                   return heiko._describe_agent(require(\"agent\"))\n";
         let value = package
@@ -372,28 +341,26 @@ impl Registry {
             .map_err(reject)?;
         let declared: Declared = serde_json::from_value(value)
             .map_err(|e| reject(format!("{}: {e}", package.entry())))?;
-        let tests = package.run_tests(name, CancellationToken::new()).await;
-        let failed = tests.iter().filter(|test| !test.passed).count();
-        if failed > 0 {
-            let error = match failed {
-                1 => "1 test fails".to_owned(),
-                n => format!("{n} tests fail"),
-            };
-            return Err(Rejection {
-                revision,
-                summary,
-                tests,
-                error,
-            });
-        }
+        Ok((compiled.test().await?, declared))
+    }
+}
+
+impl Package<Passed> {
+    fn agent(self, declared: Declared) -> (Version, Live) {
         let version = Version {
-            commit: revision.key(),
-            summary,
-            tests,
+            commit: self.revision().key(),
+            summary: self.stage.code.manifest().description.clone(),
+            tests: self.stage.tests,
             live: true,
             error: None,
         };
-        Ok((version, Live { declared, package }))
+        (
+            version,
+            Live {
+                declared,
+                package: self.stage.code,
+            },
+        )
     }
 }
 
