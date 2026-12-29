@@ -10,7 +10,7 @@ use std::{
 };
 
 use heiko_ui_plugin::{
-    agents::{AgentId, Directory},
+    agents::{AgentId, Directory, authored::Edition},
     luau::{CompiledPackage, LuauPackages},
 };
 use serde::{Deserialize, Serialize};
@@ -94,10 +94,34 @@ pub struct Declaration {
     pub kind: TriggerKind,
 }
 
-#[derive(Clone)]
+/// The functions that interpret an event and the edition that may
+/// consume it travel together, including across asynchronous I/O.
 pub struct Live {
+    pub(crate) edition: Edition,
+    revision: Revision,
+    tests: Vec<TestResult>,
     pub declared: Declared,
     pub package: Arc<dyn CompiledPackage>,
+}
+
+impl Live {
+    fn version(&self) -> Version {
+        Version {
+            revision: self.revision.key(),
+            summary: self.package.manifest().description.clone(),
+            tests: self.tests.clone(),
+            state: VersionState::Active,
+        }
+    }
+}
+
+impl Selection {
+    pub(crate) fn active(&self) -> Option<Edition> {
+        match self.history {
+            History::Installed { version, .. } => Some(version),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -106,7 +130,7 @@ pub enum Program {
     None,
     /// The inbox could not be opened. Retry the selection on a later tick.
     WaitingForInbox,
-    Installed(Live),
+    Installed(Arc<Live>),
     Broken(String),
 }
 
@@ -117,7 +141,7 @@ pub struct Read {
 }
 
 impl Read {
-    pub fn live(&self) -> Option<&Live> {
+    pub fn live(&self) -> Option<&Arc<Live>> {
         match &self.program {
             Program::Installed(live) => Some(live),
             _ => None,
@@ -188,7 +212,7 @@ impl Registry {
             .collect()
     }
 
-    pub fn live(&self, id: AgentId) -> Option<Live> {
+    pub fn live(&self, id: AgentId) -> Option<Arc<Live>> {
         self.0
             .agents
             .read()
@@ -250,14 +274,13 @@ impl Registry {
 
     async fn reopen(&self, selection: Selection) -> anyhow::Result<Read> {
         let mut read = Read::default();
-        if let Some(active) = selection.history.current() {
-            let source = Package::open(self, active).await?;
+        if let History::Installed { version, code, .. } = selection.history {
+            let source = Package::open(self, code).await?;
             let (tested, declared) = self
                 .try_package(source)
                 .await
                 .map_err(|rejection| anyhow::anyhow!(rejection.error))?;
-            let (version, live) = tested.agent(declared);
-            Change::Install(version, live).apply(&mut read);
+            Change::Install(tested.agent(declared, version)).apply(&mut read);
         }
         if let Some(rejection) = selection.rejected {
             Change::Reject(rejection).apply(&mut read);
@@ -318,20 +341,14 @@ impl Registry {
 }
 
 impl Package<Passed> {
-    fn agent(self, declared: Declared) -> (Version, Live) {
-        let version = Version {
-            revision: self.revision().key(),
-            summary: self.stage.code.manifest().description.clone(),
+    fn agent(self, declared: Declared, edition: Edition) -> Arc<Live> {
+        Arc::new(Live {
+            edition,
+            revision: self.revision(),
             tests: self.stage.tests,
-            state: VersionState::Active,
-        };
-        (
-            version,
-            Live {
-                declared,
-                package: self.stage.code,
-            },
-        )
+            declared,
+            package: self.stage.code,
+        })
     }
 }
 

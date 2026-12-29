@@ -33,20 +33,18 @@ impl Agents {
 
     pub(super) async fn run_watch(
         self,
-        agent: AgentId,
-        trigger: String,
-        kind: Resource,
+        source: Watch<Resource>,
         status: watchers::Status,
     ) {
+        let (agent, trigger, kind) = (source.agent, &source.name, &source.kind);
         let Some(access) = self.server_access(agent) else {
             return;
         };
-        let (trigger, kind) = (trigger.as_str(), &kind);
         let (first, longest) = self.0.resources.waits;
         let mut failures = 0;
         loop {
             let watched = self
-                .watch_once(&access, trigger, kind, &status, &mut failures)
+                .watch_once(&access, &source, &status, &mut failures)
                 .await;
             status.set(false);
             // A server that cannot subscribe will not soon learn to: it
@@ -64,8 +62,8 @@ impl Agents {
                 self.0
                     .store
                     .update(agent, |kept| {
-                        if let Some(watched) = kept.resources.get_mut(trigger)
-                            && watched.kind == *kind
+                        if let Some(watched) =
+                            source.cursor(kept, |k| &mut k.resources)
                         {
                             watched.error = Some(error.to_string());
                         }
@@ -97,12 +95,11 @@ impl Agents {
     async fn watch_once(
         &self,
         access: &ServerAccess,
-        trigger: &str,
-        kind: &Resource,
+        source: &Watch<Resource>,
         status: &watchers::Status,
         failures: &mut u32,
     ) -> Result<(), WatchError> {
-        let agent = access.agent;
+        let (agent, kind) = (source.agent, &source.kind);
         let mut watch = self
             .0
             .env
@@ -113,8 +110,7 @@ impl Agents {
         self.0
             .store
             .update(agent, |kept| {
-                if let Some(watched) = kept.resources.get_mut(trigger)
-                    && watched.kind == *kind
+                if let Some(watched) = source.cursor(kept, |k| &mut k.resources)
                 {
                     watched.error = None;
                 }
@@ -123,9 +119,9 @@ impl Agents {
             .map_err(|e| WatchError::Failed(format!("{e:#}")))?;
         self.0.env.refresh();
         // What changed while it did not watch fires now.
-        self.read_watched(access, trigger, kind).await?;
+        self.read_watched(access, source).await?;
         while watch.changed().await {
-            self.read_watched(access, trigger, kind).await?;
+            self.read_watched(access, source).await?;
         }
         Ok(())
     }
@@ -137,10 +133,9 @@ impl Agents {
     async fn read_watched(
         &self,
         access: &ServerAccess,
-        trigger: &str,
-        kind: &Resource,
+        source: &Watch<Resource>,
     ) -> Result<(), WatchError> {
-        let agent = access.agent;
+        let (agent, kind) = (source.agent, &source.kind);
         let read = self
             .0
             .env
@@ -150,13 +145,11 @@ impl Agents {
         self.0
             .store
             .update(agent, |kept| {
-                let Some(watched) = kept.resources.get_mut(trigger) else {
+                let Some(watched) = source.cursor(kept, |k| &mut k.resources)
+                else {
                     return;
                 };
-                // It changed while it read: the new one starts afresh.
-                if watched.kind != *kind {
-                    return;
-                }
+                let trigger = &source.name;
                 let read = match read {
                     Ok(read) => read,
                     Err(error) => {

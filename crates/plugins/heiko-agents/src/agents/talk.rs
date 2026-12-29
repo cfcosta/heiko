@@ -190,9 +190,9 @@ impl Agents {
             Some(live) => live
                 .declared
                 .triggers
-                .into_iter()
+                .iter()
                 .find(|trigger| matches!(trigger.kind, TriggerKind::Message))
-                .ok_or_else(|| format!("{to} hears no messages: its package declares no message trigger"))?.name,
+                .ok_or_else(|| format!("{to} hears no messages: its package declares no message trigger"))?.name.clone(),
             None => "message".to_owned(),
         };
         Ok((recipient.id, trigger_name))

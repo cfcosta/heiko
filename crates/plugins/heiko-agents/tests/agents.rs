@@ -184,6 +184,7 @@ struct Host {
     usage_unavailable: AtomicBool,
     /// What each tool answers next, in turn; none is a failure.
     answers: Mutex<BTreeMap<String, VecDeque<Result<Value, String>>>>,
+    delay_next_call: Mutex<Option<Arc<Delay>>>,
     /// The tools called outside a run: where, which, with what.
     called: Mutex<Vec<(heiko_agents::AgentId, String, Value)>>,
     /// The artifact grants stored, by run.
@@ -273,7 +274,14 @@ impl Env for Host {
             .get_mut(name)
             .and_then(VecDeque::pop_front)
             .unwrap_or_else(|| Err(format!("{name} has no answer")));
-        Box::pin(async move { answer })
+        let pause = self.delay_next_call.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(pause) = pause {
+                pause.entered.notify_one();
+                pause.resume.notified().await;
+            }
+            answer
+        })
     }
 
     fn fetch<'a>(
@@ -795,7 +803,7 @@ fn registration_needs_neither_a_checkout_nor_a_model_turn() {
 fn a_version_that_fails_is_heard_as_an_event() {
     let f = Fixture::new();
     f.tick();
-    // The agent commits a version that does not load.
+    // The host tries to install a version that does not load.
     let home = f._home.path();
     let failed = block_on_io(
         f.agents.registry().install(
@@ -909,6 +917,57 @@ fn tick_on(agents: &Agents) {
 
 fn pulls(numbers: &[u64]) -> Result<Value, String> {
     Ok(numbers.iter().map(|n| json!({ "number": n })).collect())
+}
+
+#[test]
+fn a_late_poll_cannot_wake_or_advance_a_replacement_program() {
+    let f = Fixture::new();
+    let tool = "mcp__github__list_pull_requests";
+    f.host.answer(tool, pulls(&[1]));
+    f.tick();
+    f.clock.advance(600);
+    let pause = Arc::new(Delay::default());
+    *f.host.delay_next_call.lock().unwrap() = Some(pause.clone());
+    f.host.answer(tool, pulls(&[1, 2]));
+    block_on_io(async {
+        f.agents.tick().await;
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            pause.entered.notified(),
+        )
+        .await
+        .unwrap();
+        // The same declarative tool, arguments and key can hide new Luau.
+        let replacement = AGENT.replace(
+            "every = \"10m\",",
+            "every = \"10m\", items = function(pulls) return pulls end,",
+        );
+        let version = f
+            .agents
+            .registry()
+            .install(
+                f.id(),
+                heiko_agents::package("greet", &replacement)
+                    .into_iter()
+                    .collect(),
+            )
+            .await
+            .unwrap();
+        assert!(version.active());
+        pause.resume.notify_one();
+        f.agents.polls_settled().await;
+    });
+    assert_eq!(f.agent().queued, 0);
+    assert_eq!(f.trigger("pulls").next, Some(MONDAY_EIGHT + 600));
+    f.host.answer(tool, pulls(&[1, 3]));
+    f.tick();
+    assert_eq!(f.agent().queued, 1);
+    f.clock.advance(30);
+    f.tick();
+    assert_eq!(
+        heard(&f.turns()[0]),
+        [("pulls".into(), json!({"number":3}).to_string())]
+    );
 }
 
 #[test]

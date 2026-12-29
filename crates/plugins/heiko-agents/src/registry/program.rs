@@ -1,6 +1,8 @@
 //! A publication is based on the exact selection the author read. No
 //! inbox lock is held during compilation, testing or archive writes.
 
+use std::sync::Arc;
+
 use anyhow::{Context, ensure};
 use heiko_ui_plugin::{
     agents::{
@@ -87,35 +89,71 @@ impl History {
     }
 }
 
+/// One transition produces both the durable selection and the runtime
+/// state. An activation cannot point at a different package on disk.
 pub(super) enum Change {
-    Install(Version, Live),
-    Remove,
+    Install(Arc<Live>),
+    Remove {
+        version: Edition,
+        previous: Revision,
+    },
     Reject(Rejection),
 }
 
 impl Change {
+    fn select(&self, before: History) -> Selection {
+        let history = match self {
+            Self::Install(live) => {
+                let previous = match before {
+                    History::Installed { code, previous, .. }
+                        if code == live.revision =>
+                    {
+                        previous
+                    }
+                    history => history.current(),
+                };
+                History::Installed {
+                    version: live.edition,
+                    code: live.revision,
+                    previous,
+                }
+            }
+            Self::Remove { version, previous } => History::Removed {
+                version: *version,
+                previous: *previous,
+            },
+            Self::Reject(failure) => {
+                return Selection {
+                    history: before,
+                    rejected: Some(failure.clone()),
+                };
+            }
+        };
+        Selection {
+            history,
+            rejected: None,
+        }
+    }
+
     pub(super) fn apply(self, read: &mut Read) {
-        match self {
+        let next = match self {
             Self::Reject(failure) => {
                 if read.live().is_none() {
                     read.program = Program::Broken(failure.error.clone());
                 }
                 add_version(&mut read.versions, failure.version());
+                return;
             }
-            Self::Install(version, live) => {
-                for old in &mut read.versions {
-                    old.retire();
-                }
-                add_version(&mut read.versions, version);
-                read.program = Program::Installed(live);
-            }
-            Self::Remove => {
-                for old in &mut read.versions {
-                    old.retire();
-                }
-                read.program = Program::None;
-            }
+            Self::Install(live) => Program::Installed(live),
+            Self::Remove { .. } => Program::None,
+        };
+        for old in &mut read.versions {
+            old.retire();
         }
+        if let Program::Installed(live) = &next {
+            add_version(&mut read.versions, live.version());
+        }
+        read.program = next;
     }
 }
 
@@ -144,11 +182,9 @@ impl Edit {
     }
 
     /// Finish a started commit even when the author closes the chat.
-    async fn commit(
-        self,
-        after: Selection,
-        change: Change,
-    ) -> anyhow::Result<()> {
+    async fn commit(self, change: Change) -> anyhow::Result<History> {
+        let after = change.select(self.before.history);
+        let history = after.history;
         let Self {
             registry,
             profile,
@@ -189,7 +225,7 @@ impl Edit {
                 .unwrap_or_default();
             change.apply(&mut read);
             registry.show(id, read);
-            Ok(())
+            Ok(history)
         })
         .await?
     }
@@ -199,11 +235,7 @@ impl Edit {
         failure: Rejection,
     ) -> anyhow::Result<Version> {
         let version = failure.version();
-        let selection = Selection {
-            history: self.before.history,
-            rejected: Some(failure.clone()),
-        };
-        self.commit(selection, Change::Reject(failure)).await?;
+        self.commit(Change::Reject(failure)).await?;
         Ok(version)
     }
 
@@ -213,29 +245,9 @@ impl Edit {
         declared: Declared,
     ) -> anyhow::Result<(History, Version)> {
         package.save(&self.registry).await?;
-        let code = package.revision();
-        let previous = match self.before.history {
-            History::Installed {
-                code: active,
-                previous,
-                ..
-            } if active == code => previous,
-            history => history.current(),
-        };
-        let history = History::Installed {
-            version: Edition::fresh(),
-            code,
-            previous,
-        };
-        let (version, live) = package.agent(declared);
-        self.commit(
-            Selection {
-                history,
-                rejected: None,
-            },
-            Change::Install(version.clone(), live),
-        )
-        .await?;
+        let live = package.agent(declared, Edition::fresh());
+        let version = live.version();
+        let history = self.commit(Change::Install(live)).await?;
         Ok((history, version))
     }
 
@@ -314,19 +326,11 @@ impl Edit {
                     .map(|(history, _)| history)
             }
             History::Installed { code, .. } => {
-                let history = History::Removed {
+                self.commit(Change::Remove {
                     version: Edition::fresh(),
                     previous: code,
-                };
-                self.commit(
-                    Selection {
-                        history,
-                        rejected: None,
-                    },
-                    Change::Remove,
-                )
-                .await?;
-                Ok(history)
+                })
+                .await
             }
         }
     }

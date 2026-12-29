@@ -30,7 +30,7 @@ use heiko_ui_plugin::{
     ScopedHostCx,
     Turn,
     Waking,
-    agents::{AgentId, Directory, Identity},
+    agents::{AgentId, Directory, Identity, authored::Edition},
 };
 use serde_json::{Value, json};
 use tokio::{sync::Mutex, task::JoinSet};
@@ -49,7 +49,7 @@ use crate::{
     env::{Env, HostEnv},
     event::{Batch, Event, Kind},
     poll::{self, Polled},
-    registry::{Read, Registry},
+    registry::{Live, Read, Registry},
     roster::Roster,
     state::{Delivery, Kept, Offer, Ready, Store},
 };
@@ -63,15 +63,13 @@ mod resources;
 mod streams;
 mod watchers;
 use jobs::Jobs;
+use watchers::Watch;
 
 /// How often schedules and queues are looked at.
 const TICK: Duration = Duration::from_secs(1);
 
 /// How long a day's use, as counted, is good for.
 const USE_FOR: i64 = 30;
-
-/// How long reading a poll's items in its agent's Luau may take.
-const ITEMS_LIMIT: Duration = Duration::from_secs(2);
 
 /// Owning handles cancel all background work when the last one drops.
 /// Workers borrow the same state without keeping the host alive.
@@ -106,7 +104,7 @@ struct Inner {
     /// The tokens each agent used today, as last counted, and when.
     used: std::sync::Mutex<BTreeMap<AgentId, Usage>>,
     /// The polls going now, by agent and trigger.
-    polling: Jobs<(AgentId, String)>,
+    polling: Jobs<(AgentId, Edition, String)>,
     /// The polls' tasks.
     tasks: Mutex<JoinSet<()>>,
     /// Where each agent's home is kept, one directory each.
@@ -115,9 +113,9 @@ struct Inner {
     /// sandbox here, why, and they have no command tools.
     sandbox: Result<Arc<crate::sandbox::Sandbox>, String>,
     /// The streams kept open, by agent and trigger.
-    streams: watchers::WatcherPool<crate::Stream>,
+    streams: watchers::WatcherPool,
     /// The MCP resources watched, by agent and trigger.
-    resources: watchers::WatcherPool<crate::Resource>,
+    resources: watchers::WatcherPool,
     shutdown: CancellationToken,
     ticking: Jobs<AgentId>,
 }
@@ -376,7 +374,15 @@ impl Agents {
             .0
             .store
             .commit(name, |kept| {
-                kept.fire_due(name, self.0.clock.as_ref(), now, schedules);
+                let clock = self.0.clock.as_ref();
+                if kept.definition.active()
+                    != read.live().map(|live| live.edition)
+                {
+                    kept.fire_scheduled(name, clock, now);
+                    return Ok(None);
+                }
+                kept.fire_due(name, clock, now, schedules);
+                kept.fire_scheduled(name, clock, now);
                 watchers::sync(
                     &mut kept.streams,
                     &streams,
@@ -395,24 +401,34 @@ impl Agents {
                     |p| &p.kind,
                     Polled::new,
                 );
-                Ok(polls
-                    .into_iter()
-                    .filter(|(name, _)| {
-                        kept.polls[name].next.is_none_or(|next| next <= now)
-                    })
-                    .collect::<Vec<_>>())
+                Ok(Some(
+                    polls
+                        .into_iter()
+                        .filter(|(name, _)| {
+                            kept.polls[name].next.is_none_or(|next| next <= now)
+                        })
+                        .collect::<Vec<_>>(),
+                ))
             })
             .await?;
 
-        self.start_polls(name, due).await;
-        changed |=
-            self.0
-                .streams
-                .reconcile(self, name, streams, Self::run_stream);
-        changed |=
-            self.0
-                .resources
-                .reconcile(self, name, resources, Self::run_watch);
+        if let (Some(active), Some(due)) = (read.live(), due) {
+            self.start_polls(name, active, due).await;
+            changed |= self.0.streams.reconcile(
+                self,
+                name,
+                active,
+                streams,
+                Self::run_stream,
+            );
+            changed |= self.0.resources.reconcile(
+                self,
+                name,
+                active,
+                resources,
+                Self::run_watch,
+            );
+        }
         changed |= self.dispatch_work(name, now).await?;
         let queued = self.0.store.read(name, |kept| kept.queued() != 0).await?;
         let since = clock::midnight(self.0.clock.as_ref(), now);
@@ -468,39 +484,34 @@ impl Agents {
     async fn start_polls(
         &self,
         agent: AgentId,
+        active: &Arc<Live>,
         due: Vec<(String, crate::Poll)>,
     ) {
-        if !due.is_empty() {
-            let mut tasks = self.0.tasks.lock().await;
-            for (trigger, kind) in due {
-                let key = (agent, trigger);
-                let agents = self.worker();
-                self.0.polling.start(
-                    &mut tasks,
-                    key,
-                    move |(agent, trigger)| async move {
-                        agents
-                            .0
-                            .shutdown
-                            .run_until_cancelled(
-                                agents.run_poll(agent, &trigger, &kind),
-                            )
-                            .await;
-                    },
-                );
-            }
+        if due.is_empty() {
+            return;
+        }
+        let mut tasks = self.0.tasks.lock().await;
+        for (name, kind) in due {
+            let watch = Watch::bind(agent, name.clone(), kind, active);
+            let agents = self.worker();
+            self.0.polling.start(
+                &mut tasks,
+                (agent, active.edition, name),
+                move |_| async move {
+                    agents
+                        .0
+                        .shutdown
+                        .run_until_cancelled(agents.run_poll(watch))
+                        .await;
+                },
+            );
         }
     }
 
-    /// Polls `agent`'s `trigger` once: queues what it found that is new,
-    /// or keeps why it failed.
-    async fn run_poll(
-        &self,
-        agent: AgentId,
-        trigger: &str,
-        kind: &crate::Poll,
-    ) {
-        let result = match &kind.poll {
+    async fn run_poll(&self, watch: Watch<crate::Poll>) {
+        let agent = watch.agent;
+        let trigger = &watch.name;
+        let result = match &watch.kind.poll {
             crate::PollSource::Tool { name: tool, args } => {
                 let args = args.clone().unwrap_or_else(|| json!({}));
                 let Some(access) = self.server_access(agent) else {
@@ -513,20 +524,16 @@ impl Agents {
             }
         };
         let items = match result {
-            Ok(result) => self.poll_items(agent, trigger, &result).await,
+            Ok(result) => Self::poll_items(&watch, &result).await,
             Err(error) => Err(error),
         };
         let now = self.0.clock.now();
         self.0
             .store
             .update(agent, |kept| {
-                let Some(polled) = kept.polls.get_mut(trigger) else {
+                let Some(polled) = watch.cursor(kept, |k| &mut k.polls) else {
                     return;
                 };
-                // It changed while it polled: the new one polls afresh.
-                if polled.kind != *kind {
-                    return;
-                }
                 match items {
                     Ok(items) => {
                         for event in polled.found(trigger, items, now) {
@@ -544,32 +551,16 @@ impl Agents {
         self.0.env.refresh();
     }
 
-    /// The items, with their keys, `result` holds for `agent`'s poll
-    /// `trigger`, as its live version's `key` and `items` read them.
     async fn poll_items(
-        &self,
-        agent: AgentId,
-        trigger: &str,
+        watch: &Watch<crate::Poll>,
         result: &Value,
     ) -> Result<Vec<(String, Value)>, String> {
-        let live = self
-            .0
-            .registry
-            .live(agent)
-            .ok_or("no version of it is live")?;
         if result.to_string().len() > heiko_net::http::MAX_JSON_BYTES {
             return Err("the answer is longer than a poll reads".into());
         }
         let script = r#"return require("heiko")._poll_items(require("agent"), input.trigger, input.result)"#;
-        let found = live
-            .package
-            .evaluate(
-                &agent.to_string(),
-                script,
-                json!({"trigger": trigger, "result": result}),
-                ITEMS_LIMIT,
-                CancellationToken::new(),
-            )
+        let found = watch
+            .evaluate(script, json!({"trigger": watch.name, "result": result}))
             .await?;
         poll::items(found)
     }

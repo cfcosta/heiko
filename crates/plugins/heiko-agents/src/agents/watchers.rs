@@ -16,27 +16,83 @@ impl Status {
     }
 }
 
-struct Going<K> {
-    kind: K,
+/// A request belongs to one particular activation. A subsequent publish
+/// can replace the item's key function without changing any of the
+/// declarative parameters of the request.
+pub(super) struct Watch<K> {
+    pub agent: AgentId,
+    pub name: String,
+    pub kind: K,
+    active: Arc<Live>,
+}
+
+impl<K> Watch<K> {
+    pub(super) fn bind(
+        agent: AgentId,
+        name: String,
+        kind: K,
+        active: &Arc<Live>,
+    ) -> Self {
+        Self {
+            agent,
+            name,
+            kind,
+            active: active.clone(),
+        }
+    }
+
+    /// A stale result cannot advance the new program's cursor, even if
+    /// activation occurred after the request finished but before commit.
+    pub(super) fn cursor<'a, C: 'a>(
+        &self,
+        kept: &'a mut Kept,
+        collection: impl FnOnce(&'a mut Kept) -> &'a mut Triggers<C>,
+    ) -> Option<&'a mut C> {
+        if kept.definition.active() != Some(self.active.edition) {
+            return None;
+        }
+        collection(kept).get_mut(&self.name)
+    }
+
+    pub(super) async fn evaluate(
+        &self,
+        script: &'static str,
+        input: Value,
+    ) -> Result<Value, String> {
+        self.active
+            .package
+            .evaluate(
+                &self.agent.to_string(),
+                script,
+                input,
+                Duration::from_secs(2),
+                CancellationToken::new(),
+            )
+            .await
+    }
+}
+
+struct Going {
+    edition: Edition,
     status: Status,
     task: tokio::task::AbortHandle,
 }
 
-impl<K> Drop for Going<K> {
+impl Drop for Going {
     fn drop(&mut self) {
         self.task.abort();
     }
 }
 
 pub(super) type Triggers<K> = BTreeMap<String, K>;
-type ByAgent<K> = BTreeMap<AgentId, BTreeMap<String, Going<K>>>;
+type ByAgent = BTreeMap<AgentId, BTreeMap<String, Going>>;
 
-pub(super) struct WatcherPool<K> {
-    going: std::sync::Mutex<ByAgent<K>>,
+pub(super) struct WatcherPool {
+    going: std::sync::Mutex<ByAgent>,
     pub(super) waits: (Duration, Duration),
 }
 
-impl<K> Default for WatcherPool<K> {
+impl Default for WatcherPool {
     fn default() -> Self {
         Self {
             going: Default::default(),
@@ -45,7 +101,7 @@ impl<K> Default for WatcherPool<K> {
     }
 }
 
-impl<K: Clone + PartialEq> WatcherPool<K> {
+impl WatcherPool {
     pub(super) fn open(&self) -> BTreeSet<(AgentId, String)> {
         let going = self.going.lock().expect("not poisoned");
         going
@@ -67,21 +123,24 @@ impl<K: Clone + PartialEq> WatcherPool<K> {
         self.going
             .lock()
             .expect("not poisoned")
-            .retain(|name, _| agents.contains_key(name));
+            .retain(|name, _| agents.get(name).and_then(Read::live).is_some());
     }
 
-    pub(super) fn reconcile<F: Future<Output = ()> + Send + 'static>(
+    pub(super) fn reconcile<K, F: Future<Output = ()> + Send + 'static>(
         &self,
         owner: &Agents,
         agent: AgentId,
+        active: &Arc<Live>,
         wanted: Triggers<K>,
-        run: fn(Agents, AgentId, String, K, Status) -> F,
+        run: fn(Agents, Watch<K>, Status) -> F,
     ) -> bool {
         let mut all = self.going.lock().expect("not poisoned");
         let going = all.entry(agent).or_default();
         let before = going.len();
         going.retain(|name, item| {
-            wanted.get(name) == Some(&item.kind) && !item.task.is_finished()
+            item.edition == active.edition
+                && wanted.contains_key(name)
+                && !item.task.is_finished()
         });
         let mut changed = before != going.len();
         for (name, kind) in wanted {
@@ -89,9 +148,7 @@ impl<K: Clone + PartialEq> WatcherPool<K> {
                 let status = Status::default();
                 let task = run(
                     owner.worker(),
-                    agent,
-                    name.clone(),
-                    kind.clone(),
+                    Watch::bind(agent, name.clone(), kind, active),
                     status.clone(),
                 );
                 let task = tokio::spawn(
@@ -99,7 +156,7 @@ impl<K: Clone + PartialEq> WatcherPool<K> {
                 );
                 changed = true;
                 Going {
-                    kind,
+                    edition: active.edition,
                     status,
                     task: task.abort_handle(),
                 }

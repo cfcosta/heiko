@@ -9,9 +9,6 @@ use crate::{
     stream::{self, Connection, Frame, Read as Reading},
 };
 
-/// How long `parse` may take on one frame.
-const PARSE_LIMIT: Duration = Duration::from_secs(2);
-
 impl Agents {
     /// The same agents, their streams waiting from `first` to `longest`
     /// to open again. Before it is shared.
@@ -34,26 +31,17 @@ impl Agents {
 
     pub(super) async fn run_stream(
         self,
-        agent: AgentId,
-        trigger: String,
-        kind: Stream,
+        watch: Watch<Stream>,
         status: watchers::Status,
     ) {
-        let (trigger, kind) = (trigger.as_str(), &kind);
+        let (agent, trigger) = (watch.agent, &watch.name);
         let (first, longest) = self.0.streams.waits;
         let mut failures = 0;
         // How long the server asked to wait, the last time it said.
         let mut retry = None;
         loop {
             let read = self
-                .read_stream(
-                    agent,
-                    trigger,
-                    kind,
-                    &status,
-                    &mut failures,
-                    &mut retry,
-                )
+                .read_stream(&watch, &status, &mut failures, &mut retry)
                 .await;
             status.set(false);
             if let Err(error) = read {
@@ -62,8 +50,8 @@ impl Agents {
                 self.0
                     .store
                     .update(agent, |kept| {
-                        if let Some(streamed) = kept.streams.get_mut(trigger)
-                            && streamed.kind == *kind
+                        if let Some(streamed) =
+                            watch.cursor(kept, |k| &mut k.streams)
                         {
                             streamed.error = Some(error);
                         }
@@ -85,13 +73,13 @@ impl Agents {
     /// what the server says of how long to wait.
     async fn read_stream(
         &self,
-        agent: AgentId,
-        trigger: &str,
-        kind: &Stream,
+        watch: &Watch<Stream>,
         status: &watchers::Status,
         failures: &mut u32,
         retry: &mut Option<Duration>,
     ) -> Result<(), String> {
+        let (agent, trigger, kind) =
+            (watch.agent, watch.name.as_str(), &watch.kind);
         let secrets = self
             .0
             .env
@@ -118,9 +106,7 @@ impl Agents {
         self.0
             .store
             .update(agent, |kept| {
-                if let Some(streamed) = kept.streams.get_mut(trigger)
-                    && streamed.kind == *kind
-                {
+                if let Some(streamed) = watch.cursor(kept, |k| &mut k.streams) {
                     streamed.error = None;
                 }
             })
@@ -142,7 +128,7 @@ impl Agents {
                         value: scrub.value(&frame.value),
                         id: frame.id,
                     };
-                    self.take_frame(agent, trigger, kind, frame).await?;
+                    self.take_frame(watch, frame).await?;
                 }
             }
         }
@@ -155,11 +141,10 @@ impl Agents {
     /// on.
     async fn take_frame(
         &self,
-        agent: AgentId,
-        trigger: &str,
-        kind: &Stream,
+        watch: &Watch<Stream>,
         frame: Frame,
     ) -> Result<(), String> {
+        let (agent, trigger) = (watch.agent, watch.name.as_str());
         let state = self
             .0
             .store
@@ -171,8 +156,7 @@ impl Agents {
             .await
             .map_err(|e| format!("{e:#}"))?
             .unwrap_or_else(|| json!({}));
-        let parsed =
-            self.parse_frame(agent, trigger, &frame.value, &state).await;
+        let parsed = Self::parse_frame(watch, &frame.value, &state).await;
         if let Err(error) = &parsed {
             eprintln!("{NAME}: {agent}'s stream {trigger}: {error}");
         }
@@ -180,13 +164,10 @@ impl Agents {
         self.0
             .store
             .frame(agent, |kept| {
-                let Some(streamed) = kept.streams.get_mut(trigger) else {
+                let Some(streamed) = watch.cursor(kept, |k| &mut k.streams)
+                else {
                     return;
                 };
-                // It changed while it read: the new one starts afresh.
-                if streamed.kind != *kind {
-                    return;
-                }
                 if frame.id.is_some() {
                     streamed.last_id.clone_from(&frame.id);
                 }
@@ -222,29 +203,18 @@ impl Agents {
     /// stream `trigger`, given its `state`: the event, if any, as its id
     /// and data, and the state it leaves.
     async fn parse_frame(
-        &self,
-        agent: AgentId,
-        trigger: &str,
+        watch: &Watch<Stream>,
         frame: &Value,
         state: &Value,
     ) -> Result<(Option<(String, Value)>, Value), String> {
-        let live = self
-            .0
-            .registry
-            .live(agent)
-            .ok_or("no version of it is live")?;
         if state.to_string().len() > heiko_net::http::MAX_JSON_BYTES {
             return Err("its state is longer than a stream keeps".into());
         }
         let script = r#"return require("heiko")._parse_frame(require("agent"), input.trigger, input.frame, input.state)"#;
-        let parsed = live
-            .package
+        let parsed = watch
             .evaluate(
-                &agent.to_string(),
                 script,
-                json!({"trigger": trigger, "frame": frame, "state": state}),
-                PARSE_LIMIT,
-                CancellationToken::new(),
+                json!({"trigger": watch.name, "frame": frame, "state": state}),
             )
             .await?;
         let state = parsed.get("state").cloned().unwrap_or_else(|| json!({}));

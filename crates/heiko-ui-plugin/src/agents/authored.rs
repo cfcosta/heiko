@@ -10,7 +10,9 @@ use crate::luau::{MANIFEST, Manifest, Root};
 
 /// Each publication and committed interaction gets a new version, even
 /// when the program or visible contents return to an earlier state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(transparent)]
 pub struct Edition(RequestId);
 

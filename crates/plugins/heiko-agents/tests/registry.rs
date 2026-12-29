@@ -113,8 +113,8 @@ impl Fixture {
             .map(|live| {
                 live.declared
                     .triggers
-                    .into_iter()
-                    .map(|trigger| trigger.name)
+                    .iter()
+                    .map(|trigger| trigger.name.clone())
                     .collect()
             })
             .unwrap_or_default()

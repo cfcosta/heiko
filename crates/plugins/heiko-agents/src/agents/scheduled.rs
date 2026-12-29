@@ -301,6 +301,19 @@ impl crate::state::Kept {
                 Err(e) => eprintln!("{NAME}: {agent}: {name}: {e}"),
             }
         }
+        for event in events {
+            self.enqueue(event);
+        }
+    }
+
+    /// Personal reminders do not belong to a program edition.
+    pub(super) fn fire_scheduled(
+        &mut self,
+        agent: AgentId,
+        clock: &dyn clock::Clock,
+        now: i64,
+    ) {
+        let mut events = Vec::new();
         let mut notes = Vec::new();
         let paused = self.paused();
         self.scheduled.retain(|name, timer| {
