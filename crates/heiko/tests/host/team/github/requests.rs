@@ -172,7 +172,7 @@ impl Inbox {
         assert_eq!(card.count(), 1);
         assert_eq!(card.events[0].id, notice.to_string());
         assert_eq!(card.events[0].trigger, "repository");
-        assert_eq!(card.events[0].kind, "answer");
+        assert_eq!(card.events[0].kind, heiko_ai::message::EventKind::Answer);
         let input = user.content.text();
         let data: serde_json::Value =
             serde_json::from_str(input.lines().last().unwrap()).unwrap();
@@ -248,7 +248,7 @@ fn a_saved_request_grants_only_the_requesting_inbox_a_checkout_once() {
         panic!("Expected the checkout result to wake Milo");
     };
     assert!(matches!(&user.source, InputSource::Events(card)
-        if card.events.iter().any(|e| e.kind == "change" && e.id == format!("change:{}", change.id.0))));
+        if card.events.iter().any(|e| e.kind == heiko_ai::message::EventKind::Change && e.id == format!("change:{}", change.id.0))));
     model.assert_exhausted();
 
     set_grant(host, &repo, milo, Checkout, false);

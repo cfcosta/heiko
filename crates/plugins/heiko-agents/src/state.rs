@@ -376,8 +376,7 @@ pub(crate) enum Ready<'a> {
 impl Kept {
     pub(crate) fn enqueue(&mut self, event: Event) {
         let duplicate = |other: &Event| {
-            std::mem::discriminant(&other.kind)
-                == std::mem::discriminant(&event.kind)
+            other.kind.source() == event.kind.source()
                 && other.trigger == event.trigger
                 && other.id == event.id
         };

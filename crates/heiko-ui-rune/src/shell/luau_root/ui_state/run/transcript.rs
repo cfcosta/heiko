@@ -3,7 +3,6 @@
 use std::collections::BTreeSet;
 
 use heiko_ui_client::bridge::state::run::{
-    EventLine,
     InspectorDetailsView,
     InspectorEventRow,
     InspectorLimitView,
@@ -266,16 +265,26 @@ fn project_item(
                 .events
                 .iter()
                 .take(events_per_batch)
-                .map(|event| EventLine {
-                    heading: capped(
-                        &format!(
-                            "{} · {} · {}",
-                            event.kind, event.trigger, event.time
-                        ),
+                .map(|event| {
+                    use heiko_ai::message::EventKind;
+                    let label = match event.kind {
+                        EventKind::Schedule => "Scheduled check",
+                        EventKind::Command => "Command",
+                        EventKind::Poll => "Update",
+                        EventKind::Mcp => "Connected tool",
+                        EventKind::Scheduled => "Reminder",
+                        EventKind::Answer => return "Your reply".to_owned(),
+                        EventKind::Change => {
+                            return "Change finished".to_owned();
+                        }
+                        EventKind::Message => {
+                            return "Message from a teammate".to_owned();
+                        }
+                    };
+                    capped(
+                        &format!("{label} · {}", event.trigger),
                         MAX_LABEL_BYTES,
-                    ),
-                    id: capped(&event.id, MAX_LABEL_BYTES),
-                    preview: capped(&event.data_preview, MAX_LABEL_BYTES),
+                    )
                 })
                 .collect::<Vec<_>>();
             TranscriptPageItem::Events {

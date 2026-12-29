@@ -237,7 +237,7 @@ fn exercise(
             }) else {
                 continue;
             };
-            assert_eq!(reply.kind, "answer");
+            assert_eq!(reply.kind, heiko_ai::message::EventKind::Answer);
             assert_eq!(runs.len(), 2, "Expected an Inbox and one checkout");
             let change = runs
                 .iter()
@@ -248,9 +248,10 @@ fn exercise(
                 let Item::Events(card) = item else {
                     return false;
                 };
-                card.events
-                    .iter()
-                    .any(|e| e.kind == "change" && e.id == event)
+                card.events.iter().any(|e| {
+                    e.kind == heiko_ai::message::EventKind::Change
+                        && e.id == event
+                })
             }) else {
                 continue;
             };

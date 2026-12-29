@@ -13,7 +13,7 @@
 //! its data as JSON on the line under it. This text is for the model.
 //! Agent authority comes exclusively from the original inbox entries.
 
-use heiko_ai::message::{EventCard, EventInput, EventPreview};
+use heiko_ai::message::{EventCard, EventInput, EventKind, EventPreview};
 use heiko_ui_plugin::agents::{Actor, AgentId, Hop};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -55,16 +55,16 @@ impl Kind {
         }
     }
 
-    pub fn as_str(self) -> &'static str {
+    pub fn source(self) -> EventKind {
         match self {
-            Kind::Schedule => "schedule",
-            Kind::Command => "command",
-            Kind::Poll => "poll",
-            Kind::Mcp => "mcp",
-            Kind::Message(_) => "message",
-            Kind::Answer(_) => "answer",
-            Kind::Scheduled => "scheduled",
-            Kind::Change(_) => "change",
+            Self::Schedule => EventKind::Schedule,
+            Self::Command => EventKind::Command,
+            Self::Poll => EventKind::Poll,
+            Self::Mcp => EventKind::Mcp,
+            Self::Message(_) => EventKind::Message,
+            Self::Answer(_) => EventKind::Answer,
+            Self::Scheduled => EventKind::Scheduled,
+            Self::Change(_) => EventKind::Change,
         }
     }
 }
@@ -174,7 +174,8 @@ impl Batch {
         for event in self.events() {
             let trigger = field(&event.trigger);
             let id = field(&event.id);
-            let kind = event.kind.as_str();
+            let source = event.kind.source();
+            let kind = source.as_str();
             let time = at(event.at);
             let data = inline(&event.data);
             text.push_str(&format!(
@@ -182,15 +183,10 @@ impl Batch {
             ));
             if events.len() < 16 {
                 events.push(EventPreview {
-                    kind: kind.to_owned(),
+                    kind: source,
                     trigger: preview(&trigger, 80),
                     id: preview(&id, 120),
                     time,
-                    data_preview: if event.data.is_null() {
-                        String::new()
-                    } else {
-                        preview(&data, 200)
-                    },
                 });
             }
         }

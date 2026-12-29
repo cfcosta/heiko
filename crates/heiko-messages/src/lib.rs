@@ -96,8 +96,8 @@ pub enum InputSource {
     ContextArchive,
 }
 
-/// The model reads the text. The transcript keeps a bounded preview with
-/// its source, including across archival and replay.
+/// The model reads the payload. The archive and phone receive a bounded
+/// delivery receipt with enough information to identify the source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventInput {
     pub text: String,
@@ -135,15 +135,61 @@ pub struct EventCard {
 )]
 pub struct EventPreview {
     #[n(0)]
-    pub kind: String,
+    pub kind: EventKind,
     #[n(1)]
     pub trigger: String,
     #[n(2)]
     pub id: String,
     #[n(3)]
     pub time: String,
+}
+
+/// Public event provenance excludes the hop count used when delegating.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(rename_all = "snake_case")]
+#[cbor(index_only)]
+pub enum EventKind {
+    #[n(0)]
+    Schedule,
+    #[n(1)]
+    Command,
+    #[n(2)]
+    Poll,
+    #[n(3)]
+    Mcp,
     #[n(4)]
-    pub data_preview: String,
+    Message,
+    #[n(5)]
+    Answer,
+    #[n(6)]
+    Scheduled,
+    #[n(7)]
+    Change,
+}
+
+impl EventKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Schedule => "schedule",
+            Self::Command => "command",
+            Self::Poll => "poll",
+            Self::Mcp => "mcp",
+            Self::Message => "message",
+            Self::Answer => "answer",
+            Self::Scheduled => "scheduled",
+            Self::Change => "change",
+        }
+    }
 }
 
 impl EventCard {

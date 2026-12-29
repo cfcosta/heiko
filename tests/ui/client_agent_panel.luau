@@ -106,7 +106,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 										trigger = "weekly",
 										id = "actual-delivery-7",
 										time = "14:27:03",
-										data_preview = string.rep("preview ", 23),
 									},
 								},
 							},
@@ -117,7 +116,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:click(assert(find_button(app, "Open pr-triage"), "missing Open").id)
 			app:assert_route('Run(RunId("run-agent-1"))')
 			t.equal(has_text(app, "2 events", nil), false, "user text cannot create a delivery card")
-			t.equal(has_text(app, "actual-delivery-7", nil), true, "missing the real card")
+			t.equal(has_text(app, "Scheduled check · weekly", nil), true, "missing the real card")
+			t.equal(has_text(app, "actual-delivery-7", nil), false, "delivery identifiers stay out of the transcript")
 			app:take_events()
 			app:assert_layout_clean()
 

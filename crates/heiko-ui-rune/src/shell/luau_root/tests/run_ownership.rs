@@ -689,11 +689,10 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
         let virtual_tools = render(cards);
         assert!(!virtual_tools.keys().any(|k| k.starts_with("native/tool-")));
         let event = EventPreview {
-            kind: "poll".into(),
+            kind: heiko_ai::message::EventKind::Poll,
             trigger: "t".repeat(80),
             id: "e".repeat(120),
             time: "07:30:00".into(),
-            data_preview: "🚀".repeat(200),
         };
         let batch = Item::Events(Box::new(EventCard {
             span: "07:30:00".into(),

@@ -573,7 +573,7 @@ fn checkout_results_survive_restart_and_reach_the_inbox_once_after_resume() {
         ("b", json!({"status":"limit"})),
     ]) {
         assert_eq!(event.trigger, "change");
-        assert_eq!(event.kind, "change");
+        assert_eq!(event.kind, heiko_ai::message::EventKind::Change);
         assert_eq!(event.id, format!("change:{run}"));
         assert_eq!(
             serde_json::from_str::<Value>(data).unwrap(),
@@ -1262,7 +1262,10 @@ fn an_agent_schedules_itself_once_and_hears_its_note() {
     f.tick();
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
-    assert_eq!(turns[0].input.card.events[0].kind, "scheduled");
+    assert_eq!(
+        turns[0].input.card.events[0].kind,
+        heiko_ai::message::EventKind::Scheduled
+    );
     assert_eq!(
         heard_data(&turns[0]),
         [(

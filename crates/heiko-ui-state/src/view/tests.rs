@@ -33,11 +33,10 @@ mod cases {
         let card = Box::new(EventCard {
             span: "09:30:00".into(),
             events: vec![EventPreview {
-                kind: "command".into(),
+                kind: heiko_ai::message::EventKind::Command,
                 trigger: "triage".into(),
                 id: "run-5".into(),
                 time: "09:30:00".into(),
-                data_preview: "open".into(),
             }],
             omitted: 0,
         });

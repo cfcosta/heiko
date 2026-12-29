@@ -71,7 +71,7 @@ fn an_event_message_reads_back_as_its_events(tc: hegel::TestCase) {
             assert!(!format!(" {shown} ").contains(" · "), "{shown:?}");
             assert_eq!(words(shown), words(written), "{written:?}");
         }
-        assert_eq!(shown.kind, event.kind.as_str());
+        assert_eq!(shown.kind, event.kind.source());
         assert_eq!(shown.time, clock(event.at, offset));
         let data: Value = serde_json::from_str(payload).unwrap();
         assert_eq!(data, event.data);
@@ -195,11 +195,16 @@ fn a_large_delivery_keeps_a_bounded_preview_without_cutting_the_model_input() {
     assert_eq!(input.card.omitted, 4);
     assert_eq!(input.card.count(), 20);
     assert_eq!(input.card.span, "00:00:00–00:00:19");
-    assert!(input.card.events.iter().all(
-        |event| event.trigger.chars().count() == 81
-            && event.data_preview.chars().count() == 201
-            && event.data_preview.ends_with('…')
-    ));
+    assert!(
+        input
+            .card
+            .events
+            .iter()
+            .all(|event| event.trigger.chars().count() == 81)
+    );
+    let receipt = serde_json::to_string(&input.card).unwrap();
+    assert!(!receipt.contains("title"));
+    assert!(!receipt.contains("ñ"));
     assert!(input.text.contains("cmd:19"));
     assert!(input.text.contains(&"ñ".repeat(250)));
 }

@@ -13,7 +13,7 @@ pub const KINDS: [Kind; 8] = [
 ];
 
 /// For short batches, pair the actual card with the full data delivered
-/// to the model. A preview alone can omit or truncate the payload.
+/// to the model. Receipts never carry the model payload.
 pub fn events(
     input: &heiko_ai::message::EventInput,
 ) -> impl Iterator<Item = (&heiko_ai::message::EventPreview, &str)> {
@@ -30,7 +30,10 @@ pub fn events(
             lines.next().unwrap(),
             format!(
                 "- {} · {} · {} · {}",
-                event.trigger, event.kind, event.id, event.time
+                event.trigger,
+                event.kind.as_str(),
+                event.id,
+                event.time
             )
         );
         (event, lines.next().unwrap().strip_prefix("  ").unwrap())

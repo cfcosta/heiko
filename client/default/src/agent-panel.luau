@@ -9,7 +9,7 @@ local ui = heiko.ui
 export type EventCard = {
 	kind: "events",
 	span: string,
-	events: { { heading: string, id: string, preview: string } },
+	events: { string },
 	omitted: number,
 }
 export type Panel = {
@@ -54,11 +54,6 @@ end
 
 local function render_banner(data: Panel, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
 	local compact = window.viewport.width < 720
-	local meta = string.format("%s · %s effort", data.model, data.effort)
-	if data.queued > 0 then
-		meta = string.format("%s · %s waiting", meta, events_count_label(data.queued))
-	end
-
 	local controls: { heiko.Piece } = {}
 	local anchor = drawer_anchor(window)
 	if anchor then
@@ -92,50 +87,33 @@ local function render_banner(data: Panel, window: heiko.Window, _nav: heiko.Navi
 		{ spacing = "small" }
 	)
 
-	if compact then
-		local lines: { heiko.Piece } = {
-			identity,
-			kit.caption(meta),
-		}
-		table.insert(lines, kit.row(controls, "small"))
-		return {
-			piece = "stack",
-			key = "agent-panel-banner",
-			children = {
-				kit.stack(lines, "small"),
-			},
-		}
+	local items = { identity }
+	if data.queued > 0 then
+		table.insert(items, kit.caption(events_count_label(data.queued) .. " waiting"))
 	end
-
-	local row_items: { heiko.Piece } = {
-		identity,
-		kit.caption(meta),
-	}
-	for _, control in controls do
-		table.insert(row_items, control)
+	if compact then
+		table.insert(items, kit.row(controls, "small"))
+	else
+		for _, control in controls do
+			table.insert(items, control)
+		end
 	end
 	return {
 		piece = "stack",
 		key = "agent-panel-banner",
-		children = {
-			kit.row(row_items, "small"),
-		},
+		children = { if compact then kit.stack(items, "small") else kit.row(items, "small") },
 	}
 end
 
 local function render_event_card(card: EventCard): heiko.Piece
+	if #card.events == 1 and card.omitted == 0 then
+		return kit.row({ kit.caption(card.events[1], "info"), kit.caption(card.span) }, "small")
+	end
 	local items: { heiko.Piece } = {
 		kit.row({ kit.body(events_count_label(#card.events + card.omitted)), kit.caption(card.span) }, "small"),
 	}
-	for _, event in card.events do
-		local lines = {
-			kit.caption(event.heading, "info"),
-			kit.caption(event.id),
-		}
-		if event.preview ~= "" then
-			table.insert(lines, kit.caption(event.preview))
-		end
-		table.insert(items, kit.stack(lines, "none"))
+	for _, label in card.events do
+		table.insert(items, kit.caption(label, "info"))
 	end
 	if card.omitted > 0 then
 		table.insert(items, kit.caption(string.format("%d more", card.omitted)))
@@ -165,6 +143,7 @@ local function render_inspector(
 	local allowance_tone: "warn" | "neutral" = if data.status == "at_cap" then "warn" else "neutral"
 	local today_items: { heiko.Piece } = {
 		kit.heading("Today"),
+		kit.caption(data.model .. " · " .. data.effort .. " effort"),
 		ui.style(
 			ui.text(
 				string.format(
