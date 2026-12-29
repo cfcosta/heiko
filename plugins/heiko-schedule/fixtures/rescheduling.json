@@ -253,8 +253,7 @@
               "keep": false,
               "multiline": false,
               "piece": "input",
-              "placeholder": "or 2h, or 2026-10-13 09:00",
-              "submit": null
+              "placeholder": "or 2h, or 2026-10-13 09:00"
             },
             {
               "children": [

@@ -43,7 +43,8 @@
       },
       "step": true,
       "subject": "name",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     },
     {
       "name": "scheduled",
@@ -54,7 +55,8 @@
         "type": "object"
       },
       "step": true,
-      "kind": "look"
+      "kind": "look",
+      "exposure": "direct"
     },
     {
       "name": "unschedule",
@@ -71,7 +73,8 @@
       },
       "step": true,
       "subject": "name",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     }
   ],
   "hooks": {

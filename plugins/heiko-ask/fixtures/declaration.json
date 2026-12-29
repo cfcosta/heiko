@@ -80,7 +80,7 @@
       },
       "step": true,
       "kind": "people",
-      "model_only": true
+      "exposure": "model_only"
     }
   ],
   "hooks": {

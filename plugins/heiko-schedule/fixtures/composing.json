@@ -53,8 +53,7 @@
               "keep": false,
               "multiline": true,
               "piece": "input",
-              "placeholder": "What should this chat look at then?",
-              "submit": null
+              "placeholder": "What should this chat look at then?"
             },
             {
               "children": [
@@ -96,8 +95,7 @@
               "keep": false,
               "multiline": false,
               "piece": "input",
-              "placeholder": "or 2h, or 2026-10-13 09:00",
-              "submit": null
+              "placeholder": "or 2h, or 2026-10-13 09:00"
             },
             {
               "children": [

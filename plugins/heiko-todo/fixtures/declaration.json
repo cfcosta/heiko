@@ -41,7 +41,8 @@
       },
       "step": true,
       "subject": "query",
-      "kind": "search"
+      "kind": "search",
+      "exposure": "direct"
     },
     {
       "name": "todo_write",
@@ -71,7 +72,8 @@
         "type": "object"
       },
       "step": true,
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     }
   ],
   "hooks": {

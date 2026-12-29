@@ -40,7 +40,8 @@
       },
       "step": true,
       "subject": "path",
-      "kind": "people"
+      "kind": "people",
+      "exposure": "direct"
     }
   ],
   "hooks": {
