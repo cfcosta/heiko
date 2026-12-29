@@ -31,9 +31,9 @@ see [ADR 0091](../decisions/0091-agent-workspaces.md).
   plugin needs a lock keyed by run id.
 - **Plugins pay their own way.** A plugin that calls a model reports the
   usage, which counts toward the run's limits and outcome.
-- **Built-ins use the same seams.** Compaction becomes the first plugin
-  of the context seam. If the built-in cannot be written against a seam,
-  the seam is wrong.
+- **Built-ins use the same seams.** The bundled
+  [compaction plugin](../../plugins/heiko-compaction/src/plugin.luau)
+  implements the ordinary Luau `rewrite_context` hook.
 
 ## The interfaces
 
@@ -92,10 +92,10 @@ pub struct RunPlan {
     pub reasoning: Option<ReasoningEffort>,
     // Read-only, through methods:
     // model(), input(),
-    // records(): this plugin's records along the fork chain, oldest
-    //   first (see `PluginCtx::record`);
-    // last_rewrite(): the details of the latest context rewrite the run
-    //   inherits, when this plugin made it;
+    // records(): this plugin's records in this session, oldest first
+    //   (see `PluginCtx::record`);
+    // last_rewrite(): details of the session's latest context rewrite
+    //   if this plugin made it;
     // tools(): the run's tools so far (see "Nested calls").
 }
 
@@ -207,8 +207,8 @@ impl PluginCtx {
     pub fn supports_output_token_limit(&self) -> bool;
     /// Asks the model once outside the run's conversation: its own
     /// session and lane, the run's retry policy and cancellation, every
-    /// attempt's usage charged to the run. Compaction's summaries go
-    /// through it.
+    /// attempt's usage charged to the run. Idle compaction uses the
+    /// run's own conversation instead.
     pub async fn ask(&self, settings: Settings, input: &[Message])
         -> Result<AssistantMessage, AskError>;
     /// The same side request, with admission before the first open and
@@ -231,13 +231,13 @@ impl PluginCtx {
     pub async fn try_publish(&self, record: &impl Serialize)
         -> Result<(), StoreError>;
     /// Stores a record for this plugin in the run's transcript. The
-    /// model never sees it. Forks and resumed runs get it back in
-    /// `RunPlan::records`.
+    /// model never sees it. When the session resumes, the plugin
+    /// reads it through `RunPlan::records`.
     pub async fn record(&self, record: &impl Serialize)
         -> Result<(), StoreError>;
-    /// The plugin's records along the run's fork chain as stored now:
-    /// its own since the start, and any an interface stored for it
-    /// meanwhile (heiko-goal's pause, extend and clear).
+    /// This plugin's records in this session, oldest first. Includes
+    /// the records available at start and any the plugin or an
+    /// interface has stored since.
     pub async fn records(&self) -> Result<Vec<Value>, StoreError>;
 }
 
@@ -274,7 +274,7 @@ in may accept a ceiling, but it is not a hard dollar cap.
 
 ```rust
 pub struct ContextView<'a> {
-    pub transcript: &'a [Message],
+    pub transcript: &'a heiko_store::Transcript,
     /// The loop's estimate (compaction.md, "Token estimate").
     pub tokens: u64,
     /// The model's context window, if known.
@@ -291,71 +291,52 @@ pub struct ContextView<'a> {
 pub enum Trigger {
     /// After a turn, before the next request.
     TurnEnd,
-    /// Before the first request of a run that starts on a transcript
-    /// it inherited or goes on with: on another model, it may not fit.
+    /// Before the first request of a resumed session.
     Start,
     /// The last request failed with `context_length_exceeded`.
     Overflow,
     /// The run is idle, and its prompt cache is about to lapse.
     Idle,
+    /// An explicit edit through the context tool.
+    Model,
 }
 
 pub struct Rewrite {
-    /// The new working transcript.
-    pub messages: Vec<Message>,
-    /// Plugin state to store with the rewrite: a summary, a ledger.
+    /// Keep existing messages in order and insert new or changed ones.
+    pub slots: Vec<Slot>,
+    pub drops_conversation: bool,
     pub details: Value,
 }
 ```
 
-- **At a turn boundary,** plugins are asked in order. The first one to
-  return a rewrite wins that boundary, and the others are not asked
-  again until the next one. Each plugin decides its own threshold,
-  cooldown and cost.
-- **On overflow,** plugins are asked in order, and the first rewrite
-  wins, as between turns. The request is then retried once. Plugins are
-  offered the context in the order they were added, so add cheap ones
-  (pruning) before compaction (in heiko, `heiko-fast-compaction` comes
-  before the tree and the summary among heiko-luau-plugins' built-ins); one that cannot free enough should
-  decline and leave the overflow to the summary. The loop does not re-estimate after a rewrite: the
-  estimate anchors on the last reported usage, which a kept message can
-  still carry, so "fits the window" would not be reliable.
-- **The loop checks every rewrite.** Every kept tool result must have
-  its call, every kept call must have its result, and the last message
-  must stay (it is the one the next request answers). A rewrite that
-  fails the check is dropped and reported as an event, and the run goes
-  on with the old transcript.
-- **Storage.** A rewrite is stored in one write, as a `context` entry
-  with the plugin's details, a layout that points at the messages it
-  kept, and what it did (tokens before and after, and its trigger),
-  followed by only the messages it made or changed
-  ([storage.md](storage.md)). Loading a transcript replays the
-  rewrites.
-  Compaction's rewrite is a `context` entry from `heiko-luau-plugins`,
-  naming `heiko-compaction`, whose first message is the summary.
-- **Resuming.** A fork gets the details of the latest rewrite it
-  inherits from `RunPlan::last_rewrite`, when its plugin made it. A
-  Luau plugin keeps what it needs in its state instead, which a fork
-  inherits: compaction resumes its summary and file lists from there,
-  and fast pruning its ledger. No plugin heiko comes with reads
-  `last_rewrite` now.
+- **On resume, between turns and while idle,** the first plugin to
+  return a valid rewrite wins. Each plugin decides its own threshold.
+- **On overflow,** the [loop](../../crates/heiko-agent/src/runner.rs)
+  can first remove the latest tool exchange and retry. If a plugin
+  rewrite is needed, [later plugins](../../crates/heiko-agent/src/runner/seams.rs)
+  see the updated transcript while its estimate still reaches or exceeds
+  the known window. The loop retries once after the rewrites.
+- **Explicit edits** use the [context tool](compaction.md#editing-the-working-context).
+  The loop applies a queued edit after storing the complete tool batch.
+- **The loop checks plugin rewrites.** A rewrite must keep every tool
+  call paired with its result and end with the last original message.
+  The loop reports an invalid proposal as a plugin error.
+- **Storage.** One [context entry](../../crates/heiko-store/src/lib.rs)
+  stores the base revision, references to kept messages, inserted
+  messages, details, token estimates and trigger. Loading the working
+  transcript replays the edits in order.
+- **Resuming.** On [session resume](../../crates/heiko-agent/src/agent.rs),
+  `RunPlan::last_rewrite` returns details only to the plugin that made
+  the session's latest rewrite. The [Luau plugin host](../../crates/plugins/heiko-luau-plugins/src/agent/recovery.rs)
+  restores plugin state from the same session's records. For example,
+  `heiko-compaction` recovers its summary and file lists from that state.
 - **Events.** `ContextRewritten { run, plugin, tokens_before,
   tokens_after, trigger }` marks each rewrite.
 - **Idle compaction.** `Resumed::compact_idle(request, store, events,
-  cancel)` offers a finished run's transcript for a rewrite with
-  `Trigger::Idle`, and stops. `request` is the settings the run's last
-  request went with (`Outcome::request`): the session opens with them,
-  so a summary asked in `ContextView::conversation` reads the cache
-  that request left. Only plugins whose `start_idle` returns a run take
-  part, and `plan` shows them the run as stored, with no input; no
-  plugin's `start` runs, so nothing a start does (an effort picked, a
-  memory search, a record) happens, and the settings stay the last
-  request's. heiko-luau-plugins takes part, for heiko-compaction and
-  heiko-memory: one summarizes, the other keeps what the summary drops. The rewrite is stored as any
-  is; no message is added, the run stays finished, and its events are
-  only the rewrite's (`ContextRewritten`, and what plugins charged,
-  reported or failed at). Cancelling it stores nothing that was not
-  stored. See [compaction.md](compaction.md), "Idle compaction".
+  cancel)` offers a finished session's transcript to plugins that opt in
+  through `start_idle`. It uses the last request's settings
+  (`Outcome::request`) and leaves the session finished. See
+  [Idle compaction](compaction.md#idle-compaction).
 
 ## Where each seam sits in the loop
 
@@ -363,12 +344,13 @@ pub struct Rewrite {
 start run
   ├─ Plugin::start (each, in order)    ← RunPlan: input, context, settings
   ├─ open session with the plan's settings, store the input
-  ├─ inherited or resumed transcript? rewrite_context(Start)
+  ├─ resumed transcript? rewrite_context(Start)
   └─ loop
        ├─ before_request (each)          → the turn's effort
-       ├─ respond                        (overflow → rewrite_context(Overflow), retry once)
+       ├─ respond                        (see overflow recovery above)
        ├─ tool calls: before_tool → run → after_tool_result
-       ├─ store the closed turn, then check limits and cancellation
+       ├─ store the closed turn, apply any queued context edit unless cancelled
+       ├─ check limits and cancellation
        ├─ TurnEnd → accept one steer if the run continues
        ├─ plain reply without a steer? before_stop → Continue(text) adds a user message
        └─ rewrite_context(TurnEnd)       → store, rewritten (each), next request goes in full
@@ -385,9 +367,8 @@ compact an idle run
 
 ## The shared decider client: `heiko-decide`
 
-Three of the four plugins ask the decider (TypeSafe's System One model) for
-decisions, so the client is its own small crate, not code copied three
-times. It is built: `crates/plugins/heiko-decide`. Plugins take an `impl Decider`
+The client for TypeSafe's System One model lives in
+`crates/plugins/heiko-decide`. Plugins take an `impl Decider`
 (the trait), so tests answer with `heiko_decide::fake::FakeDecider` and
 production uses the HTTP client, `heiko_decide::TypeSafe`.
 
@@ -418,8 +399,7 @@ heiko-decide's data. Tests give it a decider in place of TypeSafe's with
   outside `[0, 1]` is an error, never a default.
 - **Limits.** The client does not estimate tokens: TypeSafe's limits
   (64k per request, 32k for the state plus the longest question) are
-  the plugin's to respect, as fast compaction does with its own
-  budgets. Text only.
+  the plugin's to respect. Text only.
 - **Errors.** Transport errors leave the URL out, and error statuses
   drop the body, which can echo the request.
 - **Retries.** 429, 503 and 529 are retried, honoring `retry-after`,
@@ -522,13 +502,11 @@ change (heiko-decide gives `heiko.decide` only while a key is saved);
 `provides`. A slot the host needs before any host state is made
 (`heiko.store`, which every host state is made with) is filled by
 `HostHalf::fill_early`, from the half alone, and read with
-`hosted::early_fills`; the rest by `HostHalf::fill`. The slots so far:
-`heiko.vcs` (heiko-vcs), `heiko.forge` (heiko-github, through heiko-luau-plugins), `heiko.notify`
-(heiko-notify), `heiko.title` (heiko-titles), `heiko.store` (heiko-sqlite) and
-`heiko.provider` (heiko-chatgpt) and `heiko.compaction` (heiko-compaction-chain;
-the gate turns off the rewrites of a plugin it does not name).
-heiko-titles and heiko-compaction-chain are Luau (ADR 0050):
-heiko-luau-plugins fills their slots for them. A plugin's setup step may come first
+`hosted::early_fills`; the rest by `HostHalf::fill`. Examples include
+`heiko.vcs` (heiko-vcs), `heiko.store` (heiko-sqlite) and
+`heiko.provider` (heiko-chatgpt). The Luau host fills `heiko.forge`,
+`heiko.notify` and `heiko.title` for heiko-github, heiko-notify and
+heiko-titles respectively. A plugin's setup step may come first
 (`SetupAt::Model`), be `required`, and say how its link to a service
 stands (`SetupView::link`), which the handshake above it draws.
 
@@ -941,7 +919,7 @@ what a hook returns, as before.
 
 A rewrite names itself in the chat: `heiko.rewrite{ ..., says = "Rewrote
 the context at the end of the turn" }` draws the rewrite's row under the
-package's own name (`fast-compaction`), saying that, with the context's
+package's own name (`heiko-compaction`), saying that, with the context's
 tokens before and after (the board `tool-states` of ADR 0075). Without
 `says` the row says "Rewrote the context". The host keeps `says` in the
 rewrite's details, so a run read back from the store draws the same row.
@@ -1106,7 +1084,7 @@ the one model and store, as the host does. A hook that kept a value
 from before an await and acted on it breaks the invariant in some
 order.
 
-## The first four plugins
+## Bundled plugin examples
 
 Token estimates and overflow detection, which the loop uses for
 `ContextView` and plugins use to decide when to rewrite, are in
@@ -1126,83 +1104,18 @@ describes the storage keys, search and background compression.
 The host exposes these tools through the same plugin interfaces as
 other packages.
 
-### `heiko-fast-compaction`: prune stale tool history
+### `heiko-compaction`: shorten older context
 
-Built: `plugins/heiko-fast-compaction`, a Luau plugin heiko comes
-with (ADR 0050). Its reference is [fast-compaction.md](fast-compaction.md).
+This [bundled Luau package](../../plugins/heiko-compaction/heiko.toml)
+declares `uses.infer`. Its `start` hook records the reasoning effort.
+On resume and between turns, `rewrite_context` first tries to shorten
+old tool results without inference. If that frees too little space, the
+plugin summarizes older messages and keeps a recent tail. Overflow and
+idle compaction go directly to summarization. The session's plugin
+model keeps the latest summary, file lists and retry state.
 
-- **Seams:** `rewrite_context` (turn ends, starts and overflows; it
-  leaves an idle run to heiko-compaction, since pruning first would
-  change what that summary reads from cache), `start` (whether there is
-  a TypeSafe key), and `after_tool_result` to prune a large
-  `exec_command` output before the model first sees it. It uses the decider,
-  the run's conversation and `cmd.archive`.
-- **How** (after `joelhooks/pi-fast-jev-compaction`):
-  1. Past a share of the window (default 60%), and outside a token
-     cooldown, build a state of the history: tool names, inputs,
-     ok/error and sizes. Never the tool outputs themselves.
-  2. Ask two `Predicate`s per unpinned call: does knowing the call still
-     matter, and does its full output still need to be verbatim.
-     Split the questions into batches under the request limit, and send
-     the batches concurrently.
-  3. Decide each call: `keep`, `drop_result` (keep the head of the
-     output and a note naming its archive) or `drop_call` (remove the
-     call and its result).
-  4. Decisions only escalate. They are kept as a ledger keyed by tool
-     call id.
-- **Output:** a rewrite with the calls it drops, the results it cuts,
-  and the ledger in its details. If the saving is under a minimum ratio
-  (`cmd.measure`), it returns nothing, and the next plugin can take the
-  boundary.
-- **Why it fits heiko better than pi:** pi re-applies the ledger to a
-  per-turn view. Here the rewrite is stored once, so the next request
-  is one full resend and then deltas again. The cooldown keeps full
-  resends rare.
-- **State:** the ledger, each pass and each pruned output, in the run's
-  model, which forks inherit. Its view stamps the pruned calls,
-  writes a note at each pass, and draws the ledger page.
-
-### `heiko-compaction`: summarize what the window cannot hold
-
-Built: `plugins/heiko-compaction`, a Luau plugin heiko comes with
-(ADR 0050). Its reference is [compaction.md](compaction.md).
-
-- **Seams:** `start` (the effort the run starts at, which its summaries
-  ask at) and `rewrite_context` (turn ends, starts, overflows and idle
-  chats).
-- **How** (after pi's coding-agent compaction): past the window less a
-  reserve, cut so the newest 20,000 tokens stay, summarize what comes
-  before in a request of its own, and put the summary in its place. A
-  turn the cut splits has its start summarized apart. An idle chat's
-  summary is asked in its own conversation, which the cache still holds.
-- **Output:** a rewrite whose first message is the summary, with the
-  files read and modified, and the summary in its details. A failed
-  summary writes nothing, and waits 2, 4, 8 and up to 32 turns before it
-  is tried again; on an overflow it fails the run.
-- **State:** the latest summary, and the failures in a row, in the
-  run's model, which forks inherit.
-
-### `heiko-tree-compaction`: fold the context into a tree
-
-Built: `plugins/heiko-tree-compaction`, a Luau plugin heiko comes
-with (ADR 0050), off by default. Its reference is
-[tree-compaction.md](tree-compaction.md).
-
-- **Seams:** `rewrite_context` (every trigger but `Idle`, which it
-  leaves to heiko-compaction), `start` (the effort its lines are built
-  at), and the `zoom` tool, offered while it is on.
-- **How** (after OptChat's memory):
-  1. Past the threshold, fold the messages before heiko-compaction's cut
-     into a history of entries, kept word for word.
-  2. Build a one-line summary per entry and merge lines in pairs, most
-     due first, until a view of the whole history fits its budget.
-  3. Rewrite the transcript to the view, then the kept messages.
-     `zoom(id, n)` opens a line, down to a message whole.
-- **Output:** a rewrite with the view in its details. When a line
-  cannot be built it rewrites nothing, and heiko-compaction, after it,
-  summarizes.
-- **State:** the history and the view, in the run's model, which
-  forks inherit.
+See [Compaction](compaction.md) for thresholds, failure handling and
+the separate tools for editing working context.
 
 ### `heiko-ask`: the agent asks the person
 
@@ -1255,10 +1168,8 @@ Its decision is [0039](../decisions/0039-chats-wake-themselves-later.md).
    gone: plugins are the only extension.
 2. `Agent` builds each run's settings from its `RunPlan`, not from the
    agent directly.
-3. Compaction moves behind `rewrite_context`, into its own crate,
-   `heiko-compaction` (`plugins/heiko-compaction`); an agent adds it with
-   `Agent::plugin` ([0006](../decisions/0006-plugin-crates.md)). It is a
-   Luau plugin now (ADR 0050).
+3. The Luau plugin host runs the bundled `heiko-compaction` package
+   through `rewrite_context`.
 4. `heiko-store`:
    - a `context` entry kind, which replaces `compaction`;
    - a `plugin` entry kind, for records, which the transcript skips.
@@ -1266,7 +1177,7 @@ Its decision is [0039](../decisions/0039-chats-wake-themselves-later.md).
    - `start` before the session opens;
    - `before_stop`, when a response has no tool calls;
    - `finish`, after the run is stored;
-   - `rewrite_context`, at both triggers.
+   - `rewrite_context` on resume, between turns, on overflow and while idle.
 6. `RunEvent::ContextRewritten` marks a rewrite, and a
    `PluginError { plugin, message }` event reports a plugin failure
    that did not end the run.

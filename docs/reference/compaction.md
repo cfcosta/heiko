@@ -1,24 +1,13 @@
 # Compaction
 
-This is ported from pi's coding-agent compaction
-(`packages/coding-agent/src/core/compaction`). pi has four compaction
-implementations, and its summarization prompts have drifted apart. This
-one is the version pi ships.
-
-Compaction is a Luau plugin heiko comes with (ADR 0050), in
-`plugins/heiko-compaction`: `src/compaction.luau` holds the
-rules, `src/plugin.luau` the hooks. heiko-luau-plugins runs it in every
-run of heiko's, after fast pruning and the tree, so cheaper rewrites get
-the first chance. An agent of its own, such as an evaluation's, adds it
-with `Active::built_in(heiko_compaction::NAME)` in its `LuauPlugins`.
-The token estimate it compacts by is the loop's, in
-`heiko_agent::context`, which the hook reads as each message's `tokens`.
-
-In heiko, which compactions rewrite is the `heiko.compaction` slot's (ADR
-0045): heiko-compaction-chain, a Luau plugin too, fills it with fast
-pruning, the tree and the summary, in that turn. heiko-luau-plugins fills
-the slot for it, and runs its own plugins in the order heiko comes with
-them.
+[`heiko-compaction`](../../plugins/heiko-compaction/heiko.toml) is the
+[standard distribution's](../../plugins/built-in.toml) compaction plugin.
+It uses the ordinary Luau [rewrite hook](plugins.md#context-rewrites).
+The [hook](../../plugins/heiko-compaction/src/plugin.luau) decides when
+to compact. The [rules](../../plugins/heiko-compaction/src/compaction.luau)
+select older messages, shorten tool results and construct summary prompts.
+The [agent loop](../../crates/heiko-agent/src/context.rs) supplies the
+token estimate.
 
 Its settings are `idle` (on), `reserve_tokens` (16,384),
 `keep_recent_tokens` (20,000), `window` (0, the model's), `elide_enabled`
@@ -57,97 +46,78 @@ reserve_tokens`), `heiko-compaction` runs in two stages:
 
 ## When it triggers
 
-- **Model pruning & checkpoint (`context_compact` / `context_status`).**
-  Inside `codemode`, the model can inspect `tools.context_status({})`
-  (turn, estimated tokens, window, fill percentage, message count, and
-  `largest_results` listing heavy tool outputs or attached images by
-  `call_id`, tool name, tokens, and image count) and call
-  `tools.context_compact({ replace_calls?, drop_calls?, summary?,
-  keep_recent_tokens? })`. Passing `replace_calls` (map of `call_id` to
-  concise summary) and/or `drop_calls` prunes specific bloated outputs or
-  already-inspected images in place (`drops_conversation = false`) while
-  leaving surrounding turns intact; passing `summary` checkpoints older
-  messages before the kept tail (defaulting `keep_recent_tokens` to `0`,
-  keeping only the active turn) without an extra summarization request,
-  while leaving the full run history stored on disk for the UI and phones.
-- **Threshold.** After a turn, compaction runs if
-  `estimated_tokens > context_window - reserve_tokens`.
-  - `reserve_tokens` defaults to 16,384.
-  - It is checked at most once per turn.
-  - It is also checked before the first request of a run that starts
-    on an inherited or resumed transcript: a fork or sub-agent on a
-    model with a smaller window compacts before it asks anything.
-- **Overflow.** If the response fails with `context_length_exceeded`, the
-  loop compacts once and retries once. A second overflow fails the run.
-  The failed response is not stored.
-- **Context window.** It comes from the model registry, or from the
-  `window` setting for a model the registry does not know. Without
-  either, only an overflow triggers compaction.
-- **Failures.** A rejected summary writes nothing. Past the threshold,
-  the run goes on uncompacted, the failure is a line in the plugin's
-  log, and compaction waits before it tries again: 2 turns after the
-  first failure, then 4, 8 and so on, at most 32, until a summary
-  succeeds. A failing summary is not paid for every turn, and a run,
-  which has no turn cap, is not left uncompacted for good. On overflow
-  it always tries; when that fails, the run fails with the overflow
-  error and the compaction error.
+- **Threshold.** The loop checks before the first request of a resumed
+  session and after a turn that leads to another request. The plugin
+  acts when estimated tokens exceed `max(window - reserve_tokens, 0)`
+  and its retry delay has elapsed. A positive `window` setting overrides
+  the model's window. Without either, the threshold check is skipped.
+- **Overflow.** With the context mirror enabled, the
+  [loop](../../crates/heiko-agent/src/runner.rs) can first remove the
+  last complete tool exchange from the working view and retry once.
+  If that repair is unavailable or the retry still overflows, the loop
+  offers the transcript to rewrite plugins. A successful rewrite gets
+  one further retry under the original deadline. An unresolved overflow
+  ends the run.
+- **Failures.** A failed summary leaves the working context unchanged.
+  At the threshold, the plugin logs the failure and waits 2, 4, 8, 16
+  and then 32 turns between attempts. Overflow and idle requests bypass
+  this delay.
+
+## Editing the working context
+
+The [context mirror](../../crates/heiko-agent/src/context_mirror.rs)
+gives a session a readable view of its working transcript. Editing the
+Markdown file has no effect. Use the [context tool](../../crates/heiko-agent/src/context_mirror/tool.rs)
+in Codemode to request an edit.
+
+```luau
+local page = tools.context({ op = "read" })
+return tools.context({
+    op = "note",
+    revision = page.revision,
+    text = "The failure only appears after a restart. Check the saved state next.",
+})
+```
+
+Use `revision` within the same batch or `next_revision` on the next turn.
+Read again if the revision is stale. The [edit operations](../../crates/heiko-agent/src/context_mirror/edit.rs)
+address whole exchanges by their displayed IDs.
+
+| Operation   | Effect                                                         |
+| ----------- | -------------------------------------------------------------- |
+| `note`      | Adds `text` as a working note.                                 |
+| `prune`     | Removes `ids` in displayed order.                              |
+| `summarize` | Replaces consecutive `ids` with `text` supplied by the caller. |
+| `rewind`    | Keeps exchanges through `after` and adds `text`.               |
+
+The loop accepts one edit per tool batch and applies it after storing
+the batch. The current request is protected. File changes and other tool
+effects remain in place. See [Working context](../../plugins/heiko-skills/skills/context-management/SKILL.md)
+for paging, archived messages and read-only inference traces.
 
 ## Idle compaction
 
-As Claude Code does ("Compacted while idle, before the prompt cache
-expired"), heiko compacts a long chat left idle shortly before the prompt
-cache that holds it lapses. Compacting then reads the chat from cache,
-and the person's next message starts from the summary instead of
-resending the whole chat uncached. Claude Code's rules, and heiko's:
+The [desktop host](../../crates/heiko-ui/src/host/idle.rs) can summarize
+a finished chat before its prompt cache expires. By default, it requires
+at least half the model's context window, schedules the attempt 90% of
+the way to expiry and skips attempts more than 60 seconds late.
+A new message can interrupt the attempt. **Compact idle chats** controls
+whether the plugin accepts idle requests.
 
-|                     | Claude Code                                                                                                                                  | heiko                                                                              |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| What lapses         | the 1-hour prompt cache (`ttl: "1h"` requests only)                                                                                          | the connection's cache: [openai-websocket.md](openai-websocket.md), "Prompt cache" |
-| When it fires       | 0.9 of the way from the last request to the lapse                                                                                            | the same                                                                           |
-| Too late            | more than 60 s after it was due, or the cache not warm                                                                                       | the same, or the lapse passed                                                      |
-| Worth it            | 200,000 tokens of context or more (at least 100,000 if set)                                                                                  | half the model's window or more (136,000 of 272,000)                               |
-| Not when            | a turn is in flight, a newer request was made, near a usage limit, the person typed in the last minute, or another process holds the session | the chat is working, a later turn ended, or it landed or was dropped               |
-| A message meanwhile | the compaction is dropped if a newer turn began                                                                                              | stops the compaction; the chat goes on as it was                                   |
-| Switch              | `idleCompaction` setting                                                                                                                     | "Compact idle chats" in heiko-compaction's settings                                |
-| Shown               | "Compacted while idle, before the prompt cache expired"                                                                                      | the same, on the rewrite's line with its tokens before and after                   |
-
-- **The summary is asked in the chat's own conversation.** A summary
-  request of its own (its own instructions, the history as text) reads
-  nothing from cache. So an idle compaction opens a session with the
-  settings of the chat's last request (`Outcome::request`): its
-  instructions, tools, effort and `prompt_cache_key`, on the connection
-  that served it. The plugin asks `infer{ conversation = n }` (ADR
-  0050, gap B): the first `n` messages, those the cut summarizes, go as
-  they were sent, then a user message: a preamble, that the
-  conversation is about to be compacted, to answer with the summary
-  alone and call no tool, followed by the usual prompt, or the
-  "update" one when the chat opens with an earlier summary, which is
-  then the one in `<summary>` tags at its start. That input begins
-  with what the cache holds. A split turn needs no prefix request: its
-  start is in the input.
-- **The cut and the record are compaction's usual ones** ("Cut point",
-  "After compaction"); the rewrite's trigger is stored as `idle`.
-- **Which plugins take part.** Only those whose `start_idle` runs:
-  heiko-luau-plugins, whose plugins rewrite (heiko-compaction summarizes
-  when idle compaction is on), and heiko-memory, which keeps what the
-  summary drops. No plugin's `start` runs, so nothing changes the
-  settings, and nothing is searched or
-  recorded. Pruning (heiko-fast-compaction) and the tree
-  (heiko-tree-compaction) decline it: a rewrite before the summary would
-  change what it reads from cache.
-- **Where it runs.** heiko-ui's host notes each chat turn's context
-  (`TurnEnd` usage) and its last request's settings, and watches the
-  chat from its `RunEnd` (`host/idle.rs`). The pool says when the
-  chat's cache lapses (`OpenAi::cache_lapse`). The chat's events,
-  `ContextRewritten` with `trigger: Idle` among them, reach the
-  interface as a run's do.
+Only plugins that opt into `start_idle` participate. The ordinary
+`start` hooks do not run. The plugin uses the last request's settings
+and asks in the chat's own conversation, sending the prefix up to the cut
+followed by the summary instructions. That request can reuse the cached
+prefix and covers a split turn in one pass. The rewrite carries the
+`idle` trigger and leaves the session finished. See the
+[host tests](../../crates/heiko/tests/compaction.rs).
 
 ## Token estimate
 
 1. Start from the context size the last successful assistant message
    reports: its `total_tokens`, or, when that is zero, input, output
    and cached tokens together (pi's `calculateContextTokens`).
-2. Add `chars / 4` for every message after it.
+2. Add `chars / 4`, rounded up, for every message after it.
 3. Images count as 4,800 characters.
 
 If no assistant message has reported usage yet, every message is
@@ -163,21 +133,21 @@ estimated with `chars / 4`.
    tool result can leave less than `keep_recent_tokens` after the cut
    (and a trailing one, with no valid point after it, pulls the cut
    back to the last valid point instead: pi #9740).
-3. If the cut falls inside a single oversized turn, summarize that
-   turn's prefix separately and merge the two summaries.
+3. Outside idle compaction, if the cut falls inside a single oversized
+   turn, summarize its prefix separately and merge the two summaries.
 
 ## Summary request
 
-- **Model.** The summary is one request to the run's model, at the
-  effort the run started at: `infer` with the summary's own
-  `instructions`, so the request is the plugin's as written. It is not
-  sent on the run's lane; it uses a short-lived lane of its own.
+- **Model.** Outside idle compaction, `heiko.infer` makes a separate
+  request with the plugin's instructions and the effort recorded at
+  session start. The [plugin model settings](../decisions/0091-agent-workspaces.md)
+  apply. A split turn can require a second request.
 - **Input.** The messages being dropped are serialized into a single user
   message inside `<conversation>…</conversation>`. Each tool result is
   cut to its first 2,000 characters, followed by
   `[... N more characters truncated]`.
-- **Prior summary.** If one exists, the request uses the "update" variant
-  of the prompt and includes the prior summary.
+- **Prior summary.** When the first message matches the plugin's saved
+  summary, the request uses the update prompt and includes that summary.
 - **Output limit.** None is sent. The ChatGPT plan route rejects
   `max_output_tokens` ([0011](../decisions/0011-sign-in-with-chatgpt.md)),
   so the summary is as long as the model makes it. A summary cut off by
@@ -191,7 +161,7 @@ estimated with `chars / 4`.
     checkpoint:
     `Summarization failed: generation hit the token cap and the summary is incomplete`;
   - contains a tool call: `Summarization attempted to call a tool`.
-- **Structure.** The summary always has these headings:
+- **Structure.** The main summary prompt requests these headings.
 
 ```
 ## Goal
@@ -242,21 +212,18 @@ its compactor on it, which does not apply to the models heiko uses.
 
 ## After compaction
 
-- Compaction's rewrite ([plugins.md](plugins.md)) is stored as a
-  `messages` row with `kind = 'context'` and `plugin =
-  'heiko-luau-plugins'`. Its body names `heiko-compaction` and holds its
-  details: the summary, the token count before compaction, the file
-  lists and a timestamp. The summary message and the kept messages are
-  written after it, in the same transaction, because loading a
-  transcript drops everything before the latest context row. The same
-  record is the plugin's state, which a fork or a resumed run keeps, to
-  carry the summary and file lists forward. A transcript opens with the
-  summary when its first message is the person's with the summary's
-  text.
-- The summary goes to the model as a user message, wrapped as pi wraps
-  it ("The conversation history before this point was compacted into
-  the following summary: <summary>…</summary>"). A later compaction
-  passes it to the "update" prompt and never summarizes it again.
-- A `ContextRewritten` event from `heiko-luau-plugins` is emitted.
+- The [loop](../../crates/heiko-agent/src/runner/seams.rs) stores one
+  atomic [context edit](../../crates/heiko-store/src/lib.rs) for each
+  rewrite. It references retained messages by position and includes the
+  new or changed messages, trigger, token estimates and plugin details.
+  Native sessions archive removed rows in their own artifact store,
+  including during idle compaction. The model can use the archive handle
+  to read the original messages.
+- The host inserts the summary as a generated user message. Its archive
+  receipt occupies a separate row with source `context_archive`. On
+  resume, the plugin matches the opening generated message to the saved
+  summary. It skips the receipt, updates that summary and carries forward
+  its file lists. A person pasting the same text cannot set either source.
+- The loop emits `ContextRewritten` for the rewrite.
 - The next turn sends a full request, because the transcript changed. The
   WebSocket continuation chain restarts from there.

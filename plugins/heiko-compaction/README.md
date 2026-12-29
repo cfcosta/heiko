@@ -1,48 +1,27 @@
 # heiko-compaction
 
-Summarizing compaction for heiko runs, a port of pi's coding-agent
-compaction, plus model-initiated surgical pruning and subtask
-checkpointing (`context_compact` and `context_status`). When a run's
-context nears the model's window, the older messages are summarized in a
-request of their own and replaced by the summary, the newest kept as they
-are. The model can also inspect its heaviest tool results and attached
-images via `context_status`, then call `context_compact` inside
-`codemode` to condense bloated logs/images in place (`replace_calls`),
-drop dead-end call/result pairs (`drop_calls`), or checkpoint earlier
-exploration turns (`summary`). A context overflow summarizes at once, and
-an idle chat is summarized in its own conversation, before its prompt
-cache lapses.
+This [Luau plugin](heiko.toml) keeps a session within the model’s context
+window. It can shorten repeated or oversized tool results before asking
+for a summary. It keeps recent turns intact. On the next compaction it
+updates the last summary and carries forward the file lists.
 
-It is a Luau plugin heiko comes with (ADR 0050): `src/plugin.luau`
-declares its hooks, `src/compaction.luau` holds the rules, and
-heiko-luau-plugins loads it as always active, after fast pruning and the
-tree. Its rules are in
-[compaction.md](../../docs/reference/compaction.md).
+The [hooks](src/plugin.luau) call [the compaction rules](src/compaction.luau).
+The host archives removed rows and provides a separate receipt. A session
+can read the original messages through Codemode, including after resuming
+from an idle compaction.
 
-## What it provides
+Models can also propose [typed context edits](../../docs/reference/compaction.md#editing-the-working-context)
+with `tools.context`. The runner owns those edits and the readable mirror.
 
-| Item               | What it is                                      |
-| ------------------ | ----------------------------------------------- |
-| `NAME`             | `"heiko-compaction"`                            |
-| `FILES`            | The Luau files, by their paths in its folder    |
-| `DEMO_DECLARATION` | What it declares, as the demo lists it, as JSON |
-
-An agent of its own, as an evaluation's, runs it with
-`heiko_luau_plugins_host::agent::Active::built_in(NAME)` in a
-`LuauPlugins`.
-
-## Testing
+## Tests
 
 ```sh
-target/release/heiko-plugin test plugins/heiko-compaction   # its Luau tests, no compiling
+heiko-plugin test plugins/heiko-compaction
+cargo nextest run -p heiko --test tests -E 'test(/^compaction::/)'
 ```
 
-`tests/rules.luau` holds properties of the threshold, the cut point
-and the plan, the serialized conversation, the file lists and the
-prompts, and pi's known cases. `tests/plugin.luau` runs the hooks
-against fake runs. `heiko-plugin test` loads the plugin as heiko does and
-runs them, and checks the demo's fixture of its declaration.
-`tests/loop.luau` runs it in a real agent loop on a scripted model
-(`t.loop`): threshold and overflow compaction,
-split turns, rejected summaries and their wait, forks, retries and idle
-chats.
+[Rule tests](tests/rules.luau) cover cut points, prompts and file lists.
+[Plugin tests](tests/plugin.luau) exercise the hooks and verify that an
+archive receipt alone never triggers a summary request. [Loop tests](tests/loop.luau)
+use a scripted model. [Host tests](../../crates/heiko/tests/compaction.rs)
+cover repeated compaction, archive access, idle cache reuse and cancellation.
