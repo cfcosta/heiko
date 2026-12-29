@@ -14,7 +14,16 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-use heiko_agents::{Act, Agents, Settings, Status, clock::FakeClock, env::Env};
+use heiko_agents::{
+    Act,
+    AgentAction,
+    Agents,
+    DeliveryControl,
+    Settings,
+    Status,
+    clock::FakeClock,
+    env::Env,
+};
 use heiko_testing::block_on_io;
 use heiko_ui_plugin::{
     Turn,
@@ -128,10 +137,7 @@ impl Fixture {
 
     fn allow_more(&self) -> Act {
         let agent = self.agent();
-        Act::AllowMore {
-            agent: agent.id,
-            expected: agent.allowance(),
-        }
+        AgentAction::AllowMore(agent.allowance()).for_agent(agent.id)
     }
 
     fn id(&self) -> heiko_agents::AgentId {
@@ -145,13 +151,25 @@ impl Fixture {
         )
         .unwrap()
     }
+    fn delivery(&self, control: DeliveryControl) {
+        block_on_io(
+            self.agents
+                .act(AgentAction::Delivery(control).for_agent(self.id())),
+        )
+        .unwrap();
+    }
+
     fn command(&self, who: &str) {
-        block_on_io(self.agents.act(Act::Command {
-            agent: self.id(),
-            command: "hello".into(),
-            args: who.into(),
-            from: Some("run-1".into()),
-        }))
+        block_on_io(
+            self.agents.act(
+                AgentAction::Command {
+                    command: "hello".into(),
+                    args: who.into(),
+                    from: Some("run-1".into()),
+                }
+                .for_agent(self.id()),
+            ),
+        )
         .unwrap();
     }
 }
@@ -254,12 +272,11 @@ fn a_message_from_an_app_reuses_the_agents_chat_and_never_wakes_a_peer() {
     let f = Fixture::new();
     let say = |text: &str| {
         serde_json::from_value::<Act>(
-            json!({"act":"say","agent":f.id(),"text":text}),
+            json!({"act":"for","agent":f.id(),"operation":{"say":text}}),
         )
     };
     assert!(say("  ").is_err());
-    let forged =
-        json!({"act":"say","agent":f.id(),"text":"Hello","run":"chat-of-zeta"});
+    let forged = json!({"act":"for","agent":f.id(),"operation":{"say":"Hello"},"run":"chat-of-zeta"});
     assert!(serde_json::from_value::<Act>(forged).is_err());
     assert!(f.agent().chat.is_none());
     for text in ["Add follow-ups", " And a way to export them "] {
@@ -322,12 +339,16 @@ fn commands_wait_for_the_window_and_a_turn_that_is_going() {
     );
 
     // A command it does not have is refused.
-    let error = block_on_io(f.agents.act(Act::Command {
-        agent: f.id(),
-        command: "bye".into(),
-        args: String::new(),
-        from: None,
-    }))
+    let error = block_on_io(
+        f.agents.act(
+            AgentAction::Command {
+                command: "bye".into(),
+                args: String::new(),
+                from: None,
+            }
+            .for_agent(f.id()),
+        ),
+    )
     .unwrap_err();
     assert!(error.to_string().contains("no command /bye"), "{error}");
 }
@@ -381,7 +402,7 @@ fn a_lost_reply_survives_restart_without_replaying_or_swallowing_new_mail() {
 fn a_stored_receipt_can_clear_the_inbox_while_turns_are_blocked() {
     let blocks: [fn(&Fixture); 4] = [
         |f| {
-            block_on_io(f.agents.act(Act::Pause { agent: f.id() })).unwrap();
+            f.delivery(DeliveryControl::Pause);
         },
         |f| f.host.charge(f.id(), MONDAY_EIGHT, 1_250_000),
         |f| f.host.usage_unavailable.store(true, Ordering::SeqCst),
@@ -497,7 +518,7 @@ fn checkout_results_survive_restart_and_reach_the_inbox_once_after_resume() {
     ]);
     f.tick();
     assert_eq!(f.agent().queued, 0);
-    block_on_io(f.agents.act(Act::Pause { agent })).unwrap();
+    f.delivery(DeliveryControl::Pause);
     f.agents = f.restarted();
     f.tick();
     assert_eq!(f.agent().queued, 2);
@@ -508,7 +529,7 @@ fn checkout_results_survive_restart_and_reach_the_inbox_once_after_resume() {
     assert!(f.turns().is_empty());
     assert_eq!(f.agent().status, Status::Paused);
 
-    block_on_io(f.agents.act(Act::Resume { agent })).unwrap();
+    f.delivery(DeliveryControl::Resume);
     f.tick();
     f.agents = f.restarted();
     f.clock.advance(30);
@@ -546,14 +567,14 @@ fn change_admission_checks_saved_pause_and_fresh_usage_against_the_local_cap() {
         daily_cap: 250_000,
         ..Settings::default()
     });
-    block_on_io(f.agents.act(Act::Pause { agent })).unwrap();
+    f.delivery(DeliveryControl::Pause);
     f.agents = f.restarted();
     let control = f.agents.downgrade();
     let admit = |run| block_on_io(control.admit_change(agent, checkout(run)));
     assert!(admit("paused").is_err());
     assert_eq!(f.agent().status, Status::Paused);
 
-    block_on_io(f.agents.act(Act::Resume { agent })).unwrap();
+    f.delivery(DeliveryControl::Resume);
     let charge = |tokens| {
         f.host.charge(f.id(), MONDAY_EIGHT, tokens);
     };
@@ -606,13 +627,13 @@ fn at_its_cap_it_waits_until_the_person_allows_more() {
 fn a_paused_agent_takes_no_turn() {
     let f = Fixture::new();
     f.tick();
-    block_on_io(f.agents.act(Act::Pause { agent: f.id() })).unwrap();
+    f.delivery(DeliveryControl::Pause);
     f.command("ada");
     f.clock.advance(60);
     f.tick();
     assert!(f.turns().is_empty());
     assert_eq!(f.agent().status, Status::Paused);
-    block_on_io(f.agents.act(Act::Resume { agent: f.id() })).unwrap();
+    f.delivery(DeliveryControl::Resume);
     f.tick();
     assert_eq!(f.turns().len(), 1);
 }
@@ -691,9 +712,12 @@ fn registration_needs_neither_a_checkout_nor_a_model_turn() {
     let next = f.restarted();
     assert_eq!(next.identity("pr-triage").unwrap(), profile);
     assert!(
-        block_on_io(next.act(Act::Pause {
-            agent: heiko_agents::AgentId::allocate()
-        }))
+        block_on_io(
+            next.act(
+                AgentAction::Delivery(DeliveryControl::Pause)
+                    .for_agent(heiko_agents::AgentId::allocate())
+            )
+        )
         .is_err()
     );
 }
@@ -1529,10 +1553,10 @@ fn the_agent_or_the_person_cancels_what_it_scheduled() {
     assert!(block_on_io(f.agents.unschedule(f.id(), "one")).unwrap());
     assert!(!block_on_io(f.agents.unschedule(f.id(), "one")).unwrap());
     let cancel = |schedule| {
-        block_on_io(f.agents.act(Act::Unschedule {
-            agent: f.id(),
-            schedule,
-        }))
+        block_on_io(
+            f.agents
+                .act(AgentAction::Unschedule(schedule).for_agent(f.id())),
+        )
     };
     let stale = f.agent().scheduled[0].id;
     let replacement = block_on_io(
@@ -2059,20 +2083,13 @@ impl AgentsLifecycleMachine {
 
     #[rule]
     fn pause_or_resume(&mut self, tc: hegel::TestCase) {
-        if tc.draw(hegel::generators::booleans()) {
-            block_on_io(self.fixture.agents.act(Act::Pause {
-                agent: self.fixture.id(),
-            }))
-            .unwrap();
-            self.paused = true;
+        self.paused = tc.draw(hegel::generators::booleans());
+        self.fixture.delivery(if self.paused {
+            DeliveryControl::Pause
         } else {
-            block_on_io(self.fixture.agents.act(Act::Resume {
-                agent: self.fixture.id(),
-            }))
-            .unwrap();
-            self.paused = false;
             self.retry_at = None;
-        }
+            DeliveryControl::Resume
+        });
     }
 
     #[rule]
@@ -2270,11 +2287,11 @@ fn pause_and_a_failed_commit_do_not_consume_a_one_shot_reminder() {
         ),
     )
     .unwrap();
-    block_on_io(f.agents.act(Act::Pause { agent: f.id() })).unwrap();
+    f.delivery(DeliveryControl::Pause);
     f.clock.advance(60);
     f.tick();
     assert!(f.agent().notices.is_empty());
-    block_on_io(f.agents.act(Act::Resume { agent: f.id() })).unwrap();
+    f.delivery(DeliveryControl::Resume);
     let path = f._home.path().join(format!("state/agents/{}.json", f.id()));
     let saved = path.with_extension("saved");
     std::fs::rename(&path, &saved).unwrap();
@@ -2304,11 +2321,13 @@ fn a_stalled_turn_leaves_peers_free_across_clock_ticks() {
         Settings::default(),
     ));
     let delay = f.host.conversation.delay.get_or_init(Delay::default);
-    let hello = |agent: &str, who: &str| Act::Command {
-        agent: f.agents.identity(agent).unwrap().id,
-        command: "hello".into(),
-        args: who.to_owned(),
-        from: None,
+    let hello = |agent: &str, who: &str| {
+        AgentAction::Command {
+            command: "hello".into(),
+            args: who.to_owned(),
+            from: None,
+        }
+        .for_agent(f.agents.identity(agent).unwrap().id)
     };
     block_on_io(async {
         f.agents.act(hello("greet", "a")).await.unwrap();
@@ -2329,7 +2348,13 @@ fn a_stalled_turn_leaves_peers_free_across_clock_ticks() {
                 tokio::task::yield_now().await;
             }
             f.agents.act(hello("greet", "pending")).await.unwrap();
-            f.agents.act(Act::Pause { agent: f.id() }).await.unwrap();
+            f.agents
+                .act(
+                    AgentAction::Delivery(DeliveryControl::Pause)
+                        .for_agent(f.id()),
+                )
+                .await
+                .unwrap();
             f.agents.act(hello("zeta", "c")).await.unwrap();
             f.clock.advance(30);
             f.agents.tick().await;
@@ -2386,7 +2411,7 @@ fn an_unreadable_usage_ledger_cannot_authorize_another_turn() {
         matches!(blocked.status,Status::Broken{error, ..} if error.contains("meter offline"))
     );
 
-    block_on_io(f.agents.act(Act::Pause { agent: f.id() })).unwrap();
+    f.delivery(DeliveryControl::Pause);
     let paused = f.agent();
     assert_eq!(
         paused.status.delivery_control(),
@@ -2395,7 +2420,7 @@ fn an_unreadable_usage_ledger_cannot_authorize_another_turn() {
     assert!(
         matches!(paused.status,Status::Broken{error, ..} if error.contains("meter offline"))
     );
-    block_on_io(f.agents.act(Act::Resume { agent: f.id() })).unwrap();
+    f.delivery(DeliveryControl::Resume);
     f.host.usage_unavailable.store(false, Ordering::SeqCst);
     f.tick();
     assert_eq!(f.turns().len(), 1);
@@ -2407,7 +2432,10 @@ fn concurrent_agent_edits_preserve_a_daily_grant_and_survive_restart() {
     use heiko_agents::{ReasoningEffort, Setting};
     let f = Fixture::new();
     let agent = f.id();
-    let edit = |change| f.agents.act(Act::Configure { agent, change });
+    let edit = |change| {
+        f.agents
+            .act(AgentAction::Configure(change).for_agent(agent))
+    };
     let grant = f.allow_more();
     block_on_io(async {
         f.agents.act(grant).await.unwrap();
@@ -2583,18 +2611,16 @@ fn an_agent_builds_an_app_from_the_guide_and_uses_it_in_another_session() {
         panic!("Expected exactly one app")
     };
     assert_eq!(json!(app), saved);
-    let submit = Act::SubmitApp {
-        agent: agent.id,
-        submit: heiko_agents::apps::Submit {
-            target: app.target.clone(),
-            page: 1.try_into().unwrap(),
-            button: 1.try_into().unwrap(),
-            fields: BTreeMap::from([(
-                "note".into(),
-                "bring lunch".to_string().try_into().unwrap(),
-            )]),
-        },
-    };
+    let submit = AgentAction::SubmitApp(heiko_agents::apps::Submit {
+        target: app.target.clone(),
+        page: 1.try_into().unwrap(),
+        button: 1.try_into().unwrap(),
+        fields: BTreeMap::from([(
+            "note".into(),
+            "bring lunch".to_string().try_into().unwrap(),
+        )]),
+    })
+    .for_agent(agent.id);
     block_on_io(f.agents.act(submit.clone())).unwrap();
     assert!(block_on_io(f.agents.act(submit)).is_err());
     let latest = &f.agent().apps[0];

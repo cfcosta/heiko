@@ -1321,8 +1321,8 @@ mod tests {
         assert_eq!(
             action,
             &json!({
-                "act": "submit_app", "agent": agent,
-                "submit": {"target": target, "page": 1, "button": 1, "fields": {}}
+                "act": "for", "agent": agent,
+                "operation": {"submit_app": {"target": target, "page": 1, "button": 1, "fields": {}}}
             })
         );
 

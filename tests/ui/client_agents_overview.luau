@@ -130,11 +130,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(allow_events[1].PluginAct.plugin, "heiko-agents")
 			t.equal(
 				allow_events[1].PluginAct.action,
-				{
-					act = "allow_more",
-					agent = fixtures.actor("triage-bot-beta"),
-					expected = { daily_cap = 1000000, grant = { since = 86400, tokens = 0 } },
-				}
+				{ act = "for", agent = fixtures.actor("triage-bot-beta"), operation = { allow_more = { daily_cap = 1000000, grant = { since = 86400, tokens = 0 } } } }
 			)
 
 			-- The row's Open button (named "Open <agent>") for the 2nd similarly named agent -> navigates to its exact run.
@@ -180,11 +176,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(#writes, 1)
 			t.equal(
 				writes[1].action,
-				{
-					act = "configure",
-					agent = fixtures.actor("triage-bot-alpha"),
-					change = { field = "effort", value = "high" },
-				}
+				{ act = "for", agent = fixtures.actor("triage-bot-alpha"), operation = { configure = { field = "effort", value = "high" } } }
 			)
 			app:click("Inbox")
 			app:assert_route("Inbox { done: false, item: None }")

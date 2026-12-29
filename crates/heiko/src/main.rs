@@ -1992,7 +1992,7 @@ mod tests {
     #[test]
     fn agent_commands_bind_the_picked_recipient_and_resolve_typed_names_on_submit()
      {
-        use heiko_agents::{Act, AgentId, NAME};
+        use heiko_agents::{Act, AgentAction, AgentId, NAME};
         use heiko_ui_state::catalog::OwnerCatalog;
         use serde_json::json;
 
@@ -2037,11 +2037,13 @@ mod tests {
                 _ => None,
             }).collect::<Vec<_>>()
         };
-        let expected = |agent| Act::Command {
-            agent,
-            command: "followup".into(),
-            args: "Acme".into(),
-            from: None,
+        let expected = |agent| {
+            AgentAction::Command {
+                command: "followup".into(),
+                args: "Acme".into(),
+                from: None,
+            }
+            .for_agent(agent)
         };
 
         assert!(submit(&mut runner, "/followup Acme").is_empty());

@@ -185,11 +185,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local events = app:take_events()
 			t.equal(#events, 1)
 			t.equal(events[1].PluginAct.plugin, "heiko-agents")
-			t.equal(events[1].PluginAct.action, {
-				act = "unschedule",
-				agent = fixtures.actor("beta"),
-				schedule = "0199b283-f06a-722b-8c75-476700ee0810",
-			})
+			t.equal(events[1].PluginAct.action, { act = "for", agent = fixtures.actor("beta"), operation = { unschedule = "0199b283-f06a-722b-8c75-476700ee0810" } })
 			local req_id = events[1].PluginAct.request
 			assert(type(req_id) == "string" and #req_id > 0, "expected request id")
 			t.equal(has_text(app, "Cancelling...", min_x), true)
@@ -251,7 +247,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(#sent, 1)
 		t.equal(
 			sent[1].PluginAct.action,
-			{ act = "unschedule", agent = fixtures.actor("beta"), schedule = entries[100].id }
+			{ act = "for", agent = fixtures.actor("beta"), operation = { unschedule = entries[100].id } }
 		)
 	end)
 end

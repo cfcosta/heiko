@@ -49,7 +49,7 @@ pub(super) fn apply(
                     ph::emit_plugin_act(
                         state,
                         AGENTS_PLUGIN,
-                        json!({"act":"chat","agent":id}),
+                        json!({"act":"for","agent":id,"operation":"chat"}),
                     );
                 }
             }
@@ -75,7 +75,7 @@ pub(super) fn apply(
                 ph::emit_plugin_act(
                     state,
                     AGENTS_PLUGIN,
-                    json!({ "act": "allow_more", "agent": agent, "expected": expected }),
+                    json!({"act":"for","agent":agent,"operation":{"allow_more":expected}}),
                 );
             }
         }
@@ -104,7 +104,7 @@ pub(super) fn apply(
                 ph::emit_plugin_act(
                     state,
                     AGENTS_PLUGIN,
-                    json!({ "act": delivery, "agent": agent }),
+                    json!({"act":"for","agent":agent,"operation":{"delivery":delivery}}),
                 );
             }
         }
@@ -169,7 +169,7 @@ pub(super) fn apply(
                 ph::emit_plugin_act_with_request(
                     state,
                     AGENTS_PLUGIN,
-                    json!({"act":"unschedule","agent":agent,"schedule":schedule}),
+                    json!({"act":"for","agent":agent,"operation":{"unschedule":schedule}}),
                     Some(request),
                 );
             }
@@ -212,18 +212,18 @@ fn submit_notice(
     };
     let (action, draft) = match (&kind, reply) {
         (NoticeKind::Note | NoticeKind::Reminder { .. }, Reply::Dismiss) => (
-            json!({"act":"dismiss","agent":agent,"notice":notice_id}),
+            json!({"act":"for","agent":agent,"operation":{"dismiss":notice_id}}),
             None,
         ),
         (NoticeKind::Repository { .. }, Reply::Repository(decision)) => (
-            json!({"act":"repository","agent":agent,"notice":notice_id,"decision":decision}),
+            json!({"act":"for","agent":agent,"operation":{"repository":{"notice":notice_id,"decision":decision}}}),
             None,
         ),
         (NoticeKind::Choices { .. }, Reply::Choose(answer))
             if kind.accepts(&answer) =>
         {
             (
-                json!({"act":"answer","agent":agent,"notice":notice_id,"answer":answer}),
+                json!({"act":"for","agent":agent,"operation":{"answer":{"notice":notice_id,"answer":answer}}}),
                 None,
             )
         }
@@ -237,7 +237,7 @@ fn submit_notice(
                 return;
             }
             (
-                json!({"act":"answer","agent":agent,"notice":notice_id,"answer":text}),
+                json!({"act":"for","agent":agent,"operation":{"answer":{"notice":notice_id,"answer":text}}}),
                 Some(edit.text.clone()),
             )
         }

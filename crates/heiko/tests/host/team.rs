@@ -16,7 +16,7 @@ use super::{
 };
 
 fn say(host: &Host, agent: AgentId, text: &str) {
-    let message = json!({"act":"say", "agent":agent, "text":text});
+    let message = json!({"act":"for","agent":agent,"operation":{"say":text}});
     host.block_on(host.plugin_act(NAME, message)).unwrap();
 }
 
@@ -44,10 +44,7 @@ fn team_messages_use_the_current_agent_choice_even_after_restart() {
         let run = host.block_on(host.history()).unwrap().remove(0).id;
         wait_until_done(&host, &run);
 
-        let configure = json!({
-            "act": "configure", "agent": agent,
-            "change": {"field": "effort", "value": "low"}
-        });
+        let configure = json!({"act":"for","agent":agent,"operation":{"configure":{"field": "effort", "value": "low"}}});
         host.block_on(host.plugin_act(NAME, configure)).unwrap();
         say(&host, agent, "And Tuesday");
         wait_until_done(&host, &run);
@@ -95,7 +92,10 @@ fn an_older_team_chat_remains_available_after_a_cold_start() {
         let milo = register(&host, "milo");
         let (host, channels) = host.drive(events);
         let reply = host
-            .block_on(host.plugin_act(NAME, json!({"act":"chat","agent":milo})))
+            .block_on(host.plugin_act(
+                NAME,
+                json!({"act":"for","agent":milo,"operation":"chat"}),
+            ))
             .unwrap()
             .unwrap();
         let chat = reply["run"].as_str().unwrap().to_owned();
@@ -230,7 +230,7 @@ fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
 
         host.block_on(host.plugin_act(
             NAME,
-            json!({"act":"rename", "agent":milo, "name":"atlas"}),
+            json!({"act":"for","agent":milo,"operation":{"rename":"atlas"}}),
         ))
         .unwrap();
         let replacement = register(&host, "milo");

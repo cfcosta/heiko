@@ -22,6 +22,7 @@ pub use heiko_ui_plugin::{
         AgentId,
         Allowance,
         DailyGrant,
+        DeliveryControl,
         Last,
         MAX_TEXT,
         MessageText,
@@ -155,33 +156,6 @@ impl TryFrom<&str> for ChatMessage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Act {
-    Configure {
-        agent: AgentId,
-        change: Setting,
-    },
-    Chat {
-        agent: AgentId,
-    },
-    Say {
-        agent: AgentId,
-        text: ChatMessage,
-    },
-    Rename {
-        agent: AgentId,
-        name: AgentName,
-    },
-    SubmitApp {
-        agent: AgentId,
-        submit: apps::Submit,
-    },
-    ExportApp {
-        agent: AgentId,
-        export: apps::Export,
-    },
-    RevertApp {
-        agent: AgentId,
-        target: apps::Target,
-    },
     /// Registers an agent. No checkout, session or model turn is needed.
     /// Use the host defaults when settings are omitted. Access to MCP
     /// servers always requires an explicit grant.
@@ -193,47 +167,38 @@ pub enum Act {
         #[serde(default)]
         servers: std::collections::BTreeSet<String>,
     },
-    /// Lets `agent` use as much again as its cap today.
-    AllowMore {
+    /// The identity belongs to the whole operation. No payload can
+    /// redirect work or carry a second target agent.
+    For {
         agent: AgentId,
-        expected: Allowance,
+        operation: AgentAction,
     },
-    /// Stops starting turns for `agent`; its events queue.
-    Pause {
-        agent: AgentId,
-    },
-    /// Starts turns for `agent` again.
-    Resume {
-        agent: AgentId,
-    },
-    /// Resolve an exact local-access request. Text replies never grant access.
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum AgentAction {
+    Configure(Setting),
+    Chat,
+    Say(ChatMessage),
+    Rename(AgentName),
+    SubmitApp(apps::Submit),
+    ExportApp(apps::Export),
+    RevertApp(apps::Target),
+    AllowMore(Allowance),
+    Delivery(DeliveryControl),
+    /// A text answer cannot grant repository access.
     Repository {
-        agent: AgentId,
         notice: NoticeId,
         decision: heiko_ui_plugin::agents::work::RepositoryDecision,
     },
-    /// The person answered `agent`'s question `notice`: it hears the
-    /// answer as an event, and the question goes.
     Answer {
-        agent: AgentId,
         notice: NoticeId,
-        answer: String,
+        answer: MessageText,
     },
-    /// The person read `agent`'s note `notice`: it goes.
-    Dismiss {
-        agent: AgentId,
-        notice: NoticeId,
-    },
-    /// Cancel the specific schedule the person confirmed.
-    Unschedule {
-        agent: AgentId,
-        schedule: ScheduleId,
-    },
-    /// The person sent `/command args` in a composer: fires `agent`'s
-    /// command trigger of that name. `from` is the run it was typed in,
-    /// if any.
+    Dismiss(NoticeId),
+    Unschedule(ScheduleId),
     Command {
-        agent: AgentId,
         command: String,
         #[serde(default)]
         args: String,
@@ -242,25 +207,11 @@ pub enum Act {
     },
 }
 
-impl Act {
-    pub fn target(&self) -> Option<AgentId> {
-        match self {
-            Self::Create { .. } => None,
-            Self::Chat { agent }
-            | Self::Say { agent, .. }
-            | Self::Configure { agent, .. }
-            | Self::Rename { agent, .. }
-            | Self::SubmitApp { agent, .. }
-            | Self::ExportApp { agent, .. }
-            | Self::RevertApp { agent, .. }
-            | Self::AllowMore { agent, .. }
-            | Self::Pause { agent }
-            | Self::Resume { agent }
-            | Self::Repository { agent, .. }
-            | Self::Answer { agent, .. }
-            | Self::Dismiss { agent, .. }
-            | Self::Unschedule { agent, .. }
-            | Self::Command { agent, .. } => Some(*agent),
+impl AgentAction {
+    pub fn for_agent(self, agent: AgentId) -> Act {
+        Act::For {
+            agent,
+            operation: self,
         }
     }
 }
@@ -270,6 +221,27 @@ mod tests {
     use heiko_ui_plugin::provider::{ModelOption, ModelTier};
 
     use super::*;
+
+    #[test]
+    fn one_target_and_one_operation_are_required_for_existing_agents() {
+        use serde_json::{from_value, json};
+        let id = AgentId::allocate();
+        let notice = NoticeId::allocate();
+        let answer = json!({"act":"for","agent":id,"operation":{"answer":{"notice":notice,"answer":"  Yes  "}}});
+        let act: Act = from_value(answer).unwrap();
+        assert!(
+            matches!(&act, Act::For {agent,operation:AgentAction::Answer {answer,..}} if *agent == id && answer.as_str()=="Yes")
+        );
+        for bad in [
+            json!({"act":"for","operation":"chat"}),
+            json!({"act":"for","agent":id,"operation":{"answer":{"notice":notice,"answer":"   "}}}),
+            json!({"act":"for","agent":id,"operation":{"answer":{"notice":notice,"answer":"yes","agent":id}}}),
+            json!({"act":"for","agent":id,"operation":{"dismiss":notice,"delivery":"pause"}}),
+            json!({"act":"create","agent":id,"name":"ada","purpose":"Take notes"}),
+        ] {
+            assert!(from_value::<Act>(bad.clone()).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn default_model_in_prefers_live_fast_provider_model() {

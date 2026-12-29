@@ -2051,7 +2051,7 @@ fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
         assert_eq!(issue.title, "Private checklist");
         host.block_on(host.plugin_act(
             heiko_agents::NAME,
-            serde_json::json!({"act":"rename","agent":id,"name":"build"}),
+            serde_json::json!({"act":"for","agent":id,"operation":{"rename":"build"}}),
         ))
         .unwrap();
         (id, mine.checkout.unwrap(), issue)
@@ -2206,7 +2206,7 @@ fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
     assert!(view.checkout.is_none());
     host.block_on(host.plugin_act(
         heiko_agents::NAME,
-        serde_json::json!({"act":"rename","agent":id,"name":"watch"}),
+        serde_json::json!({"act":"for","agent":id,"operation":{"rename":"watch"}}),
     ))
     .unwrap();
     let other = register(&host, "triage");
@@ -2988,7 +2988,7 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         let chat = host
             .block_on(host.plugin_act(
                 heiko_agents::NAME,
-                serde_json::json!({"act":"chat", "agent":id}),
+                serde_json::json!({"act":"for", "agent":id, "operation":"chat"}),
             ))
             .unwrap()
             .unwrap();

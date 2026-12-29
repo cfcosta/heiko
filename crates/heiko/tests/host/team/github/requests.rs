@@ -99,8 +99,7 @@ impl Inbox {
             .clone()
             .turn(|t| t.tool_call("codemode", json!({"code":code})))
             .turn(|t| t.text("Waiting for permission"));
-        let immediate = json!({"act":"configure", "agent":self.milo,
-            "change":{"field":"window_secs", "value":0}});
+        let immediate = json!({"act":"for","agent":self.milo,"operation":{"configure":{"field":"window_secs", "value":0}}});
         host.block_on(host.plugin_act(NAME, immediate)).unwrap();
         say(host, self.milo, "Start a report in acme/widgets");
         let inbox = host.block_on(host.history()).unwrap().remove(0).id;
@@ -129,9 +128,7 @@ impl Inbox {
         notice: NoticeId,
         decision: RepositoryDecision,
     ) -> anyhow::Result<()> {
-        let act = json!({
-            "act":"repository", "agent":self.milo, "notice":notice, "decision":decision
-        });
+        let act = json!({"act":"for","agent":self.milo,"operation":{"repository":{"notice":notice, "decision":decision}}});
         self.host.block_on(self.host.plugin_act(NAME, act))?;
         Ok(())
     }
@@ -219,10 +216,9 @@ fn a_saved_request_grants_only_the_requesting_inbox_a_checkout_once() {
     let host = &inbox.host;
     let milo = inbox.milo;
     let atlas = register(host, "atlas");
-    let foreign = json!({"act":"repository","agent":atlas,"notice":notice,"decision":"allow"});
+    let foreign = json!({"act":"for","agent":atlas,"operation":{"repository":{"notice":notice,"decision":"allow"}}});
     assert!(host.block_on(host.plugin_act(NAME, foreign)).is_err());
-    let answer =
-        json!({"act":"answer","agent":milo,"notice":notice,"answer":"allow"});
+    let answer = json!({"act":"for","agent":milo,"operation":{"answer":{"notice":notice,"answer":"allow"}}});
     assert!(host.block_on(host.plugin_act(NAME, answer)).is_err());
     assert!(inbox.repo().is_none());
     let code = r#"

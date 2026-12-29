@@ -25,8 +25,8 @@ use heiko_ui_plugin::{
 use serde_json::{Value, json};
 
 use crate::{
-    Act,
     Agent,
+    AgentAction,
     AgentId,
     ChatMessage,
     NAME,
@@ -255,7 +255,10 @@ impl ClientSurface for TeamSurface {
                 |_, host| host.local_ui_remove(NAME, HANDOFFS)
             }
             "agent_open_chat" => |agent, host| {
-                host.emit_plugin_act(NAME, json!(Act::Chat { agent }))
+                host.emit_plugin_act(
+                    NAME,
+                    json!(AgentAction::Chat.for_agent(agent)),
+                )
             },
             "agent_message" => send_message,
             _ => return false,
@@ -300,7 +303,7 @@ fn send_message(agent: AgentId, host: &mut dyn ClientActionHost) {
     let mut drafts: Drafts = host.local_ui(NAME, TEAM);
     let raw = host.plugin_input_text(&field(agent));
     let act = ChatMessage::try_from(raw.as_str())
-        .map(|text| Act::Say { agent, text })
+        .map(|text| AgentAction::Say(text).for_agent(agent))
         .map_err(String::from);
     let request = drafts.entry(agent).or_default().begin(NAME, act, &raw);
     host.save_local_ui(NAME, TEAM, &drafts);

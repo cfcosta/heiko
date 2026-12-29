@@ -36,7 +36,10 @@ fn interrupted_peer_work_keeps_its_limit_until_a_new_human_request() {
         let id = register(&host, "milo");
         let (host, channels) = host.drive(events);
         let chat = host
-            .block_on(host.plugin_act(NAME, json!({"act":"chat","agent":id})))
+            .block_on(host.plugin_act(
+                NAME,
+                json!({"act":"for","agent":id,"operation":"chat"}),
+            ))
             .unwrap()
             .unwrap();
         let run = RunId(chat["run"].as_str().unwrap().into());

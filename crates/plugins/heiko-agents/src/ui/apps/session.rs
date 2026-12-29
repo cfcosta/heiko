@@ -16,6 +16,7 @@ use statig::{
 
 use crate::{
     Act,
+    AgentAction,
     AgentId,
     NAME,
     apps::{AppId, Export, Label, Sheet, Submit, Target, ViewVersion},
@@ -100,20 +101,14 @@ impl Panel {
             }
             Event::Press(agent, submit, drafts) => send(
                 context,
-                Act::SubmitApp {
-                    agent: *agent,
-                    submit: submit.clone(),
-                },
+                AgentAction::SubmitApp(submit.clone()).for_agent(*agent),
                 drafts.clone(),
             ),
             Event::Export(agent, export) => {
                 let request = OperationId::new();
                 *context = Effect::Send(
                     request,
-                    Act::ExportApp {
-                        agent: *agent,
-                        export: export.clone(),
-                    },
+                    AgentAction::ExportApp(export.clone()).for_agent(*agent),
                 );
                 Transition(State::exporting(request, export.target.app.clone()))
             }
@@ -135,10 +130,7 @@ impl Panel {
             Event::Restore(agent, target) if target.version == *version => {
                 send(
                     context,
-                    Act::RevertApp {
-                        agent: *agent,
-                        target: target.clone(),
-                    },
+                    AgentAction::RevertApp(target.clone()).for_agent(*agent),
                     Vec::new(),
                 )
             }

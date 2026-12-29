@@ -3,7 +3,11 @@
 
 use heiko_ai::responses::request::ReasoningEffort;
 use heiko_clock::{Interval, ScheduleCadence};
-pub use heiko_ui_client::bridge::state::agents::{Allowance, DailyGrant};
+pub use heiko_ui_client::bridge::state::agents::{
+    Allowance,
+    DailyGrant,
+    DeliveryControl,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{AgentId, Notice, Scheduled, TimerAction};
@@ -262,10 +266,7 @@ impl Settings {
 
 impl Status {
     /// The next delivery action is independent of any load or meter error.
-    pub fn delivery_control(
-        &self,
-    ) -> heiko_ui_client::bridge::state::agents::DeliveryControl {
-        use heiko_ui_client::bridge::state::agents::DeliveryControl;
+    pub fn delivery_control(&self) -> DeliveryControl {
         match self {
             Self::Paused | Self::Broken { paused: true, .. } => {
                 DeliveryControl::Resume

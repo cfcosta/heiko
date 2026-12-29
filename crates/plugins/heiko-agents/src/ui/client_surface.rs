@@ -24,7 +24,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Form, NAME_INPUT, NEW, OVERVIEW, PURPOSE_INPUT};
-use crate::{Act, AgentId, NAME, Overview, ReasoningEffort, Setting, Settings};
+use crate::{
+    AgentAction,
+    AgentId,
+    NAME,
+    Overview,
+    ReasoningEffort,
+    Setting,
+    Settings,
+};
 
 const CAPS: [u64; 5] = [250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
 const WINDOWS: [(u64, &str); 4] =
@@ -284,8 +292,10 @@ impl Page {
                 change.apply(&mut form.settings);
                 form.update(host);
             }
-            Target::Agent { id: agent, .. } => host
-                .emit_plugin_act(NAME, json!(Act::Configure { agent, change })),
+            Target::Agent { id: agent, .. } => host.emit_plugin_act(
+                NAME,
+                json!(AgentAction::Configure(change).for_agent(agent)),
+            ),
             Target::Defaults(mut settings) => {
                 change.apply(&mut settings);
                 host.emit_plugin_settings(NAME, json!(settings));

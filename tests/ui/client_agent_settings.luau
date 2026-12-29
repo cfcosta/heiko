@@ -319,6 +319,6 @@ t.screen("client_agent_settings edits one agent and ignores stale failure for an
 	t.equal(writes[1].plugin, "heiko-agents")
 	t.equal(
 		writes[1].action,
-		{ act = "configure", agent = fixtures.actor("alpha"), change = { field = "effort", value = "high" } }
+		{ act = "for", agent = fixtures.actor("alpha"), operation = { configure = { field = "effort", value = "high" } } }
 	)
 end)

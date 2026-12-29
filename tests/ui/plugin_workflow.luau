@@ -181,7 +181,7 @@ for _, mode in { "desktop", "phone" } do
 		actions(app, "heiko-agents", 0)
 		ui.click_button(app, "Send")
 		local act = actions(app, "heiko-agents", 1)
-		t.equal(act, { act = "say", agent = fixtures.actor("beta"), text = "Help me plan tomorrow" })
+		t.equal(act, { act = "for", agent = fixtures.actor("beta"), operation = { say = "Help me plan tomorrow" } })
 	end)
 end
 

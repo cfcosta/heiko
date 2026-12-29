@@ -1,5 +1,5 @@
 //! Owner-local app snapshots through the real app and program tools.
-use heiko_agents::{Act, NoticeKind, Settings};
+use heiko_agents::{AgentAction, DeliveryControl, NoticeKind, Settings};
 use heiko_testing::block_on_io;
 use serde_json::{Value, json};
 
@@ -130,10 +130,10 @@ fn follow_ups_remind_once_per_day_even_after_dismissal_and_restart() {
     assert_eq!(notices.len(), 1);
     assert!(matches!(notices[0].kind, NoticeKind::Reminder { .. }));
     assert_eq!(notices[0].text.as_str(), ONE_DUE);
-    block_on_io(f.agents.act(Act::Dismiss {
-        agent,
-        notice: notices[0].id,
-    }))
+    block_on_io(
+        f.agents
+            .act(AgentAction::Dismiss(notices[0].id).for_agent(agent)),
+    )
     .unwrap();
 
     f.agents = f.restarted();
@@ -142,11 +142,21 @@ fn follow_ups_remind_once_per_day_even_after_dismissal_and_restart() {
     assert_eq!(f.trigger("followup").error(), None);
     assert!(f.agent().notices.is_empty());
 
-    block_on_io(f.agents.act(Act::Pause { agent })).unwrap();
+    block_on_io(
+        f.agents.act(
+            AgentAction::Delivery(DeliveryControl::Pause).for_agent(agent),
+        ),
+    )
+    .unwrap();
     f.clock.advance(86400);
     f.tick();
     assert!(f.agent().notices.is_empty());
-    block_on_io(f.agents.act(Act::Resume { agent })).unwrap();
+    block_on_io(
+        f.agents.act(
+            AgentAction::Delivery(DeliveryControl::Resume).for_agent(agent),
+        ),
+    )
+    .unwrap();
     f.clock.advance(900);
     f.tick();
     let notices = f.agent().notices;

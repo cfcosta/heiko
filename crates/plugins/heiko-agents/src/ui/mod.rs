@@ -25,7 +25,16 @@ use heiko_ui_plugin::{
 };
 use serde_json::Value;
 
-use crate::{Act, Agent, COMMAND, NAME, Overview, Settings, Status};
+use crate::{
+    Act,
+    Agent,
+    AgentAction,
+    COMMAND,
+    NAME,
+    Overview,
+    Settings,
+    Status,
+};
 
 /// The Agents page.
 pub const OVERVIEW: &str = "agents";
@@ -292,12 +301,12 @@ fn fire(binding: &str, args: &str, view: &mut ViewCx<'_, AgentsUi>) {
     else {
         return;
     };
-    let act = Act::Command {
-        agent: agent.id,
+    let act = AgentAction::Command {
         command: command.to_owned(),
         args: args.to_owned(),
         from: view.run.map(|run| run.id.to_string()),
-    };
+    }
+    .for_agent(agent.id);
     let sent = format!("/{command} sent to {}", agent.name);
     view.handle.act(act);
     view.handle.note(sent);

@@ -230,7 +230,7 @@ fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
     assert!(send(agent, "allow_more").is_empty());
     assert!(matches!(send(agent, "resume").as_slice(),
         [WorkspaceEvent::Command(HostCommand::PluginAct { plugin, action, .. })]
-            if plugin == "heiko-agents" && action == &json!({"act":"resume", "agent":agent})
+            if plugin == "heiko-agents" && action == &json!({"act":"for","agent":agent,"operation":{"delivery":"resume"}})
     ));
 }
 
@@ -285,7 +285,7 @@ fn phone_snapshot_keeps_submissions_pending_until_their_own_result() {
                 action,
                 request,
                 ..
-            }) if action["act"] == "repository" => request,
+            }) if action["operation"].get("repository").is_some() => request,
             _ => None,
         })
         .unwrap();
@@ -311,7 +311,7 @@ fn phone_snapshot_keeps_submissions_pending_until_their_own_result() {
     ui_dispatch::apply(&mut state, allow);
     assert!(matches!(state.take_workspace_events().as_slice(),
         [WorkspaceEvent::Command(HostCommand::PluginAct { action, request:Some(next), .. })]
-            if *next != request && action == &json!({"act":"repository","agent":agent,"notice":repository,"decision":"allow"})
+            if *next != request && action == &json!({"act":"for","agent":agent,"operation":{"repository":{"notice":repository,"decision":"allow"}}})
     ));
 }
 

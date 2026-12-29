@@ -32,6 +32,8 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use crate::{
     Act,
     Agent,
+    AgentAction,
+    DeliveryControl,
     NAME,
     Overview,
     Settings,
@@ -806,14 +808,8 @@ impl Agents {
 
     /// Carries out what the interface asked.
     pub async fn act(&self, act: Act) -> anyhow::Result<Option<Value>> {
-        let now = self.0.clock.now();
-        if let Some(id) = act.target() {
-            anyhow::ensure!(
-                self.0.roster.lookup(id).is_some(),
-                "unknown agent {id}"
-            );
-        }
-        match act {
+        let (agent, action) = match act {
+            Act::For { agent, operation } => (agent, operation),
             Act::Create {
                 name,
                 purpose,
@@ -830,10 +826,16 @@ impl Agents {
                 self.0.env.refresh();
                 return Ok(Some(json!({"agent":profile.name,"id":profile.id})));
             }
-            Act::Chat { agent } => {
+        };
+        anyhow::ensure!(
+            self.0.roster.lookup(agent).is_some(),
+            "unknown agent {agent}"
+        );
+        match action {
+            AgentAction::Chat => {
                 return Ok(Some(json!({"run":self.chat(agent).await?})));
             }
-            Act::Say { agent, text } => {
+            AgentAction::Say(text) => {
                 let (conversations, chat) = self.open_chat(agent).await?;
                 conversations
                     .steer(
@@ -844,7 +846,7 @@ impl Agents {
                     .await?;
                 return Ok(None);
             }
-            Act::Configure { agent, change } => {
+            AgentAction::Configure(change) => {
                 self.0
                     .roster
                     .update_settings(agent, move |settings| {
@@ -852,22 +854,22 @@ impl Agents {
                     })
                     .await?;
             }
-            Act::Rename { agent, name } => {
+            AgentAction::Rename(name) => {
                 self.0.roster.rename(agent, name).await?
             }
-            Act::SubmitApp { agent, submit } => {
+            AgentAction::SubmitApp(submit) => {
                 self.0.registry.submit_app(agent, submit).await?;
                 return Ok(None);
             }
-            Act::ExportApp { agent, export } => {
+            AgentAction::ExportApp(export) => {
                 let sheet = self.0.registry.export_app(agent, export).await?;
                 return Ok(Some(serde_json::to_value(sheet)?));
             }
-            Act::RevertApp { agent, target } => {
+            AgentAction::RevertApp(target) => {
                 self.0.registry.revert_app(agent, target).await?;
                 return Ok(None);
             }
-            Act::AllowMore { agent, expected } => {
+            AgentAction::AllowMore(expected) => {
                 self.0
                     .store
                     .transact(agent, |kept| {
@@ -882,22 +884,16 @@ impl Agents {
                     })
                     .await?;
             }
-            Act::Repository {
-                agent,
-                notice,
-                decision,
-            } => {
+            AgentAction::Repository { notice, decision } => {
                 self.decide_repository(agent, notice, decision).await?;
             }
-            Act::Answer {
-                agent,
-                notice,
-                answer,
-            } => self.answer(agent, notice, &answer).await?,
-            Act::Dismiss { agent, notice } => {
+            AgentAction::Answer { notice, answer } => {
+                self.answer(agent, notice, answer).await?
+            }
+            AgentAction::Dismiss(notice) => {
                 self.dismiss(agent, notice).await?;
             }
-            Act::Unschedule { agent, schedule } => {
+            AgentAction::Unschedule(schedule) => {
                 self.0
                     .store
                     .transact(agent, |kept| {
@@ -913,20 +909,17 @@ impl Agents {
                     })
                     .await?;
             }
-            Act::Pause { agent } => {
+            AgentAction::Delivery(control) => {
+                let delivery = match control {
+                    DeliveryControl::Pause => Delivery::Paused,
+                    DeliveryControl::Resume => Delivery::Open,
+                };
                 self.0
                     .store
-                    .update(agent, |kept| kept.delivery = Delivery::Paused)
+                    .update(agent, |kept| kept.delivery = delivery)
                     .await?
             }
-            Act::Resume { agent } => {
-                self.0
-                    .store
-                    .update(agent, |kept| kept.delivery = Delivery::Open)
-                    .await?
-            }
-            Act::Command {
-                agent,
+            AgentAction::Command {
                 command,
                 args,
                 from,
@@ -949,6 +942,7 @@ impl Agents {
                         anyhow::anyhow!("{agent} has no command /{command}")
                     })?;
                 let trigger_name = trigger.name.clone();
+                let now = self.0.clock.now();
                 self.enqueue_seq(agent, |seq| Event {
                     trigger: trigger_name,
                     kind: Kind::Command,

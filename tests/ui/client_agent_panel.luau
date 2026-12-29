@@ -133,7 +133,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				t.equal(events[1].PluginAct.plugin, "heiko-agents")
 				t.equal(
 					events[1].PluginAct.action,
-					{ act = act, agent = fixtures.actor("pr-triage"), expected = expected }
+					{ act = "for", agent = fixtures.actor("pr-triage"), operation = if expected then {allow_more = expected} else {delivery = act} }
 				)
 			end
 

@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use heiko_agents::{
     Act,
+    AgentAction,
     Agents,
+    DeliveryControl,
     Settings,
     Status,
     clock::FakeClock,
@@ -147,33 +149,31 @@ fn notes_and_questions_wait_on_the_person_until_dealt_with() {
     assert_eq!(agent.last.unwrap().line, "said: Build 2318 failed");
 
     // A note goes when read; a question only with an answer.
-    f.act(Act::Dismiss {
-        agent: f.id("triage"),
-        notice: note,
-    })
-    .unwrap();
+    f.act(AgentAction::Dismiss(note).for_agent(f.id("triage")))
+        .unwrap();
     assert!(
-        f.act(Act::Dismiss {
-            agent: f.id("triage"),
-            notice: question,
-        })
-        .is_err()
+        f.act(AgentAction::Dismiss(question).for_agent(f.id("triage")))
+            .is_err()
     );
     assert!(
-        f.act(Act::Answer {
-            agent: f.id("triage"),
-            notice: question,
-            answer: "Other".into()
-        })
+        f.act(
+            AgentAction::Answer {
+                notice: question,
+                answer: "Other".try_into().unwrap()
+            }
+            .for_agent(f.id("triage"))
+        )
         .is_err(),
         "Only the offered options can answer this question"
     );
     assert_eq!(f.agent("triage").waits_on_you(), 1);
-    f.act(Act::Answer {
-        agent: f.id("triage"),
-        notice: question,
-        answer: "No".into(),
-    })
+    f.act(
+        AgentAction::Answer {
+            notice: question,
+            answer: "No".try_into().unwrap(),
+        }
+        .for_agent(f.id("triage")),
+    )
     .unwrap();
     assert_eq!(f.agent("triage").waits_on_you(), 0);
     assert!(block_on_io(f.agents.notify(f.id("triage"), "  ")).is_err());
@@ -202,11 +202,13 @@ fn an_answer_reaches_the_agent_as_an_event_in_a_turn_of_its_own() {
             .unwrap();
     // Asking starts no turn.
     assert!(f.tick_past_window().is_empty());
-    f.act(Act::Answer {
-        agent: f.id("triage"),
-        notice: question,
-        answer: "Yes, for a week".into(),
-    })
+    f.act(
+        AgentAction::Answer {
+            notice: question,
+            answer: "Yes, for a week".try_into().unwrap(),
+        }
+        .for_agent(f.id("triage")),
+    )
     .unwrap();
     assert!(f.agent("triage").notices.is_empty());
     let turns = f.tick_past_window();
@@ -221,11 +223,13 @@ fn an_answer_reaches_the_agent_as_an_event_in_a_turn_of_its_own() {
     );
     // It was answered once.
     assert!(
-        f.act(Act::Answer {
-            agent: f.id("triage"),
-            notice: question,
-            answer: "No".into(),
-        })
+        f.act(
+            AgentAction::Answer {
+                notice: question,
+                answer: "No".try_into().unwrap()
+            }
+            .for_agent(f.id("triage"))
+        )
         .is_err()
     );
 }
@@ -530,11 +534,13 @@ fn an_agent_sees_what_still_waits_for_the_person() {
     assert_eq!(waiting.len(), 2);
     assert_eq!(waiting[0].id, question);
     assert!(!waiting[1].asks());
-    f.act(Act::Answer {
-        agent: f.id("triage"),
-        notice: question,
-        answer: "Yes".into(),
-    })
+    f.act(
+        AgentAction::Answer {
+            notice: question,
+            answer: "Yes".try_into().unwrap(),
+        }
+        .for_agent(f.id("triage")),
+    )
     .unwrap();
     let later =
         block_on_io(f.agents.ask(f.id("triage"), "Quarantine it?", vec![]))
@@ -553,11 +559,13 @@ fn a_failed_save_neither_acknowledges_nor_consumes_an_answer() {
         .join(format!("state/agents/{}.json", f.id("triage")));
     let saved = path.with_extension("backup");
     let answer = || {
-        f.act(Act::Answer {
-            agent: f.id("triage"),
-            notice: id,
-            answer: "Yes".into(),
-        })
+        f.act(
+            AgentAction::Answer {
+                notice: id,
+                answer: "Yes".try_into().unwrap(),
+            }
+            .for_agent(f.id("triage")),
+        )
     };
     // A directory at the destination forces the final rename to fail, even as root.
     std::fs::rename(&path, &saved).unwrap();
@@ -671,10 +679,10 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
         .unwrap();
         f.agents.schedule(original.id, timer).await.unwrap();
         f.agents
-            .act(Act::Rename {
-                agent: original.id,
-                name: "reviewer".to_owned().try_into().unwrap(),
-            })
+            .act(
+                AgentAction::Rename("reviewer".to_owned().try_into().unwrap())
+                    .for_agent(original.id),
+            )
             .await
             .unwrap();
         let new = f
@@ -754,7 +762,8 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
     let call = |cmd| block_on_io(control.call(actor, cmd));
     let registry = common::issue_tracker(f.home.path());
     assert!(f.host.tracker.set(registry.tracker()).is_ok());
-    f.act(Act::Pause { agent: to }).unwrap();
+    f.act(AgentAction::Delivery(DeliveryControl::Pause).for_agent(to))
+        .unwrap();
     let first = call(command("Fix login")).unwrap();
     assert_eq!(first["status"]["kind"], "queued");
     assert_eq!(call(command("Fix login")).unwrap(), first);
@@ -764,10 +773,10 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
     assert_eq!(call(receipt()).unwrap(), first);
     let before = f.home.path().join(format!("state/agents/{from}.json"));
     let pending = std::fs::read(&before).unwrap();
-    f.act(Act::Rename {
-        agent: to,
-        name: "moved".to_owned().try_into().unwrap(),
-    })
+    f.act(
+        AgentAction::Rename("moved".to_owned().try_into().unwrap())
+            .for_agent(to),
+    )
     .unwrap();
     let other = block_on_io(common::register(
         &f.agents,
@@ -776,7 +785,8 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
         Settings::default(),
     ));
     assert!(call(command("Fix login")).is_err());
-    f.act(Act::Resume { agent: to }).unwrap();
+    f.act(AgentAction::Delivery(DeliveryControl::Resume).for_agent(to))
+        .unwrap();
     block_on_io(f.agents.tick());
     let answer = call(receipt()).unwrap();
     assert_eq!(answer["recipient"], json!(to));

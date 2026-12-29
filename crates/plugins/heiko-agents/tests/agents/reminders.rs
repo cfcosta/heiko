@@ -1,5 +1,5 @@
 //! Installed schedules and reminders across restarts, without a model.
-use heiko_agents::{Act, MAX_SCHEDULED, NoticeKind, Settings};
+use heiko_agents::{AgentAction, MAX_SCHEDULED, NoticeKind, Settings};
 use heiko_testing::block_on_io;
 use heiko_ui_plugin::agents::Actor;
 use serde_json::{Value, json};
@@ -78,10 +78,10 @@ return require("heiko").agent { triggers = {
     assert_eq!(calls(), 0);
 
     let full = f.agent().notices;
-    block_on_io(f.agents.act(Act::Dismiss {
-        agent,
-        notice: full[0].id,
-    }))
+    block_on_io(
+        f.agents
+            .act(AgentAction::Dismiss(full[0].id).for_agent(agent)),
+    )
     .unwrap();
     f.tick();
     assert_eq!(calls(), 1);
@@ -139,10 +139,10 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
             .iter()
             .all(|s| s.next == MONDAY_EIGHT + 60 + 900)
     );
-    block_on_io(f.agents.act(Act::Dismiss {
-        agent,
-        notice: notices[0].id,
-    }))
+    block_on_io(
+        f.agents
+            .act(AgentAction::Dismiss(notices[0].id).for_agent(agent)),
+    )
     .unwrap();
     f.tick();
     let once = f.agent();
@@ -150,10 +150,10 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
     assert_eq!(once.scheduled.len(), 1);
     assert_eq!(once.scheduled[0].next, MONDAY_EIGHT + 60 + 900);
 
-    block_on_io(f.agents.act(Act::Dismiss {
-        agent,
-        notice: notices[1].id,
-    }))
+    block_on_io(
+        f.agents
+            .act(AgentAction::Dismiss(notices[1].id).for_agent(agent)),
+    )
     .unwrap();
     f.tick();
     let repeat = f.agent();

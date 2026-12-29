@@ -92,9 +92,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local events = ui.events(app, "PluginAct")
 			t.equal(#events, 1)
 			t.equal(events[1].plugin, "heiko-agents")
-			t.equal(events[1].action, {
-				act = "repository", agent = fixtures.actor(name), notice = shared, decision = decision,
-			})
+			t.equal(events[1].action, { act = "for", agent = fixtures.actor(name), operation = { repository = { notice = shared, decision = decision } } })
 			return assert(events[1].request)
 		end
 
@@ -169,12 +167,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local alpha_events = app:take_events()
 			t.equal(#alpha_events, 1)
 			t.equal(alpha_events[1].PluginAct.plugin, "heiko-agents")
-			t.equal(alpha_events[1].PluginAct.action, {
-				act = "answer",
-				agent = fixtures.actor("alpha"),
-				notice = question,
-				answer = "Yes",
-			})
+			t.equal(alpha_events[1].PluginAct.action, { act = "for", agent = fixtures.actor("alpha"), operation = { answer = { notice = question,
+				answer = "Yes" } } })
 			local alpha_req = alpha_events[1].PluginAct.request
 			assert(type(alpha_req) == "string" and #alpha_req > 0, "expected request id for alpha answer")
 
@@ -186,11 +180,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local gamma_events = app:take_events()
 			t.equal(#gamma_events, 1)
 			t.equal(gamma_events[1].PluginAct.plugin, "heiko-agents")
-			t.equal(gamma_events[1].PluginAct.action, {
-				act = "dismiss",
-				agent = fixtures.actor("gamma"),
-				notice = note,
-			})
+			t.equal(gamma_events[1].PluginAct.action, { act = "for", agent = fixtures.actor("gamma"), operation = { dismiss = note } })
 			local gamma_req = gamma_events[1].PluginAct.request
 			assert(type(gamma_req) == "string" and #gamma_req > 0, "expected request id for gamma dismiss")
 
@@ -205,12 +195,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			local beta_events = app:take_events()
 			t.equal(#beta_events, 1)
 			t.equal(beta_events[1].PluginAct.plugin, "heiko-agents")
-			t.equal(beta_events[1].PluginAct.action, {
-				act = "answer",
-				agent = fixtures.actor("beta"),
-				notice = question,
-				answer = "Hold until canary passes",
-			})
+			t.equal(beta_events[1].PluginAct.action, { act = "for", agent = fixtures.actor("beta"), operation = { answer = { notice = question,
+				answer = "Hold until canary passes" } } })
 			local beta_req = beta_events[1].PluginAct.request
 
 			app:host_update({
@@ -259,7 +245,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:click(retry_btn.id)
 			local retry_events = app:take_events()
 			t.equal(#retry_events, 1)
-			t.equal(retry_events[1].PluginAct.action.answer, "Hold until canary passes")
+			t.equal(retry_events[1].PluginAct.action.operation.answer.answer, "Hold until canary passes")
 		end
 	)
 end
@@ -302,12 +288,8 @@ t.screen("client_agents_notices preserves draft across notice reordering without
 	local events = app:take_events()
 	t.equal(#events, 1)
 	t.equal(events[1].PluginAct.plugin, "heiko-agents")
-	t.equal(events[1].PluginAct.action, {
-		act = "answer",
-		agent = fixtures.actor("beta"),
-		notice = shared,
-		answer = "Beta draft",
-	})
+	t.equal(events[1].PluginAct.action, { act = "for", agent = fixtures.actor("beta"), operation = { answer = { notice = shared,
+		answer = "Beta draft" } } })
 end)
 
 t.screen("client_agents_notices opens a named inbox from a desktop notification without a chat", function(app)

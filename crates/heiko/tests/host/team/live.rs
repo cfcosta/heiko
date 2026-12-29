@@ -187,7 +187,7 @@ fn exercise(
         }
     };
     let exercise = async {
-        let say = json!({"act":"say", "agent":milo, "text":request});
+        let say = json!({"act":"for","agent":milo,"operation":{"say":request}});
         assert!(
             host.plugin_act(NAME, say).await.is_ok(),
             "Inbox refused the request"
@@ -214,7 +214,7 @@ fn exercise(
         assert_eq!(request.repo.as_str(), REPO_NAME);
         assert_eq!(request.listing, CheckoutListing::Unlisted);
         assert!(request.via.is_none());
-        let allow = json!({"act":"repository","agent":milo,"notice":notice.id,"decision":"allow"});
+        let allow = json!({"act":"for","agent":milo,"operation":{"repository":{"notice":notice.id,"decision":"allow"}}});
         host.plugin_act(NAME, allow).await.unwrap();
         let catalog = host.catalog().await;
         let repo = catalog.repo("widgets").unwrap();

@@ -241,10 +241,8 @@ impl Agents {
         &self,
         agent: AgentId,
         notice: NoticeId,
-        answer: &str,
+        answer: crate::MessageText,
     ) -> anyhow::Result<()> {
-        let answer = answer.trim();
-        anyhow::ensure!(!answer.is_empty(), "Write an answer");
         let now = self.0.clock.now();
         self.0
             .store
@@ -252,7 +250,7 @@ impl Agents {
                 let asked = kept
                     .notices
                     .extract_if(.., |item| {
-                        item.id == notice && item.kind.accepts(answer)
+                        item.id == notice && item.kind.accepts(answer.as_str())
                     })
                     .next()
                     .ok_or_else(|| {
