@@ -17,6 +17,19 @@ local function assert_no_canary(app, canary)
 	end
 end
 
+local function start_and_reopen(app, label)
+	click(app, label)
+	t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "sign_in", account = json.null, consent = false } })
+
+	publish_chatgpt(app, {
+		sign_in = { state = "waiting", url = AUTH_URL_CANARY },
+		accounts = json.decode("[]"),
+	})
+	assert_no_canary(app, AUTH_URL_CANARY)
+	click(app, "Open the page again")
+	t.equal(app:take_open_urls(), { AUTH_URL_CANARY })
+end
+
 t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel", function(app)
 	for _, width in { 390, 1440 } do
 		app:fresh()
@@ -34,15 +47,8 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 
 		-- Setup: Continue with ChatGPT uses consent=false; Waiting -> Cancel.
 		local NULL = json.decode("null")
-		click(app, "Continue with ChatGPT →")
-		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "sign_in", account = NULL, consent = false } })
-
-		publish_chatgpt(app, {
-			sign_in = { state = "waiting", url = AUTH_URL_CANARY },
-			accounts = json.decode("[]"),
-		})
+		start_and_reopen(app, "Continue with ChatGPT →")
 		app:assert_text("Finish in your browser")
-		assert_no_canary(app, AUTH_URL_CANARY)
 		click(app, "Cancel")
 		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "cancel" } })
 
@@ -64,6 +70,9 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 		app:open("models")
 		owner(app, "Models")
 		ui.open_accounts(app)
+		publish_chatgpt(app, { sign_in = { state = "none" }, accounts = json.decode("[]") })
+		app:take_events()
+		start_and_reopen(app, "Continue with ChatGPT")
 		publish_chatgpt(app, {
 			sign_in = { state = "none" },
 			accounts = {
@@ -74,6 +83,8 @@ t.screen("client_chatgpt_account_three_states_switch_reauth_consent_and_cancel",
 		})
 		app:take_events()
 		app:assert_text("Runs use your ChatGPT plan")
+		click(app, "Manage usage")
+		t.equal(app:take_open_urls(), { "https://chatgpt.com/#settings/Usage" })
 
 		click(app, "Switch to personal@example.com")
 		t.equal(ui.plugin_actions(app, "heiko-chatgpt"), { { ["do"] = "switch", account = "acc-disabled" } })
