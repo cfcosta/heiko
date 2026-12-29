@@ -1,7 +1,5 @@
-//! The `heiko-agents` skill shipped in `plugins/heiko-skills/skills/heiko-agents`:
-//! its worked agents load and pass their tests, and `SKILL.md` keeps every
-//! worked example file verbatim so it cannot drift from what the host reads
-//! (ADR 0037).
+//! Exercise the installable examples in the public package catalog.
+//! Self-authored examples run through Codemode in the agent integration tests.
 
 #![allow(
     clippy::disallowed_methods,
@@ -68,34 +66,6 @@ fn the_skills_agents_pass_their_tests() {
         assert!(tests.len() >= 3, "{name}: {tests:?}");
         for test in tests {
             assert!(test.passed, "{name}: {test:?}");
-        }
-    }
-}
-
-/// The shipped `heiko-agents` skill in `plugins/heiko-skills/skills/` has
-/// valid frontmatter, no unresolved placeholders, and contains every worked
-/// example file verbatim.
-#[test]
-fn the_shipped_skill_includes_every_worked_example() {
-    let skill_path = packages::find()
-        .unwrap()
-        .join(heiko_luau_plugins::names::SKILLS)
-        .join("skills")
-        .join(heiko_agents::SKILL)
-        .join("SKILL.md");
-    let text = std::fs::read_to_string(&skill_path).unwrap();
-    assert!(text.starts_with("---\nname: heiko-agents\n"));
-    assert!(!text.contains("{{"), "unresolved placeholder in SKILL.md");
-    for Example { name, files } in examples() {
-        for (path, source) in &files {
-            assert!(
-                text.contains(&format!("`{name}/{path}`")),
-                "SKILL.md missing heading for {name}/{path}"
-            );
-            assert!(
-                text.contains(source.trim_end()),
-                "SKILL.md drifted from {name}/{path}"
-            );
         }
     }
 }

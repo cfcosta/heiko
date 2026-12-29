@@ -45,4 +45,12 @@ Restore the previous program with `tools.app_revert(current.app.target)`. It mus
 
 ## Worked example
 
-The `examples/customers` folder contains a complete customer list, sales pipeline, and daily follow-ups. The Codemode script in `try/customers.luau` exercises the same actions a person can press. It expects a fresh workspace and a `source` table holding the app id and file map.
+The customers example includes a customer list, sales pipeline, and daily follow-ups. Load it from the skill in Codemode. Read the modules and tests, then adapt them to the workflow the person requested.
+
+```luau
+local example = tools.skill_example({ name = "heiko-apps", example = "customers" })
+local installed = tools.app_publish({ app = "customers", files = example.files })
+return { title = installed.view.title, pages = #installed.view.pages }
+```
+
+This starts an empty tracker. Use `app_read` to edit an existing one. The example stays unchanged when you edit your copy.

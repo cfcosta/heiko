@@ -1653,16 +1653,19 @@ fn call_as(
     use heiko_luau_plugins::{
         agent::{Active, Dispatch, LuauPlugins},
         built_in,
+        names::{AGENTS_TOOLS, SKILLS},
         registry::Registry,
         runtime::load,
     };
     use heiko_testing::scripted::ScriptedModel;
-
-    let files =
-        built_in::files(heiko_luau_plugins::names::AGENTS_TOOLS).unwrap();
-    let loaded =
-        block_on_io(load(heiko_luau_plugins::names::AGENTS_TOOLS, files))
-            .unwrap();
+    let active = [AGENTS_TOOLS, SKILLS]
+        .into_iter()
+        .map(|name| Active {
+            loaded: block_on_io(load(name, built_in::files(name).unwrap()))
+                .unwrap(),
+            settings: json!({}),
+        })
+        .collect();
     let dir = tempfile::tempdir().unwrap();
     let registry = Registry::at(
         dir.path().to_path_buf(),
@@ -1675,17 +1678,15 @@ fn call_as(
         Arc::new(f.agents.downgrade())
             as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
     ));
-    let active = Active {
-        loaded,
-        settings: json!({}),
-    };
     let plugin = LuauPlugins::new(
-        vec![active],
+        active,
         &heiko_ui_plugin::RunCtx::new(
             f.agents.identity(owner).unwrap().into(),
             "test",
         ),
         heiko_luau_plugins::agent::Bindings {
+            searches: Some(registry.searches()),
+            stores: Some(registry.stores()),
             dispatch: Some(Dispatch {
                 registry,
                 chats: None,
@@ -2505,16 +2506,15 @@ fn a_new_agent_can_build_and_use_every_example_from_the_apps_skill() {
     let mut count = 0;
     for entry in examples {
         let name = entry.unwrap().file_name().into_string().unwrap();
-        let package = packages::example_from(&root, &name).unwrap();
-        let files: BTreeMap<_, _> = package.files.into_iter().collect();
         let workflow = std::fs::read_to_string(
             root.join("try").join(format!("{name}.luau")),
         )
         .unwrap();
-        let source = json!({"app":name,"files":files}).to_string();
         let code = format!(
-            "local source = json.decode({})\n{workflow}",
-            json!(source)
+            "local name = {}\n\
+             local source = tools.skill_example({{name='heiko-apps', example=name}})\n\
+             source.app = name\n{workflow}",
+            json!(name)
         );
         let f = Fixture::with(QUIET);
         let agent = block_on_io(f.agents.roster().create(
@@ -2695,26 +2695,10 @@ fn a_self_authored_poll_only_wakes_its_owner_on_a_new_failing_check() {
     let script = r#"
 local program = tools.program_read({})
 assert(program.servers[1]=="build-ci")
-local files={
-    ["src/agent.luau"]=[==[
-local heiko=require("heiko")
-return heiko.agent {triggers={
-    inbox={message=true},
-    build={
-        poll={tool="mcp__build_ci__checks",args={state="open"}},
-        every="15m",
-        items=function(response)
-            local failures={}
-            for _, check in response.checks do
-                if check.failed then table.insert(failures,check) end
-            end
-            return failures
-        end,
-        key="id"
-    }
-}}
-]==]}
-return tools.program_publish({files=files})
+local example = tools.skill_example({name="heiko-agents",example="checks"})
+local report = tools.program_test(example)
+assert(#report.tests == 2)
+return tools.program_publish(example)
 "#;
     let installed: Value = self::script(&f, "monitor", script);
     assert_eq!(installed["installed"], true);

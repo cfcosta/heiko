@@ -138,6 +138,55 @@ local function inbox(problems)
 	}
 end
 
+local function listed_skill(model, name)
+	local skill = (model.skills or {})[name]
+	if skill == nil then
+		error(
+			"There is no skill "
+				.. scan.quoted(name)
+				.. ". The skills are: "
+				.. table.concat(model.order or {}, ", ")
+				.. ".",
+			0
+		)
+	end
+	return skill
+end
+
+-- Give Codemode a copy it can adapt without needing a checkout.
+local function example(args, model)
+	local skill = listed_skill(model, args.name)
+	local wrong = scan.check_name(args.example)
+	if wrong then
+		error(wrong, 0)
+	end
+	local root = skill.dir .. "/examples/" .. args.example
+	local files, count, bytes = {}, 0, 0
+	local has_source = false
+	for _, folder in ipairs(heiko.await(cmd.files.list(root))) do
+		if folder.dir and (folder.name == "src" or folder.name == "tests") then
+			local prefix = folder.name .. "/"
+			for _, entry in ipairs(heiko.await(cmd.files.list(root .. "/" .. folder.name))) do
+				if not entry.dir and entry.name:match("^[%w_%-]+%.luau$") then
+					local path = prefix .. entry.name
+					local source = heiko.await(cmd.files.read(root .. "/" .. path))
+					count += 1
+					bytes += #path + #source
+					if count > 32 or bytes > 256 * 1024 then
+						error("An example can contain up to 32 modules and 256 KiB", 0)
+					end
+					files[path] = source
+					has_source = has_source or folder.name == "src"
+				end
+			end
+		end
+	end
+	if not has_source then
+		error("No source modules in example " .. args.example, 0)
+	end
+	return { files = files }
+end
+
 return heiko.plugin({
 	uses = { files = { PERSONS, "package/skills", "data/skills" }, search = true },
 	nav = { label = "Skills", icon = "skill" },
@@ -168,18 +217,8 @@ return heiko.plugin({
 			subject = "name",
 			-- A listed skill's instructions, as its SKILL.md has them now.
 			call = function(args, model)
-				local name = tostring(args.name or "")
-				local skill = (model.skills or {})[name]
-				if skill == nil then
-					error(
-						"There is no skill "
-							.. scan.quoted(name)
-							.. ". The skills are: "
-							.. table.concat(model.order or {}, ", ")
-							.. ".",
-						0
-					)
-				end
+				local name = args.name
+				local skill = listed_skill(model, name)
 				local file = skill.dir .. "/" .. scan.SKILL_FILE
 				local front = heiko.await(cmd.files.frontmatter(file))
 				local body = heiko.values.opt(front.body)
@@ -203,6 +242,27 @@ return heiko.plugin({
 					body = ui.form.code("markdown", loaded.instructions),
 				}
 			end,
+		},
+		skill_example = {
+			kind = "look",
+			subject = "example",
+			description = "Load the Luau modules and tests of a named example from a listed skill. Use in Codemode to adapt the files before publishing an app or program.",
+			parameters = {
+				type = "object",
+				properties = {
+					name = { type = "string", description = "The skill name." },
+					example = { type = "string", description = "An example name given by the skill." },
+				},
+				required = { "name", "example" },
+				additionalProperties = false,
+			},
+			output_schema = {
+				type = "object",
+				properties = { files = { type = "object", additionalProperties = { type = "string" } } },
+				required = { "files" },
+				additionalProperties = false,
+			},
+			call = example,
 		},
 		search_skills = {
 			kind = "search",

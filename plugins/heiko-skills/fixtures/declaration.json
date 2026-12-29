@@ -36,7 +36,8 @@
       },
       "step": true,
       "subject": "query",
-      "kind": "search"
+      "kind": "search",
+      "exposure": "direct"
     },
     {
       "name": "skill",
@@ -54,7 +55,44 @@
       },
       "step": true,
       "subject": "name",
-      "kind": "look"
+      "kind": "look",
+      "exposure": "direct"
+    },
+    {
+      "name": "skill_example",
+      "description": "Load the Luau modules and tests of a named example from a listed skill. Use in Codemode to adapt the files before publishing an app or program.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "example": {
+            "description": "An example name given by the skill.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The skill name.",
+            "type": "string"
+          }
+        },
+        "required": ["name", "example"],
+        "type": "object"
+      },
+      "step": false,
+      "subject": "example",
+      "kind": "look",
+      "exposure": "direct",
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "files": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": ["files"],
+        "type": "object"
+      }
     }
   ],
   "hooks": {

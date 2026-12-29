@@ -60,3 +60,24 @@ t.case("each skill but the principles is a command that sends its name", functio
 	r:action("/release-notes", { text = "" })
 	t.equal(r.interfaces[#r.interfaces], { action = "send", args = { text = "/release-notes" } })
 end)
+
+t.case("examples only copy modules and tests from a listed skill", function()
+	local files = table.clone(FILES)
+	local root = "/mine/release-notes/examples/notes/"
+	files[root .. "src/app.luau"] = "return {}"
+	files[root .. "src/ignored.txt"] = "unused"
+	files[root .. "src/nested/ignored.luau"] = "unused"
+	files[root .. "tests/notes.luau"] = "return true"
+	files[root .. "heiko.toml"] = "unused"
+	local r = t.run({ files = files, roots = ROOTS })
+	r:start({})
+	local function load(name, example)
+		return r:tool("skill_example", { name = name, example = example })
+	end
+	local result = load("release-notes", "notes")
+	t.equal(result, { files = { ["src/app.luau"] = "return {}", ["tests/notes.luau"] = "return true" } })
+	for _, example in { "absent", "../examples/notes", "/tmp", "notes/src", "not valid" } do
+		t.equal(pcall(load, "release-notes", example), false)
+	end
+	t.equal(pcall(load, "missing", "notes"), false)
+end)
