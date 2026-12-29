@@ -40,7 +40,7 @@ use super::{
 
 // Keep a single agent's catalog bounded even if authored code returns
 // a giant view. The model and source never travel in the UI catalog.
-const MAX_APPS: usize = 12;
+pub(super) const MAX_APPS: usize = 12;
 const MAX_VIEW: usize = 32 * 1024;
 const MAX_DATA: usize = 256 * 1024;
 
@@ -116,8 +116,10 @@ struct Runtime<'a> {
 }
 
 impl<'a> Runtime<'a> {
-    fn new(registry: &Registry, code: &'a dyn CompiledPackage) -> Self {
-        let clock = registry.0.clock.as_ref();
+    fn new(
+        clock: &dyn crate::clock::Clock,
+        code: &'a dyn CompiledPackage,
+    ) -> Self {
         Self {
             code,
             today: crate::clock::day(clock, clock.now()),
@@ -203,18 +205,18 @@ struct Trial {
 
 impl Trial {
     async fn run(
-        registry: &Registry,
+        sandbox: super::Sandbox<'_>,
         data: Option<Data>,
         source: Package<Files<Application>>,
     ) -> anyhow::Result<Self> {
         let package = source
-            .compile(registry)
+            .compile(sandbox.luau)
             .await
             .map_err(rejected)?
             .test(())
             .await
             .map_err(rejected)?;
-        let runtime = Runtime::new(registry, package.stage.code.as_ref());
+        let runtime = Runtime::new(sandbox.clock, package.stage.code.as_ref());
         let data = match data {
             Some(data) => data,
             None => {
@@ -239,6 +241,16 @@ impl Trial {
     }
 }
 
+impl super::Sandbox<'_> {
+    pub(super) async fn test_app(
+        self,
+        files: Files<Application>,
+    ) -> anyhow::Result<(usize, usize)> {
+        let trial = Trial::run(self, None, Package::new(files)?).await?;
+        Ok((trial.view.pages().len(), trial.package.stage.tests.len()))
+    }
+}
+
 /// Only an owner's candidate has the identity and base to publish.
 struct Candidate {
     owner: AgentId,
@@ -257,7 +269,7 @@ impl Candidate {
     ) -> anyhow::Result<Self> {
         let (base, data) =
             old.map(|app| ((app.edition, app.code), app.data)).unzip();
-        let trial = Trial::run(registry, data, source).await?;
+        let trial = Trial::run(registry.sandbox()?, data, source).await?;
         Ok(Self {
             owner,
             id,
@@ -339,7 +351,7 @@ impl Registry {
             source.revision() != share.code,
             "The proposed code is unchanged"
         );
-        let trial = Trial::run(self, None, source).await?;
+        let trial = Trial::run(self.sandbox()?, None, source).await?;
         trial.package.save(self).await?;
         Ok(Proposal {
             code: trial.package.revision(),
@@ -494,7 +506,7 @@ impl Registry {
             .context("Unknown export")?;
         let code = self.app_code(old.code).await?;
         let input = json!({"data":old.data, "action":action, "args":args});
-        let sheet = Runtime::new(self, code.as_ref())
+        let sheet = Runtime::new(self.0.clock.as_ref(), code.as_ref())
             .run(
                 r#"
             local p = input.payload
@@ -514,7 +526,7 @@ impl Registry {
         let mut old = self.selected(owner, &submit.target).await?;
         let input = old.intent(&submit)?;
         let code = self.app_code(old.code).await?;
-        let runtime = Runtime::new(self, code.as_ref());
+        let runtime = Runtime::new(self.0.clock.as_ref(), code.as_ref());
         old.data = runtime.data(r#"
             local p = input.payload
             return require("app").update(p.data, p.action, p.args, p.fields, input.ctx)
@@ -531,7 +543,7 @@ impl Registry {
     ) -> anyhow::Result<Arc<dyn CompiledPackage>> {
         Ok(Package::<Files<Application>>::open(self, revision)
             .await?
-            .compile(self)
+            .compile(self.sandbox()?.luau)
             .await
             .map_err(rejected)?
             .stage)
@@ -569,7 +581,9 @@ impl Registry {
         mut app: Installed,
     ) -> anyhow::Result<()> {
         let code = self.app_code(app.code).await?;
-        let view = Runtime::new(self, code.as_ref()).render(&app.data).await?;
+        let view = Runtime::new(self.0.clock.as_ref(), code.as_ref())
+            .render(&app.data)
+            .await?;
         if view != app.view {
             let previous = app.edition;
             app.edition = Edition::fresh();

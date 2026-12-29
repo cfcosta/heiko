@@ -7,7 +7,7 @@ use std::sync::Arc;
 use anyhow::{Context, ensure};
 use heiko_ui_plugin::{
     agents::authored::{Entry, Files},
-    luau::CompiledPackage,
+    luau::{CompiledPackage, LuauPackages},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -81,14 +81,9 @@ impl<E: Entry> Package<Files<E>> {
 
     pub(super) async fn compile(
         self,
-        registry: &Registry,
+        luau: &dyn LuauPackages,
     ) -> Result<Package<Arc<dyn CompiledPackage>>, Rejection> {
         let reject = self.revision().reject();
-        let luau = registry
-            .0
-            .luau
-            .get()
-            .ok_or_else(|| reject("no Luau runtime bound".into()))?;
         let code = luau.compile(self.stage.into()).await.map_err(reject)?;
         Ok(Package {
             archive: self.archive,

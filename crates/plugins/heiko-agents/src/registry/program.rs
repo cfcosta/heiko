@@ -297,8 +297,12 @@ impl Edit {
         &self,
         package: Package<super::Source>,
     ) -> anyhow::Result<Package<Passed<Declared>>> {
-        let package =
-            self.registry.try_package(package).await.map_err(rejected)?;
+        let package = self
+            .registry
+            .sandbox()?
+            .program(package)
+            .await
+            .map_err(rejected)?;
         for trigger in &package.stage.declared.triggers {
             let allowed = match &trigger.kind {
                 Rule::Schedule(_) | Rule::Command { .. } | Rule::Message => {

@@ -33,6 +33,8 @@ use heiko_ui_plugin::agents::{
 use serde_json::{Value, json};
 
 use super::{Package, Registry, Revision};
+mod offline;
+pub use offline::{WorkspaceTest, test_workspace};
 
 enum Folder {
     Existing(Dir),
@@ -110,6 +112,51 @@ fn open_home(path: &Path) -> anyhow::Result<Dir> {
     Ok(homes.child(id)?)
 }
 
+/// Desktop tests and the editable draft read exactly the same bounded files.
+fn modules<E: Entry>(dir: &Dir) -> anyhow::Result<Modules> {
+    let mut files = Modules::new();
+    let mut left = MAX_BYTES;
+    let mut take =
+        |dir: &Dir, prefix: &str, name: &str| -> anyhow::Result<()> {
+            ensure!(files.len() < MAX_FILES, "Too many files in the workspace");
+            let path = format!("{prefix}{name}");
+            left = left
+                .checked_sub(path.len())
+                .context("Workspace source is too large")?;
+            if let Some(text) = optional(dir.read(name, left as u64))
+                .with_context(|| format!("Cannot read {path}"))?
+            {
+                left -= text.len();
+                files.insert(path, text);
+            }
+            Ok(())
+        };
+    let libs = E::ROOT.libs;
+    if !libs.is_empty() {
+        take(dir, "", E::ROOT.entry)?;
+    }
+    for prefix in [libs, "tests/"] {
+        let child;
+        let folder = if prefix.is_empty() {
+            dir
+        } else {
+            let Some(opened) =
+                optional(dir.child(prefix.trim_end_matches('/')))?
+            else {
+                continue;
+            };
+            child = opened;
+            &child
+        };
+        for (name, is_dir) in folder.entries()? {
+            if !is_dir && name.ends_with(".luau") {
+                take(folder, prefix, &name)?;
+            }
+        }
+    }
+    Ok(files)
+}
+
 /// Retain directory descriptors through a read and the subsequent edit.
 /// Only the bounded Luau sources in this layout participate in the edit.
 struct Tree<'a, E: Layout> {
@@ -123,51 +170,10 @@ impl<'a, E: Layout> Tree<'a, E> {
     fn open(path: &'a Path, key: &'a E::Key) -> anyhow::Result<Self> {
         let home = open_home(path)?;
         let root = E::open(home, key)?;
-        let mut files = Modules::new();
-        if let Folder::Existing(dir) = &root {
-            let mut left = MAX_BYTES;
-            let mut take =
-                |dir: &Dir, prefix: &str, name: &str| -> anyhow::Result<()> {
-                    ensure!(
-                        files.len() < MAX_FILES,
-                        "Too many files in the workspace"
-                    );
-                    let path = format!("{prefix}{name}");
-                    left = left
-                        .checked_sub(path.len())
-                        .context("Workspace source is too large")?;
-                    if let Some(text) = optional(dir.read(name, left as u64))
-                        .with_context(|| format!("Cannot read {path}"))?
-                    {
-                        left -= text.len();
-                        files.insert(path, text);
-                    }
-                    Ok(())
-                };
-            let libs = E::ROOT.libs;
-            if !libs.is_empty() {
-                take(dir, "", E::ROOT.entry)?;
-            }
-            for prefix in [libs, "tests/"] {
-                let child;
-                let folder = if prefix.is_empty() {
-                    dir
-                } else {
-                    let Some(opened) =
-                        optional(dir.child(prefix.trim_end_matches('/')))?
-                    else {
-                        continue;
-                    };
-                    child = opened;
-                    &child
-                };
-                for (name, is_dir) in folder.entries()? {
-                    if !is_dir && name.ends_with(".luau") {
-                        take(folder, prefix, &name)?;
-                    }
-                }
-            }
-        }
+        let files = match &root {
+            Folder::Existing(dir) => modules::<E>(dir)?,
+            Folder::New { .. } => Modules::new(),
+        };
         Ok(Self {
             root,
             files,

@@ -1,0 +1,112 @@
+//! Exercise the offline workspace command with both published skill examples.
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
+
+use heiko_luau_plugins::packages;
+use heiko_testing::files::copy_dir_all;
+use tempfile::{TempDir, tempdir};
+
+fn workspace() -> TempDir {
+    let skills = packages::find().unwrap().join("heiko-skills/skills");
+    let root = tempdir().unwrap();
+    copy_dir_all(
+        &skills.join("heiko-agents/examples/due-follow-ups"),
+        root.path(),
+    );
+    copy_dir_all(
+        &skills.join("heiko-apps/examples/customers"),
+        &root.path().join("apps/customers"),
+    );
+    root
+}
+
+fn run(path: &Path) -> Output {
+    let home = tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_heiko"))
+        .arg("test")
+        .arg(path)
+        .current_dir(home.path())
+        .env_clear()
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("config"))
+        .env("XDG_DATA_HOME", home.path().join("data"))
+        .env("XDG_STATE_HOME", home.path().join("state"))
+        .env("XDG_CACHE_HOME", home.path().join("cache"))
+        .output()
+        .unwrap();
+    assert!(
+        fs::read_dir(home.path()).unwrap().next().is_none(),
+        "heiko test wrote to the user's home: {output:?}"
+    );
+    output
+}
+
+#[test]
+fn checks_the_whole_workspace_or_just_one_app() {
+    let root = workspace();
+    let all = run(root.path());
+    assert!(all.status.success(), "{all:?}");
+    let report = String::from_utf8(all.stdout).unwrap();
+    assert!(report.contains("agent.luau"), "{report}");
+    assert!(report.contains("apps/customers/app.luau"), "{report}");
+
+    let app = run(&root.path().join("apps/customers"));
+    assert!(app.status.success(), "{app:?}");
+    let report = String::from_utf8(app.stdout).unwrap();
+    assert!(report.contains("app.luau"), "{report}");
+    assert!(!report.contains("agent.luau"), "{report}");
+}
+
+fn expect_failure(path: &Path, detail: &str) {
+    let output = run(path);
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains(detail)
+            || String::from_utf8_lossy(&output.stderr).contains(detail),
+        "{output:?}"
+    );
+}
+
+#[test]
+fn reports_the_failing_sdk_case_at_either_level() {
+    for tests in ["tests", "apps/customers/tests"] {
+        let root = workspace();
+        fs::write(
+            root.path().join(tests).join("broken.luau"),
+            r#"local t = require("heiko").test
+t.case("a deliberately broken total", function() t.equal(1, 2) end)"#,
+        )
+        .unwrap();
+        expect_failure(root.path(), "a deliberately broken total");
+    }
+}
+
+#[test]
+fn rejects_a_poll_whose_app_is_missing_from_the_workspace() {
+    let root = workspace();
+    fs::remove_dir_all(root.path().join("apps/customers")).unwrap();
+    expect_failure(root.path(), "customers");
+}
+
+#[test]
+fn refuses_ambiguous_entry_points_and_an_invalid_first_view() {
+    let root = tempdir().unwrap();
+    let app = root.path().join("app.luau");
+    fs::write(
+        app,
+        r#"
+return {
+    init = function() return {} end,
+    update = function(data) return data end,
+    view = function() return {title = "Empty", pages = array({})} end,
+}
+"#,
+    )
+    .unwrap();
+    expect_failure(root.path(), "An app needs 1 to 12 pages");
+    fs::write(root.path().join("agent.luau"), "return {}").unwrap();
+    expect_failure(root.path(), "Keep app.luau inside apps/");
+}

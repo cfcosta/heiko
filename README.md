@@ -101,11 +101,24 @@ milo/
             └── customers.luau
 ```
 
-On the desktop, choose **Agent settings → Open workspace folder** to edit
-the Luau files. The live program and apps keep running from their published
-versions. Ask Milo to read the draft, merge any further
-edits, save the complete files, test and publish. Renaming Milo preserves
-the workspace. The [agent guide](plugins/heiko-skills/skills/heiko-agents/SKILL.md)
+To test an extracted workspace or just one app offline, run either command
+from the folder containing `milo/`.
+
+```sh
+heiko test milo
+heiko test milo/apps/customers
+```
+
+Offline tests use no grants or live records and never activate code. Heiko
+checks the agent’s grants at publication.
+
+To use the files, create Milo under **Team** first. Choose
+**Agent settings → Open workspace folder**. Copy `agent.luau`, `programs/`,
+`tests/` and `apps/` directly into the folder that opens. Merge any existing
+work before replacing files. Ask Milo to read the drafts, save any further
+edits, then test and publish Customers before the program. The published
+versions keep running until then. Renaming Milo preserves the workspace.
+The [agent guide](plugins/heiko-skills/skills/heiko-agents/SKILL.md)
 covers memory, private skills, schedules and trigger programs.
 
 ## Files and settings

@@ -45,6 +45,7 @@ pub(crate) use triggers::Cursors;
 mod workspace;
 use program::{Change, Edit, History};
 pub use triggers::{Poll, PollSource, Resource, Rule, Stream, StreamVia};
+pub use workspace::{WorkspaceTest, test_workspace};
 mod package;
 pub type Source = Files<AgentEntry>;
 use package::{Package, Passed, Revision};
@@ -308,7 +309,8 @@ impl Registry {
         if let History::Installed { version, code, .. } = selection.history {
             let source = Package::open(self, code).await?;
             let tested = self
-                .try_package(source)
+                .sandbox()?
+                .program(source)
                 .await
                 .map_err(|rejection| anyhow::anyhow!(rejection.error))?;
             let live = tested.agent(version);
@@ -348,7 +350,7 @@ impl Registry {
         source: Source,
     ) -> anyhow::Result<Version> {
         let edit = Edit::begin(self, id).await?;
-        match self.try_package(Package::new(source)?).await {
+        match self.sandbox()?.program(Package::new(source)?).await {
             Ok(package) => {
                 edit.publish(package).await.map(|(_, version)| version)
             }
@@ -356,11 +358,33 @@ impl Registry {
         }
     }
 
-    async fn try_package(
-        &self,
+    fn sandbox(&self) -> anyhow::Result<Sandbox<'_>> {
+        let luau = self
+            .0
+            .luau
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("no Luau runtime bound"))?;
+        Ok(Sandbox {
+            luau: luau.as_ref(),
+            clock: self.0.clock.as_ref(),
+        })
+    }
+}
+
+/// Testing needs only a compiler and a calendar. Neither application
+/// state nor a grant to contact the outside world belongs here.
+#[derive(Clone, Copy)]
+struct Sandbox<'a> {
+    luau: &'a dyn LuauPackages,
+    clock: &'a dyn Clock,
+}
+
+impl Sandbox<'_> {
+    async fn program(
+        self,
         source: Package<Source>,
     ) -> Result<Package<Passed<Declared>>, Rejection> {
-        let compiled = source.compile(self).await?;
+        let compiled = source.compile(self.luau).await?;
         let reject = compiled.revision().reject();
         let package = &compiled.stage;
         let name = package.entry();

@@ -71,6 +71,11 @@ const MIN_WINDOW_SIZE: (f32, f32) = (360.0, 560.0);
 enum Command {
     /// Run heiko headlessly as a remote server for phones and remote clients
     Serve(ServeArgs),
+    /// Test an agent workspace or one app offline without publishing
+    Test {
+        /// Folder containing agent.luau or app.luau
+        path: PathBuf,
+    },
 }
 
 #[derive(Debug, Default, PartialEq, clap::Args)]
@@ -1308,11 +1313,49 @@ fn run_serve(args: ServeArgs) {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the offline CLI owns its runtime before any host starts (ADR 0028)"
+)]
+#[tokio::main(flavor = "current_thread")]
+async fn run_test(path: &Path) -> anyhow::Result<()> {
+    use heiko_agents::registry::{WorkspaceTest, test_workspace};
+    use heiko_luau_plugins::LuauPackageRuntime;
+
+    for result in test_workspace(path, &LuauPackageRuntime).await? {
+        match result {
+            WorkspaceTest::App {
+                entry,
+                pages,
+                tests,
+            } => {
+                println!(
+                    "ok  {}  (pages: {pages}, tests: {tests})",
+                    entry.display()
+                );
+            }
+            WorkspaceTest::Program { triggers, tests } => {
+                println!(
+                    "ok  agent.luau  (triggers: {triggers}, tests: {tests})"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn main() {
     let args = Args::parse().normalize();
-    if let Some(Command::Serve(serve_args)) = args.command {
-        run_serve(serve_args);
-        return;
+    match args.command {
+        Some(Command::Serve(serve_args)) => return run_serve(serve_args),
+        Some(Command::Test { path }) => {
+            if let Err(error) = run_test(&path) {
+                eprintln!("heiko test: {error:#}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        None => {}
     }
 
     let viewport = args.viewport_size();
@@ -1782,6 +1825,7 @@ mod tests {
             &["--frame", "0x900"],
             &["--frame", "bad"],
             &["--unknown-flag"],
+            &["test"],
             &["serve", "--unknown-flag"],
             &["serve", "--listen", "127.0.0.1:notaport"],
         ] {
