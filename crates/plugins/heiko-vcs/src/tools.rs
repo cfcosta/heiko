@@ -238,7 +238,7 @@ pub struct Commit(pub Vcs, pub(crate) Option<TurnHooks>);
 impl TypedTool for Commit {
     type Args = CommitArgs;
     const NAME: &'static str = "vcs_commit";
-    const DESCRIPTION: &'static str = "Commit the working-copy change (@): set its description to message, then start a new change on top of it for further work. With paths, only those files or directories are committed, and the rest of the working copy's changes stay in the new change: commit unrelated edits apart, one change each. Nothing is committed for you: commit where a reviewer would want a boundary, with a Conventional Commits message (`type(scope): summary`, then a body saying what changed and why), and commit everything before you finish.";
+    const DESCRIPTION: &'static str = "Commit the working-copy change (@): set its description to message, then start a new change on top of it for further work. With paths, only those files or directories are committed, and the rest of the working copy's changes stay in the new change: commit unrelated edits apart, one change each. Commit each reviewable change with a Conventional Commits message (`type(scope): summary`, then a body saying what changed and why). Commit your edits before you finish. In a checkout run the host may group leftover edits in one final commit.";
 
     async fn call(
         &self,

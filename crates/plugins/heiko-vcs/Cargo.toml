@@ -10,7 +10,7 @@ publish.workspace = true
 
 [features]
 default = ["host"]
-# The host half: jj-lib workspaces, landing queue, pushes, and agent tools
+# The host half: jj-lib workspaces, pushes, and agent tools
 # (ADR 0030).
 host = [
   "dep:anyhow",
