@@ -4,6 +4,8 @@ mod notices;
 mod overview;
 mod wakes;
 
+use std::collections::BTreeMap;
+
 use heiko_ui_plugin::{
     agents::{
         management::{AgentPage, AgentPlacement, AgentSection},
@@ -16,6 +18,7 @@ use heiko_ui_plugin::{
         ClientSurfaceExt,
         ClientSurfaceHost,
         ClientSurfaceOutput,
+        OperationId,
         submission::{Reply, Submission},
     },
 };
@@ -88,7 +91,9 @@ enum Command {
     },
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Serialize, Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord,
+)]
 enum Target {
     Timer(Timer),
     Notice(NoticeTarget),
@@ -103,50 +108,50 @@ impl Target {
     }
 }
 
-#[derive(Serialize, Deserialize)]
-struct Request {
-    target: Target,
-    submission: Submission,
+type Requests = BTreeMap<Target, Submission>;
+
+// Local UI is JSON. A sequence of pairs preserves both typed parts of a
+// control's address without inventing a string representation for map keys.
+mod requests {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    use super::{Requests, Submission, Target};
+
+    pub(super) fn serialize<S: Serializer>(
+        requests: &Requests,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(requests)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Requests, D::Error> {
+        Vec::<(Target, Submission)>::deserialize(deserializer)
+            .map(|pairs| pairs.into_iter().collect())
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
 struct Controls {
     confirmation: wakes::Confirmation,
-    requests: Vec<Request>,
+    #[serde(with = "requests")]
+    requests: Requests,
 }
 
 impl Controls {
-    fn submission(&self, target: Target) -> Option<&Submission> {
-        self.requests
-            .iter()
-            .find(|r| r.target == target)
-            .map(|r| &r.submission)
-    }
-
-    fn send(
+    fn begin(
         &mut self,
-        host: &mut dyn ClientActionHost,
+        host: &dyn ClientSurfaceHost,
         target: Target,
-        act: crate::Act,
-    ) {
+    ) -> Option<OperationId> {
         let draft =
             target.input().and_then(|key| host.plugin_input_draft(&key));
-        let submission = if let Some(request) =
-            self.requests.iter_mut().find(|r| r.target == target)
-        {
-            &mut request.submission
-        } else {
-            &mut self
-                .requests
-                .push_mut(Request {
-                    target,
-                    submission: Submission::default(),
-                })
-                .submission
-        };
-        if let Some((request, act)) = submission.begin(NAME, Ok(act), draft) {
-            host.emit_plugin_act_with_request(NAME, json!(act), Some(request));
-        }
+        self.requests
+            .entry(target)
+            .or_default()
+            .begin(NAME, Ok(()), draft)
+            .map(|(request, ())| request)
     }
 
     fn apply(
@@ -231,9 +236,7 @@ impl Controls {
                 heiko_ui_plugin::Link::page(OVERVIEW)
             }
             (_, AgentNotice { target, reply }) => {
-                if let Some(act) = target.resolve(host, data, page, reply) {
-                    self.send(host, Target::Notice(target), act);
-                }
+                target.respond(host, self, data, page, reply);
                 return;
             }
             (_, AgentTimer { target, action }) => {
@@ -250,24 +253,24 @@ impl Controls {
         host: &mut dyn ClientActionHost,
         event: &ActionResult<'_>,
     ) -> bool {
-        for (index, request) in self.requests.iter_mut().enumerate() {
-            let key = request.target.input();
-            let reply = request.submission.finish(event, || {
-                key.as_deref().and_then(|key| host.plugin_input_draft(key))
-            });
-            match reply {
-                Reply::Unrelated => continue,
-                Reply::Clear(_) if let Some(key) = key => {
-                    host.remove_plugin_input(&key)
-                }
-                _ => {}
-            }
-            if request.submission.error().is_none() {
-                self.requests.remove(index);
-            }
-            return true;
+        let Some((&target, submission)) = self
+            .requests
+            .iter_mut()
+            .find(|(_, save)| save.request() == Some(event.request))
+        else {
+            return false;
+        };
+        let key = target.input();
+        let reply = submission.finish(event, || {
+            key.as_deref().and_then(|key| host.plugin_input_draft(key))
+        });
+        if let (Reply::Clear(_), Some(key)) = (reply, key) {
+            host.remove_plugin_input(&key);
         }
-        false
+        if submission.error().is_none() {
+            self.requests.remove(&target);
+        }
+        true
     }
 
     fn store(&self, host: &mut dyn ClientActionHost) {

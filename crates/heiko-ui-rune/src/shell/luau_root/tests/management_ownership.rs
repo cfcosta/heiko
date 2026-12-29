@@ -254,6 +254,69 @@ fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
 }
 
 #[test]
+fn timer_confirmation_belongs_to_one_visible_schedule_revision() {
+    use heiko_ui_plugin::agents::{AgentId, NAME, ScheduleId};
+
+    let mut state = workspace(1000.);
+    let agent: AgentId =
+        "0199b283-f06a-722b-8c75-476700ee1002".parse().unwrap();
+    let ids = [(); 5].map(|_| ScheduleId::allocate());
+    let catalog = |next| {
+        let scheduled: Vec<_> = ids.iter().enumerate().map(|(i, id)| json!({
+            "id":id, "name":format!("timer-{i}"), "note":"Check my pull request",
+            "when":{"kind":"once"}, "action":"wake", "next":next
+        })).collect();
+        let mut catalog = state.with_workspace(|ws| ws.synced.catalog.clone());
+        catalog.plugin_data.insert(NAME.into(), json!({"agents":[{
+            "id":agent, "name":"beta", "purpose":"review", "status":{"state":"waiting"},
+            "triggers":[], "used_today":0, "grant":{"since":0,"tokens":0}, "queued":0,
+            "scheduled":scheduled
+        }]}).into());
+        HostUpdate::catalog(catalog)
+    };
+    let (first, revised) = (catalog(100), catalog(200));
+    state.apply_host_update(&first, 0);
+    state.navigate_workspace(Route::Run(RunId("run-b".into())));
+    state.take_workspace_events();
+    let click = |index: usize, action: &str| {
+        json!({
+            "kind":"agent_timer", "target":{"agent":agent,"schedule":ids[index]}, "action":action
+        })
+    };
+
+    assert_eq!(
+        agent_page(&state)["wakes"]["scheduled"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    dispatch(&mut state, click(4, "request"));
+    dispatch(&mut state, click(4, "confirm"));
+    dispatch(&mut state, click(0, "confirm"));
+    dispatch(&mut state, click(0, "request"));
+    dispatch(&mut state, click(1, "confirm"));
+    assert_eq!(
+        agent_page(&state)["wakes"]["scheduled"][0]["status"],
+        "confirming"
+    );
+    assert!(state.take_workspace_events().is_empty());
+
+    state.apply_host_update(&revised, 1);
+    state.take_workspace_events();
+    dispatch(&mut state, click(0, "confirm"));
+    assert!(state.take_workspace_events().is_empty());
+    dispatch(&mut state, click(0, "request"));
+    dispatch(&mut state, click(0, "confirm"));
+    dispatch(&mut state, click(0, "request"));
+    dispatch(&mut state, click(0, "confirm"));
+    assert!(matches!(state.take_workspace_events().as_slice(),
+        [WorkspaceEvent::Command(HostCommand::PluginAct { action, request:Some(_), .. })]
+            if action == &json!({"act":"for", "agent":agent, "operation":{"unschedule":ids[0]}})
+    ));
+}
+
+#[test]
 fn a_new_agent_can_first_arrive_in_a_phone_snapshot() {
     use heiko_ui_plugin::{
         OwnerId,
@@ -303,9 +366,23 @@ fn phone_snapshot_keeps_submissions_pending_until_their_own_result() {
     let notice = |id, reply| json!({"kind":"agent_notice","target":{"agent":agent, "notice_id":id},"reply":reply});
     let allow = notice(repository, json!({"repository":"allow"}));
     let submit = notice(question, json!("submit"));
-    let text = format!("agent-answer-{agent}-{question}");
+    let text = format!("agent-answer/{agent}/{question}");
+    let plugins = agents();
+    let management = plugins
+        .client_surfaces()
+        .find(|surface| surface.key() == "agents")
+        .unwrap();
+    assert!(management.permits_edit(&state, &text));
+    assert!(
+        !management.permits_edit(
+            &state,
+            &format!("agent-answer/{agent}/{repository}")
+        )
+    );
+    assert!(!management.permits_edit(&state, &format!("{text}/extra")));
     state.plugin_inputs.entry(text.clone()).or_default().text = "Login".into();
     dispatch(&mut state, submit.clone());
+    assert!(!management.permits_edit(&state, &text));
     dispatch(&mut state, allow.clone());
     let delivery = |state: &RuneShellState, id: NoticeId| {
         let page = agent_page(state);
@@ -337,6 +414,7 @@ fn phone_snapshot_keeps_submissions_pending_until_their_own_result() {
     assert!(state.take_workspace_events().is_empty());
 
     state.apply_host_update(&HostUpdate::Snapshot(Box::new(snapshot)), 3);
+    assert!(!management.permits_edit(&state, &text));
     state.take_workspace_events();
     dispatch(&mut state, allow.clone());
     assert!(state.take_workspace_events().is_empty());

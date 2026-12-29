@@ -10,6 +10,7 @@ use heiko_ui_plugin::{
     },
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use statig::{
     Outcome::{self, Handled, Transition},
     blocking::StateMachine,
@@ -21,6 +22,7 @@ use crate::{
     Agent,
     AgentAction,
     AgentId,
+    NAME,
     ScheduleId,
     Scheduled,
     TimerAction,
@@ -138,7 +140,9 @@ pub(super) enum Action {
     Confirm,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize,
+)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Timer {
     agent: AgentId,
@@ -253,7 +257,8 @@ impl Controls {
         };
         if agent != target.agent
             || self
-                .submission(Target::Timer(target))
+                .requests
+                .get(&Target::Timer(target))
                 .is_some_and(Submission::pending)
         {
             return;
@@ -270,11 +275,14 @@ impl Controls {
         let selection = Selection::of(agent, item, placement);
         if let Some(Confirmed(timer)) =
             self.confirmation.handle(selection, action)
+            && let Some(request) = self.begin(host, Target::Timer(timer))
         {
-            self.send(
-                host,
-                Target::Timer(timer),
-                AgentAction::Unschedule(timer.schedule).for_agent(timer.agent),
+            let cancel =
+                AgentAction::Unschedule(timer.schedule).for_agent(timer.agent);
+            host.emit_plugin_act_with_request(
+                NAME,
+                json!(cancel),
+                Some(request),
             );
         }
     }
@@ -292,7 +300,7 @@ impl Controls {
         {
             return Some(Cancellation::Confirming);
         }
-        let request = self.submission(Target::Timer(Timer {
+        let request = self.requests.get(&Target::Timer(Timer {
             agent,
             schedule: item.id,
         }))?;

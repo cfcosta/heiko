@@ -1,7 +1,11 @@
 //! A question belongs to one agent, even when two inboxes use the same notice ID.
 use heiko_ui_plugin::{
-    agents::work::{CheckoutListing, RepositoryDecision},
+    agents::{
+        Choices,
+        work::{CheckoutListing, RepositoryDecision},
+    },
     client_surface::{
+        ClientActionHost,
         ClientSurfaceHost,
         InputKind,
         InputSlot,
@@ -11,6 +15,7 @@ use heiko_ui_plugin::{
     },
 };
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use super::{
     AgentPage,
@@ -29,7 +34,9 @@ use crate::{
     NoticeKind,
     Overview,
 };
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
 #[serde(deny_unknown_fields)]
 pub(super) struct NoticeTarget {
     agent: AgentId,
@@ -38,7 +45,7 @@ pub(super) struct NoticeTarget {
 
 impl NoticeTarget {
     pub(super) fn input_key(self) -> String {
-        format!("agent-answer-{}-{}", self.agent, self.notice_id)
+        format!("agent-answer/{}/{}", self.agent, self.notice_id)
     }
     fn slot(self) -> String {
         format!(
@@ -51,21 +58,10 @@ impl NoticeTarget {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum NoticeBody<'a> {
-    Note {
-        text: &'a str,
-    },
-    Repository {
-        repo: &'a str,
-        clone_required: bool,
-    },
-    Choices {
-        text: &'a str,
-        choices: &'a [String],
-    },
-    FreeText {
-        text: &'a str,
-        can_submit: bool,
-    },
+    Note { text: &'a str },
+    Repository { repo: &'a str, clone_required: bool },
+    Choices { text: &'a str, choices: &'a Choices },
+    FreeText { text: &'a str, can_submit: bool },
 }
 
 #[derive(Serialize)]
@@ -96,21 +92,34 @@ pub(super) enum Response {
 }
 
 impl NoticeTarget {
-    pub(super) fn resolve(
-        self,
-        host: &dyn ClientSurfaceHost,
-        data: &Overview,
-        page: AgentPage,
-        response: Response,
-    ) -> Option<crate::Act> {
-        let notice = self.notice_id;
-        let kind = &data
-            .notice_agents(page.notice_scope()?)
+    fn from_input(key: &str) -> Option<Self> {
+        let (agent, notice) =
+            key.strip_prefix("agent-answer/")?.split_once('/')?;
+        Some(Self {
+            agent: agent.parse().ok()?,
+            notice_id: notice.parse().ok()?,
+        })
+    }
+
+    fn kind(self, data: &Overview, page: AgentPage) -> Option<&NoticeKind> {
+        data.notice_agents(page.notice_scope()?)
             .find(|a| a.id == self.agent)?
             .notices
             .iter()
-            .find(|n| n.id == notice)?
-            .kind;
+            .find(|n| n.id == self.notice_id)
+            .map(|n| &n.kind)
+    }
+
+    pub(super) fn respond(
+        self,
+        host: &mut dyn ClientActionHost,
+        controls: &mut Controls,
+        data: &Overview,
+        page: AgentPage,
+        response: Response,
+    ) -> Option<()> {
+        let notice = self.notice_id;
+        let kind = self.kind(data, page)?;
         let action = match (kind, response) {
             (
                 NoticeKind::Note | NoticeKind::Reminder { .. },
@@ -133,7 +142,13 @@ impl NoticeTarget {
             },
             _ => return None,
         };
-        Some(action.for_agent(self.agent))
+        let request = controls.begin(host, Target::Notice(self))?;
+        host.emit_plugin_act_with_request(
+            NAME,
+            json!(action.for_agent(self.agent)),
+            Some(request),
+        );
+        Some(())
     }
 
     fn mount(self) -> MountedNativeSlot {
@@ -156,31 +171,22 @@ impl NoticeTarget {
     }
 }
 
-fn editable(host: &dyn ClientSurfaceHost, key: &str) -> Option<bool> {
-    let scope = AgentPage::current(host)?.notice_scope()?;
-    let catalog = host.catalog_plugin_data(NAME)?;
-    let data = catalog.get::<Overview>();
-    let target = data.notice_agents(scope).find_map(|agent| {
-        agent.notices.iter().find_map(|n| {
-            let target = NoticeTarget {
-                agent: agent.id,
-                notice_id: n.id,
-            };
-            (matches!(n.kind, NoticeKind::FreeText)
-                && key == target.input_key())
-            .then_some(target)
-        })
-    })?;
-    let controls: Controls = host.local_ui(NAME, KEY);
-    Some(
-        !controls
-            .submission(Target::Notice(target))
-            .is_some_and(Submission::pending),
-    )
-}
-
 pub(super) fn can_edit(host: &dyn ClientSurfaceHost, key: &str) -> bool {
-    editable(host, key).unwrap_or(false)
+    let Some(target) = NoticeTarget::from_input(key) else {
+        return false;
+    };
+    let Some(page) = AgentPage::current(host) else {
+        return false;
+    };
+    let Some(catalog) = host.catalog_plugin_data(NAME) else {
+        return false;
+    };
+    matches!(target.kind(catalog.get(), page), Some(NoticeKind::FreeText))
+        && !host
+            .local_ui::<Controls>(NAME, KEY)
+            .requests
+            .get(&Target::Notice(target))
+            .is_some_and(Submission::pending)
 }
 
 impl Controls {
@@ -201,7 +207,8 @@ impl Controls {
                     agent: agent.id,
                     notice_id: notice.id,
                 };
-                let delivery = match self.submission(Target::Notice(target)) {
+                let delivery = match self.requests.get(&Target::Notice(target))
+                {
                     Some(save) if save.pending() => NoticeDelivery::Pending,
                     Some(save) if let Some(error) = save.error() => {
                         NoticeDelivery::Failed {
@@ -224,10 +231,9 @@ impl Controls {
                             ),
                         }
                     }
-                    NoticeKind::Choices { choices } => NoticeBody::Choices {
-                        text,
-                        choices: choices.as_slice(),
-                    },
+                    NoticeKind::Choices { choices } => {
+                        NoticeBody::Choices { text, choices }
+                    }
                     NoticeKind::FreeText => {
                         slots.push(target.mount());
                         let can_submit = host

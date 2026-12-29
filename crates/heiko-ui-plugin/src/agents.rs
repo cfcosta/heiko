@@ -337,10 +337,7 @@ impl NoticeKind {
                 false
             }
             Self::FreeText => true,
-            Self::Choices { choices } => choices
-                .as_slice()
-                .iter()
-                .any(|item| item == answer.as_str()),
+            Self::Choices { choices } => choices.0.contains(answer),
         }
     }
 }
@@ -348,37 +345,22 @@ impl NoticeKind {
 /// Nonempty set of answers in the order offered by the agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<String>")]
-pub struct Choices(Vec<String>);
-
-impl Choices {
-    pub fn as_slice(&self) -> &[String] {
-        &self.0
-    }
-}
+pub struct Choices(Vec<MessageText>);
 
 impl TryFrom<Vec<String>> for Choices {
     type Error = String;
 
-    fn try_from(options: Vec<String>) -> Result<Self, String> {
+    fn try_from(options: Vec<String>) -> Result<Self, Self::Error> {
         if options.is_empty() {
             return Err("Offer at least one choice".into());
         }
-        let mut answers = Vec::with_capacity(options.len());
         let mut seen = std::collections::BTreeSet::new();
-        for choice in &options {
-            let choice = choice.trim();
-            if choice.is_empty() {
-                return Err("A choice is empty".into());
-            }
-            if choice.chars().count() > MAX_TEXT {
-                return Err(format!(
-                    "A choice is longer than {MAX_TEXT} characters"
-                ));
-            }
-            if seen.insert(choice) {
-                answers.push(choice.to_owned());
-            }
-        }
+        let answers = options
+            .iter()
+            .map(|choice| choice.trim())
+            .filter(|choice| seen.insert(*choice))
+            .map(MessageText::try_from)
+            .collect::<Result<_, _>>()?;
         Ok(Self(answers))
     }
 }
@@ -388,6 +370,26 @@ mod tests {
     use serde_json::json;
 
     use super::{MAX_TEXT, MessageText, work::Answer};
+
+    #[test]
+    fn offered_answers_share_message_parsing_and_keep_the_first_spelling() {
+        use super::NoticeKind;
+
+        let offered = NoticeKind::question(vec![
+            " yes ".into(),
+            "no".into(),
+            "yes".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(&offered).unwrap()["choices"],
+            json!(["yes", "no"])
+        );
+        assert!(offered.accepts(&MessageText::try_from("yes").unwrap()));
+        assert!(!offered.accepts(&MessageText::try_from("maybe").unwrap()));
+        assert!(NoticeKind::question(vec!["  ".into()]).is_err());
+        assert!(NoticeKind::question(vec!["💬".repeat(MAX_TEXT + 1)]).is_err());
+    }
 
     #[test]
     fn message_text_trims_then_counts_characters_and_keeps_the_string_wire_format()

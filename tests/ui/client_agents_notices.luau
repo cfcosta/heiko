@@ -185,7 +185,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			assert(type(gamma_req) == "string" and #gamma_req > 0, "expected request id for gamma dismiss")
 
 			-- 3. Type into beta's free-text input, submit, then reject -> draft & error retained.
-			app:click("agent-answer-" .. fixtures.actor("beta") .. "-" .. question)
+			app:click("agent-answer/" .. fixtures.actor("beta") .. "/" .. question)
 			app:type("Hold until canary passes")
 			app:take_events()
 			local answer_btn = find_notice_button(app, "beta", "Answer", min_x)
@@ -266,7 +266,7 @@ t.screen("client_agents_notices preserves draft across notice reordering without
 	require_client_root(app)
 
 	-- Edit beta's draft while beta is second.
-	app:click("agent-answer-" .. fixtures.actor("beta") .. "-" .. shared)
+	app:click("agent-answer/" .. fixtures.actor("beta") .. "/" .. shared)
 	app:type("Beta draft")
 	app:take_events()
 
