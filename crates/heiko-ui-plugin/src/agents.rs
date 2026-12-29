@@ -91,6 +91,7 @@ pub enum Command {
         to: AgentName,
         key: work::RequestKey,
         brief: work::Brief,
+        app: Option<apps::Target>,
     },
     Receipt {
         key: work::RequestKey,

@@ -17,13 +17,14 @@ use heiko_ui_plugin::{
             AppId,
             Edition,
             Export,
+            Label,
             Publish,
             Sheet,
             Submit,
             Target,
             View,
         },
-        authored::{Application, Entry},
+        authored::{Application, Entry, Files},
     },
     luau::{CompiledPackage, MANIFEST},
 };
@@ -179,23 +180,32 @@ impl<'a> Runtime<'a> {
     }
 }
 
-/// Both preview and publication use a fully tested program rendered
-/// with the same data. Only installation can issue a live target.
-struct Candidate {
-    owner: AgentId,
-    id: AppId,
-    base: Option<(Edition, Revision)>,
+/// This is the entire capability issued with an app handoff. There is
+/// no record data, rendered view, owner credential or write handle.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SharedApp {
+    pub(crate) target: Target,
+    installation: Edition,
+    code: Revision,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Proposal {
+    code: Revision,
+    pub(crate) summary: Label,
+}
+
+/// A trial always runs on a copy and cannot switch the live target.
+struct Trial {
     package: Package<Passed>,
     data: Data,
     view: View,
 }
 
-impl Candidate {
-    async fn prepare(
+impl Trial {
+    async fn run(
         registry: &Registry,
-        owner: AgentId,
-        id: AppId,
-        old: Option<Installed>,
+        data: Option<Data>,
         source: Package<Source>,
     ) -> anyhow::Result<Self> {
         let package = source
@@ -206,23 +216,19 @@ impl Candidate {
             .await
             .map_err(rejected)?;
         let runtime = Runtime::new(registry, package.stage.code.as_ref());
-        let (base, data) = match old {
-            Some(app) => (Some((app.edition, app.code)), app.data),
-            None => (
-                None,
+        let data = match data {
+            Some(data) => data,
+            None => {
                 runtime
                     .data(
                         r#"return require("app").init(input.ctx)"#,
                         Value::Null,
                     )
-                    .await?,
-            ),
+                    .await?
+            }
         };
         let view = runtime.render(&data).await?;
         Ok(Self {
-            owner,
-            id,
-            base,
             package,
             data,
             view,
@@ -232,12 +238,40 @@ impl Candidate {
     fn preview(&self) -> Value {
         json!({"view": self.view, "tests": self.package.stage.tests})
     }
+}
+
+/// Only an owner's candidate has the identity and base to publish.
+struct Candidate {
+    owner: AgentId,
+    id: AppId,
+    base: Option<(Edition, Revision)>,
+    trial: Trial,
+}
+
+impl Candidate {
+    async fn prepare(
+        registry: &Registry,
+        owner: AgentId,
+        id: AppId,
+        old: Option<Installed>,
+        source: Package<Source>,
+    ) -> anyhow::Result<Self> {
+        let (base, data) =
+            old.map(|app| ((app.edition, app.code), app.data)).unzip();
+        let trial = Trial::run(registry, data, source).await?;
+        Ok(Self {
+            owner,
+            id,
+            base,
+            trial,
+        })
+    }
 
     async fn install(self, registry: &Registry) -> anyhow::Result<App> {
         let (base, previous) = self.base.unzip();
-        let code = self.package.revision();
+        let code = self.trial.package.revision();
         ensure!(previous != Some(code), "This program is already installed");
-        self.package.save(registry).await?;
+        self.trial.package.save(registry).await?;
         registry
             .publish(
                 self.owner,
@@ -248,8 +282,8 @@ impl Candidate {
                     previous,
                     edition: Edition::fresh(),
                     installation: Edition::fresh(),
-                    data: self.data,
-                    view: self.view,
+                    data: self.trial.data,
+                    view: self.trial.view,
                 },
             )
             .await
@@ -257,38 +291,88 @@ impl Candidate {
 }
 
 impl Registry {
-    pub(crate) async fn app_command(
+    pub(crate) async fn preview_app(
         &self,
         owner: AgentId,
-        request: heiko_ui_plugin::agents::apps::Command,
+        request: Publish,
     ) -> anyhow::Result<Value> {
-        use heiko_ui_plugin::agents::apps::Command;
-        let response = match request {
-            Command::List {} => {
-                let apps = self.apps(owner).await?;
-                return Ok(Value::Array(
-                    apps.into_iter()
-                        .map(|app| {
-                            json!({
-                                "target": app.target,
-                                "title": app.view.title(),
-                                "can_revert": app.can_revert,
-                            })
-                        })
-                        .collect(),
-                ));
-            }
-            Command::Read { app } => return self.read_app(owner, &app).await,
-            Command::Test(request) => {
-                return Ok(self.candidate(owner, request).await?.preview());
-            }
-            Command::Publish(publish) => {
-                self.publish_app(owner, publish).await?
-            }
-            Command::Press(submit) => self.submit_app(owner, submit).await?,
-            Command::Revert(target) => self.revert_app(owner, target).await?,
+        Ok(self.candidate(owner, request).await?.trial.preview())
+    }
+
+    pub(crate) async fn share_app(
+        &self,
+        owner: AgentId,
+        target: Target,
+    ) -> anyhow::Result<SharedApp> {
+        let app = self.selected(owner, &target).await?;
+        Ok(SharedApp {
+            target,
+            installation: app.installation,
+            code: app.code,
+        })
+    }
+
+    async fn modules(&self, code: Revision) -> anyhow::Result<Source> {
+        let mut files = Package::open(self, code).await?.stage;
+        files.remove(MANIFEST);
+        Ok(files)
+    }
+
+    pub(crate) async fn checkout(
+        &self,
+        share: &SharedApp,
+    ) -> anyhow::Result<Value> {
+        let files = self.modules(share.code).await?;
+        Ok(json!({"app":share.target.app, "files":files}))
+    }
+
+    /// A teammate may test a program only with fresh data. The owner
+    /// must choose to preview it against real records, then publish it.
+    pub(crate) async fn propose(
+        &self,
+        share: &SharedApp,
+        files: Files<Application>,
+        summary: Label,
+    ) -> anyhow::Result<Proposal> {
+        let id = &share.target.app;
+        let source = Package::new(files.package(id.as_str()))?;
+        ensure!(
+            source.revision() != share.code,
+            "The proposed code is unchanged"
+        );
+        let trial = Trial::run(self, None, source).await?;
+        trial.package.save(self).await?;
+        Ok(Proposal {
+            code: trial.package.revision(),
+            summary,
+        })
+    }
+
+    pub(crate) async fn review(
+        &self,
+        owner: AgentId,
+        share: &SharedApp,
+        proposal: &Proposal,
+    ) -> anyhow::Result<Value> {
+        let app = &share.target.app;
+        let current = self
+            .current(owner, app)
+            .await?
+            .context("The shared app is gone")?;
+        let files = self.modules(proposal.code).await?;
+        // Keep intervening record edits. A code change requires a new
+        // comparison even when the original program was later restored.
+        let outdated = current.installation != share.installation;
+        let base = if outdated {
+            share.target.version
+        } else {
+            current.edition
         };
-        Ok(json!(response))
+        Ok(json!({
+            "summary":proposal.summary,
+            "outdated":outdated,
+            "change":{"app":app,"base":base,"files":files},
+        }))
     }
 
     pub async fn apps(&self, owner: AgentId) -> anyhow::Result<Vec<App>> {
@@ -331,8 +415,7 @@ impl Registry {
         id: &AppId,
     ) -> anyhow::Result<Value> {
         let app = self.current(owner, id).await?.context("Unknown app")?;
-        let mut files = Package::open(self, app.code).await?.stage;
-        files.remove(MANIFEST);
+        let files = self.modules(app.code).await?;
         Ok(json!({"app":app.public(id),"files":files,"data":app.data}))
     }
 

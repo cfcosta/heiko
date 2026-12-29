@@ -34,6 +34,7 @@ const DESCRIBE_LIMIT: Duration = Duration::from_secs(2);
 pub const VERSION_TRIGGER: &str = crate::ENTRY;
 
 mod apps;
+pub(crate) use apps::{Proposal, SharedApp};
 mod program;
 use program::{Change, Edit, History};
 mod package;

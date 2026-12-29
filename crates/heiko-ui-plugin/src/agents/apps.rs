@@ -21,7 +21,20 @@ use super::authored::{Application, Files};
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     List {},
-    Read { app: AppId },
+    Read {
+        app: AppId,
+    },
+    Checkout {
+        request: super::work::Request,
+    },
+    Propose {
+        request: super::work::Request,
+        files: Files<Application>,
+        summary: Label,
+    },
+    Review {
+        key: super::work::RequestKey,
+    },
     Test(Publish),
     Publish(Publish),
     Press(Submit),

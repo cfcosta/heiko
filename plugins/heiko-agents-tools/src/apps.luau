@@ -10,6 +10,7 @@ local candidate = object({ app = id, base = version, files = strings }, { "app",
 local index = { type = "integer", minimum = 1 }
 
 local text = { type = "string" }
+local request = object({ sender = text, key = author.key }, { "sender", "key" })
 local files = object({ app = id, files = strings }, { "app", "files" })
 local published = object({
 	target = target,
@@ -67,6 +68,18 @@ end)
 }
 
 return {
+	target = target,
+	checkout = command("checkout",
+		"Load the app source and tests shared by a teammate. Pass the request from your handoff event. No private records are included.",
+		object({ request = request }, { "request" }), files),
+	propose = command("propose",
+		"Test your revised files with fresh data and send one proposal back on an app handoff. Only the owner can publish it.",
+		object({ request = request, files = strings, summary = text }, { "request", "files", "summary" }),
+		object({ submitted = {type="boolean"} }, { "submitted" })),
+	review = command("review",
+		"Read the proposal for an app handoff you sent. Inspect change.files. If outdated is false, preview change using app_test before publishing.",
+		object({ key = author.key }, { "key" }),
+		object({ summary = text, outdated = {type="boolean"}, change = candidate }, { "summary", "outdated", "change" })),
 	guide = {
 		description = "Learn to build an interactive Luau app for this agent. Includes a working example and a test.",
 		parameters = empty,

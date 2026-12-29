@@ -743,12 +743,6 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
 // and its board untouched, then replay the request.
 #[test]
 fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
-    use heiko_luau_plugins::{
-        built_in,
-        names::ISSUES,
-        registry::Registry,
-        runtime::load,
-    };
     use heiko_ui_plugin::agents::{AgentsControl, Command};
     let f = Fixture::new();
     let from = f.id("digest");
@@ -765,18 +759,7 @@ fn a_restored_outbox_cannot_redirect_or_repeat_a_handoff() {
     };
     let control = f.agents.downgrade();
     let call = |cmd| block_on_io(control.call(actor, cmd));
-    let loaded =
-        block_on_io(load(ISSUES, built_in::files(ISSUES).unwrap())).unwrap();
-    let registry = Registry::at(
-        f.home.path().join("plugins"),
-        f.home.path().join("disabled"),
-        || {},
-        heiko_luau_plugins::registry::Setup {
-            built_in: vec![loaded],
-            ..Default::default()
-        },
-    );
-    block_on_io(registry.load_built_in());
+    let registry = common::issue_tracker(f.home.path());
     assert!(f.host.tracker.set(registry.tracker()).is_ok());
     f.act(Act::Pause { agent: to }).unwrap();
     let first = call(command("Fix login")).unwrap();

@@ -278,3 +278,29 @@ mod host {
 
 #[cfg(feature = "host")]
 pub use host::*;
+
+#[cfg(feature = "host")]
+pub fn issue_tracker(
+    home: &std::path::Path,
+) -> heiko_luau_plugins::registry::Registry {
+    use heiko_luau_plugins::{
+        built_in,
+        names::ISSUES,
+        registry::Registry,
+        runtime::load,
+    };
+    use heiko_testing::block_on_io;
+    let loaded =
+        block_on_io(load(ISSUES, built_in::files(ISSUES).unwrap())).unwrap();
+    let registry = Registry::at(
+        home.join("plugins"),
+        home.join("disabled"),
+        || {},
+        heiko_luau_plugins::registry::Setup {
+            built_in: vec![loaded],
+            ..Default::default()
+        },
+    );
+    block_on_io(registry.load_built_in());
+    registry
+}

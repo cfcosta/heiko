@@ -51,6 +51,23 @@ Publish the complete file set. For an edit, pass `base = current.app.target.vers
 
 Restore the previous program with `tools.app_revert(current.app.target)`. It must still render the current records. Tell the person what changed and where to use it.
 
+## Work with a teammate
+
+Use a handoff when another named agent should own a change. Read the source and tests first. Make sure they contain no private records or credentials. Include only the necessary brief. The optional `app` field shares that exact revision’s modules and tests with the assignee when their issue is filed. It gives them no access to app records.
+
+```luau
+local current = tools.app_read({app = "notes"})
+return tools.agent_handoff({
+    to = "atlas", key = "export-notes",
+    brief = {title = "Export notes as CSV", criteria = {"One row per note"}},
+    app = current.app.target,
+})
+```
+
+As the assignee, read the local issue. Pass the event’s `request` to `tools.app_checkout({request = request})`. Edit the returned `files` in memory. Include a test using invented data. Submit one proposal using `tools.app_propose({request = request, files = files, summary = "Export one note per row"})`. It runs against fresh data. The owner gets a proposal event. An identical retry is safe.
+
+As the owner, inspect `tools.app_review({key = "export-notes"})`. Check the code, criteria and tests. When `outdated` is true, the program changed after the handoff. Reconcile the files with the latest version. Otherwise preview `review.change` with `tools.app_test`. This uses a copy of the latest records, including edits made during the handoff. Publish the reviewed change with `tools.app_publish(review.change)` when ready.
+
 ## Worked example
 
 The customers example includes a customer list, sales pipeline, and daily follow-ups. Load it from the skill in Codemode. Read the modules and tests, then adapt them to the workflow the person requested.

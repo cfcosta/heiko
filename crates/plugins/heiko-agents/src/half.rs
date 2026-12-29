@@ -152,8 +152,7 @@ impl Agents {
                 .await
                 .map_err(|e| format!("{e:#}"))?,
             Command::App(request) => self
-                .registry()
-                .app_command(agent, request)
+                .app_command(actor, request)
                 .await
                 .map_err(|e| format!("{e:#}"))?,
             Command::Notify { text } => {
@@ -176,9 +175,14 @@ impl Agents {
                 self.send(actor, to.as_str(), &text).await?;
                 json!({"ok":true})
             }
-            Command::Handoff { to, key, brief } => {
+            Command::Handoff {
+                to,
+                key,
+                brief,
+                app,
+            } => {
                 json!(
-                    self.handoff(actor, to.as_str(), key, brief)
+                    self.handoff(actor, to.as_str(), key, brief, app)
                         .await
                         .map_err(|e| format!("{e:#}"))?
                 )

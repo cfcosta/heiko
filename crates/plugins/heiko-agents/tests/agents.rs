@@ -185,6 +185,8 @@ struct Host {
     /// What each tool answers next, in turn; none is a failure.
     answers: Mutex<BTreeMap<String, VecDeque<Result<Value, String>>>>,
     delay_next_call: Mutex<Option<Arc<Delay>>>,
+    tracker:
+        std::sync::OnceLock<Arc<dyn heiko_ui_plugin::agents::work::Tracker>>,
     /// The tools called outside a run: where, which, with what.
     called: Mutex<Vec<(heiko_agents::AgentId, String, Value)>>,
     /// The artifact grants stored, by run.
@@ -205,6 +207,10 @@ impl Host {
 }
 
 impl Env for Host {
+    fn tracker(&self) -> Option<&dyn heiko_ui_plugin::agents::work::Tracker> {
+        self.tracker.get().map(AsRef::as_ref)
+    }
+
     fn defaults(&self) -> Settings {
         self.defaults.lock().unwrap().clone()
     }
@@ -2532,6 +2538,120 @@ return {
     assert_ne!(first.target, next.target);
     assert_eq!(first.installation, next.installation);
     assert!(f.turns().is_empty());
+}
+
+#[test]
+fn a_teammate_can_propose_an_export_but_only_the_owner_can_apply_it() {
+    let mut f = Fixture::with(QUIET);
+    let tracker = common::issue_tracker(f._home.path());
+    assert!(f.host.tracker.set(tracker.tracker()).is_ok());
+    for name in ["atlas", "fern"] {
+        block_on_io(f.agents.roster().create(
+            name.to_owned().try_into().unwrap(),
+            "Build apps".to_owned().try_into().unwrap(),
+            Default::default(),
+            Settings::default(),
+        ))
+        .unwrap();
+    }
+    let start = r#"
+local app = tools.app_publish(tools.app_guide({}).example)
+local current = tools.app_press({target=app.target, page=1, button=1, fields={note="Only the owner sees this"}})
+local request = {to="atlas", key="export", brief={title="Export notes as CSV"}, app=current.target}
+assert(tools.agent_handoff(request).status.kind == "queued")
+local next = tools.app_press({target=current.target, page=1, button=1, fields={note="Edited during handoff"}})
+assert(tools.agent_handoff(request).status.kind == "queued")
+return next.target
+"#;
+    let target: Value = script(&f, "greet", start);
+    let guessed = json!({"request":{"sender":f.id(),"key":"export"}});
+    assert!(call_as(&f, "atlas", "app_checkout", guessed.clone()).is_err());
+    f.tick();
+    f.clock.advance(30);
+    f.tick();
+    let turns = f.turns();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].actor.id, f.agents.identity("atlas").unwrap().id);
+    let offer: Value = serde_json::from_str(&heard(&turns[0])[0].1).unwrap();
+    assert_eq!(offer["app"], "notes");
+    assert_eq!(offer["request"], guessed["request"]);
+    assert!(offer["issue"].is_string());
+    assert!(call_as(&f, "fern", "app_checkout", guessed.clone()).is_err());
+    assert!(call_as(&f, "atlas", "app_read", json!({"app":"notes"})).is_err());
+    let propose = format!(
+        "local request = json.decode({})\n",
+        json!(offer["request"].to_string())
+    ) + r#"
+local shared = tools.app_checkout({request=request})
+assert(shared.data == nil and shared.view == nil and shared.app == "notes")
+assert(not json.encode(shared):find("Only the owner"))
+local files = shared.files
+files["src/app.luau"] = "local app = (function()\n" .. files["src/app.luau"] .. [==[
+end)()
+local ui = require("heiko").ui
+local original = app.view
+function app.view(data)
+    local view = original(data)
+    local page = view.pages[1]
+    page.body = ui.stack({page.body,ui.csv("Export CSV","all")})
+    return view
+end
+function app.export(data)
+    local rows = array({})
+    for _,note in data.notes do table.insert(rows,{note}) end
+    return {columns={"Note"},rows=rows}
+end
+return app
+]==]
+files["tests/export.luau"] = [==[
+local t = require("heiko").test
+t.case("each note is a row",function()
+    local sheet = require("app").export({notes={"a","b"}})
+    t.equal(#sheet.rows,2)
+end)
+]==]
+local args = {request=request,files=files,summary="Save all notes as CSV"}
+assert(tools.app_propose(args).submitted)
+assert(tools.app_propose(args).submitted)
+return {installed=#tools.app_list({})}
+"#;
+    let result: Value = script(&f, "atlas", &propose);
+    assert_eq!(result, json!({"installed":0}));
+    f.agents = f.restarted();
+    let owner = block_on_io(f.agents.overview());
+    let owner = owner.owner(f.id().scope()).unwrap();
+    assert_eq!(owner.queued, 1, "retry must not duplicate a proposal");
+    assert_eq!(json!(owner.apps[0].target), target);
+    assert!(owner.apps[0].view.pages()[0].downloads().next().is_none());
+    assert!(
+        call_as(&f, "atlas", "app_review", json!({"key":"export"})).is_err()
+    );
+    let review = r#"
+local receipt = tools.agent_receipt({key="export"})
+assert(receipt.proposal == "Save all notes as CSV" and receipt.status.kind == "filed")
+local review = tools.app_review({key="export"})
+assert(not review.outdated)
+local trial = tools.app_test(review.change)
+assert(#trial.tests == 2)
+assert(json.encode(trial.view):find("Edited during handoff"))
+local installed = tools.app_publish(review.change)
+assert(tools.app_review({key="export"}).outdated)
+return installed.target
+"#;
+    let installed: heiko_agents::apps::Target = script(&f, "greet", review);
+    let sheet = block_on_io(f.agents.registry().export_app(
+        f.id(),
+        heiko_agents::apps::Export {
+            target: installed,
+            page: 1.try_into().unwrap(),
+            download: 1.try_into().unwrap(),
+        },
+    ))
+    .unwrap();
+    assert_eq!(
+        sheet.csv(),
+        "\"Note\"\r\n\"Only the owner sees this\"\r\n\"Edited during handoff\"\r\n"
+    );
 }
 
 #[test]

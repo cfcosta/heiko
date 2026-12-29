@@ -16,11 +16,13 @@ local function require_string(args, key)
 	return val
 end
 
-local KEY = {
-	type = "string",
-	description = "A stable key for one piece of work. Use the same key on retries.",
-	pattern = "^[a-zA-Z0-9_.-]{1,96}$",
-}
+local author = require("author")
+local KEY = author.key
+local RECEIPT = author.object({
+	recipient = { type = "string" },
+	status = { type = "object" },
+	proposal = { type = "string" },
+}, { "recipient", "status" })
 
 local apps = require("apps")
 local program = require("program")
@@ -39,6 +41,9 @@ return heiko.plugin({
 		app_list = apps.list,
 		app_read = apps.read,
 		app_test = apps.test,
+		app_checkout = apps.checkout,
+		app_propose = apps.propose,
+		app_review = apps.review,
 		app_publish = apps.publish,
 		app_press = apps.press,
 		app_revert = apps.revert,
@@ -142,12 +147,15 @@ return heiko.plugin({
 		agent_handoff = {
 			description = "Send a named agent work for its local tracker. Share only the brief "
 				.. "and criteria you intend to send. Reusing a key for different work fails. "
+				.. "Optionally attach app.target to share only that app's code and tests for a proposal. "
 				.. "Use agent_receipt to check which local issue it received.",
+			output_schema = RECEIPT,
 			parameters = {
 				type = "object",
 				properties = {
 					to = { type = "string", description = "Recipient's name." },
 					key = KEY,
+					app = apps.target,
 					brief = {
 						type = "object",
 						properties = {
@@ -168,6 +176,7 @@ return heiko.plugin({
 		},
 
 		agent_receipt = {
+			output_schema = RECEIPT,
 			description = "Look up your own handoff by key. Filed means the recipient has a local issue. It can still be unfinished.",
 			parameters = {
 				type = "object",

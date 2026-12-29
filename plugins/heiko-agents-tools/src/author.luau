@@ -24,6 +24,10 @@ return {
     object=object,
     empty=object({},array({})),
     files={type="object",additionalProperties={type="string"}},
+    key={
+        type="string", pattern="^[a-zA-Z0-9_.-]{1,96}$",
+        description="A stable key for one piece of work. Use the same key on retries.",
+    },
     version={type="string",description="The exact version returned by the host."},
     commands=commands,
 }

@@ -57,6 +57,7 @@ use crate::{
 pub(crate) mod scheduled;
 pub(crate) mod talk;
 
+mod apps;
 mod jobs;
 pub(crate) mod outbox;
 mod resources;

@@ -83,6 +83,8 @@ return tools.agent_handoff({
 })
 ```
 
+For changes to your own app, the `heiko-apps` skill covers sharing source and tests, proposing changes and reviewing them before publication.
+
 Reuse the same key for a retry. `tools.agent_receipt({key = "export-contacts"})` can confirm a local issue was filed. Check the outcome separately. Keep private records and credentials out of the brief.
 
 Call `pending_asks` before repeating a question or note. Use `ask` for a decision only the person can make and `notify` for an update they need. An answer arrives later. Finish independent work and end the session while you wait.
