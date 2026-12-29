@@ -892,7 +892,12 @@ impl Live {
         if let Some(tools) =
             input.and_then(|i| i.transcript.as_ref().map(|n| &n.tools))
         {
-            tools.reconcile(state, inst, &mut self.mounts.transcript_tools);
+            tools.reconcile(
+                state,
+                inst,
+                &mut self.mounts.transcript_tools,
+                &rendered_mounts,
+            );
         } else {
             self.mounts.transcript_tools.clear();
         }

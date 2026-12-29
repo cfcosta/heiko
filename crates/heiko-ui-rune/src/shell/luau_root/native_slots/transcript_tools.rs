@@ -1,7 +1,7 @@
 // Native projection and scoped plugin mounts for transcript tool steps while
 // retaining plugin ownership of `points::CARD`, `points::CARD_BADGE`,
 // `points::CARD_BODY`, and `points::CARD_STAT`.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::{
@@ -499,27 +499,36 @@ impl TranscriptTools {
         state: &RuneShellState,
         installation: u64,
         mounts: &mut Mounts,
+        rendered: &BTreeSet<MountId>,
     ) {
-        mounts.plugins.retain(|slot_name, mounted| {
-            self.slots
-                .get(slot_name)
-                .and_then(ToolSlot::plugin_owner)
-                .is_some_and(|owner| mounted.matches(&self.scope, owner))
-        });
-        for (slot_name, slot) in &self.slots {
+        // A specialized card can replace a generic tool even in the same run.
+        // Only mounts used by the installed frame may keep outstanding fetches.
+        let mut previous = std::mem::take(&mut mounts.plugins);
+        for (name, slot) in &self.slots {
             let Some(owner) = slot.plugin_owner() else {
                 continue;
             };
-            if !mounts.plugins.contains_key(slot_name)
-                && let Some(mounted) = scoped_plugin::Mounted::new(
-                    state,
-                    self.scope.clone(),
-                    owner,
-                    installation,
-                    FETCH_PREFIX,
-                )
+            if !mounts
+                .slot_ids
+                .get(name)
+                .is_some_and(|id| rendered.contains(id))
             {
-                mounts.plugins.insert(slot_name.clone(), mounted);
+                continue;
+            }
+            let mounted = previous
+                .remove(name)
+                .filter(|m| m.matches(&self.scope, owner))
+                .or_else(|| {
+                    scoped_plugin::Mounted::new(
+                        state,
+                        self.scope.clone(),
+                        owner,
+                        installation,
+                        FETCH_PREFIX,
+                    )
+                });
+            if let Some(mounted) = mounted {
+                mounts.plugins.insert(name.clone(), mounted);
             }
         }
     }
@@ -1295,4 +1304,39 @@ mod tests {
         let (row, _) = project(&state, &card);
         assert!(!row.has_body && row.action_slot.is_none());
     }
+}
+
+#[test]
+fn hidden_tool_cannot_receive_a_late_reply_after_remount() {
+    let state = RuneShellState::default();
+    let scope = state.with_workspace(|ws| {
+        scoped_plugin::Scope::new(&state, ws.route().clone(), ws.owner)
+    });
+    let mut tools = TranscriptTools::new(scope, RunId("review".into()));
+    let slot = "native/tool-action/check";
+    tools.slots.insert(
+        slot.into(),
+        ToolSlot::PluginNode {
+            dom_suffix: "action".into(),
+            owner: "checks",
+            node: Node::text("Status"),
+        },
+    );
+    let mut mounts = Mounts::default();
+    mounts.sync_slots(Some(&tools));
+    let visible = BTreeSet::from([*mounts.slot_ids.get(slot).unwrap()]);
+    tools.reconcile(&state, 1, &mut mounts, &visible);
+    let key = format!("{}result", mounts.plugins[slot].key());
+    state
+        .fetched_trees
+        .lock()
+        .unwrap()
+        .insert(("checks".into(), key.clone()), None);
+    tools.reconcile(&state, 1, &mut mounts, &visible);
+    assert!(mounts.accepts(&state, "checks", &key));
+    tools.reconcile(&state, 1, &mut mounts, &BTreeSet::new());
+    assert!(!mounts.accepts(&state, "checks", &key));
+    assert!(state.fetched_trees.lock().unwrap().is_empty());
+    tools.reconcile(&state, 1, &mut mounts, &visible);
+    assert!(!key.starts_with(mounts.plugins[slot].key()));
 }
