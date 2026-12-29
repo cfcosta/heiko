@@ -24,7 +24,6 @@ use heiko_ui_plugin::{
         AccountClientCache,
         DEFAULT_REASONING_EFFORTS,
         Lapse,
-        MODEL_CACHE_FILE,
         ModelCatalogCache,
         ModelOption,
         ModelTier,
@@ -156,7 +155,7 @@ async fn sign_in(
                                     provider.account_async().await.as_ref()
                                         == Some(&signed_in.account);
                                 provider.catalog.apply_synced(
-                                    signed_in.account.as_str(),
+                                    &signed_in.account,
                                     live,
                                     still_active,
                                 );
@@ -241,9 +240,7 @@ impl OAuthBackend for ChatGptBackend {
 
     fn build_provider(cx: &ScopedHostCx) -> Plan {
         let config = cx.config_dir().map(ToOwned::to_owned);
-        let cache_path = config
-            .as_ref()
-            .map(|c| c.join("chatgpt").join(MODEL_CACHE_FILE));
+        let cache_path = config.as_ref().map(|c| c.join("chatgpt"));
         Plan {
             config,
             runtime: cx.runtime.clone(),
@@ -369,7 +366,7 @@ impl Provider for Plan {
         let Some(account) = self.account() else {
             return Vec::new();
         };
-        self.catalog.models_for(account.as_str(), plan_models)
+        self.catalog.models_for(&account, plan_models)
     }
 
     fn stopped(&self) -> Option<Stopped> {
@@ -398,7 +395,7 @@ impl Provider for Plan {
                 &self.catalog,
                 "ChatGPT",
                 "ChatGPT returned no listed models",
-                account.as_str(),
+                &account,
                 async {
                     Ok::<_, ChatGptError>(
                         chatgpt

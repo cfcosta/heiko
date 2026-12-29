@@ -28,7 +28,6 @@ use heiko_ui_plugin::{
         AccountClientCache,
         DEFAULT_REASONING_EFFORTS,
         Lapse,
-        MODEL_CACHE_FILE,
         ModelCatalogCache,
         ModelOption,
         ModelTier,
@@ -192,9 +191,7 @@ pub struct Plan {
 
 impl Plan {
     fn new(config: Option<PathBuf>) -> Self {
-        let cache_path = config
-            .as_ref()
-            .map(|c| c.join("openrouter").join(MODEL_CACHE_FILE));
+        let cache_path = config.as_ref().map(|c| c.join("openrouter"));
         Self {
             config,
             client: AccountClientCache::new(),
@@ -274,7 +271,7 @@ impl Provider for Plan {
         let Some(account) = self.account() else {
             return Vec::new();
         };
-        self.catalog.models_for(account.as_str(), plan_models)
+        self.catalog.models_for(&account, plan_models)
     }
 
     fn stopped(&self) -> Option<Stopped> {
@@ -302,7 +299,7 @@ impl Provider for Plan {
                 &self.catalog,
                 "OpenRouter",
                 "OpenRouter returned no matching curated or saved models",
-                account.as_str(),
+                &account,
                 async {
                     auth.models(&account).await.map(|listed| {
                         filter_live_openrouter_models(&listed, saved_model_ids)

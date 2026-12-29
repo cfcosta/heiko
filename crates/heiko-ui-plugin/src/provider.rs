@@ -118,23 +118,18 @@ pub struct ModelOption {
     pub reasoning: bool,
     /// The efforts it takes, lowest first: none when it does not reason.
     #[n(4)]
-    #[serde(default)]
     pub efforts: Vec<ReasoningEffort>,
     /// Faster generation speeds advertised by this provider for the model.
     #[n(5)]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub speeds: Vec<Speed>,
     /// Plugin id of the provider offering this model (e.g. `heiko-chatgpt`).
     #[n(6)]
-    #[serde(default)]
     pub provider: String,
     /// Human-readable plan label (e.g. `ChatGPT plan`, `Google AI`).
     #[n(7)]
-    #[serde(default)]
     pub provider_label: String,
     /// Provider-neutral capability tier, for plugins selecting auxiliary models.
     #[n(8)]
-    #[serde(default)]
     pub tier: Option<ModelTier>,
 }
 
@@ -944,7 +939,7 @@ pub async fn sync_account_models<FetchFut, ActiveFut, E>(
     catalog: &ModelCatalogCache,
     provider_name: &str,
     empty_error: &str,
-    account_id: &str,
+    account_id: &AccountId,
     fetch: FetchFut,
     is_still_active: impl FnOnce() -> ActiveFut,
 ) -> Result<bool, String>
@@ -974,12 +969,7 @@ pub type Lapse<'a> =
 pub type SyncModels<'a> =
     Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'a>>;
 
-pub use crate::model_cache::{
-    CachedAccountModels,
-    DiskModelCache,
-    MODEL_CACHE_FILE,
-    ModelCatalogCache,
-};
+pub use crate::model_cache::ModelCatalogCache;
 
 /// A provider the person set up that cannot run now: why, in its own
 /// words, and the models it offers once it can. The Models screen lists
