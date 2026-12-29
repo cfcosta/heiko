@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id!: String\", owner, checkout, agent, model, completion,\n                      input_tokens, output_tokens, cost_usd, turns,\n                      title, publication, created_at\n               FROM runs WHERE id = ?1",
+  "query": "SELECT id AS \"id!: String\", origin, agent, model, completion,\n                      input_tokens, output_tokens, cost_usd, turns,\n                      title, publication, created_at\n               FROM runs WHERE origin IS NOT NULL\n               ORDER BY updated_at DESC, id DESC\n               LIMIT ?1",
   "describe": {
     "columns": [
       {
@@ -15,30 +15,19 @@
         }
       },
       {
-        "name": "owner",
+        "name": "origin",
         "ordinal": 1,
         "type_info": "Text",
         "origin": {
           "Table": {
             "table": "runs",
-            "name": "owner"
-          }
-        }
-      },
-      {
-        "name": "checkout",
-        "ordinal": 2,
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "runs",
-            "name": "checkout"
+            "name": "origin"
           }
         }
       },
       {
         "name": "agent",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +38,7 @@
       },
       {
         "name": "model",
-        "ordinal": 4,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -60,7 +49,7 @@
       },
       {
         "name": "completion",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -71,7 +60,7 @@
       },
       {
         "name": "input_tokens",
-        "ordinal": 6,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -82,7 +71,7 @@
       },
       {
         "name": "output_tokens",
-        "ordinal": 7,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -93,7 +82,7 @@
       },
       {
         "name": "cost_usd",
-        "ordinal": 8,
+        "ordinal": 7,
         "type_info": "Float",
         "origin": {
           "Table": {
@@ -104,7 +93,7 @@
       },
       {
         "name": "turns",
-        "ordinal": 9,
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -115,7 +104,7 @@
       },
       {
         "name": "title",
-        "ordinal": 10,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +115,7 @@
       },
       {
         "name": "publication",
-        "ordinal": 11,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -137,7 +126,7 @@
       },
       {
         "name": "created_at",
-        "ordinal": 12,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -153,7 +142,6 @@
     "nullable": [
       false,
       true,
-      true,
       false,
       false,
       true,
@@ -166,5 +154,5 @@
       false
     ]
   },
-  "hash": "bf62010864b829495d39d62bc47be9537d7c567cab5ec7872771668b24720ec4"
+  "hash": "1ff2f8a8a11241cee8e10d85ef171f40f4cacf638d53120b9f9622c590e34267"
 }

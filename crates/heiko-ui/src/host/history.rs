@@ -105,8 +105,8 @@ pub(super) async fn stored_view(
         Some(stop) => view.finish_stored(stop, record.cost_usd, plugin_cost),
         None => view.interrupted_stored(record.cost_usd, plugin_cost),
     }
-    view.owner = start.origin.owner;
-    view.checkout = start.origin.checkout;
+    view.owner = start.origin.owner();
+    view.checkout = start.origin.checkout().cloned();
     view.issue = start.issue.map(Into::into);
     if let Some(plan) = start.plan {
         view.set_base_plan(&plan);
@@ -211,10 +211,7 @@ async fn create(store: &Store, id: &str, entries: &[Entry]) {
 #[cfg(test)]
 async fn personal(store: &Store, run: &str) {
     create(store, run, &[]).await;
-    let origin = SessionOrigin {
-        owner: heiko_ui_plugin::OwnerId::Personal,
-        checkout: None,
-    };
+    let origin = SessionOrigin::Personal { checkout: None };
     store
         .append(
             heiko_store::Append::Open {

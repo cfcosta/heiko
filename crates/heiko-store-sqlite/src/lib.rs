@@ -27,7 +27,6 @@ use heiko_store::{
     NewRun,
     OwnerId,
     PluginCost,
-    RepoId,
     Result,
     ResumePoint,
     RunRecord,
@@ -427,17 +426,15 @@ impl Backend for SqliteStore {
         } = target
         {
             let launch = request.as_bytes();
-            let owner = origin.owner.to_string();
-            let checkout = origin.checkout.as_ref().map(|id| &id.0);
+            let origin = serde_json::to_string(origin)?;
             // A plugin can write setup records before the first prompt.
             let claim = sqlx::query!(
-                "UPDATE runs SET owner = ?2, checkout = ?3, launch = ?4
-                 WHERE id = ?1 AND owner IS NULL AND completion IS NULL
+                "UPDATE runs SET origin = ?2, launch = ?3
+                 WHERE id = ?1 AND origin IS NULL AND completion IS NULL
                    AND NOT EXISTS (SELECT 1 FROM messages
                                    WHERE run_id = ?1 AND kind != 'plugin')",
                 run,
-                owner,
-                checkout,
+                origin,
                 launch,
             )
             .execute(&mut *tx)
@@ -686,7 +683,7 @@ impl Backend for SqliteStore {
         let interrupted = serde_json::to_string(&Completion::Interrupted {})?;
         sqlx::query_scalar!(
             r#"SELECT id AS "id!: String" FROM runs
-               WHERE owner IS NOT NULL AND completion = ?1 ORDER BY id"#,
+               WHERE origin IS NOT NULL AND completion = ?1 ORDER BY id"#,
             interrupted,
         )
         .fetch_all(&self.reader)
@@ -787,7 +784,7 @@ impl Backend for SqliteStore {
     async fn run(&self, run: &str) -> Result<Option<RunRecord>> {
         let row = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", owner, checkout, agent, model, completion,
+            r#"SELECT id AS "id!: String", origin, agent, model, completion,
                       input_tokens, output_tokens, cost_usd, turns,
                       title, publication, created_at
                FROM runs WHERE id = ?1"#,
@@ -821,10 +818,10 @@ impl Backend for SqliteStore {
     async fn recent_sessions(&self, limit: u32) -> Result<Vec<RunRecord>> {
         let rows = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", owner, checkout, agent, model, completion,
+            r#"SELECT id AS "id!: String", origin, agent, model, completion,
                       input_tokens, output_tokens, cost_usd, turns,
                       title, publication, created_at
-               FROM runs WHERE owner IS NOT NULL
+               FROM runs WHERE origin IS NOT NULL
                ORDER BY updated_at DESC, id DESC
                LIMIT ?1"#,
             limit
@@ -840,7 +837,7 @@ impl Backend for SqliteStore {
     async fn retained_runs(&self) -> Result<Vec<RunRecord>> {
         let rows = sqlx::query_as!(
             RunRow,
-            r#"SELECT id AS "id!: String", owner, checkout, agent, model, completion,
+            r#"SELECT id AS "id!: String", origin, agent, model, completion,
                       input_tokens, output_tokens, cost_usd, turns,
                       title, publication, created_at
                FROM runs ORDER BY id"#
@@ -902,12 +899,13 @@ impl Backend for SqliteStore {
     }
 
     async fn tokens_since(&self, owner: OwnerId, since: &str) -> Result<u64> {
-        let owner = owner.to_string();
+        let agent = owner.agent().map(|id| id.to_string());
         let tokens = sqlx::query_scalar!(
             r#"SELECT COALESCE(sum(s.tokens), 0) AS "tokens!: i64"
                FROM runs r JOIN spend s ON r.id = s.run_id
-               WHERE r.owner = ?1 AND s.at >= ?2"#,
-            owner,
+               WHERE r.origin IS NOT NULL AND json_extract(r.origin, '$.agent') IS ?1
+                 AND s.at >= ?2"#,
+            agent,
             since
         )
         .fetch_one(&self.reader)
@@ -924,8 +922,7 @@ impl Backend for SqliteStore {
 /// Decode database values at the storage boundary.
 struct RunRow {
     id: String,
-    owner: Option<String>,
-    checkout: Option<String>,
+    origin: Option<String>,
     agent: String,
     model: String,
     completion: Option<String>,
@@ -943,7 +940,11 @@ impl RunRow {
         self,
         corrupt: impl FnOnce(String) -> StoreError,
     ) -> Result<RunRecord> {
-        let (Ok(turns), Ok(completion)) = (
+        let (Ok(origin), Ok(turns), Ok(completion)) = (
+            self.origin
+                .as_deref()
+                .map(serde_json::from_str::<SessionOrigin>)
+                .transpose(),
             u32::try_from(self.turns),
             self.completion
                 .as_deref()
@@ -951,19 +952,6 @@ impl RunRow {
                 .transpose(),
         ) else {
             return Err(corrupt(self.id));
-        };
-        let origin = match (self.owner, self.checkout) {
-            (Some(owner), checkout) => {
-                let Ok(owner) = owner.parse() else {
-                    return Err(corrupt(self.id));
-                };
-                Some(SessionOrigin {
-                    owner,
-                    checkout: checkout.map(RepoId),
-                })
-            }
-            (None, None) => None,
-            (None, Some(_)) => return Err(corrupt(self.id)),
         };
         Ok(RunRecord {
             id: self.id,

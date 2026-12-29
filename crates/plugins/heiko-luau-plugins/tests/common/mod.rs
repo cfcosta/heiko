@@ -543,8 +543,7 @@ pub fn off_count(records: &[Record]) -> usize {
 }
 
 pub fn action_origin(checkout: Option<&str>) -> heiko_ui_plugin::SessionOrigin {
-    heiko_ui_plugin::SessionOrigin {
-        owner: heiko_ui_plugin::OwnerId::Personal,
+    heiko_ui_plugin::SessionOrigin::Personal {
         checkout: checkout.map(|id| heiko_ui_plugin::RepoId(id.to_owned())),
     }
 }

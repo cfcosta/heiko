@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE runs SET origin = ?2, launch = ?3\n                 WHERE id = ?1 AND origin IS NULL AND completion IS NULL\n                   AND NOT EXISTS (SELECT 1 FROM messages\n                                   WHERE run_id = ?1 AND kind != 'plugin')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "edf76bd039cd460bbc709c8df2abbe00f5cc38731da04c479d2174f17f161905"
+}

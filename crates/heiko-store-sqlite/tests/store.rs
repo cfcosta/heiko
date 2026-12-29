@@ -124,7 +124,7 @@ impl Model {
                     && self.runs[run]
                         .origin
                         .as_ref()
-                        .is_some_and(|o| o.owner == owner)
+                        .is_some_and(|o| o.owner() == owner)
             })
             .map(|(_, _, tokens)| tokens)
             .sum();
@@ -512,14 +512,13 @@ impl StoreMachine {
                 model: "gpt-5.5",
             }))
             .unwrap();
-        let origin =
-            tc.draw(gs::optional(owner_index()))
-                .map(|index| SessionOrigin {
-                    owner: owners()[index],
-                    checkout: tc
-                        .draw(gs::booleans())
-                        .then(|| RepoId(format!("repo-{letter}"))),
-                });
+        let origin = tc.draw(gs::optional(owner_index())).map(|index| {
+            SessionOrigin::direct(
+                owners()[index],
+                tc.draw(gs::booleans())
+                    .then(|| RepoId(format!("repo-{letter}"))),
+            )
+        });
         if let Some(origin) = &origin {
             self.runtime
                 .block_on(self.store.append(
@@ -1094,7 +1093,9 @@ impl StoreMachine {
             let total: i64 = model
                 .runs
                 .values()
-                .filter(|m| m.origin.as_ref().is_some_and(|o| o.owner == owner))
+                .filter(|m| {
+                    m.origin.as_ref().is_some_and(|o| o.owner() == owner)
+                })
                 .map(|m| m.input + m.output)
                 .sum();
             assert_eq!(
@@ -1187,14 +1188,26 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
         let clock = Arc::new(AtomicU64::new(0));
         let store = clocked(&clock).await;
         let [personal, ours, peer] = owners();
-        for (run, owner, checkout) in [
-            ("main", ours, Some(RepoId("lib".into()))),
-            ("chat", ours, None),
-            ("other", peer, Some(RepoId("lib".into()))),
-            ("me", personal, None),
+        for (run, origin) in [
+            (
+                "main",
+                SessionOrigin::direct(ours, Some(RepoId("lib".into()))),
+            ),
+            ("chat", SessionOrigin::direct(ours, None)),
+            (
+                "inbox",
+                SessionOrigin::Inbox {
+                    agent: ours.agent().unwrap(),
+                },
+            ),
+            (
+                "other",
+                SessionOrigin::direct(peer, Some(RepoId("lib".into()))),
+            ),
+            ("me", SessionOrigin::Personal { checkout: None }),
         ] {
             store.create_run(&new_run(run)).await.unwrap();
-            let origin = SessionOrigin { owner, checkout };
+
             store
                 .append(
                     Append::Open {
@@ -1227,7 +1240,8 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
             .unwrap();
         store.append_turn("other", &[], cost(8000)).await.unwrap();
         store.append_turn("me", &[], cost(600)).await.unwrap();
-        for (ms, used) in [(0, 1750), (4, 750), (5, 750), (6, 0)] {
+        store.append_turn("inbox", &[], cost(20)).await.unwrap();
+        for (ms, used) in [(0, 1770), (4, 770), (5, 770), (6, 0)] {
             assert_eq!(
                 store.tokens_since(ours, &stamp(ms)).await.unwrap(),
                 used,
@@ -1246,8 +1260,7 @@ fn session_ownership_commits_once_with_the_first_input() {
         let store = heiko_store_sqlite::open(dir.db_path()).await.unwrap();
         let run = "reserved";
         store.create_run(&new_run(run)).await.unwrap();
-        let origin = SessionOrigin {
-            owner: OwnerId::Personal,
+        let origin = SessionOrigin::Personal {
             checkout: Some(RepoId("docs".into())),
         };
         let setup = |body: &str| Entry::Plugin {
@@ -1320,10 +1333,7 @@ fn session_ownership_commits_once_with_the_first_input() {
             store.launched(request).await.unwrap().as_ref(),
             Some(&after)
         );
-        let chat = SessionOrigin {
-            owner: OwnerId::Personal,
-            checkout: None,
-        };
+        let chat = SessionOrigin::Personal { checkout: None };
         let retry = Append::Open {
             request: heiko_store::RequestId::fresh(),
             run,
@@ -1404,7 +1414,7 @@ fn a_run_row_the_store_never_writes_is_refused() {
             Err(StoreError::Json(_))
         ));
         assert!(
-            sqlx::query("UPDATE runs SET checkout = 'x' WHERE id = 'odd'")
+            sqlx::query("UPDATE runs SET origin = '{}' WHERE id = 'odd'")
                 .execute(&mut raw)
                 .await
                 .is_err()
@@ -1413,17 +1423,19 @@ fn a_run_row_the_store_never_writes_is_refused() {
             .execute(&mut raw)
             .await
             .unwrap();
-        for (owner, checkout, completion) in [
-            (None, Some("missing owner"), None),
-            (Some("invalid"), None, None),
-            (None, None, Some("{}")),
+        for (origin, completion) in [
+            (Some(r#"{"kind":"chat"}"#), None),
+            (Some(r#"{"kind":"personal","grant":"x"}"#), None),
+            (None, Some("{}")),
         ] {
-            sqlx::query("UPDATE runs SET owner = ?1, checkout = ?2, completion = ?3 WHERE id = 'odd'")
-                .bind(owner).bind(checkout).bind(completion)
-
-                .execute(&mut raw)
-                .await
-                .unwrap();
+            sqlx::query(
+                "UPDATE runs SET origin = ?1, completion = ?2 WHERE id = 'odd'",
+            )
+            .bind(origin)
+            .bind(completion)
+            .execute(&mut raw)
+            .await
+            .unwrap();
             let read = store.run("odd").await;
             assert!(
                 matches!(&read, Err(StoreError::CorruptRun(id)) if id == "odd"),
@@ -1496,10 +1508,7 @@ fn runs_stamped_at_once_list_by_id() {
     block_on_io(async {
         let clock = Arc::new(AtomicU64::new(0));
         let store = clocked(&clock).await;
-        let origin = SessionOrigin {
-            owner: OwnerId::Personal,
-            checkout: None,
-        };
+        let origin = SessionOrigin::Personal { checkout: None };
         for run in ["c", "a", "b"] {
             store.create_run(&new_run(run)).await.unwrap();
             store

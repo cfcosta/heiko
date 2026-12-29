@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT COALESCE(sum(s.tokens), 0) AS \"tokens!: i64\"\n               FROM runs r JOIN spend s ON r.id = s.run_id\n               WHERE r.origin IS NOT NULL AND json_extract(r.origin, '$.agent') IS ?1\n                 AND s.at >= ?2",
+  "describe": {
+    "columns": [
+      {
+        "name": "tokens!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "00df9727b1b19eb038cfb2b3613b0562a8d9fdb35889e5dad9cd7b2567669b2e"
+}

@@ -935,7 +935,8 @@ impl Host {
             window,
         };
         let tag = RunTag {
-            issue: issue.clone(),
+            // An Inbox launch already commits its issue with the origin.
+            issue: issue.clone().filter(|_| !target.delegated()),
             activation: target.activation(plan.clone()),
             tracking: tracking.clone(),
         };
@@ -983,29 +984,42 @@ impl Host {
         checkout: Option<&RepoId>,
         issue: Option<IssueId>,
     ) -> anyhow::Result<RunView> {
-        let checkout =
-            checkout.map(|id| self.acquire(*owner, id)).transpose()?;
-        let target = self.target(*owner, checkout, None)?;
-        let assignment = match issue {
-            Some(issue) => Some(self.open_issue(*owner, issue).await?),
-            None => None,
-        };
-        self.start_session(prompt.into(), choice, target.reserve(assignment))
-            .await
+        self.start_direct(
+            prompt.into(),
+            choice,
+            SessionOrigin::direct(*owner, checkout.cloned()),
+            issue,
+        )
+        .await
     }
 
-    fn target(
+    async fn start_direct(
         &self,
-        owner: OwnerId,
-        checkout: Option<Listed>,
-        via: Option<heiko_ui_plugin::agents::Hop>,
-    ) -> anyhow::Result<entering::Target> {
-        Ok(match owner {
-            OwnerId::Agent(id) => {
-                entering::Target::agent(self.identity(id)?, checkout, via)
-            }
-            OwnerId::Personal => entering::Target::personal(checkout),
-        })
+        prompt: Prompt,
+        choice: &ModelChoice,
+        origin: SessionOrigin,
+        issue: Option<IssueId>,
+    ) -> anyhow::Result<RunView> {
+        let owner = origin.owner();
+        let checkout = origin
+            .checkout()
+            .map(|id| self.acquire(owner, id))
+            .transpose()?;
+        let target = entering::Target::direct(self, owner, checkout, None)?;
+        let assignment = match issue {
+            Some(issue) => Some(self.open_issue(owner, issue).await?),
+            None => None,
+        };
+        self.start_session(
+            prompt,
+            choice,
+            entering::Reserved {
+                session: NewSession::owned(origin),
+                target,
+                assignment,
+            },
+        )
+        .await
     }
 
     /// Reopen the exact resources recorded for this session. A missing
@@ -1016,17 +1030,18 @@ impl Host {
         origin: &SessionOrigin,
         via: Option<heiko_ui_plugin::agents::Hop>,
     ) -> anyhow::Result<entering::Target> {
-        if let Some(id) = origin.inbox()
-            && self.agent_control()?.inbox(id).await?.as_ref() == Some(run)
-        {
+        if let Some(id) = origin.inbox() {
+            anyhow::ensure!(
+                self.agent_control()?.inbox(id).await?.as_ref() == Some(run),
+                "This Inbox is no longer active"
+            );
             return Ok(entering::Target::inbox(self.identity(id)?, via, None));
         }
         let checkout = origin
-            .checkout
-            .as_ref()
+            .checkout()
             .map(|id| self.checkout_by_id(id))
             .transpose()?;
-        self.target(origin.owner, checkout, via)
+        entering::Target::direct(self, origin.owner(), checkout, via)
     }
 
     /// Acquire a checkout only for the repository requested.
@@ -1118,7 +1133,7 @@ impl Host {
         let assigned;
         let choice = if target.owner.is_inbox() {
             assigned =
-                self.conversation_choice(record.origin.owner, Some(run))?;
+                self.conversation_choice(record.origin.owner(), Some(run))?;
             &assigned
         } else {
             choice
@@ -1158,7 +1173,10 @@ impl Host {
         if record.received(turn.actor.id, turn.request)? {
             return Ok(Waking::Started);
         }
-        if stored_ending(&row)?.is_some() {
+        if stored_ending(&row)?.is_some()
+            || self.agent_control()?.inbox(turn.actor.id).await?.as_ref()
+                != Some(&run)
+        {
             return Ok(Waking::Gone);
         }
         let target = entering::Target::inbox(

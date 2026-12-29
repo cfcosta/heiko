@@ -231,7 +231,6 @@ impl Host {
         run: Option<&str>,
     ) -> anyhow::Result<(RunId, Option<RunView>)> {
         self.identity(agent)?;
-        let owner = heiko_ui_plugin::OwnerId::Agent(agent);
         if let Some(run) = run.map(|run| RunId(run.into()))
             && self.wakeable(&run).await?
         {
@@ -243,10 +242,7 @@ impl Host {
             return Ok((run, None));
         }
         let view = self
-            .new_conversation_with_record(SessionOrigin {
-                owner,
-                checkout: None,
-            })
+            .new_conversation_with_record(SessionOrigin::Inbox { agent })
             .await?;
         Ok((view.id.clone(), Some(view)))
     }
@@ -260,8 +256,7 @@ impl Host {
             .listed(repo)
             .filter(|slot| slot.registered())
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
-        self.new_conversation_with_record(SessionOrigin {
-            owner: heiko_ui_plugin::OwnerId::Personal,
+        self.new_conversation_with_record(SessionOrigin::Personal {
             checkout: Some(checkout.id),
         })
         .await
@@ -272,7 +267,7 @@ impl Host {
         record: SessionOrigin,
     ) -> anyhow::Result<RunView> {
         let id = uuid::Uuid::now_v7().to_string();
-        let model = self.conversation_choice(record.owner, None)?.model;
+        let model = self.conversation_choice(record.owner(), None)?.model;
         self.store
             .create_run(&heiko_store::NewRun {
                 id: &id,
@@ -321,9 +316,11 @@ impl Host {
     ) -> anyhow::Result<Listed> {
         let id = match self.session(run, |local| local.checkout.clone()) {
             Some(checkout) => checkout,
-            None => {
-                HostRecord::load(&self.store, &run.0).await?.origin.checkout
-            }
+            None => HostRecord::load(&self.store, &run.0)
+                .await?
+                .origin
+                .checkout()
+                .cloned(),
         }
         .ok_or_else(|| anyhow::anyhow!("{run} has no checkout"))?;
         self.checkout_by_id(&id)

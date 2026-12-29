@@ -1563,7 +1563,7 @@ fn check(machine: &mut Machine) {
                 .expect("each session has one valid origin");
             let Some(plan) = tag.plan else { continue };
             let dir = plan.workspace;
-            let home = tag.origin.checkout.as_ref().map(|id| id.0.as_str());
+            let home = tag.origin.checkout().map(|id| id.0.as_str());
             let name = format!(
                 "{}/{}",
                 home.unwrap_or_default(),

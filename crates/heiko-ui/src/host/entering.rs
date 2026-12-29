@@ -4,9 +4,10 @@ use std::path::PathBuf;
 
 use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::agents::{
+    Hop,
     Identity,
     SessionOwner,
-    work::RepositoryGrantId,
+    work::{Delegation, RepositoryGrantId},
 };
 
 use super::*;
@@ -35,16 +36,28 @@ pub(super) struct Reserved {
     pub(super) assignment: Option<super::issues::OpeningIssue>,
 }
 
-impl Target {
-    pub(super) fn reserve(
-        self,
-        assignment: Option<super::issues::OpeningIssue>,
-    ) -> Reserved {
-        Reserved {
-            session: NewSession::owned(self.origin()),
-            target: self,
-            assignment,
-        }
+impl Reserved {
+    pub(super) fn from_inbox(
+        host: &Host,
+        profile: Identity,
+        via: Option<Hop>,
+        inbox: RunId,
+        repository: &RepoId,
+        assignment: super::issues::OpeningIssue,
+    ) -> anyhow::Result<Self> {
+        let (target, origin) = Target::from_inbox(
+            host,
+            profile,
+            via,
+            inbox,
+            repository,
+            assignment.id.clone(),
+        )?;
+        Ok(Self {
+            session: NewSession::owned(origin),
+            target,
+            assignment: Some(assignment),
+        })
     }
 }
 
@@ -85,33 +98,32 @@ pub(super) struct Resources {
 }
 
 impl Target {
-    pub(super) fn personal(checkout: Option<Listed>) -> Self {
-        Self {
-            owner: SessionOwner::Personal,
-            work: Work::Direct(checkout),
-        }
-    }
-
-    pub(super) fn agent(
-        profile: Identity,
+    pub(super) fn direct(
+        host: &Host,
+        owner: OwnerId,
         checkout: Option<Listed>,
-        via: Option<heiko_ui_plugin::agents::Hop>,
-    ) -> Self {
-        Self {
-            owner: SessionOwner::work(profile, via),
+        via: Option<Hop>,
+    ) -> anyhow::Result<Self> {
+        let owner = match owner {
+            OwnerId::Personal => SessionOwner::Personal,
+            OwnerId::Agent(id) => SessionOwner::work(host.identity(id)?, via),
+        };
+        Ok(Self {
+            owner,
             work: Work::Direct(checkout),
-        }
+        })
     }
 
     /// Only an autonomous launch depends on the issuing Inbox and grant.
-    /// Once stored, the session reopens from its ordinary checkout origin.
-    pub(super) fn from_inbox(
+    /// Later turns keep the assignment. Publication rechecks the original grant.
+    fn from_inbox(
         host: &Host,
         profile: Identity,
-        via: Option<heiko_ui_plugin::agents::Hop>,
+        via: Option<Hop>,
         inbox: RunId,
         repository: &RepoId,
-    ) -> anyhow::Result<Self> {
+        issue: IssueId,
+    ) -> anyhow::Result<(Self, SessionOrigin)> {
         let (repo, grant) = host
             .catalog_state()
             .list
@@ -123,10 +135,18 @@ impl Target {
             .ok_or_else(|| {
                 anyhow::anyhow!("Choose a repository granted in Agent settings")
             })?;
-        Ok(Self {
-            owner: SessionOwner::work(profile, via),
-            work: Work::FromInbox { inbox, repo, grant },
-        })
+        let origin = SessionOrigin::Checkout {
+            agent: profile.id,
+            checkout: repo.id.clone(),
+            delegation: Some(Delegation { issue, grant }),
+        };
+        Ok((
+            Self {
+                owner: SessionOwner::work(profile, via),
+                work: Work::FromInbox { inbox, repo, grant },
+            },
+            origin,
+        ))
     }
 
     /// Keep the final grant check and synchronous launch together. No
@@ -154,16 +174,13 @@ impl Target {
         Ok(begin())
     }
 
-    pub(super) fn origin(&self) -> SessionOrigin {
-        SessionOrigin {
-            owner: self.owner.id(),
-            checkout: self.checkout().map(|slot| slot.id.clone()),
-        }
+    pub(super) fn delegated(&self) -> bool {
+        matches!(self.work, Work::FromInbox { .. })
     }
 
     pub(super) fn inbox(
         profile: Identity,
-        via: Option<heiko_ui_plugin::agents::Hop>,
+        via: Option<Hop>,
         request: Option<heiko_ui_plugin::host::RequestId>,
     ) -> Self {
         Self {
@@ -196,13 +213,10 @@ impl Target {
         use heiko_ui_plugin::HostEntry;
         let via = self.owner.actor().and_then(|actor| actor.via);
         match self.work {
-            Work::FromInbox { grant, .. } => {
-                HostEntry::FromInbox { plan, via, grant }
-            }
             Work::Inbox(Some(request)) => {
                 HostEntry::Delivered { request, plan, via }
             }
-            Work::Direct(_) | Work::Inbox(None) => match via {
+            _ => match via {
                 Some(via) => HostEntry::Peer { plan, via },
                 None => HostEntry::Activated(plan),
             },
@@ -313,22 +327,27 @@ mod tests {
                     None,
                     inbox.clone(),
                     &repo.id,
+                    "issue".to_owned().try_into().unwrap(),
                 )
             };
             assert!(request().is_err());
             grant(true);
-            let reserved = request().unwrap().reserve(None);
-            reserved.target.admitted(&host, || ()).unwrap();
+            let (reserved, origin) = request().unwrap();
+            assert_eq!(
+                origin.delegation().unwrap().grant,
+                host.checkout_by_id(&repo.id)
+                    .unwrap()
+                    .checkout_grant(profile.id)
+                    .unwrap()
+            );
+            reserved.admitted(&host, || ()).unwrap();
             grant(false);
             grant(true);
             assert!(
-                reserved
-                    .target
-                    .admitted(&host, || panic!("stale launch"))
-                    .is_err()
+                reserved.admitted(&host, || panic!("stale launch")).is_err()
             );
 
-            let fresh = request().unwrap();
+            let (fresh, _) = request().unwrap();
             fresh.admitted(&host, || ()).unwrap();
             host.run_table().entry(&inbox).turn.finish(7);
             assert!(
@@ -336,11 +355,12 @@ mod tests {
             );
 
             grant(false);
-            let direct = Target::agent(
-                profile.clone(),
-                Some(host.checkout_by_id(&repo.id).unwrap()),
-                None,
-            );
+            let direct = Target {
+                owner: SessionOwner::work(profile.clone(), None),
+                work: Work::Direct(Some(
+                    host.checkout_by_id(&repo.id).unwrap(),
+                )),
+            };
             direct.admitted(&host, || ()).unwrap();
         });
     }

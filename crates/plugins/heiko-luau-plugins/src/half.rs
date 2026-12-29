@@ -501,7 +501,7 @@ impl HostHalf for LuauPluginsHost {
                                 .await?;
                         let settings = cx.settings_in(
                             crate::NAME,
-                            record.origin.owner.into(),
+                            record.origin.owner().into(),
                         );
                         let target = host
                             .target(

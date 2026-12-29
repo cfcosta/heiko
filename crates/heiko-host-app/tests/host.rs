@@ -2977,14 +2977,22 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
     let model = ScriptedModel::new()
         .turn(|t| t.text("accepted"))
         .turn(|t| t.text("answer"))
+        .turn(|t| t.text("direct"))
         .turn(|t| t.text("next"));
-    let (event, peer) = {
+    let (event, peer, direct) = {
         let (host, events) = reopen(data.path(), model.clone());
         let id = register(&host, "reader");
         let peer = register(&host, "writer");
         let (host, channels) = host.drive(events);
         let service = host.conversations();
-        let run = host.block_on(service.chat(id, None)).unwrap();
+        let chat = host
+            .block_on(host.plugin_act(
+                heiko_agents::NAME,
+                serde_json::json!({"act":"chat", "agent":id}),
+            ))
+            .unwrap()
+            .unwrap();
+        let run = chat["run"].as_str().unwrap().to_owned();
         let event = heiko_ui_plugin::Turn {
             request: heiko_ui_plugin::host::RequestId::fresh(),
             run: run.clone(),
@@ -3022,10 +3030,14 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         ))
         .unwrap();
         wait_until_done(&host, &run);
+        let direct = host
+            .block_on(service.start(id.scope(), "Work separately".into(), None))
+            .unwrap();
+        wait_until_done(&host, &RunId(direct.clone().into()));
         channels.closed.cancel();
         drop(channels);
         host.detach();
-        (event, peer)
+        (event, peer, direct)
     };
 
     // Nothing in RAM, the title, or the most recent turn can be a receipt.
@@ -3066,6 +3078,21 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         host.block_on(service.received(peer, &event.run, event.request))
             .is_err()
     );
+    // A direct chat is in the same workspace but cannot become the Inbox,
+    // accept a pending delivery or acknowledge its receipt.
+    let agent = event.actor.id;
+    assert!(host.block_on(service.chat(agent, Some(&direct))).is_err());
+    assert!(
+        host.block_on(service.received(agent, &direct, event.request))
+            .is_err()
+    );
+    assert!(
+        host.block_on(service.turn(heiko_ui_plugin::Turn {
+            run: direct,
+            ..event.clone()
+        }))
+        .is_err()
+    );
     let mut foreign = event.clone();
     foreign.actor = heiko_ui_plugin::agents::Actor::direct(peer);
     assert!(host.block_on(service.turn(foreign)).is_err());
@@ -3076,7 +3103,7 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
     wait_until_done(&host, &run);
     assert_eq!(
         model.requests().len(),
-        2,
+        3,
         "an acknowledged delivery ran twice"
     );
 
@@ -3090,7 +3117,7 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         heiko_ui_plugin::Waking::Started
     );
     wait_until_done(&host, &run);
-    assert_eq!(model.requests().len(), 3);
+    assert_eq!(model.requests().len(), 4);
     model.assert_exhausted();
     channels.closed.cancel();
     drop(channels);

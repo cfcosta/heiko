@@ -113,10 +113,10 @@ fn interrupted_work_is_attached_once_even_if_recovery_was_interrupted() {
             serde_json::from_value(json!({"title":"Build report"})).unwrap();
         let issue =
             host.block_on(tracker.file(milo, &request, &brief)).unwrap();
-        let origin = SessionOrigin {
-            owner: milo.scope(),
-            checkout: Some(host.repo(REPO).unwrap().id),
-        };
+        let origin = SessionOrigin::direct(
+            milo.scope(),
+            Some(host.repo(REPO).unwrap().id),
+        );
         let assigned = Entry::Plugin {
             plugin: HOST_RECORD.into(),
             body: serde_json::to_string(&HostEntry::Assigned { issue })
@@ -175,7 +175,7 @@ fn interrupted_work_is_attached_once_even_if_recovery_was_interrupted() {
         };
         let tracker = cx.services.get::<Arc<dyn Tracker>>().unwrap();
         assert!(
-            host.block_on(tracker.record(&row.origin.unwrap().owner, wrong))
+            host.block_on(tracker.record(&row.origin.unwrap().owner(), wrong))
                 .is_err()
         );
     }

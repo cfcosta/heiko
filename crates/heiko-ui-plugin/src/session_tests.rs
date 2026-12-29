@@ -35,14 +35,13 @@ fn plan(model: &str) -> SessionPlan {
 fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
     let agent = crate::agents::AgentId::allocate();
     let owner = agent.scope();
-    let start = |owner, checkout| SessionOrigin { owner, checkout };
     let request = crate::host::RequestId::fresh();
     let delivered = HostEntry::Delivered {
         request,
         plan: plan("wake"),
         via: Some(Hop::FIRST),
     };
-    let inbox = start(owner, None);
+    let inbox = SessionOrigin::Inbox { agent };
     let record =
         replay(inbox.clone(), std::slice::from_ref(&delivered)).unwrap();
     assert_eq!(record.plan, Some(plan("wake")));
@@ -66,19 +65,24 @@ fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
     );
 
     for other in [
-        start(OwnerId::Personal, None),
-        start(owner, Some(RepoId("change".into()))),
+        SessionOrigin::Personal { checkout: None },
+        SessionOrigin::Chat { agent },
+        SessionOrigin::direct(owner, Some(RepoId("change".into()))),
     ] {
+        assert!(
+            replay(other.clone(), &[])
+                .unwrap()
+                .received(agent, request)
+                .is_err()
+        );
         assert_eq!(replay(other, std::slice::from_ref(&delivered)), None);
     }
 }
 
 #[test]
 fn a_peer_checkout_keeps_its_depth_through_assignment() {
-    let origin = |owner| SessionOrigin {
-        owner,
-        checkout: Some(RepoId("change".into())),
-    };
+    let origin =
+        |owner| SessionOrigin::direct(owner, Some(RepoId("change".into())));
     let via = Hop::try_from(Hop::LIMIT).unwrap();
     let entries = [
         HostEntry::Peer {
@@ -98,51 +102,43 @@ fn a_peer_checkout_keeps_its_depth_through_assignment() {
 }
 
 #[test]
-fn only_the_first_activation_can_bind_an_inbox_checkout_grant() {
+fn the_delegated_issue_and_grant_survive_later_direct_turns() {
     let agent = crate::agents::AgentId::allocate();
-    let start = |owner, checkout| SessionOrigin { owner, checkout };
-    let repo = RepoId("work".into());
-    let origin = start(agent.scope(), Some(repo.clone()));
-    let grant = serde_json::from_value(serde_json::json!(
-        crate::host::RequestId::fresh()
-    ))
-    .unwrap();
-    let launch = HostEntry::FromInbox {
-        plan: plan("first"),
-        via: Some(Hop::FIRST),
-        grant,
+    let checkout = RepoId("work".into());
+    let issue = "task".to_owned().try_into().unwrap();
+    let grant = crate::host::RequestId::fresh().into();
+    let origin = SessionOrigin::Checkout {
+        agent,
+        checkout: checkout.clone(),
+        delegation: Some(crate::agents::work::Delegation { issue, grant }),
     };
-    let assigned = HostEntry::Assigned {
-        issue: "task".to_owned().try_into().unwrap(),
-    };
-    let mut history = vec![assigned, launch.clone()];
-    let record = replay(origin.clone(), &history).unwrap();
-    assert_eq!(record.via, Some(Hop::FIRST));
-    assert_eq!(record.checkout_grant, Some(grant));
-
-    let direct = HostEntry::Activated(plan("later"));
-    history.push(direct.clone());
-    let record = replay(origin.clone(), &history).unwrap();
-    assert_eq!(record.checkout_grant, Some(grant));
-    assert_eq!(record.issue.unwrap().as_str(), "task");
-    assert_eq!(record.via, None);
-    assert_eq!(record.plan, Some(plan("later")));
-
-    for previous in [direct, launch.clone()] {
-        assert!(replay(origin.clone(), &[previous, launch.clone()]).is_none());
-    }
-    for invalid in [
-        start(OwnerId::Personal, Some(repo)),
-        start(agent.scope(), None),
-    ] {
-        assert!(replay(invalid, std::slice::from_ref(&launch)).is_none());
-    }
+    let later = HostEntry::Activated(plan("later"));
+    let record = replay(origin.clone(), &[later]).unwrap();
+    let issue = record.issue.unwrap();
+    assert_eq!(issue.as_str(), "task");
+    assert_eq!(
+        record.origin.delegated_checkout(agent, &issue),
+        Some((&checkout, grant))
+    );
+    assert_eq!(
+        SessionOrigin::direct(agent.scope(), Some(checkout))
+            .delegated_checkout(agent, &issue),
+        None
+    );
+    assert!(
+        replay(
+            origin,
+            &[HostEntry::Assigned {
+                issue: "other".to_owned().try_into().unwrap(),
+            }]
+        )
+        .is_none()
+    );
 }
 
 #[test]
 fn a_session_has_at_most_one_issue() {
-    let bare = SessionOrigin {
-        owner: OwnerId::Personal,
+    let bare = SessionOrigin::Personal {
         checkout: Some(RepoId("repo".into())),
     };
     let named = |issue: &str| HostEntry::Assigned {
@@ -178,8 +174,7 @@ fn a_session_has_at_most_one_issue() {
 
 #[test]
 fn activations_cannot_move_a_session_or_reassign_the_issue() {
-    let origin = SessionOrigin {
-        owner: OwnerId::Personal,
+    let origin = SessionOrigin::Personal {
         checkout: Some(RepoId("repo".into())),
     };
     let second = HostEntry::Activated(plan("new"));

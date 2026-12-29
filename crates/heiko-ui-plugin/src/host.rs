@@ -299,13 +299,6 @@ pub struct SessionPlan {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HostEntry {
     Activated(SessionPlan),
-    /// Only the first activation of an Inbox-launched checkout carries
-    /// the permission that authorized it.
-    FromInbox {
-        plan: SessionPlan,
-        via: Option<crate::agents::Hop>,
-        grant: crate::agents::work::RepositoryGrantId,
-    },
     /// A continuation of delegated work, without a new receipt.
     Peer {
         plan: SessionPlan,
@@ -328,8 +321,6 @@ pub enum HostEntry {
 pub struct HostRecord {
     pub origin: SessionOrigin,
     pub plan: Option<SessionPlan>,
-    /// The original Inbox launch grant, independent of later turns.
-    pub checkout_grant: Option<crate::agents::work::RepositoryGrantId>,
     /// Peer depth of the last accepted input, for host continuations.
     pub via: Option<crate::agents::Hop>,
     pub issue: Option<IssueId>,
@@ -386,30 +377,17 @@ impl HostRecord {
     ) -> Option<Self> {
         let entries = bodies.into_iter().map(serde_json::from_str::<HostEntry>);
         let mut plan = None;
-        let mut checkout_grant = None;
         let mut via = None;
         let mut received = std::collections::HashSet::new();
         let assigned = IssueLink::default();
+        if let Some(work) = origin.delegation() {
+            assigned.attach(work.issue.clone()).ok()?;
+        }
         for entry in entries {
             let (next, depth) = match entry.ok()? {
                 HostEntry::Activated(plan) => (plan, None),
-                HostEntry::FromInbox {
-                    plan: first,
-                    via,
-                    grant,
-                } => {
-                    origin.owner.agent()?;
-                    origin.checkout.as_ref()?;
-                    if plan.is_some() {
-                        return None;
-                    }
-                    checkout_grant = Some(grant);
-                    (first, via)
-                }
                 HostEntry::Peer { plan, via } => {
-                    if origin.owner == OwnerId::Personal {
-                        return None;
-                    }
+                    origin.owner().agent()?;
                     (plan, Some(via))
                 }
                 HostEntry::Delivered { request, plan, via } => {
@@ -420,6 +398,9 @@ impl HostRecord {
                     (plan, via)
                 }
                 HostEntry::Assigned { issue } => {
+                    if origin.inbox().is_some() {
+                        return None;
+                    }
                     assigned.attach(issue).ok()?;
                     continue;
                 }
@@ -430,7 +411,6 @@ impl HostRecord {
         Some(Self {
             origin,
             plan,
-            checkout_grant,
             via,
             received,
             issue: assigned.assignment().cloned(),

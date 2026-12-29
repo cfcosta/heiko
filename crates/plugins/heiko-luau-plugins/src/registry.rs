@@ -1398,11 +1398,11 @@ impl Registry {
         repos: &[heiko_ui_plugin::RepoCtx],
         stored: impl Future<Output = anyhow::Result<serde_json::Value>>,
     ) -> anyhow::Result<ActionTarget<'a>> {
-        let checkout = match origin.checkout {
+        let checkout = match origin.checkout() {
             Some(id) => Some(
                 repos
                     .iter()
-                    .find(|repo| repo.id == id)
+                    .find(|repo| &repo.id == id)
                     .cloned()
                     .ok_or_else(|| {
                         anyhow::anyhow!("checkout {id} is no longer listed")
@@ -1423,7 +1423,7 @@ impl Registry {
             plugin,
             session: Some(ActionSession {
                 id,
-                owner: origin.owner,
+                owner: origin.owner(),
                 checkout,
                 state,
                 delivery,
@@ -2065,7 +2065,7 @@ mod tests {
     async fn startup_waits_only_for_actions_on_its_own_plugin_and_session() {
         use futures_util::FutureExt;
         use heiko_agent::tool::RunId;
-        use heiko_ui_plugin::{OwnerId, SessionOrigin};
+        use heiko_ui_plugin::SessionOrigin;
         let home = tempfile::tempdir().unwrap();
         let registry = Registry::at(
             home.path().join("plugins"),
@@ -2078,10 +2078,7 @@ mod tests {
             .target(
                 "notes",
                 id.clone(),
-                SessionOrigin {
-                    owner: OwnerId::Personal,
-                    checkout: None,
-                },
+                SessionOrigin::Personal { checkout: None },
                 &[],
                 async { Ok(serde_json::json!({})) },
             )

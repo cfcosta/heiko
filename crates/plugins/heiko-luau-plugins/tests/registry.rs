@@ -2306,11 +2306,8 @@ return heiko.plugin {
     }));
     assert!(done.error.unwrap().1.contains("not active"));
     assert!(done.state.get("n").is_none());
-    let origin = heiko_ui_plugin::SessionOrigin {
-        owner: heiko_ui_plugin::OwnerId::Agent(
-            heiko_ui_plugin::agents::AgentId::allocate(),
-        ),
-        checkout: None,
+    let origin = heiko_ui_plugin::SessionOrigin::Chat {
+        agent: heiko_ui_plugin::agents::AgentId::allocate(),
     };
     let target = block_on_io(registry.target(
         "private",

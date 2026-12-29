@@ -189,11 +189,12 @@ impl Host {
         let request = issue_request(agent, &issue);
         let assignment = self.open_issue(owner, issue).await?;
         if let Some(row) = self.store.launched(request).await? {
-            let record = HostRecord::for_run(&self.store, &row).await?;
             anyhow::ensure!(
-                record.origin.owner == owner
-                    && record.issue.as_ref() == Some(&assignment.id)
-                    && record.origin.checkout.as_ref() == Some(&repository),
+                row.origin
+                    .as_ref()
+                    .and_then(|origin| origin
+                        .delegated_checkout(agent, &assignment.id))
+                    .is_some_and(|(repo, _)| repo == &repository),
                 "This issue already has a change. Use a separate issue for another repository."
             );
             let run = RunId(row.id.into());
@@ -216,15 +217,15 @@ impl Host {
         }
         let title = assignment.ready()?.to_owned();
         let model = self.conversation_choice(owner, None)?;
-        let target = entering::Target::from_inbox(
+        let issue = assignment.id.clone();
+        let opening = entering::Reserved::from_inbox(
             self,
             self.identity(agent)?,
             actor.via,
             inbox,
             &repository,
+            assignment,
         )?;
-        let issue = assignment.id.clone();
-        let opening = target.reserve(Some(assignment));
         let watch = heiko_ui_plugin::agents::work::Checkout {
             via: actor.via,
             run: opening.session.id().clone(),
@@ -251,7 +252,7 @@ impl Host {
         };
         self.tracker()
             .ok_or_else(|| anyhow::anyhow!("Local tracker is unavailable"))?
-            .lookup(&record.origin.owner, &issue)
+            .lookup(&record.origin.owner(), &issue)
             .await
     }
 
@@ -280,7 +281,7 @@ impl Host {
             run: run.clone(),
             change,
         };
-        match tracker.record(&record.origin.owner, update).await {
+        match tracker.record(&record.origin.owner(), update).await {
             Ok(true) => self.catalog_changed(),
             Ok(false) => {}
             Err(error) => {

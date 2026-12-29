@@ -1,8 +1,7 @@
 CREATE TABLE IF NOT EXISTS runs (
   id            TEXT PRIMARY KEY,           -- uuidv7
-  owner         TEXT,                       -- assigned once when the host accepts the session
-  checkout      TEXT CHECK (checkout IS NULL OR owner IS NOT NULL),
-  launch        BLOB UNIQUE CHECK ((launch IS NULL) = (owner IS NULL) AND length(launch) = 16),
+  origin        TEXT CHECK (origin IS NULL OR json_valid(origin)),
+  launch        BLOB UNIQUE CHECK ((launch IS NULL) = (origin IS NULL) AND length(launch) = 16),
   agent         TEXT NOT NULL,              -- Agent::name
   model         TEXT NOT NULL,
   completion    TEXT CHECK (completion IS NULL OR json_valid(completion)), -- NULL while running
@@ -15,10 +14,11 @@ CREATE TABLE IF NOT EXISTS runs (
   created_at    TEXT NOT NULL,
   updated_at    TEXT NOT NULL
 ) STRICT;
-CREATE INDEX IF NOT EXISTS runs_by_owner ON runs (owner, id) WHERE owner IS NOT NULL;
-CREATE INDEX IF NOT EXISTS sessions_by_activity ON runs (updated_at DESC, id DESC) WHERE owner IS NOT NULL;
+-- An accepted personal session has no agent key. Reservations have no origin.
+CREATE INDEX IF NOT EXISTS runs_by_owner ON runs (json_extract(origin, '$.agent'), id) WHERE origin IS NOT NULL;
+CREATE INDEX IF NOT EXISTS sessions_by_activity ON runs (updated_at DESC, id DESC) WHERE origin IS NOT NULL;
 CREATE INDEX IF NOT EXISTS interrupted_sessions ON runs (id)
-  WHERE owner IS NOT NULL AND completion = '{"status":"interrupted"}';
+  WHERE origin IS NOT NULL AND completion = '{"status":"interrupted"}';
 
 -- kind: message, or
 --   context: a context rewrite by `plugin`; the transcript restarts after it

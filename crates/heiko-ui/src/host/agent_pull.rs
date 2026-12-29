@@ -110,22 +110,19 @@ impl Host {
             .launched(issues::issue_request(agent, &issue))
             .await?
             .ok_or_else(missing)?;
-        let record = HostRecord::for_run(&self.store, &launched).await?;
+        let (checkout, local) = launched
+            .origin
+            .as_ref()
+            .and_then(|origin| origin.delegated_checkout(agent, &issue))
+            .ok_or_else(missing)?;
         let run = RunId(launched.id.into());
-        anyhow::ensure!(
-            record.origin.owner == agent.scope()
-                && record.issue.as_ref() == Some(&issue),
-            "This issue does not own that change"
-        );
-        let checkout = record.origin.checkout.ok_or_else(missing)?;
-        let local = record.checkout_grant.ok_or_else(missing)?;
         let permission = match action {
             PullAction::Prepare {} | PullAction::Open { .. } => {
                 RepositoryPermission::GithubPublish
             }
             PullAction::Merge { .. } => RepositoryPermission::GithubMerge,
         };
-        let grant = self.catalog_state().list.manageable(&checkout)
+        let grant = self.catalog_state().list.manageable(checkout)
             .filter(|slot| slot.checkout_grant(agent) == Some(local))
             .and_then(|slot| slot.github_permission(agent, permission))
             .filter(|(name, _)| *name == &repo)
@@ -133,7 +130,7 @@ impl Host {
             .ok_or_else(|| anyhow::anyhow!("Check this issue's repository and its pull request permissions in Agent settings"))?;
         let permit = Permit {
             caller,
-            checkout,
+            checkout: checkout.clone(),
             local,
             remote: repo,
             permission,

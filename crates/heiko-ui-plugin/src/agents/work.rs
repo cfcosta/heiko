@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+pub use heiko_identity::{Delegation, IssueId, RepositoryGrantId};
 use serde::{Deserialize, Serialize};
 
 use super::{AgentId, MessageText, NoticeId};
@@ -162,23 +163,6 @@ pub struct RepositoryGrant {
 #[cbor(transparent)]
 pub struct RepositoryRegistration(#[n(0)] RequestId);
 
-/// A request keeps the exact permission it started with. Editing another
-/// permission does not invalidate it. Removing and regranting it does.
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(transparent)]
-#[cbor(transparent)]
-pub struct RepositoryGrantId(#[n(0)] RequestId);
-
 /// The registration owns all grants. Hiding and re-adding a checkout
 /// cannot restore permissions.
 #[derive(
@@ -281,7 +265,7 @@ impl RepositoryAccess {
     /// without cloning or granting again. Revocation removes the receipt.
     pub fn approved(&self, agent: AgentId, notice: NoticeId) -> bool {
         self.checkout_grant(agent)
-            == Some(RepositoryGrantId(notice.request_id()))
+            == Some(RepositoryGrantId::from(notice.request_id()))
     }
 
     pub fn approve(
@@ -296,7 +280,7 @@ impl RepositoryAccess {
         self.set(
             agent,
             RepositoryPermission::Checkout,
-            Some(RepositoryGrantId(notice.request_id())),
+            Some(RepositoryGrantId::from(notice.request_id())),
         );
         Ok(())
     }
@@ -313,7 +297,9 @@ impl RepositoryAccess {
         self.set(
             change.agent,
             change.permission,
-            change.allow.then(|| RepositoryGrantId(RequestId::fresh())),
+            change
+                .allow
+                .then(|| RepositoryGrantId::from(RequestId::fresh())),
         );
         Ok(())
     }
@@ -433,33 +419,6 @@ pub struct Request {
 pub enum Answer<Code = super::apps::Label> {
     Reply(MessageText),
     Proposal(Code),
-}
-
-/// The recipient must return a local id before the host can acknowledge work.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String")]
-pub struct IssueId(String);
-
-impl TryFrom<String> for IssueId {
-    type Error = &'static str;
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        if value.trim().is_empty() || value.trim() != value {
-            return Err("Tracker did not return an issue id");
-        }
-        Ok(Self(value))
-    }
-}
-
-impl IssueId {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl From<IssueId> for String {
-    fn from(value: IssueId) -> Self {
-        value.0
-    }
 }
 
 /// The host has already saved an assignment or a change of PR state.

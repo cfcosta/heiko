@@ -70,7 +70,7 @@ impl Host {
             return Ok(());
         };
         let run = RunId(id.into());
-        let owner = &record.origin.owner;
+        let owner = &record.origin.owner();
         if let Some(head) = tracker.lookup(owner, &issue).await?
             && !head.runs.contains(&run)
         {

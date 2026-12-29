@@ -28,7 +28,7 @@ use heiko_agent::{
     tool::ToolOutput,
 };
 use heiko_ai::message::{Message, UserContent, UserMessage};
-use heiko_store::{Completion, OwnerId, SessionOrigin, Slot};
+use heiko_store::{Completion, SessionOrigin, Slot};
 use heiko_testing::{
     block_on_io,
     scripted::ScriptedModel,
@@ -292,10 +292,7 @@ fn any_injected_store_fault_during_run_leaves_consistent_state(tc: TestCase) {
         let agent = Agent::new(llm)
             .with_loop(driver.clone())
             .tool(echo_args_tool());
-        let origin = SessionOrigin {
-            owner: OwnerId::Personal,
-            checkout: None,
-        };
+        let origin = SessionOrigin::Personal { checkout: None };
         let mut run =
             NewSession::owned(origin.clone()).start(&agent, "go", &store);
         let id = run.id();

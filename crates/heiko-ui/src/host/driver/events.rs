@@ -98,15 +98,8 @@ impl<'a> EventCtx<'a> {
                 let started = Launch::Started {
                     prompt: prompt.text.clone(),
                 };
-                let view = host
-                    .start_scoped(
-                        prompt,
-                        &model,
-                        &origin.owner,
-                        origin.checkout.as_ref(),
-                        issue,
-                    )
-                    .await?;
+                let view =
+                    host.start_direct(prompt, &model, origin, issue).await?;
                 Ok((view, started))
             },
             move |(view, launch), out| {
@@ -457,7 +450,7 @@ fn handle_command(
         } => {
             ctx.launch(
                 request,
-                SessionOrigin { owner, checkout },
+                SessionOrigin::direct(owner, checkout),
                 Prompt::new(prompt).images(images),
                 model,
                 issue,

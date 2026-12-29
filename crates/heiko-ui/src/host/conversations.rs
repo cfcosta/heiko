@@ -208,8 +208,10 @@ impl Conversations for HostConversations {
             anyhow::ensure!(
                 row.origin
                     .as_ref()
-                    .is_some_and(|origin| origin.owner == agent.scope()
-                        && origin.checkout.as_ref() == Some(&work.repository)),
+                    .and_then(
+                        |origin| origin.delegated_checkout(agent, &work.issue)
+                    )
+                    .is_some_and(|(repo, _)| repo == &work.repository),
                 "Checkout result belongs to a different owner or repository"
             );
             let result = match row.completion {
@@ -398,11 +400,11 @@ impl Conversations for HostConversations {
         Box::pin(async move {
             let session = HostRecord::load(&self.store, &run.0).await?;
             anyhow::ensure!(
-                session.origin.owner == owner,
+                session.origin.owner() == owner,
                 "This session belongs to another owner"
             );
             self.ask(move |done| Ask::Steer {
-                owner: session.origin.owner,
+                owner: session.origin.owner(),
                 run,
                 prompt,
                 done,

@@ -75,22 +75,143 @@ impl std::fmt::Display for RepoId {
     }
 }
 
-/// Established before a session takes input and immutable afterwards.
+/// A request keeps the exact permission it started with. Editing another
+/// permission does not invalidate it. Removing and regranting it does.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(transparent)]
+#[cbor(transparent)]
+pub struct RepositoryGrantId(#[n(0)] RequestId);
+
+impl From<RequestId> for RepositoryGrantId {
+    fn from(id: RequestId) -> Self {
+        Self(id)
+    }
+}
+
+/// The recipient must return a local id before the host can acknowledge work.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct IssueId(String);
+
+impl TryFrom<String> for IssueId {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.trim().is_empty() || value.trim() != value {
+            return Err("Tracker did not return an issue id");
+        }
+        Ok(Self(value))
+    }
+}
+
+impl IssueId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<IssueId> for String {
+    fn from(value: IssueId) -> Self {
+        value.0
+    }
+}
+
+/// Only a checkout requested by the agent's Inbox carries authority
+/// from the original assignment. Neither field can outlive the other.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SessionOrigin {
-    pub owner: OwnerId,
-    pub checkout: Option<RepoId>,
+pub struct Delegation {
+    pub issue: IssueId,
+    pub grant: RepositoryGrantId,
+}
+
+/// Established before a session takes input and immutable afterwards.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SessionOrigin {
+    Personal {
+        checkout: Option<RepoId>,
+    },
+    Inbox {
+        agent: AgentId,
+    },
+    Chat {
+        agent: AgentId,
+    },
+    Checkout {
+        agent: AgentId,
+        checkout: RepoId,
+        delegation: Option<Delegation>,
+    },
 }
 
 impl SessionOrigin {
-    /// Only the agent's conversation can accept its automatic wakeups.
+    /// A person's explicit launch never grants Inbox privileges.
+    pub fn direct(owner: OwnerId, checkout: Option<RepoId>) -> Self {
+        match (owner, checkout) {
+            (OwnerId::Personal, checkout) => Self::Personal { checkout },
+            (OwnerId::Agent(agent), None) => Self::Chat { agent },
+            (OwnerId::Agent(agent), Some(checkout)) => Self::Checkout {
+                agent,
+                checkout,
+                delegation: None,
+            },
+        }
+    }
+
+    pub fn owner(&self) -> OwnerId {
+        match self {
+            Self::Personal { .. } => OwnerId::Personal,
+            Self::Inbox { agent }
+            | Self::Chat { agent }
+            | Self::Checkout { agent, .. } => agent.scope(),
+        }
+    }
+
+    pub fn checkout(&self) -> Option<&RepoId> {
+        match self {
+            Self::Personal { checkout } => checkout.as_ref(),
+            Self::Checkout { checkout, .. } => Some(checkout),
+            Self::Inbox { .. } | Self::Chat { .. } => None,
+        }
+    }
+
     pub fn inbox(&self) -> Option<AgentId> {
         match self {
-            Self {
-                owner: OwnerId::Agent(agent),
-                checkout: None,
-            } => Some(*agent),
+            Self::Inbox { agent } => Some(*agent),
+            _ => None,
+        }
+    }
+
+    pub fn delegation(&self) -> Option<&Delegation> {
+        match self {
+            Self::Checkout { delegation, .. } => delegation.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn delegated_checkout(
+        &self,
+        owner: AgentId,
+        issue: &IssueId,
+    ) -> Option<(&RepoId, RepositoryGrantId)> {
+        match self {
+            Self::Checkout {
+                agent,
+                checkout,
+                delegation: Some(work),
+            } if *agent == owner && work.issue == *issue => {
+                Some((checkout, work.grant))
+            }
             _ => None,
         }
     }
@@ -436,6 +557,21 @@ mod identity_tests {
                 serde_json::from_value::<SecretName>(serde_json::json!(key))
                     .is_err()
             );
+        }
+    }
+
+    #[test]
+    fn only_an_agent_checkout_can_carry_a_complete_delegation() {
+        use serde_json::json;
+        let agent = AgentId::allocate();
+        let grant = RequestId::fresh();
+        for invalid in [
+            json!({"kind":"inbox", "agent":agent, "checkout":"work"}),
+            json!({"kind":"chat", "agent":agent, "delegation":{"issue":"task","grant":grant}}),
+            json!({"kind":"checkout", "agent":agent, "checkout":"work", "delegation":{"issue":"task"}}),
+            json!({"kind":"checkout", "agent":agent, "checkout":"work", "delegation":{"grant":grant}}),
+        ] {
+            assert!(serde_json::from_value::<SessionOrigin>(invalid).is_err());
         }
     }
 
