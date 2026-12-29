@@ -34,31 +34,16 @@ local function test_summary(pkg: heiko.PluginPackageSummary): (string, heiko.Ton
 	return string.format("%d passed", pkg.passed_tests), "neutral" :: heiko.Tone
 end
 
-local function detail_tab(window: heiko.Window, has_settings: boolean): "settings" | "how"
-	local state: any = (window :: any).state
-	local route: any = if state ~= nil then state.route else nil
-	if type(route) == "table" and route.route == "plugin" then
-		local tab = route.address.params.tab
-		if tab == "settings" and has_settings then
-			return "settings"
-		elseif tab == "how" then
-			return "how"
-		end
-	end
-	return if has_settings then "settings" else "how"
+type PageAddress = { package: string, page: string, params: { [string]: string } }
+type Tab = "settings" | "how"
+
+local function plugin_address(window: heiko.Window): PageAddress?
+	local route = window.state and window.state.route
+	return if type(route) == "table" and route.route == "plugin" then route.address else nil
 end
 
-local function tab_action(window: heiko.Window, _nav: heiko.Navigation, tab: "settings" | "how"): heiko.Action?
-	local state: any = (window :: any).state
-	local route: any = if state ~= nil then state.route else nil
-	if type(route) ~= "table" or route.route ~= "plugin" then
-		return nil
-	end
-	local address = route.address
-	local params: { [string]: string } = {}
-	for key, value in address.params do
-		params[key] = value
-	end
+local function tab_action(address: PageAddress, tab: Tab): heiko.Action
+	local params = table.clone(address.params)
 	params.tab = tab
 	return {
 		kind = "navigate_route",
@@ -66,7 +51,7 @@ local function tab_action(window: heiko.Window, _nav: heiko.Navigation, tab: "se
 			route = "plugin",
 			address = { package = address.package, page = address.page, params = params },
 		},
-	} :: any
+	}
 end
 
 local function render_scope_selector(detail: heiko.PluginDetailView, compact: boolean): heiko.Piece
@@ -320,8 +305,7 @@ local function render_detail(
 	detail: heiko.PluginDetailView | { kind: "missing", name: string },
 	window: heiko.Window,
 	compact: boolean,
-	children: heiko.RootChildren,
-	nav: heiko.Navigation
+	children: heiko.RootChildren
 ): heiko.Piece
 	local back_btn = ui.style(
 		ui.button("Your plugins", { kind = "plugin_details_back_to_overview" }, "back-to-overview"),
@@ -402,7 +386,8 @@ local function render_detail(
 	local settings_slot = children[SETTINGS_SLOT]
 	local model_selector = detail.model_selector
 	local has_settings = settings_slot ~= nil or model_selector ~= nil
-	local active_tab = detail_tab(window, has_settings)
+	local address = plugin_address(window)
+	local active_tab: Tab = if has_settings and (not address or address.params.tab ~= "how") then "settings" else "how"
 
 	local header_lines: { heiko.Piece } = {
 		back_btn,
@@ -413,14 +398,12 @@ local function render_detail(
 		table.insert(header_lines, kit.caption(labels[pkg.standing], standing_tone(pkg.standing)))
 	end
 
-	local settings_action = tab_action(window, nav, "settings")
-	local how_action = tab_action(window, nav, "how")
-	if settings_action ~= nil and how_action ~= nil then
+	if address then
 		local tabs: { heiko.Piece } = {}
 		if has_settings then
 			table.insert(
 				tabs,
-				ui.style(ui.button("Settings", settings_action, "tab-settings"), {
+				ui.style(ui.button("Settings", tab_action(address, "settings"), "tab-settings"), {
 					variant = "tab",
 					selected = active_tab == "settings",
 				})
@@ -428,7 +411,7 @@ local function render_detail(
 		end
 		table.insert(
 			tabs,
-			ui.style(ui.button("How it works", how_action, "tab-how"), {
+			ui.style(ui.button("How it works", tab_action(address, "how"), "tab-how"), {
 				variant = "tab",
 				selected = active_tab == "how",
 			})
@@ -506,14 +489,14 @@ end
 local function render(
 	view: heiko.PluginDetails,
 	window: heiko.Window,
-	nav: heiko.Navigation,
+	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
 	local compact = window.viewport.width < 720
 	if view.kind == "overview" then
 		return render_overview(view, compact)
 	end
-	return render_detail(view, window, compact, children, nav)
+	return render_detail(view, window, compact, children)
 end
 
 return table.freeze({ render = render })

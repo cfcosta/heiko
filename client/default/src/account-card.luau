@@ -8,6 +8,21 @@ local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local ui = heiko.ui
 
+export type Account = { id: string, label: string, active: boolean }
+export type SignedAccount = Account & { signed_in: boolean }
+export type View<Row> = {
+	placement: "setup" | "models",
+	attempt: number,
+	phase: "unconfigured" | "idle" | "waiting" | "connected" | "plan_disabled" | "not_eligible" | "failed",
+	summary: string,
+	error: string?,
+	accounts: { Row },
+	can_sign_in: boolean,
+	can_cancel: boolean,
+	can_sign_out: boolean,
+	has_signin_slot: boolean,
+}
+
 export type AccountRowOptions = {
 	label: string,
 	detail: string?,
@@ -35,16 +50,12 @@ local function setup_heading(phase: string, provider: string, overrides: { [stri
 		return "Finish signing in in your browser"
 	elseif phase == "connected" then
 		return provider .. " connected"
-	elseif phase == "failed" then
-		if overrides ~= nil and overrides.default ~= nil then
-			return overrides.default
-		end
-		return provider .. " sign-in did not finish"
 	end
-	if overrides ~= nil and overrides.default ~= nil then
-		return overrides.default
+	local fallback = overrides and overrides["default"]
+	if fallback then
+		return fallback
 	end
-	return "Connect " .. provider
+	return if phase == "failed" then provider .. " sign-in did not finish" else "Connect " .. provider
 end
 
 --- One row in an account list: label, optional caption detail, and either
@@ -78,7 +89,7 @@ local function add_head(pieces: { heiko.Piece }, placement: string, setup_headin
 end
 
 --- Adds why the last attempt failed, when the view says.
-local function add_error(pieces: { heiko.Piece }, err: any)
+local function add_error(pieces: { heiko.Piece }, err: string?)
 	local banner = kit.error_banner(err)
 	if banner ~= nil then
 		table.insert(pieces, banner)
@@ -107,26 +118,20 @@ local function add_accounts<T>(pieces: { heiko.Piece }, accounts: { T }, row: (T
 	end
 end
 
-export type ProviderCardSpec = {
+type ProviderCardSpec<Row> = {
 	name: string,
-	placement: string,
-	phase: string,
-	summary: string,
 	setup_headings: { [string]: string }?,
 	head: { heiko.Piece }?,
-	error: any?,
 	actions: { heiko.Piece },
-	has_signin_slot: boolean,
 	signin_slot: string,
 	children: heiko.RootChildren,
-	accounts: { any }?,
-	account_row: ((any) -> heiko.Piece)?,
+	account_row: ((Row) -> heiko.Piece)?,
 	footer: { heiko.Piece }?,
 }
 
 --- Renders a complete provider account card (head, error, actions, native
 --- sign-in slot, saved accounts list, and optional footer actions).
-local function render_provider(window: heiko.Window, spec: ProviderCardSpec): heiko.Piece
+local function render_provider<Row>(window: heiko.Window, view: View<Row>, spec: ProviderCardSpec<Row>): heiko.Piece
 	local compact = window.viewport.width < 720
 	local pieces: { heiko.Piece } = {}
 	if spec.head ~= nil then
@@ -136,19 +141,19 @@ local function render_provider(window: heiko.Window, spec: ProviderCardSpec): he
 	else
 		add_head(
 			pieces,
-			spec.placement,
-			setup_heading(spec.phase, spec.name, spec.setup_headings),
+			view.placement,
+			setup_heading(view.phase, spec.name, spec.setup_headings),
 			spec.name,
-			spec.summary
+			view.summary
 		)
 	end
-	add_error(pieces, spec.error)
+	add_error(pieces, view.error)
 	if #spec.actions > 0 then
 		table.insert(pieces, kit.actions(spec.actions, compact))
 	end
-	add_signin_slot(pieces, spec.has_signin_slot, spec.children, spec.signin_slot)
-	if spec.accounts ~= nil and spec.account_row ~= nil then
-		add_accounts(pieces, spec.accounts, spec.account_row)
+	add_signin_slot(pieces, view.has_signin_slot, spec.children, spec.signin_slot)
+	if spec.account_row then
+		add_accounts(pieces, view.accounts, spec.account_row)
 	end
 	if spec.footer ~= nil and #spec.footer > 0 then
 		table.insert(pieces, kit.actions(spec.footer, compact))

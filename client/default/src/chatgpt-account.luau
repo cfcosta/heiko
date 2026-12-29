@@ -19,7 +19,17 @@ local ACTIVE_PREFIXES: { [string]: string } = {
 	not_eligible = "Not eligible · ",
 }
 
-local function account_state_label(state: heiko.ChatGptAccountState): string
+type AccountState = "plan" | "plan_disabled" | "signed_out"
+type Account = card.Account & { state: AccountState }
+type View = card.View<Account> & {
+	active_account: string?,
+	ineligible_detail: string?,
+	can_enable_plan_use: boolean,
+	can_reauth: boolean,
+	can_continue: boolean,
+}
+
+local function account_state_label(state: AccountState): string
 	if state == "plan" then
 		return "Plan use enabled"
 	elseif state == "plan_disabled" then
@@ -28,7 +38,7 @@ local function account_state_label(state: heiko.ChatGptAccountState): string
 	return "Signed out"
 end
 
-local function models_status_label(view: heiko.ChatGptAccount): string
+local function models_status_label(view: View): string
 	if view.phase == "waiting" then
 		return "Waiting"
 	elseif view.phase == "connected" then
@@ -43,7 +53,7 @@ local function models_status_label(view: heiko.ChatGptAccount): string
 	return "Not signed in"
 end
 
-local function account_row(account: heiko.ChatGptAccountRow): heiko.Piece
+local function account_row(account: Account): heiko.Piece
 	return card.account_row({
 		label = account.label,
 		detail = account_state_label(account.state),
@@ -53,7 +63,7 @@ local function account_row(account: heiko.ChatGptAccountRow): heiko.Piece
 	})
 end
 
-local function build_head(view: heiko.ChatGptAccount): { heiko.Piece }
+local function build_head(view: View): { heiko.Piece }
 	local head: { heiko.Piece } = {}
 	if view.placement == "setup" then
 		table.insert(head, kit.title(card.setup_heading(view.phase, "ChatGPT", SETUP_HEADINGS)))
@@ -89,7 +99,7 @@ local function build_head(view: heiko.ChatGptAccount): { heiko.Piece }
 	return head
 end
 
-local function render(view: heiko.ChatGptAccount, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function render(view: View, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local actions: { heiko.Piece } = {}
 
 	local setup = view.placement == "setup"
@@ -122,19 +132,13 @@ local function render(view: heiko.ChatGptAccount, window: heiko.Window, _nav: he
 		end
 	end
 
-	return card.render_provider(window, {
+	return card.render_provider(window, view, {
 		name = "ChatGPT",
-		placement = view.placement,
-		phase = view.phase,
-		summary = view.summary,
 		head = build_head(view),
-		error = view.error,
 		actions = actions,
-		has_signin_slot = view.has_signin_slot,
 		signin_slot = "native/chatgpt-signin",
 		children = children,
-		accounts = if view.placement == "models" then view.accounts else nil,
-		account_row = account_row,
+		account_row = if setup then nil else account_row,
 		footer = footer_actions,
 	})
 end

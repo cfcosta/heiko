@@ -4,6 +4,15 @@ local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local ui = heiko.ui
 
+type Stats = { model: string, requests: number, input_tokens: number, latency_p50_ms: number, failed: number }
+type Key = { status: "configured" | "provided", stats: Stats } | { status: "unconfigured" | "unreadable" }
+type View = Key & {
+	placement: "models" | "key_page",
+	save: "ready" | "pending" | "failed",
+	editable: boolean,
+	has_key_slot: boolean,
+}
+
 local function status_badge(status: string): heiko.Piece
 	if status == "configured" then
 		return ui.badge("Key saved", false)
@@ -25,7 +34,7 @@ local function summary(status: string): string
 end
 
 local function render_card(
-	decide: heiko.DecideSettings,
+	decide: View,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
@@ -43,8 +52,8 @@ local function render_card(
 		table.insert(items, kit.caption("Could not save key. Please try again.", "warn"))
 	end
 
-	local stats = decide.stats
-	if stats then
+	if decide.status == "configured" or decide.status == "provided" then
+		local stats = decide.stats
 		local line = string.format(
 			"%s · %d requests · %d input tokens · p50 %d ms",
 			stats.model,
@@ -88,7 +97,7 @@ local function render_card(
 	return kit.stack(items, "normal")
 end
 
-local function render(decide: heiko.DecideSettings, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function render(decide: View, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local card = render_card(decide, nav, children)
 	if decide.placement == "key_page" then
 		return ui.with_header(kit.heading("TypeSafe key"), card)

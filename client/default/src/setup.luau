@@ -7,6 +7,15 @@ local ready = require("./setup-ready")
 local registry = require("./ui-registry")
 local kit = require("./ui-kit")
 
+type Step = { kind: "welcome" | "repos" | "ready" } | { kind: "plugin", package: string, step: string }
+type View = {
+	current: Step,
+	stages: { string },
+	active_stage: number?,
+	providers: { { step: Step, label: string, disabled: string? } },
+	cancel: string?, skip: string?, slot: string?,
+}
+
 local function welcome_step(num: string, title: string, desc: string): heiko.Piece
 	return ui.style(
 		ui.row({
@@ -23,10 +32,9 @@ local function welcome_step(num: string, title: string, desc: string): heiko.Pie
 	)
 end
 
-local function render(window: heiko.Window, setup_view: heiko.SetupView, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local state: any = window.state
-	local setup_ready: any = state.setup_ready
-	local setup_repos: any = state.setup_repos
+local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+	local setup_ready = window.state.setup_ready
+	local setup_repos = window.state.setup_repos
 	local compact = window.viewport.width < 720
 
 	local active_stage_name: string? = nil
@@ -55,7 +63,7 @@ local function render(window: heiko.Window, setup_view: heiko.SetupView, nav: he
 	end
 	if compact and type(setup_view.active_stage) == "number" then
 		local active_stage: number = setup_view.active_stage
-		local stage_count: number = #(setup_view.stages :: { string })
+		local stage_count: number = #setup_view.stages
 		table.insert(progress, kit.caption(string.format("%d of %d", active_stage, stage_count)))
 	end
 	local cancel_label = kit.non_empty(setup_view.cancel)

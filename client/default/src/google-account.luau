@@ -9,7 +9,9 @@ local SETUP_HEADINGS: { [string]: string } = {
 	failed = "Google sign-in did not finish",
 }
 
-local function account_status(account: heiko.GoogleAccountRow): string
+type View = card.View<card.SignedAccount> & { can_retry_force_consent: boolean }
+
+local function account_status(account: card.SignedAccount): string
 	if account.active and account.signed_in then
 		return "Active"
 	elseif account.signed_in then
@@ -18,7 +20,7 @@ local function account_status(account: heiko.GoogleAccountRow): string
 	return "Signed out"
 end
 
-local function account_row(account: heiko.GoogleAccountRow): heiko.Piece
+local function account_row(account: card.SignedAccount): heiko.Piece
 	local can_switch = account.signed_in and not account.active
 	return card.account_row({
 		label = account.label,
@@ -28,7 +30,7 @@ local function account_row(account: heiko.GoogleAccountRow): heiko.Piece
 	})
 end
 
-local function render(view: heiko.GoogleAccount, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function render(view: View, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local actions: { heiko.Piece } = {}
 	if view.can_sign_in then
 		local label = if view.placement == "models" and view.can_sign_out
@@ -46,18 +48,12 @@ local function render(view: heiko.GoogleAccount, window: heiko.Window, _nav: hei
 	if view.placement == "models" and view.can_sign_out then
 		table.insert(footer, ui.button("Sign out", kit.dispatch({ kind = "google_sign_out" }), "google-sign-out"))
 	end
-	return card.render_provider(window, {
+	return card.render_provider(window, view, {
 		name = "Google AI Ultra",
-		placement = view.placement,
-		phase = view.phase,
-		summary = view.summary,
 		setup_headings = SETUP_HEADINGS,
-		error = view.error,
 		actions = actions,
-		has_signin_slot = view.has_signin_slot,
 		signin_slot = "native/google-signin",
 		children = children,
-		accounts = view.accounts,
 		account_row = account_row,
 		footer = footer,
 	})

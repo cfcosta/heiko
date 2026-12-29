@@ -4,17 +4,23 @@ local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local ui = heiko.ui
 
-local function hint_tone(tone: heiko.McpHintTone): "neutral" | "good" | "bad"
-	if tone == "good" then
-		return "good"
-	elseif tone == "bad" then
-		return "bad"
-	end
-	return "neutral"
-end
+export type ToolCard = {
+	call_id: string,
+	subject: string,
+	hints: { { label: string, tone: "neutral" | "good" | "bad" } },
+	failed: string?,
+	truncated: boolean,
+} & ({ body_kind: "args", pairs: { { key: string, value: string } } }
+	| { body_kind: "error" | "text" | "partial" | "structured", preview: string })
+
+export type View = {
+	sidebar: { label: string },
+	status: { owner: string, state: string, tone: "quiet" | "warn" | "danger" }?,
+	cards: { ToolCard },
+}
 
 local function render_sidebar(
-	view: heiko.McpContributions,
+	view: View,
 	_nav: heiko.Navigation
 ): heiko.Piece?
 	local entry = view.sidebar
@@ -31,7 +37,7 @@ local function render_sidebar(
 end
 
 local function render_status(
-	view: heiko.McpContributions,
+	view: View,
 	_nav: heiko.Navigation
 ): heiko.Piece?
 	local status = view.status
@@ -51,8 +57,8 @@ local function render_status(
 end
 
 local function render_card(
-	card: heiko.McpToolCard,
-	_view: heiko.McpContributions,
+	card: ToolCard,
+	_view: View,
 	_nav: heiko.Navigation
 ): heiko.Piece
 	local header_parts: { heiko.Piece } = {
@@ -61,7 +67,7 @@ local function render_card(
 	for _, stamp in ipairs(card.hints) do
 		table.insert(
 			header_parts,
-			ui.style(ui.badge(stamp.label, false), { tone = hint_tone(stamp.tone) })
+			ui.style(ui.badge(stamp.label, false), { tone = stamp.tone })
 		)
 	end
 
@@ -100,7 +106,7 @@ local function render_card(
 end
 
 local function render_cards(
-	view: heiko.McpContributions,
+	view: View,
 	nav: heiko.Navigation
 ): heiko.Piece?
 	if #view.cards == 0 then
@@ -114,7 +120,7 @@ local function render_cards(
 end
 
 local function render(
-	view: heiko.McpContributions,
+	view: View,
 	nav: heiko.Navigation
 ): heiko.Piece?
 	local sections: { heiko.Piece } = {}

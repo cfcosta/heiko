@@ -4,6 +4,13 @@ local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local ui = heiko.ui
 
+type View = {
+	step: "welcome" | "scan" | "address" | "paired" | "unreachable",
+	has_native_controls: boolean,
+	can_back: boolean,
+	can_cancel: boolean,
+}
+
 local function step_row(label: string, mark: string, detail: string?): heiko.Piece
 	local items: { heiko.Piece } = {
 		ui.style(ui.text(label), { text = "body", mark = mark }),
@@ -14,7 +21,7 @@ local function step_row(label: string, mark: string, detail: string?): heiko.Pie
 	return ui.style(ui.stack(items), { surface = "inset", spacing = "none" })
 end
 
-local function render(data: any, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function render(data: View, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local step = data.step
 
 	local heading: string
