@@ -177,10 +177,10 @@ program cannot render them. It does not restore a database backup.
 
 An agent starts with no repository grants. After creating it, the person
 can select registered repositories under **Agent settings → Repositories**.
-Each grant belongs to one agent identity and one repository registration.
-Renaming the agent preserves access. Removing the registration retires
-its grants, even if the person later adds the same folder. Heiko's plugin
-checkout is never eligible. Existing sessions keep their checkout.
+A checkout grant belongs to one agent identity and one repository
+registration. Renaming the agent preserves access. Removing the listing
+retires its local, publish and merge grants, even if the person later
+adds the same folder. Existing sessions keep their checkout.
 
 For a GitHub repository without local access, the registered Inbox can
 call `agent_request_repository` with the full `owner/repo` name. The
@@ -214,11 +214,16 @@ GitHub credentials. The person can [publish from Review](../reference/vcs.md#pul
 
 ## Reading GitHub
 
-Each registration also records the [forge and full repository name](../../crates/heiko-ui-plugin/src/forge.rs)
-of a clone. GitHub clones offer independent read, publish and merge grants.
-All start off. Each grant has its own identity. Replacing one
-does not interrupt unrelated reads. Removing the registration retires
-all grants.
+In **Agent settings → GitHub reads**, the person grants access to an
+[owner and repository name](../../crates/heiko-ui-plugin/src/forge.rs)
+such as `acme/widgets`. A clone can suggest a name. The agent can also
+read a remote that nobody has cloned. Removing a local checkout leaves
+this [read grant](../../crates/heiko-ui-plugin/src/agents/work/github_reads.rs)
+in place. Turn off **Read GitHub** to revoke it.
+
+Each grant has its own identity. A stale phone cannot revoke a replacement
+grant. Revoking access during a request prevents the host from delivering
+its result, even if the person grants access again before the reply arrives.
 
 The [host](../../crates/heiko-ui/src/host/github.rs) accepts a specific
 issue or pull request number from the agent's running Inbox or from

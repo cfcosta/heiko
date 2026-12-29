@@ -30,6 +30,12 @@ for root in packaged native; do
 done
 ```
 
+Use `app:phone()` with desktop fixtures to exercise a plugin screen at
+phone width. The `--screen-platform phone` harness runs with an empty
+plugin registry. For a paired client with the shipped plugin interfaces,
+use the [phone tests](../../crates/heiko-phone/src/rune_phone.rs).
+The GitHub revocation test covers a synced grant without a local checkout.
+
 ## Where tests belong
 
 - `screen_<feature>.luau` owns its selectors, viewport cases, and regressions.

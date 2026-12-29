@@ -1,5 +1,9 @@
 # Plan: build ADRs 0087 and 0088
 
+> Historical plan. [ADR 0091](decisions/0091-agent-workspaces.md) gives
+> each agent its own local tracker. See the [VCS guide](reference/vcs.md)
+> for current GitHub tools and pull request permissions.
+
 This is the order of work for
 [ADR 0087](decisions/0087-issues-are-github-issues.md) (a project's
 issues are GitHub issues) and
