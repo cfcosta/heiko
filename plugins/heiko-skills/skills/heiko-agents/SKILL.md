@@ -15,13 +15,13 @@ Only your Inbox can start a checkout. In a direct chat, ask the person to send t
 
 For a requested code change in your Inbox, use Codemode.
 
-1. Find matching work with `issue_ready` and check its scope with `issue_show({id = issueId})`. It must be ready, unblocked and have no runs. For new work, use `issue_create` with a title, description and criteria. Keep the returned `issue.id`. Never use `issue_open` here. It assigns the Inbox to the issue and prevents checkout.
+1. Find matching work with `issue_ready` and check its scope with `issue_show({id = issueId})`. It must be ready, unblocked and have no runs. For new work, use `issue_create` with a title, description and criteria. Read the `.issue` field of the result and keep its `id`. The Inbox has no `issue_open` tool.
 2. Match the requested repository by name in `tools.agent_repositories({}).repositories`. If the target is unclear, ask which repository. If missing, ask the person to grant it in Agent settings.
 3. Use the matched entry's exact ID in `tools.agent_change({issue = issue.id, repository = repo.id})`.
 
 The result identifies the run, issue and repository. Each issue can start one change. Retry with the same two IDs to recover the same run. The checkout is a separate session under your name. It can edit files and commit locally, with no shell, automatic push or implicit credentials.
 
-Follow results with `tools.issue_show({id = issue.id})`. Direct the person to the linked change to review it and decide whether to publish.
+Wait for the `change` event. It contains `run`, `issue`, `repository` and `result`. Check `result.status` and any `result.summary`. A completed turn can still have unfinished work. Read `tools.issue_show({id = issue.id})` and report the actual outcome to the person or the teammate who requested it. To review a local commit, direct the person to the issue's working run and **Review**. Only claim publication if you have evidence of it.
 
 ## Your workspace
 
@@ -92,7 +92,7 @@ Use `tools.skill_example({name="heiko-agents", example="review-desk"})` for a me
 Call `tools.program_read({})` to see published files, version and granted server names. `tools.program_guide({})` includes a starter and a test. Heiko supplies your identity. Make edits in Codemode.
 
 - `agent.luau` at the workspace root returns `require("heiko").agent({ triggers = { ... } })`.
-- Put reusable triggers in `programs/<slug>.luau`. The starter loads `programs/morning-briefing.luau` with `require("morning-briefing")` for weekday mornings and `programs/follow-up-reminder.luau` with `require("follow-up-reminder")` for the followup command. Declare a unique local command starting with a lowercase letter, using lowercase letters, digits, dashes or underscores. The composer adds the agent name. For example, type `/followup`, pick `/followup:milo` and enter the customer.
+- Put reusable triggers in `programs/<slug>.luau`. The starter loads `programs/morning-briefing.luau` with `require("morning-briefing")` for weekday mornings and `programs/follow-up-reminder.luau` with `require("follow-up-reminder")` for the followup command. Declare a unique local command starting with a lowercase letter, using lowercase letters, digits, dashes or underscores. In **New run** or **Full chat**, type `/followup`, pick `/followup:milo` and enter the customer. The quick Inbox message field sends plain text.
 - `tests/<suite>.luau` exercises the program with `require("heiko").test`. Test a case that should wake you and a case that should stay quiet.
 - Keep an `inbox = {message = true}` trigger to hear other agents after installing a program. Keep any other behavior the person still needs.
 

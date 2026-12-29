@@ -113,14 +113,21 @@ The full check runs the app tests and tries any local reminders against
 each app’s initial data. It uses no live records or grants and leaves the
 running version alone. Heiko checks the agent’s grants at publication.
 
-To use the files, create Milo under **Team** first. Choose
-**Agent settings → Open workspace folder**. Copy `agent.luau`, `programs/`,
+To use the files, create Milo under **Team** first. In Milo’s Inbox choose
+**Agent settings → Open workspace folder** on desktop. You can also reach
+settings from Milo’s row in **Manage team**. Copy `agent.luau`, `programs/`,
 `tests/` and `apps/` directly into the folder that opens. Merge any existing
 work before replacing files. Ask Milo to read the drafts, save any further
 edits, then test and publish Customers before the program. The published
 versions keep running until then. Renaming Milo preserves the workspace.
 The [agent guide](plugins/heiko-skills/skills/heiko-agents/SKILL.md)
 covers memory, private skills, schedules and trigger programs.
+
+For [repository work](docs/reference/vcs.md#requesting-a-code-change),
+add a repository, select it in Milo’s **Agent settings → Repositories**
+and send the code request to Milo’s Inbox. Each change gets its own
+checkout. Milo reports the result in the Inbox. Open the change from its
+issue and choose **Review** to see the edits and decide whether to publish.
 
 ## Files and settings
 

@@ -115,6 +115,30 @@ version and page the person saw. Accepted edits commit data and view
 together. A code rollback uses current records and can fail if the earlier
 program cannot render them. It does not restore a database backup.
 
+## Starting a checkout from the Inbox
+
+An agent starts with no repository grants. After creating it, the person
+can select registered repositories under **Agent settings → Repositories**.
+Each grant belongs to one agent identity and one repository registration.
+Renaming the agent preserves access. Removing the registration retires
+its grants, even if the person later adds the same folder. Heiko's plugin
+checkout is never eligible. Existing sessions keep their checkout.
+
+Only the agent's registered Inbox can start a separate change with
+`agent_change`. The [host](../../crates/heiko-ui/src/host/issues.rs)
+checks the agent's local issue, current allowance, pause state and
+repository grant. Each issue starts at most one change in one repository.
+The change works under the same agent identity. The host saves a watch
+before starting it. On completion, the host retires the watch and queues
+one result for the Inbox in a single write. Reopening the checkout saves
+any pending result before a new answer can replace it. A paused Inbox
+keeps the result for later. The checkout and result both carry the
+request's delegation depth.
+
+A person can also start work from **Set up run** on a ready issue and
+choose a checkout just for that run. Neither path grants shell access or
+GitHub credentials. The person controls [publication and later pushes](../reference/vcs.md#pull-requests).
+
 ## Delegating a change
 
 Transient inference can help an agent reason about a change. To give
@@ -146,4 +170,15 @@ revisions.
 
 ```sh
 cargo test -p heiko-agents --test tests agents::live::build_an_app -- --ignored --exact --nocapture
+```
+
+The [live checkout exercise](../../crates/heiko/tests/host/team/live.rs)
+uses the same opt-in account and a disposable local repository. It gives
+Milo only that repository, sends a plain-language request, and checks
+the issue, exact file, commit, clean tree, completion event and Inbox
+reply. Keep the sign-in valid for the duration of the test. Set
+`HEIKO_LIVE_MODEL` to select the model for either exercise.
+
+```sh
+cargo test -p heiko --test tests host::team::live::milo_commits_a_requested_change_and_reports_back_to_the_inbox -- --ignored --exact
 ```

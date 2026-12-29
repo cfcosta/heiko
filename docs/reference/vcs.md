@@ -12,6 +12,15 @@ session or a named agent. Each run works in its own jj workspace in
 that repository. Reopening the run keeps the same checkout. To work in
 another repository, start a new run.
 
+To let an agent start changes from its Inbox, create the agent and open
+**Agent settings → Repositories**. Select each repository you want it
+to use. None are selected by default. Choosing a checkout for one run
+leaves these grants unchanged. Revoking a grant affects new changes.
+Existing sessions keep their checkout. Removing a registration clears
+its grants, so adding the folder again requires fresh permission.
+Heiko's plugin checkout is never available to agents. You can also
+open **Manage team → Settings** on the agent's row.
+
 | Session                                              | Built-in coding tools for in-process models on Unix       |
 | ---------------------------------------------------- | --------------------------------------------------------- |
 | Personal with a checkout                             | File and VCS tools, plus `exec_command` and `write_stdin` |
@@ -36,6 +45,35 @@ vcs_commit {"message":"fix(parser): accept blank lines","paths":["src/parser.rs"
 Commits stay on the run's own head. Shipping a local folder advances a
 local `ship/<run-key>` bookmark. Shipping a GitHub clone opens a pull
 request. Neither changes trunk directly.
+
+## Requesting a code change
+
+Send the request to the agent's Inbox and name the repository. A direct
+chat cannot dispatch a change. The Inbox uses the agent's own local tracker.
+
+1. Find a ready, unblocked issue with no runs using `issue_ready` and
+   `issue_show`, or file one with `issue_create` and read the `issue`
+   field. Only a work session can attach itself with `issue_open`.
+2. Match the repository by name in `agent_repositories({}).repositories`.
+   Ask for clarification or a grant if there is no clear match.
+3. Call `agent_change({issue = issue.id, repository = repo.id})` with
+   the exact IDs. Retrying the same pair returns the same run. A second
+   repository needs a separate issue.
+
+The checkout reads its assignment with `issue_show({})` and commits locally.
+The first result returns to the Inbox as a `change` event, even if the
+agent is paused until later. The agent can check `issue_show({id = issue.id})`
+for the latest state. Repository access gives it no GitHub permissions.
+
+For a one-time choice, open a ready issue and select **Set up run**.
+Choose a checkout and send the request. This leaves the agent’s ongoing
+repository access unchanged.
+
+To review the result, open the issue and find **Runs**. Select the run
+marked **working**. When it is idle, choose **Review → Prepare review**.
+Check the changes before choosing **Save bookmark** for a local folder
+or **Open pull request** for a GitHub clone. For pull requests you also
+[choose how later commits are published](#pull-requests).
 
 ## Setup
 
@@ -1033,11 +1071,16 @@ another, as for jj. `Remote { url, token }` says where:
 1. Preparing a pull request fetches from GitHub and replays the run's
    commits onto the upstream default branch. A conflict stops preparation
    with the affected paths. The first branch is `heiko/<run-key>`.
-2. Creating the pull request checks the run tip and replay base against
+2. Choose how to handle later commits before opening this pull request.
+   Named agents default to manual pushes. The built-in draft for personal
+   runs defaults to automatic pushes. Choose **Turn on auto-push** or
+   **Turn off auto-push** to change the selection for this pull request.
+3. Creating the pull request checks the run tip and replay base against
    the draft, pushes the prepared branch and opens the pull request.
-3. **Keep pushing** replays only new commits onto the last published
-   tip and pushes with a lease. If any previously published commit was
-   rewritten or dropped, the update stops.
+4. With auto-push enabled, Heiko pushes later commits to that pull request
+   automatically. In manual mode, choose **Push update**. Both paths replay
+   only new commits onto the last published tip and push with a lease. If
+   any previously published commit was rewritten or dropped, the update stops.
 
 The host handles shipping and credentials. The ten VCS tools have no
 fetch, push or pull request operation.
