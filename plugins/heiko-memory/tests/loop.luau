@@ -11,7 +11,6 @@ local render = require("render")
 local support = require("test_support")
 local tree = require("tree")
 
-local NO_PASS = { after_each_run = false }
 
 local COMPACTION = {
 	name = "heiko-compaction",
@@ -53,7 +52,6 @@ local function first(request)
 end
 
 t.loop("fresh runs wake with SQLite memories in zero tool turns, and resumed turns deduplicate prefix + send only deltas", {
-	settings = NO_PASS,
 	checkout = { name = "team/memory" },
 	prompt = "save the retry rule",
 	model = {
@@ -121,7 +119,6 @@ t.loop("fresh runs wake with SQLite memories in zero tool turns, and resumed tur
 end)
 
 t.loop("compaction flushes durable findings before dropping turns and re-wakes on the next chat message", {
-	settings = NO_PASS,
 	plugins = { COMPACTION },
 	prompt = "why do lanes stall",
 	steer = "keep going",
@@ -160,7 +157,6 @@ t.loop("compaction flushes durable findings before dropping turns and re-wakes o
 end)
 
 t.loop("compaction flush uses uses.model (luna) at low effort", {
-	settings = NO_PASS,
 	plugins = { COMPACTION },
 	name = "gpt-5.4-mini",
 	reasoning = "high",
@@ -180,7 +176,6 @@ t.loop("compaction flush uses uses.model (luna) at low effort", {
 end)
 
 t.loop("edits and turn commits mark earlier memories about touched files stale in SQLite", {
-	settings = NO_PASS,
 	tools = { edit = "edited {path}" },
 	checkout = { name = "team/memory" },
 	prompt = "record two facts",
@@ -213,6 +208,7 @@ t.loop("edits and turn commits mark earlier memories about touched files stale i
 end)
 
 t.loop("run_end consolidation recalls first, then notes inferred findings from only the current run's slice", {
+	settings = { after_each_run = true },
 	prompt = "remember how we fixed the flaky lane test",
 	model = {
 		{ text = "fixed" },
@@ -247,6 +243,7 @@ t.loop("run_end consolidation recalls first, then notes inferred findings from o
 end)
 
 t.loop("a person addressing a named agent can teach it without granting access to shared preferences", {
+	settings = { after_each_run = true },
 	agent = { id = "0197ebe8-6b18-7abc-b001-245acbfab3cf", name = "milo", purpose = "Follow up", servers = array({}) },
 	prompt = "Remember to use the weekly report.",
 	model = {

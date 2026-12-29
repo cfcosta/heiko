@@ -25,7 +25,7 @@ end
 
 function M.pane(_settings: MemorySettings?): any
 	return ui.stack({
-		ui.toggle("after_each_run", "Save after each run"),
+		ui.toggle("after_each_run", "Ask a model to extract memories after each session"),
 		ui.rule(),
 		ui.heading("Wake lines"),
 		ui.field("wake_lines", { kind = "number", placeholder = tostring(tree.OWNER_WAKE_LINES) }),

@@ -17,7 +17,7 @@
   },
   "settings": {
     "default": {
-      "after_each_run": true,
+      "after_each_run": false,
       "wake_lines": 96
     },
     "schema": {

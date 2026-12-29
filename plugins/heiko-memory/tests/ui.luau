@@ -110,7 +110,7 @@ t.case("Your notes page, transcript marks, and settings pane render cleanly from
 		wake_lines = 96,
 	})
 	t.equal(t.ui.has_text(settings, "Wake lines"), true)
-	t.equal(t.ui.has_text(settings, "Save after each run"), true)
+	t.equal(t.ui.has_text(settings, "Ask a model to extract memories after each session"), true)
 
 	-- Run transcript view shows `Woke with …` and `Saved …` marks with clickable memory links.
 	local view_run = run_with({

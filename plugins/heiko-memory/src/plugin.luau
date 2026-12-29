@@ -409,7 +409,7 @@ local plugin = heiko.plugin({
 			},
 		},
 		default = {
-			after_each_run = true,
+			after_each_run = false,
 			wake_lines = tree.OWNER_WAKE_LINES,
 		},
 		view = function(settings: { [string]: any }, _model: PluginModel, _env: MemoryEnv): any

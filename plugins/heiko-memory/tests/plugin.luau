@@ -143,9 +143,28 @@ t.case("memory_note validates supersession and redacts secrets while staleness h
 	t.contains(run:tool("memory_zoom", { id = "2" }), safety.REDACTED)
 end)
 
+t.case("a finished session does not request inference by default", function()
+	local asked = 0
+	local run = t.run({
+		owner = "personal",
+		models = MODELS,
+		transcript = {
+			{ role = "user", source = "person", text = "Remember to always pass --release" },
+			{ role = "assistant", text = "Done." },
+		},
+		infer = function()
+			asked += 1
+			return "saved"
+		end,
+	})
+	run:run_end({ turns = 2, stop = "EndTurn" })
+	t.equal(asked, 0)
+end)
+
 t.case("cancelled runs skip run_end distillation", function()
 	local asked = 0
 	local run = t.run({
+		settings = { after_each_run = true },
 		models = MODELS,
 		transcript = {
 			{ role = "user", source = "person", text = "Remember to always pass --release from now on" },
@@ -256,6 +275,7 @@ end)
 t.case("non-ChatGPT runs keep memory distillation on their own provider", function()
 	local requested_models = {}
 	local run = t.run({
+		settings = { after_each_run = true },
 		owner = "alpha",
 		model = "google/gemini-3-flash",
 		models = {
@@ -277,6 +297,7 @@ end)
 
 t.case("the saved mark only counts notes written during distillation", function()
 	local run = t.run({
+		settings = { after_each_run = true },
 		owner = "alpha",
 		models = MODELS,
 		transcript = {
@@ -364,6 +385,7 @@ t.case("only the person's own words trigger preference extraction", function()
 	local requests = {}
 	for _, source in { "events", "heiko", "continuation", "background", "unknown", "person" } do
 		local run = t.run({
+			settings = { after_each_run = true },
 			owner = "milo",
 			models = MODELS,
 			transcript = {
@@ -385,6 +407,7 @@ end)
 t.case("generated inputs remain distinct during extraction and cannot set preferences", function()
 	local request
 	local run = t.run({
+		settings = { after_each_run = true },
 		owner = "personal",
 		models = MODELS,
 		transcript = {
