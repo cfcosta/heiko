@@ -971,33 +971,28 @@ pub struct NoReach;
 
 impl Reach for NoReach {}
 
-/// Dispatches the host commands shared across `ToolReach`, `RunReach`, and
-/// `ModelReach`: `chat_start`, `chat_steer`, and the `agents_*` bridge.
-/// Returns `None` when `call.name` is not one of those commands.
+/// Chat and agent commands shared by run hooks and actions. Keep the
+/// tool-only repository commands in `ToolReach`, where the run is known.
 pub(crate) async fn dispatch_host_command(
-    call: &ToolCall,
+    call: ToolCall,
     chats: Option<&dyn heiko_ui_plugin::Conversations>,
     agents: Option<&dyn heiko_ui_plugin::agents::AgentsControl>,
     place: &crate::place::Place,
-) -> Option<Result<ToolReply, String>> {
+    context: &'static str,
+) -> Result<ToolReply, String> {
     match call.name.as_str() {
-        "chat_start" => Some(
-            crate::chats::start(chats, place, call.args.clone())
+        "chat_start" => crate::chats::start(chats, place, call.args).await,
+        "chat_steer" => crate::chats::steer(chats, place, call.args).await,
+        name => {
+            let op =
+                crate::agents_bridge::operation(name).ok_or_else(|| {
+                    format!("`{name}` cannot be called {context}")
+                })?;
+            crate::agents_bridge::call(agents, place.actor(), op, call.args)
                 .await
-                .map(ToolReply::success),
-        ),
-        "chat_steer" => Some(
-            crate::chats::steer(chats, place, call.args.clone())
-                .await
-                .map(ToolReply::success),
-        ),
-        name if crate::agents_bridge::handles(name) => Some(
-            crate::agents_bridge::call(agents, place.actor(), name, &call.args)
-                .await
-                .map(ToolReply::success),
-        ),
-        _ => None,
+        }
     }
+    .map(ToolReply::success)
 }
 
 /// `reach`, with `ctx.files` too (ADR 0050, gap K): for the hooks past a

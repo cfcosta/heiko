@@ -239,24 +239,19 @@ impl Reach for RunReach {
                 transcript, from, limit,
             )));
         }
-        let agents = self.dispatch.as_ref().and_then(|d| d.registry.agents());
-        if let Some(reply) = crate::runtime::dispatch_host_command(
-            &call,
-            self.dispatch.as_ref().and_then(|d| d.chats.as_deref()),
+        if matches!(call.name.as_str(), "infer" | "infer_turn") {
+            return Ok(crate::infer::execute(self, &call.name, call.args).await);
+        }
+        let dispatch = self.dispatch.as_ref();
+        let agents = dispatch.and_then(|d| d.registry.agents());
+        crate::runtime::dispatch_host_command(
+            call,
+            dispatch.and_then(|d| d.chats.as_deref()),
             agents.as_deref(),
             &self.place,
+            "from this hook",
         )
         .await
-        {
-            return reply;
-        }
-        if call.name != "infer" && call.name != "infer_turn" {
-            return Err(format!(
-                "`{}` cannot be called from this hook",
-                call.name
-            ));
-        }
-        Ok(crate::infer::execute(self, &call.name, call.args).await)
     }
 
     fn decide(&self) -> Option<Arc<dyn Decider>> {

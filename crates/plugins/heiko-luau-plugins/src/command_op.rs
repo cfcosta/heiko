@@ -114,7 +114,7 @@ impl CommandOp {
         if let Some(op) = operation.strip_prefix("search_") {
             return SearchOp::parse(op).map(|op| Self::Search(scope, op));
         }
-        if crate::agents_bridge::handles(name) {
+        if crate::agents_bridge::operation(name).is_some() {
             return Some(Self::Agents);
         }
         match name {

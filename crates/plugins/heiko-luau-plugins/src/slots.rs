@@ -95,16 +95,6 @@ impl crate::runtime::Reach for ModelReach {
         &self,
         call: heiko_luau::ToolCall,
     ) -> Result<heiko_luau::ToolReply, String> {
-        if let Some(reply) = crate::runtime::dispatch_host_command(
-            &call,
-            self.chats.as_deref(),
-            self.agents.as_deref(),
-            &self.place,
-        )
-        .await
-        {
-            return reply;
-        }
         match call.name.as_str() {
             "answer" => {
                 let Some((forms, plugin, run)) = &self.forms else {
@@ -139,7 +129,16 @@ impl crate::runtime::Reach for ModelReach {
             "infer" | "infer_turn" => {
                 Ok(crate::infer::execute(self, &call.name, call.args).await)
             }
-            other => Err(format!("`{other}` cannot be called outside a run")),
+            _ => {
+                crate::runtime::dispatch_host_command(
+                    call,
+                    self.chats.as_deref(),
+                    self.agents.as_deref(),
+                    &self.place,
+                    "outside a run",
+                )
+                .await
+            }
         }
     }
 

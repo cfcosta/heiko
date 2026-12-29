@@ -7,10 +7,10 @@ use heiko_ui_plugin::agents::{
     github::Read,
     work::StartChange,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
-pub fn handles(name: &str) -> bool {
-    name.starts_with("agents_")
+pub fn operation(name: &str) -> Option<&str> {
+    name.strip_prefix("agents_")
 }
 
 // Repository requests require the live tool context. They never enter
@@ -37,35 +37,35 @@ pub(crate) fn github(args: Value) -> Result<Read, String> {
     serde_json::from_value(args).map_err(|e| format!("cmd.agents.github: {e}"))
 }
 
-fn parse(name: &str, args: &Value) -> Result<Command, String> {
-    let op = name
-        .strip_prefix("agents_")
-        .ok_or("expected an agent command")?;
-    serde_json::from_value(json!({(op):args}))
+fn parse(op: &str, args: Value) -> Result<Command, String> {
+    // Move workspace files into the externally tagged command.
+    serde_json::from_value([(op, args)].into_iter().collect())
         .map_err(|e| format!("cmd.agents.{op}: {e}"))
 }
 
 pub async fn call(
     agents: Option<&dyn AgentsControl>,
     actor: Option<&Actor>,
-    name: &str,
-    args: &Value,
+    op: &str,
+    args: Value,
 ) -> Result<Value, String> {
     let actor = actor.ok_or("Only a named agent can use cmd.agents")?;
     agents
         .ok_or("this host runs no autonomous agents")?
-        .call(*actor, parse(name, args)?)
+        .call(*actor, parse(op, args)?)
         .await
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
     fn github_reads_are_tool_only_and_cannot_supply_authority() {
         let request = json!({"repo":"team/api","kind":"pull","number":42});
-        assert!(parse("agents_github", &request).is_err());
+        assert!(parse("github", request.clone()).is_err());
         assert_eq!(github(request.clone()).unwrap().number.get(), 42);
         for (field, value) in [
             ("repo", json!("team/api/other")),
@@ -87,8 +87,8 @@ mod tests {
     #[test]
     fn checkout_requests_are_tool_only_and_cannot_choose_a_caller() {
         let request = json!({"issue":"is-1","repository":"repo-a"});
-        assert!(parse("agents_repositories", &json!({})).is_err());
-        assert!(parse("agents_change", &request).is_err());
+        assert!(parse("repositories", json!({})).is_err());
+        assert!(parse("change", request.clone()).is_err());
         assert!(repositories(&json!({})).is_ok());
         assert!(repositories(&json!({"agent":"other"})).is_err());
         assert!(repositories(&json!([])).is_err());
@@ -104,45 +104,33 @@ mod tests {
     #[test]
     fn plugins_cannot_choose_their_sender_or_edit_a_peers_inbox() {
         let send = json!({"to":"review","text":"ping"});
-        assert!(matches!(
-            parse("agents_send", &send),
-            Ok(Command::Send { .. })
-        ));
+        assert!(matches!(parse("send", send), Ok(Command::Send { .. })));
         for (op, args) in [
+            ("send", json!({"from":"admin","to":"review","text":"ping"})),
+            ("program", json!({"op":"read","agent":"someone-else"})),
             (
-                "agents_send",
-                json!({"from":"admin","to":"review","text":"ping"}),
-            ),
-            (
-                "agents_program",
-                json!({"op":"read","agent":"someone-else"}),
-            ),
-            (
-                "agents_program",
+                "program",
                 json!({"op":"publish","files":{"agent.luau":"return {}"},"servers":["private"]}),
             ),
-            ("agents_workspace", json!({"op":"read","app":"../foreign"})),
-            ("agents_workspace", json!({"op":"read","owner":"peer"})),
+            ("workspace", json!({"op":"read","app":"../foreign"})),
+            ("workspace", json!({"op":"read","owner":"peer"})),
             (
-                "agents_workspace",
+                "workspace",
                 json!({"op":"save","stamp":"forged","change":{"files":{"agent.luau":"return {}"}}}),
             ),
-            ("agents_app", json!({"op":"list","agent":"someone-else"})),
-            ("agents_app", json!({"op":"read","app":"../other"})),
+            ("app", json!({"op":"list","agent":"someone-else"})),
+            ("app", json!({"op":"read","app":"../other"})),
             (
-                "agents_app",
+                "app",
                 json!({"op":"publish","app":"notes","files":{},"owner":"other"}),
             ),
-            ("agents_send", json!({"to":"../other","text":"x"})),
-            ("agents_send", json!({"to":"review","text":"ping","hops":1})),
-            ("agents_ask", json!({"question":"ok?","choices":["yes",1]})),
-            ("agents_waiting", json!({"agent":"admin"})),
-            (
-                "agents_act",
-                json!({"action":{"kind":"pause","agent":"admin"}}),
-            ),
+            ("send", json!({"to":"../other","text":"x"})),
+            ("send", json!({"to":"review","text":"ping","hops":1})),
+            ("ask", json!({"question":"ok?","choices":["yes",1]})),
+            ("waiting", json!({"agent":"admin"})),
+            ("act", json!({"action":{"kind":"pause","agent":"admin"}})),
         ] {
-            assert!(parse(op, &args).is_err(), "{op}: {args}");
+            assert!(parse(op, args).is_err(), "{op}");
         }
     }
 }
