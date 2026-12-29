@@ -24,7 +24,7 @@ use heiko_testing::block_on_io;
 use heiko_ui_plugin::{
     Conversations,
     Turn,
-    agents::Actor,
+    agents::{Actor, Identity},
     registry::HostFuture,
 };
 use serde_json::{Value, json};
@@ -344,6 +344,17 @@ impl Fixture {
             host,
             agents,
         }
+    }
+
+    /// A fresh agent with no server grants or installed program.
+    fn create(&self, name: &str, purpose: &str) -> Identity {
+        block_on_io(self.agents.roster().create(
+            name.to_owned().try_into().unwrap(),
+            purpose.to_owned().try_into().unwrap(),
+            Default::default(),
+            Settings::default(),
+        ))
+        .unwrap()
     }
 
     /// The same agents as heiko opened again.
@@ -2882,18 +2893,8 @@ fn an_assignee_returns_work_to_the_original_sender_after_a_rename() {
     let mut f = Fixture::with(QUIET);
     let tracker = common::issue_tracker(f._home.path());
     assert!(f.host.tracker.set(tracker.tracker()).is_ok());
-    let register = |name: &str| {
-        block_on_io(f.agents.roster().create(
-            name.to_owned().try_into().unwrap(),
-            "Process orders".to_owned().try_into().unwrap(),
-            Default::default(),
-            Settings::default(),
-        ))
-        .unwrap()
-        .id
-    };
     let original = f.id();
-    let assignee = register("atlas");
+    let assignee = f.create("atlas", "Process orders").id;
     let sent: Value = script(
         &f,
         "greet",
@@ -2919,7 +2920,7 @@ fn an_assignee_returns_work_to_the_original_sender_after_a_rename() {
             .rename(original, "milo".to_owned().try_into().unwrap()),
     )
     .unwrap();
-    let replacement = register("greet");
+    let replacement = f.create("greet", "Process orders").id;
     f.agents = f.restarted();
     assert!(call_as(&f, "greet", "agent_reply", response.clone()).is_err());
     // A response at the chain limit is rejected before either the
@@ -2978,15 +2979,8 @@ fn a_teammate_can_propose_an_export_but_only_the_owner_can_apply_it() {
     let mut f = Fixture::with(QUIET);
     let tracker = common::issue_tracker(f._home.path());
     assert!(f.host.tracker.set(tracker.tracker()).is_ok());
-    for name in ["atlas", "fern"] {
-        block_on_io(f.agents.roster().create(
-            name.to_owned().try_into().unwrap(),
-            "Build apps".to_owned().try_into().unwrap(),
-            Default::default(),
-            Settings::default(),
-        ))
-        .unwrap();
-    }
+    f.create("atlas", "Build apps");
+    f.create("fern", "Build apps");
     let start = r#"
 local app = tools.app_publish(tools.app_guide({}).example)
 local current = tools.app_press({target=app.target, page=1, button=1, fields={note="Only the owner sees this"}})
@@ -3148,13 +3142,7 @@ fn a_new_agent_can_build_and_use_every_example_from_the_apps_skill() {
             json!(name)
         );
         let f = Fixture::with(QUIET);
-        let agent = block_on_io(f.agents.roster().create(
-            "author".to_owned().try_into().unwrap(),
-            "Organize my work".to_owned().try_into().unwrap(),
-            [].into(),
-            Settings::default(),
-        ))
-        .unwrap();
+        let agent = f.create("author", "Organize my work");
         let target: heiko_agents::apps::Target =
             script(&f, agent.name.as_str(), &code);
         let after = block_on_io(f.restarted().overview());
@@ -3176,13 +3164,7 @@ fn a_new_agent_can_build_and_use_every_example_from_the_apps_skill() {
 #[test]
 fn an_agent_tests_and_revises_its_own_program_across_sessions() {
     let f = Fixture::with(QUIET);
-    let author = block_on_io(f.agents.roster().create(
-        "writer".to_owned().try_into().unwrap(),
-        "Plan each day".to_owned().try_into().unwrap(),
-        [].into(),
-        Settings::default(),
-    ))
-    .unwrap();
+    let author = f.create("writer", "Plan each day");
     let owner = author.name.as_str();
     let version: Value = script(
         &f,
@@ -3276,13 +3258,7 @@ fn republishing_the_live_program_preserves_its_edition_and_unpublished_work() {
 #[test]
 fn a_first_install_can_be_undone_without_reopening_the_original_edit() {
     let f = Fixture::with(QUIET);
-    block_on_io(f.agents.roster().create(
-        "fresh".to_owned().try_into().unwrap(),
-        "Before and after".to_owned().try_into().unwrap(),
-        [].into(),
-        Settings::default(),
-    ))
-    .unwrap();
+    f.create("fresh", "Before and after");
     let removed: Value = script(
         &f,
         "fresh",

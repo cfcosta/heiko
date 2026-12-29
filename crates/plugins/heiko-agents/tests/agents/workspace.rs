@@ -11,13 +11,7 @@ use super::{Fixture, QUIET, call_as, script};
 #[test]
 fn a_new_agent_discovers_and_publishes_a_copied_workspace() {
     let f = Fixture::with(QUIET);
-    let owner = block_on_io(f.agents.roster().create(
-        "milo".to_owned().try_into().unwrap(),
-        "Track follow-ups".to_owned().try_into().unwrap(),
-        [].into(),
-        Default::default(),
-    ))
-    .unwrap();
+    let owner = f.create("milo", "Track follow-ups");
     let root = f._home.path().join("state/workspaces/milo");
     let skills = packages::find().unwrap().join("heiko-skills/skills");
     copy_dir_all(&skills.join("heiko-agents/examples/due-follow-ups"), &root);
