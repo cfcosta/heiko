@@ -653,6 +653,7 @@ export type ScreenApp = {
 	events: (self: ScreenApp) -> { any },
 	take_events: (self: ScreenApp) -> { any },
 	take_clipboard: (self: ScreenApp) -> { string },
+	take_documents: (self: ScreenApp) -> { string },
 	take_open_urls: (self: ScreenApp) -> { string },
 	take_desktop_actions: (self: ScreenApp) -> { { action: string, target: any } },
 	resolve_file_dialog: (self: ScreenApp, path: string?) -> (),

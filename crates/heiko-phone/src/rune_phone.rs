@@ -566,6 +566,7 @@ fn poll_phone_bridge(
     } else {
         false
     };
+    changed |= shell.poll_documents(tx);
     for text in shell.take_clipboard() {
         tx.copy(text);
         changed = true;

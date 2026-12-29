@@ -17,6 +17,8 @@ use crate::{
 /// Headless driver for [`RuneShellState`] over [`rune::Runtime`].
 pub struct RuneScreenRunner {
     runtime: Runtime<RuneShellState>,
+    /// A script can answer a dialog with any path. All test writes stay here.
+    saved: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
     viewport: (f32, f32),
     scale: f32,
 }
@@ -34,6 +36,7 @@ impl RuneScreenRunner {
         runtime.on_key = Some(handle_key);
         let mut runner = Self {
             runtime,
+            saved: Default::default(),
             viewport,
             scale,
         };
@@ -90,6 +93,14 @@ impl RuneScreenRunner {
 
     /// Advances the headless runtime and settles animations.
     pub fn settle(&mut self) {
+        let saved = &self.saved;
+        self.runtime.update_if(|state, tx| {
+            let saved = saved.clone();
+            state.present_document(tx, move |_, text| {
+                saved.borrow_mut().push(text);
+                Ok(())
+            })
+        });
         self.runtime.frame(0.0);
         self.runtime.settle_all();
         self.runtime.frame(1.0 / 60.0);
@@ -145,6 +156,10 @@ impl RuneScreenRunner {
         self.runtime.pointer_down(x, y);
         self.runtime.pointer_up(x, y);
         self.settle();
+    }
+
+    pub fn take_documents(&mut self) -> Vec<String> {
+        self.saved.take()
     }
 
     /// Answers the native chooser in a headless test and applies its callback.

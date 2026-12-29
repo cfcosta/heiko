@@ -397,6 +397,7 @@ impl RichDemoBridge {
                                     &HostUpdate::PluginReply {
                                         plugin: plugin.clone(),
                                         reply,
+                                        request,
                                         setup_scope,
                                     },
                                     now_nanos,
@@ -570,6 +571,7 @@ fn poll_live_bridge(
     {
         changed = true;
     }
+    changed |= state.poll_documents(tx);
     for text in state.take_clipboard() {
         tx.copy(text);
         changed = true;

@@ -1,6 +1,7 @@
 //! heiko's cross-platform Rune interface.
 
 mod composer;
+mod documents;
 pub mod effect;
 mod format;
 pub mod machines;

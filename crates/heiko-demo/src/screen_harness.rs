@@ -1037,6 +1037,7 @@ impl RuneSession {
                 self.settle();
                 Ok(Value::Null)
             }
+            "take_documents" => Ok(json!(self.runner.take_documents())),
             "take_clipboard" => {
                 let items = self.runner.state_mut().take_clipboard();
                 Ok(json!(items))

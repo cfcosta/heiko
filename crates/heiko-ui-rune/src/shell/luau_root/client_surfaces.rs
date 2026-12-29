@@ -309,6 +309,13 @@ impl ClientActionHost for RuneShellState {
         });
     }
 
+    fn save_document(
+        &mut self,
+        document: heiko_ui_plugin::client_surface::SaveDocument,
+    ) -> Result<(), &'static str> {
+        self.documents.queue(document)
+    }
+
     fn set_plugin_input(&mut self, key: String, text: String, secure: bool) {
         plugin_input_set(self, key, text, secure);
     }

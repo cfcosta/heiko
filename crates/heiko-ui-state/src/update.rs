@@ -245,6 +245,9 @@ pub enum HostUpdate {
         plugin: String,
         #[cbor(n(1), with = "heiko_cbor_json")]
         reply: serde_json::Value,
+        #[n(2)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<heiko_ui_client::operation::OperationId>,
         #[n(3)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         setup_scope: Option<String>,
@@ -653,6 +656,7 @@ mod tests {
             7 => HostUpdate::PluginReply {
                 plugin,
                 reply: body,
+                request: None,
                 setup_scope: None,
             },
             8 => {

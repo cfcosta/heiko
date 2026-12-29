@@ -828,6 +828,18 @@ impl Registry {
         false
     }
 
+    pub fn dispatch_client_reply(
+        &self,
+        plugin: &str,
+        request: crate::client_surface::OperationId,
+        reply: &serde_json::Value,
+        host: &mut dyn crate::client_surface::ClientActionHost,
+    ) -> bool {
+        self.client_surfaces().any(|surface| {
+            surface.on_plugin_reply(plugin, request, reply, host)
+        })
+    }
+
     /// Broadcasts a completed host plugin action to all registered client surfaces.
     pub fn notify_plugin_action_finished(
         &self,

@@ -326,6 +326,16 @@ pub trait ClientSurfaceHost {
     }
 }
 
+/// A local save request. Only the platform picker supplies a destination.
+/// The initiating surface owns the completion id and handles write errors.
+#[derive(Debug, Clone)]
+pub struct SaveDocument {
+    pub plugin: &'static str,
+    pub request: OperationId,
+    pub file_name: String,
+    pub contents: String,
+}
+
 /// Mutable action sink provided to [`ClientSurface::dispatch`] and
 /// [`ClientSurface::on_plugin_action_finished`].
 pub trait ClientActionHost: ClientSurfaceHost {
@@ -363,6 +373,13 @@ pub trait ClientActionHost: ClientSurfaceHost {
         let _ = key;
     }
     fn emit_plugin_settings(&mut self, _plugin: &str, _settings: Value) {}
+    fn save_document(
+        &mut self,
+        document: SaveDocument,
+    ) -> Result<(), &'static str> {
+        let _ = document;
+        Err("Saving a file is unavailable on this device.")
+    }
 }
 
 /// Typed reads available to both renderers and action handlers.
@@ -449,6 +466,18 @@ pub trait ClientSurface: Send + Sync {
         host: &mut dyn ClientActionHost,
     ) -> bool {
         let _ = (kind, payload, host);
+        false
+    }
+
+    /// A transient reply arrives before completion. Only the surface
+    /// holding the matching local request should consume it.
+    fn on_plugin_reply(
+        &self,
+        _plugin: &str,
+        _request: OperationId,
+        _reply: &Value,
+        _host: &mut dyn ClientActionHost,
+    ) -> bool {
         false
     }
 

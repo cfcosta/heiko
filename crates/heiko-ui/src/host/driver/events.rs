@@ -524,6 +524,7 @@ fn handle_command(
                             HostUpdate::PluginReply {
                                 plugin: plugin.clone(),
                                 reply,
+                                request,
                                 setup_scope,
                             },
                         );

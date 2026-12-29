@@ -140,6 +140,7 @@ fn reply(
         &HostUpdate::PluginReply {
             plugin: provider.into(),
             reply: payload,
+            request: None,
             setup_scope: Some(scope.into()),
         },
         1,

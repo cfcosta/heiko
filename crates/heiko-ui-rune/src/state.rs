@@ -211,6 +211,7 @@ pub struct RuneShellState {
     pub desktop_actions: Vec<DesktopAction>,
     /// Strings requested to copy to the system clipboard (`Request::Copy`).
     pub pending_clipboard: Vec<String>,
+    pub(crate) documents: crate::documents::Documents,
     /// Current logical viewport `(width, height)`.
     pub window_size: (f32, f32),
     /// Expanded repository row on the Repositories screen.
@@ -343,6 +344,7 @@ impl RuneShellState {
             cancellations: Default::default(),
             desktop_actions: Vec::new(),
             pending_clipboard: Vec::new(),
+            documents: Default::default(),
             window_size: (viewport_width, 900.0),
             repo_row_menu: None,
             repository_focus: None,
@@ -582,17 +584,23 @@ impl RuneShellState {
                 plugin,
                 reply,
                 setup_scope,
-                ..
+                request,
             } if setup_scope.as_deref().is_none_or(|scope| {
                 crate::shell::accepts_setup_reply(self, plugin, scope)
             }) =>
             {
-                crate::plugins::dispatch_plugin_reply(
-                    self,
-                    plugin,
-                    reply.clone(),
-                    setup_scope.as_deref(),
-                );
+                let handled = request.is_some_and(|id| {
+                    heiko_ui_state::plugins::registry()
+                        .dispatch_client_reply(plugin, id, reply, self)
+                });
+                if !handled {
+                    crate::plugins::dispatch_plugin_reply(
+                        self,
+                        plugin,
+                        reply.clone(),
+                        setup_scope.as_deref(),
+                    );
+                }
             }
             HostUpdate::PluginActionFinished(receipt) => {
                 self.key_saves.finish(receipt);
