@@ -648,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn stored_preferences_require_complete_current_sections() {
+    fn stored_preferences_require_sections_but_allow_inherited_inference() {
         let value = serde_json::to_value(StoredSettings::default()).unwrap();
         let read = |v| serde_json::from_value::<StoredSettings>(v);
         assert_eq!(
@@ -662,9 +662,17 @@ mod tests {
             for field in value[name].as_object().unwrap().keys() {
                 let mut partial = value.clone();
                 partial[name].as_object_mut().unwrap().remove(field);
-                assert!(read(partial).is_err(), "missing {name}.{field}");
+                if (name, field.as_str()) == ("models", "app_model") {
+                    let inherited = read(partial).unwrap();
+                    assert!(inherited.models.app_model.is_none());
+                } else {
+                    assert!(read(partial).is_err(), "missing {name}.{field}");
+                }
             }
         }
+        let mut malformed = value.clone();
+        malformed["models"]["app_model"] = serde_json::json!({"kind":"model"});
+        assert!(read(malformed).is_err());
         let mut invalid = value;
         invalid["plugins"]["overrides"]["bad-owner"] = serde_json::json!({});
         assert!(read(invalid).is_err());
