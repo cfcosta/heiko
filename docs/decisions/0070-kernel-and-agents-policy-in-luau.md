@@ -3,6 +3,10 @@
 Date: 2026-11-29
 Status: Accepted
 
+> [0091](0091-agent-workspaces.md) supersedes the background trigger
+> design below. Agent programs no longer install direct HTTP polls,
+> SSE subscriptions or WebSocket streams.
+
 ## Context
 
 ADRs 0066–0069 established a forkable, fail-closed built-in Luau ecosystem

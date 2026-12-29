@@ -17,7 +17,7 @@ The desktop Inbox and the phone’s Inbox tab use the same
   workspace. A proposal and an unread reply from the same run count
   separately.
 - **Agent notices.** Each note, reminder, question or repository request
-  counts once within the [scope of the Inbox](../../crates/heiko-ui-rune/src/shell/luau_root/ui_state/agents.rs).
+  counts once within the [scope of the Inbox](../../crates/heiko-ui-plugin/src/agents/management.rs).
 
 The [Manage team badge](../../crates/heiko-ui-plugin/src/agents/overview.rs)
 counts all agent notices plus one for each agent that reached its daily

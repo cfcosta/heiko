@@ -36,66 +36,40 @@ This breaks ADR 0045 and ADR 0069 in three ways:
 
 ## Decision
 
-### 1. Generic `ClientSurface` contract in `heiko-ui-plugin`
+A plugin registers a [`ClientSurface`](../../crates/heiko-ui-plugin/src/client_surface.rs)
+on its manifest. Its `capture` method reads a `ClientSurfaceHost` and
+returns a view and the native slots for that view together. Rune places
+the view at `window.state.<key>` and mounts those slots in the same frame.
+The Luau client chooses the layout.
 
-`heiko-ui-plugin` defines a toolkit-free, `heiko-ui-state`-free surface
-extension contract that any `UiPlugin` can register on its `Manifest`:
+The surface parses its own actions. It reads the current route and data
+again through `ClientActionHost` before emitting an operation. A bound
+text input also goes through `permits_edit` before Rune hands over the
+draft. Old callbacks lose access when the corresponding field disappears,
+changes owner or starts waiting for a reply.
 
-- **`ClientSurface` trait** (registered via `Manifest::client_surface(...)` and
-  exposed through `Registry`):
-  - `key(&self) -> &'static str`: the top-level `window.state.<key>` name.
-  - `dedicated_plugin_route(&self) -> bool`: whether this surface owns its
-    plugin route (suppressing the fallback settings slot).
-  - `capture(&self, cx: &ClientSurfaceCx<'_>) -> Option<ClientSurfaceOutput>`:
-    produces `{ view: serde_json::Value, slots: Vec<NativeSlot> }` in a single
-    pass.
-  - `dispatch(&self, kind: &str, payload: &Value, cx: &mut ClientActionCx<'_>) -> bool`:
-    handles client dispatch actions belonging to this surface.
-  - `on_plugin_action_finished(&self, event: &PluginActionFinished, cx: &mut ClientActionCx<'_>)`:
-    optional hook invoked when a host plugin action completes.
-- **`NativeSlot` descriptors** (toolkit-free data in `heiko-ui-plugin`):
-  - `Mark`: status/tool mark icon
-  - `Receipt`: formatted tool receipt row
-  - `Diff`: unified diff content (`old`/`new` or unified text, language,
-    expanded state)
-  - `Image`: decoded or base64 image payload with mime/alt metadata
-- **`ClientSurfaceCx` & `ClientActionCx`**:
-  - Read-only context for projection (current route, active run tool cards and
-    landed changes, repo metadata, expanded card set, `local_ui`, merged
-    `plugin_ui`, fetched trees, project plugin metadata, synced run summaries,
-    connection/pairing status).
-  - Mutable action sink for dispatch (`toggle_card`, `local_ui_get`/`set`/`remove`,
-    `set_plugin_ui`, `emit_plugin_act`, `emit_plugin_act_with_request`,
-    `plugin_fetch`, `navigate_run`).
+For example, [agent management](../../crates/plugins/heiko-agents/src/ui/management/mod.rs)
+owns `window.state.agents`. Its `page` selects the overview, a conversation
+panel, Inbox notices or the full timer page. Both the projection and the
+actions use the [same page selection](../../crates/heiko-ui-plugin/src/agents/management.rs).
+Rune keeps the secret editor native. The agent plugin can request the
+editor for the selected agent without receiving the secret text.
 
-### 2. The Rune shell keeps only a generic mount
+## Replies and drafts
 
-`heiko-ui-rune`:
+A [submission](../../crates/heiko-ui-plugin/src/client_surface/submission.rs)
+associates a plugin and operation ID with the submitted draft. Only a
+matching success can release unchanged fields. A rejection keeps the
+input for correction.
 
-- Calls `registry.capture_client_surfaces(&cx)` once per frame, inserts every
-  returned `(key, view)` into `window.state`, and renders all returned
-  `NativeSlot` specs into a single generic `NativeSlotMounts` table.
-- Forwards `Effect::Dispatch` to `registry.dispatch_client_surface(...)`.
-- Forwards `HostUpdate::PluginActionFinished` to
-  `registry.notify_plugin_action_finished(...)`.
-- Deletes `luau_root/ui_state/cards/` and `luau_root/ui_dispatch/cards.rs`.
-
-### 3. Plugin crates own their cards and outputs
-
-- `heiko-codemode` owns `codemode_card`.
-- `heiko-tools` owns `tool_output` and `tool_artifacts`.
-- `heiko-vcs` owns `vcs_cards` and `vcs_landed`.
-- `heiko-luau-plugins` owns `outputs_read` and `outputs_destination` (the
-  host-side pagination and save-confirmation surfaces for the built-in
-  `heiko-outputs` Luau plugin).
+On a full phone resync, queued operations keep waiting. If a delivered
+operation has no result, the form explains that the outcome is unknown.
+A late result can still resolve that attempt until the person submits a
+replacement. Reconnecting never repeats a delivered operation on its own.
 
 ## Consequences
 
-- `heiko-ui-rune` has zero hardcoded references to plugin cards or outputs and
-  captures each surface once per frame instead of twice.
-- Plugin crates stay toolkit-free (ADR 0055) and depend only on
-  `heiko-ui-plugin` and `heiko-ui-data` (ADR 0069), never on `heiko-ui-state`
-  or `heiko-ui-rune`.
-- The remaining per-screen splits in `luau_root/ui_state/`, `ui_dispatch/`, and
-  `native_slots/` can migrate onto the same `ClientSurface` contract
-  incrementally.
+The shell handles native rendering, navigation and transport. The plugin
+owns the data shown on its pages and the actions those pages can issue.
+See [client extension points](../reference/client-extension-points.md)
+for the supported slots and dispatch flow.

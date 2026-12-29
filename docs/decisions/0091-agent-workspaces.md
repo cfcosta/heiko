@@ -59,6 +59,28 @@ controls MCP access in settings. For example, the agent can check a
 service and decide whether to send a reminder. An app button by itself
 has no access to those credentials.
 
+A [program](../../crates/plugins/heiko-agents/src/registry/triggers.rs)
+can react to a schedule, command, peer message or granted MCP resource.
+It can poll a granted MCP tool, a GitHub issue or pull request in an
+authorized repository, or its own published app. All of these triggers
+come from the saved program.
+
+## Session authority and delivery
+
+The host records the [origin](../../crates/heiko-identity/src/lib.rs) when
+opening a session. Personal work can include a checkout. For a named
+agent, the saved Inbox, a direct chat and work on a checkout have distinct
+origins. Only an agent checkout can carry a delegation, which identifies
+both the issue and the repository grant. Resuming a session preserves
+its origin even after the person switches workspaces.
+
+Before starting an automatic Inbox turn the host claims the run, prepares
+it and [checks the pending delivery](../../crates/plugins/heiko-agents/src/agents.rs)
+against the agent, conversation, pause setting and current daily usage.
+A stale usage display cannot authorize a turn. While delivery is blocked,
+a missing receipt is checked again within five seconds. Resuming delivery
+or restarting the host allows an immediate check.
+
 ## Choosing a model
 
 The saved Inbox follows the agent’s model settings. Other chats can use
@@ -136,12 +158,19 @@ tries the same source against the newer data, up to three attempts in
 total. A newer code activation invalidates the draft, including a return
 to identical code after a rollback.
 
+A program that polls an app is tested against a particular view of its
+records. If that view changes before activation, publication stops. Retry
+publication to test against the new view.
+
 The [client](../../crates/plugins/heiko-agents/src/ui/apps/session.rs)
 keeps selection and pending operations per window and installation.
 Tabs come from the published view. An editor shared by several records
 sets a stable `record` key. The host resolves a click against the exact
 version and page the person saw. Accepted edits commit data and view
-together. A code rollback uses current records and can fail if the earlier
+together. When another device replaces the form, a person can review
+or discard displaced edits separately from the current fields.
+
+A code rollback uses current records and can fail if the earlier
 program cannot render them. It does not restore a database backup.
 
 ## Starting a checkout from the Inbox

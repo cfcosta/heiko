@@ -4,6 +4,10 @@
 
 Accepted — Phase 1 implemented; Phase 2 (migrating the 2,510-LOC `heiko-agents` UI views and offline demo fixtures) staged behind the primitives introduced here.
 
+> [0091](0091-agent-workspaces.md) supersedes the background trigger
+> design below. Agent programs no longer install direct HTTP polls,
+> SSE subscriptions or WebSocket streams.
+
 ## Context
 
 `heiko` aims for a small, rock-solid Rust core and a large collection of forkable, user-malleable Luau plugins (ADR 0050, ADR 0066, ADR 0068, ADR 0070). After ADR 0070 moved pure autonomous-agent policy (`next_due`, `validate_plan`, `decide_delivery`, `format_batch`, `hops_of`) into `plugins/heiko-agents-policy`, three clusters of product policy and presentation still lived in Rust:
