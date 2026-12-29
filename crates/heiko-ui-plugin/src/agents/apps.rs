@@ -1,0 +1,286 @@
+//! Agent-owned applications. The host supplies the agent. A client can
+//! press a button on a particular page it saw, never submit a command
+//! or substitute arguments for the ones the app attached to that button.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU16,
+};
+
+pub use heiko_identity::AppId;
+use heiko_identity::RequestId;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Each publication and committed interaction gets a new version, even
+/// when the program or visible contents return to an earlier state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Edition(RequestId);
+
+impl Edition {
+    pub fn fresh() -> Self {
+        Self(RequestId::fresh())
+    }
+}
+
+/// Omitting `base` means create only. Replacing an existing application
+/// requires the version the author started editing.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Publish {
+    pub app: AppId,
+    pub base: Option<Edition>,
+    pub files: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub app: AppId,
+    pub version: Edition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Submit {
+    pub target: Target,
+    /// Ordinals start at one, as in the author's Luau.
+    pub page: NonZeroU16,
+    pub button: NonZeroU16,
+    #[serde(default)]
+    pub fields: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Label(String);
+
+impl TryFrom<String> for Label {
+    type Error = &'static str;
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let text = text.trim();
+        if text.is_empty()
+            || text.len() > 120
+            || text.contains(char::is_control)
+        {
+            return Err("Use a short, nonempty line for an app label");
+        }
+        Ok(Self(text.into()))
+    }
+}
+
+impl Label {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Style {
+    #[default]
+    Plain,
+    Primary,
+    Ghost,
+}
+
+/// A closed subset of `heiko.ui`. In particular an app cannot draw
+/// links into other plugins, native slots, secret inputs or host actions.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "piece", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Piece {
+    Stack {
+        children: Vec<Self>,
+    },
+    Row {
+        children: Vec<Self>,
+    },
+    Card {
+        children: Vec<Self>,
+    },
+    Text {
+        text: String,
+    },
+    Mono {
+        text: String,
+    },
+    Heading {
+        text: Label,
+    },
+    Badge {
+        text: String,
+        #[serde(default)]
+        hot: bool,
+    },
+    Button {
+        label: Label,
+        action: Label,
+        #[serde(default)]
+        args: Value,
+        #[serde(default)]
+        kind: Style,
+    },
+    Input {
+        id: Label,
+        placeholder: Option<String>,
+        #[serde(default)]
+        multiline: bool,
+        #[serde(default)]
+        keep: bool,
+        // heiko.ui.input emits null when no global submit hook was requested.
+        #[serde(default, skip_serializing)]
+        submit: (),
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub title: Label,
+    pub body: Piece,
+}
+
+/// The parsed tree is also the dispatch table. Render and submission
+/// walk it in the same order. No second tree of action bindings can drift.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Layout")]
+pub struct View {
+    title: Label,
+    pages: Vec<Page>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Layout {
+    title: Label,
+    pages: Vec<Page>,
+}
+
+pub const MAX_FIELDS: usize = 12;
+
+impl TryFrom<Layout> for View {
+    type Error = &'static str;
+    fn try_from(layout: Layout) -> Result<Self, Self::Error> {
+        let Layout { title, pages } = layout;
+        if !(1..=12).contains(&pages.len()) {
+            return Err("An app needs 1 to 12 pages");
+        }
+        let mut titles = BTreeSet::new();
+        let mut remaining = 512;
+        for page in &pages {
+            if !titles.insert(page.title.as_str()) {
+                return Err("Use different page titles");
+            }
+            let mut inputs = BTreeSet::new();
+            for (depth, piece) in page.pieces() {
+                if remaining == 0 || depth > 12 {
+                    return Err("App view is too large or nested too deeply");
+                }
+                remaining -= 1;
+                if let Piece::Input { id, .. } = piece {
+                    if !inputs.insert(id.as_str()) {
+                        return Err("Duplicate input on this page");
+                    }
+                    if inputs.len() > MAX_FIELDS {
+                        return Err("Use at most 12 inputs per page");
+                    }
+                }
+            }
+        }
+        Ok(Self { title, pages })
+    }
+}
+
+impl View {
+    pub fn title(&self) -> &str {
+        self.title.as_str()
+    }
+    pub fn pages(&self) -> &[Page] {
+        &self.pages
+    }
+    pub fn page(&self, index: NonZeroU16) -> Option<&Page> {
+        self.pages.get(usize::from(index.get() - 1))
+    }
+}
+
+impl Page {
+    fn pieces(&self) -> impl Iterator<Item = (usize, &Piece)> {
+        let mut stack = vec![(1, &self.body)];
+        std::iter::from_fn(move || {
+            let (depth, node) = stack.pop()?;
+            if let Piece::Row { children }
+            | Piece::Stack { children }
+            | Piece::Card { children } = node
+            {
+                stack.extend(
+                    children.iter().rev().map(|piece| (depth + 1, piece)),
+                );
+            }
+            Some((depth, node))
+        })
+    }
+
+    pub fn inputs(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.pieces().filter_map(|(_, piece)| match piece {
+            Piece::Input { id, keep, .. } => Some((id.as_str(), *keep)),
+            _ => None,
+        })
+    }
+
+    pub fn buttons(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.pieces().filter_map(|(_, piece)| match piece {
+            Piece::Button { action, args, .. } => Some((action.as_str(), args)),
+            _ => None,
+        })
+    }
+}
+
+/// The only part of a published application shared with the client.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct App {
+    pub target: Target,
+    pub view: View,
+    pub can_revert: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn layout(items: Value) -> Value {
+        json!({"title":"Contacts","pages":[{"title":"All","body":{"piece":"stack","children":items}}]})
+    }
+
+    #[test]
+    fn app_views_are_closed_over_their_own_actions() {
+        let field = json!({"piece":"input","id":"name","submit":null});
+        let save = json!({"piece":"button","label":"Save","action":"save","args":{"id":"a"}});
+        let valid = layout(json!([field,{"piece":"card","children":[save]}]));
+        let view: View = serde_json::from_value(valid).unwrap();
+        let page = &view.pages()[0];
+        assert_eq!(page.inputs().collect::<Vec<_>>(), [("name", false)]);
+        assert_eq!(page.buttons().next(), Some(("save", &json!({"id":"a"}))));
+        for bad in [
+            layout(json!([field, field])),
+            layout(json!([{"piece":"input","id":"x","submit":"agents_pause"}])),
+            layout(
+                json!([{"piece":"link","page":"settings","plugin":"outside"}]),
+            ),
+            layout(
+                json!([{"piece":"button","label":"x","action":"x","plugin":"outside"}]),
+            ),
+            json!({"title":"Empty","pages":[]}),
+        ] {
+            assert!(
+                serde_json::from_value::<View>(bad.clone()).is_err(),
+                "{bad}"
+            );
+        }
+    }
+}

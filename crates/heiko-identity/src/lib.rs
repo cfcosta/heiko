@@ -303,45 +303,39 @@ impl std::str::FromStr for SecretName {
     }
 }
 
-/// A mutable roster label, never a storage key.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    serde::Serialize,
-    serde::Deserialize,
-)]
-#[serde(try_from = "String")]
-pub struct AgentName(String);
+// Two namespaces share a grammar, never a key type.
+macro_rules! named_key {
+    ($(#[$meta:meta])* $name:ident, $noun:literal) => {
+        $(#[$meta])*
+        #[derive(Debug,Clone,PartialEq,Eq,PartialOrd,Ord,Hash,Serialize,Deserialize)]
+        #[serde(try_from="String")]
+        pub struct $name(String);
 
-impl AgentName {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for AgentName {
-    type Error = &'static str;
-
-    fn try_from(name: String) -> Result<Self, Self::Error> {
-        if (1..=40).contains(&name.len())
-            && name.starts_with(|c: char| c.is_ascii_lowercase())
-            && name.bytes().all(|c| {
-                c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'
-            })
-        {
-            Ok(Self(name))
-        } else {
-            Err(
-                "An agent name starts with a letter and uses up to 40 lowercase letters, digits or dashes",
-            )
+        impl $name {
+            pub fn as_str(&self) -> &str { &self.0 }
+        }
+        impl TryFrom<String> for $name {
+            type Error = &'static str;
+            fn try_from(name:String)->Result<Self,Self::Error>{
+                if name.len()<=40 && name.starts_with(|c:char|c.is_ascii_lowercase())
+                    && name.bytes().all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||c==b'-') {
+                    Ok(Self(name))
+                }else{
+                    Err(concat!($noun, " starts with a letter and uses up to 40 lowercase letters, digits or dashes"))
+                }
+            }
         }
     }
 }
+
+named_key!(
+    /// A mutable roster label, never a storage key.
+    AgentName, "An agent name"
+);
+named_key!(
+    /// A stable application key within an agent's workspace.
+    AppId, "An app id"
+);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String")]
