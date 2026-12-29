@@ -270,4 +270,5 @@ fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
 }
 
 mod changes;
+mod live;
 mod restore;

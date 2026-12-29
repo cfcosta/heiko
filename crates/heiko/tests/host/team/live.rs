@@ -1,0 +1,176 @@
+//! Opt in with HEIKO_LIVE_CHATGPT_DIR pointing to a signed-in, read-only
+//! Heiko account store. HEIKO_LIVE_MODEL optionally selects a plan model.
+
+use std::{
+    path::PathBuf,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use heiko_agent::{agent::Agent, event::StopReason, limits::Limits};
+use heiko_ai::{
+    chatgpt::{AccountStatus, ChatGpt, PlanUsage, Store},
+    client::OpenAi,
+};
+use heiko_ui_plugin::{agents::work::RepositoryGrant, vcs::Repository};
+use heiko_ui_state::view::{Item, RunStatus};
+use serde_json::json;
+
+use super::{AgentId, NAME, REPO, fresh_checkout, jj_repo};
+use crate::common::host::{host_in, runtime};
+
+const TIMEOUT: Duration = Duration::from_secs(300);
+
+async fn provider() -> OpenAi {
+    let dir = std::env::var_os("HEIKO_LIVE_CHATGPT_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .expect("Set HEIKO_LIVE_CHATGPT_DIR to an absolute account directory");
+    let store = Store::at(dir);
+    let id = store
+        .active_async()
+        .await
+        .ok()
+        .flatten()
+        .expect("No active account");
+    let account = store
+        .load_async(&id)
+        .await
+        .ok()
+        .expect("Cannot read active account");
+    assert_eq!(
+        account.status(),
+        AccountStatus::SignedIn(PlanUsage::Enabled),
+        "Plan inference must be enabled"
+    );
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    assert!(
+        !account
+            .needs_refresh((now + TIMEOUT + Duration::from_secs(30)).as_secs()),
+        "Refresh the sign-in before running this read-only test"
+    );
+    OpenAi::chatgpt(ChatGpt::new(store), id)
+}
+
+#[test]
+#[ignore = "uses a real signed-in ChatGPT plan for an Inbox and local checkout"]
+fn milo_commits_a_requested_change_and_reports_back_to_the_inbox() {
+    let data = tempfile::tempdir().unwrap();
+    let model = std::env::var("HEIKO_LIVE_MODEL")
+        .unwrap_or_else(|_| heiko_agents::default_model());
+    let rt = runtime();
+    let agent = Agent::new(rt.block_on(provider())).name("coder").limits(
+        Limits::default()
+            .max_turns(16)
+            .max_tokens(200_000)
+            .timeout(Duration::from_secs(150)),
+    );
+    let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
+    let (host, events) = host_in(data.path(), rt, store, agent);
+    let checkout = jj_repo(fresh_checkout());
+    let host = host.with_repository(REPO, checkout.clone()).unwrap();
+    let create = json!({
+        "act": "create", "name": "milo", "purpose": "Help me maintain my code.",
+        "settings": {"model": model, "effort": "medium", "window_secs": 10}
+    });
+    let created = host
+        .block_on(host.plugin_act(NAME, create))
+        .unwrap()
+        .unwrap();
+    let milo: AgentId = serde_json::from_value(created["id"].clone()).unwrap();
+    let catalog = host.block_on(host.catalog());
+    let repo = catalog.repo(REPO).unwrap();
+    let access = repo.agent_access.as_ref().unwrap();
+    host.block_on(host.set_agent_repository(RepositoryGrant {
+        agent: milo,
+        repo: repo.id.clone(),
+        version: access.choice(&repo.id, &repo.name, milo).version,
+        allow: true,
+    }))
+    .unwrap();
+    let (host, channels) = host.drive(events);
+    let _stop = channels.closed.clone().drop_guard();
+    let request = format!(
+        "In the {REPO} repository, add greeting.txt containing exactly \
+         one line, \"Hello from Milo\" without the quotes, with a final newline. \
+         Commit locally and report back here when done. Do not publish."
+    );
+    let exercise = async {
+        let say = json!({"act":"say", "agent":milo, "text":request});
+        assert!(
+            host.plugin_act(NAME, say).await.is_ok(),
+            "Inbox refused the request"
+        );
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let runs = host.history().await.unwrap();
+            if runs.is_empty()
+                || runs.iter().any(|r| {
+                    host.is_running(&r.id)
+                        || matches!(r.status, RunStatus::Interrupted)
+                })
+            {
+                continue;
+            }
+            assert!(runs.iter().all(|run| run.owner == milo.scope()));
+            assert!(
+                runs.iter().all(|run| run.model == model),
+                "Wrong plan model"
+            );
+            assert!(
+                runs.iter().all(|r| matches!(
+                    r.status,
+                    RunStatus::Finished(StopReason::Stop)
+                )),
+                "A model turn failed or reached a limit"
+            );
+            assert_eq!(runs.len(), 2, "Expected an Inbox and one checkout");
+            let inbox = runs.iter().find(|r| r.checkout.is_none()).unwrap();
+            let change = runs
+                .iter()
+                .find(|r| r.checkout.as_ref() == Some(&repo.id))
+                .unwrap();
+            let event = format!("change:{}", change.id.0);
+            let Some(at) = inbox.items.iter().position(|item| {
+                let Item::Events(card) = item else {
+                    return false;
+                };
+                card.events
+                    .iter()
+                    .any(|e| e.kind == "change" && e.id == event)
+            }) else {
+                continue;
+            };
+            let replied = inbox.items[at + 1..].iter().any(|item| {
+                matches!(item, Item::Text(text) if !text.trim().is_empty())
+            });
+            assert!(replied, "No Inbox reply after checkout completion");
+            assert_ne!(inbox.id, change.id);
+            assert!(host.issue_head_of(&inbox.id).await.unwrap().is_none());
+            let issue = host
+                .issue_head_of(&change.id)
+                .await
+                .unwrap()
+                .expect("Missing local issue");
+            assert!(issue.runs.contains(&change.id));
+            let dir = host.workspace(&change.id).await.unwrap();
+            let contents = tokio::fs::read(dir.join("greeting.txt"))
+                .await
+                .expect("Missing greeting.txt");
+            assert!(contents == b"Hello from Milo\n", "Incorrect greeting.txt");
+            assert!(
+                checkout.change_tip(&change.id).await.unwrap().is_some(),
+                "Missing local commit"
+            );
+            assert!(
+                !checkout.has_local_edits(&change.id).await.unwrap(),
+                "Uncommitted edits"
+            );
+            break;
+        }
+    };
+    host.block_on(async {
+        tokio::time::timeout(TIMEOUT, exercise)
+            .await
+            .expect("Timed out waiting for Milo's checkout and Inbox reply");
+    });
+}
