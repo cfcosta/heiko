@@ -2084,11 +2084,11 @@ return ui.root {{ id = "window", render = function(view, nav, body, children)
     for _, owner in ipairs(view.state.owners) do
         table.insert(controls, ui.button(owner.name, nav.owner(owner.id)))
     end
-    local sb = view.state.sidebar or view.state.phone_drawer
+    local sb = if view.state.phone_list then view.state.phone_list.page else view.state.sidebar or view.state.phone_drawer
     local is_phone = view.state.phone_drawer ~= nil
     if sb and sb.rows then
         for _, row in ipairs(sb.rows) do
-            if row.kind and row.kind.kind == "run" then
+            if row.kind and (row.kind.kind == "run" or row.id == "nav-conversations") then
                 table.insert(controls, ui.button(row.label, {{ kind = "sidebar_open", row = row.id, compact = is_phone }}))
             end
         end
@@ -2428,6 +2428,10 @@ end }
                 runner.state_mut().take_workspace_events();
             }
             click(&mut runner, "Home layout");
+            if !phone_layout(runner.state()) {
+                click(&mut runner, "Conversations");
+                assert_eq!(route(runner.state()), Route::Runs);
+            }
             click(&mut runner, "Open beta");
             assert_eq!(
                 route(runner.state()),
@@ -2554,6 +2558,11 @@ end }
                     (new_position - position).abs() > 100.0,
                     "{width} {first} {position} {new_position}"
                 );
+                if !phone_layout(runner.state()) {
+                    click(&mut runner, "Conversations");
+                    native.navigate_workspace(Route::Runs);
+                    events(&mut runner, &mut native);
+                }
                 click(&mut runner, "Open beta");
                 native.navigate_workspace(Route::Run(RunId("run-b".into())));
                 let open_second = events(&mut runner, &mut native).len();

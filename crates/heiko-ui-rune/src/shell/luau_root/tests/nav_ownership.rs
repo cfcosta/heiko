@@ -328,9 +328,10 @@ fn a_finished_run_is_the_same_word_on_every_list() {
     assert_eq!(row_statuses(&ui["phone_list"]["page"]["rows"]), expected);
 }
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-static READS: AtomicUsize = AtomicUsize::new(0);
+// The provider is installed process-wide. Count only this test's captures.
+thread_local! {
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 fn inbox_with_notices() -> RuneShellState {
     use heiko_ui_plugin::{
         Declaration,
@@ -362,7 +363,7 @@ fn inbox_with_notices() -> RuneShellState {
         fn manifest(&self) -> Manifest<Self> {
             let by = self.0;
             Manifest::new().contribute_many(INBOX, move |_, _| {
-                READS.fetch_add(1, Ordering::Relaxed);
+                READS.set(READS.get() + 1);
                 let mut notices =
                     vec![json!({"id":"local","title":by,"run":(by=="a").then_some("run-a"), "actions":[{"label":format!("Yes {by}"),"action":"accept"}]})];
                 if by == "a" {
@@ -428,7 +429,7 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
     let personal = answer_id(&mut state);
     for (width, height) in [(1280., 820.), (390., 840.)] {
         state.window_size = (width, height);
-        READS.store(0, Ordering::Relaxed);
+        READS.set(0);
         let input = super::super::Input::capture(
             &state,
             (width, height),
@@ -437,7 +438,7 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
         );
         assert!(input.inbox_preview_slot.is_some());
         assert_eq!(
-            READS.load(Ordering::Relaxed),
+            READS.get(),
             2,
             "one read per provider at {width}"
         );
