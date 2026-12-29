@@ -9,6 +9,7 @@ use std::{
 
 mod sheet;
 pub use heiko_identity::AppId;
+use heiko_identity::RequestId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use sheet::Sheet;
@@ -41,8 +42,20 @@ pub enum Command {
     Revert(Target),
 }
 
+/// A specific rendered view, invalidated on every write and daily refresh.
+/// Code activation has its own identity so record edits preserve source drafts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ViewVersion(RequestId);
+
+impl ViewVersion {
+    pub fn fresh() -> Self {
+        Self(RequestId::fresh())
+    }
+}
+
 /// Omitting `base` means create only. Replacing an existing application
-/// requires the version the author started editing.
+/// requires the installation the author started editing.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Publish {
@@ -55,7 +68,7 @@ pub struct Publish {
 #[serde(deny_unknown_fields)]
 pub struct Target {
     pub app: AppId,
-    pub version: Edition,
+    pub version: ViewVersion,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

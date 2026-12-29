@@ -18,7 +18,7 @@ use crate::{
     Act,
     AgentId,
     NAME,
-    apps::{AppId, Edition, Export, Label, Sheet, Submit, Target},
+    apps::{AppId, Export, Label, Sheet, Submit, Target, ViewVersion},
 };
 
 pub(super) type Session = StateMachine<Panel>;
@@ -40,7 +40,7 @@ pub(super) enum Event<'a> {
     Press(AgentId, Submit, Vec<Draft>),
     Export(AgentId, Export),
     Table(OperationId, &'a serde_json::Value),
-    AskToRestore(Edition),
+    AskToRestore(ViewVersion),
     Cancel,
     Restore(AgentId, Target),
     Finished(&'a ActionResult<'a>),
@@ -126,7 +126,7 @@ impl Panel {
 
     #[state]
     fn confirming(
-        version: &mut Edition,
+        version: &mut ViewVersion,
         event: &Event<'_>,
         context: &mut Effect,
     ) -> Outcome<State> {

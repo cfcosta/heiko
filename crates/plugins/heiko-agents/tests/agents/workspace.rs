@@ -85,13 +85,13 @@ fn workspace_drafts_are_real_files_but_activation_is_explicit() {
         r#"
         local draft = tools.workspace_read({app="notes"})
         assert(tools.app_test(draft.change).view.title=="Notes")
-        local target = tools.app_publish(draft.change).target
+        local installed = tools.app_publish(draft.change)
         -- Publication kept identical files. Copying just the live version
         -- onto a stale read must still fail.
-        draft.change.base = target.version
+        draft.change.base = installed.installation
         local ok, why = pcall(tools.workspace_save, draft)
         assert(not ok and tostring(why):find("changed"))
-        return target
+        return installed
     "#,
     );
     let entry = notes.join("app.luau");
@@ -110,7 +110,7 @@ fn workspace_drafts_are_real_files_but_activation_is_explicit() {
     "#,
     );
     assert!(call_as(&f, who, "app_publish", broken).is_err());
-    let conflict = json!({"app":"notes","base":first["version"],"files":{"app.luau":original.replace("Notes","Other")}});
+    let conflict = json!({"app":"notes","base":first["installation"],"files":{"app.luau":original.replace("Notes","Other")}});
     assert!(
         call_as(&f, who, "app_publish", conflict)
             .unwrap_err()
@@ -219,4 +219,39 @@ fn workspace_refuses_linked_application_directories() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn editing_records_preserves_a_source_draft_and_old_buttons_expire() {
+    let f = Fixture::with(QUIET);
+    let notes: Value = script(
+        &f,
+        "greet",
+        r#"
+        local draft = tools.workspace_read({app="notes"})
+        draft.change.files = tools.app_guide({}).example.files
+        local first = tools.app_publish(tools.workspace_save(draft).change)
+        local edit = tools.workspace_read({app="notes"})
+        local function add(target, note)
+            return tools.app_press({target=target, page=1, button=1, fields={note=note}})
+        end
+        local second = add(first.target, "Before saving")
+        assert(first.installation == second.installation and first.target.version ~= second.target.version)
+        assert(not pcall(add, first.target, "Stale"))
+        local files = edit.change.files
+        files["app.luau"] = files["app.luau"]:gsub("Notes", "Follow-ups")
+        local revision = tools.workspace_save(edit).change
+        assert(tools.app_test(revision).view.title == "Follow-ups")
+        local third = add(second.target, "After testing")
+        local updated = tools.app_publish(revision)
+        assert(updated.installation ~= first.installation)
+        assert(json.encode(updated.view):find("After testing"))
+        assert(not pcall(add, third.target, "Stale"))
+        local reverted = tools.app_revert(updated.target)
+        assert(reverted.installation ~= first.installation)
+        assert(not pcall(tools.workspace_save, edit))
+        return tools.app_read({app="notes"}).data.notes
+    "#,
+    );
+    assert_eq!(notes, json!(["Before saving", "After testing"]));
 }

@@ -21,6 +21,7 @@ use heiko_ui_plugin::{
             Submit,
             Target,
             View,
+            ViewVersion,
         },
         authored::{Application, Files},
     },
@@ -50,8 +51,8 @@ pub(super) type Collection = BTreeMap<AppId, Installed>;
 pub(super) struct Installed {
     code: Revision,
     previous: Option<Revision>,
-    pub(super) edition: Edition,
-    installation: Edition,
+    edition: ViewVersion,
+    pub(super) installation: Edition,
     data: Data,
     view: View,
 }
@@ -262,7 +263,7 @@ impl super::Sandbox<'_> {
 struct Candidate {
     owner: AgentId,
     id: AppId,
-    base: Option<(Edition, Revision)>,
+    base: Option<(ViewVersion, Revision)>,
     trial: Trial,
 }
 
@@ -298,7 +299,7 @@ impl Candidate {
                 Installed {
                     code,
                     previous,
-                    edition: Edition::fresh(),
+                    edition: ViewVersion::fresh(),
                     installation: Edition::fresh(),
                     data: self.trial.data,
                     view: self.trial.view,
@@ -381,15 +382,10 @@ impl Registry {
         // Keep intervening record edits. A code change requires a new
         // comparison even when the original program was later restored.
         let outdated = current.installation != share.installation;
-        let base = if outdated {
-            share.target.version
-        } else {
-            current.edition
-        };
         Ok(json!({
             "summary":proposal.summary,
             "outdated":outdated,
-            "change":{"app":app,"base":base,"files":files},
+            "change":{"app":app,"base":share.installation,"files":files},
         }))
     }
 
@@ -459,7 +455,7 @@ impl Registry {
         let Publish { app, base, files } = request;
         let old = self.current(owner, &app).await?;
         ensure!(
-            base == old.as_ref().map(|a| a.edition),
+            base == old.as_ref().map(|a| a.installation),
             "App changed. Read it before replacing it."
         );
         let source = Package::new(files)?;
@@ -531,7 +527,7 @@ impl Registry {
             return require("app").update(p.data, p.action, p.args, p.fields, input.ctx)
         "#,input).await?;
         old.view = runtime.render(&old.data).await?;
-        old.edition = Edition::fresh();
+        old.edition = ViewVersion::fresh();
         self.publish(owner, submit.target.app, Some(submit.target.version), old)
             .await
     }
@@ -584,7 +580,7 @@ impl Registry {
             .await?;
         if view != app.view {
             let previous = app.edition;
-            app.edition = Edition::fresh();
+            app.edition = ViewVersion::fresh();
             app.view = view;
             self.publish(owner, id, Some(previous), app).await?;
         }
@@ -595,7 +591,7 @@ impl Registry {
         &self,
         owner: AgentId,
         id: AppId,
-        base: Option<Edition>,
+        base: Option<ViewVersion>,
         next: Installed,
     ) -> anyhow::Result<App> {
         let registry = self.clone();

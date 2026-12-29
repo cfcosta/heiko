@@ -2880,7 +2880,7 @@ local live = tools.app_read({app=app.target.app})
 assert(live.data.notes[1] == "Call Ana")
 local files = live.files
 files["app.luau"] = files["app.luau"]:gsub("Notes", "Calls")
-local edit = {app=example.app, base=saved.target.version, files=files}
+local edit = {app=example.app, base=saved.installation, files=files}
 local preview = tools.app_test(edit)
 assert(preview.view.title == "Calls" and json.encode(preview.view):find("Call Ana"))
 assert(tools.app_read({app=example.app}).app.target.version == saved.target.version)

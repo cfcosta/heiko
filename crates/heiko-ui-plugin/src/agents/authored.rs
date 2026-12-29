@@ -9,8 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::luau::{ModuleName, Root};
 
-/// Each publication and committed interaction gets a new version, even
-/// when the program or visible contents return to an earlier state.
+/// A code activation, including a rollback to previously installed bytes.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
 )]

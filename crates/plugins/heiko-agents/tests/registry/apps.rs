@@ -33,7 +33,7 @@ return {
 fn publish(code: &str, base: Option<&App>) -> Publish {
     Publish {
         app: "notes".to_string().try_into().unwrap(),
-        base: base.map(|a| a.target.version),
+        base: base.map(|a| a.installation),
         files: BTreeMap::from([("app.luau".into(), code.into())])
             .try_into()
             .unwrap(),

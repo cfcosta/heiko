@@ -165,7 +165,7 @@ fn build_an_app() {
         }));
         let candidate = apps::Publish {
             app: app.target.app.clone(),
-            base: Some(app.target.version),
+            base: Some(app.installation),
             files: serde_json::from_value(saved["files"].take()).unwrap(),
         };
         for (path, source) in candidate.files.paths() {

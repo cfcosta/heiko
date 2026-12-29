@@ -394,7 +394,9 @@ impl Registry {
                 slot.publish(async move {
                     let apps = &registry.0.apps;
                     let base = apps
-                        .read(owner, |all| all.get(&app).map(|a| a.edition))
+                        .read(owner, |all| {
+                            all.get(&app).map(|a| a.installation)
+                        })
                         .await?;
                     edit(path, owner, app, base, request).await
                 })
