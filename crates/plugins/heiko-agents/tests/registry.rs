@@ -127,7 +127,7 @@ fn a_failed_test_keeps_the_last_working_program_after_a_restart() {
         let home = tempfile::tempdir().unwrap();
         let f = Fixture::open(home.path()).await;
         let version = f.install(EVENING, PASSING).await;
-        assert!(version.live, "{version:?}");
+        assert!(version.active(), "{version:?}");
         assert_eq!(f.triggers(), ["evening", "hello"]);
         assert_eq!(
             f.registry.live(f.id).unwrap().declared.triggers[1].kind,
@@ -139,8 +139,8 @@ fn a_failed_test_keeps_the_last_working_program_after_a_restart() {
         assert!(f.pending().await.is_empty());
 
         let failed = f.install(HOURLY, FAILING).await;
-        assert!(!failed.live);
-        assert_eq!(failed.error.as_deref(), Some("1 test fails"));
+        assert!(!failed.active());
+        assert_eq!(failed.failure(), Some("1 test fails"));
         assert_eq!(f.triggers(), ["evening", "hello"]);
         let restored = Fixture::open(home.path()).await;
         assert_eq!(restored.id, f.id);
@@ -162,12 +162,12 @@ fn a_failed_test_keeps_the_last_working_program_after_a_restart() {
             .await
             .unwrap();
         let next = Fixture::open(home.path()).await;
-        assert!(!next.install(HOURLY, FAILING).await.live);
+        assert!(!next.install(HOURLY, FAILING).await.active());
         assert!(
             next.pending().await.is_empty(),
             "a consumed report was sent twice"
         );
-        assert!(next.install(HOURLY, PASSING).await.live);
+        assert!(next.install(HOURLY, PASSING).await.active());
         assert_eq!(next.triggers(), ["hourly"]);
     });
 }
@@ -189,13 +189,13 @@ fn an_agent_can_have_no_program_and_never_discovers_one_from_disk() {
         assert!(read.versions.is_empty());
         assert!(f.pending().await.is_empty());
         let rejected = f.install("return heiko.agent {", PASSING).await;
-        assert!(!rejected.live);
-        assert!(rejected.error.is_some());
+        assert!(!rejected.active());
+        assert!(rejected.failure().is_some());
         let next = Fixture::open(home.path()).await;
         assert!(next.registry.live(next.id).is_none());
         assert_eq!(
             next.registry.agents()[&next.id].error(),
-            rejected.error.as_deref()
+            rejected.failure()
         );
         assert_eq!(next.pending().await.len(), 1);
     });
@@ -207,7 +207,7 @@ fn another_valid_package_cannot_replace_the_selected_bytes() {
         let home = tempfile::tempdir().unwrap();
         let f = Fixture::open(home.path()).await;
         let good = f.install(EVENING, PASSING).await;
-        let file = home.path().join(format!("packages/{}.json", good.commit));
+        let file = home.path().join(format!("packages/{}.json", good.revision));
         tokio::fs::write(
             file,
             serde_json::to_vec(&source(HOURLY, PASSING)).unwrap(),
@@ -220,7 +220,7 @@ fn another_valid_package_cannot_replace_the_selected_bytes() {
             next.registry.agents()[&next.id].error(),
             Some("installed agent package changed")
         );
-        assert!(next.install(EVENING, PASSING).await.live);
+        assert!(next.install(EVENING, PASSING).await.active());
         assert_eq!(
             Fixture::open(home.path()).await.triggers(),
             ["evening", "hello"]
@@ -233,7 +233,7 @@ fn only_a_committed_selection_can_change_the_live_definition() {
     heiko_testing::block_on_io(async {
         let home = tempfile::tempdir().unwrap();
         let f = Fixture::open(home.path()).await;
-        assert!(f.install(EVENING, PASSING).await.live);
+        assert!(f.install(EVENING, PASSING).await.active());
         let inbox = home.path().join(format!("state/{}.json", f.id));
         let saved = inbox.with_extension("backup");
         tokio::fs::rename(&inbox, &saved).await.unwrap();
@@ -250,7 +250,7 @@ fn only_a_committed_selection_can_change_the_live_definition() {
         }
         tokio::fs::remove_dir(&inbox).await.unwrap();
         tokio::fs::rename(&saved, &inbox).await.unwrap();
-        assert!(!f.install(HOURLY, FAILING).await.live);
+        assert!(!f.install(HOURLY, FAILING).await.active());
         assert_eq!(f.pending().await.len(), 1);
     });
 }

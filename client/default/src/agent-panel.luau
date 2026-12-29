@@ -16,11 +16,11 @@ end
 
 local function version_state_label(state: heiko.AgentVersionState): (string, "good" | "bad" | "neutral")
 	if state == "live" then
-		return "live", "good"
+		return "Active", "good"
 	elseif state == "failed" then
-		return "never live", "bad"
+		return "Failed", "bad"
 	end
-	return "one before", "neutral"
+	return "Previous", "neutral"
 end
 
 local function render_banner(data: heiko.AgentPanel, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
@@ -125,7 +125,6 @@ local function render_versions(versions: { heiko.AgentVersionRow }): heiko.Piece
 				ui.row({
 					kit.caption(label, tone),
 					kit.body(version.summary),
-					kit.caption(version.commit_short),
 				}),
 				{ spacing = "small" }
 			),

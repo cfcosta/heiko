@@ -154,7 +154,7 @@ mod host {
             )
             .await
             .unwrap();
-        assert!(version.live, "{version:?}");
+        assert!(version.active(), "{version:?}");
         id
     }
 

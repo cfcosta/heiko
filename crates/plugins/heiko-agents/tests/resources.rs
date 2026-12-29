@@ -358,7 +358,7 @@ async fn a_new_version_without_the_trigger_stops_watching() {
             "local heiko = require(\"heiko\")\n\
              return heiko.agent { triggers = { hourly = { every = \"1h\" } } }\n",
         ).into_iter().collect()).await.unwrap();
-    assert!(version.live, "{version:?}");
+    assert!(version.active(), "{version:?}");
     f.until("it stops watching", || async {
         server.watching.load(Ordering::SeqCst) == 0
     })

@@ -205,7 +205,7 @@ async fn server_sent_events_come_back_from_the_last_id_and_fire_once() {
             "local heiko = require(\"heiko\")\n\
              return heiko.agent { triggers = { hourly = { every = \"1h\" } } }\n",
         ).into_iter().collect()).await.unwrap();
-    assert!(version.live, "{version:?}");
+    assert!(version.active(), "{version:?}");
     f.agents.tick().await;
     tokio::time::timeout(Duration::from_secs(10), seen.notified())
         .await

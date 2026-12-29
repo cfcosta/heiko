@@ -22,6 +22,7 @@ use crate::{
     TestResult,
     TriggerKind,
     Version,
+    VersionState,
     clock::Clock,
     event::{Event, Kind},
     roster::Roster,
@@ -63,11 +64,12 @@ fn rejected(failure: Rejection) -> anyhow::Error {
 impl Rejection {
     fn version(&self) -> Version {
         Version {
-            commit: self.revision.key(),
+            revision: self.revision.key(),
             summary: self.summary.clone(),
             tests: self.tests.clone(),
-            live: false,
-            error: Some(self.error.clone()),
+            state: VersionState::Rejected {
+                error: self.error.clone(),
+            },
         }
     }
 }
@@ -318,11 +320,10 @@ impl Registry {
 impl Package<Passed> {
     fn agent(self, declared: Declared) -> (Version, Live) {
         let version = Version {
-            commit: self.revision().key(),
+            revision: self.revision().key(),
             summary: self.stage.code.manifest().description.clone(),
             tests: self.stage.tests,
-            live: true,
-            error: None,
+            state: VersionState::Active,
         };
         (
             version,
@@ -334,9 +335,7 @@ impl Package<Passed> {
     }
 }
 
-/// The event an agent hears when `version` of it failed: what failed,
-/// so it can fix it.
-fn failure_event(version: &Version, at: i64) -> Event {
+fn failure_event(version: &Rejection, at: i64) -> Event {
     let failing: Vec<_> = version
         .tests
         .iter()
@@ -352,22 +351,21 @@ fn failure_event(version: &Version, at: i64) -> Event {
     Event {
         trigger: VERSION_TRIGGER.to_owned(),
         kind: Kind::Version,
-        id: format!("version:{}", version.commit),
+        id: format!("version:{}", version.revision.key()),
         at,
         data: json!({
-            "commit": version.commit,
+            "revision": version.revision.key(),
             "summary": version.summary,
             "error": version.error,
             "failing": failing,
-            "live": "the version before stays live until this is fixed",
         }),
     }
 }
 
-/// `version` as the newest of `versions`, in place of the same commit
+/// `version` as the newest of `versions`, in place of the same revision
 /// read before; at most [`VERSIONS`] are kept.
 fn add_version(versions: &mut Vec<Version>, version: Version) {
-    versions.retain(|known| known.commit != version.commit);
+    versions.retain(|known| known.revision != version.revision);
     versions.insert(0, version);
     versions.truncate(VERSIONS);
 }
@@ -378,20 +376,19 @@ mod tests {
 
     #[test]
     fn versions_keep_the_newest_few() {
-        let version = |commit: &str| Version {
-            commit: commit.into(),
+        let version = |key: &str| Version {
+            revision: key.into(),
             summary: String::new(),
             tests: Vec::new(),
-            live: false,
-            error: None,
+            state: VersionState::Previous,
         };
         let mut versions = Vec::new();
         for n in 0..7 {
             add_version(&mut versions, version(&n.to_string()));
         }
         add_version(&mut versions, version("5"));
-        let commits: Vec<&str> =
-            versions.iter().map(|v| v.commit.as_str()).collect();
-        assert_eq!(commits, ["5", "6", "4", "3", "2"]);
+        let revisions: Vec<&str> =
+            versions.iter().map(|v| v.revision.as_str()).collect();
+        assert_eq!(revisions, ["5", "6", "4", "3", "2"]);
     }
 }

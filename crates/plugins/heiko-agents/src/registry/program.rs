@@ -104,14 +104,14 @@ impl Change {
             }
             Self::Install(version, live) => {
                 for old in &mut read.versions {
-                    old.live = false;
+                    old.retire();
                 }
                 add_version(&mut read.versions, version);
                 read.program = Program::Installed(live);
             }
             Self::Remove => {
                 for old in &mut read.versions {
-                    old.live = false;
+                    old.retire();
                 }
                 read.program = Program::None;
             }
@@ -171,7 +171,7 @@ impl Edit {
                             != Some(failure.revision)
                     {
                         kept.enqueue(failure_event(
-                            &failure.version(),
+                            failure,
                             registry.0.clock.now(),
                         ));
                     }

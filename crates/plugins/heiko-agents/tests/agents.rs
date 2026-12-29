@@ -806,13 +806,13 @@ fn a_version_that_fails_is_heard_as_an_event() {
         ),
     )
     .unwrap();
-    assert!(!failed.live);
+    assert!(!failed.active());
     let reopened = heiko_agents::state::Store::at(home.join("state/agents"));
     let pending =
         block_on_io(reopened.read(f.id(), |kept| kept.waiting.clone()))
             .unwrap();
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].data["commit"], failed.commit);
+    assert_eq!(pending[0].data["revision"], failed.revision);
     f.tick();
     let agent = f.agent();
     assert_eq!(agent.status, Status::Waiting, "the version before is live");

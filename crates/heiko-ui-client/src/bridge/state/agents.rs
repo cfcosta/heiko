@@ -131,7 +131,6 @@ pub struct AgentsNoticesState {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentVersionRow {
-    pub commit_short: String,
     pub summary: String,
     pub state: &'static str,
     pub passed_tests: usize,

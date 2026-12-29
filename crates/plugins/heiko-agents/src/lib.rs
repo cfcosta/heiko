@@ -44,6 +44,7 @@ pub use heiko_ui_plugin::{
         Trigger,
         TriggerKind,
         Version,
+        VersionState,
         When,
         apps,
         default_model,

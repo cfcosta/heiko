@@ -139,18 +139,42 @@ pub enum StreamVia {
     Websocket,
 }
 
-/// A version of an agent's `src/agent.luau`: a commit of its trunk.
+/// A tested program revision or a rejected candidate. The diagnostic
+/// exists only for a rejection, even after a newer program takes over.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Version {
-    pub commit: String,
-    /// The commit's first line.
+    pub revision: String,
     pub summary: String,
     pub tests: Vec<TestResult>,
-    /// Whether it is the version whose triggers fire.
-    pub live: bool,
-    /// Why it never went live: it did not load, or its tests failed.
-    #[serde(default)]
-    pub error: Option<String>,
+    #[serde(flatten)]
+    pub state: VersionState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum VersionState {
+    Active,
+    Previous,
+    Rejected { error: String },
+}
+
+impl Version {
+    pub fn active(&self) -> bool {
+        matches!(self.state, VersionState::Active)
+    }
+
+    pub fn failure(&self) -> Option<&str> {
+        match &self.state {
+            VersionState::Rejected { error } => Some(error),
+            _ => None,
+        }
+    }
+
+    pub fn retire(&mut self) {
+        if self.active() {
+            self.state = VersionState::Previous;
+        }
+    }
 }
 
 /// Where an agent stands.

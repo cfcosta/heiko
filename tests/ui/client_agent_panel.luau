@@ -29,31 +29,31 @@ local function agent_entry(name, chat, status, used_today, daily_cap, sandbox)
 		triggers = empty,
 		versions = {
 			{
-				commit = "a1b2c3d4e5f67890",
+				revision = "a1b2c3d4e5f67890",
 				summary = "Live version newest",
 				tests = {
 					{ file = "agent", name = "t1", passed = true },
 					{ file = "agent", name = "t2", passed = true },
 				},
-				live = true,
+				state = "active",
 			},
 			{
-				commit = "deadbeef12345678",
+				revision = "deadbeef12345678",
 				summary = "Failed draft",
 				tests = {
 					{ file = "agent", name = "t1", passed = true },
 					{ file = "agent", name = "t2", passed = false },
 				},
-				live = false,
+				state = "rejected",
 				error = "syntax error\n" .. DIAGNOSTIC_CANARY,
 			},
 			{
-				commit = "0011223344556677",
+				revision = "0011223344556677",
 				summary = "Earlier baseline",
 				tests = {
 					{ file = "agent", name = "t1", passed = true },
 				},
-				live = false,
+				state = "previous",
 			},
 		},
 		used_today = used_today,

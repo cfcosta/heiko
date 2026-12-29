@@ -30,6 +30,7 @@ use heiko_ui_plugin::agents::{
     Scheduled,
     Status as AgentStatus,
     Version,
+    VersionState,
     When,
 };
 use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
@@ -337,15 +338,12 @@ fn project_versions(versions: &[Version]) -> Vec<AgentVersionRow> {
         .iter()
         .take(16)
         .map(|v| {
-            let state = if v.live {
-                "live"
-            } else if v.error.is_some() {
-                "failed"
-            } else {
-                "earlier"
+            let state = match v.state {
+                VersionState::Active => "live",
+                VersionState::Rejected { .. } => "failed",
+                VersionState::Previous => "earlier",
             };
             AgentVersionRow {
-                commit_short: v.commit.chars().take(8).collect(),
                 summary: display(&v.summary, 160),
                 state,
                 passed_tests: v.tests.iter().filter(|t| t.passed).count(),
