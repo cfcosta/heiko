@@ -301,11 +301,16 @@ mod tests {
         state.set_composer_text("Write integration tests".to_owned());
         state.apply(ShellAction::SubmitPrompt);
         assert!(host.poll(&mut state, 2), "Luau host reacts to NewRun");
-        assert!(
+        assert_eq!(
             state.with_workspace(|ws| {
-                ws.synced.runs.iter().any(|r| r.id.0.as_ref() == "demo-3")
+                ws.synced
+                    .runs
+                    .iter()
+                    .find(|run| run.id.0.as_ref() == "demo-3")
+                    .map(|run| run.owner)
             }),
-            "Luau host creates demo-3 run"
+            Some(heiko_ui_plugin::OwnerId::Personal),
+            "NewRun creates a personal session"
         );
         assert_eq!(state.route(), Route::run_id("demo-3"));
         host.poll(&mut state, 2);

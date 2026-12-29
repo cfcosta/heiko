@@ -105,7 +105,7 @@ function M.on_event(demo, ev)
 		demo.seed_run({
 			id = id,
 			title = req.prompt,
-			owner = req.owner,
+			owner = "personal",
 			checkout = req.checkout,
 			model = model,
 			prompt = req.prompt,
