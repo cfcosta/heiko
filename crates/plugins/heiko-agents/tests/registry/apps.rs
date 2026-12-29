@@ -237,3 +237,65 @@ fn exports_are_read_only_snapshots_resolved_from_the_visible_version() {
         assert_eq!(r.apps(f.id).await.unwrap(), vec![edited]);
     });
 }
+
+#[test]
+fn only_one_returned_table_can_replace_records_or_supply_an_export() {
+    heiko_testing::block_on_io(async {
+        let home = tempfile::tempdir().unwrap();
+        let f = Fixture::open(home.path()).await;
+        let source = r#"
+local ui = require("heiko").ui
+return {
+    init = function()
+        text({debug=true})
+        return {note="original"}
+    end,
+    update = function(data, action, args, fields)
+        if fields.text == "extra" then return data, {saved=true} end
+        if fields.text == "nil" then return nil, {saved=true} end
+        if fields.text == "deep" then
+            local d = 1
+            for i=1,126 do d = {d} end
+            return d
+        end
+        text({debug=true})
+    end,
+    export = function()
+        text({columns={"Note"},rows={{"debug"}}})
+    end,
+    view = function()
+        local view = {title="Notes", pages={{title="All", body=ui.stack({
+            ui.input("text"), ui.button("Save","save"), ui.csv("Export","all")
+        })}}}
+        return view
+    end,
+}
+"#;
+        let r = &f.registry;
+        for bad in [
+            source.replace(r#"return {note="original"}"#, "return nil"),
+            source.replace("return view", "return view, nil"),
+        ] {
+            assert!(r.publish_app(f.id, publish(&bad, None)).await.is_err());
+        }
+        let live = r.publish_app(f.id, publish(source, None)).await.unwrap();
+        for input in ["extra", "nil", "debug", "deep"] {
+            let result = r.submit_app(f.id, submit(&live, input)).await;
+            assert!(result.is_err(), "{input}");
+        }
+        let export = Export {
+            target: live.target.clone(),
+            page: 1.try_into().unwrap(),
+            download: 1.try_into().unwrap(),
+        };
+        assert!(r.export_app(f.id, export).await.is_err());
+        let reopened = Fixture::open(home.path()).await;
+        let read = reopened
+            .registry
+            .read_app(f.id, &live.target.app)
+            .await
+            .unwrap();
+        assert_eq!(read["data"], json!({"note":"original"}));
+        assert_eq!(read["app"]["target"], json!(live.target));
+    });
+}

@@ -12,6 +12,7 @@ use heiko_ui_plugin::{
         apps::{
             App,
             AppId,
+            AppValue,
             Edition,
             Export,
             Label,
@@ -58,7 +59,7 @@ pub(super) struct Installed {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Value")]
-struct Data(Value);
+struct Data(AppValue);
 
 impl TryFrom<Value> for Data {
     type Error = &'static str;
@@ -69,7 +70,7 @@ impl TryFrom<Value> for Data {
         if value.to_string().len() > MAX_DATA {
             return Err("The app data exceeds 256 KiB");
         }
-        Ok(Self(value))
+        Ok(Self(value.try_into()?))
     }
 }
 
@@ -154,8 +155,10 @@ impl<'a> Runtime<'a> {
             local app = require("app")
             assert(type(app.init) == "function", "Export init(ctx)")
             assert(type(app.update) == "function", "Export update(data, action, args, fields, ctx)")
-            return {view = app.view(input.payload, input.ctx), export = type(app.export) == "function"}
-        "#,data.0.clone()).await?;
+            local result = table.pack(app.view(input.payload, input.ctx))
+            assert(result.n == 1, "Return exactly one view")
+            return {view = result[1], export = type(app.export) == "function"}
+        "#,data.0.as_json().clone()).await?;
         ensure!(
             value["view"].to_string().len() <= MAX_VIEW,
             "The rendered app exceeds 32 KiB"

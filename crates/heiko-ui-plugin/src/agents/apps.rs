@@ -133,6 +133,40 @@ pub enum Style {
     Ghost,
 }
 
+/// Opaque app JSON stored under the collection, app and possibly a view
+/// tree. Leave room for those wrappers under the JSON reader's depth limit.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "Value")]
+pub struct AppValue(Value);
+
+impl TryFrom<Value> for AppValue {
+    type Error = &'static str;
+
+    fn try_from(value: Value) -> Result<Self, Self::Error> {
+        fn fits(value: &Value, left: usize) -> bool {
+            match value {
+                Value::Object(map) => {
+                    left > 0 && map.values().all(|v| fits(v, left - 1))
+                }
+                Value::Array(list) => {
+                    left > 0 && list.iter().all(|v| fits(v, left - 1))
+                }
+                _ => true,
+            }
+        }
+        if !fits(&value, 64) {
+            return Err("App data and arguments may nest at most 64 levels");
+        }
+        Ok(Self(value))
+    }
+}
+
+impl AppValue {
+    pub fn as_json(&self) -> &Value {
+        &self.0
+    }
+}
+
 /// A closed subset of `heiko.ui`. In particular an app cannot draw
 /// links into other plugins, native slots, secret inputs or host actions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -169,7 +203,7 @@ pub enum Piece {
         label: Label,
         action: Label,
         #[serde(default)]
-        args: Value,
+        args: AppValue,
         #[serde(default)]
         kind: Style,
     },
@@ -177,7 +211,7 @@ pub enum Piece {
         label: Label,
         action: Label,
         #[serde(default)]
-        args: Value,
+        args: AppValue,
     },
     Input(Field),
 }
@@ -310,14 +344,18 @@ impl Page {
 
     pub fn downloads(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.pieces().filter_map(|(_, piece)| match piece {
-            Piece::Csv { action, args, .. } => Some((action.as_str(), args)),
+            Piece::Csv { action, args, .. } => {
+                Some((action.as_str(), args.as_json()))
+            }
             _ => None,
         })
     }
 
     pub fn buttons(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.pieces().filter_map(|(_, piece)| match piece {
-            Piece::Button { action, args, .. } => Some((action.as_str(), args)),
+            Piece::Button { action, args, .. } => {
+                Some((action.as_str(), args.as_json()))
+            }
             _ => None,
         })
     }
@@ -343,6 +381,22 @@ mod tests {
 
     fn layout(items: Value) -> Value {
         json!({"title":"Contacts","pages":[{"title":"All","body":{"piece":"stack","children":items}}]})
+    }
+
+    #[test]
+    fn app_arguments_fit_in_persisted_views() {
+        let nested = (0..64).fold(Value::Null, |v, _| Value::Array(vec![v]));
+        for piece in ["button", "csv"] {
+            let view = |args: Value| {
+                serde_json::from_value::<View>(layout(json!([{
+                    "piece":piece, "label":"Save", "action":"save", "args":args
+                }])))
+            };
+            let valid = view(nested.clone()).unwrap();
+            let saved = serde_json::to_vec(&valid).unwrap();
+            assert_eq!(serde_json::from_slice::<View>(&saved).unwrap(), valid);
+            assert!(view(json!({"extra":nested})).is_err());
+        }
     }
 
     #[test]
