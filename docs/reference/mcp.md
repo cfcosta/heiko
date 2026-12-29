@@ -77,11 +77,11 @@ The common `mcpServers` shape:
   - `timeout`: seconds per call, default 60. A progress notification
     starts it again.
 - **Stdio** (`command`, and `type` absent or `"stdio"`): `command` is
-  one executable, not a shell line; `args`; `env`; `cwd`, relative to
-  the repository. `~/` is expanded in `command`, `args` and `cwd`.
-  Relative working directories require a checkout in a personal session.
-  When the host provides a launcher, the server uses the environment of
-  the main workspace. The server's `env` applies last. See
+  one executable. `~/` is expanded in `command`, `args` and `cwd`.
+  In a personal session, a relative `cwd` requires a selected checkout
+  and resolves there. For a named agent, the [host](../../crates/plugins/heiko-mcp/src/half.rs)
+  uses the agent’s private home and sandbox launcher even when the run
+  has a checkout. The server's `env` applies last. See
   [environment.md](environment.md).
 - **HTTP** (`url`, and `type` absent, `"http"` or `"streamable-http"`):
   `url` (http or https), `headers`, and `oauth`, how to sign in

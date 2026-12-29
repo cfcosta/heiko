@@ -412,7 +412,9 @@ The Codex backend's own model list (`GET /backend-api/codex/models`) leaves out
 Codex turns `ultra` into the model's `max` (or its
 `multi_agent_reasoning_effort`) and has the model delegate to
 sub-agents on its own (`codex-rs/protocol/src/openai_models/reasoning_effort.rs`).
-heiko offers no `ultra` until it has sub-agents to delegate to.
+Heiko’s [reasoning effort](../../crates/heiko-ai/src/responses/request.rs)
+options stop at `max`. [Named agent handoffs](../decisions/0091-agent-workspaces.md#delegating-a-change)
+are independent of that setting.
 
 An `error` frame from the server nests its `code` and `message` under
 `error`; pi's tests send them at the top. The stream reads either.

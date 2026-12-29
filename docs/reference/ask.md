@@ -46,7 +46,7 @@ answers. It is a Luau plugin heiko comes with (ADR 0050):
   The person answered:
   "How should the ask tool wait for your answer?" = "Hold the call open (Recommended)"
     note: Cancel must drop the sender too.
-  "Where else should a waiting question show?" = "Run list badge, Parent run, the tray icon"
+  "Where else should a waiting question show?" = "Run list badge, Inbox, the tray icon"
   ```
 
   A checklist's answer is its labels in the question's order, then the
@@ -60,13 +60,12 @@ answers. It is a Luau plugin heiko comes with (ADR 0050):
   cancelled before the person answered."). The host checks the answers
   against what was asked, and the plugin's `answered` action takes them
   in the run and writes what the model reads.
-- **Who calls it:** the model only (`model_only`): a script that ends
-  drops the calls it made, with the person still answering. Sub-agents
-  declare the tool, so their tools match their caller's and read its
-  prompt cache (ADR 0022), but nobody watches them: a call fails with
-  "A sub-agent has no one to ask: decide yourself, and say in your
-  answer what you assumed and why." An agent's runs do not have it:
-  they ask through heiko-agents' own `ask` (ADR 0037).
+- In **personal sessions**, only the model can call the
+  [interactive tool](../../plugins/heiko-ask/src/plugin.luau)
+  (`model_only`). A named agent uses
+  [its own `ask`](../../plugins/heiko-agents-tools/src/plugin.luau) to
+  leave a question in its Inbox. It can continue working or end the turn.
+  The answer arrives later as an event.
 
 ## State
 
@@ -147,7 +146,7 @@ the computer started.
 - **Elsewhere:** while a call waits, the view's `asks` is its first
   question, and its status says how many questions wait. The run's row
   in the sidebar has the asks mark, on a phone it says "Asks you a
-  question", the project's inbox lists it with the run's feed and the
+  question", the personal Inbox lists it with the run's feed and the
   ask, and a desktop notification shows the question while heiko's
   window is not focused ([attention.md](attention.md)).
 

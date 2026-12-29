@@ -15,17 +15,15 @@ decision is [ADR 0041](../decisions/0041-the-person-sends-images.md).
   so on. The composer's `TextInput` is built `takes_images()` and
   emits `PastedImage` for each image on the clipboard.
 - An image's chip shows a thumbnail. Removing the chip drops it.
-- Sending takes the attachments: text files into the text, images into
-  the event's `images`. `NewRun`, `Say` and `Fork` carry them.
+- Sending moves the text files into the message and places images in
+  the [`NewRun` or `Say` command](../../crates/heiko-ui-state/src/workspace.rs).
 
 ## From the host to the model
 
-| Host method | Takes               | What the run gets                                      |
-| ----------- | ------------------- | ------------------------------------------------------ |
-| `start`     | `impl Into<Prompt>` | `Input::new(text).images(images)` as the fork's input  |
-| `fork`      | `impl Into<Prompt>` | The same                                               |
-| `resume`    | `impl Into<Prompt>` | The same, as the resumed run's input                   |
-| `steer`     | `impl Into<Prompt>` | `RunControl::steer(prompt)`, read after the tool batch |
+The [host](../../crates/heiko-ui/src/host.rs) accepts a `Prompt` with
+text and images when it starts or resumes a session. During a running
+turn, the [driver](../../crates/heiko-ui/src/host/driver.rs) forwards
+the prompt to `RunControl::steer`.
 
 In heiko-agent the first user message is `Blocks`: the plan's context,
 the input, then each image. A steered message is its text, then its

@@ -581,9 +581,8 @@ pub trait HostHalf: Send + Sync + 'static {
     /// What the plugin keeps on the host, made once.
     type Host: PluginHost;
 
-    /// The agent plugins for one run or sub-agent; none when the plugin
-    /// is off for it. An error fails the run: what the plugin needs to
-    /// check it could not be read.
+    /// Prepare plugins for this run. An inactive plugin returns an
+    /// empty list. An error stops the run before it starts.
     fn agent_plugins(
         &self,
         host: &Self::Host,
@@ -594,10 +593,9 @@ pub trait HostHalf: Send + Sync + 'static {
         std::future::ready(Ok(Vec::new()))
     }
 
-    /// The tools for one run or sub-agent that keep state per workspace,
-    /// such as the commands it leaves running: built on the run's
-    /// [`WorkspaceDir`], they go on the agent before the VCS's. The host
-    /// asks every plugin in the registry's order; none by default.
+    /// Prepare tools that keep state in this run's workspace, such
+    /// as commands running in the background. The host asks each
+    /// plugin in registry order.
     fn run_tools(
         &self,
         _host: &Self::Host,

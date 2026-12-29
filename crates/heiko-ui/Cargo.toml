@@ -1,7 +1,7 @@
 [package]
 autotests = false
 name = "heiko-ui"
-description = "heiko on the computer: the host that runs agents behind heiko-ui-state's interface, and mirrors it for the phones heiko-phones pairs."
+description = "Desktop host for personal and named agent sessions, plugin services and paired phones."
 version.workspace = true
 edition.workspace = true
 repository.workspace = true

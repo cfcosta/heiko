@@ -1,16 +1,10 @@
-//! heiko on the computer: the host that runs agents in the repositories
-//! cloned from the forge or added in place, drives heiko-ui-remote's
-//! interface, and mirrors it to phones ([`mirror`]) for the plugin that
-//! carries it (heiko-phones).
+//! Desktop host for Heiko’s personal workspace and named agents.
 //!
-//! [`host::Host`] is the wiring for a real coding agent: a tokio runtime
-//! beside the Rune frontend, every plugin through the registry with its host half
-//! (installed by the `heiko` app), models through what fills
-//! `heiko.provider`, and the run store. The `heiko` app (`cargo run -p heiko`) always starts it,
-//! and opens setup to sign in while there is no model to run on
-//! ([`host::Host::signed_in`]). With `--demo`, [`demo`]
-//! replays a scripted session, its plugins answering through their real
-//! host halves.
+//! [`host::Host`] runs sessions on Tokio, supplies the configured
+//! providers and plugin services and persists the results. A session
+//! can work in one checkout or run without a repository. The Rune
+//! frontend and paired phones receive host updates through the
+//! workspace state and [`mirror`].
 
 pub mod accounts;
 pub mod host;
