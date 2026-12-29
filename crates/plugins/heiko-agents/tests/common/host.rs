@@ -9,11 +9,12 @@ use std::{
     },
 };
 
-use heiko_agents::{AgentId, Settings, env::Env};
+use heiko_agents::{AgentId, env::Env};
 use heiko_net::secrets::SecretStore;
 use heiko_ui_plugin::{
     Conversations,
     ResourceWatch,
+    SavedSettings,
     Turn,
     WatchError,
     agents::{
@@ -267,7 +268,7 @@ impl Drop for Held {
 }
 
 pub struct Host {
-    pub defaults: Mutex<Settings>,
+    settings: SavedSettings,
     pub conversation: Arc<Conversation>,
     config: PathBuf,
     server: Arc<Server>,
@@ -316,7 +317,7 @@ impl Host {
         Arc::new(Self {
             config: config.to_owned(),
             server,
-            defaults: Default::default(),
+            settings: SavedSettings::in_memory(),
             conversation: Default::default(),
             charges: Default::default(),
             usage_unavailable: Default::default(),
@@ -346,8 +347,8 @@ impl Env for Host {
         self.tracker.get().map(AsRef::as_ref)
     }
 
-    fn defaults(&self) -> Settings {
-        self.defaults.lock().unwrap().clone()
+    fn saved_settings(&self) -> Option<&SavedSettings> {
+        Some(&self.settings)
     }
     fn refresh(&self) {}
 

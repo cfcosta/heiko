@@ -156,6 +156,8 @@ impl TryFrom<&str> for ChatMessage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Act {
+    /// Change one default for future registrations without editing any agent.
+    Defaults { change: Setting },
     /// Registers an agent. No checkout, session or model turn is needed.
     /// Use the host defaults when settings are omitted. Access to MCP
     /// servers always requires an explicit grant.

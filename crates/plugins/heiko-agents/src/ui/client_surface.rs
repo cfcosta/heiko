@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use super::{Form, NAME_INPUT, NEW, OVERVIEW, PURPOSE_INPUT};
 use crate::{
+    Act,
     AgentAction,
     AgentId,
     NAME,
@@ -122,7 +123,7 @@ enum Target {
         id: AgentId,
         repositories: Vec<AgentRepository>,
     },
-    Defaults(Settings),
+    Defaults,
 }
 
 struct Page {
@@ -176,21 +177,16 @@ impl Page {
                     let settings = registration.settings.clone();
                     (Target::New(registration), "New agent".into(), settings)
                 } else {
-                    (
-                        Target::Defaults(defaults.clone()),
-                        "New agent defaults".into(),
-                        defaults,
-                    )
+                    (Target::Defaults, "New agent defaults".into(), defaults)
                 }
             }
             None => return None,
         };
-        // Bind the choice to its owner. Global writes replace the entire
-        // record, so they must also refer to the same settings revision.
+        // Bind each offered field to the page or agent it changes.
         let scope = match &target {
             Target::New(_) => NEW.into(),
             Target::Agent { id, .. } => id.to_string(),
-            Target::Defaults(defaults) => digest(defaults),
+            Target::Defaults => "defaults".into(),
         };
         let choice = |change: Setting, label: String, active: bool| Choice {
             id: digest((&scope, &change)),
@@ -298,9 +294,8 @@ impl Page {
                 NAME,
                 json!(AgentAction::Configure(change).for_agent(agent)),
             ),
-            Target::Defaults(mut settings) => {
-                change.apply(&mut settings);
-                host.emit_plugin_settings(NAME, json!(settings));
+            Target::Defaults => {
+                host.emit_plugin_act(NAME, json!(Act::Defaults { change }))
             }
         }
     }

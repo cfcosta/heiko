@@ -412,7 +412,6 @@ pub trait ClientActionHost: ClientSurfaceHost {
     fn remove_plugin_input(&mut self, key: &str) {
         let _ = key;
     }
-    fn emit_plugin_settings(&mut self, _plugin: &str, _settings: Value) {}
     fn save_document(
         &mut self,
         document: SaveDocument,

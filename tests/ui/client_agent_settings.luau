@@ -96,22 +96,22 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				{ label = "5 min", field = "window_secs", expected = 300 },
 			}
 
+			-- All four clicks use the same catalog. Each action carries just one field.
 			for _, step in ipairs(steps) do
 				click_button(app, step.label, min_x)
-				local writes = ui.events(app, "PluginSettings")
-				t.equal(#writes, 1, "one PluginSettings event for " .. step.field)
-				t.equal(writes[1].plugin, "heiko-agents")
-				t.equal(writes[1].edit.override, nil)
-				t.equal(writes[1].edit.defaults[step.field], step.expected, "updated " .. step.field)
-				for _, neighbor in ipairs({ "model", "effort", "daily_cap", "window_secs" }) do
-					if neighbor ~= step.field then
-						t.equal(writes[1].edit.defaults[neighbor], stored[neighbor], neighbor .. " preserved")
-					end
-				end
-
-				stored = writes[1].edit.defaults
-				app:host_update(make_catalog(models, "gpt-6-luna", stored, nil))
-				app:assert_layout_clean()
+			end
+			local events = app:take_events()
+			t.equal(#ui.pick(events, "PluginSettings"), 0)
+			local writes = ui.pick(events, "PluginAct")
+			t.equal(#writes, #steps)
+			for i, step in ipairs(steps) do
+				t.equal(writes[i].plugin, "heiko-agents")
+				t.equal(writes[i].action, { act = "defaults", change = { field = step.field, value = step.expected } })
+				stored[step.field] = step.expected
+			end
+			app:host_update(make_catalog(models, "gpt-6-luna", stored, nil))
+			app:assert_layout_clean()
+			for _, step in ipairs(steps) do
 				t.equal(has_text(app, "✓ " .. step.label, min_x), true, "active marker moved to " .. step.label)
 			end
 

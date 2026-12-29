@@ -3481,6 +3481,41 @@ fn saving_model_choices_preserves_plugin_changes_made_since_the_form_opened() {
 }
 
 #[test]
+fn concurrent_agent_defaults_preserve_both_fields_after_reopening() {
+    use heiko_agents::{NAME, ReasoningEffort, Settings};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let open =
+        || common::host::host_in_memory(dir.path(), ScriptedModel::new());
+    let check = |host: &Host| {
+        let catalog = host.block_on(host.catalog());
+        let defaults = catalog.settings.defaults[NAME].get::<Settings>();
+        assert_eq!(defaults.model.as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(defaults.effort, ReasoningEffort::High);
+    };
+    {
+        let (host, _events) = open();
+        let edit = |field: &str, value: &str| {
+            host.plugin_act(
+                NAME,
+                json!({
+                    "act":"defaults","change":{"field":field,"value":value}
+                }),
+            )
+        };
+        let (model, effort) = host.block_on(async {
+            tokio::join!(edit("model", "gpt-6.2-sol"), edit("effort", "high"))
+        });
+        model.unwrap();
+        effort.unwrap();
+        check(&host);
+    }
+    let (host, _events) = open();
+    check(&host);
+}
+
+#[test]
 fn an_owner_override_is_visible_only_after_save_and_can_return_to_defaults() {
     use heiko_ui_plugin::{OwnerId, Scope, SettingsEdit};
     let data = tempfile::tempdir().unwrap();

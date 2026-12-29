@@ -9,6 +9,7 @@ use heiko_tools::artifact_grant::{ArtifactGrant, ArtifactGrants};
 use heiko_ui_plugin::{
     Conversations,
     ResourceWatch,
+    SavedSettings,
     ScopedHostCx,
     WatchError,
     agents::{AgentId, ServerAccess, work::Tracker},
@@ -24,10 +25,8 @@ pub trait Env: Send + Sync {
     /// Asks the interface to draw the agents again.
     fn refresh(&self);
 
-    /// Defaults copied into each new registration.
-    fn defaults(&self) -> crate::Settings {
-        crate::Settings::default()
-    }
+    /// Application settings shared by registrations and the defaults editor.
+    fn saved_settings(&self) -> Option<&SavedSettings>;
 
     /// Total tokens spent by this agent since the given Unix second.
     fn used_since(
@@ -133,8 +132,8 @@ impl HostEnv {
 }
 
 impl Env for HostEnv {
-    fn defaults(&self) -> crate::Settings {
-        self.cx.settings(NAME)
+    fn saved_settings(&self) -> Option<&SavedSettings> {
+        self.cx.services.get()
     }
 
     fn refresh(&self) {

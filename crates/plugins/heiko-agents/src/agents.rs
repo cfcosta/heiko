@@ -20,6 +20,7 @@ use heiko_ui_plugin::{
     AgentName,
     Conversations,
     PluginHost,
+    Scope,
     ScopedHostCx,
     Turn,
     Waking,
@@ -842,14 +843,32 @@ impl Agents {
     pub async fn act(&self, act: Act) -> anyhow::Result<Option<Value>> {
         let (agent, action) = match act {
             Act::For { agent, operation } => (agent, operation),
+            Act::Defaults { change } => {
+                self.0
+                    .env
+                    .saved_settings()
+                    .context("This host saves no settings")?
+                    .update_defaults(NAME, move |settings| {
+                        change.apply(settings)
+                    })
+                    .await?;
+                self.0.env.refresh();
+                return Ok(None);
+            }
             Act::Create {
                 name,
                 purpose,
                 settings,
                 servers,
             } => {
-                let settings =
-                    settings.unwrap_or_else(|| self.0.env.defaults());
+                let settings = settings.unwrap_or_else(|| {
+                    self.0
+                        .env
+                        .saved_settings()
+                        .and_then(|saved| saved.read(NAME, Scope::App))
+                        .and_then(|value| serde_json::from_value(value).ok())
+                        .unwrap_or_default()
+                });
                 let profile = self
                     .0
                     .roster

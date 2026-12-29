@@ -19,6 +19,7 @@ use heiko_agents::{
     AgentAction,
     Agents,
     DeliveryControl,
+    Setting,
     Settings,
     Status,
     clock::FakeClock,
@@ -691,12 +692,13 @@ fn registration_keeps_the_selected_settings_and_only_explicit_servers() {
 #[test]
 fn registration_needs_neither_a_checkout_nor_a_model_turn() {
     let f = Fixture::new();
-    *f.host.defaults.lock().unwrap() = Settings {
-        model: Some("fast".into()),
-        effort: heiko_agents::ReasoningEffort::Medium,
-        window_secs: 15,
-        ..Settings::default()
-    };
+    for change in [
+        Setting::Model("fast".into()),
+        Setting::Effort(heiko_agents::ReasoningEffort::Medium),
+        Setting::WindowSecs(15),
+    ] {
+        block_on_io(f.agents.act(Act::Defaults { change })).unwrap();
+    }
     let answer = block_on_io(f.agents.act(Act::Create {
         name: "pr-triage".to_owned().try_into().unwrap(),
         purpose: "Label new pull requests.".to_owned().try_into().unwrap(),

@@ -399,15 +399,6 @@ impl ClientActionHost for RuneShellState {
     fn remove_plugin_input(&mut self, key: &str) {
         self.plugin_inputs.remove(key);
     }
-
-    fn emit_plugin_settings(&mut self, plugin: &str, settings: Value) {
-        self.pending_workspace_events.push(WorkspaceEvent::Command(
-            HostCommand::PluginSettings {
-                plugin: plugin.to_owned(),
-                edit: heiko_ui_plugin::SettingsEdit::Defaults(settings),
-            },
-        ));
-    }
 }
 
 /// Single-pass capture of all registered plugin [`ClientSurface`]s.
