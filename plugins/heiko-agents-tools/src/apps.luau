@@ -10,7 +10,7 @@ local candidate = object({ app = id, base = version, files = strings }, { "app",
 local index = { type = "integer", minimum = 1 }
 
 local text = { type = "string" }
-local request = object({ sender = text, key = author.key }, { "sender", "key" })
+local request = author.request
 local files = object({ app = id, files = strings }, { "app", "files" })
 local published = object({
 	target = target,
@@ -86,7 +86,7 @@ return {
 	propose = command("propose",
 		"Test your revised files with fresh data and send one proposal back on an app handoff. Only the owner can publish it.",
 		object({ request = request, files = strings, summary = text }, { "request", "files", "summary" }),
-		object({ submitted = {type="boolean"} }, { "submitted" })),
+		author.submitted),
 	review = command("review",
 		"Read the proposal for an app handoff you sent. Compare change.files with workspace_read. Merge approved edits into the current draft, then save, test and publish.",
 		object({ key = author.key }, { "key" }),

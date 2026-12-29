@@ -235,6 +235,16 @@ impl Agents {
                         .map_err(|e| format!("{e:#}"))?
                 )
             }
+            Command::Reply { request, summary } => {
+                self.send_answer(
+                    actor,
+                    request,
+                    heiko_ui_plugin::agents::work::Answer::Reply(summary),
+                )
+                .await
+                .map_err(|e| format!("{e:#}"))?;
+                json!({"submitted":true})
+            }
             Command::Receipt { key } => {
                 json!(
                     self.receipt(agent, &key)

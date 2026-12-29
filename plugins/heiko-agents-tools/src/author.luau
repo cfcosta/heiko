@@ -20,14 +20,18 @@ local function commands(invoke)
     end
 end
 
+local key = {
+    type="string", pattern="^[a-zA-Z0-9_.-]{1,96}$",
+    description="A stable key for one piece of work. Use the same key on retries.",
+}
+
 return {
     object=object,
     empty=object({},array({})),
     files={type="object",additionalProperties={type="string"}},
-    key={
-        type="string", pattern="^[a-zA-Z0-9_.-]{1,96}$",
-        description="A stable key for one piece of work. Use the same key on retries.",
-    },
+    key=key,
+    request=object({sender={type="string"},key=key},{"sender","key"}),
+    submitted=object({submitted={type="boolean"}},{"submitted"}),
     version={type="string",description="The exact version returned by the host."},
     commands=commands,
 }

@@ -10,8 +10,8 @@ use heiko_ui_plugin::agents::{
     Delivery,
     Handoff,
     Hop,
-    apps::{Label, Target},
-    work::{Brief, IssueId, Request, RequestKey},
+    apps::Target,
+    work::{Answer, Brief, IssueId, Report, Request, RequestKey},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -37,15 +37,63 @@ struct Order {
     hop: Hop,
     trigger: String,
     status: Status,
-    app: Option<Assignment>,
+    assignment: Assignment,
 }
 
-/// A proposal is always in reply to a specific share.
+/// An issue gets a written result. A code assignment can only return
+/// a tested proposal for its original source.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Assignment {
-    source: SharedApp,
-    proposal: Option<Proposal>,
+enum Assignment {
+    Issue(Option<Report>),
+    App {
+        source: SharedApp,
+        proposal: Option<Proposal>,
+    },
+}
+
+impl Assignment {
+    fn source(&self) -> Option<&SharedApp> {
+        match self {
+            Self::Issue(_) => None,
+            Self::App { source, .. } => Some(source),
+        }
+    }
+
+    fn answer(&self) -> Option<Answer> {
+        Some(match self {
+            Self::Issue(report) => Answer::Reply(report.clone()?),
+            Self::App { proposal, .. } => {
+                Answer::Proposal(proposal.as_ref()?.summary.clone())
+            }
+        })
+    }
+
+    fn accept(&mut self, answer: Answer<Proposal>) -> anyhow::Result<bool> {
+        fn record<T: PartialEq>(
+            slot: &mut Option<T>,
+            value: T,
+        ) -> anyhow::Result<bool> {
+            if let Some(previous) = slot {
+                ensure!(
+                    *previous == value,
+                    "This handoff already has a different answer"
+                );
+                return Ok(false);
+            }
+            *slot = Some(value);
+            Ok(true)
+        }
+        match (self, answer) {
+            (Self::Issue(slot), Answer::Reply(report)) => record(slot, report),
+            (Self::App { proposal, .. }, Answer::Proposal(change)) => {
+                record(proposal, change)
+            }
+            (Self::App { .. }, _) => {
+                anyhow::bail!("Use app_propose for a shared app")
+            }
+            (Self::Issue(_), _) => anyhow::bail!("No app in this handoff"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -72,7 +120,7 @@ pub(crate) struct Receipt {
     recipient: AgentId,
     status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
-    proposal: Option<Label>,
+    answer: Option<Answer>,
 }
 
 impl Transfers {
@@ -89,7 +137,7 @@ impl Transfers {
                 Status::Retrying { .. } => Delivery::Retrying,
                 Status::Filed { issue } => Delivery::Assigned {
                     issue: issue.clone(),
-                    proposal: order.proposal().cloned(),
+                    answer: order.assignment.answer(),
                 },
             },
         })
@@ -97,15 +145,11 @@ impl Transfers {
 }
 
 impl Order {
-    fn proposal(&self) -> Option<&Label> {
-        Some(&self.app.as_ref()?.proposal.as_ref()?.summary)
-    }
-
     fn receipt(&self) -> Receipt {
         Receipt {
             recipient: self.recipient,
             status: self.status.clone(),
-            proposal: self.proposal().cloned(),
+            answer: self.assignment.answer(),
         }
     }
 
@@ -118,7 +162,7 @@ impl Order {
         ensure!(
             self.recipient == recipient
                 && &self.brief == brief
-                && self.app.as_ref().map(|a| &a.source.target) == app,
+                && self.assignment.source().map(|a| &a.target) == app,
             "Request key already used for another handoff"
         );
         Ok(self.receipt())
@@ -149,12 +193,12 @@ impl Agents {
         {
             return replay;
         }
-        let app = match target.clone() {
-            Some(target) => Some(Assignment {
+        let assignment = match target.clone() {
+            Some(target) => Assignment::App {
                 source: self.registry().share_app(actor.id, target).await?,
                 proposal: None,
-            }),
-            None => None,
+            },
+            None => Assignment::Issue(None),
         };
         let receipt = store
             .transact(actor.id, move |kept| {
@@ -169,7 +213,7 @@ impl Agents {
                             trigger,
                             hop: actor.forward().map_err(anyhow::Error::msg)?,
                             status: Status::Queued,
-                            app,
+                            assignment,
                         })
                         .receipt()),
                 }
@@ -193,19 +237,27 @@ impl Agents {
             .ok_or_else(|| anyhow::anyhow!("No such handoff"))
     }
 
-    /// The recipient's durable receipt is the read grant. An id from
-    /// a guessed, queued or undelivered request grants no access.
+    /// An undelivered or guessed request cannot be checked out or answered.
+    async fn received(
+        &self,
+        recipient: AgentId,
+        request: &Request,
+    ) -> anyhow::Result<()> {
+        let received = self
+            .0
+            .store
+            .read(recipient, |kept| kept.transfers.received.contains(request))
+            .await?;
+        ensure!(received, "No such assignment in your tracker");
+        Ok(())
+    }
+
     pub(super) async fn assignment(
         &self,
         actor: AgentId,
         request: &Request,
     ) -> anyhow::Result<SharedApp> {
-        let received = self
-            .0
-            .store
-            .read(actor, |kept| kept.transfers.received.contains(request))
-            .await?;
-        ensure!(received, "No app shared with you for that request");
+        self.received(actor, request).await?;
         self.0
             .store
             .read(request.sender, |kept| {
@@ -213,45 +265,61 @@ impl Agents {
                     .sent
                     .get(&request.key)
                     .filter(|order| order.recipient == actor)
-                    .and_then(|order| order.app.as_ref())
-                    .map(|app| app.source.clone())
+                    .and_then(|order| order.assignment.source())
+                    .cloned()
             })
             .await?
             .context("No app shared with you for that request")
     }
 
-    pub(super) async fn return_proposal(
+    pub(crate) async fn send_answer(
         &self,
         actor: Actor,
         request: Request,
-        proposal: Proposal,
+        answer: Answer<Proposal>,
     ) -> anyhow::Result<()> {
-        self.0.store.transact(request.sender, |kept| {
-            let order = kept.transfers.sent.get_mut(&request.key)
-                .filter(|order| order.recipient == actor.id)
-                .context("No such assignment")?;
-            let app = order.app.as_mut().context("No app in this handoff")?;
-            if let Some(previous) = &app.proposal {
-                ensure!(previous == &proposal, "A proposal was already submitted for this handoff");
-                return Ok(());
-            }
-            // A resumed turn cannot reset the depth of the original request.
-            let reply = Actor { via: actor.via.max(Some(order.hop)), ..actor };
-            let hop = reply.forward().map_err(anyhow::Error::msg)?;
-            let data = json!({
-                "key": request.key, "from": actor.id, "app": app.source.target.app,
-                "proposal":proposal.summary,
-            });
-            app.proposal = Some(proposal);
-            kept.enqueue(Event {
-                trigger: "app_proposal".into(), kind: Kind::Message(hop),
-                id: format!("proposal:{}", request.key.as_str()),
-                at: self.0.clock.now(),
-                data,
-            });
-            Ok(())
-        }).await?;
-        self.0.env.refresh();
+        self.received(actor.id, &request).await?;
+        let store = &self.0.store;
+        let (_, changed) = store
+            .commit(request.sender, |kept| {
+                let order = kept
+                    .transfers
+                    .sent
+                    .get_mut(&request.key)
+                    .filter(|order| order.recipient == actor.id)
+                    .context("No such assignment")?;
+                if !order.assignment.accept(answer)? {
+                    return Ok(());
+                }
+                // Opening another session cannot reset the message depth.
+                let reply = Actor {
+                    via: actor.via.max(Some(order.hop)),
+                    ..actor
+                };
+                let hop = reply.forward().map_err(anyhow::Error::msg)?;
+                let trigger = match &order.assignment {
+                    Assignment::Issue(_) => "handoff_reply",
+                    Assignment::App { .. } => "app_proposal",
+                };
+                let data = json!({
+                    "key": request.key,
+                    "from": actor.id,
+                    "title": order.brief.title(),
+                    "answer": order.assignment.answer(),
+                });
+                kept.enqueue(Event {
+                    trigger: trigger.into(),
+                    kind: Kind::Message(hop),
+                    id: format!("answer:{}", request.key.as_str()),
+                    at: self.0.clock.now(),
+                    data,
+                });
+                Ok(())
+            })
+            .await?;
+        if changed {
+            self.0.env.refresh();
+        }
         Ok(())
     }
 
@@ -263,8 +331,13 @@ impl Agents {
         self.0
             .store
             .read(owner, |kept| {
-                let app = kept.transfers.sent.get(key)?.app.as_ref()?;
-                Some((app.source.clone(), app.proposal.clone()?))
+                match &kept.transfers.sent.get(key)?.assignment {
+                    Assignment::App {
+                        source,
+                        proposal: Some(change),
+                    } => Some((source.clone(), change.clone())),
+                    _ => None,
+                }
             })
             .await?
             .context("No proposal for that handoff")
@@ -335,20 +408,32 @@ impl Agents {
         let issue = tracker.file(to, request, &order.brief).await?;
         // The sender can crash after either of the two commits here. A
         // receipt in each store makes both operations independently replayable.
-        self.0.store.update(to, |kept| {
-            if kept.transfers.received.insert(request.clone()) {
-                let mut data = json!({"request": request, "issue": issue, "title":order.brief.title()});
-                if let Some(app) = &order.app {
-                    data["app"] = json!(app.source.target.app);
+        self.0
+            .store
+            .update(to, |kept| {
+                if kept.transfers.received.insert(request.clone()) {
+                    let mut data = json!({
+                        "request": request,
+                        "issue": issue,
+                        "title": order.brief.title(),
+                    });
+                    if let Some(app) = order.assignment.source() {
+                        data["app"] = json!(app.target.app);
+                    }
+                    kept.enqueue(Event {
+                        trigger: order.trigger.clone(),
+                        kind: Kind::Message(order.hop),
+                        id: format!(
+                            "handoff:{}:{}",
+                            request.sender,
+                            request.key.as_str(),
+                        ),
+                        at: now,
+                        data,
+                    });
                 }
-                kept.enqueue(Event {
-                    trigger: order.trigger.clone(), kind: Kind::Message(order.hop),
-                    id: format!("handoff:{}:{}", request.sender, request.key.as_str()),
-                    at: now,
-                    data,
-                });
-            }
-        }).await?;
+            })
+            .await?;
         Ok(Some(issue))
     }
 }

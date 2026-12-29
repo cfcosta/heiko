@@ -92,6 +92,10 @@ Transient inference can help an agent reason about a change. To give
 work to another agent, send a local issue with `agent_handoff`. A
 sender-chosen key makes delivery retryable. The receiving tracker owns
 the issue. A local tracker and GitHub each keep their own identifiers.
+For an ordinary issue the assignee returns one result with `agent_reply`.
+The original request routes the reply across renames. The sender can
+retrieve the result with `agent_receipt`. The reply leaves the issue's
+status under the assignee's control.
 
 Sharing an app in a handoff grants the assignee the selected revision's
 source and tests. Build examples with synthetic fixtures. Anything

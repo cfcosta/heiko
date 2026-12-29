@@ -196,7 +196,7 @@ for _, mode in { "desktop", "phone" } do
 		app:open("client-inbox")
 		local catalog = make_issues_catalog({
 			make_issue_owner("alpha", { make_issue("42", "alpha") }),
-			make_issue_owner("beta", { make_issue("42", "beta") }),
+			make_issue_owner("beta", { make_issue("42", "beta"), make_issue("43", "beta") }),
 		})
 		local agents = {}
 		for _, name in { "alpha", "beta" } do
@@ -211,7 +211,17 @@ for _, mode in { "desktop", "phone" } do
 			handoffs = {
 				{
 					sender = agents[1].id, recipient = agents[2].id, title = "Export contacts",
-					delivery = { kind = "assigned", issue = "42", proposal = "Add a CSV download" },
+					delivery = {
+						kind = "assigned", issue = "42",
+						answer = { kind = "proposal", summary = "Add a CSV download" },
+					},
+				},
+				{
+					sender = agents[1].id, recipient = agents[2].id, title = "Check duplicates",
+					delivery = {
+						kind = "assigned", issue = "43",
+						answer = { kind = "reply", summary = "Two contacts share an email address." },
+					},
 				},
 				{
 					sender = agents[1].id, recipient = agents[2].id, title = "Check imports",
@@ -223,9 +233,13 @@ for _, mode in { "desktop", "phone" } do
 		app:click("alpha")
 		app:click("Issues")
 		app:click("Handoffs")
+		app:assert_text("beta proposed a change")
 		app:assert_text("Add a CSV download")
+		app:assert_text("beta replied")
+		app:assert_text("Two contacts share an email address.")
 		app:assert_text("Check imports")
 		t.equal(find_button(app, "Open 42"), nil)
+		t.equal(find_button(app, "Open 43"), nil)
 		app:click("Back to chat")
 		app:click("beta")
 		app:click("Issues")
@@ -234,6 +248,9 @@ for _, mode in { "desktop", "phone" } do
 		require_client_root(app)
 		app:assert_text("Export contacts")
 		app:assert_text("Add a CSV download")
+		app:assert_text("beta replied")
+		app:assert_text("Two contacts share an email address.")
+		assert(find_button(app, "Open 43") ~= nil, "a reply keeps its issue available")
 		t.equal(has_text(app, "Check imports"), false)
 		app:assert_layout_clean()
 		app:click("Open 42")

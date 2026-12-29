@@ -10,11 +10,12 @@ type Chat = {
 }
 type Tab = { title: string, token: string }
 type App = { title: string, tabs: { Tab } }
+type Answer = { kind: "proposal" | "reply", summary: string }
 type Handoff = {
     title: string,
     incoming: boolean,
     peer: string,
-    delivery: { kind: "waiting" } | { kind: "retrying" } | { kind: "assigned", issue: string, proposal: string? },
+    delivery: { kind: "waiting" } | { kind: "retrying" } | { kind: "assigned", issue: string, answer: Answer? },
 }
 type View = {
     token: string,
@@ -63,9 +64,11 @@ local function handoff_list(view: View, orders: { Handoff }, window: heiko.Windo
             else
                 table.insert(lines, kit.caption(owner .. "’s issues · " .. delivery.issue))
             end
-            if delivery.proposal then
-                table.insert(lines, kit.caption(owner .. " proposed a change", "good"))
-                table.insert(lines, kit.body(delivery.proposal))
+            local answer = delivery.answer
+            if answer then
+                local action = if answer.kind == "proposal" then " proposed a change" else " replied"
+                table.insert(lines, kit.caption(owner .. action, "good"))
+                table.insert(lines, kit.body(answer.summary))
             end
             if item then
                 table.insert(lines, kit.button("Open " .. delivery.issue, kit.dispatch({

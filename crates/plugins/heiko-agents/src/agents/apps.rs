@@ -1,6 +1,6 @@
 //! Agent-facing app operations. Only the owner can act on live data.
 
-use heiko_ui_plugin::agents::{Actor, AgentId, apps::Command};
+use heiko_ui_plugin::agents::{Actor, AgentId, apps::Command, work::Answer};
 use serde_json::{Value, json};
 
 use super::Agents;
@@ -97,7 +97,8 @@ impl Agents {
             } => {
                 let share = self.assignment(owner, &request).await?;
                 let proposal = registry.propose(&share, files, summary).await?;
-                self.return_proposal(actor, request, proposal).await?;
+                self.send_answer(actor, request, Answer::Proposal(proposal))
+                    .await?;
                 return Ok(json!({"submitted":true}));
             }
             Command::Review { key } => {

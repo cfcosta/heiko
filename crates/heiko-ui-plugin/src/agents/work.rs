@@ -89,6 +89,37 @@ pub struct Request {
     pub key: RequestKey,
 }
 
+/// A handoff can carry one result. Only the sender keeps the actual
+/// proposal. The shared tracker and client receive its short summary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "summary",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum Answer<Code = super::apps::Label> {
+    Reply(Report),
+    Proposal(Code),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Report(String);
+
+impl TryFrom<String> for Report {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let text = value.trim();
+        if !(1..=super::MAX_TEXT).contains(&text.chars().count()) {
+            return Err(
+                "Send a nonempty handoff summary of at most 4000 characters",
+            );
+        }
+        Ok(Self(text.to_owned()))
+    }
+}
+
 /// The recipient must return a local id before the host can acknowledge work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String")]

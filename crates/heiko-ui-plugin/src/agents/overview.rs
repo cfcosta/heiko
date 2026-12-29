@@ -269,7 +269,7 @@ pub enum Delivery {
     Retrying,
     Assigned {
         issue: super::work::IssueId,
-        proposal: Option<super::apps::Label>,
+        answer: Option<super::work::Answer>,
     },
 }
 

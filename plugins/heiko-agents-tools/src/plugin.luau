@@ -21,7 +21,10 @@ local KEY = author.key
 local RECEIPT = author.object({
 	recipient = { type = "string" },
 	status = { type = "object" },
-	proposal = { type = "string" },
+	answer = author.object({
+		kind = { type = "string", enum = { "reply", "proposal" } },
+		summary = { type = "string" },
+	}, { "kind", "summary" }),
 }, { "recipient", "status" })
 
 local apps = require("apps")
@@ -36,7 +39,8 @@ return heiko.plugin({
 		return heiko.start({ instructions = [[
 Use Codemode for your persistent workspace. Load the heiko-apps skill to build an interactive app or heiko-agents for triggers and delegation. Use the available tools to read existing work first.
 - Read agent.luau and programs/ with tools.workspace_read({}) or apps/<id>/ with tools.workspace_read({app = id}). Edit the draft, save it with tools.workspace_save, then test and publish the saved change. Saving alone leaves the live version running.
-- Use tools.save_skill for a reusable procedure and tools.memory_context for your brief when available. Use tools.agent_peers to find a teammate. Delegate a change with tools.agent_handoff.]] })
+- Use tools.save_skill for a reusable procedure and tools.memory_context for your brief when available. Use tools.agent_peers to find a teammate. Delegate a change with tools.agent_handoff.
+- Return tracked work with tools.agent_reply and the event's request. Use tools.app_propose for a shared app.]] })
 	end,
 
 	tools = {
@@ -230,9 +234,23 @@ Use Codemode for your persistent workspace. Load the heiko-apps skill to build a
 			end,
 		},
 
+		agent_reply = {
+			description = "Return a result to the sender of an assigned local issue. Pass the event's request unchanged. "
+				.. "One answer per issue. Repeating the same answer is safe. This leaves the issue status to its tracker. "
+				.. "For a shared app, use app_propose.",
+			parameters = author.object({
+				request = author.request,
+				summary = { type = "string", maxLength = 4000 },
+			}, { "request", "summary" }),
+			output_schema = author.submitted,
+			call = function(args)
+				return heiko.await(cmd.agents.reply(args))
+			end,
+		},
+
 		agent_receipt = {
 			output_schema = RECEIPT,
-			description = "Look up your own handoff by key. Filed means the recipient has a local issue. It can still be unfinished.",
+			description = "Look up your own handoff by key. Filed means the recipient has a local issue. Check answer for their reply or proposal.",
 			parameters = {
 				type = "object",
 				properties = { key = KEY },

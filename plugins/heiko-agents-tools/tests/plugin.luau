@@ -105,6 +105,10 @@ t.case("a handoff sends the explicit brief and reads the host receipt", function
 			t.equal(args, { to = "ui", key = "login-42", brief = brief })
 			return { recipient = "agent-id", status = { kind = "queued" } }
 		end,
+		reply = function(args)
+			t.equal(args, { request = { sender = "owner", key = "login-42" }, summary = "Fixed" })
+			return { submitted = true }
+		end,
 		receipt = function(args)
 			t.equal(args, { key = "login-42" })
 			return { recipient = "agent-id", status = { kind = "filed", issue = "is-abc1" } }
@@ -117,6 +121,8 @@ t.case("a handoff sends the explicit brief and reads the host receipt", function
 	local received = run:tool("agent_receipt", { key = "login-42" })
 	t.equal(received.recipient, sent.recipient)
 	t.equal(received.status, { kind = "filed", issue = "is-abc1" })
+	local request = { sender = "owner", key = "login-42" }
+	t.equal(run:tool("agent_reply", { request = request, summary = "Fixed" }), { submitted = true })
 end)
 
 t.case("save_skill writes one private procedure with quoted frontmatter", function()

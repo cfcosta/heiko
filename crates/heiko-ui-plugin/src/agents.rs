@@ -98,6 +98,10 @@ pub enum Command {
     Receipt {
         key: work::RequestKey,
     },
+    Reply {
+        request: work::Request,
+        summary: work::Report,
+    },
     Schedule {
         plan: Value,
     },

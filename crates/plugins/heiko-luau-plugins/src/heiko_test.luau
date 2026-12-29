@@ -759,6 +759,8 @@ local AGENT_DEFAULTS = {
 	send = function() return { ok = true } end,
 	handoff = function() return { recipient = "peer", status = { kind = "queued" } } end,
 	receipt = function() error("No such handoff") end,
+	reply = function() error("No such assignment") end,
+	workspace = function() error("Supply the workspace handler for this test") end,
 	schedule = function(args)
 		return { replaced = false, name = args.plan and args.plan.name or "s1", label = "once", next_local = "2026-10-12 09:30" }
 	end,

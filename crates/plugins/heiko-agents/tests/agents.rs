@@ -2819,6 +2819,102 @@ fn a_daily_app_retries_a_temporary_archive_failure_without_waking_its_owner() {
 }
 
 #[test]
+fn an_assignee_returns_work_to_the_original_sender_after_a_rename() {
+    let mut f = Fixture::with(QUIET);
+    let tracker = common::issue_tracker(f._home.path());
+    assert!(f.host.tracker.set(tracker.tracker()).is_ok());
+    let register = |name: &str| {
+        block_on_io(f.agents.roster().create(
+            name.to_owned().try_into().unwrap(),
+            "Process orders".to_owned().try_into().unwrap(),
+            Default::default(),
+            Settings::default(),
+        ))
+        .unwrap()
+        .id
+    };
+    let original = f.id();
+    let assignee = register("atlas");
+    let sent: Value = script(
+        &f,
+        "greet",
+        r#"
+        return tools.agent_handoff({to="atlas", key="order", brief={title="Check the order"}})
+    "#,
+    );
+    assert_eq!(sent["status"]["kind"], "queued");
+    let request = json!({"sender": original, "key":"order"});
+    let response = json!({"request": request, "summary":"Shipped"});
+    assert!(call_as(&f, "atlas", "agent_reply", response.clone()).is_err());
+    f.tick();
+    f.clock.advance(30);
+    f.tick();
+    let turns = f.turns();
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].actor.id, assignee);
+    let offer: Value = serde_json::from_str(&heard(&turns[0])[0].1).unwrap();
+    assert_eq!(offer["request"], request);
+    block_on_io(
+        f.agents
+            .roster()
+            .rename(original, "milo".to_owned().try_into().unwrap()),
+    )
+    .unwrap();
+    let replacement = register("greet");
+    f.agents = f.restarted();
+    assert!(call_as(&f, "greet", "agent_reply", response.clone()).is_err());
+    // A response at the chain limit is rejected before either the
+    // receipt or the sender's inbox commits.
+    use heiko_ui_plugin::agents::{Actor, AgentsControl, Hop};
+    let blocked = Actor {
+        id: assignee,
+        via: Some(Hop::LIMIT.try_into().unwrap()),
+    };
+    let cmd = serde_json::from_value(json!({"reply": response})).unwrap();
+    assert!(
+        block_on_io(f.agents.downgrade().call(blocked, cmd))
+            .unwrap_err()
+            .contains("Chain limit")
+    );
+    let code = format!(
+        r#"
+        local answer = json.decode({})
+        assert(tools.agent_reply(answer).submitted)
+        return tools.agent_reply(answer)
+    "#,
+        json!(response.to_string())
+    );
+    let reply: Value = script(&f, "atlas", &code);
+    assert_eq!(reply["submitted"], true);
+    assert!(
+        call_as(
+            &f,
+            "atlas",
+            "agent_reply",
+            json!({"request":request,"summary":"Other"})
+        )
+        .is_err()
+    );
+    f.agents = f.restarted();
+    let state = block_on_io(f.agents.overview());
+    assert_eq!(state.owner(original.scope()).unwrap().queued, 1);
+    assert_eq!(state.owner(replacement.scope()).unwrap().queued, 0);
+    let answer = json!({"kind":"reply","summary":"Shipped"});
+    let receipt: Value =
+        script(&f, "milo", r#"return tools.agent_receipt({key="order"})"#);
+    assert_eq!(receipt["answer"], answer);
+    assert_eq!(json!(state.handoffs[0].delivery)["answer"], answer);
+    f.clock.advance(30);
+    f.tick();
+    let turns = f.turns();
+    assert_eq!(turns.len(), 2);
+    assert_eq!(turns[1].actor.id, original);
+    let result: Value = serde_json::from_str(&heard(&turns[1])[0].1).unwrap();
+    assert_eq!(result["answer"], answer);
+    assert_eq!(result["key"], "order");
+}
+
+#[test]
 fn a_teammate_can_propose_an_export_but_only_the_owner_can_apply_it() {
     let mut f = Fixture::with(QUIET);
     let tracker = common::issue_tracker(f._home.path());
@@ -2862,6 +2958,7 @@ return next.target
     ) + r#"
 local shared = tools.app_checkout({request=request})
 assert(shared.data == nil and shared.view == nil and shared.app == "notes")
+assert(not pcall(tools.agent_reply, {request=request,summary="No code"}))
 assert(not json.encode(shared):find("Only the owner"))
 local files = shared.files
 files["app.luau"] = "local app = (function()\n" .. files["app.luau"] .. [==[
@@ -2904,7 +3001,7 @@ return {installed=#tools.app_list({})}
             "title": "Export notes as CSV",
             "delivery": {
                 "kind": "assigned", "issue": offer["issue"],
-                "proposal": "Save all notes as CSV",
+                "answer": {"kind": "proposal", "summary": "Save all notes as CSV"},
             },
         }])
     );
@@ -2917,7 +3014,8 @@ return {installed=#tools.app_list({})}
     );
     let review = r#"
 local receipt = tools.agent_receipt({key="export"})
-assert(receipt.proposal == "Save all notes as CSV" and receipt.status.kind == "filed")
+assert(receipt.status.kind == "filed" and receipt.answer.kind == "proposal")
+assert(receipt.answer.summary == "Save all notes as CSV")
 local review = tools.app_review({key="export"})
 assert(not review.outdated)
 local trial = tools.app_test(review.change)

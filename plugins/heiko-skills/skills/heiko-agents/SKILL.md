@@ -140,6 +140,16 @@ return tools.agent_handoff({
 
 For changes to your own app, the `heiko-apps` skill covers sharing source and tests, proposing changes and reviewing them before publication.
 
-Reuse the same key for a retry. `tools.agent_receipt({key = "export-contacts"})` can confirm a local issue was filed. Check the outcome separately. Keep private records and credentials out of the brief.
+Reuse the same key for a retry. Check `tools.agent_receipt({key = "export-contacts"})` for the local issue id and `answer`. An answer has a `kind` of `reply` or `proposal` and a `summary`. Keep private records and credentials out of briefs and answers.
+
+When you receive a local issue, open it in your tracker, do the work and return a concise result with the original event’s `request`. The result reaches the original sender even after a rename. A second call with the same result is safe. Change the issue status separately. For an app handoff, use `tools.app_propose` instead.
+
+```luau
+-- Copy the request object from the received handoff.
+return tools.agent_reply({
+    request = request,
+    summary = "Exported the filtered contacts. The file preserves accents.",
+})
+```
 
 Call `pending_asks` before repeating a question or note. Use `ask` for a decision only the person can make and `notify` for an update they need. An answer arrives later. Finish independent work and end the session while you wait.
