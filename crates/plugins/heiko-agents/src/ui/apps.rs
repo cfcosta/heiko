@@ -18,6 +18,7 @@ use heiko_ui_plugin::{
         ClientSurfaceOutput,
         InputKind,
         InputSlot,
+        OperationId,
         PluginActionFinished,
         SurfaceRoute,
         canonical_digest as digest,
@@ -32,7 +33,7 @@ use crate::{
     Agent,
     NAME,
     Overview,
-    apps::{App, Field, FieldText, Page, Submit},
+    apps::{App, Export, Field, FieldText, Page, Submit},
 };
 
 pub(super) const PAGE: &str = "app";
@@ -59,6 +60,7 @@ pub(super) fn entries(agent: &Agent) -> Vec<NavEntry> {
 enum Action {
     Select { page: NonZeroU16 },
     Press { button: NonZeroU16 },
+    Export { download: NonZeroU16 },
     AskToRestore,
     Restore,
     Cancel,
@@ -157,7 +159,9 @@ impl<'a> Open<'a> {
             State::Ready { .. } => (),
             State::Rejected { message } => view["error"] = json!(message),
             State::Confirming { .. } => view["confirm"] = json!(true),
-            State::Sending { .. } => view["pending"] = json!(true),
+            State::Sending { .. } | State::Exporting { .. } => {
+                view["pending"] = json!(true)
+            }
         }
         view["revision"] = json!(digest(&view));
         ClientSurfaceOutput::with_slots(view, slots)
@@ -182,6 +186,17 @@ impl<'a> Open<'a> {
                 Event::Restore(agent, app.target.clone())
             }
             Action::Cancel => Event::Cancel,
+            Action::Export { download } => {
+                self.page.downloads().nth(usize::from(download.get() - 1))?;
+                Event::Export(
+                    agent,
+                    Export {
+                        target: app.target.clone(),
+                        page: self.ordinal,
+                        download,
+                    },
+                )
+            }
             Action::Press { button } => {
                 self.page.buttons().nth(usize::from(button.get() - 1))?;
                 let mut fields = BTreeMap::new();
@@ -265,6 +280,49 @@ impl ClientSurface for AppSurface {
                 );
             }
         }
+        true
+    }
+
+    fn on_plugin_reply(
+        &self,
+        plugin: &str,
+        request: OperationId,
+        reply: &Value,
+        host: &mut dyn ClientActionHost,
+    ) -> bool {
+        if plugin != NAME {
+            return false;
+        }
+        let receipt = request.to_string();
+        let Some(key) = host.local_ui_str(NAME, &receipt) else {
+            return false;
+        };
+        let mut session: Session = host.local_ui(NAME, &key);
+        if !matches!(session.state(), State::Exporting { request: pending, .. } if *pending == request)
+        {
+            return false;
+        }
+        host.local_ui_remove(NAME, &receipt);
+        let mut effect = Effect::None;
+        session.handle_with_context(&Event::Table(request, reply), &mut effect);
+        if let Effect::Save(document) = effect {
+            let local = document.request;
+            match host.save_document(document) {
+                Ok(()) => host.save_local_ui(NAME, &local.to_string(), &key),
+                Err(reason) => {
+                    let error = PluginActionFinished {
+                        plugin: NAME.into(),
+                        request: local,
+                        error: Some(reason.into()),
+                    };
+                    session.handle_with_context(
+                        &Event::Finished(&error),
+                        &mut Effect::None,
+                    );
+                }
+            }
+        }
+        host.save_local_ui(NAME, &key, &session);
         true
     }
 

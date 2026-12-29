@@ -38,6 +38,7 @@ local function publish(app, title, installation, chat)
 							piece = "card",
 							children = {
 								{ piece = "input", id = "name", placeholder = "Full name", initial = "Customer" },
+								{ piece = "csv", label = "Export CSV", action = "all", args = { private = "server" } },
                                 { piece = "row", children = {
                                     { piece = "input", id = "team", placeholder = "Team", keep = true },
 									{ piece = "button", label = "Preview", action = "preview" },
@@ -210,3 +211,42 @@ t.screen("client_agent_apps owner changes separate messages and expose the right
     ui.assert_default_root(app)
     app:assert_layout_clean()
 end)
+
+for _, mode in { "desktop", "phone" } do
+	t.screen("client_agent_apps " .. mode .. " saves only a matching export and can cancel", function(app)
+		app:desktop()
+		app:open("client-inbox")
+		publish(app, "Address book")
+		app:click("Milo")
+		if mode == "phone" then app:phone() end
+		app:click("New contact")
+		app:take_events()
+		local function reply(id, table)
+			app:host_update({ PluginReply = { plugin = "heiko-agents", request = id, reply = table } })
+		end
+		local sent = send(app, "Export CSV")
+		t.equal(sent.action, { act = "export_app", agent = f.actor("beta"), export = {
+			target = target, page = 2, download = 1,
+		} })
+		local sheet = { columns = {"Company"}, rows = { {"Orbit"} } }
+		reply(version, sheet)
+		reply(sent.request, sheet)
+		finish(app, sent)
+		reply(sent.request, sheet)
+		app:resolve_file_dialog(nil)
+		t.equal(#app:take_documents(), 0)
+		local chosen = send(app, "Export CSV")
+		reply(chosen.request, sheet)
+		finish(app, chosen)
+		app:resolve_file_dialog("chosen.csv")
+		t.equal(app:take_documents(), { '"Company"\r\n"Orbit"\r\n' })
+		local retried = send(app, "Export CSV")
+		reply(retried.request, {columns = {"Company"}, rows = { {"too", "many"} }})
+		finish(app, retried)
+		app:assert_text("The export is not a valid table.")
+		local final = send(app, "Export CSV")
+		finish(app, final, "App changed.")
+		app:assert_text("App changed.")
+		app:assert_layout_clean()
+	end)
+end

@@ -1,7 +1,11 @@
-//! Per-window app navigation. Only the sending state owns a receipt.
+//! Per-window app navigation. Only an in-flight action owns a receipt.
 //! A reply may arrive after the person has moved to a different app.
 
-use heiko_ui_plugin::client_surface::{OperationId, PluginActionFinished};
+use heiko_ui_plugin::client_surface::{
+    OperationId,
+    PluginActionFinished,
+    SaveDocument,
+};
 use serde::{Deserialize, Serialize};
 use statig::{
     Outcome::{self, Handled, Super, Transition},
@@ -12,7 +16,8 @@ use statig::{
 use crate::{
     Act,
     AgentId,
-    apps::{Edition, Label, Submit, Target},
+    NAME,
+    apps::{AppId, Edition, Export, Label, Sheet, Submit, Target},
 };
 
 pub(super) type Session = StateMachine<Panel>;
@@ -33,6 +38,8 @@ pub(super) enum Event<'a> {
     Invalid(&'static str),
     Select(&'a Label),
     Press(AgentId, Submit, Vec<Draft>),
+    Export(AgentId, Export),
+    Table(OperationId, &'a serde_json::Value),
     AskToRestore(Edition),
     Cancel,
     Restore(AgentId, Target),
@@ -45,6 +52,7 @@ pub(super) enum Effect {
     None,
     Send(OperationId, Act),
     Clear(Vec<Draft>),
+    Save(SaveDocument),
 }
 
 fn send(effect: &mut Effect, act: Act, drafts: Vec<Draft>) -> Outcome<State> {
@@ -92,6 +100,17 @@ impl Panel {
                 },
                 drafts.clone(),
             ),
+            Event::Export(agent, export) => {
+                let request = OperationId::new();
+                *context = Effect::Send(
+                    request,
+                    Act::ExportApp {
+                        agent: *agent,
+                        export: export.clone(),
+                    },
+                );
+                Transition(State::exporting(request, export.target.app.clone()))
+            }
             Event::AskToRestore(version) => {
                 Transition(State::confirming(*version))
             }
@@ -120,6 +139,41 @@ impl Panel {
             Event::Restore(..) => Transition(State::rejected(
                 "This app changed. Review it again before restoring.".into(),
             )),
+            _ => Handled,
+        }
+    }
+
+    /// Only the initiating window can redeem a table. Replace its
+    /// network receipt with a fresh, local one for the save picker.
+    #[state]
+    fn exporting(
+        request: &mut OperationId,
+        app: &mut AppId,
+        event: &Event<'_>,
+        context: &mut Effect,
+    ) -> Outcome<State> {
+        match event {
+            Event::Table(id, reply) if id == request => {
+                let Ok(table) = Sheet::deserialize(*reply) else {
+                    return Transition(State::rejected(
+                        "The export is not a valid table.".into(),
+                    ));
+                };
+                let local = OperationId::new();
+                *context = Effect::Save(SaveDocument {
+                    plugin: NAME,
+                    request: local,
+                    file_name: format!("{}.csv", app.as_str()),
+                    contents: table.csv(),
+                });
+                Transition(State::sending(local, vec![]))
+            }
+            Event::Finished(done) if done.request == *request => {
+                let error = done.error.clone().unwrap_or_else(|| {
+                    "The export did not arrive. Try again.".into()
+                });
+                Transition(State::rejected(error))
+            }
             _ => Handled,
         }
     }

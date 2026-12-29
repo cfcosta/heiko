@@ -10,6 +10,7 @@ type Piece = { piece: "stack" | "row" | "card", children: { Piece } }
 	| { piece: "badge", text: string, hot: boolean }
 	| { piece: "table", head: { string }, rows: { { Piece } } }
 	| { piece: "input", id: string }
+	| { piece: "csv", label: string }
 	| { piece: "button", label: string, kind: "primary" | "plain" | "ghost" }
 
 type View = {
@@ -39,7 +40,7 @@ local function render(
     local phone = window.state.phone_navigation ~= nil
     local compact = width - (if phone then 0 else 280) < 540
 	local locked = view.pending == true or view.confirm == true
-	local ordinal = 0
+	local ordinal, downloads = 0, 0
 	local function draw(node: Piece): heiko.Piece
 		if node.piece == "heading" then
 			return kit.heading(node.text)
@@ -69,6 +70,13 @@ local function render(
 			return if narrow then kit.stack(cards, "small") else kit.table(node.head, rows)
 		elseif node.piece == "input" then
 			return assert(children["native/app-field-" .. node.id])
+		elseif node.piece == "csv" then
+			downloads += 1
+			local save = action(view, { op = "export", download = downloads })
+			return ui.style(ui.button(node.label, save, "app-export-" .. downloads), {
+				variant = "secondary",
+				disabled = locked,
+			})
 		elseif node.piece == "button" then
 			ordinal += 1
 			local press = action(view, { op = "press", button = ordinal })
