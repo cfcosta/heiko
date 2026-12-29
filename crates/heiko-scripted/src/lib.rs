@@ -70,7 +70,6 @@ use heiko_ai::{
     llm::{EventStream, Llm, LlmError, LlmSession},
     message::{
         AssistantBlock,
-        AssistantMessage,
         InputBlock,
         Message,
         StopReason,
@@ -109,30 +108,46 @@ pub struct Request {
     pub transcript: Vec<Message>,
 }
 
-type DynFactory =
-    Arc<dyn Fn(&[Message]) -> AssistantMessage + Send + Sync + 'static>;
+type Factory = Box<dyn FnOnce(&[Message]) -> ResolvedTurn + Send>;
 
 enum Turn {
-    Static(StaticTurn),
-    Dynamic(DynFactory),
+    Static(ResolvedTurn),
+    Dynamic(Factory),
 }
 
-struct StaticTurn {
+/// What one request resolves to, before it is turned into events.
+struct ResolvedTurn {
     blocks: Vec<AssistantBlock>,
-    stop: StopReason,
-    /// The terminal event's error message. `Some` only when `stop` is
-    /// `Error` or `Aborted`.
-    message: Option<String>,
+    terminal: Terminal,
     /// Overrides the turn's `(input, output)` token estimate. `cache_read`
     /// and `cache_write` are always computed from the transcript, and
     /// layered on top of this (see the module docs' "Cache simulation").
     usage: Option<(u64, u64)>,
     /// The turn's cost in USD, reported as `usage.cost`.
     cost: f64,
-    /// How a failed turn classifies for retries.
-    class: Class,
     delay: Option<Duration>,
     stall: Option<Stall>,
+}
+
+enum Terminal {
+    Done(DoneReason),
+    Error(ErrorReason, String, Class),
+}
+
+impl From<StopReason> for Terminal {
+    fn from(reason: StopReason) -> Self {
+        match reason {
+            StopReason::Stop => Self::Done(DoneReason::Stop),
+            StopReason::Length => Self::Done(DoneReason::Length),
+            StopReason::ToolUse => Self::Done(DoneReason::ToolUse),
+            StopReason::Error => {
+                Self::Error(ErrorReason::Error, String::new(), Class::Fatal)
+            }
+            StopReason::Aborted => {
+                Self::Error(ErrorReason::Aborted, String::new(), Class::Fatal)
+            }
+        }
+    }
 }
 
 /// A sleep mid-way through block `block`: after its first delta.
@@ -155,7 +170,6 @@ struct Inner {
 pub struct ScriptedModel {
     inner: Arc<Mutex<Inner>>,
     tool_call_ids: Arc<AtomicU64>,
-    response_ids: Arc<AtomicU64>,
 }
 
 impl ScriptedModel {
@@ -171,19 +185,19 @@ impl ScriptedModel {
         self
     }
 
-    /// Appends a turn computed from the incoming transcript, like pi's
-    /// `FauxResponseFactory`. The returned message's `content`,
-    /// `stop_reason` and `error_message` are used as scripted; its
-    /// `usage.input`/`usage.output` are used as the token-estimate
-    /// override (see [`TurnBuilder::usage`]) and `cache_read`/`cache_write`
-    /// are still computed from the transcript.
-    pub fn turn_with(
+    /// Builds one turn when the next session responds. The factory sees
+    /// that session's transcript and shares the model's tool call IDs.
+    pub fn turn_for(
         self,
-        factory: impl Fn(&[Message]) -> AssistantMessage + Send + Sync + 'static,
+        factory: impl FnOnce(&[Message], TurnBuilder) -> TurnBuilder
+        + Send
+        + 'static,
     ) -> Self {
-        self.lock()
-            .turns
-            .push_back(Turn::Dynamic(Arc::new(factory)));
+        let ids = self.tool_call_ids.clone();
+        let turn = Turn::Dynamic(Box::new(move |transcript| {
+            factory(transcript, TurnBuilder::new(ids)).build()
+        }));
+        self.lock().turns.push_back(turn);
         self
     }
 
@@ -218,16 +232,31 @@ impl ScriptedModel {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn record(&self, request: Request) {
-        self.lock().requests.push(request);
-    }
-
-    fn pop_turn(&self) -> Option<Turn> {
-        self.lock().turns.pop_front()
-    }
-
-    fn next_response_id(&self) -> String {
-        format!("resp_{}", self.response_ids.fetch_add(1, Ordering::Relaxed))
+    fn resolve(
+        &self,
+        settings: &Settings,
+        transcript: &[Message],
+    ) -> (String, ResolvedTurn) {
+        let request = Request {
+            settings: settings.clone(),
+            transcript: transcript.to_vec(),
+        };
+        // Concurrent sessions draw in recording order. A factory may
+        // inspect the recording or script more turns on the same model.
+        let (index, turn) = {
+            let mut inner = self.lock();
+            let index = inner.requests.len();
+            inner.requests.push(request);
+            (index, inner.turns.pop_front())
+        };
+        let resolved = match turn {
+            Some(Turn::Static(turn)) => turn,
+            Some(Turn::Dynamic(factory)) => factory(transcript),
+            None => TurnBuilder::new(self.tool_call_ids.clone())
+                .failure(EXHAUSTED_MESSAGE, Class::Fatal)
+                .build(),
+        };
+        (format!("resp_{index}"), resolved)
     }
 }
 
@@ -261,57 +290,7 @@ struct ScriptedSession {
     previous_prompt: Option<String>,
 }
 
-/// What one request resolves to, before it is turned into events.
-struct ResolvedTurn {
-    blocks: Vec<AssistantBlock>,
-    stop: StopReason,
-    message: Option<String>,
-    usage: Option<(u64, u64)>,
-    cost: f64,
-    class: Class,
-    delay: Option<Duration>,
-    stall: Option<Stall>,
-}
-
 impl ScriptedSession {
-    fn resolve(&self, transcript: &[Message]) -> ResolvedTurn {
-        match self.model.pop_turn() {
-            None => ResolvedTurn {
-                blocks: Vec::new(),
-                stop: StopReason::Error,
-                message: Some(EXHAUSTED_MESSAGE.to_owned()),
-                usage: None,
-                cost: 0.0,
-                class: Class::Fatal,
-                delay: None,
-                stall: None,
-            },
-            Some(Turn::Dynamic(factory)) => {
-                let response = factory(transcript);
-                ResolvedTurn {
-                    blocks: response.content,
-                    stop: response.stop_reason,
-                    message: response.error_message,
-                    usage: Some((response.usage.input, response.usage.output)),
-                    cost: response.usage.cost.total,
-                    class: Class::Fatal,
-                    delay: None,
-                    stall: None,
-                }
-            }
-            Some(Turn::Static(turn)) => ResolvedTurn {
-                blocks: turn.blocks,
-                stop: turn.stop,
-                message: turn.message,
-                usage: turn.usage,
-                cost: turn.cost,
-                class: turn.class,
-                delay: turn.delay,
-                stall: turn.stall,
-            },
-        }
-    }
-
     /// Reports `cache_read`/`cache_write` for the part of `transcript_text`
     /// that repeats (or doesn't) the previous request's transcript on this
     /// session, ported from pi's `withUsageEstimate`
@@ -359,18 +338,12 @@ impl ScriptedSession {
         transcript_text: &str,
         timestamp: Timestamp,
         response_id: String,
-    ) -> (
-        Vec<AssistantEvent>,
-        Option<Duration>,
-        Option<(usize, Duration)>,
-    ) {
+    ) -> EventStream {
         let ResolvedTurn {
             blocks,
-            stop,
-            message,
+            terminal,
             usage,
             cost,
-            class,
             delay,
             stall,
         } = resolved;
@@ -450,34 +423,20 @@ impl ScriptedSession {
             }
         }
 
-        match stop {
-            StopReason::Error | StopReason::Aborted => {
-                let reason = if stop == StopReason::Error {
-                    ErrorReason::Error
-                } else {
-                    ErrorReason::Aborted
-                };
-                events.push(AssistantEvent::Error {
-                    reason,
-                    message: message.unwrap_or_default(),
-                    usage,
-                    class,
-                });
-            }
-            other => {
-                let reason = match other {
-                    StopReason::Length => DoneReason::Length,
-                    StopReason::ToolUse => DoneReason::ToolUse,
-                    _ => DoneReason::Stop,
-                };
-                events.push(AssistantEvent::Done {
-                    reason,
-                    usage,
-                    response_id: None,
-                });
-            }
-        }
-        (events, delay, pause)
+        events.push(match terminal {
+            Terminal::Done(reason) => AssistantEvent::Done {
+                reason,
+                usage,
+                response_id: None,
+            },
+            Terminal::Error(reason, message, class) => AssistantEvent::Error {
+                reason,
+                message,
+                usage,
+                class,
+            },
+        });
+        to_stream(events, delay, pause)
     }
 }
 
@@ -498,20 +457,14 @@ impl LlmSession for ScriptedSession {
         transcript: &[Message],
         timestamp: Timestamp,
     ) -> EventStream {
-        self.model.record(Request {
-            settings: self.settings.clone(),
-            transcript: transcript.to_vec(),
-        });
-        let response_id = self.model.next_response_id();
-        let transcript_text = serialize_transcript(transcript);
-        let resolved = self.resolve(transcript);
-        let (events, delay, pause) = self.materialize(
-            resolved,
-            &transcript_text,
+        let (response_id, turn) =
+            self.model.resolve(&self.settings, transcript);
+        self.materialize(
+            turn,
+            &serialize_transcript(transcript),
             timestamp,
             response_id,
-        );
-        to_stream(events, delay, pause)
+        )
     }
 
     fn warm_up(
@@ -649,35 +602,33 @@ fn serialize_transcript(transcript: &[Message]) -> String {
         .join("\n\n")
 }
 
-/// Builds one scripted turn. See [`ScriptedModel::turn`].
+/// Builds one scripted turn. See [`ScriptedModel::turn`]. The last
+/// explicit ending wins, so a failure can replace a scripted stop.
 pub struct TurnBuilder {
     blocks: Vec<AssistantBlock>,
-    stop: Option<StopReason>,
+    end: Ending,
     usage: Option<(u64, u64)>,
     cost: f64,
     delay: Option<Duration>,
     stall: Option<Stall>,
-    special: Option<Special>,
     tool_call_ids: Arc<AtomicU64>,
 }
 
-enum Special {
-    Error(String, Class),
-    Interrupted(String, Class),
-    Dropped,
-    FailsBeforeStart,
+enum Ending {
+    Infer,
+    AfterOutput(Terminal),
+    BeforeOutput(String, Class),
 }
 
 impl TurnBuilder {
     fn new(tool_call_ids: Arc<AtomicU64>) -> Self {
         Self {
             blocks: Vec::new(),
-            stop: None,
+            end: Ending::Infer,
             usage: None,
             cost: 0.0,
             delay: None,
             stall: None,
-            special: None,
             tool_call_ids,
         }
     }
@@ -704,23 +655,25 @@ impl TurnBuilder {
     /// Appends a tool call. Its id is `call_<n>|fc_<n>`, unique across
     /// every turn built from the same [`ScriptedModel`]. `arguments` must
     /// be a JSON object.
-    pub fn tool_call(
-        mut self,
-        name: impl Into<String>,
-        arguments: Value,
-    ) -> Self {
+    pub fn tool_call(self, name: impl Into<String>, arguments: Value) -> Self {
         let Value::Object(arguments) = arguments else {
             panic!(
                 "ScriptedModel: tool_call arguments must be a JSON object, got {arguments}"
             );
         };
         let n = self.tool_call_ids.fetch_add(1, Ordering::Relaxed);
-        self.blocks.push(AssistantBlock::ToolCall(ToolCall {
+        self.received_call(ToolCall {
             id: format!("call_{n}|fc_{n}"),
             name: name.into(),
             arguments,
             arguments_error: None,
-        }));
+        })
+    }
+
+    /// Preserve a provider's parsed call, including malformed arguments
+    /// or a repeated ID. Use [`Self::tool_call`] for ordinary calls.
+    pub fn received_call(mut self, call: ToolCall) -> Self {
+        self.blocks.push(AssistantBlock::ToolCall(call));
         self
     }
 
@@ -746,7 +699,7 @@ impl TurnBuilder {
     /// tool call stops with `ToolUse`, and any other turn stops with
     /// `Stop`.
     pub fn stop(mut self, reason: StopReason) -> Self {
-        self.stop = Some(reason);
+        self.end = Ending::AfterOutput(reason.into());
         self
     }
 
@@ -778,7 +731,7 @@ impl TurnBuilder {
     /// `heiko_ai::retry::classify` does. Any content already added is
     /// discarded.
     pub fn error(
-        mut self,
+        self,
         code: impl Into<String>,
         message: impl Into<String>,
     ) -> Self {
@@ -788,16 +741,14 @@ impl TurnBuilder {
             kind: None,
             status: None,
         });
-        self.special =
-            Some(Special::Error(format!("{code}: {}", message.into()), class));
-        self
+        self.failure(format!("{code}: {}", message.into()), class)
     }
 
     /// Scripts a failed response with `message` as it is and `class` as
     /// its retry class, for a failure whose wording does not say what it
     /// is: [`Self::error`] puts the code in the message.
     pub fn failure(mut self, message: impl Into<String>, class: Class) -> Self {
-        self.special = Some(Special::Error(message.into(), class));
+        self.end = Ending::BeforeOutput(message.into(), class);
         self
     }
 
@@ -808,7 +759,11 @@ impl TurnBuilder {
         message: impl Into<String>,
         class: Class,
     ) -> Self {
-        self.special = Some(Special::Interrupted(message.into(), class));
+        self.end = Ending::AfterOutput(Terminal::Error(
+            ErrorReason::Error,
+            message.into(),
+            class,
+        ));
         self
     }
 
@@ -816,9 +771,8 @@ impl TurnBuilder {
     /// message [`DROPPED_MESSAGE`]. Any content already added is discarded.
     /// It classifies as a transport failure after output began, which is
     /// not retried.
-    pub fn dropped(mut self) -> Self {
-        self.special = Some(Special::Dropped);
-        self
+    pub fn dropped(self) -> Self {
+        self.failure(DROPPED_MESSAGE, Class::Fatal)
     }
 
     /// Scripts a connection that never got going: `Start`, then `Error`
@@ -826,73 +780,37 @@ impl TurnBuilder {
     /// between. This still opens with `Start`, so the stream keeps the
     /// grammar in `heiko_ai::event`. It classifies as a transport failure
     /// before any output, which is retried.
-    pub fn fails_before_start(mut self) -> Self {
-        self.special = Some(Special::FailsBeforeStart);
-        self
+    pub fn fails_before_start(self) -> Self {
+        self.failure(FAILS_BEFORE_START_MESSAGE, Class::Retryable)
     }
 
-    fn build(self) -> StaticTurn {
-        let usage = self.usage;
-        let cost = self.cost;
-        let delay = self.delay;
-        let stall = self.stall;
-        let interrupted =
-            matches!(self.special, Some(Special::Interrupted(..)));
-        match self.special {
-            Some(
-                Special::Error(message, class)
-                | Special::Interrupted(message, class),
-            ) => StaticTurn {
-                blocks: if interrupted { self.blocks } else { Vec::new() },
-                stop: self.stop.unwrap_or(StopReason::Error),
-                message: Some(message),
-                usage,
-                cost,
-                class,
-                delay,
-                stall,
-            },
-            Some(Special::Dropped) => StaticTurn {
-                blocks: Vec::new(),
-                stop: self.stop.unwrap_or(StopReason::Error),
-                message: Some(DROPPED_MESSAGE.to_owned()),
-                usage,
-                cost,
-                class: Class::Fatal,
-                delay,
-                stall,
-            },
-            Some(Special::FailsBeforeStart) => StaticTurn {
-                blocks: Vec::new(),
-                stop: self.stop.unwrap_or(StopReason::Error),
-                message: Some(FAILS_BEFORE_START_MESSAGE.to_owned()),
-                usage,
-                cost,
-                class: Class::Retryable,
-                delay,
-                stall,
-            },
-            None => {
-                let has_tool_call = self
+    fn build(mut self) -> ResolvedTurn {
+        let terminal = match self.end {
+            Ending::Infer => Terminal::Done(
+                if self
                     .blocks
                     .iter()
-                    .any(|block| matches!(block, AssistantBlock::ToolCall(_)));
-                let stop = self.stop.unwrap_or(if has_tool_call {
-                    StopReason::ToolUse
+                    .any(|b| matches!(b, AssistantBlock::ToolCall(_)))
+                {
+                    DoneReason::ToolUse
                 } else {
-                    StopReason::Stop
-                });
-                StaticTurn {
-                    blocks: self.blocks,
-                    stop,
-                    message: None,
-                    usage,
-                    cost,
-                    class: Class::Fatal,
-                    delay,
-                    stall,
-                }
+                    DoneReason::Stop
+                },
+            ),
+            Ending::AfterOutput(terminal) => terminal,
+            Ending::BeforeOutput(message, class) => {
+                self.blocks.clear();
+                self.stall = None;
+                Terminal::Error(ErrorReason::Error, message, class)
             }
+        };
+        ResolvedTurn {
+            blocks: self.blocks,
+            terminal,
+            usage: self.usage,
+            cost: self.cost,
+            delay: self.delay,
+            stall: self.stall,
         }
     }
 }

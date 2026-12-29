@@ -704,7 +704,7 @@ fn rewrites_keep_reused_ids_with_their_original_calls() {
 
 #[test]
 fn ambiguous_calls_are_rejected_before_any_tool_runs() {
-    use heiko_ai::message::{AssistantMessage, StopReason, ToolCall, Usage};
+    use heiko_ai::message::ToolCall;
 
     use crate::common::drain_run;
 
@@ -718,28 +718,17 @@ fn ambiguous_calls_are_rejected_before_any_tool_runs() {
                     counter.fetch_add(1, Ordering::SeqCst);
                     Ok(ToolOutput::text("written"))
                 });
+            let call = |id: &str| ToolCall {
+                id: id.to_owned(),
+                name: "write".into(),
+                arguments: Default::default(),
+                arguments_error: None,
+            };
             let model = ScriptedModel::new()
-                .turn_with(move |_| {
-                    let call = |id: &str| {
-                        AssistantBlock::ToolCall(ToolCall {
-                            id: id.to_owned(),
-                            name: "write".into(),
-                            arguments: Default::default(),
-                            arguments_error: None,
-                        })
-                    };
-                    AssistantMessage {
-                        content: vec![
-                            call("a"),
-                            call(if duplicate { "a" } else { "b" }),
-                        ],
-                        model: "test".into(),
-                        response_id: None,
-                        usage: Usage::default(),
-                        stop_reason: StopReason::ToolUse,
-                        error_message: None,
-                        timestamp: 0,
-                    }
+                .turn(|t| {
+                    t.received_call(call("a"))
+                        .received_call(call(if duplicate { "a" } else { "b" }))
+                        .usage(0, 0)
                 })
                 .turn(|t| t.text("done"));
             let (events, outcome) =

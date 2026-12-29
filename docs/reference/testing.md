@@ -718,6 +718,11 @@ let llm = ScriptedModel::new()
 
 - **Assertions.** It records every request it receives, so tests can
   assert on transcripts and on which tools were offered.
+- **Parallel sessions.** `.turn_for(|transcript, t| …)` builds a turn
+  from the transcript of whichever session asks next. Requests draw in
+  recording order. Both builders share the same tool call ID sequence.
+  Use `t.received_call(call)` to exercise malformed provider arguments or
+  duplicate IDs.
 - **Script exhaustion.** Running out of turns fails the test with a
   clear message. It never hangs.
 - **Errors.** It can emit error events to exercise the retry and

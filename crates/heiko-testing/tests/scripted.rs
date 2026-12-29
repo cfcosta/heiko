@@ -332,7 +332,11 @@ fn scripted_failures_carry_their_message_and_retry_class() {
     use heiko_testing::scripted::EXHAUSTED_MESSAGE;
     heiko_testing::block_on(async {
         let model = ScriptedModel::new()
-            .turn(|t| t.error("rate_limit_exceeded", "slow down"))
+            .turn(|t| {
+                t.text("discarded")
+                    .stop(StopReason::Length)
+                    .error("rate_limit_exceeded", "slow down")
+            })
             .turn(|t| t.error("insufficient_quota", "pay up"))
             .turn(|t| t.error("context_length_exceeded", "too long"))
             .turn(|t| t.fails_before_start())
@@ -664,37 +668,38 @@ fn response_ids_are_distinct_across_requests() {
 }
 
 // =============================================================================
-// turn_with
+// Transcript-dependent turns
 // =============================================================================
 
-/// `turn_with` computes its response from the incoming transcript, like
-/// pi's `FauxResponseFactory`.
 #[test]
-fn turn_with_computes_from_the_incoming_transcript() {
+fn turn_for_sees_its_session_and_shares_call_ids_across_sessions() {
     heiko_testing::block_on(async {
-        let model = ScriptedModel::new().turn_with(|transcript| {
-            let count = transcript.len();
-            AssistantMessage {
-                content: vec![AssistantBlock::Text(TextContent {
-                    text: format!("saw {count} messages"),
-                    text_signature: None,
-                })],
-                model: "gpt-test".to_owned(),
-                response_id: None,
-                usage: Usage::default(),
-                stop_reason: StopReason::Stop,
-                error_message: None,
-                timestamp: 0,
-            }
+        let model = ScriptedModel::new()
+            .turn(|t| t.tool_call("read", serde_json::json!({})));
+        let recorder = model.clone();
+        let model = model.turn_for(move |transcript, t| {
+            assert_eq!(transcript, &[user_message("second")]);
+            assert_eq!(recorder.requests().len(), 2);
+            t.tool_call("write", serde_json::json!({}))
         });
-        let mut session = model.open(settings("gpt-test")).await.unwrap();
-
-        let message = accumulate(
-            session.respond(&[user_message("hi"), user_message("yo")], 0),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(text_of(&message), vec!["saw 2 messages"]);
+        let mut first = model.open(settings("first")).await.unwrap();
+        let mut second = model.open(settings("second")).await.unwrap();
+        let a = accumulate(first.respond(&[user_message("first")], 0))
+            .await
+            .unwrap();
+        let b = accumulate(second.respond(&[user_message("second")], 0))
+            .await
+            .unwrap();
+        let (
+            [AssistantBlock::ToolCall(read)],
+            [AssistantBlock::ToolCall(write)],
+        ) = (a.content.as_slice(), b.content.as_slice())
+        else {
+            panic!("Expected one tool call per session");
+        };
+        assert_eq!(read.name, "read");
+        assert_eq!(write.name, "write");
+        assert_ne!(read.id, write.id);
+        model.assert_exhausted();
     });
 }

@@ -1180,25 +1180,12 @@ fn cancellation_skips_the_unstarted_calls_in_a_sequential_batch() {
 /// A response that failed runs none of its tool calls.
 #[test]
 fn failed_response_runs_no_tools() {
-    let llm = ScriptedModel::new().turn_with(|_| {
-        let mut message = heiko_ai::message::AssistantMessage {
-            content: vec![AssistantBlock::ToolCall(
-                heiko_ai::message::ToolCall {
-                    id: "call_1|fc_1".into(),
-                    name: "probe".into(),
-                    arguments: json!({"ms": 1}).as_object().unwrap().clone(),
-                    arguments_error: None,
-                },
-            )],
-            model: "gpt-5.5".into(),
-            response_id: None,
-            usage: Default::default(),
-            stop_reason: MessageStop::Error,
-            error_message: Some("server_error: boom".into()),
-            timestamp: 0,
-        };
-        message.usage.output = 1;
-        message
+    use heiko_ai::retry::Class;
+
+    let llm = ScriptedModel::new().turn(|t| {
+        t.tool_call("probe", json!({"ms": 1}))
+            .usage(0, 1)
+            .interrupted("server_error: boom", Class::Fatal)
     });
     block_on(async {
         let store = memory_store().await;
@@ -1248,79 +1235,18 @@ fn last_tool_result_carries_resource_meter_without_polluting_content() {
     let clock: heiko_agent::runner::Clock =
         Arc::new(move || clock_now.load(Ordering::SeqCst));
 
-    let tick = now.clone();
-    let tick2 = now.clone();
+    let first = now.clone();
     let llm = ScriptedModel::new()
-        .turn_with(move |_| {
-            tick.store(16_000, Ordering::SeqCst);
-            let usage = heiko_ai::message::Usage {
-                input: 80,
-                output: 10,
-                cost: heiko_ai::message::UsageCost {
-                    total: 0.14,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            heiko_ai::message::AssistantMessage {
-                content: vec![
-                    AssistantBlock::ToolCall(heiko_ai::message::ToolCall {
-                        id: "c1|fc_1".into(),
-                        name: "a".into(),
-                        arguments: json!({"ms": 1})
-                            .as_object()
-                            .unwrap()
-                            .clone(),
-                        arguments_error: None,
-                    }),
-                    AssistantBlock::ToolCall(heiko_ai::message::ToolCall {
-                        id: "c2|fc_2".into(),
-                        name: "b".into(),
-                        arguments: json!({"ms": 1})
-                            .as_object()
-                            .unwrap()
-                            .clone(),
-                        arguments_error: None,
-                    }),
-                ],
-                model: "gpt-6.2-sol".into(),
-                response_id: Some("resp_1".into()),
-                usage,
-                stop_reason: MessageStop::ToolUse,
-                error_message: None,
-                timestamp: 16_000,
-            }
+        .turn_for(move |_, t| {
+            first.store(16_000, Ordering::SeqCst);
+            t.tool_call("a", json!({"ms": 1}))
+                .tool_call("b", json!({"ms": 1}))
+                .usage(80, 10)
+                .cost(0.14)
         })
-        .turn_with(move |_| {
-            tick2.store(90_000, Ordering::SeqCst);
-            let usage = heiko_ai::message::Usage {
-                input: 100,
-                output: 10,
-                cost: heiko_ai::message::UsageCost {
-                    total: 0.06,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            heiko_ai::message::AssistantMessage {
-                content: vec![AssistantBlock::ToolCall(
-                    heiko_ai::message::ToolCall {
-                        id: "c3|fc_3".into(),
-                        name: "a".into(),
-                        arguments: json!({"ms": 1})
-                            .as_object()
-                            .unwrap()
-                            .clone(),
-                        arguments_error: None,
-                    },
-                )],
-                model: "gpt-6.2-sol".into(),
-                response_id: Some("resp_2".into()),
-                usage,
-                stop_reason: MessageStop::ToolUse,
-                error_message: None,
-                timestamp: 90_000,
-            }
+        .turn_for(move |_, t| {
+            now.store(90_000, Ordering::SeqCst);
+            t.tool_call("a", json!({"ms": 1})).usage(100, 10).cost(0.06)
         })
         .turn(|t| t.text("done"));
 
@@ -1453,15 +1379,7 @@ fn malformed_final_tool_arguments_never_invoke_optional_arg_tool() {
         );
         let calls = Arc::new(Mutex::new(Vec::new()));
         let llm = ScriptedModel::new()
-            .turn_with(move |_| heiko_ai::message::AssistantMessage {
-                content: vec![AssistantBlock::ToolCall(malformed.clone())],
-                model: "gpt-5.5".into(),
-                response_id: Some("resp_1".into()),
-                usage: Default::default(),
-                stop_reason: MessageStop::ToolUse,
-                error_message: None,
-                timestamp: 0,
-            })
+            .turn(|t| t.received_call(malformed).usage(0, 0))
             .turn(|t| t.text("recovered"));
         let store = memory_store().await;
         let outcome = Agent::new(llm)
@@ -1490,15 +1408,7 @@ fn malformed_final_tool_arguments_never_invoke_optional_arg_tool() {
         assert_eq!(explicit_empty.arguments_error, None);
         let ok_calls = Arc::new(Mutex::new(Vec::new()));
         let llm_ok = ScriptedModel::new()
-            .turn_with(move |_| heiko_ai::message::AssistantMessage {
-                content: vec![AssistantBlock::ToolCall(explicit_empty.clone())],
-                model: "gpt-5.5".into(),
-                response_id: Some("resp_2".into()),
-                usage: Default::default(),
-                stop_reason: MessageStop::ToolUse,
-                error_message: None,
-                timestamp: 0,
-            })
+            .turn(|t| t.received_call(explicit_empty).usage(0, 0))
             .turn(|t| t.text("done"));
         let store_ok = memory_store().await;
         Agent::new(llm_ok)
