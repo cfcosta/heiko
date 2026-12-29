@@ -1,5 +1,4 @@
 //! Inbox work enters an independent, issue-linked checkout.
-use heiko_ai::message::Message;
 use heiko_ui_plugin::agents::work::{
     Checkout,
     CheckoutResult,
@@ -9,19 +8,6 @@ use heiko_ui_plugin::agents::work::{
 };
 
 use super::*;
-
-fn assert_tools_succeeded(model: &ScriptedModel, expected: &str) {
-    let mut found = false;
-    for request in model.requests() {
-        for message in &request.transcript {
-            if let Message::ToolResult(result) = message {
-                assert!(!result.is_error, "{:?}", result.content);
-                found |= format!("{:?}", result.content).contains(expected);
-            }
-        }
-    }
-    assert!(found, "missing tool result {expected}");
-}
 
 #[test]
 fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {

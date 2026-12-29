@@ -5,6 +5,12 @@ local function agent_run(agents)
 	return t.run({ owner_name = "triage", agents = agents })
 end
 
+t.case("program_guide points to the GitHub grant list and PR example", function()
+	local guide = agent_run({}):tool("program_guide", {}).guide
+	t.contains(guide, "tools.agent_repositories({}).github")
+	t.contains(guide, 'tools.skill_example({name="heiko-agents",example="pr-checks"})')
+end)
+
 t.case("poll notices trim before counting characters and preserve the key", function()
 	local trigger = {
 		every = "15m",

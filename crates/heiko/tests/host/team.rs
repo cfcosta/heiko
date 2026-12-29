@@ -273,6 +273,20 @@ fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
     assert!(!choice(&host, replacement).granted);
 }
 
+fn assert_tools_succeeded(model: &ScriptedModel, expected: &str) {
+    let mut found = false;
+    for request in model.requests() {
+        for message in &request.transcript {
+            if let heiko_ai::message::Message::ToolResult(result) = message {
+                assert!(!result.is_error, "{:?}", result.content);
+                found |= format!("{:?}", result.content).contains(expected);
+            }
+        }
+    }
+    assert!(found, "missing tool result {expected}");
+}
+
 mod changes;
+mod github;
 mod live;
 mod restore;

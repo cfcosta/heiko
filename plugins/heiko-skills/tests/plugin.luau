@@ -107,21 +107,25 @@ t.case("examples only copy modules and tests from a listed skill", function()
 		["tests/notes.luau"] = "return true",
 	}
 	local agent = {
-		["agent.luau"] = 'return require("morning-briefing")',
-		["programs/morning-briefing.luau"] = "return {}",
+		["agent.luau"] = 'return require("pr-checks")',
+		["programs/pr-checks.luau"] = "return {}",
+		["tests/pr-checks.luau"] = "return true",
 	}
+	files["/shipped/heiko-agents/SKILL.md"] = "---\ndescription: Agent programs\n---\nLoad pr-checks."
 	for path, source in app do files[root .. path] = source end
-	for path, source in agent do files["/mine/release-notes/examples/daily/" .. path] = source end
+	for path, source in agent do files["/shipped/heiko-agents/examples/pr-checks/" .. path] = source end
 	files[root .. "tests/nested/ignored.luau"] = "unused"
 	files[root .. "private/ignored.luau"] = "unused"
 	files[root .. "heiko.toml"] = "unused"
-	local r = t.run({ files = files, roots = ROOTS })
-	r:start({})
+	local r = t.run({ owner = "milo", files = files, roots = ROOTS })
+	t.contains(r:start({}).instructions, "heiko-agents")
+	local _, skill = r:tool("skill", { name = "heiko-agents" })
+	t.contains(skill.instructions, "pr-checks")
 	local function load(name, example)
 		return r:tool("skill_example", { name = name, example = example })
 	end
 	t.equal(load("release-notes", "notes"), { files = app })
-	t.equal(load("release-notes", "daily"), { files = agent })
+	t.equal(load("heiko-agents", "pr-checks"), { files = agent })
 	for _, example in { "absent", "../examples/notes", "/tmp", "notes/tests", "not valid" } do
 		t.equal(pcall(load, "release-notes", example), false)
 	end

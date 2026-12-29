@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use heiko_clock::{Clock, Interval, ScheduleCadence};
-use heiko_ui_plugin::agents::{TimerAction, apps::AppId};
+use heiko_ui_plugin::agents::{TimerAction, apps::AppId, github};
 use serde::{Deserialize, Serialize};
 
 use super::Declaration;
@@ -16,6 +16,8 @@ use crate::{poll::Polled, resource::Watched, state::Kept, stream::Streamed};
 pub enum PollSource {
     /// A read-only snapshot of an app in this agent's own workspace.
     App(AppId),
+    /// One pull request or issue in a repository granted for GitHub reads.
+    Github(github::Read),
     /// A tool call, with optional JSON arguments.
     Tool {
         name: String,

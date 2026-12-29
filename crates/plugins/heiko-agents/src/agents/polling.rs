@@ -1,7 +1,7 @@
 //! A poll either hands selected changes to the agent or produces a
 //! reminder itself. Both commit their keys with their effects.
 
-use heiko_ui_plugin::luau::CompiledPackage;
+use heiko_ui_plugin::{agents::github, luau::CompiledPackage};
 use serde::Deserialize;
 
 use super::*;
@@ -146,6 +146,23 @@ impl Watch<poll::Active> {
 }
 
 impl Agents {
+    pub(crate) fn github_host(&self) -> anyhow::Result<Arc<dyn Conversations>> {
+        self.0
+            .env
+            .conversations()
+            .context("GitHub reads are unavailable on this host")
+    }
+
+    async fn poll_github(
+        &self,
+        agent: AgentId,
+        read: &github::Read,
+    ) -> anyhow::Result<Value> {
+        self.github_host()?
+            .github(github::Caller::Program(agent), read.clone())
+            .await
+    }
+
     /// Waits for in-flight polls to finish.
     pub async fn polls_settled(&self) {
         let mut tasks = self.0.tasks.lock().await;
@@ -183,6 +200,10 @@ impl Agents {
         let agent = watch.agent;
         let result = match &watch.kind.poll {
             PollSource::App(id) => self.registry().poll_app(agent, id).await,
+            PollSource::Github(read) => self
+                .poll_github(agent, read)
+                .await
+                .map_err(|error| error.to_string()),
             PollSource::Tool { name: tool, args } => {
                 let args = args.clone().unwrap_or_else(|| json!({}));
                 let Some(access) = self.server_access(agent) else {

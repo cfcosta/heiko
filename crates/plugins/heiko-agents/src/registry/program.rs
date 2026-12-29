@@ -33,6 +33,7 @@ use super::{
     failure_event,
     rejected,
 };
+use crate::Agents;
 
 /// Removing the first program is itself a versioned change. Otherwise
 /// an author who saw the original empty slot could overwrite a revert.
@@ -322,11 +323,11 @@ impl Edit {
         Ok(view)
     }
 
-    /// The host may install a network integration. An agent can always
-    /// write local behavior, and can only use its granted servers for
-    /// background requests. The MCP host resolves the grant again at call time.
+    /// Check grants only for agent-authored changes. The host checks
+    /// them again on each actual read, including after a restart.
     async fn prepare(
         &self,
+        agents: &Agents,
         package: Package<super::Source>,
     ) -> anyhow::Result<Package<Passed<Declared>>> {
         let package = self
@@ -335,6 +336,7 @@ impl Edit {
             .program(package)
             .await
             .map_err(rejected)?;
+        let mut github = Vec::new();
         for trigger in &package.stage.declared.triggers {
             let allowed = match &trigger.kind {
                 Rule::Schedule(_) | Rule::Command { .. } | Rule::Message => {
@@ -345,6 +347,10 @@ impl Edit {
                 }
                 Rule::Poll(poll) => match &poll.poll {
                     PollSource::App(_) => true,
+                    PollSource::Github(read) => {
+                        github.push(&read.repo);
+                        continue;
+                    }
                     PollSource::Tool { name, .. } => {
                         self.profile.servers.iter().any(|server| {
                             name.strip_prefix(&mcp_namespace(server))
@@ -361,6 +367,16 @@ impl Edit {
                 trigger.name
             );
         }
+        if !github.is_empty() {
+            let granted =
+                agents.github_host()?.github_access(self.profile.id).await?;
+            for repo in github {
+                ensure!(
+                    granted.contains(repo),
+                    "No GitHub read grant for {repo}. Ask the person to select it in Agent settings → GitHub."
+                );
+            }
+        }
         package
             .stage
             .probe_apps(|app| self.registry.poll_app(self.profile.id, app))
@@ -368,7 +384,11 @@ impl Edit {
         Ok(package)
     }
 
-    async fn revert(self, version: Edition) -> anyhow::Result<History> {
+    async fn revert(
+        self,
+        agents: &Agents,
+        version: Edition,
+    ) -> anyhow::Result<History> {
         let history = self.before.history;
         history.expect(Some(version))?;
         match history {
@@ -379,7 +399,7 @@ impl Edit {
             }
             | History::Removed { previous: code, .. } => {
                 let source = Package::open(&self.registry, code).await?;
-                let passed = self.prepare(source).await?;
+                let passed = self.prepare(agents, source).await?;
                 self.publish(passed).await.map(|(history, _)| history)
             }
             History::Installed { code, .. } => {
@@ -393,31 +413,32 @@ impl Edit {
     }
 }
 
-impl Registry {
+impl Agents {
     pub(crate) async fn program_command(
         &self,
         id: AgentId,
         command: Command,
     ) -> anyhow::Result<Value> {
-        let edit = Edit::begin(self, id).await?;
+        let edit = Edit::begin(self.registry(), id).await?;
         match command {
             Command::Read {} => edit.files().await,
             Command::Test(ProgramEdit { base, files }) => {
                 if base.is_some() {
                     edit.before.history.expect(base)?;
                 }
-                let stage = edit.prepare(Package::new(files)?).await?.stage;
+                let stage =
+                    edit.prepare(self, Package::new(files)?).await?.stage;
                 let triggers: Vec<_> =
                     stage.declared.triggers.iter().map(|t| &t.name).collect();
                 Ok(json!({"tests":stage.tests,"triggers":triggers}))
             }
             Command::Publish(ProgramEdit { base, files }) => {
                 edit.before.history.expect(base)?;
-                let package = edit.prepare(Package::new(files)?).await?;
+                let package = edit.prepare(self, Package::new(files)?).await?;
                 Ok(edit.publish(package).await?.0.summary())
             }
             Command::Revert { version } => {
-                Ok(edit.revert(version).await?.summary())
+                Ok(edit.revert(self, version).await?.summary())
             }
         }
     }

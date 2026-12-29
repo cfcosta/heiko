@@ -1308,11 +1308,14 @@ local WEEKDAYS: { [string]: boolean } = table.freeze({
 local TRIGGER_KIND_KEYS: { string } = table.freeze({ "command", "stream", "mcp", "message" })
 
 local function poll_source(name: string, poll: any): { [string]: any }
-	local shape = `trigger \`{name}\`: choose one poll source, \`app\`, \`tool\` or \`http\``
+	local shape = `trigger \`{name}\`: choose one poll source, \`app\`, \`github\`, \`tool\` or \`http\``
 	if type(poll) ~= "table" then
 		error(shape, 0)
 	end
-	local source = if poll.app ~= nil then "app" elseif poll.tool ~= nil then "tool" else "http"
+	local source = if poll.app ~= nil then "app"
+		elseif poll.github ~= nil then "github"
+		elseif poll.tool ~= nil then "tool"
+		else "http"
 	for field in pairs(poll) do
 		if field ~= source and not (source == "tool" and field == "args") then
 			error(`{shape}. Unexpected field \`{tostring(field)}\``, 0)
@@ -1323,6 +1326,10 @@ local function poll_source(name: string, poll: any): { [string]: any }
 			error(`trigger \`{name}\`: an app id starts with a letter and uses up to 40 lowercase letters, digits or dashes`, 0)
 		end
 		return { app = poll.app }
+	end
+	if source == "github" then
+		-- The host parses the exact repository, kind and positive number.
+		return { github = poll.github }
 	end
 	if source == "tool" then
 		if type(poll.tool) ~= "string" or poll.tool == "" then
@@ -1362,7 +1369,7 @@ local function describe_poll(name: string, trigger: { [string]: any }): { [strin
 	if type(trigger.key) ~= "string" and type(trigger.key) ~= "function" then
 		error(`trigger \`{name}\`: a poll needs \`key\`, a field or a function of an item`, 0)
 	end
-	if (trigger.items ~= nil or poll.app ~= nil) and type(trigger.items) ~= "function" then
+	if (trigger.items ~= nil or poll.app ~= nil or poll.github ~= nil) and type(trigger.items) ~= "function" then
 		error(`trigger \`{name}\`: \`items\` is a function of the poll's result`, 0)
 	end
 	return { kind = "poll", every = trigger.every, poll = poll, action = "wake" }

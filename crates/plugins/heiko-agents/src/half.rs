@@ -203,7 +203,6 @@ impl Agents {
         let agent = actor.id;
         Ok(match command {
             Command::Program(request) => self
-                .registry()
                 .program_command(agent, request)
                 .await
                 .map_err(|e| format!("{e:#}"))?,

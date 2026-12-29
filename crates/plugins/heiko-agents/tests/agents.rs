@@ -27,8 +27,10 @@ use heiko_ui_plugin::{
     agents::{
         Actor,
         Identity,
+        github,
         work::{Checkout, CheckoutResult, CheckoutStatus},
     },
+    forge::RepositoryName,
     registry::HostFuture,
 };
 use serde_json::{Value, json};
@@ -68,7 +70,16 @@ struct Delay {
 }
 
 #[derive(Default)]
+struct Github {
+    grants: Vec<RepositoryName>,
+    checks: usize,
+    reads: Vec<github::Read>,
+    answer: Value,
+}
+
+#[derive(Default)]
 struct Conversation {
+    github: Mutex<Github>,
     delay: std::sync::OnceLock<Delay>,
     running: AtomicBool,
     refuse: AtomicBool,
@@ -86,6 +97,36 @@ struct Conversation {
 }
 
 impl Conversations for Conversation {
+    fn github_access(
+        &self,
+        agent: heiko_agents::AgentId,
+    ) -> HostFuture<'_, anyhow::Result<Vec<RepositoryName>>> {
+        assert_eq!(self.primary.get(), Some(&agent));
+        let mut forge = self.github.lock().unwrap();
+        forge.checks += 1;
+        let grants = forge.grants.clone();
+        Box::pin(async move { Ok(grants) })
+    }
+
+    fn github(
+        &self,
+        caller: github::Caller,
+        read: github::Read,
+    ) -> HostFuture<'_, anyhow::Result<Value>> {
+        assert_eq!(
+            caller,
+            github::Caller::Program(*self.primary.get().unwrap())
+        );
+        let mut forge = self.github.lock().unwrap();
+        let allowed = forge.grants.contains(&read.repo);
+        forge.reads.push(read);
+        let answer = forge.answer.clone();
+        Box::pin(async move {
+            anyhow::ensure!(allowed, "GitHub read revoked");
+            Ok(answer)
+        })
+    }
+
     fn checkout_status<'a>(
         &'a self,
         agent: heiko_agents::AgentId,
@@ -2191,6 +2232,7 @@ fn workspace_context_survives_restart_and_only_appears_on_its_owners_page() {
 }
 
 mod app_polls;
+mod github_polls;
 mod live;
 mod reminders;
 mod workspace;

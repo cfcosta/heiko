@@ -121,6 +121,17 @@ Include the example’s `tests/follow-ups.luau`, then save, test and publish. Ch
 - Any poll can use `notify(snapshot)` to send a notice directly without waking you. Return `nil` to stay quiet or `{key = snapshot.today, text = "..."}` to send on the first occurrence, even on the first poll. Both strings must be nonempty. The key may contain up to 256 bytes and the text up to 4,000 characters. Heiko remembers the latest 10,000 keys. Test with `local agent = t.agent({})` and `agent:notice("followup", snapshot)`, which returns the text or `nil` for silent or repeated results.
 - Omit trigger fields `items` and `key` when using `notify`. To wake yourself for new app records, supply `items(snapshot)` and a stable `key` instead. The first poll establishes a baseline. Later polls wake you for new keys.
 
+## Follow a GitHub pull request or issue
+
+In your Inbox, use the exact repository name from `tools.agent_repositories({}).github`. If it is missing, ask the person to grant GitHub read access for an existing clone in Agent settings → GitHub. This grant is separate from local checkout access.
+
+Load `tools.skill_example({name = "heiko-agents", example = "pr-checks"})`. Set the repository and PR number in `programs/pr-checks.luau` and merge its trigger and tests into your program. Every 15 minutes it checks one open PR and sends a notice once per commit and outcome (passed or failed), without waking you. Remove the trigger when tracking ends.
+
+- `poll = {github = {repo = "acme/widgets", kind = "pull", number = 42}}` supplies `repo`, `number`, `state`, `head_sha`, `mergeable`, `review` and `checks` (none, running, passed or failed).
+- Use `kind = "issue"` for `repo`, `number`, `title`, `body`, `state` and `url`. To wake on new items, project the snapshot into a list with `items` and supply a stable `key` instead of `notify`.
+
+Use synthetic snapshots in tests. Offline tests need no grant. Program test and publish check the grant without contacting GitHub. Each scheduled read checks access again.
+
 ## Check for new failures
 
 The `checks` example expects a server named `build-ci` with a `checks` tool returning `{checks = {{id = "7", failed = true}}}`. Adapt both the program and tests to the available connection. In `programs/build-checks.luau`, the `items` function keeps only failed checks. The poll remembers the first result as a baseline, then wakes you for each new failure key. Use a key that distinguishes retries if each retry matters.
