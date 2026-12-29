@@ -284,38 +284,21 @@ fn only_an_agents_runs_have_its_tools() {
         names
     };
     let agent_tools = tools(true);
-    for expected in [
-        "notify",
-        "ask",
-        "pending_asks",
-        "app_list",
-        "app_read",
-        "app_publish",
-        "app_press",
-        "app_revert",
-        "app_guide",
-        "agent_send",
-        "schedule",
-        "scheduled",
-        "unschedule",
-    ] {
-        assert!(
-            agent_tools.iter().filter(|name| *name == expected).count() == 1,
-            "agent needs exactly one `{expected}`: {agent_tools:?}"
-        );
-    }
     let repo_tools = tools(false);
-    for tool in ["ask", "schedule"] {
+    for tools in [&agent_tools, &repo_tools] {
         assert_eq!(
-            repo_tools.iter().filter(|name| *name == tool).count(),
+            tools.iter().filter(|name| *name == "ask").count(),
             1,
-            "{repo_tools:?}"
+            "{tools:?}"
         );
     }
     for agent_only in [
         "notify",
         "pending_asks",
         "agent_send",
+        "schedule",
+        "scheduled",
+        "unschedule",
         "app_list",
         "app_read",
         "app_publish",
@@ -323,6 +306,14 @@ fn only_an_agents_runs_have_its_tools() {
         "app_revert",
         "app_guide",
     ] {
+        assert_eq!(
+            agent_tools
+                .iter()
+                .filter(|name| *name == agent_only)
+                .count(),
+            1,
+            "missing or duplicate {agent_only}: {agent_tools:?}"
+        );
         assert!(
             !repo_tools.iter().any(|name| name == agent_only),
             "ordinary repo run must not expose agent-only tool `{agent_only}`"
