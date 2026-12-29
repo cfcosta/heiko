@@ -249,6 +249,26 @@ impl ClientSurfaceHost for RuneShellState {
             && self.mode.is_desktop()
     }
 
+    fn agent_repositories(
+        &self,
+        agent: heiko_ui_plugin::agents::AgentId,
+    ) -> Vec<heiko_ui_plugin::agents::work::RepositoryChoice> {
+        self.with_workspace(|ws| {
+            ws.synced
+                .catalog
+                .repos
+                .iter()
+                .filter_map(|repo| {
+                    Some(
+                        repo.agent_access
+                            .as_ref()?
+                            .choice(&repo.id, &repo.name, agent),
+                    )
+                })
+                .collect()
+        })
+    }
+
     fn agent_folder_available(&self) -> bool {
         self.agent_folder.is_some()
             && !self.is_compact()
@@ -257,6 +277,15 @@ impl ClientSurfaceHost for RuneShellState {
 }
 
 impl ClientActionHost for RuneShellState {
+    fn set_agent_repository(
+        &mut self,
+        change: heiko_ui_plugin::agents::work::RepositoryGrant,
+    ) {
+        self.pending_workspace_events.push(WorkspaceEvent::Command(
+            HostCommand::AgentRepository(change),
+        ));
+    }
+
     fn open_agent_folder(
         &mut self,
         agent: heiko_ui_plugin::agents::AgentId,

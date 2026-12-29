@@ -239,7 +239,7 @@ impl Host {
     ) -> anyhow::Result<RunView> {
         let checkout = self
             .listed(repo)
-            .filter(|slot| !slot.hidden)
+            .filter(|slot| slot.registered())
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
         self.new_conversation_with_record(SessionOrigin {
             owner: heiko_ui_plugin::OwnerId::Personal,
@@ -310,15 +310,22 @@ impl Host {
         self.checkout_by_id(&id)
     }
 
-    /// A new change needs a live listing. An existing change can reopen its
-    /// own checkout after removal, even across a host restart.
-    pub(super) fn acquire(&self, id: &RepoId) -> anyhow::Result<Listed> {
+    /// A person can select a listed checkout for one session. Only the
+    /// personal workspace can author plugins in the managed source checkout.
+    pub(super) fn acquire(
+        &self,
+        owner: OwnerId,
+        id: &RepoId,
+    ) -> anyhow::Result<Listed> {
         let cat = self.catalog_state();
-        cat.list
-            .repo_by_id(id)
-            .filter(|repo| !repo.hidden)
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("No available repository {}", id.0))
+        match owner {
+            OwnerId::Personal => {
+                cat.list.repo_by_id(id).filter(|r| r.registered())
+            }
+            OwnerId::Agent(_) => cat.list.manageable(id),
+        }
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("No available repository {}", id.0))
     }
 
     pub(super) fn checkout_by_id(&self, id: &RepoId) -> anyhow::Result<Listed> {
@@ -406,7 +413,7 @@ impl Host {
             .find(|repo| repo.path == found.root)
             .cloned();
         if let Some(existing) = existing {
-            if existing.source.local().is_none() || !existing.hidden {
+            if existing.source.local().is_none() || existing.registered() {
                 return Err(NotAdded::Listed {
                     folder: found.root,
                     name: existing.name,
@@ -559,6 +566,17 @@ impl Host {
             catalog.lock().expect("not poisoned").edit(&path, edit)
         })
         .await?
+    }
+
+    pub async fn set_agent_repository(
+        &self,
+        change: heiko_ui_plugin::agents::work::RepositoryGrant,
+    ) -> anyhow::Result<()> {
+        self.identity(change.agent)?;
+        self.edit_catalog(move |catalog| catalog.list.grant(&change))
+            .await?;
+        self.catalog_changed();
+        Ok(())
     }
 
     /// Hide the checkout from new sessions and keep it available to existing changes.

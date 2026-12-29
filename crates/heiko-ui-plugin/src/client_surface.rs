@@ -324,6 +324,12 @@ pub trait ClientSurfaceHost {
     fn manage_available(&self) -> bool {
         false
     }
+    fn agent_repositories(
+        &self,
+        _agent: crate::agents::AgentId,
+    ) -> Vec<crate::agents::work::RepositoryChoice> {
+        Vec::new()
+    }
     fn agent_folder_available(&self) -> bool {
         false
     }
@@ -363,6 +369,11 @@ pub trait ClientActionHost: ClientSurfaceHost {
     fn navigate_run(&mut self, run_id: RunId);
     /// Open a newly created workspace once its owner reaches the catalog.
     fn navigate_owner(&mut self, _owner: OwnerId) {}
+    fn set_agent_repository(
+        &mut self,
+        _change: crate::agents::work::RepositoryGrant,
+    ) {
+    }
     /// Only the local desktop can resolve a registered agent to a folder.
     fn open_agent_folder(&mut self, _agent: crate::agents::AgentId) -> bool {
         false

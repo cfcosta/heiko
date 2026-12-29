@@ -826,7 +826,7 @@ impl Host {
         let mut repos = Vec::with_capacity(list.entries().len());
         for listed in list.entries() {
             let mut repo = listed.describe();
-            if !listed.hidden {
+            if listed.registered() {
                 if let Some(repository) =
                     checkouts.get(&listed.id).and_then(|cell| cell.get())
                 {
@@ -1021,7 +1021,8 @@ impl Host {
         checkout: Option<&RepoId>,
         issue: Option<IssueId>,
     ) -> anyhow::Result<RunView> {
-        let checkout = checkout.map(|id| self.acquire(id)).transpose()?;
+        let checkout =
+            checkout.map(|id| self.acquire(*owner, id)).transpose()?;
         let target = self.target(*owner, checkout)?;
         self.start_session(prompt.into(), choice, target, issue)
             .await
@@ -1065,7 +1066,7 @@ impl Host {
         let prompt = prompt.into();
         let repo = self
             .listed(repo)
-            .filter(|listed| !listed.hidden)
+            .filter(|listed| listed.registered())
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
         self.start_scoped(
             prompt,

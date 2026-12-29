@@ -59,6 +59,18 @@ impl<'a> EventCtx<'a> {
         model: ModelChoice,
         issue: Option<String>,
     ) {
+        // Interface launches use RequestId::fresh (UUIDv4). A phone must
+        // never claim or replay a host-generated issue receipt (UUIDv8).
+        if uuid::Uuid::from(request).get_version()
+            != Some(uuid::Version::Random)
+        {
+            drop(self.take_commit());
+            self.send(HostUpdate::LaunchFailed {
+                request,
+                error: "Invalid launch request ID".into(),
+            });
+            return;
+        }
         if !self
             .host
             .launching
@@ -377,6 +389,24 @@ fn handle_command(
                 ctx.out,
                 scope,
                 ctx.take_commit(),
+            );
+        }
+        HostCommand::AgentRepository(change) => {
+            let out = ctx.out.clone();
+            ctx.spawn_bg_save(
+                "cannot save repository access",
+                true,
+                async move |host| {
+                    let saved = host.set_agent_repository(change).await;
+                    if let Err(error) = &saved {
+                        send_alert(
+                            &out,
+                            "Could not change repository access",
+                            format!("{error:#}"),
+                        );
+                    }
+                    saved
+                },
             );
         }
         HostCommand::RefreshRepos => list_forge_repos(ctx.host, ctx.out),

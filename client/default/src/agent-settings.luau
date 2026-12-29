@@ -4,7 +4,23 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-local function render_choice(field: heiko.AgentSettingsField, choice: heiko.AgentSettingsChoice): heiko.Piece
+type Field = "model" | "effort" | "daily_cap" | "window_secs" | "repositories"
+type Choice = { id: string, label: string, active: boolean }
+type Row = { field: Field, label: string, caption: string, choices: { Choice } }
+type View = {
+	title: string,
+	rows: { Row },
+	folder: string?,
+	folder_error: string?,
+	creation: {
+		pending: boolean?,
+		error: string?,
+		options_open: boolean?,
+		servers: { { name: string, granted: boolean } }?,
+	}?,
+}
+
+local function render_choice(field: Field, choice: Choice): heiko.Piece
 	local caption = if choice.active then "✓ " .. choice.label else choice.label
 	return ui.style(
 		ui.button(
@@ -16,19 +32,26 @@ local function render_choice(field: heiko.AgentSettingsField, choice: heiko.Agen
 	)
 end
 
-local function render_choices(row: heiko.AgentSettingsRow): heiko.Piece
+local function render_choices(row: Row): heiko.Piece
 	local buttons: { heiko.Piece } = {}
 	for _, choice in row.choices do
 		table.insert(buttons, render_choice(row.field, choice))
 	end
 
-	if row.field == "model" then
+	if row.field == "model" or row.field == "repositories" then
 		return kit.stack(buttons, "small")
 	end
 	return kit.row(buttons, "small")
 end
 
-local function render_row(row: heiko.AgentSettingsRow): heiko.Piece
+local function render_row(row: Row): heiko.Piece
+	if row.field == "repositories" then
+		return kit.stack({
+			kit.body(row.label),
+			kit.caption(row.caption, "neutral"),
+			render_choices(row),
+		}, "small")
+	end
 	return kit.stack({
 		kit.body(row.label),
 		render_choices(row),
@@ -37,7 +60,7 @@ local function render_row(row: heiko.AgentSettingsRow): heiko.Piece
 end
 
 local function render(
-	data: heiko.AgentSettings,
+	data: View,
 	_window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: { [string]: heiko.Piece }
@@ -84,10 +107,11 @@ local function render(
 		if not creation.options_open then
 			return ui.with_header(kit.heading(data.title), ui.style(ui.stack(items), { spacing = "normal", max_width = 600 }))
 		end
-		if #creation.servers > 0 then
+		local servers = creation.servers
+		if servers and #servers > 0 then
 			table.insert(items, kit.body("Connections"))
 			table.insert(items, kit.caption("Choose which services this agent can use."))
-			for _, server in creation.servers do
+			for _, server in servers do
 				local caption = if server.granted then "✓ " .. server.name else server.name
 				table.insert(
 					items,

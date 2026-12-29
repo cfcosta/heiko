@@ -3,7 +3,110 @@
 use serde::{Deserialize, Serialize};
 
 use super::{AgentId, MessageText};
-use crate::registry::HostFuture;
+use crate::{RepoId, host::RequestId, registry::HostFuture};
+
+/// The only repository information an agent can request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Repository {
+    pub id: RepoId,
+    pub name: String,
+}
+
+/// Work always starts from an issue on the caller's own tracker.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartChange {
+    pub issue: IssueId,
+    pub repository: RepoId,
+}
+
+/// A client may act on one repository as it appeared in Agent settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RepositoryChoice {
+    pub id: RepoId,
+    pub name: String,
+    pub granted: bool,
+    pub version: RequestId,
+}
+
+/// A person's explicit choice. This command is absent from the model API.
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
+)]
+pub struct RepositoryGrant {
+    #[n(0)]
+    pub agent: AgentId,
+    #[n(1)]
+    pub repo: RepoId,
+    #[n(2)]
+    pub version: RequestId,
+    #[n(3)]
+    pub allow: bool,
+}
+
+/// Admission for new changes only. The registration owns this set so that
+/// hiding and re-adding a checkout cannot restore permissions by accident.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryAccess {
+    #[n(0)]
+    version: RequestId,
+    #[n(1)]
+    allowed: std::collections::BTreeSet<AgentId>,
+}
+
+impl Default for RepositoryAccess {
+    fn default() -> Self {
+        Self {
+            version: RequestId::fresh(),
+            allowed: Default::default(),
+        }
+    }
+}
+
+impl RepositoryAccess {
+    pub fn allows(&self, agent: AgentId) -> bool {
+        self.allowed.contains(&agent)
+    }
+    pub fn choice(
+        &self,
+        id: &RepoId,
+        name: &str,
+        agent: AgentId,
+    ) -> RepositoryChoice {
+        RepositoryChoice {
+            id: id.clone(),
+            name: name.to_owned(),
+            granted: self.allows(agent),
+            version: self.version,
+        }
+    }
+    pub fn apply(&mut self, change: &RepositoryGrant) -> anyhow::Result<()> {
+        if self.allows(change.agent) == change.allow {
+            return Ok(());
+        }
+        anyhow::ensure!(
+            self.version == change.version,
+            "Repository access changed. Choose again."
+        );
+        if change.allow {
+            self.allowed.insert(change.agent);
+        } else {
+            self.allowed.remove(&change.agent);
+        }
+        self.version = RequestId::fresh();
+        Ok(())
+    }
+}
 
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,

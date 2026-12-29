@@ -277,7 +277,7 @@ pub enum HostCommand {
         #[n(0)]
         choice: crate::models::AppModel,
     },
-    /// Set a per-plugin model override for a `uses.infer` plugin.
+    /// Set a per-plugin model override for a plugin that uses inference.
     #[n(21)]
     SetPluginModel {
         #[n(0)]
@@ -285,6 +285,9 @@ pub enum HostCommand {
         #[n(1)]
         choice: crate::models::PluginModelChoice,
     },
+    /// A versioned, explicit setting from a trusted interface.
+    #[n(22)]
+    AgentRepository(#[n(0)] heiko_ui_plugin::agents::work::RepositoryGrant),
 }
 
 /// The device routes local inputs itself. Only shared commands can

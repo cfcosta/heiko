@@ -197,7 +197,7 @@ impl Host {
             .list
             .entries()
             .iter()
-            .filter(|r| !r.hidden)
+            .filter(|r| r.registered())
             .map(|repo| self.repo_ctx(repo))
             .collect();
         let pushes = self.pushes.clone();

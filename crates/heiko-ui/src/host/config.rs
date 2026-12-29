@@ -114,8 +114,8 @@ pub(super) struct Listed {
     pub(super) id: RepoId,
     pub(super) name: String,
     pub(super) path: PathBuf,
-    /// Hidden from new sessions. Existing changes keep their checkout.
-    pub(super) hidden: bool,
+    /// Removal drops all grants. A durable origin can still reopen its checkout.
+    registration: Option<heiko_ui_plugin::agents::work::RepositoryAccess>,
     pub(super) source: RepoSource,
 }
 
@@ -164,6 +164,25 @@ pub(super) enum PushTo {
 }
 
 impl Listed {
+    pub(super) fn registered(&self) -> bool {
+        self.registration.is_some()
+    }
+
+    fn access(
+        &self,
+    ) -> Option<&heiko_ui_plugin::agents::work::RepositoryAccess> {
+        self.registration
+            .as_ref()
+            .filter(|_| self.source != RepoSource::Plugins)
+    }
+
+    pub(super) fn allows(
+        &self,
+        agent: heiko_ui_plugin::agents::AgentId,
+    ) -> bool {
+        self.access().is_some_and(|access| access.allows(agent))
+    }
+
     pub(super) fn describe(&self) -> Repo {
         Repo {
             id: self.id.clone(),
@@ -172,7 +191,8 @@ impl Listed {
             kind: (self.source == RepoSource::Plugins)
                 .then(|| "plugins".to_owned()),
             forge: self.source.forge().map(ToString::to_string),
-            hidden: self.hidden,
+            hidden: !self.registered(),
+            agent_access: self.access().cloned(),
             ..Repo::default()
         }
     }
@@ -206,8 +226,7 @@ impl Repositories {
         self.0.iter().find(|repo| repo.id == *id)
     }
     pub(super) fn manageable(&self, id: &RepoId) -> Option<&Listed> {
-        self.repo_by_id(id)
-            .filter(|repo| !repo.hidden && repo.source != RepoSource::Plugins)
+        self.repo_by_id(id).filter(|repo| repo.access().is_some())
     }
 
     fn insert(&mut self, entry: Listed) -> anyhow::Result<()> {
@@ -252,7 +271,7 @@ impl Repositories {
             id: id.clone(),
             name,
             path,
-            hidden: false,
+            registration: Some(Default::default()),
             source,
         })?;
         Ok(id)
@@ -269,7 +288,7 @@ impl Repositories {
                 "Checkout already belongs to {}",
                 entry.name
             );
-            entry.hidden = false;
+            entry.registration.get_or_insert_default();
             return Ok(entry.describe());
         }
         self.add(new_id(), path.to_owned(), source)
@@ -287,24 +306,36 @@ impl Repositories {
             name,
             path,
             source,
-            hidden: false,
+            registration: Some(Default::default()),
         };
         let view = listed.describe();
         self.insert(listed)?;
         Ok(view)
     }
 
-    pub(super) fn hide(&mut self, id: &RepoId) -> anyhow::Result<()> {
-        let entry = self
-            .0
+    fn editable(&mut self, id: &RepoId) -> anyhow::Result<&mut Listed> {
+        self.0
             .iter_mut()
-            .find(|repo| {
-                repo.id == *id
-                    && !repo.hidden
-                    && repo.source != RepoSource::Plugins
-            })
-            .ok_or_else(|| anyhow::anyhow!("Repository unavailable"))?;
-        entry.hidden = true;
+            .find(|repo| repo.id == *id && repo.source != RepoSource::Plugins)
+            .ok_or_else(|| anyhow::anyhow!("Repository unavailable"))
+    }
+
+    pub(super) fn grant(
+        &mut self,
+        change: &heiko_ui_plugin::agents::work::RepositoryGrant,
+    ) -> anyhow::Result<()> {
+        self.editable(&change.repo)?
+            .registration
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("Repository removed"))?
+            .apply(change)
+    }
+
+    pub(super) fn hide(&mut self, id: &RepoId) -> anyhow::Result<()> {
+        self.editable(id)?
+            .registration
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("Repository already removed"))?;
         Ok(())
     }
 }
@@ -462,6 +493,11 @@ mod tests {
             let added = list.register(&path, RepoSource::Existing).unwrap();
             let (original, hidden) =
                 model.entry(path).or_insert((added.clone(), false));
+            if *hidden {
+                // Identity is permanent. Permissions belong to one registration.
+                assert_ne!(original.agent_access, added.agent_access);
+                original.agent_access.clone_from(&added.agent_access);
+            }
             assert_eq!(*original, added);
             *hidden = tc.draw(gs::booleans());
             if *hidden {
@@ -474,7 +510,7 @@ mod tests {
                 let actual = list.repo_by_id(&expected.id).unwrap();
                 assert_eq!(actual.name, expected.name);
                 assert_eq!(&actual.path, dir);
-                assert_eq!(actual.hidden, *removed);
+                assert_eq!(actual.registered(), !*removed);
                 assert_eq!(list.manageable(&expected.id).is_some(), !*removed);
             }
         }

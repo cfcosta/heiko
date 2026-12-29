@@ -2,21 +2,24 @@
 
 use std::collections::BTreeSet;
 
-use heiko_ui_plugin::client_surface::{
-    ClientActionHost,
-    ClientSurface,
-    ClientSurfaceExt,
-    ClientSurfaceHost,
-    ClientSurfaceOutput,
-    InputKind,
-    InputSlot,
-    OperationId,
-    PluginActionFinished,
-    SurfaceRoute,
-    canonical_digest as digest,
-    display_capped as display,
-    plugin_input_key,
-    str_field,
+use heiko_ui_plugin::{
+    agents::work::{RepositoryChoice, RepositoryGrant},
+    client_surface::{
+        ClientActionHost,
+        ClientSurface,
+        ClientSurfaceExt,
+        ClientSurfaceHost,
+        ClientSurfaceOutput,
+        InputKind,
+        InputSlot,
+        OperationId,
+        PluginActionFinished,
+        SurfaceRoute,
+        canonical_digest as digest,
+        display_capped as display,
+        plugin_input_key,
+        str_field,
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,13 +38,18 @@ const CAPS: [u64; 5] = [250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
 const WINDOWS: [(u64, &str); 4] =
     [(10, "10 s"), (30, "30 s"), (60, "1 min"), (300, "5 min")];
 
+enum Change {
+    Preference(Setting),
+    Repository(RepositoryGrant),
+}
+
 #[derive(Serialize)]
 struct Choice {
     id: String,
     label: String,
     active: bool,
     #[serde(skip)]
-    change: Setting,
+    change: Change,
 }
 
 #[derive(Serialize)]
@@ -50,6 +58,32 @@ struct Row {
     label: &'static str,
     caption: &'static str,
     choices: Vec<Choice>,
+}
+
+fn repositories(agent: AgentId, options: Vec<RepositoryChoice>) -> Option<Row> {
+    if options.is_empty() {
+        return None;
+    }
+    let choices = options
+        .into_iter()
+        .map(|repo| Choice {
+            id: digest(("repository", agent, &repo)),
+            label: repo.name,
+            active: repo.granted,
+            change: Change::Repository(RepositoryGrant {
+                agent,
+                repo: repo.id,
+                version: repo.version,
+                allow: !repo.granted,
+            }),
+        })
+        .collect();
+    Some(Row {
+        field: "repositories",
+        label: "Repositories",
+        caption: "Choose where this agent can start new local changes. Existing changes keep their checkout.",
+        choices,
+    })
 }
 
 const CREATE: &str = "registration";
@@ -181,13 +215,13 @@ impl Page {
         };
         let choice = |change: Setting, label: String, active: bool| Choice {
             id: digest((&scope, &change)),
-            change,
+            change: Change::Preference(change),
             label,
             active,
         };
         let model = stored.model.unwrap_or_else(|| data.default_model());
         let mut seen = BTreeSet::new();
-        let rows = vec![
+        let mut rows = vec![
             Row {
                 field: "model",
                 label: "Model",
@@ -253,6 +287,9 @@ impl Page {
                     .collect(),
             },
         ];
+        if let Target::Agent(agent) = &target {
+            rows.extend(repositories(*agent, host.agent_repositories(*agent)));
+        }
         Some(Self {
             target,
             title,
@@ -269,20 +306,16 @@ impl Page {
         else {
             return;
         };
-        match self.target {
-            Target::New(mut form) => {
-                selected.change.apply(&mut form.settings);
+        match (self.target, selected.change) {
+            (_, Change::Repository(grant)) => host.set_agent_repository(grant),
+            (Target::New(mut form), Change::Preference(change)) => {
+                change.apply(&mut form.settings);
                 form.update(host);
             }
-            Target::Agent(agent) => host.emit_plugin_act(
-                NAME,
-                json!(Act::Configure {
-                    agent,
-                    change: selected.change
-                }),
-            ),
-            Target::Defaults(mut settings) => {
-                selected.change.apply(&mut settings);
+            (Target::Agent(agent), Change::Preference(change)) => host
+                .emit_plugin_act(NAME, json!(Act::Configure { agent, change })),
+            (Target::Defaults(mut settings), Change::Preference(change)) => {
+                change.apply(&mut settings);
                 host.emit_plugin_settings(NAME, json!(settings));
             }
         }
@@ -474,5 +507,61 @@ impl ClientSurface for AgentSettingsSurface {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_plugin::{RepoId, host::RequestId};
+
+    use super::*;
+
+    #[test]
+    fn repository_choices_bind_the_owner_listing_and_current_permission() {
+        let agent = AgentId::allocate();
+        assert!(repositories(agent, vec![]).is_none());
+        let original = RepositoryChoice {
+            id: RepoId("first".into()),
+            name: "tracker".into(),
+            granted: false,
+            version: RequestId::fresh(),
+        };
+        let choice = |owner, repo| {
+            repositories(owner, vec![repo])
+                .unwrap()
+                .choices
+                .pop()
+                .unwrap()
+        };
+        let first = choice(agent, original.clone());
+        assert_eq!(
+            json!(first),
+            json!({"id":first.id,"label":"tracker","active":false})
+        );
+        let Change::Repository(grant) = first.change else {
+            panic!("expected a repository grant");
+        };
+        assert_eq!(grant.agent, agent);
+        assert_eq!(grant.repo, original.id);
+        assert_eq!(grant.version, original.version);
+        assert!(grant.allow);
+
+        assert_ne!(first.id, choice(AgentId::allocate(), original.clone()).id);
+        let mut other = original.clone();
+        other.id = RepoId("replacement".into());
+        assert_ne!(first.id, choice(agent, other).id);
+        let mut newer = original.clone();
+        newer.version = RequestId::fresh();
+        assert_ne!(first.id, choice(agent, newer).id);
+        let revoke = choice(
+            agent,
+            RepositoryChoice {
+                granted: true,
+                ..original
+            },
+        );
+        assert_ne!(first.id, revoke.id);
+        assert!(revoke.active);
+        assert!(matches!(revoke.change, Change::Repository(g) if !g.allow));
     }
 }

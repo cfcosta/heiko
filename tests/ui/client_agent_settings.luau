@@ -127,6 +127,48 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	)
 end
 
+t.screen("client_agent_settings grants and revokes one agent's repository access", function(app)
+	app:desktop()
+	local agent = fixtures.actor("alpha")
+	local settings = { model = "gpt-6-luna", effort = "low", daily_cap = 1000000, window_secs = 30 }
+	local function refresh(version, allowed)
+		local update = make_catalog({ settings.model }, settings.model, settings, settings)
+		update.Catalog.repos = {
+			{
+				id = "repo-1",
+				name = "acme/api",
+				path = "/work/api",
+				agent_access = { version = version, allowed = allowed },
+			},
+		}
+		app:host_update(update)
+	end
+
+	local initial = "8b984bd1-2325-4f28-a310-d6c26507c4fc"
+	local granted = "14afd492-a059-4b88-8225-c4ec08278bdc"
+	app:open("client-inbox")
+	refresh(initial, empty)
+	app:open("page:heiko-agents/settings?owner=" .. fixtures.scope("alpha"))
+	app:take_events()
+	require_client_root(app)
+	app:assert_layout_clean()
+
+	click_button(app, "acme/api", 244)
+	t.equal(ui.events(app, "AgentRepository"), {
+		{ agent = agent, repo = "repo-1", version = initial, allow = true },
+	})
+
+	refresh(granted, { agent })
+	click_button(app, "✓ acme/api", 244)
+	t.equal(ui.events(app, "AgentRepository"), {
+		{ agent = agent, repo = "repo-1", version = granted, allow = false },
+	})
+
+	refresh("256a4251-5d53-4065-8cee-c76dde8bb53c", empty)
+	t.equal(has_text(app, "✓ acme/api", 244), false)
+	t.equal(has_text(app, "acme/api", 244), true)
+end)
+
 t.screen("client_agent_settings edits one agent and ignores stale failure for another change", function(app)
 	app:desktop()
 	local min_x = 244

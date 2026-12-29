@@ -131,6 +131,15 @@ impl HostCommand {
             Self::Ui { event, .. } => {
                 (format!("Screen of {}", event.plugin), None)
             }
+            Self::AgentRepository(change) => (
+                if change.allow {
+                    "Grant repository access"
+                } else {
+                    "Revoke repository access"
+                }
+                .into(),
+                None,
+            ),
             Self::CloneRepo { name, .. } => (format!("Clone {name}"), None),
             Self::SetDefaultModel { .. } => ("Composer model".into(), None),
             Self::SetAppModel { .. } => {

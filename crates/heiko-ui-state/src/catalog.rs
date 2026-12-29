@@ -248,6 +248,9 @@ pub struct Repo {
     #[n(8)]
     #[serde(default)]
     pub kind: Option<String>,
+    /// Only repositories available for new work offer grant choices.
+    #[n(9)]
+    pub agent_access: Option<heiko_ui_plugin::agents::work::RepositoryAccess>,
 }
 
 impl Repo {

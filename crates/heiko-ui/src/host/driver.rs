@@ -1132,11 +1132,29 @@ mod tests {
     }
 
     #[test]
-    fn copies_of_a_launch_share_acceptance_and_its_durable_run() {
+    fn manual_agent_launches_exclude_the_plugin_checkout() {
+        use crate::host::config::RepoSource;
         let (_dir, host) = test_host();
-        let (out, mut rx) = out_channel(&host);
-        let request = heiko_ui_state::RequestId::fresh();
-        let event = WorkspaceEvent::Command(HostCommand::NewRun {
+        let add = |name: &str, source| {
+            host.catalog_state()
+                .list
+                .register(Path::new(name), source)
+                .unwrap()
+                .id
+        };
+        let plugins = add("plugins", RepoSource::Plugins);
+        let ordinary = add("ordinary", RepoSource::Existing);
+        let agent =
+            OwnerId::Agent(heiko_ui_plugin::agents::AgentId::allocate());
+        assert!(host.acquire(agent, &plugins).is_err());
+        assert!(host.acquire(OwnerId::Personal, &plugins).is_ok());
+        assert!(host.acquire(agent, &ordinary).is_ok());
+        host.catalog_state().list.hide(&ordinary).unwrap();
+        assert!(host.acquire(agent, &ordinary).is_err());
+    }
+
+    fn interface_launch(request: heiko_ui_state::RequestId) -> WorkspaceEvent {
+        WorkspaceEvent::Command(HostCommand::NewRun {
             request,
             owner: OwnerId::Personal,
             checkout: None,
@@ -1144,7 +1162,36 @@ mod tests {
             images: Vec::new(),
             issue: None,
             model: ModelChoice::default(),
-        });
+        })
+    }
+
+    #[test]
+    fn a_phone_launch_cannot_claim_an_issue_receipt() {
+        let (_dir, host) = test_host();
+        let (out, mut rx) = out_channel(&host);
+        let request =
+            uuid::Builder::from_custom_bytes([1; 16]).into_uuid().into();
+        let event = interface_launch(request);
+        let (commit, mut ack) = commit_oneshot();
+        handle_workspace_event(&host, event, &out, Some(commit));
+        assert_eq!(ack.try_recv(), Ok(false));
+        assert!(matches!(
+            recv_out(&host, &mut rx),
+            HostOut::Update(HostUpdate::LaunchFailed { request: id, .. }) if id == request
+        ));
+        assert!(
+            block_on(&host, host.store.launched(request))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn copies_of_a_launch_share_acceptance_and_its_durable_run() {
+        let (_dir, host) = test_host();
+        let (out, mut rx) = out_channel(&host);
+        let request = heiko_ui_state::RequestId::fresh();
+        let event = interface_launch(request);
         let deliver = || {
             let (commit, rx) = commit_oneshot();
             handle_workspace_event(&host, event.clone(), &out, Some(commit));

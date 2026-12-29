@@ -177,3 +177,94 @@ fn a_message_can_build_and_reopen_an_app_without_a_repository() {
             .is_file()
     );
 }
+
+#[test]
+fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
+    use heiko_ui_plugin::agents::work::RepositoryGrant;
+
+    let home = tempfile::tempdir().unwrap();
+    let remote = tempfile::tempdir().unwrap();
+    super::served(remote.path(), "team/tracker");
+    let open = || {
+        let (host, events) = reopen(home.path(), ScriptedModel::new());
+        (super::on_github(host, remote.path()), events)
+    };
+    let choice = |host: &Host, agent| {
+        let catalog = host.block_on(host.catalog());
+        let repo = catalog.repo("tracker").unwrap();
+        repo.agent_access
+            .as_ref()
+            .unwrap()
+            .choice(&repo.id, &repo.name, agent)
+    };
+
+    let (milo, replacement, grant) = {
+        let (host, _events) = open();
+        host.block_on(host.clone_from_forge("team/tracker"))
+            .unwrap();
+        let milo = register(&host, "milo");
+        let selected = choice(&host, milo);
+        assert!(!selected.granted);
+        let grant = RepositoryGrant {
+            agent: milo,
+            repo: selected.id,
+            version: selected.version,
+            allow: true,
+        };
+        assert!(
+            host.block_on(host.set_agent_repository(RepositoryGrant {
+                agent: AgentId::allocate(),
+                ..grant.clone()
+            }))
+            .is_err()
+        );
+        host.block_on(host.set_agent_repository(grant.clone()))
+            .unwrap();
+        assert!(choice(&host, milo).granted);
+
+        host.block_on(host.plugin_act(
+            NAME,
+            json!({"act":"rename", "agent":milo, "name":"atlas"}),
+        ))
+        .unwrap();
+        let replacement = register(&host, "milo");
+        assert!(!choice(&host, replacement).granted);
+        (milo, replacement, grant)
+    };
+
+    let (host, _events) = open();
+    assert!(choice(&host, milo).granted);
+    let peer = choice(&host, replacement);
+    assert!(!peer.granted);
+    // A pending click could still carry the last valid version before removal.
+    let pending = RepositoryGrant {
+        agent: replacement,
+        version: peer.version,
+        ..grant.clone()
+    };
+    host.block_on(host.remove_repo("tracker")).unwrap();
+    let catalog = host.block_on(host.catalog());
+    assert!(
+        catalog
+            .repo_by_id(&grant.repo)
+            .unwrap()
+            .agent_access
+            .is_none()
+    );
+    assert!(
+        host.block_on(host.set_agent_repository(pending.clone()))
+            .is_err()
+    );
+
+    let again = host
+        .block_on(host.clone_from_forge("team/tracker"))
+        .unwrap();
+    assert_eq!(again.id, grant.repo);
+    assert!(!choice(&host, milo).granted);
+    assert_ne!(choice(&host, replacement).version, peer.version);
+    for stale in [grant, pending] {
+        assert!(host.block_on(host.set_agent_repository(stale)).is_err());
+    }
+    assert!(!choice(&host, milo).granted);
+    assert!(!choice(&host, replacement).granted);
+}
