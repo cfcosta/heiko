@@ -63,7 +63,7 @@ chat cannot dispatch a change. The Inbox uses the agent's own local tracker.
 The checkout reads its assignment with `issue_show({})` and commits locally.
 The first result returns to the Inbox as a `change` event, even if the
 agent is paused until later. The agent can check `issue_show({id = issue.id})`
-for the latest state. Repository access gives it no GitHub permissions.
+for the latest state. GitHub permissions are separate.
 
 For a one-time choice, open a ready issue and select **Set up run**.
 Choose a checkout and send the request. This leaves the agent’s ongoing
@@ -78,6 +78,33 @@ Choose **Prepare review** and check the changes before selecting
 **Save bookmark** for a local folder
 or **Open pull request** for a GitHub clone. For pull requests you also
 [choose how later commits are published](#pull-requests).
+
+## Delegating a pull request
+
+A clone from the built-in GitHub connection offers two write permissions
+in **Agent settings**. Both start off for each agent and repository.
+Enable only the action you want and request it in the agent’s Inbox.
+The agent can act without asking again.
+
+- **Open pull requests** lets the agent prepare a proposal, push that
+  revision once and open a PR. Use **Review** for later pushes. The agent
+  cannot enable auto-push or request reviewers.
+- **Merge pull requests** allows a squash merge. Heiko rechecks that the
+  PR is open, out of draft and mergeable, with all local changes published.
+  Both branches and the published commit must still match. A reviewer
+  other than the author must approve that commit and have write access.
+  Outstanding review requests, changes requested, and failing or pending
+  checks or commit statuses block the merge.
+
+Both actions require the agent’s own local issue started with `agent_change`
+and the original **Repositories** grant. Revoking and restoring that grant
+leaves the older change under your control in **Review**. The same applies
+to work you started with **Set up run**. Stopping the turn or revoking a
+permission blocks the next write. A request already sent can still finish.
+
+If a PR opens and the reply gets lost, retry the same proposal. Heiko
+looks for its branch, target, commit and publication marker before
+attempting another creation. Check **Review** if GitHub is unavailable.
 
 ## Following a GitHub issue or pull request
 
@@ -1104,6 +1131,8 @@ another, as for jj. `Remote { url, token }` says where:
     push with an error naming the setting (`VcsError::ConfigRevset`).
 
 ## Pull requests
+
+Use **Review** to publish a change yourself.
 
 1. Preparing a pull request fetches from GitHub and replays the run's
    commits onto the upstream default branch. A conflict stops preparation

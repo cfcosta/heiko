@@ -23,6 +23,13 @@ The result identifies the run, issue and repository. Each issue can start one ch
 
 Wait for the `change` event. It contains `run`, `issue`, `repository` and `result`. Check `result.status` and any `result.summary`. A completed turn can still have unfinished work. Read `tools.issue_show({id = issue.id})` and report the actual outcome to the person or the teammate who requested it. To review a local commit, direct the person to the issue's working run and **Review**. Only claim publication if you have evidence of it.
 
+### Open or merge a requested pull request
+
+Act only from your Inbox on your own `agent_change` issue. Use a clone from the built-in GitHub connection and the original checkout grant. If it was revoked, direct the person to **Review**. Find the same checkout in `tools.agent_repositories({}).repositories` and use its `repo` field as the GitHub name. Both permissions below start off for each agent and repository.
+
+- **Open pull requests** requires `publish`. When asked to open a PR, get a draft with `tools.github_prepare_pull({issue = issue.id, repo = checkout.repo})`. Inspect the title, body, base and revision. Pass the exact proposal to `tools.github_open_pull({issue = issue.id, repo = checkout.repo, proposal = draft.proposal})`. This pushes once with no reviewer requests or automatic updates. Report the URL and state.
+- **Merge pull requests** requires `merge` and a request to merge. Use `tools.github_merge_pull({issue = issue.id, repo = checkout.repo, number = pr.number, head_sha = pr.head_sha})` with the published PR’s number and reviewed head. Heiko rechecks readiness for a squash merge. A reviewer with write access other than the PR author must approve the exact published head. The original branches must still match and checks must pass or be absent. If the head changed, stop and check **Review**.
+
 ## Your workspace
 
 ```text

@@ -154,13 +154,13 @@ request's delegation depth.
 
 A person can also start work from **Set up run** on a ready issue and
 choose a checkout just for that run. Neither path grants shell access or
-GitHub credentials. The person controls [publication and later pushes](../reference/vcs.md#pull-requests).
+GitHub credentials. The person can [publish from Review](../reference/vcs.md#pull-requests).
 
 ## Reading GitHub
 
 Each registration also records the [forge and full repository name](../../crates/heiko-ui-plugin/src/forge.rs)
-of a clone. Only a GitHub clone offers a separate read grant. Both
-permissions start off. Each grant has its own identity. Replacing one
+of a clone. GitHub clones offer independent read, publish and merge grants.
+All start off. Each grant has its own identity. Replacing one
 does not interrupt unrelated reads. Removing the registration retires
 all grants.
 
@@ -183,7 +183,23 @@ program check current grants locally. While Heiko runs, each poll asks
 the host again. A denied read cannot mark items as seen or send a notice.
 The agent page and `program_read` share the next check time, delivery
 mode and any error, without raw service responses or script errors.
-Publishing and merging code remain subject to personal review.
+
+## Publishing an agent’s change
+
+For requested work, the [host](../../crates/heiko-ui/src/host/agent_pull.rs)
+resolves the running Inbox’s own `agent_change` issue to the original run.
+It checks the same checkout grant and the selected GitHub grant again
+before remote writes through the built-in connection. **Open pull requests**
+permits preparation and publication of one exact proposal, with no reviewers
+or automatic updates. **Merge pull requests** permits only a squash merge.
+The [GitHub adapter](../../plugins/heiko-github/src/github.luau) matches
+both branches, repositories and the published commit. It checks the
+[current review](https://docs.github.com/en/rest/pulls/reviews#list-reviews-for-a-pull-request)
+against the commit and [reviewer access](https://docs.github.com/en/rest/collaborators/collaborators#get-repository-permissions-for-a-user).
+It combines check runs with [commit statuses](https://docs.github.com/en/rest/commits/statuses#get-the-combined-status-for-a-specific-reference).
+The host rechecks the waiting turn and its grants before sending the
+[merge request with the expected head](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request).
+A remote operation already submitted can finish after cancellation.
 
 ## Delegating a change
 

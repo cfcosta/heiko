@@ -130,14 +130,20 @@ checkout. Milo reports the result in the Inbox. On a **Ready for review**
 proposal, choose **Review** to inspect the change before deciding whether
 to publish. You can also open the run from its local issue.
 
+To [delegate publication](docs/reference/vcs.md#delegating-a-pull-request),
+use a clone from the built-in GitHub connection. In Milo’s **Agent settings**,
+**Open pull requests** and **Merge pull requests** start off for each
+repository. Enable only the action you want and request it in Milo’s Inbox.
+Milo can then act on its own change without asking again. A squash merge
+requires approval of the published commit. Any checks must pass.
+
 For [GitHub updates](docs/reference/vcs.md#following-a-github-issue-or-pull-request),
 grant a GitHub clone separately under **Agent settings → GitHub**. Ask
 Milo to “Use the PR checks example to follow PR #42 in acme/widgets
 every 15 minutes. Notify me when checks pass or fail.” The
 [program](plugins/heiko-skills/skills/heiko-agents/examples/pr-checks/)
 handles each check without a model or a checkout session. See **Triggers
-and timers** for the next check. You decide when to open, update or
-merge a pull request.
+and timers** for the next check.
 
 ## Files and settings
 
