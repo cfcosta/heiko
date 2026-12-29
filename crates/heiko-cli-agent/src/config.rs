@@ -36,7 +36,7 @@ pub const DISABLED: &str = "Disabled";
 /// What a CLI provider host half reports to its UI half.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CliData {
-    /// Whether the CLI binary is available and the provider is enabled.
+    /// Whether the CLI binary runs, even while the provider is disabled.
     pub available: bool,
     /// Resolved path to the CLI binary, if found.
     pub binary_path: Option<String>,
@@ -48,6 +48,13 @@ pub struct CliData {
     pub error: Option<String>,
     /// Whether the user has enabled this CLI provider (defaults to `true`).
     pub enabled: bool,
+}
+
+impl CliData {
+    /// Only a working, enabled CLI with models can finish setup.
+    pub fn ready(&self) -> bool {
+        self.enabled && self.available && self.model_count > 0
+    }
 }
 
 /// Persisted per-provider settings for a CLI provider.

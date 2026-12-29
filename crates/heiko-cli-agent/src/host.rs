@@ -147,6 +147,11 @@ impl<P: CliBackend> HostHalf for CliHost<P> {
             CliAct::Refresh => host.refresh().await,
             // Saving asks for the catalog again, which carries it.
             CliAct::SetEnabled { enabled } => {
+                // Installing or removing a CLI leaves the configured path
+                // unchanged. Probe before publishing the enabled catalog.
+                if enabled {
+                    host.probe().await;
+                }
                 let settings = CliSettings {
                     enabled,
                     ..host.provider.settings()

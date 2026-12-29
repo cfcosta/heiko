@@ -1372,6 +1372,70 @@ fn a_cli_provider_is_ready_only_where_the_host_looks_for_its_cli() {
     assert!(hermetic.models().options.is_empty());
 }
 
+#[cfg(unix)]
+#[test]
+fn enabling_cli_providers_rechecks_path_and_persists_their_models() {
+    use heiko_cli_agent::config::CliData;
+
+    let data = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let open = || {
+        let rt = runtime();
+        let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
+        let config = HostConfig {
+            services: heiko_ui_plugin::Services::default()
+                .with(CliSearchPath(bin.path().as_os_str().to_owned())),
+            ..config_on(data.path())
+        };
+        let agent = Agent::new(ScriptedModel::new()).name("coder");
+        Host::with_agent_no_jobs(rt, agent, store, config)
+            .unwrap()
+            .0
+    };
+    let providers = [
+        (heiko_claude_code::NAME, heiko_claude_code::CLI_BINARY),
+        (heiko_antigravity::NAME, heiko_antigravity::CLI_BINARY),
+    ];
+    let toggle = |host: &Host, plugin, enabled: bool| {
+        host.block_on(host.plugin_act(
+            plugin,
+            serde_json::json!({ "do": "set_enabled", "enabled": enabled }),
+        ))
+        .unwrap();
+    };
+    let host = open();
+    for (plugin, _) in providers {
+        toggle(&host, plugin, false);
+    }
+    drop(host);
+
+    let host = open();
+    for (plugin, name) in providers {
+        let snapshot = host.catalog_now();
+        let before = snapshot.plugin_data[plugin].get::<CliData>();
+        assert!(!before.enabled && !before.available);
+        fake_cli(bin.path(), name);
+        toggle(&host, plugin, true);
+        let catalog = host.catalog_now();
+        let data = catalog.plugin_data[plugin].get::<CliData>();
+        assert!(data.ready(), "{data:?}");
+        assert_eq!(data.binary_path.as_deref(), bin.path().join(name).to_str());
+        assert!(
+            catalog
+                .models
+                .options
+                .iter()
+                .any(|model| model.provider == plugin)
+        );
+    }
+    drop(host);
+
+    let ready = ready_providers(&open());
+    for (plugin, _) in providers {
+        assert!(ready.iter().any(|name| name == plugin));
+    }
+}
+
 // The CLI providers' saved settings were never read: a provider was on
 // whenever its CLI was found by name. Saved while the host runs, they
 // count from the catalog the save asks for.

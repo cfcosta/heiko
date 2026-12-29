@@ -83,7 +83,9 @@ impl<P: CliPlugin> UiPlugin for CliUi<P> {
         args: &Value,
         view: &mut ViewCx<'_, Self>,
     ) {
-        if let Some(act) = parse_action(action, args) {
+        if action == CONTINUE && view.data.ready() {
+            view.handle.setup_done();
+        } else if let Some(act) = parse_action(action, args) {
             // The field keeps the path it saved; it is emptied with it.
             if act == (CliAct::SetBinary { binary: None }) {
                 view.handle.set_ui(draft_key(BINARY_FIELD), None);
@@ -97,6 +99,7 @@ impl<P: CliPlugin> UiPlugin for CliUi<P> {
 const BINARY_FIELD: &str = "binary";
 const SET_BINARY: &str = "set_binary";
 const CLEAR_BINARY: &str = "clear_binary";
+const CONTINUE: &str = "continue";
 /// The button that unsets the saved path: the CLI is looked up by its
 /// name again, as the empty field's placeholder says.
 const CLEAR_LABEL: &str = "Clear path";
@@ -122,7 +125,7 @@ fn models_panel<P: CliPlugin>(data: &CliData, settings: &CliSettings) -> Node {
     if let Some(path) = &data.binary_path {
         children.push(Node::text(format!("CLI: {path}")));
     }
-    if data.available && data.enabled && data.model_count > 0 {
+    if data.ready() {
         children
             .push(Node::text(format!("{} models available", data.model_count)));
     }
@@ -177,6 +180,20 @@ fn setup_step<P: CliPlugin>(
     _: &AtSetup,
     view: &mut ViewCx<'_, CliUi<P>>,
 ) -> Option<SetupView> {
+    let panel = models_panel::<P>(view.data, view.settings);
+    let body = if view.data.ready() {
+        Node::stack([
+            panel,
+            Node::button(
+                "Continue",
+                ButtonVariant::Primary,
+                CONTINUE,
+                json!({}),
+            ),
+        ])
+    } else {
+        panel
+    };
     Some(SetupView {
         step: P::SETUP_STEP,
         at: SetupAt::Model,
@@ -184,7 +201,7 @@ fn setup_step<P: CliPlugin>(
         tab: Some(P::LABEL.to_owned()),
         heading: P::SETUP_HEADING.to_owned(),
         detail: P::SETUP_DETAIL.to_owned(),
-        body: models_panel::<P>(view.data, view.settings),
+        body,
         required: false,
         link: None,
         disabled: None,
@@ -203,10 +220,7 @@ fn parse_action(action: &str, args: &Value) -> Option<CliAct> {
     match action {
         "refresh" => Some(CliAct::Refresh),
         "set_enabled" => Some(CliAct::SetEnabled {
-            enabled: args
-                .get("enabled")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
+            enabled: args.get("enabled")?.as_bool()?,
         }),
         // The field sends its text, trimmed and never empty.
         SET_BINARY => Some(CliAct::SetBinary {
