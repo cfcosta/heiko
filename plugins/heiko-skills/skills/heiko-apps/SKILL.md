@@ -32,7 +32,7 @@ To pause, stop after saving. Saving leaves the live app running. To publish a dr
 
 ## Write the program
 
-Paths in `files` are relative to `apps/<id>/`. Keep `app.luau` small. Use it to assemble the pages and route actions. Give each page its own sibling module and add a test in `tests/` for each new workflow. In `apps/customers/`, the entry loads `customers.luau`, `pipeline.luau` and `follow-ups.luau` with `require("customers")`, `require("pipeline")` and `require("follow-ups")`.
+Paths in `files` are relative to `apps/<id>/`. Reserve `agent.luau` for the workspace root. Keep `app.luau` small. Use it to assemble the pages and route actions. Give each page its own sibling module and add a test in `tests/` for each new workflow. In `apps/customers/`, the entry loads `customers.luau`, `pipeline.luau` and `follow-ups.luau` with `require("customers")`, `require("pipeline")` and `require("follow-ups")`.
 
 The host starts fresh Luau for every call. Keep records in the returned data. All pages see the same records.
 

@@ -51,16 +51,13 @@ impl Source {
         let root = Dir::open(&path.canonicalize()?)?;
         let names = root.list()?;
         let has = |entry: &str| names.iter().any(|name| name == entry);
-        match (has(Program::ROOT.entry), has(Application::ROOT.entry)) {
-            (false, true) => return Ok(Self::App(files(&root)?)),
-            (true, false) => {}
-            (true, true) => anyhow::bail!(
-                "Keep app.luau inside apps/<name>/, separate from agent.luau"
-            ),
-            (false, false) => anyhow::bail!(
-                "Choose a folder containing agent.luau or app.luau"
-            ),
+        if has(Application::ROOT.entry) {
+            return Ok(Self::App(files(&root)?));
         }
+        ensure!(
+            has(Program::ROOT.entry),
+            "Choose a folder containing agent.luau or app.luau"
+        );
         let program = files(&root).context(Program::ROOT.entry)?;
         let mut apps = BTreeMap::new();
         if let Some(dir) = optional(root.child("apps"))? {

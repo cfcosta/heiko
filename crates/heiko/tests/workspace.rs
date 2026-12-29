@@ -127,11 +127,20 @@ fn rejects_a_poll_whose_app_is_missing_from_the_workspace() {
 }
 
 #[test]
-fn refuses_ambiguous_entry_points_and_an_invalid_first_view() {
+fn ambiguous_entry_points_fail_at_both_levels() {
+    let root = workspace();
+    let app = root.path().join("apps/customers");
+    fs::write(app.join("agent.luau"), "return {}").unwrap();
+    for dir in [root.path(), &app] {
+        expect_failure(dir, "Keep app.luau inside apps/");
+    }
+}
+
+#[test]
+fn refuses_an_invalid_first_view() {
     let root = tempdir().unwrap();
-    let app = root.path().join("app.luau");
     fs::write(
-        app,
+        root.path().join("app.luau"),
         r#"
 return {
     init = function() return {} end,
@@ -142,8 +151,6 @@ return {
     )
     .unwrap();
     expect_failure(root.path(), "An app needs 1 to 12 pages");
-    fs::write(root.path().join("agent.luau"), "return {}").unwrap();
-    expect_failure(root.path(), "Keep app.luau inside apps/");
 }
 
 #[test]

@@ -80,6 +80,13 @@ impl<E: Entry> TryFrom<Modules> for Files<E> {
         let main = modules
             .remove(E::ROOT.entry)
             .ok_or_else(|| format!("Include {}", E::ROOT.entry))?;
+        // A sibling must never turn an app into a second workspace.
+        if modules.contains_key(Program::ROOT.entry) {
+            return Err(
+                "Keep app.luau inside apps/<name>/, separate from agent.luau"
+                    .into(),
+            );
+        }
         let mut libs = Modules::new();
         let mut tests = Modules::new();
         for (path, text) in modules {
@@ -359,6 +366,7 @@ mod tests {
             assert!(Files::<Program>::try_from(modules).is_err(), "{path}");
         }
         for path in [
+            "agent.luau",
             "src/app.luau",
             "../agent.luau",
             "heiko_actor.luau",
