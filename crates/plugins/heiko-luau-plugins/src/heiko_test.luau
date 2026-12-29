@@ -758,6 +758,7 @@ local AGENT_DEFAULTS = {
 	peers = function() return array({}) end,
 	repositories = function() return { repositories = array({}), github = array({}) } end,
 	github = function() error("Supply the GitHub handler for this test") end,
+	pull = function() error("Supply the pull request handler for this test") end,
 	change = function() error("Supply the change handler for this test") end,
 	send = function() return { ok = true } end,
 	handoff = function() return { recipient = "peer", status = { kind = "queued" } } end,
@@ -1038,7 +1039,7 @@ function test.run(spec)
 	if uses.agents then
 		for method, default_fn in pairs(AGENT_DEFAULTS) do
 			fakes["agents_" .. method] = function(args, site)
-				if (method == "repositories" or method == "change" or method == "github") and (site ~= "tool" or owner == "personal") then
+				if (method == "repositories" or method == "change" or method == "github" or method == "pull") and (site ~= "tool" or owner == "personal") then
 					error("Repository access requires a named agent tool call", 0)
 				end
 				table.insert(agents_asked, { method = method, args = args })

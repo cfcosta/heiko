@@ -31,9 +31,9 @@ local apps = require("apps")
 local program = require("program")
 local workspace = require("workspace")
 
+local number = { type = "integer", minimum = 1 }
 local function github(kind, description, fields)
 	local repo = { type = "string", description = "Exact owner/repo from agent_repositories({}).github." }
-	local number = { type = "integer", minimum = 1 }
 	fields.repo, fields.number, fields.state = repo, number, { type = "string" }
 	return {
 		audience = "inbox",
@@ -49,6 +49,35 @@ local function github(kind, description, fields)
 	}
 end
 
+local proposal = { type = "string", description = "Exact proposal UUID from github_prepare_pull." }
+local head_sha = { type = "string", minLength = 1, description = "Exact reviewed head commit." }
+local function pull(kind, description, fields, result)
+	local params = {
+		issue = { type = "string", description = "Your local agent_change issue ID." },
+		repo = { type = "string", description = "Exact owner/repo from agent_repositories({}).repositories[].repo." },
+	}
+	for name, schema in fields do params[name] = schema end
+	return {
+		audience = "inbox",
+		kind = "change",
+		description = "Inbox only, for your own agent_change issue with checkout access. " .. description,
+		parameters = author.object(params, heiko.values.sorted_keys(params)),
+		output_schema = author.object(result, heiko.values.sorted_keys(result)),
+		call = function(args)
+			local action = { kind = kind }
+			for name in fields do action[name] = args[name] end
+			return heiko.await(cmd.agents.pull({ repo = args.repo, issue = args.issue, action = action }))
+		end,
+	}
+end
+
+local function pull_result(state)
+	return {
+		repo = { type = "string" }, number = number, head_sha = { type = "string" },
+		url = { type = "string" }, state = state,
+	}
+end
+
 return heiko.plugin({
 	audience = "agent",
 	uses = { agents = true, files = { { "skills", write = true } } },
@@ -58,7 +87,9 @@ return heiko.plugin({
 			then "Work in this checkout. Read your assigned issue with tools.issue_show({}) and report results on it."
 			elseif env.run.inbox then "For a requested code change reuse a ready issue with no runs or file one with issue_create. "
 				.. "Never use issue_open in the Inbox. Match the requested repository in agent_repositories before calling agent_change. "
-				.. "When a change event arrives, read the issue, check its result and report back to the person or requesting teammate."
+				.. "When a change event arrives, read the issue, check its result and report back to the person or requesting teammate. "
+				.. "For a requested PR, check repositories[].publish and use its repo with github_prepare_pull. Review the proposal before github_open_pull. "
+				.. "Merge only when requested and repositories[].merge allows it, using github_merge_pull with the reviewed head."
 			else "For a new code change, ask the person to send the request to your Inbox."
 		return heiko.start({ instructions = [[
 Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-agents for triggers, delegation and repository work.
@@ -193,7 +224,8 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 			audience = "inbox",
 			kind = "look",
 			description = "Inbox only. List independent grants. Use repositories[].id for local work with agent_change "
-				.. "and github[] names for read-only github_pull or github_issue.",
+				.. "and github[] names for read-only github_pull or github_issue. For your own PRs use repositories[].repo "
+				.. "when publish or merge allows the requested action.",
 			parameters = author.empty,
 			output_schema = author.object({
 				repositories = {
@@ -201,7 +233,10 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 					items = author.object({
 						id = { type = "string" },
 						name = { type = "string" },
-					}, { "id", "name" }),
+						publish = { type = "boolean" },
+						merge = { type = "boolean" },
+						repo = { type = "string" },
+					}, { "id", "name", "publish", "merge" }),
 				},
 				github = { type = "array", items = { type = "string" } },
 			}, { "repositories", "github" }),
@@ -226,6 +261,15 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 			body = { type = "string" },
 			url = { type = "string" },
 		}),
+
+		github_prepare_pull = pull("prepare", "Requires publish. Prepare a proposal for the current revision without pushing.", {}, {
+			proposal = proposal, repo = { type = "string" }, title = { type = "string" },
+			body = { type = "string" }, base = { type = "string" }, revision = { type = "string" },
+		}),
+		github_open_pull = pull("open", "Requires publish. Push the prepared revision once and open its GitHub pull request. "
+			.. "Later changes are not pushed automatically.", { proposal = proposal }, pull_result({ type = "string" })),
+		github_merge_pull = pull("merge", "Requires merge. Squash merge your own pull request only at the approved current head "
+			.. "with passing checks or no checks.", { number = number, head_sha = head_sha }, pull_result({ type = "string", enum = { "merged" } })),
 
 		agent_change = {
 			audience = "inbox",

@@ -4,36 +4,13 @@
 use std::num::NonZeroU64;
 
 pub use heiko_ui_plugin::{
+    agents::github::DraftId,
     forge::{Checks, Opened, RepositoryName, ReviewDecision as Review},
     pr_draft::PrCommit,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::view::Ending;
-
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    Hash,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-#[serde(transparent)]
-#[cbor(transparent)]
-pub struct DraftId(
-    #[cbor(n(0), with = "heiko_crdt::canonical::cbor::uuid")] uuid::Uuid,
-);
-
-impl DraftId {
-    pub fn fresh() -> Self {
-        Self(uuid::Uuid::new_v4())
-    }
-}
 
 #[derive(
     Debug,

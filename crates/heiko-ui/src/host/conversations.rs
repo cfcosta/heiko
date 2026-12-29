@@ -50,6 +50,10 @@ pub(super) enum Ask {
         agent: AgentId,
         done: oneshot::Sender<anyhow::Result<Vec<RepositoryName>>>,
     },
+    AgentPull {
+        caller: PullCaller,
+        request: github::Pull,
+    },
     Github {
         caller: github::Caller,
         read: github::Read,
@@ -107,6 +111,33 @@ impl Opening {
                 change,
             } => host.issue_change(actor, inbox, change).await,
         }
+    }
+}
+
+/// A remote effect belongs to one waiting tool on one running turn. A
+/// later turn in the same persistent Inbox cannot revive the request.
+pub(super) struct PullCaller {
+    pub(super) agent: AgentId,
+    pub(super) inbox: RunId,
+    turn: u64,
+    pub(super) done: oneshot::Sender<anyhow::Result<serde_json::Value>>,
+}
+
+impl PullCaller {
+    fn active(runs: &RunTable, inbox: &RunId) -> Option<u64> {
+        match &runs.get(inbox)?.turn {
+            going::Turn::Active {
+                id,
+                control,
+                phase: going::Phase::Running(_),
+            } if !control.is_cancelled() => Some(*id),
+            _ => None,
+        }
+    }
+
+    pub(super) fn waiting(&self, host: &Host) -> bool {
+        !self.done.is_closed()
+            && Self::active(&host.run_table(), &self.inbox) == Some(self.turn)
     }
 }
 
@@ -269,6 +300,31 @@ impl Conversations for HostConversations {
         self.ask(move |done| Ask::Github { caller, read, done })
     }
 
+    fn agent_pull(
+        &self,
+        agent: AgentId,
+        inbox: RunId,
+        request: github::Pull,
+    ) -> HostFuture<'_, anyhow::Result<serde_json::Value>> {
+        let Some(turn) = PullCaller::active(
+            &self.run_table.lock().expect("not poisoned"),
+            &inbox,
+        ) else {
+            return Box::pin(async {
+                anyhow::bail!("The issuing Inbox turn has ended")
+            });
+        };
+        self.ask(move |done| Ask::AgentPull {
+            caller: PullCaller {
+                agent,
+                inbox,
+                turn,
+                done,
+            },
+            request,
+        })
+    }
+
     fn agent_change(
         &self,
         actor: heiko_ui_plugin::agents::Actor,
@@ -352,9 +408,21 @@ impl Host {
             repositories: entries
                 .iter()
                 .filter(|repo| repo.allows(agent))
-                .map(|repo| AgentRepository {
-                    id: repo.id.clone(),
-                    name: repo.name.clone(),
+                .map(|repo| {
+                    use heiko_ui_plugin::agents::work::RepositoryPermission::{
+                        GithubMerge,
+                        GithubPublish,
+                    };
+
+                    let publish = repo.github_permission(agent, GithubPublish);
+                    let merge = repo.github_permission(agent, GithubMerge);
+                    AgentRepository {
+                        id: repo.id.clone(),
+                        name: repo.name.clone(),
+                        repo: publish.or(merge).map(|(name, _)| name.clone()),
+                        publish: publish.is_some(),
+                        merge: merge.is_some(),
+                    }
                 })
                 .collect(),
             github: catalog.list.github_repos(agent),

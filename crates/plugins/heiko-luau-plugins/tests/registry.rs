@@ -743,7 +743,7 @@ fn a_github_grant_uses_only_the_bundled_connection() {
     );
     let provider = forge_source(&local)().unwrap();
     assert!(provider.id().is_github());
-    assert!(!provider.permits_agent_reads());
+    assert!(!provider.permits_agent_requests());
 
     let installed = tempfile::tempdir().unwrap();
     let connection =
@@ -756,7 +756,7 @@ fn a_github_grant_uses_only_the_bundled_connection() {
         },
     );
     block_on_io(registry.load_built_in());
-    assert!(forge_source(&registry)().unwrap().permits_agent_reads());
+    assert!(forge_source(&registry)().unwrap().permits_agent_requests());
 }
 
 #[test]
@@ -776,13 +776,13 @@ fn a_forge_request_keeps_the_plugin_that_was_authorized() {
     let repo = "me/heiko".parse().unwrap();
     assert_eq!(first.clone_url(&repo), "https://git.home.lan/me/heiko.git");
     assert_eq!(
-        block_on_io(first.pull_status("me/heiko", 1))
+        block_on_io(first.pull_status("me/heiko", 1, None))
             .unwrap()
             .head_sha,
         "abc"
     );
     assert_eq!(
-        block_on_io(next.pull_status("me/heiko", 1))
+        block_on_io(next.pull_status("me/heiko", 1, None))
             .unwrap()
             .head_sha,
         "def"
@@ -851,7 +851,7 @@ fn a_plugin_fills_the_forge_slot() {
     assert!(block_on_io(forge.can_push(&me)).unwrap());
     assert!(!block_on_io(forge.can_push(&"you/x".parse().unwrap())).unwrap());
     assert_eq!(
-        block_on_io(forge.pull_status("me/heiko", 1))
+        block_on_io(forge.pull_status("me/heiko", 1, None))
             .unwrap()
             .checks,
         Checks::Passed

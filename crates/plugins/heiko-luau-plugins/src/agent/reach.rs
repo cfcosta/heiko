@@ -53,40 +53,25 @@ impl Reach for ToolReach {
         {
             return files.call(&call.name, &call.args).await;
         }
+        if let Some(op @ ("repositories" | "github" | "pull" | "change")) =
+            crate::agents_bridge::operation(&call.name)
+        {
+            use crate::agents_bridge::RepositoryCommand as Request;
+            let (actor, chats) = self.inbox()?;
+            let run = self.ctx.run.clone();
+            let result = match crate::agents_bridge::repository(op, call.args)? {
+                Request::Repositories {} => chats.agent_repositories(actor.id, run).await.map(|access| json!(access)),
+                Request::Github(read) => chats.github(Caller::Inbox { agent: actor.id, run }, read).await,
+                Request::Pull(request) => chats.agent_pull(actor.id, run, request).await,
+                Request::Change(change) => chats.agent_change(actor, run, change.clone()).await.map(|run| json!({
+                    "run":run, "issue":change.issue, "repository":change.repository,
+                })),
+            };
+            return result
+                .map(ToolReply::success)
+                .map_err(|error| format!("{error:#}"));
+        }
         match call.name.as_str() {
-            "agents_repositories" => {
-                let (actor, chats) = self.inbox()?;
-                crate::agents_bridge::repositories(&call.args)?;
-                let access = chats
-                    .agent_repositories(actor.id, self.ctx.run.clone())
-                    .await
-                    .map_err(|error| format!("{error:#}"))?;
-                return Ok(ToolReply::success(json!(access)));
-            }
-            "agents_github" => {
-                let (actor, chats) = self.inbox()?;
-                let caller = Caller::Inbox {
-                    agent: actor.id,
-                    run: self.ctx.run.clone(),
-                };
-                let read = crate::agents_bridge::github(call.args)?;
-                let result = chats
-                    .github(caller, read)
-                    .await
-                    .map_err(|error| format!("{error:#}"))?;
-                return Ok(ToolReply::success(result));
-            }
-            "agents_change" => {
-                let (actor, chats) = self.inbox()?;
-                let change = crate::agents_bridge::change(call.args)?;
-                let run = chats
-                    .agent_change(actor, self.ctx.run.clone(), change.clone())
-                    .await
-                    .map_err(|error| format!("{error:#}"))?;
-                return Ok(ToolReply::success(json!({
-                    "run": run, "issue": change.issue, "repository": change.repository,
-                })));
-            }
             "allow" => {
                 use crate::Outcome;
                 let ask = crate::chats::AllowRequest::parse(&call.args)?;

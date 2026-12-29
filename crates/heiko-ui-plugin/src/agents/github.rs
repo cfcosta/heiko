@@ -1,11 +1,13 @@
-//! One named agent can read a granted GitHub issue or pull request.
-//! Only the host can supply the caller. No tool arguments carry identity,
-//! a remote URL, credentials or a write operation.
+//! A read can come from a program or an Inbox. Only the host can bind a
+//! pull request action to an Inbox's own local issue and checkout.
 
 use heiko_agent::tool::RunId;
 use serde::{Deserialize, Serialize};
 
-use super::{AgentId, work::Repository};
+use super::{
+    AgentId,
+    work::{IssueId, Repository},
+};
 use crate::forge::RepositoryName;
 
 /// Checkout permission and GitHub read permission are independent.
@@ -57,4 +59,73 @@ pub struct Read {
     pub repo: RepositoryName,
     pub kind: Kind,
     pub number: Number,
+}
+
+/// A proposal is bound to one prepared revision and base. The same id
+/// identifies it for the desktop, a paired phone and a named agent.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    Serialize,
+    Deserialize,
+    minicbor::Encode,
+    minicbor::Decode,
+)]
+#[serde(transparent)]
+#[cbor(transparent)]
+pub struct DraftId(
+    #[cbor(n(0), with = "heiko_crdt::canonical::cbor::uuid")] uuid::Uuid,
+);
+
+impl DraftId {
+    pub fn fresh() -> Self {
+        Self(uuid::Uuid::new_v4())
+    }
+}
+
+/// A GitHub object name. Partial hashes and symbolic names never select
+/// the head to merge.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Head(String);
+
+impl TryFrom<String> for Head {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if !matches!(value.len(), 40 | 64)
+            || !value.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err("Use the full head_sha returned for this pull request");
+        }
+        Ok(Self(value.to_ascii_lowercase()))
+    }
+}
+
+impl Head {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// There is no generic Git write tool. The issue supplies the durable
+/// checkout. The expected repository guards against a mistaken target.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pull {
+    pub repo: RepositoryName,
+    pub issue: IssueId,
+    pub action: PullAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PullAction {
+    Prepare {},
+    Open { proposal: DraftId },
+    Merge { number: Number, head_sha: Head },
 }

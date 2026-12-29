@@ -127,7 +127,7 @@ t.case("a checkout uses the granted repository ID and returns the host's change"
 	local run = agent_run({
 		repositories = function(args)
 			t.equal(args, {})
-			return { repositories = { { id = "repo-a", name = "api" } }, github = {} }
+			return { repositories = { { id = "repo-a", name = "api", publish = false, merge = false } }, github = {} }
 		end,
 		change = function(args)
 			t.equal(args, { issue = "is-abc1", repository = "repo-a" })
@@ -137,7 +137,7 @@ t.case("a checkout uses the granted repository ID and returns the host's change"
 	local access = run:tool("agent_repositories", {})
 	t.equal(json.encode(access.github), "[]")
 	local repo = access.repositories[1]
-	t.equal(repo.name, "api")
+	t.equal(repo, { id = "repo-a", name = "api", publish = false, merge = false })
 	local change = run:tool("agent_change", { issue = "is-abc1", repository = repo.id })
 	t.equal(change, { run = "run-change", issue = "is-abc1", repository = "repo-a" })
 end)
@@ -170,6 +170,54 @@ t.case("GitHub reads use the granted name even without a local checkout", functi
 	local ok, why = pcall(run.tool, run, "github_issue", { repo = "team/web", number = 42 })
 	t.equal(ok, false)
 	t.contains(tostring(why), "GitHub read not granted")
+end)
+
+t.case("GitHub writes bind the local issue, prepared proposal and exact reviewed head", function()
+	local issue = "is-abc1"
+	local checkout = { id = "repo-a", name = "api", repo = "team/api", publish = true, merge = true }
+	local prepared = {
+		proposal = "32847871-aa92-43fa-84e6-2ff3eca73f24", repo = checkout.repo,
+		title = "Fix login", body = "Reject expired tokens.", base = "main", revision = "local-1",
+	}
+	local opened = {
+		repo = checkout.repo, number = 42, head_sha = string.rep("a", 40),
+		url = "https://github.com/team/api/pull/42", state = "open",
+	}
+	local run = agent_run({
+		repositories = function() return { repositories = { checkout }, github = {} } end,
+		pull = function(args)
+			t.equal(args.repo, checkout.repo)
+			t.equal(args.issue, issue)
+			local action = args.action
+			if action.kind == "prepare" then
+				t.equal(action, { kind = "prepare" })
+				return prepared
+			elseif action.kind == "open" then
+				t.equal(action, { kind = "open", proposal = prepared.proposal })
+				return opened
+			end
+			if action.head_sha ~= opened.head_sha then error("Head changed", 0) end
+			t.equal(action, { kind = "merge", number = opened.number, head_sha = opened.head_sha })
+			local merged = table.clone(opened)
+			merged.state = "merged"
+			return merged
+		end,
+	})
+	local access = run:tool("agent_repositories", {})
+	t.equal(access.repositories[1], checkout)
+	t.equal(json.encode(access.github), "[]")
+	local repo = access.repositories[1].repo
+	local draft = run:tool("github_prepare_pull", { issue = issue, repo = repo })
+	t.equal(draft, prepared)
+	local pr = run:tool("github_open_pull", { issue = issue, repo = repo, proposal = draft.proposal })
+	t.equal(pr, opened)
+	local merge = { issue = issue, repo = repo, number = pr.number, head_sha = string.rep("b", 40) }
+	local ok, why = pcall(run.tool, run, "github_merge_pull", merge)
+	t.equal(ok, false)
+	t.contains(tostring(why), "Head changed")
+	merge.head_sha = pr.head_sha
+	t.equal(run:tool("github_merge_pull", merge).state, "merged")
+	t.equal(#run.agents, 5)
 end)
 
 t.case("agent_change reports a refused checkout without starting other work", function()

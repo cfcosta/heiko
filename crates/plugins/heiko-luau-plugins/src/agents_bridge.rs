@@ -4,7 +4,7 @@ use heiko_ui_plugin::agents::{
     Actor,
     AgentsControl,
     Command,
-    github::Read,
+    github::{Pull, Read},
     work::StartChange,
 };
 use serde_json::Value;
@@ -13,28 +13,28 @@ pub fn operation(name: &str) -> Option<&str> {
     name.strip_prefix("agents_")
 }
 
-// Repository requests require the live tool context. They never enter
-// the shared command enum used by lifecycle hooks.
-pub(crate) fn repositories(args: &Value) -> Result<(), String> {
-    if args.as_object().is_some_and(serde_json::Map::is_empty) {
-        Ok(())
-    } else {
-        Err("cmd.agents.repositories takes no arguments".into())
-    }
+/// A live tool can request an operation on the Inbox's repositories.
+/// Lifecycle hooks only decode the separate agent command vocabulary.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum RepositoryCommand {
+    Repositories {},
+    Github(Read),
+    Pull(Pull),
+    Change(StartChange),
 }
 
-pub(crate) fn change(args: Value) -> Result<StartChange, String> {
+pub(crate) fn repository(
+    op: &str,
+    args: Value,
+) -> Result<RepositoryCommand, String> {
+    // Serde also accepts ordered sequences for some struct targets. The
+    // Luau contract always names fields, including the empty list request.
     if !args.is_object() {
-        return Err("cmd.agents.change expects an issue and repository".into());
+        return Err(format!("cmd.agents.{op} expects an object"));
     }
-    serde_json::from_value(args).map_err(|e| format!("cmd.agents.change: {e}"))
-}
-
-pub(crate) fn github(args: Value) -> Result<Read, String> {
-    if !args.is_object() {
-        return Err("cmd.agents.github expects a repo, kind and number".into());
-    }
-    serde_json::from_value(args).map_err(|e| format!("cmd.agents.github: {e}"))
+    serde_json::from_value([(op, args)].into_iter().collect())
+        .map_err(|e| format!("cmd.agents.{op}: {e}"))
 }
 
 fn parse(op: &str, args: Value) -> Result<Command, String> {
@@ -66,7 +66,9 @@ mod tests {
     fn github_reads_are_tool_only_and_cannot_supply_authority() {
         let request = json!({"repo":"team/api","kind":"pull","number":42});
         assert!(parse("github", request.clone()).is_err());
-        assert_eq!(github(request.clone()).unwrap().number.get(), 42);
+        assert!(
+            matches!(repository("github", request.clone()),Ok(RepositoryCommand::Github(read)) if read.number.get()==42)
+        );
         for (field, value) in [
             ("repo", json!("team/api/other")),
             ("number", json!(0)),
@@ -79,9 +81,42 @@ mod tests {
         ] {
             let mut invalid = request.clone();
             invalid[field] = value;
-            assert!(github(invalid).is_err(), "{field}");
+            assert!(repository("github", invalid).is_err(), "{field}");
         }
-        assert!(github(json!(["team/api", "issue", 42])).is_err());
+        assert!(
+            repository("github", json!(["team/api", "issue", 42])).is_err()
+        );
+    }
+
+    #[test]
+    fn a_pull_action_cannot_retarget_a_checkout_or_supply_authority() {
+        let request =
+            |action| json!({"repo":"acme/api","issue":"is-1","action":action});
+        let sha = "1".repeat(40);
+        let merge = request(json!({"kind":"merge","number":12,"head_sha":sha}));
+        assert!(parse("pull", merge.clone()).is_err());
+        assert!(matches!(
+            repository("pull", merge.clone()),
+            Ok(RepositoryCommand::Pull(_))
+        ));
+        for action in [
+            json!({"kind":"prepare","run":"another"}),
+            json!({"kind":"open","proposal":"a branch"}),
+            json!({"kind":"open","proposal":"b276131d-1bb0-4194-a944-c7e750c49c01","keep_pushing":true}),
+            json!({"kind":"merge","number":12,"head_sha":"main"}),
+            json!({"kind":"merge","number":12,"head_sha":sha,"method":"rebase"}),
+            json!({"kind":"merge","number":0,"head_sha":sha}),
+        ] {
+            assert!(
+                repository("pull", request(action.clone())).is_err(),
+                "{action}"
+            );
+        }
+        for key in ["agent", "run", "token", "url", "grant"] {
+            let mut forged = merge.clone();
+            forged[key] = json!("other");
+            assert!(repository("pull", forged).is_err(), "{key}");
+        }
     }
 
     #[test]
@@ -89,16 +124,16 @@ mod tests {
         let request = json!({"issue":"is-1","repository":"repo-a"});
         assert!(parse("repositories", json!({})).is_err());
         assert!(parse("change", request.clone()).is_err());
-        assert!(repositories(&json!({})).is_ok());
-        assert!(repositories(&json!({"agent":"other"})).is_err());
-        assert!(repositories(&json!([])).is_err());
-        assert!(change(request.clone()).is_ok());
+        assert!(repository("repositories", json!({})).is_ok());
+        assert!(repository("repositories", json!({"agent":"other"})).is_err());
+        assert!(repository("repositories", json!([])).is_err());
+        assert!(repository("change", request.clone()).is_ok());
         for field in ["agent", "inbox", "run"] {
             let mut forged = request.clone();
             forged[field] = json!("other");
-            assert!(change(forged).is_err());
+            assert!(repository("change", forged).is_err());
         }
-        assert!(change(json!(["is-1", "repo-a"])).is_err());
+        assert!(repository("change", json!(["is-1", "repo-a"])).is_err());
     }
 
     #[test]

@@ -12,6 +12,11 @@ use crate::{RepoId, host::RequestId, registry::HostFuture};
 pub struct Repository {
     pub id: RepoId,
     pub name: String,
+    /// The forge identity is only needed if the checkout can publish or merge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repo: Option<crate::forge::RepositoryName>,
+    pub publish: bool,
+    pub merge: bool,
 }
 
 /// Work always starts from an issue on the caller's own tracker.

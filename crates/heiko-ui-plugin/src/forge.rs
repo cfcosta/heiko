@@ -396,6 +396,15 @@ pub struct ForgeIssue {
     pub url: String,
 }
 
+/// Extra facts a trusted forge must verify before reporting an approval
+/// to an agent. A general status read supplies no such proof.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct ExpectedPull<'a> {
+    pub base: &'a str,
+    pub branch: &'a str,
+    pub sha: &'a str,
+}
+
 /// One provider selected through [`FORGE`].
 pub trait Forge: Send + Sync {
     /// Its name, for labels: `GitHub`.
@@ -405,9 +414,9 @@ pub trait Forge: Send + Sync {
     /// as `github`.
     fn id(&self) -> &ForgeId;
 
-    /// A trusted connection may read on behalf of an agent. Selecting a
+    /// Only a trusted connection can act on behalf of an agent. Selecting a
     /// provider for personal use alone grants no access to agent requests.
-    fn permits_agent_reads(&self) -> bool {
+    fn permits_agent_requests(&self) -> bool {
         false
     }
 
@@ -472,6 +481,7 @@ pub trait Forge: Send + Sync {
         &'a self,
         full_name: &'a str,
         number: u64,
+        expected: Option<ExpectedPull<'a>>,
     ) -> HostFuture<'a, anyhow::Result<PullStatus>>;
 
     /// Merges pull request `number` in `full_name`, guarded by

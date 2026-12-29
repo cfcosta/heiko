@@ -54,7 +54,7 @@ impl Host {
         let grant = self.github_grant(agent, &read.repo)?;
         let forge = self
             .forge()
-            .filter(|forge| forge.id().is_github() && forge.permits_agent_reads())
+            .filter(|forge| forge.id().is_github() && forge.permits_agent_requests())
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "Enable the built-in GitHub connection to read this repository"
@@ -88,7 +88,7 @@ impl Host {
             }
             Kind::Pull => {
                 let pull = forge
-                    .pull_status(repo, number)
+                    .pull_status(repo, number, None)
                     .await
                     .map_err(unavailable)?;
                 json!({

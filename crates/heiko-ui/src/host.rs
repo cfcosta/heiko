@@ -256,6 +256,7 @@ impl Drop for OwnedRuntime {
     }
 }
 
+mod agent_pull;
 pub(crate) mod attach;
 mod config;
 mod conversations;

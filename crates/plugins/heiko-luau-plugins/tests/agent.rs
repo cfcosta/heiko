@@ -96,6 +96,13 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
             assert_eq!(offers("agent_change"), inbox);
             assert_eq!(offers("github_pull"), inbox);
             assert_eq!(offers("github_issue"), inbox);
+            for tool in [
+                "github_prepare_pull",
+                "github_open_pull",
+                "github_merge_pull",
+            ] {
+                assert_eq!(offers(tool), inbox, "{tool}");
+            }
             assert_eq!(offers("issue_open"), !inbox);
             assert!(offers("issue_create"));
         }

@@ -497,6 +497,14 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
         conversations::Ask::GithubAccess { agent, done } => {
             let _ = done.send(host.github_access(agent));
         }
+        conversations::Ask::AgentPull { caller, request } => {
+            let job = host.job();
+            host.spawn(async move |host| {
+                let _job = job;
+                let result = host.agent_pull(&caller, request).await;
+                let _ = caller.done.send(result);
+            });
+        }
         conversations::Ask::Github { caller, read, done } => {
             reply(host, out, done, async move |host| {
                 host.github_read(caller, read).await

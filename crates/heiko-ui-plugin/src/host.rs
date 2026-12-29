@@ -565,6 +565,18 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { anyhow::bail!("GitHub is unavailable") })
     }
 
+    /// Prepare, open or merge a change belonging to this live Inbox.
+    /// Scheduled programs cannot construct this caller.
+    fn agent_pull(
+        &self,
+        _agent: crate::agents::AgentId,
+        _inbox: RunId,
+        _request: crate::agents::github::Pull,
+    ) -> crate::registry::HostFuture<'_, anyhow::Result<serde_json::Value>>
+    {
+        Box::pin(async { anyhow::bail!("Pull request access is unavailable") })
+    }
+
     fn agent_change(
         &self,
         _actor: crate::agents::Actor,

@@ -538,7 +538,7 @@ impl Forge for LuauForge {
         &self.fill.id
     }
 
-    fn permits_agent_reads(&self) -> bool {
+    fn permits_agent_requests(&self) -> bool {
         self.active.loaded.declaration.name == crate::names::GITHUB
             && self.registry.is_bundled(&self.active)
     }
@@ -649,13 +649,17 @@ impl Forge for LuauForge {
         &'a self,
         full_name: &'a str,
         number: u64,
+        expected: Option<heiko_ui_plugin::forge::ExpectedPull<'a>>,
     ) -> heiko_ui_plugin::registry::HostFuture<
         'a,
         anyhow::Result<heiko_ui_plugin::forge::PullStatus>,
     > {
         Box::pin(async move {
-            self.ask("pull_status", json!({"repo":full_name, "number":number}))
-                .await
+            let mut input = json!({"repo":full_name, "number":number});
+            if let Some(target) = expected {
+                input["expected"] = serde_json::to_value(target)?;
+            }
+            self.ask("pull_status", input).await
         })
     }
 

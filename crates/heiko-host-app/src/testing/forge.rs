@@ -125,6 +125,7 @@ pub struct FakeForge {
     fail_status: Mutex<HashMap<String, String>>,
     /// Optional pause gate for the next `pull_status` call (post-read).
     status_gate: Gate,
+    agent_review_gate: Gate,
     merge_gate: Gate,
     drop_reply: std::sync::atomic::AtomicBool,
     drop_merge_reply: std::sync::atomic::AtomicBool,
@@ -145,6 +146,7 @@ impl FakeForge {
             fail_merge: Mutex::default(),
             fail_status: Mutex::default(),
             status_gate: Gate::default(),
+            agent_review_gate: Gate::default(),
             merge_gate: Gate::default(),
             drop_reply: Default::default(),
             drop_merge_reply: Default::default(),
@@ -265,6 +267,11 @@ impl FakeForge {
         self.status_gate.hold()
     }
 
+    /// A background watcher must not release a merge preflight.
+    pub fn hold_agent_review(&self) -> Pause {
+        self.agent_review_gate.hold()
+    }
+
     pub fn lose_next_open_reply(&self) {
         self.drop_reply
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -380,7 +387,7 @@ impl Forge for FakeForge {
         &self.id
     }
 
-    fn permits_agent_reads(&self) -> bool {
+    fn permits_agent_requests(&self) -> bool {
         self.id.is_github()
     }
 
@@ -505,6 +512,7 @@ impl Forge for FakeForge {
         &'a self,
         full_name: &'a str,
         number: u64,
+        expected: Option<heiko_ui_plugin::forge::ExpectedPull<'a>>,
     ) -> HostFuture<'a, anyhow::Result<PullStatus>> {
         Box::pin(async move {
             self.token()?;
@@ -516,6 +524,14 @@ impl Forge for FakeForge {
             }
             let entry = self.find_pull_cloned(full_name, number)?;
             let head_sha = self.head_sha_on_disk(full_name, &entry.pull.head);
+            if let Some(target) = expected {
+                anyhow::ensure!(
+                    target.branch == entry.pull.head
+                        && target.base == entry.pull.base
+                        && target.sha == head_sha,
+                    "Pull request has been retargeted"
+                );
+            }
             let status = PullStatus {
                 state: entry.state,
                 head_sha,
@@ -523,6 +539,9 @@ impl Forge for FakeForge {
                 review: entry.review,
                 checks: entry.checks,
             };
+            if expected.is_some() {
+                self.agent_review_gate.wait().await;
+            }
             self.status_gate.wait().await;
             Ok(status)
         })
@@ -533,11 +552,14 @@ impl Forge for FakeForge {
         full_name: &'a str,
         number: u64,
         expected_head_sha: &'a str,
-        _method: MergeMethod,
+        method: MergeMethod,
     ) -> HostFuture<'a, anyhow::Result<String>> {
         Box::pin(async move {
             self.token()?;
-            self.ask(format!("merge_pull {full_name} #{number}"));
+            self.ask(format!(
+                "merge_pull {full_name} #{number} {}",
+                method.as_str()
+            ));
             self.merge_gate.wait().await;
             if let Some(msg) = self.fail_merge.lock().unwrap().remove(full_name)
             {

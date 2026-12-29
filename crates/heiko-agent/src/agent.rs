@@ -1180,6 +1180,11 @@ impl RunControl {
     pub fn cancel(&self) {
         self.cancel.cancel();
     }
+
+    /// True as soon as cancellation is requested, even during teardown.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
 }
 
 impl fmt::Debug for RunControl {
