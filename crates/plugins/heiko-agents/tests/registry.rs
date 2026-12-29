@@ -62,7 +62,7 @@ impl Fixture {
         let agents = Agents::at(
             home.to_owned(),
             home.to_owned(),
-            crate::common::SimpleHost::new(&home.join("config")),
+            crate::common::Host::new(&home.join("config")),
             Arc::new(FakeClock::new(1_000, 0)),
         )
         .await

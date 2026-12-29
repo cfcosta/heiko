@@ -31,12 +31,7 @@ fn morning_digest_still_accepts_work_after_restart() {
         "Check the report",
     ))
     .unwrap();
-    let owner = block_on_io(f.agents.overview())
-        .agents
-        .into_iter()
-        .find(|a| a.id == f.id())
-        .unwrap();
-    assert_eq!(owner.queued, 1);
+    assert_eq!(f.agent().queued, 1);
 }
 
 fn full_reminder_inbox() -> Fixture {

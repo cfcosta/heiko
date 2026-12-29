@@ -12,173 +12,14 @@
 
 use std::{
     path::Path,
-    sync::{
-        Arc,
-        Mutex,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
-use heiko_agents::{Agents, Settings, Trigger, clock::FakeClock, env::Env};
-use heiko_net::secrets::SecretStore;
-use heiko_ui_plugin::{
-    Conversations,
-    ResourceWatch,
-    WatchError,
-    registry::HostFuture,
-};
-use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use heiko_agents::{Agents, Settings, Trigger, clock::FakeClock};
 
-use crate::common::{self, Conversation, MONDAY_EIGHT};
-
+use crate::common::{self, Host, MONDAY_EIGHT, Server};
 const URI: &str = "ci://heiko-agent/main";
-
-/// The server `ci`: what its resource holds, and its watches.
-struct Server {
-    /// It says when its resources change.
-    subscribes: std::sync::atomic::AtomicBool,
-    /// Its connection changed: a watch it refused may be tried again.
-    reconnected: tokio::sync::Notify,
-    build: Mutex<String>,
-    watchers: Mutex<Vec<mpsc::UnboundedSender<()>>>,
-    /// Watches held now.
-    watching: Arc<AtomicUsize>,
-    /// Where it was asked from, each watch.
-    asked: Mutex<Vec<(heiko_agents::AgentId, String, String)>>,
-}
-
-impl Server {
-    fn new(subscribes: bool) -> Arc<Self> {
-        Arc::new(Self {
-            subscribes: std::sync::atomic::AtomicBool::new(subscribes),
-            reconnected: tokio::sync::Notify::new(),
-            build: Mutex::new("green".into()),
-            watchers: Mutex::default(),
-            watching: Arc::default(),
-            asked: Mutex::default(),
-        })
-    }
-
-    /// Sets what the resource holds, and says it changed, though it
-    /// may be what it held.
-    fn set(&self, build: &str) {
-        build.clone_into(&mut self.build.lock().unwrap());
-        self.watchers
-            .lock()
-            .unwrap()
-            .retain(|watcher| watcher.send(()).is_ok());
-    }
-
-    /// Ends every watch, as a connection that drops does.
-    fn drop_connection(&self) {
-        self.watchers.lock().unwrap().clear();
-    }
-}
-
-/// Counts a watch held until it drops.
-struct Held(Arc<AtomicUsize>);
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-struct Host {
-    conversation: Arc<Conversation>,
-    secrets: SecretStore,
-    server: Arc<Server>,
-}
-
-impl Env for Host {
-    fn refresh(&self) {}
-
-    fn used_since(
-        &self,
-        _agent: heiko_agents::AgentId,
-        _since: i64,
-    ) -> HostFuture<'_, anyhow::Result<u64>> {
-        Box::pin(async { Ok(0) })
-    }
-
-    fn conversations(&self) -> Option<Arc<dyn Conversations>> {
-        Some(self.conversation.clone())
-    }
-
-    fn luau_packages(
-        &self,
-    ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
-        common::default_luau_packages()
-    }
-
-    fn secrets(&self, agent: heiko_ui_plugin::agents::AgentId) -> SecretStore {
-        common::agent_secrets(&self.secrets, agent)
-    }
-
-    fn call_tool<'a>(
-        &'a self,
-        _access: &'a heiko_ui_plugin::agents::ServerAccess,
-        _name: &'a str,
-        _args: Value,
-    ) -> HostFuture<'a, Result<Value, String>> {
-        Box::pin(async { Err("no tools here".into()) })
-    }
-
-    fn watch_resource<'a>(
-        &'a self,
-        access: &'a heiko_ui_plugin::agents::ServerAccess,
-        server: &'a str,
-        uri: &'a str,
-    ) -> HostFuture<'a, Result<ResourceWatch, WatchError>> {
-        Box::pin(async move {
-            self.server.asked.lock().unwrap().push((
-                access.agent,
-                server.to_owned(),
-                uri.to_owned(),
-            ));
-            if !self.server.subscribes.load(Ordering::SeqCst) {
-                return Err(WatchError::Unsupported(
-                    "MCP server ci does not say when a resource changes: a \
-                     poll can read it instead"
-                        .into(),
-                ));
-            }
-            let (sender, updates) = mpsc::unbounded_channel();
-            self.server.watchers.lock().unwrap().push(sender);
-            self.server.watching.fetch_add(1, Ordering::SeqCst);
-            Ok(ResourceWatch::new(
-                updates,
-                Held(self.server.watching.clone()),
-            ))
-        })
-    }
-
-    fn server_changed<'a>(
-        &'a self,
-        _access: &'a heiko_ui_plugin::agents::ServerAccess,
-        _server: &'a str,
-    ) -> HostFuture<'a, ()> {
-        Box::pin(self.server.reconnected.notified())
-    }
-
-    fn read_resource<'a>(
-        &'a self,
-        _access: &'a heiko_ui_plugin::agents::ServerAccess,
-        _server: &'a str,
-        uri: &'a str,
-    ) -> HostFuture<'a, Result<Value, String>> {
-        let build = self.server.build.lock().unwrap().clone();
-        Box::pin(async move {
-            Ok(json!({ "contents": [{
-                "uri": uri,
-                "mimeType": "application/json",
-                "text": json!({ "build": build }).to_string(),
-            }] }))
-        })
-    }
-}
 
 /// The agent `watch`, watching `ci`'s resource as `status`.
 const AGENT: &str = r#"
@@ -198,11 +39,7 @@ struct Fixture {
 impl Fixture {
     async fn new(server: Arc<Server>) -> Self {
         let home = tempfile::tempdir().unwrap();
-        let host = Arc::new(Host {
-            conversation: Arc::default(),
-            secrets: SecretStore::in_dir(&home.path().join("config")),
-            server,
-        });
+        let host = Host::with_server(&home.path().join("config"), server);
         let agents = Self::agents(home.path(), &host).await;
         common::register_with(
             &agents,
@@ -239,21 +76,39 @@ impl Fixture {
 
     /// The events every turn heard so far, by id, and their data.
     fn heard(&self) -> Vec<(String, String)> {
-        self.host.conversation.heard_ids()
+        self.host
+            .conversation
+            .turns
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|turn| crate::message::events(&turn.input))
+            .map(|(event, data)| (event.id.clone(), data.to_owned()))
+            .collect()
     }
 
     async fn trigger(&self) -> Option<Trigger> {
-        common::find_trigger(&self.agents, "status").await
+        self.agents.overview().await.agents[0]
+            .triggers
+            .iter()
+            .find(|t| t.name == "status")
+            .cloned()
     }
 
     /// Ticks until `done` holds, for at most ten seconds.
     async fn until<F: Future<Output = bool>>(
         &self,
         what: &str,
-        done: impl FnMut() -> F,
+        mut done: impl FnMut() -> F,
     ) {
-        common::tick_until(&self.agents, &self.host.conversation, what, done)
-            .await;
+        for _ in 0..500 {
+            self.agents.tick().await;
+            if done().await {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("never: {what}; heard {:?}", self.heard());
     }
 
     /// Ticks a few times more: what would fire has.

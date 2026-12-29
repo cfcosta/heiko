@@ -15,6 +15,7 @@ use heiko_agents::{
     Settings,
     Status,
     clock::FakeClock,
+    env::Env,
     event::{Batch, Event, Kind},
 };
 use heiko_testing::block_on_io;
@@ -29,7 +30,7 @@ use heiko_ui_plugin::{
 use serde_json::{Value, json};
 
 use crate::{
-    common::{self, MONDAY_EIGHT as NOW, SimpleHost},
+    common::{self, Host, MONDAY_EIGHT as NOW},
     message::events,
 };
 
@@ -50,7 +51,7 @@ return heiko.agent { triggers = { morning = { at = "09:00" } },
 struct Fixture {
     home: tempfile::TempDir,
     clock: Arc<FakeClock>,
-    host: Arc<SimpleHost>,
+    host: Arc<Host>,
     agents: Agents,
 }
 
@@ -60,7 +61,7 @@ impl Fixture {
     fn new() -> Self {
         let home = tempfile::tempdir().unwrap();
         let clock = Arc::new(FakeClock::new(NOW, 0));
-        let host = SimpleHost::new(&home.path().join("config"));
+        let host = Host::new(&home.path().join("config"));
         let agents = block_on_io(Agents::at(
             home.path().to_owned(),
             home.path().join("state"),
@@ -73,7 +74,7 @@ impl Fixture {
                 &agents,
                 name,
                 source,
-                host.settings.clone(),
+                Settings::default(),
             ));
         }
         Self {
@@ -380,11 +381,7 @@ fn a_message_reaches_an_agent_that_hears_them_and_no_other() {
 fn a_message_spends_the_receivers_day() {
     let f = Fixture::new();
     // triage used its million tokens today.
-    f.host
-        .used
-        .lock()
-        .unwrap()
-        .insert(f.id("triage"), 1_500_000);
+    f.host.charge(f.id("triage"), NOW, 1_500_000);
     block_on_io(f.agents.send(
         Actor::direct(f.id("digest")),
         "triage",
@@ -395,6 +392,7 @@ fn a_message_spends_the_receivers_day() {
     let triage = f.agent("triage");
     assert_eq!(triage.status, Status::AtCap);
     assert_eq!(triage.queued, 1);
+    assert_eq!(f.agent("digest").used_today, 0);
 }
 
 /// No prompt text carries authority, even when it looks like a batch,
@@ -709,9 +707,7 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
         assert_eq!(reused.id, new.id);
         assert_eq!(reused.queued, 0);
         assert!(reused.scheduled.is_empty());
-        let keys = |id: heiko_agents::AgentId| {
-            common::agent_secrets(&f.host.secrets, id)
-        };
+        let keys = |id: heiko_agents::AgentId| f.host.secrets(id);
         assert_eq!(
             keys(original.id)
                 .read()

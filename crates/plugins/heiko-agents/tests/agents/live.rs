@@ -33,7 +33,7 @@ use heiko_ui_plugin::{
 use serde_json::Value;
 
 use super::{local_plugin, local_registry};
-use crate::common::SimpleHost;
+use crate::common::Host;
 
 const TIMEOUT: Duration = Duration::from_secs(300);
 const REQUEST: &str = "Build me a Customers app for companies I work with. \
@@ -119,7 +119,7 @@ fn build_an_app() {
         Agents::at(
             root.to_owned(),
             root.join("state"),
-            SimpleHost::new(&root.join("config")),
+            Host::new(&root.join("config")),
             Arc::new(SystemClock),
         )
     };

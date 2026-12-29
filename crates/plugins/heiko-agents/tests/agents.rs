@@ -9,20 +9,14 @@
 )]
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     path::Path,
-    sync::{
-        Arc,
-        Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
+    sync::{Arc, atomic::Ordering},
 };
 
 use heiko_agents::{Act, Agents, Settings, Status, clock::FakeClock, env::Env};
-use heiko_net::secrets::SecretStore;
 use heiko_testing::block_on_io;
 use heiko_ui_plugin::{
-    Conversations,
     Turn,
     agents::{
         Actor,
@@ -30,13 +24,11 @@ use heiko_ui_plugin::{
         github,
         work::{Checkout, CheckoutResult, CheckoutStatus},
     },
-    forge::RepositoryName,
-    registry::HostFuture,
 };
 use serde_json::{Value, json};
 
 use crate::{
-    common::{self, MONDAY_EIGHT},
+    common::{self, Delay, Host, MONDAY_EIGHT},
     message::events,
 };
 
@@ -55,303 +47,6 @@ return heiko.agent { triggers = {
 }
 "#;
 
-#[derive(Default)]
-struct Delay {
-    entered: tokio::sync::Notify,
-    peer_started: tokio::sync::Notify,
-    resume: tokio::sync::Notify,
-    attempts: AtomicUsize,
-}
-
-#[derive(Default)]
-struct Github {
-    grants: Vec<RepositoryName>,
-    checks: usize,
-    reads: Vec<github::Read>,
-    answer: Value,
-}
-
-#[derive(Default)]
-struct Conversation {
-    github: Mutex<Github>,
-    delay: std::sync::OnceLock<Delay>,
-    running: AtomicBool,
-    refuse: AtomicBool,
-    lose_reply: AtomicBool,
-    attempts: AtomicUsize,
-    gone: AtomicBool,
-    /// The agent's chat cannot be had, as when its repository is gone.
-    no_chat: AtomicBool,
-    primary: std::sync::OnceLock<heiko_agents::AgentId>,
-    checkouts: Mutex<VecDeque<(Checkout, anyhow::Result<CheckoutStatus>)>>,
-    turns: Mutex<Vec<Turn>>,
-    messages: Mutex<
-        Vec<(heiko_ui_plugin::OwnerId, heiko_agent::tool::RunId, String)>,
-    >,
-}
-
-impl Conversations for Conversation {
-    fn github_access(
-        &self,
-        agent: heiko_agents::AgentId,
-    ) -> HostFuture<'_, anyhow::Result<Vec<RepositoryName>>> {
-        assert_eq!(self.primary.get(), Some(&agent));
-        let mut forge = self.github.lock().unwrap();
-        forge.checks += 1;
-        let grants = forge.grants.clone();
-        Box::pin(async move { Ok(grants) })
-    }
-
-    fn github(
-        &self,
-        caller: github::Caller,
-        read: github::Read,
-    ) -> HostFuture<'_, anyhow::Result<Value>> {
-        assert_eq!(
-            caller,
-            github::Caller::Program(*self.primary.get().unwrap())
-        );
-        let mut forge = self.github.lock().unwrap();
-        let allowed = forge.grants.contains(&read.repo);
-        forge.reads.push(read);
-        let answer = forge.answer.clone();
-        Box::pin(async move {
-            anyhow::ensure!(allowed, "GitHub read revoked");
-            Ok(answer)
-        })
-    }
-
-    fn checkout_status<'a>(
-        &'a self,
-        agent: heiko_agents::AgentId,
-        work: &'a Checkout,
-    ) -> HostFuture<'a, anyhow::Result<CheckoutStatus>> {
-        assert_eq!(self.primary.get(), Some(&agent));
-        let (expected, status) = self
-            .checkouts
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("unexpected checkout watch");
-        assert_eq!(work, &expected);
-        Box::pin(async move { status })
-    }
-
-    fn steer(
-        &self,
-        owner: heiko_ui_plugin::OwnerId,
-        run: heiko_agent::tool::RunId,
-        prompt: heiko_agent::agent::Prompt,
-    ) -> HostFuture<'_, anyhow::Result<()>> {
-        assert!(matches!(
-            prompt.source(),
-            heiko_ai::message::InputSource::Person
-        ));
-        let text = prompt.text;
-        self.messages.lock().unwrap().push((owner, run, text));
-        Box::pin(async { Ok(()) })
-    }
-
-    fn chat(
-        &self,
-        repo: heiko_agents::AgentId,
-        _run: Option<&str>,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
-        let chat = if self.primary.get() == Some(&repo) {
-            "chat-of-greet"
-        } else {
-            "chat-of-zeta"
-        }
-        .to_owned();
-        let gone = self.no_chat.load(Ordering::SeqCst);
-        Box::pin(async move {
-            if gone {
-                anyhow::bail!("no chat for {chat}");
-            }
-            Ok(chat)
-        })
-    }
-
-    fn running(&self, _run: &str) -> bool {
-        self.running.load(Ordering::SeqCst)
-    }
-
-    fn received<'a>(
-        &'a self,
-        agent: heiko_agents::AgentId,
-        run: &'a str,
-        request: heiko_ui_plugin::host::RequestId,
-    ) -> HostFuture<'a, anyhow::Result<bool>> {
-        let received = self.turns.lock().unwrap().iter().any(|t| {
-            t.actor.id == agent && t.run == run && t.request == request
-        });
-        Box::pin(async move { Ok(received) })
-    }
-
-    fn turn(
-        &self,
-        turn: Turn,
-    ) -> HostFuture<'_, anyhow::Result<heiko_ui_plugin::Waking>> {
-        self.attempts.fetch_add(1, Ordering::SeqCst);
-        if let Some(delay) = self.delay.get() {
-            if turn.run == "chat-of-greet" {
-                return Box::pin(async move {
-                    delay.attempts.fetch_add(1, Ordering::SeqCst);
-                    delay.entered.notify_one();
-                    delay.resume.notified().await;
-                    self.turns.lock().unwrap().push(turn);
-                    Ok(heiko_ui_plugin::Waking::Started)
-                });
-            }
-            delay.peer_started.notify_one();
-        }
-        Box::pin(async move {
-            use heiko_ui_plugin::Waking;
-            if self.no_chat.load(Ordering::SeqCst)
-                || self.refuse.load(Ordering::SeqCst)
-            {
-                anyhow::bail!("the run is unavailable");
-            }
-            let mut turns = self.turns.lock().unwrap();
-            if let Some(accepted) = turns
-                .iter()
-                .find(|t| t.run == turn.run && t.request == turn.request)
-            {
-                assert_eq!(
-                    accepted.input, turn.input,
-                    "a retry changed its batch"
-                );
-                return Ok(Waking::Started);
-            }
-            if self.gone.load(Ordering::SeqCst) {
-                return Ok(Waking::Gone);
-            }
-            turns.push(turn);
-            if self.lose_reply.swap(false, Ordering::SeqCst) {
-                anyhow::bail!("host closed after accepting the input");
-            }
-            Ok(Waking::Started)
-        })
-    }
-}
-
-#[derive(Default)]
-struct Host {
-    defaults: Mutex<Settings>,
-    conversation: Arc<Conversation>,
-    secrets: std::sync::OnceLock<SecretStore>,
-    /// What the agent's repository was charged, and when.
-    charges: Mutex<Vec<(i64, u64)>>,
-    usage_unavailable: AtomicBool,
-    counts: AtomicUsize,
-    /// What each tool answers next, in turn; none is a failure.
-    answers: Mutex<BTreeMap<String, VecDeque<Result<Value, String>>>>,
-    delay_next_call: Mutex<Option<Arc<Delay>>>,
-    tracker:
-        std::sync::OnceLock<Arc<dyn heiko_ui_plugin::agents::work::Tracker>>,
-    /// The tools called outside a run: where, which, with what.
-    called: Mutex<Vec<(heiko_agents::AgentId, String, Value)>>,
-    /// The artifact grants stored, by run.
-    grants: Mutex<Vec<(String, Value)>>,
-}
-
-impl Host {
-    fn answer(&self, tool: &str, answer: Result<Value, String>) {
-        self.answers
-            .lock()
-            .unwrap()
-            .entry(tool.to_owned())
-            .or_default()
-            .push_back(answer);
-    }
-}
-
-impl Env for Host {
-    fn tracker(&self) -> Option<&dyn heiko_ui_plugin::agents::work::Tracker> {
-        self.tracker.get().map(AsRef::as_ref)
-    }
-
-    fn defaults(&self) -> Settings {
-        self.defaults.lock().unwrap().clone()
-    }
-    fn refresh(&self) {}
-
-    fn used_since(
-        &self,
-        _agent: heiko_agents::AgentId,
-        since: i64,
-    ) -> HostFuture<'_, anyhow::Result<u64>> {
-        self.counts.fetch_add(1, Ordering::SeqCst);
-        if self.usage_unavailable.load(Ordering::SeqCst) {
-            return Box::pin(async { anyhow::bail!("meter offline") });
-        }
-        let used = self
-            .charges
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(at, _)| *at >= since)
-            .map(|(_, tokens)| tokens)
-            .sum();
-        Box::pin(async move { Ok(used) })
-    }
-
-    fn conversations(&self) -> Option<Arc<dyn Conversations>> {
-        Some(self.conversation.clone())
-    }
-
-    fn luau_packages(
-        &self,
-    ) -> Option<Arc<dyn heiko_ui_plugin::luau::LuauPackages>> {
-        common::default_luau_packages()
-    }
-
-    fn grant<'a>(
-        &'a self,
-        run: &'a str,
-        grant: heiko_tools::artifact_grant::ArtifactGrant,
-    ) -> HostFuture<'a, anyhow::Result<()>> {
-        let record = serde_json::to_value(
-            heiko_tools::artifact_grant::ArtifactRecord::ArtifactGrant(grant),
-        )
-        .expect("artifact grant serializes");
-        self.grants.lock().unwrap().push((run.to_owned(), record));
-        Box::pin(async { Ok(()) })
-    }
-
-    fn secrets(&self, agent: heiko_ui_plugin::agents::AgentId) -> SecretStore {
-        let store = self.secrets.get().expect("the fixture sets it").clone();
-        common::agent_secrets(&store, agent)
-    }
-
-    fn call_tool<'a>(
-        &'a self,
-        access: &'a heiko_ui_plugin::agents::ServerAccess,
-        name: &'a str,
-        args: Value,
-    ) -> HostFuture<'a, Result<Value, String>> {
-        self.called
-            .lock()
-            .unwrap()
-            .push((access.agent, name.to_owned(), args));
-        let answer = self
-            .answers
-            .lock()
-            .unwrap()
-            .get_mut(name)
-            .and_then(VecDeque::pop_front)
-            .unwrap_or_else(|| Err(format!("{name} has no answer")));
-        let pause = self.delay_next_call.lock().unwrap().take();
-        Box::pin(async move {
-            if let Some(pause) = pause {
-                pause.entered.notify_one();
-                pause.resume.notified().await;
-            }
-            answer
-        })
-    }
-}
-
 struct Fixture {
     _home: tempfile::TempDir,
     clock: Arc<FakeClock>,
@@ -369,10 +64,7 @@ impl Fixture {
     fn with(source: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
         let clock = Arc::new(FakeClock::new(MONDAY_EIGHT, 0));
-        let host = Arc::new(Host::default());
-        host.secrets
-            .set(SecretStore::in_dir(&home.path().join("config")))
-            .unwrap();
+        let host = Host::new(&home.path().join("config"));
         let agents = open(home.path(), &clock, &host);
         let id = block_on_io(common::register(
             &agents,
@@ -427,7 +119,11 @@ impl Fixture {
     }
 
     fn agent(&self) -> heiko_agents::Agent {
-        block_on_io(self.agents.overview()).agents[0].clone()
+        block_on_io(self.agents.overview())
+            .agents
+            .into_iter()
+            .find(|a| a.id == self.id())
+            .unwrap()
     }
 
     fn allow_more(&self) -> Act {
@@ -439,7 +135,7 @@ impl Fixture {
     }
 
     fn id(&self) -> heiko_agents::AgentId {
-        self.agents.identity("greet").unwrap().id
+        *self.host.conversation.primary.get().unwrap()
     }
     fn configure(&self, settings: Settings) {
         block_on_io(
@@ -506,7 +202,7 @@ fn a_schedule_fires_and_its_turn_hears_it_after_the_window() {
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].actor, Actor::direct(f.id()));
-    assert_eq!(turns[0].run, "chat-of-greet");
+    assert_eq!(turns[0].run, format!("chat-of-{}", f.id()));
     assert_eq!(turns[0].model, heiko_agents::default_model());
     assert_eq!(turns[0].effort, heiko_agents::ReasoningEffort::Low);
     let due = (MONDAY_EIGHT + 3600).to_string();
@@ -573,7 +269,8 @@ fn a_message_from_an_app_reuses_the_agents_chat_and_never_wakes_a_peer() {
                 .is_none()
         );
     }
-    let chat = "chat-of-greet";
+    let chat = format!("chat-of-{}", f.id());
+    let chat = chat.as_str();
     assert_eq!(f.agent().chat.as_deref(), Some(chat));
     let sent = f.host.conversation.messages.lock().unwrap();
     let expected = ["Add follow-ups", "And a way to export them"].map(|text| {
@@ -686,13 +383,7 @@ fn a_stored_receipt_can_clear_the_inbox_while_turns_are_blocked() {
         |f| {
             block_on_io(f.agents.act(Act::Pause { agent: f.id() })).unwrap();
         },
-        |f| {
-            f.host
-                .charges
-                .lock()
-                .unwrap()
-                .push((MONDAY_EIGHT, 1_250_000))
-        },
+        |f| f.host.charge(f.id(), MONDAY_EIGHT, 1_250_000),
         |f| f.host.usage_unavailable.store(true, Ordering::SeqCst),
         |f| f.host.conversation.running.store(true, Ordering::SeqCst),
     ];
@@ -864,7 +555,7 @@ fn change_admission_checks_saved_pause_and_fresh_usage_against_the_local_cap() {
 
     block_on_io(f.agents.act(Act::Resume { agent })).unwrap();
     let charge = |tokens| {
-        f.host.charges.lock().unwrap().push((MONDAY_EIGHT, tokens));
+        f.host.charge(f.id(), MONDAY_EIGHT, tokens);
     };
     charge(249_999);
     admit("first").unwrap();
@@ -883,18 +574,10 @@ fn change_admission_checks_saved_pause_and_fresh_usage_against_the_local_cap() {
 fn at_its_cap_it_waits_until_the_person_allows_more() {
     let f = Fixture::new();
     // What it used before the day began does not count.
-    f.host
-        .charges
-        .lock()
-        .unwrap()
-        .push((MONDAY_EIGHT - 9 * 3600, 4_000_000));
+    f.host.charge(f.id(), MONDAY_EIGHT - 9 * 3600, 4_000_000);
     f.tick();
     assert_eq!(f.agent().used_today, 0);
-    f.host
-        .charges
-        .lock()
-        .unwrap()
-        .push((MONDAY_EIGHT, 1_250_000));
+    f.host.charge(f.id(), MONDAY_EIGHT, 1_250_000);
     f.command("ada");
     f.clock.advance(30);
     f.tick();
@@ -1419,16 +1102,16 @@ fn data_too_large_for_a_message_is_kept_as_an_artifact() {
     // `artifact_read` folds.
     let grants = f.host.grants.lock().unwrap().clone();
     assert_eq!(grants.len(), 1);
-    assert_eq!(grants[0].0, "chat-of-greet");
+    assert_eq!(grants[0].0, format!("chat-of-{}", f.id()));
     let folded =
         heiko_tools::artifact_grant::fold_grants(&[grants[0].1.clone()])
             .unwrap();
     let grant = &folded[&id];
-    assert_eq!(grant.owner_run_id, "chat-of-greet");
+    assert_eq!(grant.owner_run_id, format!("chat-of-{}", f.id()));
     // The bytes are the event's data, whole.
     let whole = json!({ "args": long, "from": "run-1" }).to_string();
     assert_eq!(grant.artifact.size_bytes(), whole.len() as u64);
-    let objects = heiko_agent::tool::RunId("chat-of-greet".into())
+    let objects = heiko_agent::tool::RunId(turns[0].run.clone().into())
         .artifact_dir(f._home.path());
     assert!(objects.exists(), "{}", objects.display());
 }
@@ -2259,7 +1942,7 @@ fn blocked_work_uses_display_ttl_but_a_start_always_counts_again() {
     f.command("cmd-1");
     f.tick();
     assert_eq!(f.agent().status, Status::Waiting);
-    f.host.charges.lock().unwrap().push((MONDAY_EIGHT, 1_000));
+    f.host.charge(f.id(), MONDAY_EIGHT, 1_000);
     let counts = || f.host.counts.load(Ordering::SeqCst);
     f.clock.advance(9);
     f.tick();
@@ -2414,12 +2097,7 @@ impl AgentsLifecycleMachine {
         let tokens =
             tc.draw(hegel::generators::sampled_from(vec![200u64, 500, 1_000]));
         let now = self.now();
-        self.fixture
-            .host
-            .charges
-            .lock()
-            .unwrap()
-            .push((now, tokens));
+        self.fixture.host.charge(self.fixture.id(), now, tokens);
         self.charged_today += tokens;
     }
 
@@ -2648,9 +2326,9 @@ fn a_stalled_turn_leaves_peers_free_across_clock_ticks() {
             assert_eq!(
                 f.turns()
                     .iter()
-                    .map(|turn| turn.run.as_str())
+                    .map(|turn| turn.actor.id)
                     .collect::<Vec<_>>(),
-                ["chat-of-zeta", "chat-of-zeta"]
+                [f.agents.identity("zeta").unwrap().id; 2]
             );
             delay.resume.notify_one();
         };
@@ -2853,11 +2531,7 @@ fn extending_a_zero_or_overflowing_allowance_cannot_create_a_grant() {
 fn rollover_expires_a_usage_sample_even_if_it_is_one_second_old() {
     let f = Fixture::with(COMMAND_ONLY);
     let midnight = MONDAY_EIGHT + 16 * 3600;
-    f.host
-        .charges
-        .lock()
-        .unwrap()
-        .push((midnight - 2, 1_000_000));
+    f.host.charge(f.id(), midnight - 2, 1_000_000);
     f.clock.set(midnight - 1);
     f.tick();
     assert_eq!(f.agent().status, Status::AtCap);
