@@ -150,15 +150,10 @@ local function dispatch(payload: DispatchPayload): heiko.Action
 	return (payload :: unknown) :: heiko.Action
 end
 
--- The card of the call `call_id` among a view's cards, when the view is
--- there and has one.
-local function find_card<C>(view: { cards: { C } }?, call_id: string): C?
-	if view == nil then
-		return nil
-	end
-	for _, card in view.cards do
-		local entry = (card :: unknown) :: CallCard
-		if entry.call_id == call_id then
+local function find_card<C>(cards: { read [number]: C & CallCard }?, call_id: string): C?
+	if not cards then return nil end
+	for _, card in cards do
+		if card.call_id == call_id then
 			return card
 		end
 	end

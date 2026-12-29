@@ -4,7 +4,20 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-local function format_diff_stat(edit: heiko.ToolEditCard): string
+type ToolEditCard = {
+	call_id: string, tool: "edit" | "write", resource_id: string, display_path: string, root_label: string,
+	added: number, removed: number, created: boolean, diff_slot: string?, unavailable: string?, can_open: boolean,
+}
+type ToolArtifactRow = {
+	artifact_id: string, title: string, meta: string, kind: "text" | "image" | "binary" | "unavailable",
+	preview_text: string?, preview_offset: number, next_offset: number?, image_slot: string?,
+	error: string?, selected: boolean, can_open: boolean,
+}
+type ToolArtifacts = {
+	edits: { ToolEditCard }, artifact_count: number, artifacts: { ToolArtifactRow }, grant_error: string?,
+}
+
+local function format_diff_stat(edit: ToolEditCard): string
 	if edit.created then
 		return string.format("new +%d", edit.added)
 	end
@@ -12,7 +25,7 @@ local function format_diff_stat(edit: heiko.ToolEditCard): string
 end
 
 local function render_edit_card(
-	edit: heiko.ToolEditCard,
+	edit: ToolEditCard,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
@@ -67,7 +80,7 @@ local function render_edit_card(
 	return kit.stack(sections, "small")
 end
 
-local function find_edit(view: heiko.ToolArtifacts?, call_id: string): heiko.ToolEditCard?
+local function find_edit(view: ToolArtifacts?, call_id: string): ToolEditCard?
 	if view == nil then
 		return nil
 	end
@@ -80,7 +93,7 @@ local function find_edit(view: heiko.ToolArtifacts?, call_id: string): heiko.Too
 end
 
 local function render_artifact_row(
-	row: heiko.ToolArtifactRow,
+	row: ToolArtifactRow,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
@@ -181,7 +194,7 @@ local function render_artifact_row(
 end
 
 local function render_inspector(
-	view: heiko.ToolArtifacts,
+	view: ToolArtifacts,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
@@ -217,7 +230,7 @@ local function render_inspector(
 end
 
 local function render(
-	view: heiko.ToolArtifacts,
+	view: ToolArtifacts,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece

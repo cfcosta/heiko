@@ -4,7 +4,25 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-local function change_kind_tone(kind: heiko.VcsChangeKind): "good" | "info" | "bad"
+type VcsChangeKind = "added" | "removed" | "modified"
+type VcsFileRow = {
+	file_id: string, path: string, kind: VcsChangeKind, added: number, removed: number,
+	conflicted: boolean, binary: boolean, metadata: string?, expanded: boolean, diff_slot: string?, empty_note: string?,
+}
+type VcsChangeRow = {
+	change_id: string, short_id: string, commit_id: string, first_line: string, description: string,
+	working_copy: boolean, conflict: boolean, divergent: boolean, empty: boolean,
+	bookmarks: { string }, state: { string }, selected: boolean,
+}
+type VcsCard = {
+	call_id: string, tool: string, kind: "status" | "diff" | "show" | "log" | "commit" | "confirm" | "fallback",
+	subject: string, receipt: { string }, warning: string?, files: { VcsFileRow }, more_files: number,
+	truncated: boolean, too_large: { { path: string, summary: string } }, changes: { VcsChangeRow },
+	more_changes: boolean, author: string?, parents: { string }, fallback_note: string?,
+}
+export type View = { cards: { VcsCard } }
+
+local function change_kind_tone(kind: VcsChangeKind): "good" | "info" | "bad"
 	if kind == "added" then
 		return "good"
 	elseif kind == "removed" then
@@ -13,7 +31,7 @@ local function change_kind_tone(kind: heiko.VcsChangeKind): "good" | "info" | "b
 	return "info"
 end
 
-local function file_stat_text(file: heiko.VcsFileRow): string
+local function file_stat_text(file: VcsFileRow): string
 	if file.binary then
 		return "binary"
 	end
@@ -24,8 +42,8 @@ local function file_stat_text(file: heiko.VcsFileRow): string
 end
 
 local function render_file_row(
-	card: heiko.VcsCard,
-	file: heiko.VcsFileRow,
+	card: VcsCard,
+	file: VcsFileRow,
 	interactive: boolean,
 	compact: boolean,
 	children: heiko.RootChildren
@@ -99,7 +117,7 @@ local function render_file_row(
 	return kit.stack(row_items, "small")
 end
 
-local function render_change_detail(change: heiko.VcsChangeRow): heiko.Piece
+local function render_change_detail(change: VcsChangeRow): heiko.Piece
 	local function field(name: string, value: string, tone: kit.Tone?): heiko.Piece
 		return kit.row({
 			kit.caption(name),
@@ -121,8 +139,8 @@ local function render_change_detail(change: heiko.VcsChangeRow): heiko.Piece
 end
 
 local function render_log_change(
-	card: heiko.VcsCard,
-	change: heiko.VcsChangeRow,
+	card: VcsCard,
+	change: VcsChangeRow,
 	compact: boolean
 ): heiko.Piece
 	local left_parts: { heiko.Piece } = {
@@ -172,7 +190,7 @@ local function render_log_change(
 end
 
 local function render_card(
-	card: heiko.VcsCard,
+	card: VcsCard,
 	compact: boolean,
 	children: heiko.RootChildren
 ): heiko.Piece

@@ -4,6 +4,15 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
+type OutputsReadRow = {
+	key: string, run: string, path: string, display_name: string, safe_note: string?, size_bytes: number,
+	version: number, saved: { kind: "unsaved" } | { kind: "saved", label: string },
+}
+type OutputsRead = {
+	revision: string, phase: "loading" | "denied" | "ready" | "cached", stale: boolean, page: number,
+	has_more: boolean, selected_key: string?, items: { OutputsReadRow },
+}
+
 local function format_size(bytes: number): string
 	if bytes < 1000 then
 		return string.format("%d B", bytes)
@@ -14,8 +23,8 @@ local function format_size(bytes: number): string
 end
 
 local function render_row(
-	row: heiko.OutputsReadRow,
-	view: heiko.OutputsRead,
+	row: OutputsReadRow,
+	view: OutputsRead,
 	compact: boolean
 ): heiko.Piece
 	local select_btn = ui.style(
@@ -58,12 +67,12 @@ local function render_row(
 end
 
 local function render(
-	view: heiko.OutputsRead,
+	view: OutputsRead,
 	window: heiko.Window,
 	_nav: heiko.Navigation
 ): heiko.Piece
-	local state_view = (window :: any).state and (window :: any).state.outputs_read
-	local active_view: heiko.OutputsRead = if state_view ~= nil then state_view else view
+	local state_view = window.state.outputs_read
+	local active_view: OutputsRead = if state_view ~= nil then state_view else view
 	local compact = window.viewport.width < 720
 	local badges: { heiko.Piece }? = if active_view.stale or active_view.phase == "cached"
 		then { ui.badge("Offline · showing cached outputs", false) }

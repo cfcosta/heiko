@@ -9,7 +9,15 @@ local tool_artifacts = require("./tool-artifacts")
 local vcs_cards = require("./vcs-cards")
 local codemode_card = require("./codemode-card")
 
-local function render_fallback(fallback: any): heiko.Piece
+type Fallback = { args: string?, output: string?, output_is_error: boolean, error: string? }
+export type ToolRow = {
+	id: string, call_id: string, tool: string, subject: string, receipt: string, mark: string, expanded: boolean,
+	has_body: boolean, always_open: boolean, mark_slot: string, receipt_slot: string?, body_slot: string?,
+	action_slot: string?, badge_slots: { string }, card_body_slots: { string }, stat_slots: { string },
+	fallback: Fallback?,
+}
+
+local function render_fallback(fallback: Fallback): heiko.Piece
 	local sections: { heiko.Piece } = {}
 	if type(fallback.args) == "string" and #fallback.args > 0 then
 		table.insert(sections, kit.caption("Arguments"))
@@ -29,41 +37,39 @@ local function render_fallback(fallback: any): heiko.Piece
 end
 
 local function render_row(
-	row: any,
+	row: ToolRow,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren,
 	window: heiko.Window
 ): heiko.Piece
-	local state: any = window.state
-	local artifacts_view: any = state.tool_artifacts
-	if artifacts_view ~= nil then
-		local edit = tool_artifacts.find_edit(artifacts_view, row.call_id)
-		if edit ~= nil then
-			return tool_artifacts.render_edit_card(edit, nav, children)
-		end
+	local state = window.state
+	local edit = tool_artifacts.find_edit(state.tool_artifacts, row.call_id)
+	if edit then
+		return tool_artifacts.render_edit_card(edit, nav, children)
 	end
-	local vcs = kit.find_card(state.vcs_cards, row.call_id)
+	local vcs_view: vcs_cards.View? = state.vcs_cards
+	local vcs = kit.find_card(vcs_view and vcs_view.cards, row.call_id)
 	if vcs ~= nil then
 		return vcs_cards.render_card(vcs, window.viewport.width < 720, children)
 	end
-	local codemode_view: any = state.codemode_card
+	local codemode_view: codemode_card.View? = state.codemode_card
 	if codemode_view ~= nil and row.tool == "codemode" then
-		local card = kit.find_card(codemode_view, row.call_id)
+		local card = kit.find_card(codemode_view.cards, row.call_id)
 		if card ~= nil then
 			return codemode_card.render_card(card, window.viewport.width < 720, children)
 		end
 	end
-	local output_view: any = state.tool_output
+	local output_view: tool_output.View? = state.tool_output
 	if output_view ~= nil and tool_output.supports_tool(output_view, row.tool) then
-		local card = kit.find_card(output_view, row.call_id)
+		local card = kit.find_card(output_view.cards, row.call_id)
 		if card ~= nil then
 			return tool_output.render_card(card, nav, children, output_view.page_size)
 		end
 	end
-	local mcp_contrib_view: any = state.mcp_contributions
-	if mcp_contrib_view ~= nil then
-		local card = kit.find_card(mcp_contrib_view, row.call_id)
-		if card ~= nil then
+	local mcp_contrib_view: mcp_contributions.View? = state.mcp_contributions
+	if mcp_contrib_view then
+		local card = kit.find_card<<mcp_contributions.ToolCard>>(mcp_contrib_view.cards, row.call_id)
+		if card then
 			return mcp_contributions.render_card(card, mcp_contrib_view, nav)
 		end
 	end

@@ -4,27 +4,34 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
+type SaveStatus = { kind: "idle" } | { kind: "saving" }
+	| { kind: "saved", label: string } | { kind: "needs_review", message: string }
+type OutputsSaveRowState = { key: string, path: string, version: number, status: SaveStatus }
+type OutputsDestination = {
+	revision: string, host_label: string, destination_label: string, connection: "connected" | "offline" | "denied",
+	rows: { OutputsSaveRowState }, pending_confirm: { operation_id: string, path: string, version: number }?,
+}
+
 local function render_row_controls(
-	row: heiko.OutputsSaveRowState,
-	view: heiko.OutputsDestination,
+	row: OutputsSaveRowState,
+	view: OutputsDestination,
 	compact: boolean
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
 	local status = row.status
-	local retry = status.kind == "needs_review"
 
 	if status.kind == "saving" then
 		return ui.style(ui.text("Saving to " .. view.destination_label .. "…"), { text = "caption", tone = "info" })
 	elseif status.kind == "saved" then
 		local receipt = string.format("Saved to %s on %s (v%d)", status.label, view.host_label, row.version)
 		table.insert(items, ui.style(ui.text(receipt), { text = "caption", tone = "good" }))
-	elseif retry then
+	elseif status.kind == "needs_review" then
 		local warning = "Needs review on " .. view.host_label .. ": " .. status.message
 		table.insert(items, ui.style(ui.text(warning), { text = "caption", tone = "warn" }))
 	end
 
 	if view.connection == "connected" and view.pending_confirm == nil then
-		local label = if retry then "Retry save on " else "Save on "
+		local label = if status.kind == "needs_review" then "Retry save on " else "Save on "
 		table.insert(items, ui.button(
 			label .. view.host_label,
 			{ kind = "outputs_destination_request_save", key = row.key, revision = view.revision },
@@ -41,13 +48,13 @@ local function render_row_controls(
 end
 
 local function render(
-	view: heiko.OutputsDestination,
+	view: OutputsDestination,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	_children: heiko.RootChildren
 ): heiko.Piece
-	local state_view = (window :: any).state and (window :: any).state.outputs_destination
-	local active_view: heiko.OutputsDestination = if state_view ~= nil then state_view else view
+	local state_view = window.state.outputs_destination
+	local active_view: OutputsDestination = if state_view ~= nil then state_view else view
 	local compact = window.viewport.width < 720
 	local sections: { heiko.Piece } = {}
 

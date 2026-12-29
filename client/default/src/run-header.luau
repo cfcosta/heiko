@@ -5,9 +5,14 @@ local direnv_contributions = require("./direnv-contributions")
 local agent_panel = require("./agent-panel")
 local mcp_contributions = require("./mcp-contributions")
 
+export type Chrome = { kind: "unavailable" } | {
+	kind: "ready", run: string, owner: string, title: string, control: heiko.RunControls,
+	review: { stage: string, unpushed: number }?, alert: { title: string, message: string }?,
+}
+
 local function render(
-	chrome: any,
-	window: any,
+	chrome: Chrome,
+	window: heiko.Window,
 	navigation: heiko.Navigation,
 	body: heiko.Piece,
 	children: heiko.RootChildren,
@@ -26,8 +31,8 @@ local function render(
 	end
 
 	local compact = window.viewport.width < 720
-	local state: any = window.state
-	local phone_nav = if state ~= nil then state.phone_navigation else nil
+	local state = window.state
+	local phone_nav = state.phone_navigation
 	local phone_chrome = compact and phone_nav ~= nil
 	local items: { heiko.Piece } = {}
 	if not phone_chrome then
@@ -103,19 +108,22 @@ local function render(
 		)
 	end
 
-	if state ~= nil and state.agent_panel ~= nil then
-		table.insert(items, agent_panel.render_banner(state.agent_panel, window, navigation))
+	local panel: agent_panel.Panel? = state.agent_panel
+	if panel then
+		table.insert(items, agent_panel.render_banner(panel, window, navigation))
 	end
 
-	if state ~= nil and state.direnv_contributions ~= nil then
-		local direnv_banner = direnv_contributions.render_banner(state.direnv_contributions, navigation)
+	local direnv: heiko.DirenvContributions? = state.direnv_contributions
+	if direnv then
+		local direnv_banner = direnv_contributions.render_banner(direnv, navigation)
 		if direnv_banner ~= nil then
 			table.insert(items, direnv_banner)
 		end
 	end
 
-	if state ~= nil and state.mcp_contributions ~= nil then
-		local mcp_status = mcp_contributions.render_status(state.mcp_contributions, navigation)
+	local mcp: mcp_contributions.View? = state.mcp_contributions
+	if mcp then
+		local mcp_status = mcp_contributions.render_status(mcp, navigation)
 		if mcp_status ~= nil then
 			table.insert(items, mcp_status)
 		end

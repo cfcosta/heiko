@@ -4,7 +4,20 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-local function supports_tool(view: any?, tool: string): boolean
+type ToolOutputSearchMatch = {
+	path: string, number: number, text: string, matched: boolean, spans: { { number } },
+}
+type ToolOutputCard = {
+	call_id: string, tool: string, subject: string, mark: string, mark_slot: string?, receipt_slot: string?,
+	family: "command" | "read" | "listing" | "find" | "grep" | "artifact_read" | "unavailable",
+	receipt: { { text: string, tone: "neutral" | "good" | "warn" | "bad" | "info" } },
+	lines: { { number: number?, text: string, bad: boolean } }, matches: { ToolOutputSearchMatch },
+	names: { string }, foot: { string }, failed: string?, unavailable_reason: string?,
+	total_lines: number, page: number, expanded: boolean,
+}
+export type View = { cards: { ToolOutputCard }, supported_tools: { string }, page_size: number }
+
+local function supports_tool(view: View?, tool: string): boolean
 	if view == nil or type(view.supported_tools) ~= "table" then
 		return false
 	end
@@ -27,7 +40,7 @@ local function tone_for_mark(mark: string): "neutral" | "good" | "warn" | "bad" 
 	return "neutral"
 end
 
-local function has_body(card: heiko.ToolOutputCard): boolean
+local function has_body(card: ToolOutputCard): boolean
 	return #card.lines > 0
 		or #card.matches > 0
 		or #card.names > 0
@@ -37,7 +50,7 @@ local function has_body(card: heiko.ToolOutputCard): boolean
 		or card.unavailable_reason ~= nil
 end
 
-local function page_count(card: heiko.ToolOutputCard, page_size: number?): number
+local function page_count(card: ToolOutputCard, page_size: number?): number
 	if card.total_lines <= 0 then
 		return 1
 	end
@@ -45,7 +58,7 @@ local function page_count(card: heiko.ToolOutputCard, page_size: number?): numbe
 	return math.ceil(card.total_lines / size)
 end
 
-local function render_receipt_fallback(card: heiko.ToolOutputCard): heiko.Piece?
+local function render_receipt_fallback(card: ToolOutputCard): heiko.Piece?
 	if #card.receipt == 0 then
 		return nil
 	end
@@ -71,7 +84,7 @@ local function render_receipt_fallback(card: heiko.ToolOutputCard): heiko.Piece?
 	return kit.caption(table.concat(parts, " · "), tone)
 end
 
-local function render_match_line(item: heiko.ToolOutputSearchMatch): heiko.Piece
+local function render_match_line(item: ToolOutputSearchMatch): heiko.Piece
 	local sep = if item.matched then ":" else "-"
 	local prefix = item.path .. sep .. tostring(item.number) .. sep .. " "
 	local row_parts: { heiko.Piece } = {
@@ -115,7 +128,7 @@ local function render_match_line(item: heiko.ToolOutputSearchMatch): heiko.Piece
 	return ui.style(ui.row(row_parts), { spacing = "none", align = "center" })
 end
 
-local function render_body(card: heiko.ToolOutputCard, page_size: number?): heiko.Piece
+local function render_body(card: ToolOutputCard, page_size: number?): heiko.Piece
 	local sections: { heiko.Piece } = {}
 
 	local pages = page_count(card, page_size)
@@ -207,7 +220,7 @@ local function render_body(card: heiko.ToolOutputCard, page_size: number?): heik
 end
 
 local function render_card(
-	card: heiko.ToolOutputCard,
+	card: ToolOutputCard,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren?,
 	page_size: number?
@@ -281,7 +294,7 @@ local function render_card(
 end
 
 local function render(
-	view: any,
+	view: View,
 	nav: heiko.Navigation,
 	children: heiko.RootChildren?
 ): heiko.Piece

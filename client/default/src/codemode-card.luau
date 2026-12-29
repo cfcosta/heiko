@@ -2,9 +2,23 @@
 
 local heiko = require("@heiko")
 local kit = require("./ui-kit")
+type CodemodeNestedStatus = "running" | "ok" | "error" | "unknown"
+type CodemodeNestedCallRow = {
+	inner_id: string, scoped_key: string, name: string, args_preview: string, status: CodemodeNestedStatus,
+	ms: number?, error: string?, cost_label: string?, usage_uncertain: boolean, progress: string?,
+	marks: { string }, expanded: boolean, body_slot: string?,
+}
+type CodemodeCallCard = {
+	call_id: string, source_kind: "live" | "stored" | "malformed", subject: string, receipt: { string },
+	failed: string?, elapsed_label: string?, rows: { CodemodeNestedCallRow }, complete: boolean,
+	calls_open: boolean, code_open: boolean, printed_open: boolean, script_text: string?,
+	printed_lines: { string }, store: { saved: number, deleted: number }?, has_script: boolean, has_printed: boolean,
+}
+export type View = { cards: { CodemodeCallCard } }
+
 local ui = heiko.ui
 
-local function nested_verb_tone(status: heiko.CodemodeNestedStatus): "neutral" | "good" | "warn" | "bad" | "info"
+local function nested_verb_tone(status: CodemodeNestedStatus): "neutral" | "good" | "warn" | "bad" | "info"
 	if status == "error" then
 		return "bad"
 	elseif status == "unknown" then
@@ -13,7 +27,7 @@ local function nested_verb_tone(status: heiko.CodemodeNestedStatus): "neutral" |
 	return "info"
 end
 
-local function nested_tool_icon(name: string, status: heiko.CodemodeNestedStatus): string
+local function nested_tool_icon(name: string, status: CodemodeNestedStatus): string
 	if status == "running" then
 		return "spinner"
 	elseif status == "error" then
@@ -57,7 +71,7 @@ end
 
 local function render_nested_row(
 	call_id: string,
-	row: heiko.CodemodeNestedCallRow,
+	row: CodemodeNestedCallRow,
 	compact: boolean,
 	children: heiko.RootChildren
 ): heiko.Piece
@@ -153,7 +167,7 @@ local function render_nested_row(
 	return kit.stack(sections, "none")
 end
 
-local function toggle_receipt_label(card: heiko.CodemodeCallCard): string
+local function toggle_receipt_label(card: CodemodeCallCard): string
 	if #card.receipt > 0 then
 		return table.concat(card.receipt, " · ")
 	end
@@ -167,7 +181,7 @@ local function toggle_receipt_label(card: heiko.CodemodeCallCard): string
 end
 
 local function render_card(
-	card: heiko.CodemodeCallCard,
+	card: CodemodeCallCard,
 	compact: boolean,
 	children: heiko.RootChildren
 ): heiko.Piece

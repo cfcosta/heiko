@@ -5,6 +5,18 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 local chunk_rows = kit.chunk_rows
 
+type Validation = {
+	kind: string, outcome: string, on_short: string,
+	freshness: { kind: "current" | "unknown" } | { kind: "stale", now_short: string },
+}
+type Review = {
+	run: string, title: string, stage: string, stage_key: string, step: number, steps: { string },
+	review_label: string?, error: string?, blockers: { string }, editable: boolean, has_link: boolean,
+	change: { name: string, branch: string, base: string?, title: string, body: string, keep_pushing: boolean? }?,
+	validations: { Validation }, commits: { { title: string, added: number, removed: number } },
+	actions: { { key: string, label: string, version: string } },
+}
+
 local function stage_tone(stage_key: string): "neutral" | "good" | "warn" | "bad" | "info"
 	if stage_key == "ready" or stage_key == "merged" or stage_key == "bookmarked" then
 		return "good"
@@ -18,7 +30,7 @@ local function stage_tone(stage_key: string): "neutral" | "good" | "warn" | "bad
 	return "neutral"
 end
 
-local function stage_heading(view: any): string
+local function stage_heading(view: Review): string
 	local key = view.stage_key
 	if key == "bookmarked" then
 		return "Saved locally"
@@ -40,7 +52,7 @@ local function stage_heading(view: any): string
 	return "Review changes"
 end
 
-local function render_steps(view: any, compact: boolean): heiko.Piece
+local function render_steps(view: Review, compact: boolean): heiko.Piece
 	local items: { heiko.Piece } = {}
 	for index, name in view.steps do
 		local step_idx = index - 1
@@ -62,7 +74,7 @@ local function render_steps(view: any, compact: boolean): heiko.Piece
 	return ui.style(ui.row(items), { spacing = "normal", align = "center" })
 end
 
-local function render_validation(item: any): heiko.Piece
+local function render_validation(item: Validation): heiko.Piece
 	local freshness = item.freshness
 	local freshness_label: string = if freshness.kind == "current"
 		then "current"
@@ -99,8 +111,8 @@ local function render_validation(item: any): heiko.Piece
 end
 
 local function render(
-	view: any,
-	window: any,
+	view: Review,
+	window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
