@@ -46,19 +46,19 @@ every test must meet. It covers:
 
 ## Tools
 
-| Tool                                      | Use                                                                   |
-| ----------------------------------------- | --------------------------------------------------------------------- |
-| `hegeltest` (lib name `hegel`)            | Property-based tests: generators, shrinking, stateful model tests     |
-| `cargo nextest`                           | Test runner, locally and in CI                                        |
-| `heiko-testing`                           | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue          |
-| `heiko_ui_plugin::testing`                | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `with_view`          |
-| `tokio::time::pause`                      | Deterministic time for retries, timeouts, idle timers and rotation    |
-| `turmoil`                                 | Deterministic simulated network and clock for the transport tests     |
-| `tempfile`                                | Filesystem fixtures for `heiko-tools`                            |
-| `cargo mutants`                           | Test strength on the core modules                                     |
-| `python3 scripts/prepare-sqlx.py --check` | The committed `.sqlx/` metadata matches the queries                   |
-| `trybuild`                                | Compile-fail tests for the public API                                 |
-| `cargo bench`                             | `heiko-ai` `transport`, `http`, `input` and `heiko-tools` `grep` |
+| Tool                                      | Use                                                                |
+| ----------------------------------------- | ------------------------------------------------------------------ |
+| `hegeltest` (lib name `hegel`)            | Property-based tests: generators, shrinking, stateful model tests  |
+| `cargo nextest`                           | Test runner, locally and in CI                                     |
+| `heiko-testing`                           | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue       |
+| `heiko_ui_plugin::testing`                | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `with_view`       |
+| `tokio::time::pause`                      | Deterministic time for retries, timeouts, idle timers and rotation |
+| `turmoil`                                 | Deterministic simulated network and clock for the transport tests  |
+| `tempfile`                                | Filesystem fixtures for `heiko-tools`                              |
+| `cargo mutants`                           | Test strength on the core modules                                  |
+| `python3 scripts/prepare-sqlx.py --check` | The committed `.sqlx/` metadata matches the queries                |
+| `trybuild`                                | Compile-fail tests for the public API                              |
+| `cargo bench`                             | `heiko-ai` `transport`, `http`, `input` and `heiko-tools` `grep`   |
 
 All of these are in the dev shell, except the crates, which come
 through Cargo. `hegeltest` is declared once in
@@ -588,18 +588,18 @@ the CRDT sync of ADR 0047 fixes them.
 Use [ADR 0091](../decisions/0091-agent-workspaces.md) for the ownership
 rules. Check effects at each boundary.
 
-- [Inbox and checkout](../../crates/heiko/tests/host/team.rs). Start
+- [Inbox and checkout](../../crates/heiko-host-app/tests/host/team.rs). Start
   with no repository, grant one requested checkout and observe the local
-  issue, commit and reply. [Consent tests](../../crates/heiko/tests/host/team/github/requests.rs)
+  issue, commit and reply. [Consent tests](../../crates/heiko-host-app/tests/host/team/github/requests.rs)
   cover denial, interrupted delivery and stale registrations. The
-  [GitHub tests](../../crates/heiko/tests/host/team/github.rs) exercise
+  [GitHub tests](../../crates/heiko-host-app/tests/host/team/github.rs) exercise
   separate read, publication and merge permissions.
 - [Workspace files](../../crates/plugins/heiko-agents/tests/agents/workspace.rs).
   Keep working drafts separate from published versions. Check ownership,
   private files and linked app directories.
   [App polls](../../crates/plugins/heiko-agents/tests/agents/app_polls.rs)
   read saved records. A test run must leave those records and notices alone.
-- [Crash recovery](../../crates/heiko/tests/crash_model.rs). Interrupt
+- [Crash recovery](../../crates/heiko-host-app/tests/crash_model.rs). Interrupt
   a store or checkout write, reopen twice and check both session identity
   and the contents of each worktree.
 - [Navigation](../../crates/heiko-ui/tests/headless_workspace.rs).

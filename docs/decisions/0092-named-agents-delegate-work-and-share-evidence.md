@@ -29,11 +29,11 @@ can inspect the work, correct the brief or stop it from desktop or phone.
 
 Keep three decisions independent.
 
-| Decision | Owner | Mechanism |
-| --- | --- | --- |
-| Who owes the result? | The named lead | A local issue, a frozen request and its return address |
-| Who executes a piece of work? | An explicitly assigned named agent | An isolated work session, with a checkout only for a change |
-| Who can use a discovery? | Participants in this task or this inference batch | A bounded, threaded message board |
+| Decision                      | Owner                                             | Mechanism                                                   |
+| ----------------------------- | ------------------------------------------------- | ----------------------------------------------------------- |
+| Who owes the result?          | The named lead                                    | A local issue, a frozen request and its return address      |
+| Who executes a piece of work? | An explicitly assigned named agent                | An isolated work session, with a checkout only for a change |
+| Who can use a discovery?      | Participants in this task or this inference batch | A bounded, threaded message board                           |
 
 A schedule can still notify a person without inference. A question Milo
 can answer immediately needs no ticket. A delegated job usually starts
@@ -62,13 +62,13 @@ take a request, delegate the edit to a separate checkout and answer a
 second message before the first worker finishes. The worker and the
 lead have separate model contexts. Both belong to Milo.
 
-| Step | Authority and durable result |
-| --- | --- |
-| `tools.agent_change` | The Inbox chooses a local issue and a granted repository. A launch retry returns the original run. A fresh launch freezes the brief, ordered outcomes and return Inbox before the worker starts. An issue without criteria uses its title as the sole outcome. |
-| `tools.agent_report` | Only the initial assigned worker can submit a blocker or a candidate. Each outcome needs a nonempty observation. The host reads the base and head from committed, conflict-free checkout history. |
-| Worker settles | The [attempt machine](../../crates/plugins/heiko-agents/src/agents/work/changes/machine.rs) holds a report provisionally. Only a candidate followed by a successful completion enters review. A missing report, blocker, interruption or failure needs attention. The original Inbox receives a change event. |
-| `tools.agent_change_status` | The issuing Inbox can inspect the frozen brief and progress. A current review includes the committed diff and a receipt. A manual follow-up supersedes an undecided candidate. |
-| `tools.agent_review_change` | The host rechecks the originating Inbox, live turn, original repository grant, active assignment, brief and committed range. Acceptance needs a finding for each outcome. Rejection needs a reason. A durable decision produces one note for the original Inbox. Only an identical decision can replay. |
+| Step                        | Authority and durable result                                                                                                                                                                                                                                                                                  |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tools.agent_change`        | The Inbox chooses a local issue and a granted repository. A launch retry returns the original run. A fresh launch freezes the brief, ordered outcomes and return Inbox before the worker starts. An issue without criteria uses its title as the sole outcome.                                                |
+| `tools.agent_report`        | Only the initial assigned worker can submit a blocker or a candidate. Each outcome needs a nonempty observation. The host reads the base and head from committed, conflict-free checkout history.                                                                                                             |
+| Worker settles              | The [attempt machine](../../crates/plugins/heiko-agents/src/agents/work/changes/machine.rs) holds a report provisionally. Only a candidate followed by a successful completion enters review. A missing report, blocker, interruption or failure needs attention. The original Inbox receives a change event. |
+| `tools.agent_change_status` | The issuing Inbox can inspect the frozen brief and progress. A current review includes the committed diff and a receipt. A manual follow-up supersedes an undecided candidate.                                                                                                                                |
+| `tools.agent_review_change` | The host rechecks the originating Inbox, live turn, original repository grant, active assignment, brief and committed range. Acceptance needs a finding for each outcome. Rejection needs a reason. A durable decision produces one note for the original Inbox. Only an identical decision can replay.       |
 
 The [host](../../crates/heiko-ui/src/host/agent_work.rs) owns the
 checkout and [capability checks](../../crates/heiko-ui-plugin/src/agents/work/supervision.rs).
@@ -80,7 +80,7 @@ The [bundled tools](../../plugins/heiko-agents-tools/src/plugin.luau)
 describe the actual wire format. The richer evidence types, independent
 checks, repair attempts, board and shared inference below remain proposals.
 
-The [restart scenario](../../crates/heiko/tests/host/team/changes.rs)
+The [restart scenario](../../crates/heiko-host-app/tests/host/team/changes.rs)
 uses scripted model responses, a real local repository, committed files
 and an actual host restart. It checks a concurrent request, a changed
 brief, a moved head, a replaced grant and duplicate decisions. The
@@ -241,14 +241,14 @@ discovery during execution.
 
 ### Who owns what
 
-| Object | Identity | Authoritative for |
-| --- | --- | --- |
-| Local issue | Owner and local issue ID | Request description, criteria, dependencies and tracker status |
-| Task | Opaque task ID, bound to one lead and one root issue | Accepted scope, reply destination, limits and final disposition |
-| Assignment | Task and lead-issued key | One explicit brief, target, executor, dependency and required result |
-| Attempt | Assignment and monotonic generation | One launch receipt, current right to report and any run it started |
-| Post | Board and increasing sequence | A participant's observation and its references |
-| Decision | Task, criteria revision and evidence set | What the lead accepted or returned for more work |
+| Object      | Identity                                             | Authoritative for                                                    |
+| ----------- | ---------------------------------------------------- | -------------------------------------------------------------------- |
+| Local issue | Owner and local issue ID                             | Request description, criteria, dependencies and tracker status       |
+| Task        | Opaque task ID, bound to one lead and one root issue | Accepted scope, reply destination, limits and final disposition      |
+| Assignment  | Task and lead-issued key                             | One explicit brief, target, executor, dependency and required result |
+| Attempt     | Assignment and monotonic generation                  | One launch receipt, current right to report and any run it started   |
+| Post        | Board and increasing sequence                        | A participant's observation and its references                       |
+| Decision    | Task, criteria revision and evidence set             | What the lead accepted or returned for more work                     |
 
 The lead's root issue can itself be the only change. For two changes
 use two ready local issues, one per checkout. A peer receives a local
@@ -284,13 +284,13 @@ This avoids assuming a transaction spans the tracker and work store.
 
 ### Choose the least powerful executor
 
-| Need | Execution | Lifetime and access |
-| --- | --- | --- |
-| Deterministic rule | Published `agent.luau` program | Existing granted triggers and effects, no model required |
-| Short analysis | `tools.infer` or a batch | Ends with the call, explicit context, optional pinned read-only tree |
-| Resumable investigation | Proposed assigned session in its own run directory | Named owner, explicit input and result, no checkout authority |
-| Change | Existing `agent_change` path | Named owner, one local issue, one registered repository and one exact grant |
-| Another agent's expertise | Existing handoff | Their Inbox decides how to execute under their own grants and allowance |
+| Need                      | Execution                                          | Lifetime and access                                                         |
+| ------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------- |
+| Deterministic rule        | Published `agent.luau` program                     | Existing granted triggers and effects, no model required                    |
+| Short analysis            | `tools.infer` or a batch                           | Ends with the call, explicit context, optional pinned read-only tree        |
+| Resumable investigation   | Proposed assigned session in its own run directory | Named owner, explicit input and result, no checkout authority               |
+| Change                    | Existing `agent_change` path                       | Named owner, one local issue, one registered repository and one exact grant |
+| Another agent's expertise | Existing handoff                                   | Their Inbox decides how to execute under their own grants and allowance     |
 
 A work session gets a fresh context, a private working directory or
 checkout, and an explicit subset of the owner's tools. There is no new
@@ -349,13 +349,13 @@ nonempty set of outcomes. When none are supplied, record the requested
 deliverable as a criterion or ask for clarification if it is ambiguous.
 An empty list must never verify a task by vacuous success.
 
-| Capability | Holder | Allowed operations |
-| --- | --- | --- |
-| `Supervise` | Admitted lead Inbox | Plan, assign, withdraw, request verification, decide and reply |
-| `Execute` | Active, host-bound attempt | Read its brief, use its granted tools, submit a report |
-| `ReadBoard` | A scoped reader | Read a page, fetch cited entries, inspect a thread |
-| `PostBoard` | A current contributor | Append a typed post inside this discussion |
-| `ObserveWork` | Authorized client | Read a projection without advancing any worker's position |
+| Capability    | Holder                     | Allowed operations                                             |
+| ------------- | -------------------------- | -------------------------------------------------------------- |
+| `Supervise`   | Admitted lead Inbox        | Plan, assign, withdraw, request verification, decide and reply |
+| `Execute`     | Active, host-bound attempt | Read its brief, use its granted tools, submit a report         |
+| `ReadBoard`   | A scoped reader            | Read a page, fetch cited entries, inspect a thread             |
+| `PostBoard`   | A current contributor      | Append a typed post inside this discussion                     |
+| `ObserveWork` | Authorized client          | Read a projection without advancing any worker's position      |
 
 Bind the subject and scope **before** handing out a trait object. A
 writer calls `post(draft)`. The host supplies the identity and board.
@@ -418,22 +418,22 @@ Persist domain states with their data.
 Pass observations and clock values in, commit the next state and its
 effects, then execute I/O outside the machine.
 
-| Machine | Transition | Required evidence or effect |
-| --- | --- | --- |
-| Task | Accepted → Working | Save the scoped plan and assignment intents |
-| Task | Working → Reviewing | Every required assignment has a current candidate and dependencies are satisfied |
-| Task | Reviewing → Working | Create a repair for an explicit gap or changed criterion |
-| Task | Reviewing → Resolved | Consume a checked review of the accepted revision and record the outcome plus one reply intent |
-| Task | Any open state → Unsuccessful | Record the reason, fence outstanding attempts and queue the explanation |
-| Task | Any open state → Stopped | Fence pending starts and reports, cancel owned work and request peer withdrawal |
-| Assignment | Queued → Starting → Running | Reserve a bounded slot and attach the launch receipt or peer filing receipt |
-| Assignment | Running → Waiting | Persist the question and release the slot after owned activity has settled |
-| Assignment | Waiting → Queued | A matching answer authorizes continuation of the same attempt with a fresh input receipt |
-| Assignment | Running → Reported | Store a candidate, a blocker or a terminal failure for the current attempt |
-| Assignment | Starting or Running → Interrupted | Reconcile the original launch before approving a retry |
-| Assignment | Interrupted → Starting, Running or Reported | Recover the launch with its original receipt, discover the live run or collect its result |
-| Assignment | Interrupted or Reported → Queued | After a confirmed end, issue a new generation for an explicit retry or repair |
-| Assignment | Any unfinished state → Withdrawn | Reject further results for this generation |
+| Machine    | Transition                                  | Required evidence or effect                                                                    |
+| ---------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Task       | Accepted → Working                          | Save the scoped plan and assignment intents                                                    |
+| Task       | Working → Reviewing                         | Every required assignment has a current candidate and dependencies are satisfied               |
+| Task       | Reviewing → Working                         | Create a repair for an explicit gap or changed criterion                                       |
+| Task       | Reviewing → Resolved                        | Consume a checked review of the accepted revision and record the outcome plus one reply intent |
+| Task       | Any open state → Unsuccessful               | Record the reason, fence outstanding attempts and queue the explanation                        |
+| Task       | Any open state → Stopped                    | Fence pending starts and reports, cancel owned work and request peer withdrawal                |
+| Assignment | Queued → Starting → Running                 | Reserve a bounded slot and attach the launch receipt or peer filing receipt                    |
+| Assignment | Running → Waiting                           | Persist the question and release the slot after owned activity has settled                     |
+| Assignment | Waiting → Queued                            | A matching answer authorizes continuation of the same attempt with a fresh input receipt       |
+| Assignment | Running → Reported                          | Store a candidate, a blocker or a terminal failure for the current attempt                     |
+| Assignment | Starting or Running → Interrupted           | Reconcile the original launch before approving a retry                                         |
+| Assignment | Interrupted → Starting, Running or Reported | Recover the launch with its original receipt, discover the live run or collect its result      |
+| Assignment | Interrupted or Reported → Queued            | After a confirmed end, issue a new generation for an explicit retry or repair                  |
+| Assignment | Any unfinished state → Withdrawn            | Reject further results for this generation                                                     |
 
 An assignment can leave `Queued` only when its prerequisites are met.
 Jobs waiting for prerequisites hold no permits. Initial launch, a new
@@ -469,14 +469,14 @@ checkout, shared agent memory or new chat server is needed.
 
 ### One protocol, two lifetimes
 
-| | Task board | Inference board |
-| --- | --- | --- |
-| Created by | Lead's admitted task | Opt-in recursive batch |
-| Authors | Person, lead and scoped participants | Host-issued sibling slots in that batch |
-| Storage | Host-local and restartable | Bounded in-memory log owned by the batch |
-| End | Seal on any terminal decision | Fence on cancellation or join, then drop |
-| Effects | Subscribed Inbox notifications under policy | No wake, handoff, file access or durable write |
-| Export | Explicit, authorized evidence only | Return selected findings through the ordinary batch results |
+|            | Task board                                  | Inference board                                             |
+| ---------- | ------------------------------------------- | ----------------------------------------------------------- |
+| Created by | Lead's admitted task                        | Opt-in recursive batch                                      |
+| Authors    | Person, lead and scoped participants        | Host-issued sibling slots in that batch                     |
+| Storage    | Host-local and restartable                  | Bounded in-memory log owned by the batch                    |
+| End        | Seal on any terminal decision               | Fence on cancellation or join, then drop                    |
+| Effects    | Subscribed Inbox notifications under policy | No wake, handoff, file access or durable write              |
+| Export     | Explicit, authorized evidence only          | Return selected findings through the ordinary batch results |
 
 Keep the common part small. A pure append rule resolves a draft against
 a board head, a scoped author, valid parent references and capacity.
@@ -558,13 +558,13 @@ participant's history.
 
 ### How a discovery reaches someone in time
 
-| Situation | Host action |
-| --- | --- |
+| Situation                                              | Host action                                                                                       |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
 | An active participant completes an outer tool exchange | Attach one coalesced indication that the discussion changed. Fetch content only on explicit read. |
-| A worker is waiting on a specific answer | Resume once on a typed answer to the registered question. A board reply alone cannot resume work. |
-| A named agent opted into a mention | Enqueue one range reference under that agent's Inbox policy. Coalesce bursts. |
-| No subscription, paused, at cap, or unrelated work | Keep the post retrievable. Spend no tokens on a notification. |
-| A task ends with a result or blocker | Deliver the typed report independently of board traffic. |
+| A worker is waiting on a specific answer               | Resume once on a typed answer to the registered question. A board reply alone cannot resume work. |
+| A named agent opted into a mention                     | Enqueue one range reference under that agent's Inbox policy. Coalesce bursts.                     |
+| No subscription, paused, at cap, or unrelated work     | Keep the post retrievable. Spend no tokens on a notification.                                     |
+| A task ends with a result or blocker                   | Deliver the typed report independently of board traffic.                                          |
 
 For the in-process loop, attach a small host-authored indication at a
 completed **outer** tool exchange, alongside the existing
@@ -681,13 +681,13 @@ tick. A local SQLite transaction can instead append one entry, check a
 generation and record effects together. This adds a store to operate.
 The phone and writable agent workspace never open it.
 
-| One writer per fact | Durable facts |
-| --- | --- |
-| Tracker plugin | Owner-local issues, their criteria and filing receipts |
-| Agent work store | Tasks, assignments, attempts, board entries, membership, cursors, idempotency keys, effect intents and final decisions |
-| Inbox document | Frozen offers, delivery position, policy, timers, pause and allowance |
-| [Session store](../reference/storage.md#session-lifetime) | Launch receipt, immutable origin, committed input, usage, transcript and run outcome |
-| Forge | Remote changes, checks, review and merge state |
+| One writer per fact                                       | Durable facts                                                                                                          |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Tracker plugin                                            | Owner-local issues, their criteria and filing receipts                                                                 |
+| Agent work store                                          | Tasks, assignments, attempts, board entries, membership, cursors, idempotency keys, effect intents and final decisions |
+| Inbox document                                            | Frozen offers, delivery position, policy, timers, pause and allowance                                                  |
+| [Session store](../reference/storage.md#session-lifetime) | Launch receipt, immutable origin, committed input, usage, transcript and run outcome                                   |
+| Forge                                                     | Remote changes, checks, review and merge state                                                                         |
 
 The [work schema](../../crates/plugins/heiko-agents/src/agents/work/schema.sql)
 in `work/work.sqlite` holds checkout attempts and peer handoffs. A
@@ -825,15 +825,15 @@ replacing existing logic**. They exclude tests, new behavior, storage
 and new UI. Verify against a diff for each extraction. The complete
 feature will add code.
 
-| Area | Lines inspected | Estimated reduction | Simplification |
-| --- | ---: | ---: | --- |
-| A · Handoffs | 440 | 35–70 | Derive answers and delivery views from one state |
-| B · Session launches and collection | 1,213 | 40–90 | One reservation path and one outcome reducer |
-| C · Inbox | 1,747 | 25–60 | One offer transition and typed work messages |
-| D · Luau entry points | 732 | 10–35 | Decode once and route by granted capability |
-| E · Recursive inference | 1,986 | 110–210 | Resolve once, join typed results, encode once |
-| F · Team view | 314 | 0–20 | Render the same projection as a receipt |
-| **Total** | **6,432** | **220–485** | No file appears in two rows |
+| Area                                | Lines inspected | Estimated reduction | Simplification                                   |
+| ----------------------------------- | --------------: | ------------------: | ------------------------------------------------ |
+| A · Handoffs                        |             440 |               35–70 | Derive answers and delivery views from one state |
+| B · Session launches and collection |           1,213 |               40–90 | One reservation path and one outcome reducer     |
+| C · Inbox                           |           1,747 |               25–60 | One offer transition and typed work messages     |
+| D · Luau entry points               |             732 |               10–35 | Decode once and route by granted capability      |
+| E · Recursive inference             |           1,986 |             110–210 | Resolve once, join typed results, encode once    |
+| F · Team view                       |             314 |                0–20 | Render the same projection as a receipt          |
+| **Total**                           |       **6,432** |         **220–485** | No file appears in two rows                      |
 
 The measured files are `outbox.rs` in A, the four driver files in B,
 `agents.rs`, `state.rs` and `event.rs` in C, the first three files in D,
@@ -1013,19 +1013,19 @@ Compare both the emitted effects and the visible state to the model.
 Delete a redundant fixture only after a stronger test detects the same
 regression.
 
-| Exercise | Required observation |
-| --- | --- |
-| [Handoff and Inbox](../../crates/plugins/heiko-agents/tests/talk.rs) | Pause after filing, let a peer reply immediately, replay the filed observation. Both views agree, one issue and one answer survive. A different payload conflicts. |
-| Admission | Compare the narrow tracker read with the board for blocked and ready issues. Run an investigation first. The first authorized change can still start. Personal sessions, hooks and ordinary work cannot claim an assigned worker's tools. |
-| [Launch](../../crates/heiko/tests/host/team/changes.rs) and [restore](../../crates/heiko/tests/host/team/restore.rs) | Race starts, interrupt before and after first input, resume as collection runs, restart twice. One launch survives. The old completion is collected once. A changed grant blocks further use. |
-| Recovery across stores | Crash before and after every effect commit and acknowledgement. Replay after the Inbox consumed a notice. No lost report, duplicate wake, skipped gap or second reply. |
-| Generations | Stop during launch, revoke during a read, delay a report past a repair and change a criterion during review. Stale effects cannot authorize a new action or a successful result. |
-| Privacy | Guess an ID, reuse a name, switch tasks, inspect another thread, inject a tool instruction, or give a blind reviewer a citation. No hidden content, authority or unsolicited execution crosses scopes. |
-| Pagination | Interleave two writers, an observer and two readers across page boundaries. Retries are stable, new writes remain available, a filtered read cannot consume other threads and acknowledgement cannot jump a gap. |
-| [Recursive inference](../../crates/plugins/heiko-codemode/tests/infer_recursive.rs) | Test leaf fallback, one permit, partial failure, panic, deadline, cancellation and a retained port. Every slot has one ordered result. A leaked port closes. The budget includes failed calls. |
-| Cost and liveness | Concurrent admissions compete for the last allowance. A question releases the slot, late retries retain the longest hop and repeated self-mentions spend nothing. Human stop and follow-up remain usable. |
-| [Paired clients](../../tests/ui/README.md) | Switch owner mid-fetch, drop the post acknowledgement, reconnect and retry. No stale content, duplicate post or worker cursor movement. |
-| Independence and verification | Seed a persuasive but wrong finding. Hide it for the first assessment. The external check fails the candidate even if every author agrees. Rewind and compaction cannot erase the failure. |
+| Exercise                                                                                                                               | Required observation                                                                                                                                                                                                                      |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Handoff and Inbox](../../crates/plugins/heiko-agents/tests/talk.rs)                                                                   | Pause after filing, let a peer reply immediately, replay the filed observation. Both views agree, one issue and one answer survive. A different payload conflicts.                                                                        |
+| Admission                                                                                                                              | Compare the narrow tracker read with the board for blocked and ready issues. Run an investigation first. The first authorized change can still start. Personal sessions, hooks and ordinary work cannot claim an assigned worker's tools. |
+| [Launch](../../crates/heiko-host-app/tests/host/team/changes.rs) and [restore](../../crates/heiko-host-app/tests/host/team/restore.rs) | Race starts, interrupt before and after first input, resume as collection runs, restart twice. One launch survives. The old completion is collected once. A changed grant blocks further use.                                             |
+| Recovery across stores                                                                                                                 | Crash before and after every effect commit and acknowledgement. Replay after the Inbox consumed a notice. No lost report, duplicate wake, skipped gap or second reply.                                                                    |
+| Generations                                                                                                                            | Stop during launch, revoke during a read, delay a report past a repair and change a criterion during review. Stale effects cannot authorize a new action or a successful result.                                                          |
+| Privacy                                                                                                                                | Guess an ID, reuse a name, switch tasks, inspect another thread, inject a tool instruction, or give a blind reviewer a citation. No hidden content, authority or unsolicited execution crosses scopes.                                    |
+| Pagination                                                                                                                             | Interleave two writers, an observer and two readers across page boundaries. Retries are stable, new writes remain available, a filtered read cannot consume other threads and acknowledgement cannot jump a gap.                          |
+| [Recursive inference](../../crates/plugins/heiko-codemode/tests/infer_recursive.rs)                                                    | Test leaf fallback, one permit, partial failure, panic, deadline, cancellation and a retained port. Every slot has one ordered result. A leaked port closes. The budget includes failed calls.                                            |
+| Cost and liveness                                                                                                                      | Concurrent admissions compete for the last allowance. A question releases the slot, late retries retain the longest hop and repeated self-mentions spend nothing. Human stop and follow-up remain usable.                                 |
+| [Paired clients](../../tests/ui/README.md)                                                                                             | Switch owner mid-fetch, drop the post acknowledgement, reconnect and retry. No stale content, duplicate post or worker cursor movement.                                                                                                   |
+| Independence and verification                                                                                                          | Seed a persuasive but wrong finding. Hide it for the first assessment. The external check fails the candidate even if every author agrees. Rewind and compaction cannot erase the failure.                                                |
 
 Use negative controls. Intentionally drop a generation check, move the
 recipient wake before filing, or acknowledge on read in the model test
@@ -1040,14 +1040,14 @@ limits. Randomize order, repeat across seeds, and separate cold and warm
 runs. Charge every participant, including the lead and reviewers. Keep
 provider failures and timeouts in the denominator.
 
-| Comparison | Question answered |
-| --- | --- |
-| Direct single session vs Milo with one executor | What does keeping the lead available cost? |
-| Lead plus isolated workers vs the same workers with a board | Does direct evidence exchange improve the result? |
-| Explicit reads vs coalesced hints | Do workers find useful evidence soon enough to justify the extra prompt tokens? |
-| Fixed Luau workflow vs adaptive assignment | Which repetitive jobs should become programs? |
-| Independent vs shared recursive siblings | Does early sharing beat joining independent results? |
-| Summary-only vs typed context edits with identical coordination | Does the context policy preserve more useful information? |
+| Comparison                                                      | Question answered                                                               |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Direct single session vs Milo with one executor                 | What does keeping the lead available cost?                                      |
+| Lead plus isolated workers vs the same workers with a board     | Does direct evidence exchange improve the result?                               |
+| Explicit reads vs coalesced hints                               | Do workers find useful evidence soon enough to justify the extra prompt tokens? |
+| Fixed Luau workflow vs adaptive assignment                      | Which repetitive jobs should become programs?                                   |
+| Independent vs shared recursive siblings                        | Does early sharing beat joining independent results?                            |
+| Summary-only vs typed context edits with identical coordination | Does the context policy preserve more useful information?                       |
 
 Include a short sequential fix, parallel independent research, a shared
 failure that can save an expensive trial, a two-repository task, a long

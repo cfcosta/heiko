@@ -35,6 +35,6 @@ cargo nextest run --release -p heiko-ui
 
 This crate tests [workspace behavior](tests/headless_workspace.rs) and
 [paired device sync](tests/sync_seam_model.rs). The app's integration
-tests cover [Inbox changes](../heiko/tests/host/team/changes.rs) and
-[pull requests](../heiko/tests/push.rs) with local repositories and a fake
+tests cover [Inbox changes](../heiko-host-app/tests/host/team/changes.rs) and
+[pull requests](../heiko-host-app/tests/push.rs) with local repositories and a fake
 forge.

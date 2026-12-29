@@ -284,7 +284,7 @@ shows the tools and their arguments.
 
 ## Exercising the lifecycle
 
-The [Host tests](../../crates/heiko/tests/host/team.rs) exercise the real
+The [Host tests](../../crates/heiko-host-app/tests/host/team.rs) exercise the real
 Inbox using a scripted model. To try the [two-session model exercise](../../crates/plugins/heiko-agents/tests/agents/live.rs),
 point `HEIKO_LIVE_CHATGPT_DIR` at a signed-in Heiko ChatGPT store. This
 uses plan capacity. It creates a disposable agent with only local app
@@ -297,7 +297,7 @@ revisions.
 cargo test -p heiko-agents --test tests agents::live::build_an_app -- --ignored --exact --nocapture
 ```
 
-The [checkout exercise](../../crates/heiko/tests/host/team/live.rs)
+The [checkout exercise](../../crates/heiko-host-app/tests/host/team/live.rs)
 runs in the normal test suite with a scripted model and a disposable
 Git remote on disk. It starts with no checkout, asks Milo for a change
 in plain language and approves one matching request. It checks the

@@ -51,7 +51,13 @@
 //! `workspace` and `blobs`.
 //! `data` and, for checkouts, `repository` contain the final text files.
 
-use std::{io::Cursor, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io::Cursor,
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -347,7 +353,11 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
     .await
     .map_err(|e| e.to_string())?;
     let store = stores.of(&name, owner_id).await?.everything().await?;
-    let app_store = stores.of(&name, crate::Scope::App).await?.everything().await?;
+    let app_store = stores
+        .of(&name, crate::Scope::App)
+        .await?
+        .everything()
+        .await?;
     Ok(to_value(&LoopResult {
         run: all.run,
         steps: all.steps,

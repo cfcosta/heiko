@@ -23,5 +23,5 @@ cargo nextest run -p heiko --test tests -E 'test(/^compaction::/)'
 [Rule tests](tests/rules.luau) cover cut points, prompts and file lists.
 [Plugin tests](tests/plugin.luau) exercise the hooks and verify that an
 archive receipt alone never triggers a summary request. [Loop tests](tests/loop.luau)
-use a scripted model. [Host tests](../../crates/heiko/tests/compaction.rs)
+use a scripted model. [Host tests](../../crates/heiko-host-app/tests/compaction.rs)
 cover repeated compaction, archive access, idle cache reuse and cancellation.

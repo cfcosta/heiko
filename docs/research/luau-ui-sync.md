@@ -148,12 +148,12 @@ of the selected UI package. Allow private package state in a separate
 namespace. Never let a package name another owner's keys directly. A
 phone choosing a different root should still open the same shared edit.
 
-### A real screen that needs a different read model
+### What the retired Issues graph needed
 
-The [Issues graph](../../plugins/heiko-issues/src/views.luau) starts by
-calling `issues.all(heiko.store)`. The phone already has a project
-[`IssueBook`](../../crates/heiko-ui-plugin/src/points.rs). It lacks
-the issue type and original parent links the graph needs.
+The Issues graph called [`issues.all(heiko.store)`](../../plugins/heiko-issues/src/issues.luau).
+At the time, the phone already had a project
+[`IssueBook`](../../crates/heiko-ui-plugin/src/points.rs). It lacked
+the issue type and original parent links the graph needed.
 
 I ran the existing `issues.book` and `graph_view` on a fixture with an
 epic, two children and a dependency. Indexing the three book rows by ID

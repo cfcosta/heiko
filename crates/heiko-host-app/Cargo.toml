@@ -45,7 +45,11 @@ heiko-ui-state.workspace = true
 heiko-vcs.workspace = true
 serde_json = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"], optional = true }
+tokio = { workspace = true, features = [
+  "rt-multi-thread",
+  "sync",
+  "time",
+], optional = true }
 
 [dev-dependencies]
 async-trait.workspace = true

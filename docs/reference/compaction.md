@@ -110,7 +110,7 @@ and asks in the chat's own conversation, sending the prefix up to the cut
 followed by the summary instructions. That request can reuse the cached
 prefix and covers a split turn in one pass. The rewrite carries the
 `idle` trigger and leaves the session finished. See the
-[host tests](../../crates/heiko/tests/compaction.rs).
+[host tests](../../crates/heiko-host-app/tests/compaction.rs).
 
 ## Token estimate
 

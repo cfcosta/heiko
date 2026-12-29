@@ -205,7 +205,7 @@ fn capture_selectors(
 
 /// The accounts and the list each need their own scrolling pane.
 pub(crate) fn separate_accounts(state: &RuneShellState) -> bool {
-    state.phone_preview
+    state.phone_preview()
         || crate::ShellLayout::from_width(state.window_size.0)
             != crate::ShellLayout::Desktop
 }
