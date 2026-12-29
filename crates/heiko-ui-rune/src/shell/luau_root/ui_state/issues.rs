@@ -14,7 +14,6 @@ use heiko_ui_client::bridge::{
         IssueFilterView,
         IssuePrLink,
         IssueRunLink,
-        IssueSavedView,
         IssueTriageProposal,
         IssueTriageState,
         IssuesBoardState,
@@ -27,7 +26,7 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_state::{
     launch::LaunchState,
-    route::{IssuesView, OWNER_PARAM, Route},
+    route::{IssuesView, Route},
     run_display::RunDisplay,
 };
 use serde_json::{Map, Value};
@@ -139,7 +138,7 @@ fn capture_issues_board(
 
     let mode = match route_view {
         IssuesView::List => "list",
-        IssuesView::Board | IssuesView::Page(_) => "board",
+        IssuesView::Board => "board",
     };
 
     let book_entry = tracker(state, owner);
@@ -251,37 +250,6 @@ fn capture_issues_board(
         })
         .collect();
 
-    let mut seen_view_ids = BTreeSet::new();
-    let mut views = Vec::with_capacity(book.views.len());
-    for (index, entry) in book.views.iter().enumerate() {
-        let target_plugin = entry
-            .link
-            .plugin
-            .clone()
-            .unwrap_or_else(|| book_plugin.to_owned());
-        let mut params = entry.link.params.clone();
-        {
-            params
-                .entry(OWNER_PARAM.to_owned())
-                .or_insert_with(|| owner.to_string());
-        }
-        let base_id =
-            digest((&target_plugin, &entry.link.page, &params, &entry.label));
-        let id = if seen_view_ids.contains(&base_id) {
-            digest((&base_id, index))
-        } else {
-            base_id
-        };
-        seen_view_ids.insert(id.clone());
-        views.push(IssueSavedView {
-            id,
-            label: label_or(&entry.label, &entry.link.page, 80),
-            selected: matches!(
-                route_view,
-                IssuesView::Page(selected_index) if selected_index == index
-            ),
-        });
-    }
     let can_create_issue = book.save.is_some();
     let pending_issue_launches: BTreeSet<String> = state.with_workspace(|ws| {
         visible_issues
@@ -357,7 +325,6 @@ fn capture_issues_board(
                 &selected_column,
                 &columns,
                 &filters,
-                &views,
                 can_create_issue,
                 &issues,
                 &proposals,
@@ -371,7 +338,6 @@ fn capture_issues_board(
             selected_column,
             columns,
             filters,
-            views,
             issues,
         },
         editor,

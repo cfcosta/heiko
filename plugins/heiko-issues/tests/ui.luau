@@ -1,9 +1,5 @@
--- What heiko-issues draws, in a real window at the desktop's and a
--- phone's size: its own pages (the graph), and the
--- demo's screens of issues that heiko draws from the book.
 local heiko = require("heiko")
 local t = heiko.test
-local g = t.gen
 local H = require("test_helpers")
 
 -- A workspace with two epics, children that block each other, and issues
@@ -29,44 +25,6 @@ local function screen_set(app)
 	end
 	return has
 end
-
-t.screen("the graph follows the requested epic and the active tracker on desktop and phone", function(app)
-	local one = t.run({ id = "r1" })
-	local two = t.run({ id = "r2" })
-	local function create(title, params)
-		params.title = title
-		return one:tool("issue_create", params).issue.id
-	end
-	local epic = create("Payments", { type = "epic" })
-	local other = create("Inventory", { type = "epic" })
-	local first = create("Schema", { parent = epic })
-	local last = create("Populate", { parent = epic, blocked_by = { first } })
-	local function edges()
-		local found = {}
-		for _, el in app:elements() do
-			if el.kind == "img" and el.id == "graph-edges" then
-				table.insert(found, el.text)
-			end
-		end
-		return found
-	end
-	for _, size in ipairs(SIZES) do
-		app[size](app)
-		app:render_tree(one:page("board", { view = "graph", epic = epic }))
-		app:assert_text("Payments")
-		app:assert_text("0/2")
-		t.equal(edges(), { first .. " → " .. last })
-		app:assert_layout_clean()
-		app:render_tree(one:page("board", { view = "graph", epic = other }))
-		app:assert_text("Inventory")
-		app:assert_text("0/0")
-		app:assert_layout_clean()
-		app:render_tree(two:page("board", { view = "graph", epic = epic }))
-		app:assert_text("No epics")
-		t.equal(edges(), {})
-		app:assert_layout_clean()
-	end
-end)
 
 t.screen("the band over a run's composer lays out cleanly on the desktop and a phone", function(app)
 	local run = world()
@@ -111,35 +69,6 @@ t.screen("the demo's screens of issues lay out cleanly on the desktop and a phon
 	t.equal(broken, {}, "the screens that do not lay out cleanly")
 end)
 
-t.screen_property("the graph lays out cleanly for any epic at any width", function(draw, app)
-	local run = t.run({})
-	local titles = {
-		"Fix retry backoff on 429",
-		"Add phone layout sweep",
-		"Support custom XDG directories",
-		"Compact outbox intervals eagerly",
-	}
-	local epic = run:tool("issue_create", { title = "The epic", type = "epic" }).issue.id
-	local made = {}
-	for i = 1, draw(g.integers({ min = 0, max = 8 })) do
-		local blocked_by = #made > 0 and draw(g.booleans()) and { made[draw(g.integers({ min = 1, max = #made }))] } or nil
-		table.insert(made, run:tool("issue_create", {
-			title = draw(g.sampled_from(titles)) .. " #" .. tostring(i),
-			priority = "P" .. draw(g.integers({ min = 0, max = 4 })),
-			type = draw(g.sampled_from({ "bug", "feature", "task" })),
-			parent = draw(g.booleans({ p = 0.8 })) and epic or nil,
-			blocked_by = blocked_by,
-		}).issue.id)
-	end
-	local view = draw(g.sampled_from({ "graph" }))
-	app:resize(draw(g.integers({ min = 360, max = 1440 })), 900)
-	app:render_tree(run:page("board", { view = view }))
-	app:assert_layout_clean()
-end, { cases = 20 })
-
--- A run that only investigates has no issue (ADR 0075): it opens as its
--- own page, under no issue's head, and nothing on the board or the page
--- reads Untitled, at the desktop's size and a phone's.
 t.screen("a run with no issue opens as its own page, and nothing reads Untitled", function(app)
 	if not screen_set(app)["run-investigating"] then
 		t.note("the demo has no run on no issue yet: skipped")

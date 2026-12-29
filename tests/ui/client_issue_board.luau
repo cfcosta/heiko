@@ -7,7 +7,7 @@ local find_button, click_button, has_text, require_client_root =
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(
-		"client_issue_board " .. mode .. " picks column and filter, switches to List, opens issue, Back, and Graph",
+		"client_issue_board " .. mode .. " picks column and filter, switches to List, and returns from an issue",
 		function(app)
 			app[mode](app)
 			app:open("client-inbox")
@@ -96,34 +96,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			t.equal(#app:take_events(), 0, "selecting an issue never dispatches a move")
 
 			click_button(app, "← Issues", min_x)
-			app:assert_route('Issues { view: List, column: Some("in_progress"), filters: {"done"} }')
-			require_client_root(app)
-			app:assert_layout_clean()
-
-			-- Switch to contributed Graph view and verify exact contributed page parameters.
-			app:take_events()
-			click_button(app, "Graph", min_x)
-			local graph_route = app:route()
-			assert(graph_route:find('plugin: "heiko-luau-plugins"', 1, true), "exact graph plugin: " .. graph_route)
-			assert(graph_route:find('page: "luau-plugins"', 1, true), "exact graph page: " .. graph_route)
-			assert(graph_route:find('"entry": "heiko-issues"', 1, true), "exact graph entry param: " .. graph_route)
-			assert(graph_route:find('"page": "board"', 1, true), "exact graph board param: " .. graph_route)
-			assert(graph_route:find('"view": "graph"', 1, true), "exact graph view param: " .. graph_route)
-			assert(graph_route:find('"owner": "personal"', 1, true), "exact graph owner param: " .. graph_route)
-			require_client_root(app)
-			local events = app:take_events()
-			t.equal(#events, 1, "opening Graph only fetches the contributed page")
-			local fetch = assert(events[1].PluginFetch, "Graph must fetch its plugin page")
-			t.equal(fetch.plugin, "heiko-luau-plugins")
-			t.equal(fetch.query.view, "page")
-			t.equal(fetch.query.plugin, "heiko-issues")
-			t.equal(fetch.query.page, "board")
-			t.equal(fetch.query.scope, { owner = "personal" })
-			t.equal(fetch.query.params, { view = "graph" })
-			app:assert_layout_clean()
-
-			-- Back from Graph restores the exact Issues route (List, column, filters).
-			click_button(app, "Back", min_x)
 			app:assert_route('Issues { view: List, column: Some("in_progress"), filters: {"done"} }')
 			require_client_root(app)
 			app:assert_layout_clean()

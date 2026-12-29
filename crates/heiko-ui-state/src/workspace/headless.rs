@@ -1004,7 +1004,7 @@ impl HeadlessWorkspace {
         self.entered()
     }
 
-    /// Returns from issue detail to the originating Board, List or Graph. A direct
+    /// Returns from issue detail to the originating board or list. A direct
     /// link uses the default Board and replaces the detail in history.
     pub fn return_to_issues(&mut self) -> Vec<WorkspaceEvent> {
         while self
@@ -1016,10 +1016,7 @@ impl HeadlessWorkspace {
         }
         self.route = self
             .back_stack
-            .pop_if(|entry| {
-                matches!(entry.route, Route::Issues { .. })
-                    || entry.route.issues_graph().is_some()
-            })
+            .pop_if(|entry| matches!(entry.route, Route::Issues { .. }))
             .filter(|entry| entry.owner == self.owner)
             .map_or_else(Route::board, |entry| entry.route);
         self.entered()

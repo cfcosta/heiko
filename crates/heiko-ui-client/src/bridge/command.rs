@@ -169,9 +169,6 @@ pub enum IssuesCommand {
     IssuesBoardFilter {
         filter: String,
     },
-    IssuesBoardOpenView {
-        view: String,
-    },
     IssuesBoardOpenIssue {
         target: IssueTarget,
     },

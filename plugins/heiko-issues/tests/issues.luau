@@ -734,18 +734,7 @@ t.case("the band shows the issue the run works on; the row its id", function()
 	t.equal(run:view().row.line, id)
 end)
 
-t.case("the plugin's page draws the graph", function()
-	local run = t.run({})
-	local epic = run:tool("issue_create", { title = "the board", type = "epic" }).issue.id
-	run:tool("issue_create", { title = "columns", parent = epic })
-	local page = run:page("board", {})
-	t.equal(#t.ui.find(page, "title"), 0, "the top bar already names Issues")
-	t.equal(#t.ui.find(page, "graph"), 1, "the graph is the view it opens on")
-	t.equal(#t.ui.find(run:page("board", { view = "board" }), "graph"), 1, "a view it no longer draws is the graph")
-	t.equal(#t.ui.find(page, "board"), 0, "heiko draws the board")
-end)
-
-t.case("the book names its columns, filters and views, and how to save", function()
+t.case("the book names its columns, filters and how to save", function()
 	local run = t.run({})
 	local b = book(run)
 	t.equal(b.columns, {
@@ -756,9 +745,6 @@ t.case("the book names its columns, filters and views, and how to save", functio
 		{ id = "done", title = "Done" },
 	})
 	t.equal(b.filters, { { id = "p0", label = "P0" }, { id = "bugs", label = "Bugs" }, { id = "done", label = "All done" } })
-	t.equal(b.views, {
-		{ label = "Graph", page = "board", params = { view = "graph" } },
-	})
 	t.equal({ b.save, b.link_github, b.issues, b.moves }, { "save", "link_github", {}, {} })
 	local data = run:owner_data()
 	t.equal(data.nav, { detail = "0" })

@@ -215,7 +215,6 @@ tagged!(
     IssuesView, "kind" {
         0 => Board = "board",
         1 => List = "list",
-        2 => Page = "page" { 0 => index: usize },
     }
 );
 

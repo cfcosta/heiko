@@ -11,12 +11,11 @@ use heiko_ui_client::bridge::{
 use heiko_ui_plugin::points::{IssueBook, IssueHead};
 use heiko_ui_state::{
     launch::LaunchState,
-    route::{IssuesView, OWNER_PARAM, Route},
+    route::{IssuesView, Route},
 };
 use serde_json::{Value, json};
 
 use super::super::{
-    canonical_digest as digest,
     display_capped as display,
     issue_editor,
     plugin_helpers::{plugin_input_set, plugin_input_text},
@@ -44,9 +43,6 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
                     filters.insert(filter);
                 }
             });
-        }
-        IssuesDispatchEvent::IssuesBoardOpenView { view } => {
-            apply_board_open_view(state, &view);
         }
         IssuesDispatchEvent::IssuesBoardOpenIssue { target } => {
             if matches!(state.route(), Route::Issues { .. } | Route::NewRun)
@@ -219,43 +215,6 @@ fn launch_issue_run(
     };
     let model = state.active_model_choice();
     state.update_workspace(|ws| ((), ws.launch_issue(target.id, title, model)));
-}
-
-fn apply_board_open_view(state: &mut RuneShellState, view_id: &str) {
-    let Some(owner) = active_board_owner(state) else {
-        return;
-    };
-    let Some((book_plugin, book)) = tracker(state, owner) else {
-        return;
-    };
-    let mut seen_ids = BTreeSet::new();
-    for (index, entry) in book.views.iter().enumerate() {
-        let target_plugin = entry
-            .link
-            .plugin
-            .clone()
-            .unwrap_or_else(|| book_plugin.to_owned());
-        let mut params = entry.link.params.clone();
-        params
-            .entry(OWNER_PARAM.to_owned())
-            .or_insert_with(|| owner.to_string());
-        let base_id =
-            digest((&target_plugin, &entry.link.page, &params, &entry.label));
-        let id = if seen_ids.contains(&base_id) {
-            digest((&base_id, index))
-        } else {
-            base_id
-        };
-        seen_ids.insert(id.clone());
-        if id == view_id {
-            state.navigate_workspace(Route::Plugin {
-                plugin: target_plugin,
-                page: entry.link.page.clone(),
-                params,
-            });
-            return;
-        }
-    }
 }
 
 fn resolve_listed_issue(

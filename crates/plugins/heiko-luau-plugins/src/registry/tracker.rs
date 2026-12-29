@@ -91,8 +91,8 @@ impl Tracker for WeakRegistry {
             // Never authorize work from the UI's cached board.
             let data =
                 self.issue_hook(owner, Hook::OwnerData, Value::Null).await?;
-            let (book, _) = crate::issue_book::parse(&data["issues"])
-                .ok_or_else(|| {
+            let book =
+                crate::issue_book::parse(&data["issues"]).ok_or_else(|| {
                     anyhow::anyhow!(
                         "Local tracker returned an invalid issue book"
                     )

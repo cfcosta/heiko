@@ -2,10 +2,8 @@ use heiko_ui_plugin::points::IssueBook;
 use serde_json::Value;
 
 /// The board and the tracker share a single Luau decoding boundary.
-/// View links need their plugin and scope, and are bound by the UI.
-pub(crate) fn parse(issues: &Value) -> Option<(IssueBook, Value)> {
+pub(crate) fn parse(issues: &Value) -> Option<IssueBook> {
     let mut table = issues.as_object()?.clone();
-    let views = table.remove("views").unwrap_or_default();
     // An empty Luau table reads as no list.
     as_lists(
         &mut table,
@@ -25,8 +23,7 @@ pub(crate) fn parse(issues: &Value) -> Option<(IssueBook, Value)> {
             ],
         );
     }
-    let book: IssueBook = serde_json::from_value(Value::Object(table)).ok()?;
-    Some((book, views))
+    serde_json::from_value(Value::Object(table)).ok()
 }
 
 /// Makes each of `table`'s `keys` a list: one left out, or an empty

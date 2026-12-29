@@ -1033,9 +1033,6 @@ function issues.book(store, now)
 		issues = listed,
 		moves = moves,
 		filters = filters,
-		views = array({
-			{ label = "Graph", page = "board", params = { view = "graph" } },
-		}),
 		priorities = issues.PRIORITIES,
 		save = "save",
 		edit = "edit",

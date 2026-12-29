@@ -307,14 +307,5 @@
     }
   ],
   "priorities": ["P0", "P1", "P2", "P3", "P4"],
-  "save": "save",
-  "views": [
-    {
-      "label": "Graph",
-      "page": "board",
-      "params": {
-        "view": "graph"
-      }
-    }
-  ]
+  "save": "save"
 }

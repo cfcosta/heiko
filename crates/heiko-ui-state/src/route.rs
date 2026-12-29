@@ -57,8 +57,7 @@ pub enum Route {
     /// Active work (ADR 0080): every open run of every workspace, by what
     /// needs the person, what works and what is idle.
     Active,
-    /// The open workspace's issues (ADR 0075): the board, the list, or
-    /// one of the views the plugin that keeps them has of them.
+    /// The current tracker, as a board or list.
     Issues {
         view: IssuesView,
         /// The column a phone shows, by id: it shows one at a time.
@@ -89,9 +88,6 @@ pub enum IssuesView {
     Board,
     /// One row each, grouped by column.
     List,
-    /// One of the plugin's own views, by its place among the book's
-    /// (`IssueBook::views`): its page, under the same bar.
-    Page(usize),
 }
 
 impl Route {
@@ -258,37 +254,6 @@ impl Route {
         }
     }
 
-    /// Exact address of the existing Issues Graph view.
-    pub fn issues_graph(&self) -> Option<IssuesGraphAddress<'_>> {
-        let Self::Plugin {
-            plugin,
-            page,
-            params,
-        } = self
-        else {
-            return None;
-        };
-        let get = |key| params.get(key).map(String::as_str);
-        if plugin != heiko_ui_plugin::luau::catalog::MANAGER
-            || page != heiko_ui_plugin::luau::catalog::MANAGER_PAGE
-            || get("entry") != Some("heiko-issues")
-            || get("page") != Some("board")
-            || get("view").is_some_and(|view| view != "graph")
-            || params.keys().any(|key| {
-                !matches!(
-                    key.as_str(),
-                    "entry" | "page" | "view" | "owner" | "epic"
-                )
-            })
-        {
-            return None;
-        }
-        Some(IssuesGraphAddress {
-            owner: get("owner")?,
-            epic: get("epic").map(heiko_ui_client::RecordId::new),
-        })
-    }
-
     /// The workspace a screen is about, by id, if it names one: a
     /// plugin's page of a workspace.
     pub fn owner(&self) -> Option<&str> {
@@ -366,11 +331,6 @@ impl Route {
     }
 }
 
-pub struct IssuesGraphAddress<'a> {
-    pub owner: &'a str,
-    pub epic: Option<heiko_ui_client::RecordId>,
-}
-
 impl From<&Route> for client::Route {
     fn from(route: &Route) -> Self {
         match route {
@@ -425,9 +385,6 @@ impl From<&Route> for client::Route {
                 view: match view {
                     IssuesView::Board => client::IssuesView::Board,
                     IssuesView::List => client::IssuesView::List,
-                    IssuesView::Page(index) => {
-                        client::IssuesView::Page { index: *index }
-                    }
                 },
                 column: column.clone(),
                 filters: filters.clone(),
@@ -533,9 +490,6 @@ impl Route {
                     view: match view {
                         client::IssuesView::Board => IssuesView::Board,
                         client::IssuesView::List => IssuesView::List,
-                        client::IssuesView::Page { index } => {
-                            IssuesView::Page(index)
-                        }
                     },
                     column,
                     filters,
@@ -636,19 +590,13 @@ mod tests {
             .into_iter()
             .map(Route::Pair),
         );
-        routes.extend(
-            [
-                IssuesView::Board,
-                IssuesView::List,
-                IssuesView::Page(tc.draw(gs::integers::<u16>()) as usize),
-            ]
-            .into_iter()
-            .map(|view| Route::Issues {
+        routes.extend([IssuesView::Board, IssuesView::List].into_iter().map(
+            |view| Route::Issues {
                 view,
                 column: column.clone(),
                 filters: BTreeSet::from(["mine".to_owned(), "open".to_owned()]),
-            }),
-        );
+            },
+        ));
         for route in routes {
             let wire =
                 serde_json::to_string(&client::Route::from(&route)).unwrap();

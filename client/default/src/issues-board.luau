@@ -29,7 +29,6 @@ export type Board = {
 	selected_column: string?,
 	columns: { Column },
 	filters: { { id: string, label: string, active: boolean } },
-	views: { { id: string, label: string, selected: boolean } },
 	issues: { Card },
 }
 
@@ -232,37 +231,16 @@ local function render(
 
 	local owner: { name: string, id: string } = window.state.owner
 
-	local any_contrib_selected = false
-	for _, view in board.views do
-		if view.selected then
-			any_contrib_selected = true
-			break
-		end
-	end
-
 	local view_buttons: { heiko.Piece } = {
 		ui.style(
 			ui.button("Board", kit.dispatch({ kind = "issues_board_mode", mode = "board" }), "issues-view-board"),
-			{ selected = board.mode == "board" and not any_contrib_selected, variant = "tab" }
+			{ selected = board.mode == "board", variant = "tab" }
 		),
 		ui.style(
 			ui.button("List", kit.dispatch({ kind = "issues_board_mode", mode = "list" }), "issues-view-list"),
 			{ selected = board.mode == "list", variant = "tab" }
 		),
 	}
-	for _, view in board.views do
-		table.insert(
-			view_buttons,
-			ui.style(
-				ui.button(
-					view.label,
-					kit.dispatch({ kind = "issues_board_open_view", view = view.id }),
-					"issues-view-contrib-" .. view.id
-				),
-				{ selected = view.selected, variant = "tab" }
-			)
-		)
-	end
 
 	local filter_buttons: { heiko.Piece } = {}
 	for _, filter in board.filters do

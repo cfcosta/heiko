@@ -18,7 +18,6 @@ use heiko_ui_plugin::{
         IssueHead,
         IssueMaker,
         IssueRef,
-        IssueView,
         MoveAnswer,
         ProposedMove,
     },
@@ -719,11 +718,6 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
         ],
         "filters": {},
         "priorities": ["Now", "Later"],
-        "views": [
-            { "label": "Graph", "page": "graph", "params": { "entry":"another", "page":"other", "scope":"personal", "owner":"personal", "depth": "2" } },
-            { "label": "Beads", "page": "beads" },
-            { "label": "No page" },
-        ],
         "save": "save_issue",
         "edit": "edit_issue",
     });
@@ -737,7 +731,7 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
         ]
         .into(),
     );
-    let book = issue_book(&overview, Some(&kept), OwnerId::Personal).unwrap();
+    let book = issue_book(&overview, Some(&kept)).unwrap();
     let answer = |label: &str, action: &str| MoveAnswer {
         label: label.into(),
         action: format!("luau-owner/tracker/{action}"),
@@ -799,25 +793,6 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
             }],
             filters: Vec::<IssueFilter>::new(),
             priorities: vec!["Now".into(), "Later".into()],
-            views: vec![
-                IssueView {
-                    label: "Graph".into(),
-                    link: page_link(
-                        "tracker",
-                        "graph",
-                        OwnerId::Personal.into()
-                    )
-                    .param("depth", "2"),
-                },
-                IssueView {
-                    label: "Beads".into(),
-                    link: page_link(
-                        "tracker",
-                        "beads",
-                        OwnerId::Personal.into()
-                    ),
-                },
-            ],
             save: Some("luau-owner/tracker/save_issue".into()),
             link_github: None,
             edit: Some("luau-owner/tracker/edit_issue".into()),
@@ -827,11 +802,11 @@ fn the_issue_book_is_the_first_active_plugins_issues() {
     assert_eq!(book.moves_of("is-1").count(), 1);
     assert!(book.issue("is-2").is_some());
     // Nothing kept, or a plugin with no `issues` table alone.
-    assert_eq!(issue_book(&overview, None, OwnerId::Personal), None);
+    assert_eq!(issue_book(&overview, None), None);
     let none = crate::OwnerValues(
         [("notes".to_owned(), json!({ "home": { "rows": [] } }))].into(),
     );
-    assert_eq!(issue_book(&overview, Some(&none), OwnerId::Personal), None);
+    assert_eq!(issue_book(&overview, Some(&none)), None);
 }
 
 /// The composer's suggestion is the first active plugin's `composer`

@@ -351,7 +351,7 @@ impl UiPlugin for LuauPluginsUi {
             // The owner's issues, from the plugin that keeps them (ADR
             // 0075).
             .contribute(points::ISSUES, |&owner, view| {
-                issue_book(view.data, view.owner_data(owner), owner)
+                issue_book(view.data, view.owner_data(owner))
             })
             .contribute(points::WAITING, |_: &AtApp, view| {
                 chrome::app_waiting(view.data)

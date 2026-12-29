@@ -423,10 +423,6 @@ pub struct IssueBook {
     #[n(3)]
     #[serde(default)]
     pub filters: Vec<IssueFilter>,
-    /// The plugin's other views of them: `Graph`.
-    #[n(4)]
-    #[serde(default)]
-    pub views: Vec<IssueView>,
     /// Create a local issue from composer prose (`{ text }`) or the
     /// editor's explicit `{ title, description }` fields.
     #[n(5)]
@@ -741,28 +737,6 @@ pub struct IssueFilter {
     #[n(1)]
     #[serde(default)]
     pub label: String,
-}
-
-/// Another view the plugin has of the issues ([`IssueBook::views`]).
-#[derive(
-    Debug,
-    Clone,
-    Default,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    minicbor::Encode,
-    minicbor::Decode,
-)]
-pub struct IssueView {
-    /// `Graph`.
-    #[n(0)]
-    pub label: String,
-    /// The page that draws it.
-    #[n(1)]
-    #[serde(default)]
-    pub link: crate::Link,
 }
 
 /// A move of an issue to another column that a run proposed, and that

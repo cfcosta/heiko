@@ -424,28 +424,13 @@
           }
         ],
         "priorities": ["P0", "P1", "P2", "P3", "P4"],
-        "save": "save",
-        "views": [
-          {
-            "label": "Graph",
-            "page": "board",
-            "params": {
-              "view": "graph"
-            }
-          }
-        ]
+        "save": "save"
       },
       "nav": {
         "detail": "3"
       },
       "ready": 3,
       "rev": 9
-    }
-  },
-  "pages": {
-    "personal": {
-      "piece": "empty",
-      "text": "No epics: an epic's children show here as a graph."
     }
   }
 }

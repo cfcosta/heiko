@@ -21,13 +21,6 @@ pub struct IssueFilterView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct IssueSavedView {
-    pub id: String,
-    pub label: String,
-    pub selected: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum IssueActivity {
     Start,
@@ -59,7 +52,6 @@ pub struct IssuesBoardState {
     pub selected_column: Option<String>,
     pub columns: Vec<IssueColumnView>,
     pub filters: Vec<IssueFilterView>,
-    pub views: Vec<IssueSavedView>,
     pub issues: Vec<IssueCardView>,
 }
 

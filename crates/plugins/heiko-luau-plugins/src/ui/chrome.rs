@@ -15,7 +15,6 @@ use heiko_ui_plugin::{
         InboxMark,
         InboxOpen,
         IssueBook,
-        IssueView,
         SetupAt,
         SetupView,
     },
@@ -348,23 +347,15 @@ fn inbox_item(plugin: &str, item: &Value, scope: Scope) -> Option<InboxItem> {
     })
 }
 
-/// The issues of the workspace with the id `owner` (ADR 0075), from the
-/// first active plugin whose `owner_data` keeps an `issues` table
-/// there: `{ columns, issues, moves, filters, views, save, edit }`, as
-/// [`IssueBook`] names them. An action it names (`save`, `edit`, a move's
-/// `confirm.action` and `refuse.action`, an issue's `triage` answers) is
-/// one of the plugin's own,
-/// carried out in the owner; a view is `{ label, page, params }`, one
-/// of its pages of the workspace. A table that does not read as a book
-/// gives none.
+/// Read the first active tracker for this owner. Scope all mutations
+/// to that plugin before handing the book to the board.
 pub(super) fn issue_book(
     overview: &Overview,
     kept: Option<&crate::OwnerValues>,
-    owner: OwnerId,
 ) -> Option<IssueBook> {
     overview.active().find_map(|entry| {
         let issues = &kept?.0.get(entry.name)?["issues"];
-        let (mut book, views) = crate::issue_book::parse(issues)?;
+        let mut book = crate::issue_book::parse(issues)?;
         let own = |action: &mut String| {
             if !action.is_empty() {
                 *action = format!("{LUAU_OWNER}{}/{action}", entry.name);
@@ -388,21 +379,6 @@ pub(super) fn issue_book(
             own(&mut proposed.confirm.action);
             own(&mut proposed.refuse.action);
         }
-        book.views = views
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|view| {
-                Some(IssueView {
-                    label: view["label"].as_str()?.to_owned(),
-                    link: contributed_link(
-                        entry.name,
-                        Scope::Owner(owner),
-                        view,
-                    )?,
-                })
-            })
-            .collect();
         Some(book)
     })
 }

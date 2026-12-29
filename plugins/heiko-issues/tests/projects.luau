@@ -101,11 +101,6 @@ local function own_only(w, owner)
 	for _, move in ipairs(data.issues.moves) do
 		t.equal(w.filed[owner][move.issue] ~= nil, true, "a move of " .. owner .. " is of its issue")
 	end
-	for _, view in ipairs({ "graph" }) do
-		for of in string.gmatch(json.encode(r:page("board", { view = view })), "tag:([%w%-]+):%d+") do
-			t.equal(of, owner, "the " .. view .. " of " .. owner)
-		end
-	end
 end
 
 local function a_run(draw)

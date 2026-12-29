@@ -179,6 +179,5 @@ t.fixture("demo", function()
 	local run = demo_run()
 	return {
 		owner_data = { ["personal"] = run:owner_data() },
-		pages = { ["personal"] = run:page("board", { view = "graph" }) },
 	}
 end)

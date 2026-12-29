@@ -717,9 +717,6 @@ fn phone_plugin_title(
 }
 
 fn phone_tab_for_route(route: &Route) -> &'static str {
-    if route.issues_graph().is_some() {
-        return "issues";
-    }
     match route {
         Route::Plugin { .. } | Route::Repositories => "more",
         _ => match route.tab() {
@@ -1176,19 +1173,6 @@ mod tests {
         let nav = capture_phone_navigation(&state, 0);
         assert_eq!(nav.title, "Servers");
         assert_eq!(nav.tab, "more");
-
-        state.navigate_workspace(Route::Plugin {
-            plugin: MANAGER.to_owned(),
-            page: MANAGER_PAGE.to_owned(),
-            params: BTreeMap::from([
-                (ENTRY.to_owned(), "heiko-issues".to_owned()),
-                ("page".to_owned(), "board".to_owned()),
-                ("view".to_owned(), "graph".to_owned()),
-                ("owner".to_owned(), "personal".to_owned()),
-            ]),
-        });
-        let nav = capture_phone_navigation(&state, 0);
-        assert_eq!(nav.tab, "issues");
 
         state.navigate_workspace(Route::Repositories);
         let nav = capture_phone_navigation(&state, 0);

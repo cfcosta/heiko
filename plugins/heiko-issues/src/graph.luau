@@ -237,25 +237,6 @@ local function selected_epic(all, wanted)
 	return epics, epic
 end
 
--- The selected epic's picker, progress and graph. Both pages and
--- bounded workspace snapshots can supply the same issue map.
-function graph.presentation(all, params)
-	local epics, epic = selected_epic(all, params.epic)
-	if not epic then
-		return { epics = epics, nodes = {}, edges = {}, done = 0, total = 0 }
-	end
-	local members = graph.children(all, epic)
-	local layout = require("heiko").ui.dependency_layout(members, function(id)
-		return graph.links(all[id], "blocks")
-	end, function(id)
-		return all[id].column == "done"
-	end)
-	layout.epics = epics
-	layout.epic = epic
-	layout.title = all[epic].title
-	return layout
-end
-
 -- The selected epic and the records needed to interpret its stored links.
 -- The host supplies only the fields declared in the public graph schema.
 function graph.project(records, params)
