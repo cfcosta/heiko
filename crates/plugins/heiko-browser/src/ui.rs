@@ -6,7 +6,7 @@
 use heiko_ui_plugin::{Declaration, Fold, Manifest, RunCx, Seam, UiPlugin};
 use serde::{Deserialize, Serialize};
 
-use crate::{NAME, Record, Settings};
+use crate::{NAME, Publication, Record, Settings};
 
 /// `heiko-browser` with its UI half.
 #[derive(Debug, Clone, Copy, Default)]
@@ -19,10 +19,12 @@ pub struct State {
 }
 
 impl Fold for State {
-    type Record = Record;
+    type Record = Publication;
 
-    fn apply(&mut self, record: Record, _run: &mut dyn RunCx) {
-        self.now = Some(record);
+    fn apply(&mut self, record: Publication, _run: &mut dyn RunCx) {
+        if let Publication::Status(status) = record {
+            self.now = Some(status);
+        }
     }
 }
 
@@ -69,31 +71,48 @@ mod tests {
     }
 
     #[test]
+    fn instruction_digests_do_not_replace_browser_status() {
+        use heiko_agent::plugin::{last_context_digest, read_records};
+        use serde_json::json;
+
+        let bodies = [
+            json!({"kind":"connected","port":9222}),
+            json!(Publication::Context {
+                digest: Some("abc".into())
+            }),
+            json!(Publication::Context { digest: None }),
+        ];
+        assert_eq!(last_context_digest(&bodies[..2]).as_deref(), Some("abc"));
+        assert_eq!(last_context_digest(&bodies), None);
+        let records = read_records::<Publication>(NAME, &bodies);
+        assert_eq!(records.len(), bodies.len());
+        let mut run = heiko_ui_plugin::testing::FakeRun::default();
+        let mut state = State::default();
+        for record in records {
+            state.apply(record, &mut run);
+        }
+        assert_eq!(state.now, Some(Record::Connected { port: 9222 }));
+        assert!(
+            serde_json::from_value::<Publication>(json!({"kind":"unknown"}))
+                .is_err()
+        );
+    }
+
+    #[test]
     fn fold_tracks_latest_record() {
         let mut run = heiko_ui_plugin::testing::FakeRun::default();
         let mut state = State::default();
         assert_eq!(state.now, None);
-
-        state.apply(Record::Launched { port: 9222 }, &mut run);
-        assert_eq!(state.now, Some(Record::Launched { port: 9222 }));
-
-        state.apply(Record::Connected { port: 9223 }, &mut run);
-        assert_eq!(state.now, Some(Record::Connected { port: 9223 }));
-
-        state.apply(
+        for status in [
+            Record::Launched { port: 9222 },
+            Record::Connected { port: 9223 },
             Record::Failed {
                 message: "boom".into(),
             },
-            &mut run,
-        );
-        assert_eq!(
-            state.now,
-            Some(Record::Failed {
-                message: "boom".into()
-            })
-        );
-
-        state.apply(Record::Closed, &mut run);
-        assert_eq!(state.now, Some(Record::Closed));
+            Record::Closed,
+        ] {
+            state.apply(Publication::Status(status.clone()), &mut run);
+            assert_eq!(state.now, Some(status));
+        }
     }
 }

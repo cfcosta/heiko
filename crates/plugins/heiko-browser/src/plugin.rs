@@ -17,9 +17,11 @@ use heiko_agent::{
     tool::ToolSource,
 };
 use heiko_decide::Decider;
-use serde_json::{Value, json};
 
-use crate::tools::{BrowserFactory, BrowserToolSource, LazyBrowser};
+use crate::{
+    Publication,
+    tools::{BrowserFactory, BrowserToolSource, LazyBrowser},
+};
 
 /// Concise instructions block added to a run's context describing the
 /// `tools.browser_*` Luau API (normal mode, without a configured decider).
@@ -136,10 +138,9 @@ impl Plugin for BrowserPlugin {
         {
             plan.context.push(instructions.to_owned());
             let _ = ctx
-                .record(&json!({
-                    "kind": "context",
-                    "digest": digest,
-                }))
+                .record(&Publication::Context {
+                    digest: Some(digest),
+                })
                 .await;
         }
         Ok(Box::new(BrowserRun))
@@ -165,12 +166,7 @@ impl PluginRun for BrowserRun {
         ctx: &PluginCtx,
     ) -> Result<(), PluginError> {
         if rewrite.drops_conversation {
-            let _ = ctx
-                .record(&json!({
-                    "kind": "context",
-                    "digest": Value::Null,
-                }))
-                .await;
+            let _ = ctx.record(&Publication::Context { digest: None }).await;
         }
         Ok(())
     }

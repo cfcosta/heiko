@@ -43,7 +43,18 @@ pub struct Settings {
     pub debug_port: Option<u16>,
 }
 
-/// Records published by `heiko-browser` for a run.
+/// The browser stores instruction digests and lifecycle events together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Publication {
+    Context {
+        digest: Option<String>,
+    },
+    #[serde(untagged)]
+    Status(Record),
+}
+
+/// A change in the browser's status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Record {
