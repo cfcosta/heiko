@@ -2,7 +2,10 @@
 //! package archive as agent definitions. The live selection, data and
 //! rendered view change in one transaction, after all Luau has returned.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, atomic::Ordering},
+};
 
 use anyhow::{Context, ensure};
 use heiko_ui_plugin::{
@@ -134,34 +137,61 @@ fn source(id: &AppId, mut files: Source) -> anyhow::Result<Package<Source>> {
     Package::new(files)
 }
 
-async fn run(
-    code: &dyn CompiledPackage,
-    script: &'static str,
-    input: Value,
-) -> anyhow::Result<Value> {
-    code.evaluate(
-        &code.manifest().name,
-        script,
-        input,
-        DESCRIBE_LIMIT,
-        CancellationToken::new(),
-    )
-    .await
-    .map_err(anyhow::Error::msg)
+/// One interaction samples the host clock once, even if rendering the
+/// new state takes it across midnight. Each call runs in a fresh VM.
+struct Runtime<'a> {
+    code: &'a dyn CompiledPackage,
+    today: String,
 }
 
-async fn render(
-    code: &dyn CompiledPackage,
-    data: &Data,
-) -> anyhow::Result<View> {
-    let value =
-        run(code, r#"return require("app").view(input)"#, data.0.clone())
-            .await?;
-    ensure!(
-        value.to_string().len() <= MAX_VIEW,
-        "The rendered app exceeds 32 KiB"
-    );
-    serde_json::from_value(value).context("Invalid app view")
+impl<'a> Runtime<'a> {
+    fn new(registry: &Registry, code: &'a dyn CompiledPackage) -> Self {
+        let clock = registry.0.clock.as_ref();
+        Self {
+            code,
+            today: crate::clock::day(clock, clock.now()),
+        }
+    }
+
+    async fn run(
+        &self,
+        script: &'static str,
+        input: Value,
+    ) -> anyhow::Result<Value> {
+        self.code
+            .evaluate(
+                &self.code.manifest().name,
+                script,
+                json!({"payload":input,"ctx":{"today":self.today}}),
+                DESCRIBE_LIMIT,
+                CancellationToken::new(),
+            )
+            .await
+            .map_err(anyhow::Error::msg)
+    }
+
+    async fn data(
+        &self,
+        script: &'static str,
+        input: Value,
+    ) -> anyhow::Result<Data> {
+        Data::try_from(self.run(script, input).await?)
+            .map_err(anyhow::Error::msg)
+    }
+
+    async fn render(&self, data: &Data) -> anyhow::Result<View> {
+        let value = self.run(r#"
+            local app = require("app")
+            assert(type(app.init) == "function", "Export init(ctx)")
+            assert(type(app.update) == "function", "Export update(data, action, args, fields, ctx)")
+            return app.view(input.payload, input.ctx)
+        "#,data.0.clone()).await?;
+        ensure!(
+            value.to_string().len() <= MAX_VIEW,
+            "The rendered app exceeds 32 KiB"
+        );
+        serde_json::from_value(value).context("Invalid app view")
+    }
 }
 
 fn rejected(failure: Rejection) -> anyhow::Error {
@@ -294,7 +324,7 @@ impl Registry {
             .test()
             .await
             .map_err(rejected)?;
-        let code = tested.stage.code.as_ref();
+        let runtime = Runtime::new(self, tested.stage.code.as_ref());
         let revision = tested.revision();
         let base = old.as_ref().map(|a| a.edition);
         let (previous, data) = match old {
@@ -305,14 +335,17 @@ impl Registry {
                 );
                 (Some(app.code), app.data)
             }
-            None => {
-                let data =
-                    run(code, r#"return require("app").init()"#, Value::Null)
-                        .await?;
-                (None, Data::try_from(data).map_err(anyhow::Error::msg)?)
-            }
+            None => (
+                None,
+                runtime
+                    .data(
+                        r#"return require("app").init(input.ctx)"#,
+                        Value::Null,
+                    )
+                    .await?,
+            ),
         };
-        let view = render(code, &data).await?;
+        let view = runtime.render(&data).await?;
         tested.save(self).await?;
         self.publish(
             owner,
@@ -337,22 +370,75 @@ impl Registry {
     ) -> anyhow::Result<App> {
         let mut old = self.selected(owner, &submit.target).await?;
         let input = old.intent(&submit)?;
-        let package = Package::open(self, old.code)
-            .await?
-            .compile(self, APP)
-            .await
-            .map_err(rejected)?;
-        let code = package.stage.as_ref();
-        let next = run(
-            code,
-            r#"return require("app").update(input.data, input.action, input.args, input.fields)"#,
-            input,
-        ).await?;
-        old.data = Data::try_from(next).map_err(anyhow::Error::msg)?;
-        old.view = render(code, &old.data).await?;
+        let code = self.app_code(old.code).await?;
+        let runtime = Runtime::new(self, code.as_ref());
+        old.data = runtime.data(r#"
+            local p = input.payload
+            return require("app").update(p.data, p.action, p.args, p.fields, input.ctx)
+        "#,input).await?;
+        old.view = runtime.render(&old.data).await?;
         old.edition = Edition::fresh();
         self.publish(owner, submit.target.app, Some(submit.target.version), old)
             .await
+    }
+
+    async fn app_code(
+        &self,
+        revision: Revision,
+    ) -> anyhow::Result<Arc<dyn CompiledPackage>> {
+        Ok(Package::open(self, revision)
+            .await?
+            .compile(self, APP)
+            .await
+            .map_err(rejected)?
+            .stage)
+    }
+
+    /// Refresh on first service tick and at a change of local day. No
+    /// model, chat, or timer is created on behalf of a rendered view.
+    pub(crate) fn new_app_day(&self, now: i64) -> bool {
+        let day = crate::clock::midnight(self.0.clock.as_ref(), now);
+        self.0.app_day.swap(day, Ordering::Relaxed) != day
+    }
+
+    pub(crate) async fn refresh_daily(
+        &self,
+        owner: AgentId,
+    ) -> anyhow::Result<()> {
+        let due: Vec<_> = self
+            .0
+            .apps
+            .read(owner, |apps| {
+                apps.iter()
+                    .filter(|(_, app)| app.view.daily())
+                    .map(|(id, app)| (id.clone(), app.clone()))
+                    .collect()
+            })
+            .await?;
+        for (id, app) in due {
+            if let Err(error) = self.refresh_view(owner, id.clone(), app).await
+            {
+                eprintln!("{owner} app {}: {error:#}", id.as_str());
+            }
+        }
+        Ok(())
+    }
+
+    async fn refresh_view(
+        &self,
+        owner: AgentId,
+        id: AppId,
+        mut app: Installed,
+    ) -> anyhow::Result<()> {
+        let code = self.app_code(app.code).await?;
+        let view = Runtime::new(self, code.as_ref()).render(&app.data).await?;
+        if view != app.view {
+            let previous = app.edition;
+            app.edition = Edition::fresh();
+            app.view = view;
+            self.publish(owner, id, Some(previous), app).await?;
+        }
+        Ok(())
     }
 
     async fn publish(

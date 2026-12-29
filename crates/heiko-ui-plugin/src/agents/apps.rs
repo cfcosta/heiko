@@ -185,14 +185,14 @@ pub struct Page {
 /// walk it in the same order. No second tree of action bindings can drift.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(try_from = "Layout")]
-pub struct View {
-    title: Label,
-    pages: Vec<Page>,
-}
+pub struct View(Layout);
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layout {
+    /// Recompute the projection when the host's local date changes.
+    #[serde(default)]
+    daily: bool,
     title: Label,
     pages: Vec<Page>,
 }
@@ -202,13 +202,13 @@ pub const MAX_FIELDS: usize = 12;
 impl TryFrom<Layout> for View {
     type Error = &'static str;
     fn try_from(layout: Layout) -> Result<Self, Self::Error> {
-        let Layout { title, pages } = layout;
+        let pages = &layout.pages;
         if !(1..=12).contains(&pages.len()) {
             return Err("An app needs 1 to 12 pages");
         }
         let mut titles = BTreeSet::new();
         let mut remaining = 512;
-        for page in &pages {
+        for page in pages {
             if !titles.insert(page.title.as_str()) {
                 return Err("Use different page titles");
             }
@@ -228,19 +228,22 @@ impl TryFrom<Layout> for View {
                 }
             }
         }
-        Ok(Self { title, pages })
+        Ok(Self(layout))
     }
 }
 
 impl View {
+    pub fn daily(&self) -> bool {
+        self.0.daily
+    }
     pub fn title(&self) -> &str {
-        self.title.as_str()
+        self.0.title.as_str()
     }
     pub fn pages(&self) -> &[Page] {
-        &self.pages
+        &self.0.pages
     }
     pub fn page(&self, index: NonZeroU16) -> Option<&Page> {
-        self.pages.get(usize::from(index.get() - 1))
+        self.0.pages.get(usize::from(index.get() - 1))
     }
 }
 

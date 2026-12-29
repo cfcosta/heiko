@@ -2360,3 +2360,37 @@ fn an_agent_builds_an_app_from_the_guide_and_uses_it_in_another_session() {
     let read = run("app_read", json!({"app":"notes"}));
     assert_eq!(read["data"]["notes"], json!(["call Jo", "bring lunch"]));
 }
+
+#[test]
+fn daily_app_views_follow_the_host_calendar_without_starting_a_turn() {
+    let f = Fixture::with(QUIET);
+    let code = r#"
+local ui = require("heiko").ui
+return {
+    init = function(ctx) return {started=ctx.today} end,
+    update = function(data) return data end,
+    view = function(data,ctx)
+        return {title=ctx.today, daily=true, pages={{title="Since",body=ui.text(data.started)}}}
+    end,
+}
+"#;
+    let publish = heiko_agents::apps::Publish {
+        app: "today".to_owned().try_into().unwrap(),
+        base: None,
+        files: BTreeMap::from([("src/app.luau".into(), code.into())]),
+    };
+    let first =
+        block_on_io(f.agents.registry().publish_app(f.agent().id, publish))
+            .unwrap();
+    assert_eq!(first.view.title(), "2026-10-12");
+    f.tick();
+    assert_eq!(f.agent().apps, [first.clone()]);
+    f.clock.advance(86_400);
+    f.tick();
+    let next = &f.agent().apps[0];
+    assert_eq!(next.view.title(), "2026-10-13");
+    assert_eq!(json!(next.view)["pages"][0]["body"]["text"], "2026-10-12");
+    assert_ne!(first.target, next.target);
+    assert_eq!(first.installation, next.installation);
+    assert!(f.turns().is_empty());
+}

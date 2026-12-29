@@ -314,6 +314,19 @@ impl Agents {
         let roster = self.0.registry.agents();
         self.0.streams.retain_agents(&roster);
         self.0.resources.retain_agents(&roster);
+        if self.0.registry.new_app_day(now) {
+            let registry = self.0.registry.clone();
+            let owners: Vec<_> = roster.keys().copied().collect();
+            ticks.spawn(async move {
+                for owner in owners {
+                    if let Err(error) = registry.refresh_daily(owner).await {
+                        eprintln!(
+                            "{NAME}: {owner}: cannot refresh apps: {error:#}"
+                        );
+                    }
+                }
+            });
+        }
         for (name, read) in roster {
             let agents = self.worker();
             self.0.ticking.start(ticks, name, move |name| async move {

@@ -121,6 +121,7 @@ struct Shared {
     roster: Roster,
     store: Arc<Store>,
     apps: crate::state::Documents<apps::Collection>,
+    app_day: std::sync::atomic::AtomicI64,
     luau: OnceLock<Arc<dyn LuauPackages>>,
     agents: RwLock<BTreeMap<AgentId, Read>>,
     clock: Arc<dyn Clock>,
@@ -142,6 +143,7 @@ impl Registry {
         }
         Self(Arc::new(Shared {
             apps: crate::state::Documents::at(dir.join("apps")),
+            app_day: std::sync::atomic::AtomicI64::new(i64::MIN),
             dir,
             roster,
             store,
