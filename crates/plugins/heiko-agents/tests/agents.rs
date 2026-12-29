@@ -2735,7 +2735,7 @@ fn daily_app_views_follow_the_host_calendar_without_starting_a_turn() {
     let first = daily_app(&f);
     assert_eq!(first.view.title(), "2026-10-12");
     f.tick();
-    assert_eq!(f.agent().apps, [first.clone()]);
+    assert_eq!(f.agent().apps, std::slice::from_ref(&first));
     f.clock.advance(86_400);
     f.tick();
     let next = &f.agent().apps[0];

@@ -415,18 +415,19 @@ impl Agents {
 }
 
 #[cfg(test)]
-#[tokio::test]
-async fn program_publication_rejects_records_changed_after_probing()
+#[test]
+fn program_publication_rejects_records_changed_after_probing()
 -> anyhow::Result<()> {
-    use heiko_ui_plugin::agents::authored::Workspace;
+    heiko_testing::block_on_io(async {
+        use heiko_ui_plugin::agents::authored::Workspace;
 
-    use super::apps::tests::{increment, installed};
-    let home = tempfile::tempdir()?;
-    let (agents, owner, target) = installed(home.path()).await?;
-    let registry = agents.registry();
-    std::fs::write(
-        agents.roster().home(owner).unwrap().join("agent.luau"),
-        r#"
+        use super::apps::tests::{increment, installed};
+        let home = tempfile::tempdir()?;
+        let (agents, owner, target) = installed(home.path()).await?;
+        let registry = agents.registry();
+        std::fs::write(
+            agents.roster().home(owner).unwrap().join("agent.luau"),
+            r#"
         return require("heiko").agent { triggers = { watch = {
             every="15m", poll={app="counter"}, notify=function(s)
                 assert(s.data.count == 0)
@@ -434,25 +435,26 @@ async fn program_publication_rejects_records_changed_after_probing()
             end
         } } }
     "#,
-    )?;
-    let read: Workspace = serde_json::from_value(json!({"op":"read"}))?;
-    let mut draft = registry.workspace_command(owner, read).await?;
-    let stamp = serde_json::from_value(draft["revision"]["stamp"].take())?;
-    let edit = Edit::begin(registry, owner).await?;
-    let install = edit.installation(&agents, edit.draft(stamp)).await?;
-    increment(registry, owner, target).await?;
-    let error = edit.commit(install).await.unwrap_err();
-    assert!(error.to_string().contains("counter"), "{error:#}");
-    assert!(registry.live(owner).is_none());
-    assert_eq!(
-        registry.0.store.snapshot(owner).await?.definition,
-        History::New
-    );
-    assert!(
-        agents
-            .program_command(owner, Command::Publish { stamp })
-            .await
-            .is_err()
-    );
-    Ok(())
+        )?;
+        let read: Workspace = serde_json::from_value(json!({"op":"read"}))?;
+        let mut draft = registry.workspace_command(owner, read).await?;
+        let stamp = serde_json::from_value(draft["revision"]["stamp"].take())?;
+        let edit = Edit::begin(registry, owner).await?;
+        let install = edit.installation(&agents, edit.draft(stamp)).await?;
+        increment(registry, owner, target).await?;
+        let error = edit.commit(install).await.unwrap_err();
+        assert!(error.to_string().contains("counter"), "{error:#}");
+        assert!(registry.live(owner).is_none());
+        assert_eq!(
+            registry.0.store.snapshot(owner).await?.definition,
+            History::New
+        );
+        assert!(
+            agents
+                .program_command(owner, Command::Publish { stamp })
+                .await
+                .is_err()
+        );
+        Ok(())
+    })
 }

@@ -83,36 +83,38 @@ pub(in crate::registry) async fn increment(
         .await
 }
 
-#[tokio::test]
-async fn app_publication_retries_records_but_rejects_changed_source()
+#[test]
+fn app_publication_retries_records_but_rejects_changed_source()
 -> anyhow::Result<()> {
-    let home = tempfile::tempdir()?;
-    let (agents, owner, target) = installed(home.path()).await?;
-    let registry = agents.registry();
-    let source = agents
-        .roster()
-        .home(owner)
-        .unwrap()
-        .join("apps/counter/app.luau");
-    let edited = APP.replace("Counter", "Edited");
-    fs::write(&source, &edited)?;
-    let request = revision(registry, owner).await?;
-    let first = registry.candidate(owner, request.clone()).await?;
-    let updated = increment(registry, owner, target).await?;
-    assert!(matches!(
-        first.install(registry).await?,
-        Attempt::RecordsChanged
-    ));
+    heiko_testing::block_on_io(async {
+        let home = tempfile::tempdir()?;
+        let (agents, owner, target) = installed(home.path()).await?;
+        let registry = agents.registry();
+        let source = agents
+            .roster()
+            .home(owner)
+            .unwrap()
+            .join("apps/counter/app.luau");
+        let edited = APP.replace("Counter", "Edited");
+        fs::write(&source, &edited)?;
+        let request = revision(registry, owner).await?;
+        let first = registry.candidate(owner, request.clone()).await?;
+        let updated = increment(registry, owner, target).await?;
+        assert!(matches!(
+            first.install(registry).await?,
+            Attempt::RecordsChanged
+        ));
 
-    let retry = registry.candidate(owner, request.clone()).await?;
-    fs::write(&source, APP)?;
-    assert!(retry.install(registry).await.is_err());
-    assert_eq!(registry.apps(owner).await?, [updated]);
+        let retry = registry.candidate(owner, request.clone()).await?;
+        fs::write(&source, APP)?;
+        assert!(retry.install(registry).await.is_err());
+        assert_eq!(registry.apps(owner).await?, [updated]);
 
-    fs::write(&source, edited)?;
-    let published = registry.publish_app(owner, request).await?;
-    let current = registry.read_app(owner, &published.target.app).await?;
-    assert_eq!(current["data"]["count"], 1);
-    assert_eq!(current["app"]["view"]["title"], "Edited");
-    Ok(())
+        fs::write(&source, edited)?;
+        let published = registry.publish_app(owner, request).await?;
+        let current = registry.read_app(owner, &published.target.app).await?;
+        assert_eq!(current["data"]["count"], 1);
+        assert_eq!(current["app"]["view"]["title"], "Edited");
+        Ok(())
+    })
 }
