@@ -81,7 +81,12 @@ fn away(agent: &Agent) -> Option<WaitItem> {
         return None;
     }
     Some(WaitItem {
-        id: String::new(),
+        // A summary opens one actual waiting item. Its text may outlive
+        // that item on the lock screen, so a stale tap must be harmless.
+        id: agent
+            .notices
+            .last()
+            .map_or_else(|| AT_CAP.into(), |note| note.id.to_string()),
         title: format!("{} needs you", agent.name),
         body: format!("While you were away: {}", parts.join(", ")),
     })

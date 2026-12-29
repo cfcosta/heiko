@@ -3932,6 +3932,7 @@ dependencies = [
  "android_logger",
  "hegeltest",
  "heiko-agent",
+ "heiko-agents",
  "heiko-crdt",
  "heiko-luau-plugins",
  "heiko-phones",

@@ -194,40 +194,47 @@ pub extern "system" fn Java_dev_cfcosta_heiko_HeikoViewfinder_decode<
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
-/// Shows an Android notification for `agent` via `HeikoNotices.show`.
-#[allow(dead_code)]
-pub(crate) fn show_notice(
-    tag: &str,
-    agent: &str,
-    title: &str,
-    body: &str,
-) -> Result<(), String> {
+/// Only opaque identifiers cross into Android notification state.
+pub(crate) fn show_notice(tag: &str, tap: &str) -> Result<(), String> {
     with_env(|env| {
         let activity = current_activity(env)?;
         let class = NOTICES_CLASS
             .get()
             .ok_or_else(|| "HeikoNotices class not loaded".to_owned())?;
         let tag = JString::from_str(env, tag).map_err(|e| e.to_string())?;
-        let agent = JString::from_str(env, agent).map_err(|e| e.to_string())?;
-        let title = JString::from_str(env, title).map_err(|e| e.to_string())?;
-        let body = JString::from_str(env, body).map_err(|e| e.to_string())?;
+        let tap = JString::from_str(env, tap).map_err(|e| e.to_string())?;
         env.call_static_method(
             class,
             jni::jni_str!("show"),
             jni::jni_sig!(
-                "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;\
-                 Ljava/lang/String;Ljava/lang/String;)V"
+                "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)V"
             ),
             &[
                 JValue::Object(&activity),
                 JValue::Object(&tag),
-                JValue::Object(&agent),
-                JValue::Object(&title),
-                JValue::Object(&body),
+                JValue::Object(&tap),
             ],
         )
         .map_err(|e| e.to_string())?;
         Ok(())
+    })
+}
+
+pub(crate) fn take_opened() -> Result<Option<String>, String> {
+    with_env(|env| {
+        let class = NOTICES_CLASS
+            .get()
+            .ok_or_else(|| "HeikoNotices class not loaded".to_owned())?;
+        let tap = env
+            .call_static_method(
+                class,
+                jni::jni_str!("takeOpened"),
+                jni::jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )
+            .and_then(|value| value.l())
+            .map_err(|e| e.to_string())?;
+        Ok((!tap.is_null()).then(|| jstring_to_string(env, &tap)))
     })
 }
 

@@ -51,6 +51,8 @@
 //! [phone guide](https://github.com/cfcosta/heiko/blob/main/crates/heiko-phone/README.md)
 //! lists the desktop behavior tests, APK inspection and device test tracker.
 
+#[cfg(any(test, target_os = "android"))]
+mod notices;
 pub mod qr;
 pub mod rune_phone;
 

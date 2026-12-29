@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{Link, WaitItem, Waiting};
+use crate::{Link, WaitGroup, WaitItem, Waiting};
 
 /// A notice and the plugin page to open when the person clicks it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,31 +32,46 @@ impl Watch {
     /// was last seen.
     pub fn observe(&mut self, waiting: &[(&str, Waiting)]) -> Vec<Alert> {
         let mut alerts = Vec::new();
+        self.observe_with(waiting, |plugin, group, item| {
+            alerts.push(Alert {
+                plugin: plugin.to_owned(),
+                to: group.to.clone(),
+                title: item.title.clone(),
+                body: item.body.clone(),
+            });
+        });
+        alerts
+    }
+
+    /// Visit only the new items. A client can use the original identities
+    /// to route a tap without copying private text into a notification.
+    pub fn observe_with<'a>(
+        &mut self,
+        waiting: &'a [(&str, Waiting)],
+        mut emit: impl FnMut(&str, &'a WaitGroup, &'a WaitItem),
+    ) {
         let mut seen = BTreeMap::new();
         for (plugin, waiting) in waiting {
             for group in &waiting.groups {
                 let key = ((*plugin).to_owned(), group.to.clone());
-                let alert = |item: &WaitItem| Alert {
-                    plugin: (*plugin).to_owned(),
-                    to: group.to.clone(),
-                    title: item.title.clone(),
-                    body: item.body.clone(),
-                };
                 match self.seen.get(&key) {
-                    Some(before) => alerts.extend(
-                        group
-                            .items
-                            .iter()
-                            .filter(|item| !before.contains(&item.id))
-                            .map(alert),
-                    ),
-                    None => alerts.extend(group.away.iter().map(alert)),
+                    Some(before) => {
+                        for item in &group.items {
+                            if !before.contains(&item.id) {
+                                emit(plugin, group, item);
+                            }
+                        }
+                    }
+                    None => {
+                        if let Some(item) = &group.away {
+                            emit(plugin, group, item);
+                        }
+                    }
                 }
                 let ids = group.items.iter().map(|item| item.id.clone());
                 seen.insert(key, ids.collect());
             }
         }
         self.seen = seen;
-        alerts
     }
 }

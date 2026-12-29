@@ -56,6 +56,8 @@ struct PhoneRemote {
 /// Phone-side remote bridge state that drives a caller-owned
 /// [`RuneShellState`] without owning a duplicate shell copy.
 struct PhoneBridge {
+    #[cfg(any(test, target_os = "android"))]
+    notices: crate::notices::Connection,
     phone_name: String,
     paired_computer: Option<String>,
     connection_status: String,
@@ -68,6 +70,8 @@ struct PhoneBridge {
 impl PhoneBridge {
     fn new(phone_name: impl Into<String>) -> Self {
         Self {
+            #[cfg(any(test, target_os = "android"))]
+            notices: Default::default(),
             phone_name: phone_name.into(),
             paired_computer: None,
             connection_status: "Not paired".to_owned(),
@@ -92,8 +96,12 @@ impl PhoneBridge {
 
         // Drain initial synchronous cold-start updates before handing
         // `updates_rx` to the background waker relay thread.
+        #[cfg(target_os = "android")]
+        let mut notices = crate::notices::Notices::default();
         let mut initial = Vec::new();
         while let Ok(out) = updates_rx.try_recv() {
+            #[cfg(target_os = "android")]
+            notices.deliver(&out);
             initial.push(out);
         }
 
@@ -104,6 +112,8 @@ impl PhoneBridge {
             .name("heiko-phone-wake".to_owned())
             .spawn(move || {
                 while let Some(out) = updates_rx.blocking_recv() {
+                    #[cfg(target_os = "android")]
+                    notices.deliver(&out);
                     if std_tx.send(out).is_err() {
                         break;
                     }
@@ -180,6 +190,13 @@ impl PhoneBridge {
                 changed = true;
             }
         }
+        // A cold-start tap must wait for a catalog from the live pairing.
+        #[cfg(target_os = "android")]
+        if self.notices.live().is_some()
+            && let Ok(Some(tap)) = crate::android::take_opened()
+        {
+            changed |= self.notices.open(shell, &tap);
+        }
         if self.forward_events(shell, send) {
             changed = true;
         }
@@ -191,6 +208,8 @@ impl PhoneBridge {
         shell: &mut RuneShellState,
         out: RemoteOut,
     ) -> bool {
+        #[cfg(any(test, target_os = "android"))]
+        self.notices.update(&out);
         self.reduce_remote_out(shell, out)
     }
 
@@ -983,6 +1002,134 @@ mod tests {
             host: test_replica_id(seed),
             pairing: format!("phone-{seed}"),
         }
+    }
+
+    #[test]
+    fn a_paired_phone_alerts_once_and_resolves_only_live_agent_notices() {
+        use heiko_agents::{AgentId, NAME, NoticeId};
+        use heiko_ui_state::catalog::OwnerCatalog;
+        use serde_json::json;
+
+        use crate::notices::Notices;
+
+        let mut phone = PhoneRuneState::new_with_embedded_client("phone");
+        let mut notices = Notices::default();
+        let agent = AgentId::allocate();
+        let other = AgentId::allocate();
+        let id = NoticeId::allocate();
+        let catalog = |items: &[NoticeId]| {
+            let mut catalog = Catalog::default();
+            catalog.owners = Some(OwnerCatalog::new([
+                (agent.scope(), "Milo"),
+                (other.scope(), "Bea"),
+            ]));
+            let rows: Vec<_> = items.iter().map(|id| json!({
+                "id": id, "at": 123, "kind": "note", "text": "private reminder"
+            })).collect();
+            catalog.plugin_data.insert(NAME.into(), json!({"agents": [{
+                "id": agent, "name": "Milo", "purpose": "Remind me",
+                "status": {"state": "waiting"}, "triggers": [], "versions": [],
+                "used_today": 0, "grant": {"since": 86400, "tokens": 0},
+                "queued": 0, "notices": rows
+            }]}).into());
+            RemoteOut::Host(HostUpdate::catalog(catalog).for_phones().unwrap())
+        };
+        let connected = RemoteOut::Pairing(PairingUpdate::Connected(
+            test_computer("desk", "100.64.0.1:7443", 1),
+        ));
+        let bind = RemoteOut::ClientScopeChanged(Some(scope(1)));
+        // A fresh handshake emits Paired and Connected before binding
+        // the client scope. A cold reconnect below binds it first.
+        let mut fresh = Notices::default();
+        fresh.observe(&RemoteOut::Pairing(PairingUpdate::Paired(
+            test_computer("desk", "100.64.0.1:7443", 1),
+        )));
+        fresh.observe(&connected);
+        assert!(fresh.observe(&catalog(&[id])).is_empty());
+        fresh.observe(&bind);
+        assert_eq!(fresh.observe(&catalog(&[id])).len(), 1);
+        let mut deliver = |phone: &mut PhoneRuneState, out: RemoteOut| {
+            let banners = notices.observe(&out);
+            phone.apply_remote_out(out);
+            banners
+        };
+        assert!(deliver(&mut phone, catalog(&[id])).is_empty());
+        deliver(&mut phone, bind.clone());
+        assert!(deliver(&mut phone, catalog(&[id])).is_empty());
+        deliver(&mut phone, connected.clone());
+        let initial = deliver(&mut phone, catalog(&[id]));
+        assert_eq!(initial.len(), 1);
+        let banner = &initial[0];
+        assert_eq!(banner.tap.len(), 64);
+        assert_ne!(banner.tag, banner.tap);
+        assert!(deliver(&mut phone, catalog(&[id])).is_empty());
+        deliver(
+            &mut phone,
+            RemoteOut::Pairing(PairingUpdate::Unreachable {
+                computer: test_computer("desk", "100.64.0.1:7443", 1),
+                tries: 1,
+            }),
+        );
+        let open = |phone: &mut PhoneRuneState, tap: &str| {
+            phone.bridge.notices.open(&mut phone.shell, tap)
+        };
+        assert!(!open(&mut phone, &banner.tap));
+        deliver(&mut phone, bind);
+        deliver(&mut phone, connected.clone());
+        assert!(deliver(&mut phone, catalog(&[id])).is_empty());
+        phone.shell.select_owner(other.scope());
+        assert!(!open(&mut phone, &agent.to_string()));
+        assert_eq!(phone.shell.active_owner(), other.scope());
+        assert!(open(&mut phone, &banner.tap));
+        assert_eq!(phone.shell.active_owner(), agent.scope());
+        assert!(
+            matches!(phone.shell.route(), Route::Plugin {plugin, params, ..}
+            if plugin == NAME && params.get("agent") == Some(&agent.to_string()))
+        );
+        with_phone_runner(&mut phone.shell, |runner| {
+            assert!(
+                runner
+                    .elements()
+                    .iter()
+                    .any(|node| node.label.as_deref() == Some("Dismiss"))
+            );
+        });
+
+        // On a cold start the same host's restored replica seeds the watch.
+        let mut cold = Notices::default();
+        let replica = phone.shell.phone_replica();
+        assert!(
+            cold.observe(&RemoteOut::RestoreReplica(Box::new(replica)))
+                .is_empty()
+        );
+        cold.observe(&RemoteOut::ClientScopeChanged(Some(scope(1))));
+        cold.observe(&connected);
+        assert!(cold.observe(&catalog(&[id])).is_empty());
+        let next_id = NoticeId::allocate();
+        assert_eq!(cold.observe(&catalog(&[id, next_id])).len(), 1);
+        // The newest notice can appear before an older one or an at-cap
+        // notice. Its tap must still work when the older item disappears.
+        let next = deliver(&mut phone, catalog(&[next_id, id]));
+        assert_eq!(next.len(), 1);
+        assert!(deliver(&mut phone, catalog(&[next_id])).is_empty());
+        assert!(open(&mut phone, &next[0].tap));
+        assert_eq!(next[0].tag, banner.tag);
+        assert_ne!(next[0].tap, banner.tap);
+        assert!(!open(&mut phone, &banner.tap));
+        deliver(&mut phone, RemoteOut::ResetWorkspace);
+        assert!(!open(&mut phone, &next[0].tap));
+        let mut another = scope(1);
+        another.pairing = "new-pairing".into();
+        deliver(&mut phone, RemoteOut::ClientScopeChanged(Some(another)));
+        deliver(&mut phone, connected);
+        let rebound = deliver(&mut phone, catalog(&[next_id]));
+        assert_eq!(rebound.len(), 1);
+        assert_ne!(rebound[0].tag, next[0].tag);
+        assert!(!open(&mut phone, &next[0].tap));
+        assert!(open(&mut phone, &rebound[0].tap));
+        deliver(&mut phone, RemoteOut::ClientScopeChanged(None));
+        assert!(!open(&mut phone, &rebound[0].tap));
+        assert!(deliver(&mut phone, catalog(&[id])).is_empty());
     }
 
     #[test]
