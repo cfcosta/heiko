@@ -88,7 +88,9 @@ fn github_reads_require_the_same_grant_from_dispatch_to_delivery() {
         assert(pr.checks == "passed" and pr.mergeable and #pr.head_sha == 40)
         assert(not pcall(tools.github_pull, {repo="other/widgets",number=PULL_NUMBER}))
         local example = tools.skill_example({name="heiko-agents",example="pr-checks"})
-        local report = tools.program_test(example)
+        local draft = tools.workspace_read({})
+        draft.files = example.files
+        local report = tools.program_test(tools.workspace_save(draft).revision)
         assert(#report.tests == 2)
         return "read without a checkout"
     "#.replace("PULL_NUMBER", &opened.number.to_string());

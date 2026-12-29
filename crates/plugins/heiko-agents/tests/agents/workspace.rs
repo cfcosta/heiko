@@ -27,8 +27,8 @@ fn a_new_agent_discovers_and_publishes_a_copied_workspace() {
         assert(#tools.app_list({}) == 0)
         local ids = tools.workspace_list({}).apps
         assert(#ids == 1)
-        local app = tools.workspace_read({app=ids[1]}).change
-        local program = tools.workspace_read({}).change
+        local app = tools.workspace_read({app=ids[1]}).revision
+        local program = tools.workspace_read({}).revision
         assert(#tools.app_test(app).tests > 0)
         local published = tools.app_publish(app)
         assert(#tools.program_test(program).tests > 0)
@@ -54,12 +54,12 @@ fn workspace_drafts_are_real_files_but_activation_is_explicit() {
         r#"
         local draft=tools.workspace_read({app="notes"})
         assert(#tools.workspace_list({}).apps==0)
-        assert(draft.change.app=="notes" and not draft.change.base)
+        assert(draft.revision.app=="notes" and not next(draft.files))
         local starter=tools.app_guide({}).example
-        draft.change.files=starter.files
-        draft.change.files["labels.luau"]='return {title="Notes"}'
+        draft.files=starter.files
+        draft.files["labels.luau"]='return {title="Notes"}'
         local saved=tools.workspace_save(draft)
-        assert(saved.stamp~=draft.stamp and tools.workspace_list({}).apps[1]=="notes")
+        assert(saved.revision.stamp~=draft.revision.stamp and tools.workspace_list({}).apps[1]=="notes")
         assert(#tools.app_list({})==0)
         return draft
     "#,
@@ -84,14 +84,12 @@ fn workspace_drafts_are_real_files_but_activation_is_explicit() {
         who,
         r#"
         local draft = tools.workspace_read({app="notes"})
-        assert(tools.app_test(draft.change).view.title=="Notes")
-        local installed = tools.app_publish(draft.change)
-        -- Publication kept identical files. Copying just the live version
-        -- onto a stale read must still fail.
-        draft.change.base = installed.installation
+        assert(tools.app_test(draft.revision).view.title=="Notes")
+        local installed = tools.app_publish(draft.revision)
+        -- Publication kept identical files but the activation changed.
         local ok, why = pcall(tools.workspace_save, draft)
         assert(not ok and tostring(why):find("changed"))
-        return installed
+        return tools.workspace_read({app="notes"}).revision
     "#,
     );
     let entry = notes.join("app.luau");
@@ -104,18 +102,16 @@ fn workspace_drafts_are_real_files_but_activation_is_explicit() {
         r#"
         local draft=tools.workspace_read({app="notes"})
         local live=tools.app_read({app="notes"})
-        assert(draft.change.files["app.luau"]=="broken !")
+        assert(draft.files["app.luau"]=="broken !")
         assert(live.files["app.luau"]~="broken !")
-        return draft.change
+        return draft.revision
     "#,
     );
     assert!(call_as(&f, who, "app_publish", broken).is_err());
-    let conflict = json!({"app":"notes","base":first["installation"],"files":{"app.luau":original.replace("Notes","Other")}});
-    assert!(
-        call_as(&f, who, "app_publish", conflict)
-            .unwrap_err()
-            .contains("unpublished")
-    );
+    for tool in ["app_test", "app_publish"] {
+        let conflict = call_as(&f, who, tool, first.clone()).unwrap_err();
+        assert!(conflict.contains("changed"), "{conflict}");
+    }
     assert_eq!(fs::read_to_string(&entry).unwrap(), "broken !");
     fs::write(&entry, original.replace("Notes", "Letters")).unwrap();
     let target: Value = script(
@@ -123,12 +119,12 @@ fn workspace_drafts_are_real_files_but_activation_is_explicit() {
         who,
         r#"
         local d=tools.workspace_read({app="notes"})
-        d.change.files["labels.luau"]=nil
+        d.files["labels.luau"]=nil
         local saved=tools.workspace_save(d)
-        local preview=tools.app_test(saved.change)
+        local preview=tools.app_test(saved.revision)
         assert(preview.view.title=="Letters" and #preview.tests > 0)
         assert(tools.app_read({app="notes"}).app.view.title=="Notes")
-        local installed=tools.app_publish(saved.change)
+        local installed=tools.app_publish(saved.revision)
         assert(installed.view.title=="Letters")
         return installed.target
     "#,
@@ -159,10 +155,10 @@ fn workspace_program_edits_retain_memory_skills_and_other_files() {
         "greet",
         r#"
         local draft=tools.workspace_read({})
-        draft.change.files=tools.program_guide({}).example
+        draft.files=tools.program_guide({}).example
         local saved=tools.workspace_save(draft)
-        tools.program_test(saved.change)
-        return tools.program_publish(saved.change)
+        tools.program_test(saved.revision)
+        return tools.program_publish(saved.revision)
     "#,
     );
     let text = fs::read_to_string(&rule).unwrap();
@@ -176,12 +172,12 @@ fn workspace_program_edits_retain_memory_skills_and_other_files() {
         local path="programs/morning-briefing.luau"
         local draft=tools.workspace_read({})
         assert(tools.program_read({}).files[path]:find("08:30"))
-        assert(draft.change.files[path]:find("08:45"))
-        draft.change.files[path]=draft.change.files[path]:gsub("08:45", "09:15")
+        assert(draft.files[path]:find("08:45"))
+        draft.files[path]=draft.files[path]:gsub("08:45", "09:15")
         local saved=tools.workspace_save(draft)
-        local report=tools.program_test(saved.change)
+        local report=tools.program_test(saved.revision)
         assert(#report.tests > 0 and #report.triggers==3)
-        local published=tools.program_publish(saved.change)
+        local published=tools.program_publish(saved.revision)
         assert(tools.program_read({}).files[path]:find("09:15"))
         return tools.program_revert({version=published.version})
     "#,
@@ -229,8 +225,8 @@ fn editing_records_preserves_a_source_draft_and_old_buttons_expire() {
         "greet",
         r#"
         local draft = tools.workspace_read({app="notes"})
-        draft.change.files = tools.app_guide({}).example.files
-        local first = tools.app_publish(tools.workspace_save(draft).change)
+        draft.files = tools.app_guide({}).example.files
+        local first = tools.app_publish(tools.workspace_save(draft).revision)
         local edit = tools.workspace_read({app="notes"})
         local function add(target, note)
             return tools.app_press({target=target, page=1, button=1, fields={note=note}})
@@ -238,9 +234,9 @@ fn editing_records_preserves_a_source_draft_and_old_buttons_expire() {
         local second = add(first.target, "Before saving")
         assert(first.installation == second.installation and first.target.version ~= second.target.version)
         assert(not pcall(add, first.target, "Stale"))
-        local files = edit.change.files
+        local files = edit.files
         files["app.luau"] = files["app.luau"]:gsub("Notes", "Follow-ups")
-        local revision = tools.workspace_save(edit).change
+        local revision = tools.workspace_save(edit).revision
         assert(tools.app_test(revision).view.title == "Follow-ups")
         local third = add(second.target, "After testing")
         local updated = tools.app_publish(revision)
@@ -254,4 +250,46 @@ fn editing_records_preserves_a_source_draft_and_old_buttons_expire() {
     "#,
     );
     assert_eq!(notes, json!(["Before saving", "After testing"]));
+}
+
+#[test]
+fn revisions_cannot_cross_owners_folders_or_entry_kinds() {
+    let f = Fixture::with(QUIET);
+    f.create("peer", "Keep a separate notebook");
+    let revision: Value = script(
+        &f,
+        "greet",
+        r#"
+        local files = tools.app_guide({}).example.files
+        local function save(app)
+            local draft = tools.workspace_read({app=app})
+            draft.files = files
+            return tools.workspace_save(draft).revision
+        end
+        local revision = save("notes")
+        local other = save("tasks")
+        assert(other.stamp ~= revision.stamp)
+        assert(not pcall(tools.app_test, {app="tasks", stamp=revision.stamp}))
+        assert(not pcall(tools.program_publish, revision))
+        assert(not pcall(tools.app_publish, {app="notes", files=files}))
+        assert(not pcall(tools.app_publish, {app="notes", stamp=revision.stamp, files=files}))
+        return revision
+    "#,
+    );
+    let peer: Value = script(
+        &f,
+        "peer",
+        r#"
+        local draft = tools.workspace_read({app="notes"})
+        draft.files = tools.app_guide({}).example.files
+        return tools.workspace_save(draft).revision
+    "#,
+    );
+    assert_ne!(peer, revision);
+    for tool in ["app_test", "app_publish"] {
+        let error = call_as(&f, "peer", tool, revision.clone()).unwrap_err();
+        assert!(error.contains("changed"), "{error}");
+    }
+    call_as(&f, "peer", "app_publish", peer).unwrap();
+    assert!(f.agent().apps.is_empty());
 }

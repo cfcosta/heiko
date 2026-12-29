@@ -15,7 +15,7 @@ use serde_json::Value;
 pub use sheet::Sheet;
 
 pub use super::authored::Edition;
-use super::authored::{Application, Files};
+use super::authored::{Application, Files, Stamp};
 
 /// Only the host can bind a command to an owner.
 #[derive(Debug, Deserialize)]
@@ -36,8 +36,8 @@ pub enum Command {
     Review {
         key: super::work::RequestKey,
     },
-    Test(Publish),
-    Publish(Publish),
+    Test(AppRevision),
+    Publish(AppRevision),
     Press(Submit),
     Revert(Target),
 }
@@ -54,14 +54,12 @@ impl ViewVersion {
     }
 }
 
-/// Omitting `base` means create only. Replacing an existing application
-/// requires the installation the author started editing.
-#[derive(Debug, Deserialize)]
+/// Both testing and publication reopen the owner's exact on-disk draft.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Publish {
+pub struct AppRevision {
     pub app: AppId,
-    pub base: Option<Edition>,
-    pub files: Files<Application>,
+    pub stamp: Stamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

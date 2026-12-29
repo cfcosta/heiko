@@ -127,11 +127,11 @@ fn a_message_can_build_and_reopen_an_app_without_a_repository() {
             t.tool_call("codemode", json!({"code": r#"
                 local draft = tools.workspace_read({app = "customers"})
                 local source = tools.skill_example({name = "heiko-apps", example = "customers"})
-                draft.change.files = source.files
+                draft.files = source.files
                 local saved = tools.workspace_save(draft)
-                local tested = tools.app_test(saved.change)
+                local tested = tools.app_test(saved.revision)
                 assert(#tested.tests > 0)
-                return tools.app_publish(saved.change).view.title
+                return tools.app_publish(saved.revision).view.title
             "#}))
         })
         .turn(|t| t.text("Published Customers."));

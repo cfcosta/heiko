@@ -51,9 +51,9 @@ milo/
         └── tests/
 ```
 
-A new agent starts with a message handler and empty folders. A rename preserves the same workspace. Use `workspace_read({})` for the editable agent program or `workspace_read({app = id})` for one app. This includes other sessions’ drafts and direct file edits. Edit `draft.change.files`, keeping unrelated files and tests. Save the complete draft with `local saved = tools.workspace_save(draft)` before publishing further edits to unpublished files. You can pause here. The live version keeps running.
+A new agent starts with a message handler and empty folders. A rename preserves the same workspace. Use `workspace_read({})` for the editable agent program or `workspace_read({app = id})` for one app. This includes other sessions’ drafts and direct file edits. Edit `draft.files`, keeping unrelated files and tests. Save the complete draft with `local saved = tools.workspace_save(draft)` before publishing further edits to unpublished files. You can pause here. The live version keeps running.
 
-Test and publish `saved.change` with the matching program or app tools. If you resume without further edits, use `draft.change` from a fresh read. On a conflict, read the workspace again, compare with the current published files and merge your edits into the fresh draft. Save and test again. Keep the stamp and base from the fresh read.
+Test and publish `saved.revision` with the matching program or app tools. If you resume without further edits, use `draft.revision` from a fresh read. On a conflict, read the workspace again, compare with the current published files and merge your edits into the fresh draft. Save and test again. Keep the revision from the fresh read intact.
 
 ## Keep facts for future sessions
 
@@ -147,25 +147,24 @@ The `checks` example expects a server named `build-ci` with a `checks` tool retu
 ```luau
 local draft = tools.workspace_read({})
 local example = tools.skill_example({name = "heiko-agents", example = "checks"})
-local report = tools.program_test(example)
-return {draft = draft, example = example.files, report = report}
+return {current = draft.files, example = example.files}
 ```
 
-`program_test` compiles the files, checks grants and runs tests without activating triggers. Merge the desired triggers and tests into the draft. For example, to move an existing weekday briefing from 08:30 to 08:45 while preserving other work:
+Merge the desired triggers and tests into the draft. Save it and pass `saved.revision` to `program_test` to check the files, grants and tests without activating triggers. This example moves an existing weekday briefing from 08:30 to 08:45 and preserves other work.
 
 ```luau
 local draft = tools.workspace_read({})
 local path = "programs/morning-briefing.luau"
-local revised, count = draft.change.files[path]:gsub("08:30", "08:45", 1)
+local revised, count = draft.files[path]:gsub("08:30", "08:45", 1)
 assert(count == 1, "Check the current briefing time")
-draft.change.files[path] = revised
+draft.files[path] = revised
 local saved = tools.workspace_save(draft)
-local report = tools.program_test(saved.change)
+local report = tools.program_test(saved.revision)
 assert(table.find(report.triggers, "morning"))
-return tools.program_publish(saved.change)
+return tools.program_publish(saved.revision)
 ```
 
-Publishing tests again. A failure keeps the active program. Preserve the returned base even when the previous program was removed. To undo the latest edit, call `tools.program_revert({version = tools.program_read({}).version})`. Undoing the first install removes its triggers. Explain the change and when the person can expect the next action.
+Publishing tests again. A failure keeps the active program. Read a fresh workspace revision after each activation or revert. To undo the latest edit, call `tools.program_revert({version = tools.program_read({}).version})`. Undoing the first install removes its triggers. Explain the change and when the person can expect the next action.
 
 ## Handle work between sessions
 

@@ -4,9 +4,9 @@ local author = require("author")
 local object = author.object
 local command = author.commands(require("heiko").cmd.agents.app)
 local empty, strings, version = author.empty, author.files, author.version
-local id = { type = "string", pattern = "^[a-z][a-z0-9-]{0,39}$" }
+local id = author.app
 local target = object({ app = id, version = version }, { "app", "version" })
-local candidate = object({ app = id, base = version, files = strings }, { "app", "files" })
+local revision = object({ app = id, stamp = author.stamp }, { "app", "stamp" })
 local index = { type = "integer", minimum = 1 }
 
 local text = { type = "string" }
@@ -23,18 +23,18 @@ local listing = object({ target = target, title = text, can_revert = { type = "b
 local guide = [==[
 Use app_list for installed apps and workspace_list for all app folders, including drafts. Use app_read({app=id}) to inspect the published source, target and current records. Keep the records and make sure the new view renders them.
 
-Start or resume with local draft = tools.workspace_read({app=id}). Edit draft.change.files, keeping unrelated files and tests. Keep the stamp, app and base from that read. Save further edits to an unpublished draft before publishing:
+Start or resume with local draft = tools.workspace_read({app=id}). Edit draft.files, keeping unrelated files and tests. Keep draft.revision intact. Save before testing and publishing.
 local saved = tools.workspace_save(draft)
-local preview = tools.app_test(saved.change)
+local preview = tools.app_test(saved.revision)
 -- Check the preview and tests before activating.
-return tools.app_publish(saved.change)
+return tools.app_publish(saved.revision)
 
-Saving leaves the live app running. An unchanged draft can go straight to test and publish as draft.change. If the draft or live version changes, read the workspace again, merge your edits with the latest files, save and retest. Never retry by replacing only the stamp or base.
+Saving leaves the live app running. For unchanged files use draft.revision directly. Record edits leave your source revision intact. If the draft or installed code changes, read again, merge your edits, save and retest.
 
 Every module must return a function or a table. Each file is Luau. Paths are relative to apps/<id>/. Put the entry in app.luau, sibling modules in <name>.luau and tests in tests/<suite>.luau. For a multi-page app keep app.luau as the entry that composes pages and routes actions. By default give each page its own module named after it. For example, apps/customers/ holds app.luau, customers.luau, pipeline.luau, follow-ups.luau and tests/. Load follow-ups.luau with require("follow-ups"). No filesystem, network, secrets or agent commands are available to the app. Every evaluation starts fresh. Return JSON tables and use array({}) for empty lists.
 Export init(ctx), view(data, ctx) and update(data, action, args, fields, ctx). ctx.today is the host's local date as YYYY-MM-DD. Put daily = true next to title and pages for a view that changes with the date. The host will render it again at local midnight or after a restart without waking you.
 Start with an empty collection in init. Enter real records through the published app’s actions. Keep source and tests free of private records because a handoff shares those files. Updates and reverts reuse existing data. Provide defaults for missing fields and preserve unfamiliar fields when saving edits.
-For an empty notes folder, set draft.change.files to tools.app_guide({}).example.files to start with a tested notebook.
+For an empty notes folder, set draft.files to tools.app_guide({}).example.files to start with a tested notebook.
 
 The view has 1 to 12 named pages. On every editor page reused for different records, set record to a short stable string to keep drafts separate, e.g. {title = "Edit", record = "customer-" .. tostring(customer.id), body = form}. Omit record for a single stable form such as New customer.
 
@@ -88,9 +88,9 @@ return {
 		object({ request = request, files = strings, summary = text }, { "request", "files", "summary" }),
 		author.submitted),
 	review = command("review",
-		"Read the proposal for an app handoff you sent. Compare change.files with workspace_read. Merge approved edits into the current draft, then save, test and publish.",
+		"Read the proposal for an app handoff you sent. Compare review.files with the current workspace draft. Merge approved edits into the current draft, then save, test and publish.",
 		object({ key = author.key }, { "key" }),
-		object({ summary = text, outdated = {type="boolean"}, change = candidate }, { "summary", "outdated", "change" })),
+		object({ summary = text, outdated = {type="boolean"}, app = id, files = strings }, { "summary", "outdated", "app", "files" })),
 	guide = {
 		description = "Learn to build an interactive Luau app for this agent. Includes a working example and a test.",
 		parameters = empty,
@@ -101,11 +101,11 @@ return {
 	read = command("read", "Read published files, app.target and current records. Use workspace_read for editable files, including unpublished changes.",
 		object({ app = id }, { "app" }), object({ app = published, files = strings, data = {} }, { "app", "files", "data" })),
 	test = command("test",
-		"Run the tests and preview the view without installing an app. Include base to preview against your current data.",
-		candidate, object({ view = { type = "object" }, tests = { type = "array", items = { type = "object" } } }, { "view", "tests" })),
+		"Pass the workspace revision to run tests and preview the app against current records without installing it.",
+		revision, object({ view = { type = "object" }, tests = { type = "array", items = { type = "object" } } }, { "view", "tests" })),
 	publish = command("publish",
-		"Test and install a complete Luau app. After editing a draft, pass the change returned by workspace_save. Keep its base for updates.",
-		candidate, published),
+		"Test and install your saved Luau app against the latest records. Pass saved.revision from workspace_save.",
+		revision, published),
 	press = command("press",
 		"Press a visible app button by its one-based page and button positions. Supply text fields by id.",
 		object({ target = target, page = index, button = index, fields = strings }, { "target", "page", "button" }), published),

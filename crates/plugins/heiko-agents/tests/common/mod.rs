@@ -78,6 +78,31 @@ mod program {
         id
     }
 
+    /// Exercise the same on-disk compare-and-save as the Luau tools.
+    pub async fn save(
+        agents: &Agents,
+        id: heiko_agents::AgentId,
+        app: Option<&str>,
+        files: impl serde::Serialize,
+    ) -> anyhow::Result<serde_json::Value> {
+        use heiko_ui_plugin::agents::{Actor, AgentsControl, Command};
+        use serde_json::json;
+        let client = agents.downgrade();
+        let send = async |request| {
+            let command = Command::Workspace(serde_json::from_value(request)?);
+            client
+                .call(Actor::direct(id), command)
+                .await
+                .map_err(anyhow::Error::msg)
+        };
+        let draft = send(json!({"op":"read","app":app})).await?;
+        let mut saved = send(
+            json!({"op":"save","revision":draft["revision"],"files":files}),
+        )
+        .await?;
+        Ok(saved["revision"].take())
+    }
+
     pub async fn publish(
         agents: &Agents,
         id: heiko_agents::AgentId,
@@ -87,19 +112,15 @@ mod program {
             Actor,
             AgentsControl,
             Command,
-            authored::{Command as Program, Edit, ProgramEdit, Workspace},
+            authored::Command as Program,
         };
-        let client = agents.downgrade();
-        let actor = Actor::direct(id);
-        let current = client
-            .call(actor, Command::Workspace(Workspace::Program(Edit::Read)))
-            .await
-            .map_err(anyhow::Error::msg)?;
-        let base = serde_json::from_value(current["change"]["base"].clone())?;
-        client
+        let revision = save(agents, id, None, files).await?;
+        let stamp = serde_json::from_value(revision["stamp"].clone())?;
+        agents
+            .downgrade()
             .call(
-                actor,
-                Command::Program(Program::Publish(ProgramEdit { base, files })),
+                Actor::direct(id),
+                Command::Program(Program::Publish { stamp }),
             )
             .await
             .map_err(anyhow::Error::msg)?;

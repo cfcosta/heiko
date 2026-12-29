@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use heiko_ui_plugin::agents::apps::{App, Export, Publish, Submit};
+use heiko_ui_plugin::agents::apps::{App, AppRevision, Export, Submit};
 use serde_json::json;
 
 use super::Fixture;
@@ -30,13 +30,18 @@ return {
 }
 "#;
 
-fn publish(code: &str, base: Option<&App>) -> Publish {
-    Publish {
-        app: "notes".to_string().try_into().unwrap(),
-        base: base.map(|a| a.installation),
-        files: BTreeMap::from([("app.luau".into(), code.into())])
-            .try_into()
-            .unwrap(),
+impl Fixture {
+    async fn draft(&self, files: impl serde::Serialize) -> AppRevision {
+        let saved =
+            crate::common::save(&self.agents, self.id, Some("notes"), files)
+                .await
+                .unwrap();
+        serde_json::from_value(saved).unwrap()
+    }
+
+    async fn install(&self, code: &str) -> anyhow::Result<App> {
+        let revision = self.draft(json!({"app.luau":code})).await;
+        self.registry.publish_app(self.id, revision).await
     }
 }
 
@@ -58,19 +63,16 @@ fn replacement_and_rollback_keep_edits_across_restarts() {
         let home = tempfile::tempdir().unwrap();
         let f = Fixture::open(home.path()).await;
         let r = &f.registry;
-        let first = r.publish_app(f.id, publish(LIST, None)).await.unwrap();
+        let first = f.install(LIST).await.unwrap();
         let text = "]]\nreturn require('agent') --";
-        let edited = r.submit_app(f.id, submit(&first, text)).await.unwrap();
+        r.submit_app(f.id, submit(&first, text)).await.unwrap();
         assert!(
             r.submit_app(f.id, submit(&first, "late retry"))
                 .await
                 .is_err()
         );
         let next = LIST.replace("My notes", "New layout");
-        let updated = r
-            .publish_app(f.id, publish(&next, Some(&edited)))
-            .await
-            .unwrap();
+        let updated = f.install(&next).await.unwrap();
         assert!(updated.can_revert);
         let edited = r
             .submit_app(f.id, submit(&updated, "after update"))
@@ -92,8 +94,7 @@ fn rejects_unusable_replacements_and_failed_interactions_before_writing() {
         let home = tempfile::tempdir().unwrap();
         let f = Fixture::open(home.path()).await;
         let r = &f.registry;
-        let first = r.publish_app(f.id, publish(LIST, None)).await.unwrap();
-        let mut tests = publish(LIST, Some(&first));
+        f.install(LIST).await.unwrap();
         let mut files =
             BTreeMap::from([("app.luau".to_owned(), LIST.to_owned())]);
         files.insert(
@@ -104,13 +105,13 @@ fn rejects_unusable_replacements_and_failed_interactions_before_writing() {
         "#
             .into(),
         );
-        tests.files = files.try_into().unwrap();
+        let tests = f.draft(files).await;
         let failure = r.publish_app(f.id, tests).await.unwrap_err().to_string();
         assert!(failure.contains("missing column"), "{failure}");
         let missing =
             LIST.replace("ui.card(data.items)", r#"ui.csv("Export","all")"#);
         assert!(
-            r.publish_app(f.id, publish(&missing, Some(&first)))
+            f.install(&missing)
                 .await
                 .unwrap_err()
                 .to_string()
@@ -118,19 +119,12 @@ fn rejects_unusable_replacements_and_failed_interactions_before_writing() {
         );
         let incompatible =
             LIST.replace("ui.card(data.items)", "ui.card(data.address.items)");
-        assert!(
-            r.publish_app(f.id, publish(&incompatible, Some(&first)))
-                .await
-                .is_err()
-        );
+        assert!(f.install(&incompatible).await.is_err());
         let bad_update = LIST.replace(
             "table.insert(data.items, fields.text)",
             "data.items = { {piece='secret'} }",
         );
-        let live = r
-            .publish_app(f.id, publish(&bad_update, Some(&first)))
-            .await
-            .unwrap();
+        let live = f.install(&bad_update).await.unwrap();
         assert!(
             r.submit_app(f.id, submit(&live, "should not commit"))
                 .await
@@ -147,7 +141,7 @@ fn one_edition_accepts_exactly_one_writer_and_only_its_own_fields() {
         let home = tempfile::tempdir().unwrap();
         let f = Fixture::open(home.path()).await;
         let r = &f.registry;
-        let first = r.publish_app(f.id, publish(LIST, None)).await.unwrap();
+        let first = f.install(LIST).await.unwrap();
         let mut wrong = submit(&first, "ignored");
         wrong
             .fields
@@ -170,11 +164,12 @@ fn one_edition_accepts_exactly_one_writer_and_only_its_own_fields() {
                 json!(["B"])
             }
         );
-        assert!(r.publish_app(f.id, publish(LIST, None)).await.is_err());
         assert!(
-            r.publish_app(f.id, publish(LIST, Some(&first)))
+            f.install(LIST)
                 .await
-                .is_err()
+                .unwrap_err()
+                .to_string()
+                .contains("already installed")
         );
     });
 }
@@ -187,7 +182,7 @@ fn an_unchanged_field_uses_the_initial_value_and_an_explicit_empty_edit_clears_i
         let f = Fixture::open(home.path()).await;
         let r = &f.registry;
         let code = LIST.replace("placeholder=", "initial='Ada',placeholder=");
-        let first = r.publish_app(f.id, publish(&code, None)).await.unwrap();
+        let first = f.install(&code).await.unwrap();
         let mut untouched = submit(&first, "");
         untouched.fields.clear();
         let second = r.submit_app(f.id, untouched).await.unwrap();
@@ -220,7 +215,7 @@ fn exports_are_read_only_snapshots_resolved_from_the_visible_version() {
             end,
             view = function"#,
             );
-        let first = r.publish_app(f.id, publish(&source, None)).await.unwrap();
+        let first = f.install(&source).await.unwrap();
         let edited =
             r.submit_app(f.id, submit(&first, "Olá, Jo")).await.unwrap();
         let request = |app: &App, n| Export {
@@ -276,9 +271,9 @@ return {
             source.replace(r#"return {note="original"}"#, "return nil"),
             source.replace("return view", "return view, nil"),
         ] {
-            assert!(r.publish_app(f.id, publish(&bad, None)).await.is_err());
+            assert!(f.install(&bad).await.is_err());
         }
-        let live = r.publish_app(f.id, publish(source, None)).await.unwrap();
+        let live = f.install(source).await.unwrap();
         for input in ["extra", "nil", "debug", "deep"] {
             let result = r.submit_app(f.id, submit(&live, input)).await;
             assert!(result.is_err(), "{input}");

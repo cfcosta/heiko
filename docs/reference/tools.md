@@ -46,8 +46,9 @@ the root for these tools and whether shell commands are available.
 A named agent's [private workspace](../decisions/0091-agent-workspaces.md)
 persists across sessions. Use `workspace_list`, `workspace_read` and
 `workspace_save` in Codemode to work on its program and app drafts.
-These tools address the agent's files independently of the run's working
-directory.
+Edit `draft.files`, then pass the draft to `workspace_save`. Test and publish
+with the returned `revision`. The host reads the saved sources independently
+of the run's working directory.
 
 Recursive inference workers (RLM) have no writable checkout or shell.
 When the caller supplies a repository tree, their Codemode scripts can

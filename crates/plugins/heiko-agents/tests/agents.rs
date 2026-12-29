@@ -1421,7 +1421,9 @@ fn a_program_cannot_take_an_existing_timers_name() {
         &f,
         "greet",
         r#"
-        return {base=tools.program_read({}).version, files=tools.program_guide({}).example}
+        local draft = tools.workspace_read({})
+        draft.files = tools.program_guide({}).example
+        return tools.workspace_save(draft).revision
     "#,
     );
     let reason = call(&f, "program_publish", edit).unwrap_err();
@@ -1442,7 +1444,9 @@ fn a_reused_trigger_name_preserves_both_queued_events_and_blocks_revert() {
         &f,
         "greet",
         r#"
-        return tools.program_publish({base=tools.program_read({}).version, files=tools.program_guide({}).example})
+        local draft = tools.workspace_read({})
+        draft.files = tools.program_guide({}).example
+        return tools.program_publish(tools.workspace_save(draft).revision)
     "#,
     );
     f.tick();
@@ -2558,7 +2562,10 @@ fn an_agent_builds_an_app_from_the_guide_and_uses_it_in_another_session() {
     };
     let guide = run("app_guide", json!({}));
     let example = &guide["example"];
-    let first = run("app_publish", example.clone());
+    let mut draft = run("workspace_read", json!({"app":example["app"]}));
+    draft["files"] = example["files"].clone();
+    let saved = run("workspace_save", draft);
+    let first = run("app_publish", saved["revision"].clone());
     assert_eq!(first["view"]["title"], "Notes");
     assert_eq!(run("app_list", json!({}))[0]["target"], first["target"]);
     let saved = run(
@@ -2608,14 +2615,21 @@ return {
     end,
 }
 "#;
-    let publish = heiko_agents::apps::Publish {
-        app: "today".to_owned().try_into().unwrap(),
-        base: None,
-        files: BTreeMap::from([("app.luau".into(), code.into())])
-            .try_into()
-            .unwrap(),
-    };
-    block_on_io(f.agents.registry().publish_app(f.id(), publish)).unwrap()
+    block_on_io(async {
+        let revision = common::save(
+            &f.agents,
+            f.id(),
+            Some("today"),
+            json!({"app.luau":code}),
+        )
+        .await
+        .unwrap();
+        f.agents
+            .registry()
+            .publish_app(f.id(), serde_json::from_value(revision).unwrap())
+            .await
+            .unwrap()
+    })
 }
 
 #[test]
@@ -2754,7 +2768,9 @@ fn a_teammate_can_propose_an_export_but_only_the_owner_can_apply_it() {
     f.create("atlas", "Build apps");
     f.create("fern", "Build apps");
     let start = r#"
-local app = tools.app_publish(tools.app_guide({}).example)
+local draft = tools.workspace_read({app="notes"})
+draft.files = tools.app_guide({}).example.files
+local app = tools.app_publish(tools.workspace_save(draft).revision)
 local current = tools.app_press({target=app.target, page=1, button=1, fields={note="Only the owner sees this"}})
 local request = {to="atlas", key="export", brief={title="Export notes as CSV"}, app=current.target}
 assert(tools.agent_handoff(request).status.kind == "queued")
@@ -2843,10 +2859,14 @@ assert(receipt.status.kind == "filed" and receipt.answer.kind == "proposal")
 assert(receipt.answer.summary == "Save all notes as CSV")
 local review = tools.app_review({key="export"})
 assert(not review.outdated)
-local trial = tools.app_test(review.change)
+local draft = tools.workspace_read({app=review.app})
+assert(not review.revision)
+draft.files = review.files
+local revision = tools.workspace_save(draft).revision
+local trial = tools.app_test(revision)
 assert(#trial.tests == 2)
 assert(json.encode(trial.view):find("Edited during handoff"))
-local installed = tools.app_publish(review.change)
+local installed = tools.app_publish(revision)
 assert(tools.app_review({key="export"}).outdated)
 return installed.target
 "#;
@@ -2871,16 +2891,20 @@ fn codemode_can_publish_edit_and_restore_a_working_app_from_its_guide() {
     let f = Fixture::with(QUIET);
     let script = r#"
 local example = tools.app_guide({}).example
-local trial = tools.app_test(example)
+local draft = tools.workspace_read({app=example.app})
+draft.files = example.files
+local revision = tools.workspace_save(draft).revision
+local trial = tools.app_test(revision)
 assert(trial.view.title == "Notes" and #trial.tests > 0 and trial.target == nil)
 assert(#tools.app_list({}) == 0)
-local app = tools.app_publish(example)
+local app = tools.app_publish(revision)
 local saved = tools.app_press({target=app.target, page=1, button=1, fields={note="Call Ana"}})
 local live = tools.app_read({app=app.target.app})
 assert(live.data.notes[1] == "Call Ana")
-local files = live.files
+local current = tools.workspace_read({app=example.app})
+local files = current.files
 files["app.luau"] = files["app.luau"]:gsub("Notes", "Calls")
-local edit = {app=example.app, base=saved.installation, files=files}
+local edit = tools.workspace_save(current).revision
 local preview = tools.app_test(edit)
 assert(preview.view.title == "Calls" and json.encode(preview.view):find("Call Ana"))
 assert(tools.app_read({app=example.app}).app.target.version == saved.target.version)
@@ -2942,11 +2966,13 @@ fn an_agent_tests_and_revises_its_own_program_across_sessions() {
         &f,
         owner,
         r#"
-local files = tools.program_guide({}).example
-local tested = tools.program_test({files=files})
+local draft = tools.workspace_read({})
+draft.files = tools.program_guide({}).example
+local revision = tools.workspace_save(draft).revision
+local tested = tools.program_test(revision)
 assert(#tested.tests == 1 and tested.tests[1].passed)
 assert(not tools.program_read({}).installed)
-local published=tools.program_publish({files=files})
+local published=tools.program_publish(revision)
 assert(published.installed)
 return published
 "#,
@@ -2961,11 +2987,11 @@ return published
         &f,
         owner,
         r#"
-local program=tools.program_read({})
-local files=program.files
+local draft=tools.workspace_read({})
+local files=draft.files
 assert(files["heiko.toml"]==nil)
 files["programs/morning-briefing.luau"]=files["programs/morning-briefing.luau"]:gsub("08:30","09:15")
-return tools.program_publish({base=program.version,files=files})
+return tools.program_publish(tools.workspace_save(draft).revision)
 "#,
     );
     let later = later["version"].clone();
@@ -3015,14 +3041,13 @@ fn republishing_the_live_program_preserves_its_edition_and_unpublished_work() {
         r#"
         local active = tools.program_read({})
         local draft = tools.workspace_read({})
-        draft.change.files["programs/helper.luau"] = "return {}"
-        local saved = tools.workspace_save(draft)
-        local again = tools.program_publish({base=active.version, files=active.files})
+        local again = tools.program_publish(draft.revision)
         assert(again.version == active.version)
-        local current = tools.workspace_read({})
-        assert(current.stamp == saved.stamp)
-        assert(current.change.base == saved.change.base)
-        return tools.program_publish(saved.change)
+        draft.files["programs/helper.luau"] = "return {}"
+        local saved = tools.workspace_save(draft)
+        assert(not pcall(tools.program_publish, draft.revision))
+        assert(tools.workspace_read({}).revision.stamp == saved.revision.stamp)
+        return tools.program_publish(saved.revision)
     "#,
     );
 }
@@ -3031,17 +3056,19 @@ fn republishing_the_live_program_preserves_its_edition_and_unpublished_work() {
 fn a_first_install_can_be_undone_without_reopening_the_original_edit() {
     let f = Fixture::with(QUIET);
     f.create("fresh", "Before and after");
+    let input: Value =
+        script(&f, "fresh", "return tools.workspace_read({}).revision");
     let removed: Value = script(
         &f,
         "fresh",
         r#"
-local files=tools.program_guide({}).example
-local installed=tools.program_publish({files=files})
+local draft=tools.workspace_read({})
+draft.files=tools.program_guide({}).example
+local installed=tools.program_publish(tools.workspace_save(draft).revision)
 return tools.program_revert({version=installed.version})
 "#,
     );
     assert_eq!(removed["installed"], false);
-    let input = json!({"files":{"agent.luau":QUIET}});
     assert!(
         call_as(&f, "fresh", "program_publish", input)
             .unwrap_err()
@@ -3069,22 +3096,31 @@ fn a_program_cannot_grant_itself_a_connection_or_overwrite_the_host_manifest() {
             &f,
             "greet",
             "program_test",
-            json!({"files":{"agent.luau":source}}),
+            block_on_io(common::save(
+                &f.agents,
+                f.id(),
+                None,
+                json!({"agent.luau":source}),
+            ))
+            .unwrap(),
         )
         .unwrap_err();
         assert!(error.contains(message), "{error}");
     }
     assert!(
-        call_as(
-            &f,
-            "greet",
-            "program_test",
-            json!({"files":{"agent.luau":QUIET,"heiko.toml":"name = 'other'"}})
-        )
+        block_on_io(common::save(
+            &f.agents,
+            f.id(),
+            None,
+            json!({"agent.luau":QUIET, "heiko.toml":"name = 'other'"})
+        ))
         .is_err()
     );
     let bad = json!({"files":{"agent.luau":QUIET,"tests/fail.luau":r#"require("heiko").test.case("broken",function() error("not ready") end)"#}});
-    let error = call_as(&f, "greet", "program_test", bad).unwrap_err();
+    let revision =
+        block_on_io(common::save(&f.agents, f.id(), None, &bad["files"]))
+            .unwrap();
+    let error = call_as(&f, "greet", "program_test", revision).unwrap_err();
     assert!(error.contains("not ready"), "{error}");
     assert_eq!(f.agent().queued, 0);
 }
@@ -3104,9 +3140,12 @@ fn a_self_authored_poll_only_wakes_its_owner_on_a_new_failing_check() {
 local program = tools.program_read({})
 assert(program.servers[1]=="build-ci")
 local example = tools.skill_example({name="heiko-agents",example="checks"})
-local report = tools.program_test(example)
+local draft = tools.workspace_read({})
+draft.files = example.files
+local revision = tools.workspace_save(draft).revision
+local report = tools.program_test(revision)
 assert(#report.tests == 2)
-return tools.program_publish(example)
+return tools.program_publish(revision)
 "#;
     let installed: Value = self::script(&f, "monitor", script);
     assert_eq!(installed["installed"], true);

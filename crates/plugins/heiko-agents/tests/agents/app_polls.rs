@@ -12,7 +12,9 @@ fn customers() -> Fixture {
         "greet",
         r#"
 local example = tools.skill_example({name="heiko-apps", example="customers"})
-return tools.app_publish({app="customers", files=example.files}).target
+local draft = tools.workspace_read({app="customers"})
+draft.files = example.files
+return tools.app_publish(tools.workspace_save(draft).revision).target
 "#,
     );
     f
@@ -41,7 +43,9 @@ fn with_follow_ups() -> Fixture {
         "greet",
         r#"
 local example = tools.skill_example({name="heiko-agents",example="due-follow-ups"})
-local change = {base=tools.program_read({}).version, files=example.files}
+local draft = tools.workspace_read({})
+draft.files = example.files
+local change = tools.workspace_save(draft).revision
 tools.program_test(change)
 return tools.program_publish(change)
 "#,
@@ -59,16 +63,18 @@ fn the_starter_command_and_customer_reminder_work_together() {
         &f,
         "greet",
         r#"
-tools.program_publish({base = tools.program_read({}).version, files = tools.program_guide({}).example})
+local starter = tools.workspace_read({})
+starter.files = tools.program_guide({}).example
+tools.program_publish(tools.workspace_save(starter).revision)
 local draft = tools.workspace_read({})
-local files = draft.change.files
+local files = draft.files
 local poll = tools.skill_example({name = "heiko-agents", example = "due-follow-ups"}).files
 files["programs/due-follow-ups.luau"] = poll["programs/follow-up-reminder.luau"]
 files["tests/follow-ups.luau"] = assert(poll["tests/follow-ups.luau"])
 files["agent.luau"] = files["agent.luau"]:gsub("triggers = {", 'triggers = { followup = require("due-follow-ups"),', 1)
 local saved = tools.workspace_save(draft)
-tools.program_test(saved.change)
-return tools.program_publish(saved.change)
+tools.program_test(saved.revision)
+return tools.program_publish(saved.revision)
 "#,
     );
     add_customer(&f, "Orbit", "2026-10-12");
@@ -169,12 +175,17 @@ fn program_tests_require_one_poll_source_and_a_published_app_of_ones_own() {
 return require("heiko").agent {{triggers={{watch={{every="15m", poll={{{poll}}}, {mode}}}}}}}
 "#
         );
-        call_as(
+        let revision: Value = script(
             &f,
             owner,
-            "program_test",
-            json!({"files":{"agent.luau":source}}),
-        )
+            &format!(
+                r#"local draft = tools.workspace_read({{}})
+            draft.files = {{["agent.luau"]={}}}
+            return tools.workspace_save(draft).revision"#,
+                json!(source)
+            ),
+        );
+        call_as(&f, owner, "program_test", revision)
     };
     let app = "app='customers'";
     let notify = "notify=function(snapshot) return nil end";
@@ -224,15 +235,18 @@ t.case("empty list", function()
     t.equal(t.agent({{}}):{method}("review", {{data={{records={{}}}}}}), {empty})
 end)
 "#);
-        let change = json!({"base":active["version"],"files":{"agent.luau":source,"tests/empty.luau":test}});
-        call_as(&f, "greet", "program_test", change.clone()).unwrap();
-        change
+        let files = json!({"agent.luau":source,"tests/empty.luau":test});
+        let revision = block_on_io(common::save(&f.agents, f.id(), None, &files)).unwrap();
+        call_as(&f, "greet", "program_test", revision).unwrap();
+        files
     });
 
     // Both candidates still pass their own tests after a real record arrives.
     add_customer(&f, "Orbit", "2026-10-12");
     let writes = f.agents.kept_writes();
-    for change in changes {
+    for files in changes {
+        let change =
+            block_on_io(common::save(&f.agents, f.id(), None, &files)).unwrap();
         for tool in ["program_test", "program_publish"] {
             let why = call_as(&f, "greet", tool, change.clone()).unwrap_err();
             assert!(
@@ -273,7 +287,9 @@ return require("heiko").agent {
     },
 }
 ]]
-return tools.program_publish({base=tools.program_read({}).version, files={["agent.luau"]=source}})
+local draft = tools.workspace_read({})
+draft.files = {["agent.luau"]=source}
+return tools.program_publish(tools.workspace_save(draft).revision)
 "#,
     );
     f.tick();

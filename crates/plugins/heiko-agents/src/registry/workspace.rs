@@ -18,6 +18,7 @@ use heiko_ui_plugin::agents::{
     authored::{
         Application,
         Draft,
+        DraftRevision,
         Edit,
         Edition,
         Entry,
@@ -36,7 +37,7 @@ use super::{Package, Registry, Revision};
 mod offline;
 pub use offline::{WorkspaceTest, test_workspace};
 
-enum Folder {
+pub(super) enum Folder {
     Existing(Dir),
     New { apps: Dir, app: AppId },
 }
@@ -50,8 +51,8 @@ impl Folder {
     }
 }
 
-trait Layout: Entry + Send + 'static {
-    type Key: Send + 'static;
+pub(super) trait Layout: Entry + Send + 'static {
+    type Key: Clone + Send + 'static;
     fn open(home: Dir, key: &Self::Key) -> io::Result<Folder>;
     fn initial() -> Modules;
     fn app(key: &Self::Key) -> Option<&AppId>;
@@ -211,6 +212,19 @@ impl<'a, E: Layout> Tree<'a, E> {
         })
     }
 
+    fn at(
+        self,
+        owner: AgentId,
+        base: Option<Edition>,
+        expected: Stamp,
+    ) -> anyhow::Result<Self> {
+        ensure!(
+            Stamp::of(owner, E::app(self.key), base, &self.files)? == expected,
+            "The draft or its active version changed. Read the workspace again."
+        );
+        Ok(self)
+    }
+
     fn replace(self, files: Files<E>) -> anyhow::Result<Modules> {
         let next = files.to_modules();
         let root = self.root.create()?;
@@ -280,7 +294,7 @@ impl Registry {
         self.0.roster.home(id).context("Unknown agent")
     }
 
-    async fn sync<E: Layout>(
+    async fn restore_tree<E: Layout>(
         &self,
         owner: AgentId,
         key: E::Key,
@@ -308,7 +322,7 @@ impl Registry {
         }).await?
     }
 
-    pub(super) async fn sync_program(
+    pub(super) async fn restore_program(
         &self,
         owner: AgentId,
         before: Option<Revision>,
@@ -319,10 +333,10 @@ impl Registry {
             None => Files::try_from(Program::initial())
                 .map_err(anyhow::Error::msg)?,
         };
-        self.sync::<Program>(owner, (), before, next).await
+        self.restore_tree::<Program>(owner, (), before, next).await
     }
 
-    pub(super) async fn sync_app(
+    pub(super) async fn restore_app(
         &self,
         owner: AgentId,
         app: AppId,
@@ -330,12 +344,77 @@ impl Registry {
         after: Revision,
     ) -> anyhow::Result<()> {
         let next = Package::open(self, after).await?.stage;
-        self.sync::<Application>(owner, app, before, next).await
+        self.restore_tree::<Application>(owner, app, before, next)
+            .await
     }
 }
 
-/// A fresh read and a successful write return the same shape. Its change
-/// can go straight to a test or publication tool.
+/// Bound once to an owner and code activation. Neither a successful
+/// preview nor a caller-provided file map is authority to activate.
+#[derive(Clone)]
+pub(super) struct Saved<E: Layout> {
+    owner: AgentId,
+    key: E::Key,
+    base: Option<Edition>,
+    stamp: Stamp,
+}
+
+impl<E: Layout> Saved<E> {
+    pub(super) fn new(
+        owner: AgentId,
+        key: E::Key,
+        base: Option<Edition>,
+        stamp: Stamp,
+    ) -> Self {
+        Self {
+            owner,
+            key,
+            base,
+            stamp,
+        }
+    }
+
+    /// Read exactly these bytes for the trial. Repeat at commit under
+    /// the publication lock, after all the untrusted Luau has finished.
+    pub(super) async fn read(
+        &self,
+        registry: &Registry,
+    ) -> anyhow::Result<Modules> {
+        let home = registry.workspace(self.owner)?;
+        let (owner, key, base, stamp) =
+            (self.owner, self.key.clone(), self.base, self.stamp);
+        tokio::task::spawn_blocking(move || {
+            Ok(Tree::<E>::open(&home, &key)?.at(owner, base, stamp)?.files)
+        })
+        .await?
+    }
+}
+
+/// Installation always starts with an exact working copy or an immutable
+/// revision selected by the owner's undo history.
+pub(super) enum Activation<E: Layout> {
+    Saved(Saved<E>),
+    Restore(Revision),
+}
+
+impl<E: Layout> Activation<E> {
+    pub(super) async fn package(
+        &self,
+        registry: &Registry,
+    ) -> anyhow::Result<Package<Files<E>>> {
+        match self {
+            Self::Saved(saved) => Package::new(
+                saved
+                    .read(registry)
+                    .await?
+                    .try_into()
+                    .map_err(anyhow::Error::msg)?,
+            ),
+            Self::Restore(code) => Package::open(registry, *code).await,
+        }
+    }
+}
+
 async fn edit<E: Layout>(
     path: PathBuf,
     owner: AgentId,
@@ -346,21 +425,20 @@ async fn edit<E: Layout>(
     tokio::task::spawn_blocking(move || {
         let tree = Tree::<E>::open(&path, &key)?;
         let app = E::app(&key);
-        let stamp = |files: &Modules| Stamp::of(owner, app, base, files);
         let files = match edit {
             Edit::Read => tree.files,
-            Edit::Save { stamp: expected, base: previous, files } => {
-                ensure!(
-                    previous == base && stamp(&tree.files)? == expected,
-                    "The draft or its active version changed. Read the workspace again."
-                );
-                tree.replace(files)?
+            Edit::Save { stamp, files } => {
+                tree.at(owner, base, stamp)?.replace(files)?
             }
         };
-        let stamp = stamp(&files)?;
-        let change = Draft { app: app.cloned(), base, files };
-        Ok(json!({ "stamp": stamp, "change": change }))
-    }).await?
+        let stamp = Stamp::of(owner, app, base, &files)?;
+        let revision = DraftRevision {
+            app: app.cloned(),
+            stamp,
+        };
+        Ok(serde_json::to_value(Draft { revision, files })?)
+    })
+    .await?
 }
 
 impl Registry {

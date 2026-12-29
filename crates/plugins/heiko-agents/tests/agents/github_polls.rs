@@ -13,7 +13,9 @@ fn a_pr_notice_checks_access_on_edit_and_each_read_even_after_restart() {
         "greet",
         r#"
 local example = tools.skill_example({name="heiko-agents", example="pr-checks"})
-return {base=tools.program_read({}).version, files=example.files}
+local draft = tools.workspace_read({})
+draft.files = example.files
+return tools.workspace_save(draft).revision
 "#,
     );
     let forge = &f.host.conversation.github;
@@ -109,7 +111,9 @@ return require("heiko").agent {triggers={
     },
 }}
 ]]
-return tools.program_publish({base=tools.program_read({}).version, files={["agent.luau"]=source}})
+local draft = tools.workspace_read({})
+draft.files = {["agent.luau"]=source}
+return tools.program_publish(tools.workspace_save(draft).revision)
 "#,
     );
     f.tick();
@@ -156,8 +160,14 @@ return require("heiko").agent {{triggers={{
 }}}}
 "#
         );
-        call(&f, "program_test", json!({"files":{"agent.luau":source}}))
-            .unwrap_err();
+        let revision = heiko_testing::block_on_io(crate::common::save(
+            &f.agents,
+            f.id(),
+            None,
+            json!({"agent.luau":source}),
+        ))
+        .unwrap();
+        call(&f, "program_test", revision).unwrap_err();
     }
     assert_eq!(f.host.conversation.github.lock().unwrap().checks, 0);
 }

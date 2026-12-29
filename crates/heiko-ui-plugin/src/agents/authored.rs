@@ -195,11 +195,7 @@ pub enum Workspace {
 #[derive(Debug)]
 pub enum Edit<E> {
     Read,
-    Save {
-        stamp: Stamp,
-        base: Option<Edition>,
-        files: Files<E>,
-    },
+    Save { stamp: Stamp, files: Files<E> },
 }
 
 #[derive(Deserialize)]
@@ -207,29 +203,26 @@ pub enum Edit<E> {
 enum Request {
     List {},
     Read { app: Option<AppId> },
-    Save { stamp: Stamp, change: Draft },
+    Save(Draft),
 }
 
-/// Reads can return unfinished files from a local editor. Only a parsed
+/// Reads can include unfinished files from a local editor. Only a parsed
 /// `Files<E>` can cross back into a save, test or publication.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Draft {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub app: Option<AppId>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base: Option<Edition>,
+    pub revision: DraftRevision,
     pub files: Modules,
 }
 
-impl Draft {
-    fn save<E: Entry>(self, stamp: Stamp) -> Result<Edit<E>, String> {
-        Ok(Edit::Save {
-            stamp,
-            base: self.base,
-            files: self.files.try_into()?,
-        })
-    }
+/// An opaque reference to this owner's files and activation. The caller
+/// cannot substitute a newer base version while keeping a stale file map.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftRevision {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<AppId>,
+    pub stamp: Stamp,
 }
 
 impl TryFrom<Request> for Workspace {
@@ -240,9 +233,21 @@ impl TryFrom<Request> for Workspace {
             List {} => Self::List,
             Read { app: None } => Self::Program(Edit::Read),
             Read { app: Some(id) } => Self::Application(id, Edit::Read),
-            Save { stamp, mut change } => match change.app.take() {
-                None => Self::Program(change.save(stamp)?),
-                Some(id) => Self::Application(id, change.save(stamp)?),
+            Save(Draft {
+                revision: DraftRevision { app, stamp },
+                files,
+            }) => match app {
+                None => Self::Program(Edit::Save {
+                    stamp,
+                    files: files.try_into()?,
+                }),
+                Some(id) => Self::Application(
+                    id,
+                    Edit::Save {
+                        stamp,
+                        files: files.try_into()?,
+                    },
+                ),
             },
         })
     }
@@ -280,21 +285,14 @@ impl Stamp {
     }
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ProgramEdit {
-    pub base: Option<Edition>,
-    pub files: Files<Program>,
-}
-
 /// A version is the receipt for one activation, independent of its files.
 /// Reverting and then republishing the same source invalidates stale edits.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Read {},
-    Test(ProgramEdit),
-    Publish(ProgramEdit),
+    Test { stamp: Stamp },
+    Publish { stamp: Stamp },
     Revert { version: Edition },
 }
 
@@ -304,13 +302,13 @@ mod tests {
     #[test]
     fn saving_uses_one_layout_and_reports_its_file_error() {
         let mut request = serde_json::json!({
-            "op": "save", "stamp": "a".repeat(64),
-            "change": { "app": "notes", "files": {"agent.luau": "return {}"} },
+            "op": "save", "revision": {"stamp": "a".repeat(64), "app":"notes"},
+            "files": {"agent.luau": "return {}"},
         });
         let err =
             serde_json::from_value::<Workspace>(request.clone()).unwrap_err();
         assert!(err.to_string().contains("Include app.luau"), "{err}");
-        request["change"].as_object_mut().unwrap().remove("app");
+        request["revision"].as_object_mut().unwrap().remove("app");
         assert!(matches!(
             serde_json::from_value::<Workspace>(request),
             Ok(Workspace::Program(Edit::Save { .. }))

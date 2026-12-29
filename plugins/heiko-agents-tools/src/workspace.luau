@@ -3,16 +3,9 @@
 local author = require("author")
 local command = author.commands(require("heiko").cmd.agents.workspace)
 local object = author.object
-local app = { type = "string", description = "An app folder name. Omit for your agent program." }
-local change = object({
-    app = app,
-    base = author.version,
-    files = author.files,
-}, { "files" })
-local draft = object({
-    stamp = { type = "string", description = "The exact workspace_read stamp." },
-    change = change,
-}, { "stamp", "change" })
+local app = author.app
+local revision = object({app=app, stamp=author.stamp}, {"stamp"})
+local draft = object({revision=revision, files=author.files}, {"revision", "files"})
 
 return {
     list = command("list",
@@ -20,10 +13,10 @@ return {
         author.empty, object({apps={type="array",items=app}}, {"apps"})),
     read = command("read",
         "Read actual workspace files for an app or your program, including unpublished edits. "
-        .. "Edit draft.change.files, then pass the entire draft to workspace_save before testing and publishing saved.change.",
+        .. "Edit draft.files, save the whole draft with workspace_save, then test and publish saved.revision.",
         object({app=app},array({})), draft),
     save = command("save",
-        "Save a complete working copy without activating it. Save further edits to an unpublished draft before publishing. "
-        .. "Pass the workspace_read result with revised change.files. Use the returned change for testing and publication. On conflict, read again and merge your edits.",
+        "Save the complete working copy without activating it. Keep draft.revision intact and edit draft.files. "
+        .. "Test and publish the returned revision. On conflict, read again and merge your edits.",
         draft, draft),
 }

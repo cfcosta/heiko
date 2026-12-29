@@ -153,7 +153,7 @@ fn build_an_app() {
     block_on_io(async {
         let restored = open().await.unwrap();
         let registry = restored.registry();
-        let (app, mut saved) = snapshot(&restored, id, "after").await;
+        let (app, saved) = snapshot(&restored, id, "after").await;
         assert_eq!(first.0.target.app, app.target.app);
         assert_ne!(first.0.installation, app.installation);
         assert_eq!(
@@ -163,14 +163,23 @@ fn build_an_app() {
         assert!(app.view.pages().iter().any(|page| {
             page.title.as_str().to_lowercase().contains("pipeline")
         }));
-        let candidate = apps::Publish {
-            app: app.target.app.clone(),
-            base: Some(app.installation),
-            files: serde_json::from_value(saved["files"].take()).unwrap(),
-        };
-        for (path, source) in candidate.files.paths() {
-            println!("{path} · {} bytes", source.len());
+        let draft = restored
+            .downgrade()
+            .call(
+                Actor::direct(id),
+                Command::Workspace(Workspace::Application(
+                    app.target.app.clone(),
+                    heiko_ui_plugin::agents::authored::Edit::Read,
+                )),
+            )
+            .await
+            .unwrap();
+        assert_eq!(draft["files"], saved["files"]);
+        for (path, source) in draft["files"].as_object().unwrap() {
+            println!("{path} · {} bytes", source.as_str().unwrap().len());
         }
+        let candidate =
+            serde_json::from_value(draft["revision"].clone()).unwrap();
         let preview = restored
             .downgrade()
             .call(

@@ -14,7 +14,9 @@ fn morning_digest_still_accepts_work_after_restart() {
         "greet",
         r#"
         local example = tools.skill_example({name="heiko-agents",example="morning-digest"})
-        return tools.program_publish({base=tools.program_read({}).version,files=example.files})
+        local draft = tools.workspace_read({})
+        draft.files = example.files
+        return tools.program_publish(tools.workspace_save(draft).revision)
     "#,
     );
     assert_eq!(installed["installed"], true);

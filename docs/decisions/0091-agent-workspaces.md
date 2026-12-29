@@ -107,22 +107,34 @@ external responses can still differ, so write tests for those cases.
 
 ## Publishing an edit
 
-1. Read the working files with `workspace_read`. The reply carries the
-   active version and a stamp for this owner's exact draft. A person can
-   leave incomplete Luau on disk for the next session to repair.
-2. Save the complete file set with `workspace_save`. A concurrent edit
-   or an intervening activation requires another read. A successful save
-   leaves the last tested version running.
-3. Preview the change with `app_test` or `program_test`. The
-   [source parser](../../crates/heiko-ui-plugin/src/agents/authored.rs)
-   resolves the layout before compilation. A program carries its
-   declarations through testing. An app must render a supported view
-   against a copy of the current records.
-4. Publish with `app_publish` or `program_publish`. The host repeats
-   the checks against the exact submitted files, stores the immutable
-   archive, and compares the live version under the owner's lock.
-   A failed publication leaves the previous selection usable. If the
-   draft write succeeded, it remains available for another attempt.
+1. Read the files with `workspace_read`. The returned `revision` binds
+   these exact files to the current agent, folder and code activation.
+   An incomplete local edit stays available for repair.
+2. Edit `draft.files` and call `workspace_save(draft)`. A concurrent edit
+   or another activation requires a new read. Saving leaves live code alone.
+3. Pass `saved.revision` to `app_test` or `program_test`. For unchanged
+   files, use `draft.revision` directly. The host reopens those files and
+   [parses the layout](../../crates/heiko-ui-plugin/src/agents/authored.rs)
+   before compiling. An app must render against a copy of current records.
+4. Call `app_publish` or `program_publish` with the same revision.
+   Publication repeats the tests, archives those bytes, and checks both
+   the draft and active code under the owner's lock. A failed check leaves
+   the selection and the draft intact.
+
+```luau
+local draft = tools.workspace_read({app = "customers"})
+draft.files["pipeline.luau"] = source
+local saved = tools.workspace_save(draft)
+local report = tools.app_test(saved.revision)
+assert(#report.tests > 0)
+return tools.app_publish(saved.revision)
+```
+
+A record edit or daily refresh changes the view version and leaves the
+draft revision intact. If the view changes during publication, the host
+tries the same source against the newer data, up to three attempts in
+total. A newer code activation invalidates the draft, including a return
+to identical code after a rollback.
 
 The [client](../../crates/plugins/heiko-agents/src/ui/apps/session.rs)
 keeps selection and pending operations per window and installation.
@@ -231,7 +243,9 @@ Sharing an app in a handoff grants the assignee the selected revision's
 source and tests. Build examples with synthetic fixtures. Anything
 embedded in source travels with it. The assignee can propose a change
 against empty data. Only the owner can test it against the real records
-and publish it. The [app skill](../../plugins/heiko-skills/skills/heiko-apps/SKILL.md)
+and publish it. The owner reads `app_review`, checks `outdated` and merges
+the proposed files into the current workspace draft before saving it.
+The [app skill](../../plugins/heiko-skills/skills/heiko-apps/SKILL.md)
 shows the tools and their arguments.
 
 ## Exercising the lifecycle

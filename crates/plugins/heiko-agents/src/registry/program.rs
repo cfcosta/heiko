@@ -9,7 +9,7 @@ use heiko_ui_plugin::agents::{
     Directory,
     Identity,
     apps::AppId,
-    authored::{Command, Edition, ProgramEdit},
+    authored::{Command, Edition, Program as AgentEntry, Stamp},
     mcp_namespace,
 };
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,7 @@ use super::{
     Registry,
     Revision,
     Rule,
+    workspace::{Activation, Saved},
 };
 use crate::Agents;
 
@@ -82,7 +83,7 @@ impl History {
 }
 
 enum Change {
-    Install(Arc<Live>),
+    Install(Arc<Live>, Activation<AgentEntry>),
     Remove,
 }
 
@@ -144,9 +145,24 @@ impl Edit {
         let id = profile.id;
         let slot = registry.0.store.slot(id);
         slot.publish(async move {
+            let restoring = match &change {
+                Change::Install(_, Activation::Saved(draft)) => {
+                    draft.read(&registry).await?;
+                    false
+                }
+                Change::Install(_, Activation::Restore(_)) | Change::Remove => {
+                    true
+                }
+            };
+            let current =
+                registry.0.roster.lookup(id).context("Unknown agent")?;
+            ensure!(
+                current.servers == profile.servers,
+                "Agent connections changed during testing"
+            );
             // A repeat of the active revision keeps watcher cursors, draft
             // bases and undo history. A missing runtime still needs repair.
-            if let Change::Install(candidate) = &change
+            if let Change::Install(candidate, _) = &change
                 && let Some(active) = registry.live(id)
                 && Some(active.edition) == before.active()
                 && active.revision == candidate.revision
@@ -162,7 +178,7 @@ impl Edit {
                         "Agent program changed during testing"
                     );
                     let (history, program) = match change {
-                        Change::Install(live) => {
+                        Change::Install(live, _) => {
                             kept.configure(
                                 &live.declared.triggers,
                                 registry.0.clock.as_ref(),
@@ -200,8 +216,8 @@ impl Edit {
                     let old = before.current();
                     let host = &registry;
                     Ok(((history, program), async move {
-                        if old != history.current() {
-                            host.sync_program(id, old, history.current())
+                        if restoring {
+                            host.restore_program(id, old, history.current())
                                 .await?;
                         }
                         Ok(())
@@ -214,12 +230,23 @@ impl Edit {
         .await
     }
 
+    fn draft(&self, stamp: Stamp) -> Activation<AgentEntry> {
+        Activation::Saved(Saved::new(
+            self.profile.id,
+            (),
+            self.before.version(),
+            stamp,
+        ))
+    }
+
     async fn publish(
         self,
-        package: Package<Passed<Declared>>,
+        agents: &Agents,
+        source: Activation<AgentEntry>,
     ) -> anyhow::Result<History> {
+        let package = self.prepare(agents, &source).await?;
         package.save(&self.registry).await?;
-        self.commit(Change::Install(package.agent(Edition::fresh())))
+        self.commit(Change::Install(package.agent(Edition::fresh()), source))
             .await
     }
 
@@ -260,9 +287,13 @@ impl Edit {
     async fn prepare(
         &self,
         agents: &Agents,
-        package: Package<super::Source>,
+        source: &Activation<AgentEntry>,
     ) -> anyhow::Result<Package<Passed<Declared>>> {
-        let package = self.registry.sandbox()?.program(package).await?;
+        let package = self
+            .registry
+            .sandbox()?
+            .program(source.package(&self.registry).await?)
+            .await?;
         let mut github = Vec::new();
         for trigger in &package.stage.declared.triggers {
             let allowed = match &trigger.kind {
@@ -323,9 +354,7 @@ impl Edit {
                 ..
             }
             | History::Removed { previous: code, .. } => {
-                let source = Package::open(&self.registry, code).await?;
-                let passed = self.prepare(agents, source).await?;
-                self.publish(passed).await
+                self.publish(agents, Activation::Restore(code)).await
             }
             History::Installed { .. } => self.commit(Change::Remove).await,
         }
@@ -341,20 +370,15 @@ impl Agents {
         let edit = Edit::begin(self.registry(), id).await?;
         match command {
             Command::Read {} => edit.files().await,
-            Command::Test(ProgramEdit { base, files }) => {
-                if base.is_some() {
-                    edit.before.expect(base)?;
-                }
-                let stage =
-                    edit.prepare(self, Package::new(files)?).await?.stage;
+            Command::Test { stamp } => {
+                let stage = edit.prepare(self, &edit.draft(stamp)).await?.stage;
                 let triggers: Vec<_> =
                     stage.declared.triggers.iter().map(|t| &t.name).collect();
                 Ok(json!({"tests":stage.tests,"triggers":triggers}))
             }
-            Command::Publish(ProgramEdit { base, files }) => {
-                edit.before.expect(base)?;
-                let package = edit.prepare(self, Package::new(files)?).await?;
-                Ok(edit.publish(package).await?.summary())
+            Command::Publish { stamp } => {
+                let draft = edit.draft(stamp);
+                Ok(edit.publish(self, draft).await?.summary())
             }
             Command::Revert { version } => {
                 Ok(edit.revert(self, version).await?.summary())

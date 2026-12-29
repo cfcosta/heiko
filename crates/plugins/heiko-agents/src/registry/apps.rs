@@ -12,11 +12,11 @@ use heiko_ui_plugin::{
         apps::{
             App,
             AppId,
+            AppRevision,
             AppValue,
             Edition,
             Export,
             Label,
-            Publish,
             Sheet,
             Submit,
             Target,
@@ -36,6 +36,7 @@ use super::{
     Registry,
     Revision,
     package::{Package, Passed},
+    workspace::{Activation, Saved},
 };
 
 // Keep a single agent's catalog bounded even if authored code returns
@@ -259,12 +260,19 @@ impl super::Sandbox<'_> {
     }
 }
 
-/// Only an owner's candidate has the identity and base to publish.
+/// Only an owner's candidate has a publication path. A teammate's
+/// proposal or an offline test can produce a Trial, never a Candidate.
 struct Candidate {
     owner: AgentId,
     id: AppId,
     base: Option<(ViewVersion, Revision)>,
     trial: Trial,
+    source: Activation<Application>,
+}
+
+enum Attempt {
+    Installed(App),
+    RecordsChanged,
 }
 
 impl Candidate {
@@ -273,39 +281,82 @@ impl Candidate {
         owner: AgentId,
         id: AppId,
         old: Option<Installed>,
-        source: Package<Files<Application>>,
+        source: Activation<Application>,
     ) -> anyhow::Result<Self> {
+        let package = source.package(registry).await?;
         let (base, data) =
             old.map(|app| ((app.edition, app.code), app.data)).unzip();
-        let trial = Trial::run(registry.sandbox()?, data, source).await?;
+        let trial = Trial::run(registry.sandbox()?, data, package).await?;
         Ok(Self {
             owner,
             id,
             base,
             trial,
+            source,
         })
     }
 
-    async fn install(self, registry: &Registry) -> anyhow::Result<App> {
-        let (base, previous) = self.base.unzip();
-        let code = self.trial.package.revision();
+    async fn install(self, registry: &Registry) -> anyhow::Result<Attempt> {
+        let Self {
+            owner,
+            id,
+            base,
+            trial,
+            source,
+        } = self;
+        let (version, previous) = base.unzip();
+        let code = trial.package.revision();
         ensure!(previous != Some(code), "This program is already installed");
-        self.trial.package.save(registry).await?;
-        registry
-            .publish(
-                self.owner,
-                self.id,
-                base,
-                Installed {
-                    code,
-                    previous,
-                    edition: ViewVersion::fresh(),
-                    installation: Edition::fresh(),
-                    data: self.trial.data,
-                    view: self.trial.view,
-                },
-            )
-            .await
+        trial.package.save(registry).await?;
+        let registry = registry.clone();
+        let slot = registry.0.apps.slot(owner);
+        slot.publish(async move {
+            let host = &registry;
+            // The owner lock serializes all view and source commits. A
+            // concurrent edit must be rendered again, never overwritten.
+            let current = registry
+                .0
+                .apps
+                .read(owner, |apps| apps.get(&id).map(|app| app.edition))
+                .await?;
+            if version != current {
+                return Ok(Attempt::RecordsChanged);
+            }
+            let next = Installed {
+                code,
+                previous,
+                edition: ViewVersion::fresh(),
+                installation: Edition::fresh(),
+                data: trial.data,
+                view: trial.view,
+            };
+            let (app, _) = registry
+                .0
+                .apps
+                .stage(owner, move |apps| {
+                    ensure!(
+                        previous.is_some() || apps.len() < MAX_APPS,
+                        "This agent already has 12 apps"
+                    );
+                    let public = next.public(&id);
+                    apps.insert(id.clone(), next);
+                    Ok((public, async move {
+                        match source {
+                            Activation::Saved(saved) => {
+                                saved.read(host).await.map(drop)
+                            }
+                            Activation::Restore(_) => {
+                                host.restore_app(owner, id, previous, code)
+                                    .await
+                            }
+                        }
+                    }))
+                })
+                .await?;
+            (registry.0.refresh)();
+            Ok(Attempt::Installed(app))
+        })
+        .await
     }
 }
 
@@ -313,7 +364,7 @@ impl Registry {
     pub(crate) async fn preview_app(
         &self,
         owner: AgentId,
-        request: Publish,
+        request: AppRevision,
     ) -> anyhow::Result<Value> {
         Ok(self.candidate(owner, request).await?.trial.preview())
     }
@@ -385,7 +436,7 @@ impl Registry {
         Ok(json!({
             "summary":proposal.summary,
             "outdated":outdated,
-            "change":{"app":app,"base":share.installation,"files":files},
+            "app":app,"files":files,
         }))
     }
 
@@ -450,24 +501,32 @@ impl Registry {
     async fn candidate(
         &self,
         owner: AgentId,
-        request: Publish,
+        request: AppRevision,
     ) -> anyhow::Result<Candidate> {
-        let Publish { app, base, files } = request;
+        let AppRevision { app, stamp } = request;
         let old = self.current(owner, &app).await?;
-        ensure!(
-            base == old.as_ref().map(|a| a.installation),
-            "App changed. Read it before replacing it."
-        );
-        let source = Package::new(files)?;
+        let base = old.as_ref().map(|a| a.installation);
+        let source =
+            Activation::Saved(Saved::new(owner, app.clone(), base, stamp));
         Candidate::prepare(self, owner, app, old, source).await
     }
 
     pub async fn publish_app(
         &self,
         owner: AgentId,
-        request: Publish,
+        request: AppRevision,
     ) -> anyhow::Result<App> {
-        self.candidate(owner, request).await?.install(self).await
+        // Reopen the same stamp on every attempt. Record edits can be
+        // retried but a new activation or draft will fail the next read.
+        for _ in 0..3 {
+            let candidate = self.candidate(owner, request.clone()).await?;
+            if let Attempt::Installed(app) = candidate.install(self).await? {
+                return Ok(app);
+            }
+        }
+        anyhow::bail!(
+            "The app's records keep changing. Publish again when editing slows down."
+        )
     }
 
     pub async fn revert_app(
@@ -477,11 +536,20 @@ impl Registry {
     ) -> anyhow::Result<App> {
         let old = self.selected(owner, &target).await?;
         let previous = old.previous.context("No previous version")?;
-        let package = Package::open(self, previous).await?;
-        Candidate::prepare(self, owner, target.app, Some(old), package)
-            .await?
-            .install(self)
-            .await
+        let candidate = Candidate::prepare(
+            self,
+            owner,
+            target.app,
+            Some(old),
+            Activation::Restore(previous),
+        )
+        .await?;
+        match candidate.install(self).await? {
+            Attempt::Installed(app) => Ok(app),
+            Attempt::RecordsChanged => {
+                anyhow::bail!("App changed. Open its latest version.")
+            }
+        }
     }
 
     /// Export the records that produced the selected view. The app
@@ -527,8 +595,7 @@ impl Registry {
             return require("app").update(p.data, p.action, p.args, p.fields, input.ctx)
         "#,input).await?;
         old.view = runtime.render(&old.data).await?;
-        old.edition = ViewVersion::fresh();
-        self.publish(owner, submit.target.app, Some(submit.target.version), old)
+        self.commit_view(owner, submit.target, old.data, old.view)
             .await
     }
 
@@ -572,55 +639,46 @@ impl Registry {
         &self,
         owner: AgentId,
         id: AppId,
-        mut app: Installed,
+        app: Installed,
     ) -> anyhow::Result<()> {
         let code = self.app_code(app.code).await?;
         let view = Runtime::new(self.0.clock.as_ref(), code.as_ref())
             .render(&app.data)
             .await?;
         if view != app.view {
-            let previous = app.edition;
-            app.edition = ViewVersion::fresh();
-            app.view = view;
-            self.publish(owner, id, Some(previous), app).await?;
+            let target = Target {
+                app: id,
+                version: app.edition,
+            };
+            self.commit_view(owner, target, app.data, view).await?;
         }
         Ok(())
     }
 
-    async fn publish(
+    /// Interactions and daily refreshes can only replace the records and
+    /// view attached to the exact target they rendered. They cannot install code.
+    async fn commit_view(
         &self,
         owner: AgentId,
-        id: AppId,
-        base: Option<ViewVersion>,
-        next: Installed,
+        target: Target,
+        data: Data,
+        view: View,
     ) -> anyhow::Result<App> {
         let registry = self.clone();
-        // Finish the durable selection and refresh even if the caller goes away.
         let slot = registry.0.apps.slot(owner);
         slot.publish(async move {
-            let host = &registry;
-            let (app, _) = registry
+            let app = registry
                 .0
                 .apps
-                .stage(owner, move |apps| {
-                    ensure!(
-                        apps.get(&id).map(|a| a.edition) == base,
-                        "App changed during this operation. Read it again."
-                    );
-                    ensure!(
-                        base.is_some() || apps.len() < MAX_APPS,
-                        "This agent already has 12 apps"
-                    );
-                    let public = next.public(&id);
-                    let code = next.code;
-                    let previous =
-                        apps.insert(id.clone(), next).map(|app| app.code);
-                    Ok((public, async move {
-                        if previous != Some(code) {
-                            host.sync_app(owner, id, previous, code).await?;
-                        }
-                        Ok(())
-                    }))
+                .transact(owner, |apps| {
+                    let app = apps
+                        .get_mut(&target.app)
+                        .filter(|a| a.edition == target.version)
+                        .context("App changed. Open its latest version.")?;
+                    app.data = data;
+                    app.view = view;
+                    app.edition = ViewVersion::fresh();
+                    Ok(app.public(&target.app))
                 })
                 .await?;
             (registry.0.refresh)();
