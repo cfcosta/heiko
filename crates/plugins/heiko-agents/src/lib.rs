@@ -24,6 +24,7 @@ pub use heiko_ui_plugin::{
         DailyGrant,
         Last,
         MAX_TEXT,
+        MessageText,
         NAME,
         Notice,
         NoticeId,

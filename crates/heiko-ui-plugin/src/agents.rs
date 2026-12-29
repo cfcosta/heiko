@@ -100,7 +100,7 @@ pub enum Command {
     },
     Reply {
         request: work::Request,
-        summary: work::Report,
+        summary: MessageText,
     },
     Schedule {
         plan: Value,
@@ -162,7 +162,7 @@ pub enum TimerAction {
 pub struct Scheduled {
     pub id: ScheduleId,
     pub name: String,
-    pub note: String,
+    pub note: MessageText,
     pub when: When,
     pub action: TimerAction,
     /// Next occurrence as epoch seconds.
@@ -212,12 +212,44 @@ pub trait Directory: Send + Sync {
 /// Longest note, question or offered choice, in characters.
 pub const MAX_TEXT: usize = 4000;
 
+/// A short note, question or handoff reply. Whitespace at the edges
+/// has no meaning for display, duplicate detection or persistence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct MessageText(String);
+
+impl MessageText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<&str> for MessageText {
+    type Error = &'static str;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        let text = value.trim();
+        if text.is_empty() || text.chars().nth(MAX_TEXT).is_some() {
+            return Err("Use 1 to 4000 characters of text");
+        }
+        Ok(Self(text.to_owned()))
+    }
+}
+
+impl TryFrom<String> for MessageText {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::try_from(value.as_str())
+    }
+}
+
 /// Persist and send the same notice to every client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
     pub id: NoticeId,
     pub at: i64,
-    pub text: String,
+    pub text: MessageText,
     #[serde(flatten)]
     pub kind: NoticeKind,
 }
@@ -303,5 +335,32 @@ impl TryFrom<Vec<String>> for Choices {
             }
         }
         Ok(Self(answers))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{MAX_TEXT, MessageText, work::Answer};
+
+    #[test]
+    fn message_text_trims_then_counts_characters_and_keeps_the_string_wire_format()
+     {
+        let full = "⏰".repeat(MAX_TEXT);
+        let padded = format!("\n{full}\u{2003}");
+        let text: MessageText = serde_json::from_value(json!(padded)).unwrap();
+        assert_eq!(text.as_str(), full);
+        assert_eq!(MessageText::try_from(padded.as_str()).unwrap(), text);
+        let reply: Answer = Answer::Reply(text);
+        let wire = json!({"kind": "reply", "summary": full});
+        assert_eq!(serde_json::to_value(&reply).unwrap(), wire);
+        assert_eq!(serde_json::from_value::<Answer>(wire).unwrap(), reply);
+        for invalid in [" \n\u{2003}".to_owned(), format!("{full}x")] {
+            assert!(MessageText::try_from(invalid.as_str()).is_err());
+            assert!(
+                serde_json::from_value::<MessageText>(json!(invalid)).is_err()
+            );
+        }
     }
 }

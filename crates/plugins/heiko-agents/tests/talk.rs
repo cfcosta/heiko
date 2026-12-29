@@ -191,8 +191,8 @@ fn an_agent_keeps_its_latest_notes_and_every_question() {
     let notices = f.agent("triage").notices;
     assert_eq!(notices.len(), 21);
     assert!(notices[0].asks());
-    assert_eq!(notices[1].text, "note 5");
-    assert_eq!(notices[20].text, "note 24");
+    assert_eq!(notices[1].text.as_str(), "note 5");
+    assert_eq!(notices[20].text.as_str(), "note 24");
 }
 
 #[test]
@@ -634,7 +634,7 @@ fn an_unreadable_inbox_is_left_intact_and_can_be_repaired_while_running() {
     assert_eq!(f.agent("triage").triggers, triggers);
     assert!(matches!(f.agent("triage").status, Status::Waiting));
     block_on_io(f.agents.notify(f.id("triage"), "Restored")).unwrap();
-    assert_eq!(f.agent("triage").notices[0].text, "Restored");
+    assert_eq!(f.agent("triage").notices[0].text.as_str(), "Restored");
 }
 
 #[test]

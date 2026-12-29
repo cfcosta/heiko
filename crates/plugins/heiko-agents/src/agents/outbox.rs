@@ -10,8 +10,9 @@ use heiko_ui_plugin::agents::{
     Delivery,
     Handoff,
     Hop,
+    MessageText,
     apps::Target,
-    work::{Answer, Brief, IssueId, Report, Request, RequestKey},
+    work::{Answer, Brief, IssueId, Request, RequestKey},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -44,7 +45,7 @@ struct Order {
 /// a tested proposal for its original source.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 enum Assignment {
-    Issue(Option<Report>),
+    Issue(Option<MessageText>),
     App {
         source: SharedApp,
         proposal: Option<Proposal>,

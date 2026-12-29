@@ -29,6 +29,7 @@ use heiko_ui_plugin::agents::{
     NoticeKind,
     Scheduled,
     Status as AgentStatus,
+    TimerAction,
     Version,
     VersionState,
     When,
@@ -309,7 +310,7 @@ fn capture_agents_notices_workspace(
             notices.push(AgentNoticeRow {
                 target,
                 agent_name: agent.name.clone(),
-                text: notice.text.clone(),
+                text: notice.text.as_str().to_owned(),
                 body,
                 pending,
                 error,
@@ -422,25 +423,17 @@ pub(crate) fn agent_section(
     Some((AgentPlacement::InspectorPreview, panel_agent(ws)?))
 }
 
-pub(crate) fn scheduled_note(scheduled: &Scheduled) -> Option<String> {
-    let repeating = match &scheduled.when {
-        When::Once => None,
-        When::Repeat(cadence) => Some(cadence.label()),
-    };
-    let text = match (repeating, scheduled.note.trim().is_empty()) {
-        (Some(w), true) => w,
-        (Some(w), false) => format!("{w} · {}", scheduled.note),
-        (None, true) => String::new(),
-        (None, false) => scheduled.note.clone(),
-    };
-    match scheduled.action {
-        heiko_ui_plugin::agents::TimerAction::Notify => {
-            Some(format!("Notify · {text}"))
-        }
-        heiko_ui_plugin::agents::TimerAction::Wake => {
-            (!text.is_empty()).then_some(text)
-        }
+fn scheduled_note(scheduled: &Scheduled) -> String {
+    let mut text = String::new();
+    if scheduled.action == TimerAction::Notify {
+        text.push_str("Notify · ");
     }
+    if let When::Repeat(cadence) = &scheduled.when {
+        text.push_str(&cadence.label());
+        text.push_str(" · ");
+    }
+    text.push_str(scheduled.note.as_str());
+    text
 }
 
 fn capture_agent_wakes(
@@ -478,7 +471,7 @@ fn capture_agent_wakes(
             agent: agent.id,
             name: item.name.clone(),
             repeats: matches!(item.when, When::Repeat(_)),
-            note: scheduled_note(item).map(|text| display(&text, 240)),
+            note: display(&scheduled_note(item), 240),
             cancellation: state.cancellations.get(&(agent.id, item.id)),
         })
         .collect();

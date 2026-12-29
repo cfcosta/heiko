@@ -192,8 +192,7 @@ pub struct AgentScheduledRow {
     pub id: heiko_identity::ScheduleId,
     pub name: String,
     pub repeats: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    pub note: String,
     #[serde(flatten)]
     pub cancellation: Option<Cancellation>,
 }

@@ -104,7 +104,7 @@ fn left(id: &str, choices: Option<Vec<String>>) -> heiko_agents::Notice {
     heiko_agents::Notice {
         id: heiko_agents::NoticeId::allocate(),
         at: 0,
-        text: format!("notice {id}"),
+        text: format!("notice {id}").try_into().unwrap(),
         kind: choices.map_or(heiko_agents::NoticeKind::Note, |options| {
             heiko_agents::NoticeKind::question(options).unwrap()
         }),

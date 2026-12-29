@@ -38,7 +38,7 @@ fn items(agent: &Agent) -> Vec<WaitItem> {
             } else {
                 format!("{} says", agent.name)
             },
-            body: notice.text.clone(),
+            body: notice.text.as_str().to_owned(),
         })
         .collect();
     if agent.status == Status::AtCap {

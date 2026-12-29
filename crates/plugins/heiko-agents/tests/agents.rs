@@ -2456,7 +2456,7 @@ fn a_reminder_survives_the_chat_and_catches_up_once_without_a_turn() {
     tick_on(&next);
     let state = block_on_io(next.overview()).agents.remove(0);
     assert_eq!(state.notices.len(), 1);
-    assert_eq!(state.notices[0].text, "Stretch");
+    assert_eq!(state.notices[0].text.as_str(), "Stretch");
     assert_eq!(state.scheduled[0].next, MONDAY_EIGHT + 5 * 900);
     assert_eq!(state.queued, 0);
     f.clock.advance(840);

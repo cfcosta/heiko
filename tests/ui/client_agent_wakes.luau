@@ -228,7 +228,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		local entries = {}
 		for n = 1, 100 do
 			local id = "0199b283-f06a-722b-8c75-476700ee2" .. string.format("%03d", n)
-			table.insert(entries, scheduled_entry("timer-" .. tostring(n), "", 1700000200 + n, false, id))
+			table.insert(entries, scheduled_entry("timer-" .. tostring(n), "Check inbox", 1700000200 + n, false, id))
 		end
 		publish(app, { agent_entry("beta", "run-beta", empty, entries) })
 		open_timers(app, mode, min_x)

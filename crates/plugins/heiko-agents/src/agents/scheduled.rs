@@ -5,6 +5,7 @@ use serde_json::json;
 
 use super::{AgentId, Agents};
 use crate::{
+    MessageText,
     NAME,
     ScheduleCadence,
     Scheduled,
@@ -25,7 +26,7 @@ pub const MAX_SCHEDULED: usize = 100;
 #[serde(try_from = "PlanWire")]
 pub struct Plan {
     name: String,
-    note: String,
+    note: MessageText,
     when: PlanWhen,
     action: TimerAction,
 }
@@ -41,7 +42,7 @@ enum PlanWhen {
 #[serde(deny_unknown_fields)]
 struct PlanWire {
     name: String,
-    note: String,
+    note: MessageText,
     #[serde(default)]
     action: TimerAction,
     #[serde(rename = "in")]
@@ -71,16 +72,6 @@ impl TryFrom<PlanWire> for Plan {
                  `-` and `_`, starting with a letter, at most 40"
             ));
         }
-        let note = wire.note.trim();
-        if note.is_empty() {
-            return Err("Leave a note for the scheduled time".into());
-        }
-        if note.chars().count() > crate::MAX_TEXT {
-            return Err(format!(
-                "Keep the note under {} characters",
-                crate::MAX_TEXT
-            ));
-        }
         let when = match (wire.after, wire.on, wire.every, wire.at, wire.days) {
             (Some(after), None, None, None, None) => {
                 PlanWhen::In(after.parse()?)
@@ -108,7 +99,7 @@ impl TryFrom<PlanWire> for Plan {
         };
         Ok(Self {
             name: name.to_owned(),
-            note: note.to_owned(),
+            note: wire.note,
             action: wire.action,
             when,
         })
@@ -341,10 +332,11 @@ impl crate::state::Kept {
             };
             match timer.action {
                 TimerAction::Notify => {
-                    if !self.leave_reminder(now, &timer) {
+                    let Some(slot) = self.reminder(timer.id) else {
                         self.scheduled.insert(name, timer);
                         continue;
-                    }
+                    };
+                    slot.post(self, now, timer.note.clone());
                 }
                 TimerAction::Wake => self.enqueue(Event {
                     trigger: name.clone(),

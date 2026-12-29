@@ -8,7 +8,10 @@ use serde_json::json;
 use super::{AgentId, Agents};
 use crate::{
     Last,
+    MessageText,
     Notice,
+    NoticeId,
+    NoticeKind,
     event::{Event, Kind},
     registry::Rule,
 };
@@ -17,40 +20,58 @@ use crate::{
 /// have their own bounded queue.
 const NOTES: usize = 20;
 
-use crate::{MAX_TEXT, NoticeId, NoticeKind};
-
 /// The longest message to another agent, in characters. One over its
 /// message's inline data reaches it as an artifact (ADR 0037).
 pub const MAX_MESSAGE: usize = 1_000_000;
 
-impl crate::state::Kept {
-    /// Keep an undismissed reminder until the person sees it or its timer
-    /// rings again. A new occurrence gets a fresh notice id for clients.
-    pub(super) fn leave_reminder(
-        &mut self,
+/// An undismissed reminder is refreshed in its own slot. Fresh IDs
+/// invalidate stale taps and make repeat occurrences visible to clients.
+pub(super) struct Reminder {
+    timer: crate::ScheduleId,
+    previous: Option<usize>,
+}
+
+impl Reminder {
+    pub(super) fn post(
+        self,
+        kept: &mut crate::state::Kept,
         at: i64,
-        scheduled: &crate::Scheduled,
-    ) -> bool {
-        let kind = NoticeKind::Reminder {
-            timer: scheduled.id,
-        };
-        if let Some(index) = self.notices.iter().position(|n| n.kind == kind) {
-            self.notices.remove(index);
-        } else if self
-            .notices
-            .iter()
-            .filter(|n| matches!(n.kind, NoticeKind::Reminder { .. }))
-            .count()
-            >= crate::MAX_SCHEDULED
-        {
-            return false;
+        text: MessageText,
+    ) {
+        if let Some(index) = self.previous {
+            kept.notices.remove(index);
         }
-        self.leave(at, scheduled.note.clone(), kind);
-        true
+        kept.leave(at, text, NoticeKind::Reminder { timer: self.timer });
+    }
+}
+
+impl crate::state::Kept {
+    pub(super) fn reminder(
+        &self,
+        timer: crate::ScheduleId,
+    ) -> Option<Reminder> {
+        if self.paused() {
+            return None;
+        }
+        let kind = NoticeKind::Reminder { timer };
+        let previous = self.notices.iter().position(|n| n.kind == kind);
+        (previous.is_some()
+            || self
+                .notices
+                .iter()
+                .filter(|n| matches!(n.kind, NoticeKind::Reminder { .. }))
+                .count()
+                < crate::MAX_SCHEDULED)
+            .then_some(Reminder { timer, previous })
     }
 
     /// Duplicated asks race under the same lock and return the original id.
-    fn leave(&mut self, at: i64, text: String, kind: NoticeKind) -> NoticeId {
+    fn leave(
+        &mut self,
+        at: i64,
+        text: MessageText,
+        kind: NoticeKind,
+    ) -> NoticeId {
         if kind.asks()
             && let Some(existing) =
                 self.notices.iter().find(|n| n.asks() && n.text == text)
@@ -61,7 +82,7 @@ impl crate::state::Kept {
         if !kind.asks() {
             self.last = Some(Last {
                 at,
-                line: format!("said: {}", first_line(&text)),
+                line: format!("said: {}", first_line(text.as_str())),
             });
         }
         if matches!(kind, NoticeKind::Note) {
@@ -119,17 +140,12 @@ impl Agents {
         text: &str,
         kind: NoticeKind,
     ) -> anyhow::Result<NoticeId> {
-        let text = text.trim();
-        anyhow::ensure!(!text.is_empty(), "Say something");
-        anyhow::ensure!(
-            text.chars().count() <= MAX_TEXT,
-            "Keep it under {MAX_TEXT} characters"
-        );
+        let text = MessageText::try_from(text).map_err(anyhow::Error::msg)?;
         let at = self.0.clock.now();
         let id = self
             .0
             .store
-            .update(agent, |kept| kept.leave(at, text.to_owned(), kind))
+            .update(agent, |kept| kept.leave(at, text, kind))
             .await?;
         self.0.env.refresh();
         Ok(id)

@@ -28,7 +28,7 @@ fn notice(id: &str, text: &str, asks: bool) -> Notice {
             .parse()
             .unwrap(),
         at: 0,
-        text: text.into(),
+        text: text.try_into().unwrap(),
         kind: if asks {
             heiko_agents::NoticeKind::FreeText
         } else {

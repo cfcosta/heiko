@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::AgentId;
+use super::{AgentId, MessageText};
 use crate::registry::HostFuture;
 
 #[derive(
@@ -99,25 +99,8 @@ pub struct Request {
     deny_unknown_fields
 )]
 pub enum Answer<Code = super::apps::Label> {
-    Reply(Report),
+    Reply(MessageText),
     Proposal(Code),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String")]
-pub struct Report(String);
-
-impl TryFrom<String> for Report {
-    type Error = &'static str;
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        let text = value.trim();
-        if !(1..=super::MAX_TEXT).contains(&text.chars().count()) {
-            return Err(
-                "Send a nonempty handoff summary of at most 4000 characters",
-            );
-        }
-        Ok(Self(text.to_owned()))
-    }
 }
 
 /// The recipient must return a local id before the host can acknowledge work.

@@ -176,6 +176,39 @@ export type PluginModelSelector = {
 	options: { [number]: PickerOption },
 }
 
+export type AgentWakeTriggerRow = {
+	name: string,
+	kind_label: string,
+	label: string,
+	connection: string?,
+	live: boolean?,
+	next_ms: number?,
+	last_ms: number?,
+	error: string?,
+}
+
+type ScheduledWake = {
+	agent: string,
+	id: string,
+	name: string,
+	repeats: boolean,
+	note: string,
+}
+
+export type AgentWakeScheduledRow =
+	(ScheduledWake & { status: ("confirming" | "pending")? })
+	| (ScheduledWake & { status: "failed", error: string })
+
+export type AgentWakes = {
+	agent: string,
+	agent_name: string,
+	placement: "inspector_preview" | "full_page",
+	total_count: number,
+	can_go_back: boolean,
+	triggers: { AgentWakeTriggerRow },
+	scheduled: { AgentWakeScheduledRow },
+}
+
 export type ModelsPageRow = {
 	id: string,
 	model: string,

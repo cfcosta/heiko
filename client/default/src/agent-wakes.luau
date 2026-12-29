@@ -69,10 +69,8 @@ local function render_scheduled_row(row: heiko.AgentWakeScheduledRow, compact: b
 			}),
 			{ spacing = "small" }
 		),
+		kit.caption(row.note, "neutral"),
 	}
-	if type(row.note) == "string" and #row.note > 0 then
-		table.insert(details, kit.caption(row.note, "neutral"))
-	end
 
 	if row.status == "failed" then
 		table.insert(details, kit.caption(row.error, "bad"))

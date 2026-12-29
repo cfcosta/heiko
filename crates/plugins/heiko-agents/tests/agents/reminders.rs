@@ -58,7 +58,7 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
     }
     let notices = f.agent().notices;
     assert_eq!(notices.len(), MAX_SCHEDULED + 20);
-    assert_eq!(notices[MAX_SCHEDULED].text, "note 2");
+    assert_eq!(notices[MAX_SCHEDULED].text.as_str(), "note 2");
     for notice in &notices[..MAX_SCHEDULED] {
         assert!(matches!(notice.kind, NoticeKind::Reminder { .. }));
         assert!(!notice.asks());
@@ -91,7 +91,7 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
     .unwrap();
     f.tick();
     let once = f.agent();
-    assert_eq!(once.notices.last().unwrap().text, "z-once, then");
+    assert_eq!(once.notices.last().unwrap().text.as_str(), "z-once, then");
     assert_eq!(once.scheduled.len(), 1);
     assert_eq!(once.scheduled[0].next, MONDAY_EIGHT + 60 + 900);
 
@@ -102,7 +102,7 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
     .unwrap();
     f.tick();
     let repeat = f.agent();
-    assert_eq!(repeat.notices.last().unwrap().text, "a-repeat, then");
+    assert_eq!(repeat.notices.last().unwrap().text.as_str(), "a-repeat, then");
     assert_eq!(repeat.scheduled[0].next, MONDAY_EIGHT + 60 + 4 * 900);
     f.clock.advance(870);
     f.tick();
@@ -116,7 +116,7 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
         again
             .notices
             .iter()
-            .filter(|n| n.text == "z-once, then")
+            .filter(|n| n.text.as_str() == "z-once, then")
             .count(),
         1
     );
