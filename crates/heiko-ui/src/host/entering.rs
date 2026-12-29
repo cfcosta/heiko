@@ -103,20 +103,21 @@ impl Target {
 
     pub(super) fn inbox(
         profile: Identity,
-        delivery: Option<&heiko_ui_plugin::Turn>,
+        via: Option<heiko_ui_plugin::agents::Hop>,
+        request: Option<heiko_ui_plugin::host::RequestId>,
     ) -> Self {
         Self {
             owner: SessionOwner::Agent {
                 session: heiko_ui_plugin::agents::AgentSession::Inbox(
                     heiko_ui_plugin::agents::Actor {
                         id: profile.id,
-                        via: delivery.and_then(|turn| turn.actor.via),
+                        via,
                     },
                 ),
                 name: profile.name,
                 purpose: profile.purpose,
             },
-            work: Work::Inbox(delivery.map(|turn| turn.request)),
+            work: Work::Inbox(request),
         }
     }
 
@@ -132,11 +133,13 @@ impl Target {
         plan: SessionPlan,
     ) -> heiko_ui_plugin::HostEntry {
         use heiko_ui_plugin::HostEntry;
-        match self.work {
-            Work::Direct(_) | Work::Inbox(None) => HostEntry::Activated(plan),
-            Work::Inbox(Some(request)) => {
-                HostEntry::Delivered { request, plan }
-            }
+        let via = self.owner.actor().and_then(|actor| actor.via);
+        if let Work::Inbox(Some(request)) = self.work {
+            HostEntry::Delivered { request, plan, via }
+        } else if let Some(via) = via {
+            HostEntry::Peer { plan, via }
+        } else {
+            HostEntry::Activated(plan)
         }
     }
 

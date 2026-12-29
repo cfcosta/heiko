@@ -299,10 +299,16 @@ pub struct SessionPlan {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HostEntry {
     Activated(SessionPlan),
+    /// A checkout or continuation of delegated work, without a new receipt.
+    Peer {
+        plan: SessionPlan,
+        via: crate::agents::Hop,
+    },
     /// The initial input and the receipt for an inbox turn commit together.
     Delivered {
         request: RequestId,
         plan: SessionPlan,
+        via: Option<crate::agents::Hop>,
     },
     Assigned {
         issue: IssueId,
@@ -315,6 +321,8 @@ pub enum HostEntry {
 pub struct HostRecord {
     pub origin: SessionOrigin,
     pub plan: Option<SessionPlan>,
+    /// Peer depth of the last accepted input, for host continuations.
+    pub via: Option<crate::agents::Hop>,
     pub issue: Option<IssueId>,
     received: std::collections::HashSet<RequestId>,
 }
@@ -369,27 +377,37 @@ impl HostRecord {
     ) -> Option<Self> {
         let entries = bodies.into_iter().map(serde_json::from_str::<HostEntry>);
         let mut plan = None;
+        let mut via = None;
         let mut received = std::collections::HashSet::new();
         let assigned = IssueLink::default();
         for entry in entries {
-            match entry.ok()? {
-                HostEntry::Activated(next) => plan = Some(next),
-                HostEntry::Delivered {
-                    request,
-                    plan: next,
-                } => {
+            let (next, depth) = match entry.ok()? {
+                HostEntry::Activated(plan) => (plan, None),
+                HostEntry::Peer { plan, via } => {
+                    if origin.owner == OwnerId::Personal {
+                        return None;
+                    }
+                    (plan, Some(via))
+                }
+                HostEntry::Delivered { request, plan, via } => {
                     origin.inbox()?;
                     if !received.insert(request) {
                         return None;
                     }
-                    plan = Some(next);
+                    (plan, via)
                 }
-                HostEntry::Assigned { issue } => assigned.attach(issue).ok()?,
-            }
+                HostEntry::Assigned { issue } => {
+                    assigned.attach(issue).ok()?;
+                    continue;
+                }
+            };
+            plan = Some(next);
+            via = depth;
         }
         Some(Self {
             origin,
             plan,
+            via,
             received,
             issue: assigned.assignment().cloned(),
         })

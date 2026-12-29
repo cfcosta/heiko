@@ -1,4 +1,4 @@
-//! The opening batch was committed, but TurnStart never reached the tracker.
+//! Recover the assignment and delegation depth of interrupted work.
 use std::sync::Arc;
 
 use heiko_agent::tool::RunId;
@@ -12,6 +12,84 @@ use heiko_ui_plugin::{
 };
 
 use super::*;
+
+#[test]
+fn interrupted_peer_work_keeps_its_limit_until_a_new_human_request() {
+    use heiko_agent::agent::Prompt;
+    use heiko_ai::message::{EventCard, EventInput};
+    use heiko_ui_plugin::{
+        HostRecord,
+        Turn,
+        Waking,
+        agents::{Actor, Hop},
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let via = Some(Hop::try_from(Hop::LIMIT).unwrap());
+    let model = ScriptedModel::new()
+        .turn(|t| t.text("Received"))
+        .turn(|t| t.text("Resumed"))
+        .turn(|t| t.text("Checked"))
+        .turn(|t| t.text("New request"));
+    let run = {
+        let (host, events) = reopen(home.path(), model.clone());
+        let id = register(&host, "milo");
+        let (host, channels) = host.drive(events);
+        let chat = host
+            .block_on(host.plugin_act(NAME, json!({"act":"chat","agent":id})))
+            .unwrap()
+            .unwrap();
+        let run = RunId(chat["run"].as_str().unwrap().into());
+        let turn = Turn {
+            request: RequestId::fresh(),
+            run: run.0.to_string(),
+            input: EventInput {
+                text: "Finish the report".into(),
+                card: EventCard {
+                    span: "Today".into(),
+                    events: Vec::new(),
+                    omitted: 1,
+                },
+            },
+            actor: Actor { id, via },
+            model: "gpt-6-sol".into(),
+            effort: ReasoningEffort::High,
+        };
+        assert_eq!(
+            host.block_on(host.conversations().turn(turn)).unwrap(),
+            Waking::Started
+        );
+        wait_until_done(&host, &run);
+        // Leave the activation durable without a terminal outcome.
+        host.block_on(host.host_cx().store.reopen_run(&run.0, "gpt-6-sol"))
+            .unwrap();
+        channels.closed.cancel();
+        drop(channels);
+        host.detach();
+        run
+    };
+    let (host, events) = reopen(home.path(), model.clone());
+    let (host, channels) = host.drive(events);
+    let depth = || {
+        wait_until_done(&host, &run);
+        host.block_on(HostRecord::load(&host.host_cx().store, &run.0))
+            .unwrap()
+            .via
+    };
+    host.block_on(host.resume_cut_off(&run)).unwrap();
+    assert_eq!(depth(), via);
+    let choice = ModelChoice::default();
+    host.block_on(host.resume(&run, Prompt::background("Result"), &choice))
+        .unwrap();
+    assert_eq!(depth(), via);
+    host.block_on(host.resume(&run, "Start a new task", &choice))
+        .unwrap();
+    assert_eq!(depth(), None);
+    model.assert_exhausted();
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
+}
 
 #[test]
 fn interrupted_work_is_attached_once_even_if_recovery_was_interrupted() {

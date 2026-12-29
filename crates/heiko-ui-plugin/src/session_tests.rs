@@ -8,6 +8,7 @@ use crate::{
     RepoId,
     SessionOrigin,
     SessionPlan,
+    agents::Hop,
 };
 
 fn replay(origin: SessionOrigin, entries: &[HostEntry]) -> Option<HostRecord> {
@@ -39,11 +40,13 @@ fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
     let delivered = HostEntry::Delivered {
         request,
         plan: plan("wake"),
+        via: Some(Hop::FIRST),
     };
     let inbox = start(owner, None);
     let record =
         replay(inbox.clone(), std::slice::from_ref(&delivered)).unwrap();
     assert_eq!(record.plan, Some(plan("wake")));
+    assert_eq!(record.via, Some(Hop::FIRST));
     assert!(record.received(agent, request).unwrap());
     assert!(
         !record
@@ -55,6 +58,7 @@ fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
     let record =
         replay(inbox.clone(), &[delivered.clone(), later.clone()]).unwrap();
     assert_eq!(record.plan, Some(plan("direct")));
+    assert_eq!(record.via, None);
     assert!(record.received(agent, request).unwrap());
     assert_eq!(
         replay(inbox, &[delivered.clone(), later, delivered.clone()]),
@@ -67,6 +71,30 @@ fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
     ] {
         assert_eq!(replay(other, std::slice::from_ref(&delivered)), None);
     }
+}
+
+#[test]
+fn a_peer_checkout_keeps_its_depth_through_assignment() {
+    let origin = |owner| SessionOrigin {
+        owner,
+        checkout: Some(RepoId("change".into())),
+    };
+    let via = Hop::try_from(Hop::LIMIT).unwrap();
+    let entries = [
+        HostEntry::Peer {
+            plan: plan("work"),
+            via,
+        },
+        HostEntry::Assigned {
+            issue: "task".to_owned().try_into().unwrap(),
+        },
+    ];
+    let agent = crate::agents::AgentId::allocate();
+    assert_eq!(
+        replay(origin(agent.scope()), &entries).unwrap().via,
+        Some(via)
+    );
+    assert_eq!(replay(origin(OwnerId::Personal), &entries), None);
 }
 
 #[test]

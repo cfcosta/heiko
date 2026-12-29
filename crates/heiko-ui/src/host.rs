@@ -1024,7 +1024,7 @@ impl Host {
     ) -> anyhow::Result<RunView> {
         let checkout =
             checkout.map(|id| self.acquire(*owner, id)).transpose()?;
-        let target = self.target(*owner, checkout)?;
+        let target = self.target(*owner, checkout, None)?;
         let assignment = match issue {
             Some(issue) => Some(self.open_issue(*owner, issue).await?),
             None => None,
@@ -1037,10 +1037,11 @@ impl Host {
         &self,
         owner: OwnerId,
         checkout: Option<Listed>,
+        via: Option<heiko_ui_plugin::agents::Hop>,
     ) -> anyhow::Result<entering::Target> {
         Ok(match owner {
             OwnerId::Agent(id) => {
-                entering::Target::agent(self.identity(id)?, checkout, None)
+                entering::Target::agent(self.identity(id)?, checkout, via)
             }
             OwnerId::Personal => entering::Target::personal(checkout),
         })
@@ -1052,18 +1053,19 @@ impl Host {
         &self,
         run: &RunId,
         origin: &SessionOrigin,
+        via: Option<heiko_ui_plugin::agents::Hop>,
     ) -> anyhow::Result<entering::Target> {
         if let Some(id) = origin.inbox()
             && self.agent_control()?.inbox(id).await?.as_ref() == Some(run)
         {
-            return Ok(entering::Target::inbox(self.identity(id)?, None));
+            return Ok(entering::Target::inbox(self.identity(id)?, via, None));
         }
         let checkout = origin
             .checkout
             .as_ref()
             .map(|id| self.checkout_by_id(id))
             .transpose()?;
-        self.target(origin.owner, checkout)
+        self.target(origin.owner, checkout, via)
     }
 
     /// Acquire a checkout only for the repository requested.
@@ -1141,7 +1143,13 @@ impl Host {
         uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
         let claim = self.claim_open(run).await?;
         let record = HostRecord::load(&self.store, &run.0).await?;
-        let target = self.reopen(run, &record.origin).await?;
+        // Only a new human request starts an independent chain. Restart
+        // notices and background tool results continue the accepted work.
+        let via = match prompt.source() {
+            heiko_ai::message::InputSource::Person => None,
+            _ => record.via,
+        };
+        let target = self.reopen(run, &record.origin, via).await?;
         // Full chat and paired clients may send a personal composer choice.
         // Only the agent's saved Inbox follows its current settings.
         let assigned;
@@ -1190,8 +1198,11 @@ impl Host {
         if stored_ending(&row)?.is_some() {
             return Ok(Waking::Gone);
         }
-        let target =
-            entering::Target::inbox(self.identity(turn.actor.id)?, Some(&turn));
+        let target = entering::Target::inbox(
+            self.identity(turn.actor.id)?,
+            turn.actor.via,
+            Some(turn.request),
+        );
         let choice = ModelChoice::new(turn.model, Effort::Exact(turn.effort));
         self.activate(
             claim,
