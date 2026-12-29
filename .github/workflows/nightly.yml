@@ -34,8 +34,8 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # Run in release-tests so property/model loops execute at full speed.
-      # Live decider tests (`the_real_decide_*`) need TYPESAFE_API_KEY and
-      # run by hand.
+      # Run live decider and signed-in agent tests by hand. Both can
+      # consume provider quota on a runner with credentials.
       - name: Workspace tests
         run: >-
           nix develop -c cargo nextest run
@@ -51,4 +51,4 @@ jobs:
           --workspace
           --run-ignored only
           --no-fail-fast
-          -E 'not test(/^the_real_decide_/)'
+          -E 'not test(/^(the_real_decide_|(agents|host::team)::live::)/)'

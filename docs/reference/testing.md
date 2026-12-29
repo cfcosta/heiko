@@ -225,8 +225,9 @@ properties, 10,000 cases) or `profile = "nightly_slow"` (a simulated
 server, a store or an agent loop per case, 1,000 cases). The profiles
 live in the workspace's `hegel.toml`, and draw fresh seeds even on CI,
 so each nightly run explores new cases. The nightly job runs them with
-`cargo nextest run --run-ignored only`. Put the body in a plain function
-so both tests share it.
+`cargo nextest run --run-ignored only` and a filter that excludes
+[live probes](#live-probes). Put the body in a plain function so both
+tests share it.
 
 A count written in the test (`test_cases = 500`) beats a profile and
 `HEGEL_TEST_CASES`. Write one only where the test needs a count of its
@@ -785,10 +786,32 @@ sockets in individual tests.
 
 ## Live probes
 
-There are no live tests. heiko-ai's live checks are two examples, run by
-hand against `api.openai.com` with a saved ChatGPT sign-in with plan
-usage. They check what no fake can: that the server accepts our
-requests, and what it caches.
+### Named agents
+
+Ordinary tests use scripted model replies and synthetic GitHub data.
+Run `heiko test milo` to check a [workspace](../../README.md) locally.
+Neither path needs a sign-in.
+
+Two ignored tests use real ChatGPT plan quota. One asks Milo to build
+and revise an app, keeping a customer record between sessions. The
+other requests a change through the Inbox and checks the commit in a
+temporary local repository. Neither publishes anything.
+
+To opt in, set `HEIKO_LIVE_CHATGPT_DIR` to the absolute directory of
+a fresh, signed-in Heiko account store with plan usage enabled. Both
+probes use medium effort. Set `HEIKO_LIVE_MODEL` to choose a model.
+To save both app revisions, point `HEIKO_LIVE_OUTPUT_DIR` at an empty
+private directory.
+
+```sh
+cargo nextest run --locked -p heiko -p heiko-agents --test tests \
+  --run-ignored only -E 'test(/^(agents|host::team)::live::/)'
+```
+
+### Provider examples
+
+The two `heiko-ai` examples use a saved ChatGPT sign-in with plan
+usage to check which requests the server accepts and caches.
 
 - `chatgpt_probe` signs in and out, lists accounts and models, and sends
   plain and tool-calling requests over HTTP and the WebSocket:
@@ -921,7 +944,7 @@ after a change to heiko-ai went from 205 s to 115 s on one machine.
 | -------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | [CI](../../.github/workflows/ci.yml)               | Pull requests, pushes to main and manual runs                    | Nix formatting, flake check and app build                                                          |
 | [Inference](../../.github/workflows/inference.yml) | Pull requests touching the paths in the workflow and manual runs | Test selection, release tests, doctests, strict Clippy and small benchmark workloads for inference |
-| [Nightly](../../.github/workflows/nightly.yml)     | Daily and manual runs                                            | Workspace tests, then ignored extended properties with the live decider cases excluded             |
+| [Nightly](../../.github/workflows/nightly.yml)     | Daily and manual runs                                            | Workspace tests, then ignored tests with live provider probes excluded                             |
 
 The inference job runs [`scripts/check-inference.sh`](../../scripts/check-inference.sh).
 The [selection check](../../scripts/inference-tests.jq) fails if a required
