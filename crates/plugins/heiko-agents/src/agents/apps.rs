@@ -1,11 +1,66 @@
 //! Agent-facing app operations. Only the owner can act on live data.
 
-use heiko_ui_plugin::agents::{Actor, apps::Command};
+use heiko_ui_plugin::agents::{Actor, AgentId, apps::Command};
 use serde_json::{Value, json};
 
 use super::Agents;
 
+/// The first tick after startup or local midnight checks every owner.
+/// Keep only failed owners for the next attempt, never a copy of their apps.
+pub(super) struct Calendar {
+    day: i64,
+    retry: Option<(i64, Vec<AgentId>)>,
+}
+
 impl Agents {
+    pub(super) fn refresh_apps(
+        &self,
+        now: i64,
+        owners: impl Iterator<Item = AgentId>,
+        ticks: &mut tokio::task::JoinSet<()>,
+    ) {
+        let day = crate::clock::midnight(self.0.clock.as_ref(), now);
+        let mut calendar = self.0.calendar.lock().expect("not poisoned");
+        let (due, first) = match calendar.as_mut() {
+            Some(today) if today.day == day => {
+                let Some((_, failed)) =
+                    today.retry.take_if(|(at, _)| now >= *at)
+                else {
+                    return;
+                };
+                (failed, false)
+            }
+            _ => {
+                *calendar = Some(Calendar { day, retry: None });
+                (owners.collect(), true)
+            }
+        };
+        let agents = self.worker();
+        ticks.spawn(async move {
+            let mut failed = Vec::new();
+            for owner in due {
+                if let Err(error) = agents.registry().refresh_daily(owner).await
+                {
+                    if first {
+                        eprintln!(
+                            "{}: {owner}: cannot refresh apps: {error:#}",
+                            crate::NAME
+                        );
+                    }
+                    failed.push(owner);
+                }
+            }
+            let mut calendar = agents.0.calendar.lock().expect("not poisoned");
+            if !failed.is_empty()
+                && let Some(today) =
+                    calendar.as_mut().filter(|today| today.day == day)
+            {
+                today.retry =
+                    Some((agents.0.clock.now().saturating_add(60), failed));
+            }
+        });
+    }
+
     pub(crate) async fn app_command(
         &self,
         actor: Actor,

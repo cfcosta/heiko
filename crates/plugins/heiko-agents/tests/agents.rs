@@ -2724,9 +2724,7 @@ fn an_agent_builds_an_app_from_the_guide_and_uses_it_in_another_session() {
     assert_eq!(read["data"]["notes"], json!(["call Jo", "bring lunch"]));
 }
 
-#[test]
-fn daily_app_views_follow_the_host_calendar_without_starting_a_turn() {
-    let f = Fixture::with(QUIET);
+fn daily_app(f: &Fixture) -> heiko_agents::apps::App {
     let code = r#"
 local ui = require("heiko").ui
 return {
@@ -2744,9 +2742,13 @@ return {
             .try_into()
             .unwrap(),
     };
-    let first =
-        block_on_io(f.agents.registry().publish_app(f.agent().id, publish))
-            .unwrap();
+    block_on_io(f.agents.registry().publish_app(f.id(), publish)).unwrap()
+}
+
+#[test]
+fn daily_app_views_follow_the_host_calendar_without_starting_a_turn() {
+    let f = Fixture::with(QUIET);
+    let first = daily_app(&f);
     assert_eq!(first.view.title(), "2026-10-12");
     f.tick();
     assert_eq!(f.agent().apps, [first.clone()]);
@@ -2757,6 +2759,31 @@ return {
     assert_eq!(json!(next.view)["pages"][0]["body"]["text"], "2026-10-12");
     assert_ne!(first.target, next.target);
     assert_eq!(first.installation, next.installation);
+    assert!(f.turns().is_empty());
+}
+
+#[test]
+fn a_daily_app_retries_a_temporary_archive_failure_without_waking_its_owner() {
+    let f = Fixture::with(QUIET);
+    let first = daily_app(&f);
+    f.tick();
+    let packages = f._home.path().join("state/packages");
+    let offline = packages.with_extension("offline");
+    std::fs::rename(&packages, &offline).unwrap();
+    f.clock.advance(86_400);
+    f.tick();
+    std::fs::rename(&offline, &packages).unwrap();
+    f.clock.advance(59);
+    f.tick();
+    assert_eq!(f.agent().apps[0], first);
+    f.clock.advance(1);
+    f.tick();
+    let refreshed = f.agent().apps.remove(0);
+    assert_eq!(refreshed.view.title(), "2026-10-13");
+    assert_eq!(refreshed.installation, first.installation);
+    f.clock.advance(60);
+    f.tick();
+    assert_eq!(f.agent().apps[0], refreshed);
     assert!(f.turns().is_empty());
 }
 

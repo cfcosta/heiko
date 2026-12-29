@@ -2,10 +2,7 @@
 //! package archive as agent definitions. The live selection, data and
 //! rendered view change in one transaction, after all Luau has returned.
 
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, atomic::Ordering},
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 use anyhow::{Context, ensure};
 use heiko_ui_plugin::{
@@ -515,13 +512,6 @@ impl Registry {
             .stage)
     }
 
-    /// Refresh on first service tick and at a change of local day. No
-    /// model, chat, or timer is created on behalf of a rendered view.
-    pub(crate) fn new_app_day(&self, now: i64) -> bool {
-        let day = crate::clock::midnight(self.0.clock.as_ref(), now);
-        self.0.app_day.swap(day, Ordering::Relaxed) != day
-    }
-
     pub(crate) async fn refresh_daily(
         &self,
         owner: AgentId,
@@ -536,13 +526,15 @@ impl Registry {
                     .collect()
             })
             .await?;
+        // A broken app must not prevent another app from updating.
+        let mut result = Ok(());
         for (id, app) in due {
             if let Err(error) = self.refresh_view(owner, id.clone(), app).await
             {
-                eprintln!("{owner} app {}: {error:#}", id.as_str());
+                result = Err(error.context(format!("app {}", id.as_str())));
             }
         }
-        Ok(())
+        result
     }
 
     async fn refresh_view(
