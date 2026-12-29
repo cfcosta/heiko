@@ -58,13 +58,18 @@ impl<K> Watch<K> {
         collection(kept).get_mut(&self.name)
     }
 
+    pub(super) fn package(
+        &self,
+    ) -> &dyn heiko_ui_plugin::luau::CompiledPackage {
+        self.active.package.as_ref()
+    }
+
     pub(super) async fn evaluate(
         &self,
         script: &'static str,
         input: Value,
     ) -> Result<Value, String> {
-        self.active
-            .package
+        self.package()
             .evaluate(
                 &self.agent.to_string(),
                 script,

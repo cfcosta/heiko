@@ -109,8 +109,9 @@ heiko test milo
 heiko test milo/apps/customers
 ```
 
-Offline tests use no grants or live records and never activate code. Heiko
-checks the agent’s grants at publication.
+The full check runs the app tests and tries any local reminders against
+each app’s initial data. It uses no live records or grants and leaves the
+running version alone. Heiko checks the agent’s grants at publication.
 
 To use the files, create Milo under **Team** first. Choose
 **Agent settings → Open workspace folder**. Copy `agent.luau`, `programs/`,

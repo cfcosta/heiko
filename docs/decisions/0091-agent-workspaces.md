@@ -73,6 +73,21 @@ is due. Otherwise it returns a count in `text` and uses `today` as the
 check, and skips repeated keys. Neither checking nor delivery needs
 inference.
 
+## Testing a workspace
+
+Run `heiko test milo` on an extracted folder, or `heiko test milo/apps/customers`
+on one app. The command uses the [same compiler and tests](../../crates/plugins/heiko-agents/src/registry/workspace/offline.rs)
+as the host. Each app runs its own `init` and renders its first view. The full
+workspace check also runs each local app poll against the corresponding
+initial records. A missing app or a callback that expects a different record
+shape fails the check. Put suites directly in their respective `tests/`
+folders. The loader reports unsupported subfolders and linked sources.
+
+In a registered workspace, `program_test` and `program_publish` use a snapshot
+of the owner's **current** app records. A check cannot post a notice, update
+which items have been seen, or contact a remote service. Future records and
+external responses can still differ, so write tests for those cases.
+
 ## Publishing an edit
 
 1. Read the working files with `workspace_read`. The reply carries the

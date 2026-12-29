@@ -172,6 +172,58 @@ return require("heiko").agent {{triggers={{watch={{every="15m", poll={{{poll}}},
 }
 
 #[test]
+fn testing_and_publishing_probe_the_current_app_without_changing_the_live_poll()
+{
+    let f = with_follow_ups();
+    f.tick();
+    let program =
+        || script::<Value>(&f, "greet", "return tools.program_read({})");
+    let active = program();
+    let triggers = f.agent().triggers;
+    let changes = [
+        ("notify=inspect", "notice", "nil"),
+        ("items=inspect, key='id'", "poll", "{}"),
+    ].map(|(mode, method, empty)| {
+        let source = format!(r#"
+local function inspect(snapshot)
+    for _, row in snapshot.data.records do assert(row.missing.name) end
+    return {empty}
+end
+return require("heiko").agent {{triggers={{review={{every="15m", poll={{app="customers"}}, {mode}}}}}}}
+"#);
+        let test = format!(r#"
+local t = require("heiko").test
+t.case("empty list", function()
+    t.equal(t.agent({{}}):{method}("review", {{data={{records={{}}}}}}), {empty})
+end)
+"#);
+        let change = json!({"base":active["version"],"files":{"agent.luau":source,"tests/empty.luau":test}});
+        call_as(&f, "greet", "program_test", change.clone()).unwrap();
+        change
+    });
+
+    // Both candidates still pass their own tests after a real record arrives.
+    add_customer(&f, "Orbit", "2026-10-12");
+    let writes = f.agents.kept_writes();
+    for change in changes {
+        for tool in ["program_test", "program_publish"] {
+            let why = call_as(&f, "greet", tool, change.clone()).unwrap_err();
+            assert!(
+                why.contains("review") && why.contains("customers"),
+                "{why}"
+            );
+        }
+    }
+    assert_eq!(program(), active);
+    assert_eq!(f.agents.kept_writes(), writes);
+    let agent = f.agent();
+    assert_eq!(agent.triggers, triggers);
+    assert!(agent.notices.is_empty());
+    assert_eq!(agent.queued, 0);
+    assert!(f.turns().is_empty());
+}
+
+#[test]
 fn an_app_poll_can_wake_on_just_the_new_records_after_its_baseline() {
     let f = customers();
     add_customer(&f, "Orbit", "2026-10-12");

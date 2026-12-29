@@ -155,3 +155,28 @@ fn never_silently_drops_a_linked_app() {
     std::os::unix::fs::symlink("customers", apps.join("linked")).unwrap();
     expect_failure(root.path(), "apps/linked");
 }
+
+#[test]
+fn an_app_and_its_reminder_must_agree_on_the_record_shape() {
+    let root = workspace();
+    let customer = root.path().join("apps/customers");
+    fs::remove_dir_all(&customer).unwrap();
+    fs::create_dir(&customer).unwrap();
+    fs::write(customer.join("app.luau"), r#"
+return {
+    init = function() return {contacts = array({})} end,
+    update = function(data) return data end,
+    view = function()
+        return {title="Customers",pages={{title="Contacts",body={piece="text",text="Empty"}}}}
+    end,
+}
+"#).unwrap();
+    let app = run(&customer);
+    assert!(app.status.success(), "{app:?}");
+    // The app and the program's fixture tests both work independently.
+    // The program expects data.records and this app exports data.contacts.
+    expect_failure(
+        root.path(),
+        "Trigger 'followup' could not read app 'customers'",
+    );
+}

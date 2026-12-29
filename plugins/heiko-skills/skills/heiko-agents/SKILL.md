@@ -98,7 +98,7 @@ Publish your `customers` app first. Load `tools.skill_example({name = "heiko-age
 
 Merge the trigger, module and tests into your program draft. Keep the inbox handler and existing commands. If the starter already uses `programs/follow-up-reminder.luau`, save the new module as `programs/due-follow-ups.luau` and add `followup = require("due-follow-ups")` to the triggers. Update any tests that depend on trigger order. Save, test and publish the merged program.
 
-- `poll = {app = "customers"}` reads your own published app. It supplies `{data = ..., today = "YYYY-MM-DD"}` with the current saved records and local date. Check the app's actual data shape before adapting the example.
+- `poll = {app = "customers"}` reads your own published app. It supplies `{data = ..., today = "YYYY-MM-DD"}` with the current saved records and local date. When you test or publish a program, Heiko tries the callback on a copy of the current records without sending a notification or marking any item as seen. Test empty and populated data in your own suites.
 - Any poll can use `notify(snapshot)` to send a notice directly without waking you. Return `nil` to stay quiet or `{key = snapshot.today, text = "..."}` to send on the first occurrence, even on the first poll. Both strings must be nonempty. The key may contain up to 256 bytes and the text up to 4,000 characters. Heiko remembers the latest 10,000 keys. Test with `local agent = t.agent({})` and `agent:notice("followup", snapshot)`, which returns the text or `nil` for silent or repeated results.
 - Omit trigger fields `items` and `key` when using `notify`. To wake yourself for new app records, supply `items(snapshot)` and a stable `key` instead. The first poll establishes a baseline. Later polls wake you for new keys.
 

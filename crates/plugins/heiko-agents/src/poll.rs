@@ -34,9 +34,19 @@ const BACK_OFF_MAX: i64 = 3600;
 /// survives restarts and code-only updates with the same declaration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Delivery {
+pub enum Delivery<T = ScheduleId> {
     Wake,
-    Notify(ScheduleId),
+    Notify(T),
+}
+
+impl<T> Delivery<T> {
+    /// Only an active program can obtain a real reminder slot.
+    pub(crate) fn new(action: TimerAction, slot: impl FnOnce() -> T) -> Self {
+        match action {
+            TimerAction::Wake => Self::Wake,
+            TimerAction::Notify => Self::Notify(slot()),
+        }
+    }
 }
 
 pub(crate) type Active = Poll<Delivery>;
@@ -62,10 +72,7 @@ struct Failure {
 
 impl Polled {
     pub fn new(kind: Poll) -> Self {
-        let action = match kind.action {
-            TimerAction::Wake => Delivery::Wake,
-            TimerAction::Notify => Delivery::Notify(ScheduleId::allocate()),
-        };
+        let action = Delivery::new(kind.action, ScheduleId::allocate);
         Self {
             kind: Poll {
                 action,

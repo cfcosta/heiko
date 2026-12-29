@@ -17,14 +17,7 @@ use heiko_ui_plugin::{
 };
 
 use super::{app_ids, modules, optional};
-use crate::registry::{
-    Package,
-    PollSource,
-    Rule,
-    Sandbox,
-    apps::MAX_APPS,
-    rejected,
-};
+use crate::registry::{Package, Sandbox, apps::MAX_APPS, rejected};
 
 #[derive(Debug)]
 pub enum WorkspaceTest {
@@ -102,20 +95,12 @@ pub async fn test_workspace(
         luau,
         clock: &crate::clock::SystemClock,
     };
-    let app = |entry: PathBuf, files| async move {
-        let (pages, tests) = sandbox
-            .test_app(files)
-            .await
-            .with_context(|| entry.display().to_string())?;
-        anyhow::Ok(WorkspaceTest::App {
-            entry,
-            pages,
-            tests,
-        })
-    };
     let (program, apps) = match source {
         Source::App(files) => {
-            return Ok(vec![app(Application::ROOT.entry.into(), files).await?]);
+            let (report, _) = sandbox
+                .test_app(Application::ROOT.entry.into(), files)
+                .await?;
+            return Ok(vec![report]);
         }
         Source::Agent { program, apps } => (program, apps),
     };
@@ -125,25 +110,24 @@ pub async fn test_workspace(
         .map_err(rejected)
         .context(Program::ROOT.entry)?
         .stage;
-    for trigger in &tested.declared.triggers {
-        if let Rule::Poll(poll) = &trigger.kind
-            && let PollSource::App(id) = &poll.poll
-        {
-            ensure!(
-                apps.contains_key(id),
-                "agent.luau: trigger '{}' needs apps/{}/app.luau",
-                trigger.name,
-                id.as_str()
-            );
-        }
-    }
     let mut results = Vec::with_capacity(apps.len() + 1);
+    let mut snapshots = BTreeMap::new();
     for (id, files) in apps {
         let path = Path::new("apps")
             .join(id.as_str())
             .join(Application::ROOT.entry);
-        results.push(app(path, files).await?);
+        let (report, data) = sandbox.test_app(path, files).await?;
+        results.push(report);
+        snapshots.insert(id, data);
     }
+    tested
+        .probe_apps(|id| {
+            std::future::ready(snapshots.get(id).cloned().ok_or_else(|| {
+                format!("Missing apps/{}/app.luau", id.as_str())
+            }))
+        })
+        .await
+        .context(Program::ROOT.entry)?;
     results.push(WorkspaceTest::Program {
         triggers: tested.declared.triggers.len(),
         tests: tested.tests.len(),

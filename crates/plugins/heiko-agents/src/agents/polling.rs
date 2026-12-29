@@ -1,6 +1,7 @@
 //! A poll either hands selected changes to the agent or produces a
 //! reminder itself. Both commit their keys with their effects.
 
+use heiko_ui_plugin::luau::CompiledPackage;
 use serde::Deserialize;
 
 use super::*;
@@ -27,9 +28,9 @@ impl TryFrom<String> for NoticeKey {
     }
 }
 
-enum Observation {
+enum Observation<T = ScheduleId> {
     Items(Vec<poll::Item>),
-    Notify(ScheduleId, Note),
+    Notify(T, Note),
     Quiet,
 }
 
@@ -45,31 +46,65 @@ impl poll::Polled {
     }
 }
 
-impl Watch<poll::Active> {
-    async fn observe(&self, result: Value) -> Result<Observation, String> {
+impl crate::Poll {
+    /// Exercise the real callback without a live destination or a cursor.
+    pub(crate) async fn probe(
+        &self,
+        code: &dyn CompiledPackage,
+        name: &str,
+        result: Value,
+    ) -> Result<(), String> {
+        Delivery::new(self.action, || ())
+            .observe(code, name, result)
+            .await
+            .map(drop)
+    }
+}
+
+impl<T> Delivery<T> {
+    async fn observe(
+        self,
+        code: &dyn CompiledPackage,
+        name: &str,
+        result: Value,
+    ) -> Result<Observation<T>, String> {
         if result.to_string().len() > heiko_net::http::MAX_JSON_BYTES {
             return Err("the answer is longer than a poll reads".into());
         }
-        let input = json!({"trigger":self.name,"result":result});
-        match self.kind.action {
-            Delivery::Wake => {
-                let script = r#"return require("heiko")._poll_items(require("agent"), input.trigger, input.result)"#;
-                poll::items(self.evaluate(script, input).await?)
-                    .map(Observation::Items)
+        let script = match &self {
+            Self::Wake => {
+                r#"return require("heiko")._poll_items(require("agent"), input.trigger, input.result)"#
             }
-            Delivery::Notify(timer) => {
-                let script = r#"return require("heiko")._poll_notice(require("agent"), input.trigger, input.result)"#;
-                let value = self.evaluate(script, input).await?;
-                if value.as_object().is_some_and(|obj| obj.is_empty()) {
-                    return Ok(Observation::Quiet);
-                }
-                let note: Note = serde_json::from_value(value)
+            Self::Notify(_) => {
+                r#"return require("heiko")._poll_notice(require("agent"), input.trigger, input.result)"#
+            }
+        };
+        let value = code
+            .evaluate(
+                code.entry(),
+                script,
+                json!({"trigger":name,"result":result}),
+                Duration::from_secs(2),
+                CancellationToken::new(),
+            )
+            .await?;
+        match self {
+            Self::Wake => poll::items(value).map(Observation::Items),
+            Self::Notify(_)
+                if value.as_object().is_some_and(|obj| obj.is_empty()) =>
+            {
+                Ok(Observation::Quiet)
+            }
+            Self::Notify(slot) => {
+                let note = serde_json::from_value(value)
                     .map_err(|e| format!("Invalid notification: {e}"))?;
-                Ok(Observation::Notify(timer, note))
+                Ok(Observation::Notify(slot, note))
             }
         }
     }
+}
 
+impl Watch<poll::Active> {
     fn deliver(
         &self,
         kept: &mut Kept,
@@ -160,7 +195,13 @@ impl Agents {
             }
         };
         let result = match result {
-            Ok(value) => watch.observe(value).await,
+            Ok(value) => {
+                watch
+                    .kind
+                    .action
+                    .observe(watch.package(), &watch.name, value)
+                    .await
+            }
             Err(error) => Err(error),
         };
         let now = self.0.clock.now();

@@ -61,6 +61,12 @@ pub(super) struct Installed {
 #[serde(try_from = "Value")]
 struct Data(AppValue);
 
+impl Data {
+    fn snapshot(&self, clock: &dyn crate::clock::Clock) -> Value {
+        json!({"data":self,"today":crate::clock::day(clock,clock.now())})
+    }
+}
+
 impl TryFrom<Value> for Data {
     type Error = &'static str;
     fn try_from(value: Value) -> Result<Self, Self::Error> {
@@ -244,10 +250,18 @@ impl Trial {
 impl super::Sandbox<'_> {
     pub(super) async fn test_app(
         self,
+        entry: std::path::PathBuf,
         files: Files<Application>,
-    ) -> anyhow::Result<(usize, usize)> {
-        let trial = Trial::run(self, None, Package::new(files)?).await?;
-        Ok((trial.view.pages().len(), trial.package.stage.tests.len()))
+    ) -> anyhow::Result<(super::WorkspaceTest, Value)> {
+        let trial = Trial::run(self, None, Package::new(files)?)
+            .await
+            .with_context(|| entry.display().to_string())?;
+        let report = super::WorkspaceTest::App {
+            entry,
+            pages: trial.view.pages().len(),
+            tests: trial.package.stage.tests.len(),
+        };
+        Ok((report, trial.data.snapshot(self.clock)))
     }
 }
 
@@ -420,16 +434,8 @@ impl Registry {
         Ok(app)
     }
 
-    pub(super) async fn has_app(
-        &self,
-        owner: AgentId,
-        id: &AppId,
-    ) -> anyhow::Result<bool> {
-        self.0.apps.read(owner, |apps| apps.contains_key(id)).await
-    }
-
-    /// Local checks see only the owner's records and the same date as the
-    /// UI. A check cannot load code, render a page or mutate an installation.
+    /// A snapshot is scoped to the caller's owner. Neither test nor live
+    /// polls can act on the app or obtain any of its source files.
     pub(crate) async fn poll_app(
         &self,
         owner: AgentId,
@@ -437,9 +443,9 @@ impl Registry {
     ) -> Result<Value, String> {
         let clock = self.0.clock.as_ref();
         self.0.apps.read(owner, |apps| apps.get(id)
-            .map(|app| json!({"data":app.data,"today":crate::clock::day(clock,clock.now())}))
-        ).await.map_err(|_|"Cannot read the app's records".to_owned())?
-            .ok_or_else(||format!("No app named {} in this workspace", id.as_str()))
+            .map(|app| app.data.snapshot(clock)))
+            .await.map_err(|_|"Cannot read the app's records".to_owned())?
+            .ok_or_else(||format!("Publish the {} app in your own workspace before watching it.",id.as_str()))
     }
 
     pub async fn read_app(

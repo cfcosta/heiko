@@ -8,6 +8,7 @@ use heiko_ui_plugin::agents::{
     AgentId,
     Directory,
     Identity,
+    apps::AppId,
     authored::{Command, Edition, ProgramEdit},
     mcp_namespace,
 };
@@ -158,6 +159,37 @@ pub(super) struct Edit {
     registry: Registry,
     profile: Identity,
     before: Selection,
+}
+
+impl Passed<Declared> {
+    /// Testing a local poll runs its pure callback on the same snapshot
+    /// shape as a scheduled observation. No connection or recipient exists.
+    pub(super) async fn probe_apps<'a, F>(
+        &'a self,
+        snapshot: impl Fn(&'a AppId) -> F,
+    ) -> anyhow::Result<()>
+    where
+        F: Future<Output = Result<Value, String>> + Send,
+    {
+        for trigger in &self.declared.triggers {
+            if let Rule::Poll(poll) = &trigger.kind
+                && let PollSource::App(id) = &poll.poll
+            {
+                let sample = snapshot(id).await.map_err(anyhow::Error::msg)?;
+                poll.probe(self.code.as_ref(), &trigger.name, sample)
+                    .await
+                    .map_err(anyhow::Error::msg)
+                    .with_context(|| {
+                        format!(
+                            "Trigger '{}' could not read app '{}'",
+                            trigger.name,
+                            id.as_str()
+                        )
+                    })?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Edit {
@@ -312,14 +344,7 @@ impl Edit {
                     self.profile.servers.contains(&resource.server)
                 }
                 Rule::Poll(poll) => match &poll.poll {
-                    PollSource::App(app) => {
-                        ensure!(
-                            self.registry.has_app(self.profile.id, app).await?,
-                            "Publish the {} app in your own workspace before watching it.",
-                            app.as_str()
-                        );
-                        true
-                    }
+                    PollSource::App(_) => true,
                     PollSource::Tool { name, .. } => {
                         self.profile.servers.iter().any(|server| {
                             name.strip_prefix(&mcp_namespace(server))
@@ -336,6 +361,10 @@ impl Edit {
                 trigger.name
             );
         }
+        package
+            .stage
+            .probe_apps(|app| self.registry.poll_app(self.profile.id, app))
+            .await?;
         Ok(package)
     }
 
