@@ -481,11 +481,49 @@ impl Registry {
         owner: AgentId,
         id: &AppId,
     ) -> Result<Value, String> {
-        let clock = self.0.clock.as_ref();
-        self.0.apps.read(owner, |apps| apps.get(id)
-            .map(|app| app.data.snapshot(clock)))
-            .await.map_err(|_|"Cannot read the app's records".to_owned())?
-            .ok_or_else(||format!("Publish the {} app in your own workspace before watching it.",id.as_str()))
+        self.observe_app(owner, id).await.map(|(sample, _)| sample)
+    }
+
+    pub(super) async fn observe_app(
+        &self,
+        owner: AgentId,
+        id: &AppId,
+    ) -> Result<(Value, Target), String> {
+        let apps = self
+            .0
+            .apps
+            .snapshot(owner)
+            .await
+            .map_err(|_| "Cannot read the app's records".to_owned())?;
+        let app = apps.get(id).ok_or_else(|| {
+            format!(
+                "Publish the {} app in your own workspace before watching it.",
+                id.as_str()
+            )
+        })?;
+        let target = Target {
+            app: id.clone(),
+            version: app.edition,
+        };
+        Ok((app.data.snapshot(self.0.clock.as_ref()), target))
+    }
+
+    /// Called under the apps publication lock, held through the inbox write.
+    pub(super) async fn check_observations(
+        &self,
+        owner: AgentId,
+        observed: &[Target],
+    ) -> anyhow::Result<()> {
+        let apps = self.0.apps.snapshot(owner).await?;
+        for target in observed {
+            ensure!(
+                apps.get(&target.app).map(|app| app.edition)
+                    == Some(target.version),
+                "App '{}' changed during testing. Publish the program again.",
+                target.app.as_str()
+            );
+        }
+        Ok(())
     }
 
     pub async fn read_app(
@@ -687,3 +725,6 @@ impl Registry {
         .await
     }
 }
+
+#[cfg(test)]
+pub(super) mod tests;

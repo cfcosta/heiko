@@ -114,7 +114,7 @@ pub async fn test_workspace(
             .join(Application::ROOT.entry);
         let (report, data) = sandbox.test_app(path, files).await?;
         results.push(report);
-        snapshots.insert(id, data);
+        snapshots.insert(id, (data, ()));
     }
     tested
         .probe_apps(|id| {

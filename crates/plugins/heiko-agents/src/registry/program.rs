@@ -8,7 +8,7 @@ use heiko_ui_plugin::agents::{
     AgentId,
     Directory,
     Identity,
-    apps::AppId,
+    apps::{AppId, Target},
     authored::{Command, Edition, Program as AgentEntry, Stamp},
     mcp_namespace,
 };
@@ -83,7 +83,7 @@ impl History {
 }
 
 enum Change {
-    Install(Arc<Live>, Activation<AgentEntry>),
+    Install(Arc<Live>, Activation<AgentEntry>, Vec<Target>),
     Remove,
 }
 
@@ -96,18 +96,21 @@ struct Edit {
 impl Passed<Declared> {
     /// Testing a local poll runs its pure callback on the same snapshot
     /// shape as a scheduled observation. No connection or recipient exists.
-    pub(super) async fn probe_apps<'a, F>(
+    pub(super) async fn probe_apps<'a, F, T>(
         &'a self,
         snapshot: impl Fn(&'a AppId) -> F,
-    ) -> anyhow::Result<()>
+    ) -> anyhow::Result<Vec<T>>
     where
-        F: Future<Output = Result<Value, String>> + Send,
+        F: Future<Output = Result<(Value, T), String>> + Send,
     {
+        let mut observed = Vec::new();
         for trigger in &self.declared.triggers {
             if let Rule::Poll(poll) = &trigger.kind
                 && let PollSource::App(id) = &poll.poll
             {
-                let sample = snapshot(id).await.map_err(anyhow::Error::msg)?;
+                let (sample, target) =
+                    snapshot(id).await.map_err(anyhow::Error::msg)?;
+                observed.push(target);
                 poll.probe(self.code.as_ref(), &trigger.name, sample)
                     .await
                     .map_err(anyhow::Error::msg)
@@ -120,7 +123,7 @@ impl Passed<Declared> {
                     })?;
             }
         }
-        Ok(())
+        Ok(observed)
     }
 }
 
@@ -145,14 +148,24 @@ impl Edit {
         let id = profile.id;
         let slot = registry.0.store.slot(id);
         slot.publish(async move {
+            // Luau has finished. Keep the observed views stable until the
+            // program is durable. Always lock the program before its apps.
+            let apps;
+            let _stable;
+            if let Change::Install(_, _, observed) = &change
+                && !observed.is_empty()
+            {
+                apps = registry.0.apps.slot(id);
+                _stable = apps.publishing.lock().await;
+                registry.check_observations(id, observed).await?;
+            }
             let restoring = match &change {
-                Change::Install(_, Activation::Saved(draft)) => {
+                Change::Install(_, Activation::Saved(draft), _) => {
                     draft.read(&registry).await?;
                     false
                 }
-                Change::Install(_, Activation::Restore(_)) | Change::Remove => {
-                    true
-                }
+                Change::Install(_, Activation::Restore(_), _)
+                | Change::Remove => true,
             };
             let current =
                 registry.0.roster.lookup(id).context("Unknown agent")?;
@@ -162,7 +175,7 @@ impl Edit {
             );
             // A repeat of the active revision keeps watcher cursors, draft
             // bases and undo history. A missing runtime still needs repair.
-            if let Change::Install(candidate, _) = &change
+            if let Change::Install(candidate, ..) = &change
                 && let Some(active) = registry.live(id)
                 && Some(active.edition) == before.active()
                 && active.revision == candidate.revision
@@ -178,7 +191,7 @@ impl Edit {
                         "Agent program changed during testing"
                     );
                     let (history, program) = match change {
-                        Change::Install(live, _) => {
+                        Change::Install(live, ..) => {
                             kept.configure(
                                 &live.declared.triggers,
                                 registry.0.clock.as_ref(),
@@ -244,10 +257,22 @@ impl Edit {
         agents: &Agents,
         source: Activation<AgentEntry>,
     ) -> anyhow::Result<History> {
-        let package = self.prepare(agents, &source).await?;
+        let install = self.installation(agents, source).await?;
+        self.commit(install).await
+    }
+
+    async fn installation(
+        &self,
+        agents: &Agents,
+        source: Activation<AgentEntry>,
+    ) -> anyhow::Result<Change> {
+        let (package, observed) = self.prepare(agents, &source).await?;
         package.save(&self.registry).await?;
-        self.commit(Change::Install(package.agent(Edition::fresh()), source))
-            .await
+        Ok(Change::Install(
+            package.agent(Edition::fresh()),
+            source,
+            observed,
+        ))
     }
 
     async fn files(&self) -> anyhow::Result<Value> {
@@ -288,7 +313,7 @@ impl Edit {
         &self,
         agents: &Agents,
         source: &Activation<AgentEntry>,
-    ) -> anyhow::Result<Package<Passed<Declared>>> {
+    ) -> anyhow::Result<(Package<Passed<Declared>>, Vec<Target>)> {
         let package = self
             .registry
             .sandbox()?
@@ -333,11 +358,11 @@ impl Edit {
                 );
             }
         }
-        package
+        let observed = package
             .stage
-            .probe_apps(|app| self.registry.poll_app(self.profile.id, app))
+            .probe_apps(|app| self.registry.observe_app(self.profile.id, app))
             .await?;
-        Ok(package)
+        Ok((package, observed))
     }
 
     async fn revert(
@@ -371,7 +396,9 @@ impl Agents {
         match command {
             Command::Read {} => edit.files().await,
             Command::Test { stamp } => {
-                let stage = edit.prepare(self, &edit.draft(stamp)).await?.stage;
+                let (package, _) =
+                    edit.prepare(self, &edit.draft(stamp)).await?;
+                let stage = package.stage;
                 let triggers: Vec<_> =
                     stage.declared.triggers.iter().map(|t| &t.name).collect();
                 Ok(json!({"tests":stage.tests,"triggers":triggers}))
@@ -385,4 +412,47 @@ impl Agents {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn program_publication_rejects_records_changed_after_probing()
+-> anyhow::Result<()> {
+    use heiko_ui_plugin::agents::authored::Workspace;
+
+    use super::apps::tests::{increment, installed};
+    let home = tempfile::tempdir()?;
+    let (agents, owner, target) = installed(home.path()).await?;
+    let registry = agents.registry();
+    std::fs::write(
+        agents.roster().home(owner).unwrap().join("agent.luau"),
+        r#"
+        return require("heiko").agent { triggers = { watch = {
+            every="15m", poll={app="counter"}, notify=function(s)
+                assert(s.data.count == 0)
+                return nil
+            end
+        } } }
+    "#,
+    )?;
+    let read: Workspace = serde_json::from_value(json!({"op":"read"}))?;
+    let mut draft = registry.workspace_command(owner, read).await?;
+    let stamp = serde_json::from_value(draft["revision"]["stamp"].take())?;
+    let edit = Edit::begin(registry, owner).await?;
+    let install = edit.installation(&agents, edit.draft(stamp)).await?;
+    increment(registry, owner, target).await?;
+    let error = edit.commit(install).await.unwrap_err();
+    assert!(error.to_string().contains("counter"), "{error:#}");
+    assert!(registry.live(owner).is_none());
+    assert_eq!(
+        registry.0.store.snapshot(owner).await?.definition,
+        History::New
+    );
+    assert!(
+        agents
+            .program_command(owner, Command::Publish { stamp })
+            .await
+            .is_err()
+    );
+    Ok(())
 }
