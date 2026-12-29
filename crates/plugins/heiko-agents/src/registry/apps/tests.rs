@@ -110,11 +110,21 @@ fn app_publication_retries_records_but_rejects_changed_source()
         assert!(retry.install(registry).await.is_err());
         assert_eq!(registry.apps(owner).await?, [updated]);
 
+        fs::write(&source, &edited)?;
+        let late = registry.candidate(owner, request).await?;
+        let winner = APP.replace("Counter", "Winner");
+        fs::write(&source, &winner)?;
+        let published = registry
+            .publish_app(owner, revision(registry, owner).await?)
+            .await?;
+        // The losing draft matches disk again. Its installation base is stale.
         fs::write(&source, edited)?;
-        let published = registry.publish_app(owner, request).await?;
+        assert!(late.install(registry).await.is_err());
         let current = registry.read_app(owner, &published.target.app).await?;
+        assert_eq!(registry.apps(owner).await?, [published]);
+        assert_eq!(current["files"]["app.luau"], winner);
         assert_eq!(current["data"]["count"], 1);
-        assert_eq!(current["app"]["view"]["title"], "Edited");
+        assert_eq!(current["app"]["view"]["title"], "Winner");
         Ok(())
     })
 }
