@@ -56,15 +56,13 @@ half. It lives in `crates/plugins` because only plugins use it (decision
 Plugins take an `Arc<dyn Decider>`. In heiko's interface, `heiko-ui` makes one
 `TypeSafe` from the TypeSafe key, wraps it to count requests and cost for
 the Plugins screen, and puts it in each run's services, where host halves
-find it. Used by
-`heiko-codemode-host`, `heiko-luau-plugins-host` (which gives it to
-heiko-fast-compaction and the other Luau plugins),
-`heiko-ui` and `crates/evals/heiko-output-pruning-eval`.
+find it. Codemode and Luau plugins can use this service for individual
+decisions. Model accounts have their own sign-in and model selection.
 
 ## Usage
 
 ```rust
-use heiko_decide::{the decider, Question, Request, TypeSafe};
+use heiko_decide::{Decider, Question, Request, TypeSafe};
 
 let decide = TypeSafe::from_env()?; // reads TYPESAFE_API_KEY
 let request = Request::new("cargo nextest: 214 passed, 0 failed")

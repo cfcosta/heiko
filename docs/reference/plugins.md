@@ -619,8 +619,7 @@ stands (`SetupView::link`), which the handshake above it draws.
   name. A note with neither `body` nor `actions` that names an `icon`
   (one of the interface's line icons, `goal`) or a `state` (a step's:
   `failed`, `waits`, …) is a row as a call's is, under that icon or
-  that state's mark, with its `receipt` at the end (heiko-goal's
-  checks). A call
+  that state's mark, with its `receipt` at the end. A call
   that was refused, flagged, dropped or given a badge keeps its line. A
   button, a switch, an input's Enter or a key in one of its trees
   names one of the plugin's actions, which the interface hands to
@@ -771,19 +770,15 @@ stands (`SetupView::link`), which the handshake above it draws.
   something, and not otherwise. An ACTIVITY contribution draws from its
   plugin's catalog data, for news that is not a job. The phone has no
   status bar and shows neither, as it shows no import news today.
-- **First-run setup** uses `points::SETUP` to collect `SetupView`
-  contributions. A model provider sets `at` to `SetupAt::Model` and
-  can name its tab with `tab`. Forge sign-in uses
-  `SetupAt::BeforeRepositories`. Other steps follow the repository
-  picker by default. Within a stage, contribution order and registry
-  order determine where each step appears.
+- **First-run setup** collects `SetupView` contributions at `points::SETUP`.
+  Model providers use `SetupAt::Model`. Optional setup pages use
+  `SetupAt::Extension`. First sign-in opens the team without requiring
+  a checkout. When a person chooses to add a repository, the import flow
+  uses `SetupAt::Forge` for sign-in, then shows the picker and clone
+  progress. The picker keeps its selection local.
   Each contribution supplies a stable `step`, a `title` for the step bar,
-  a `heading`, `detail` and the control tree in `body`. The screen follows
-  `SetupStep::Plugin { plugin, step }`. A plugin signals completion through
-  `Handle::setup_done`. Skipping an optional step also advances the screen.
-  Setup shows clone progress when work remains. A user can enter the app
-  without selecting a repository. The picker keeps its selection local.
-  Plugins receive their own settings and explicitly granted capabilities.
+  a `heading`, `detail` and the controls in `body`. The plugin signals
+  completion through `Handle::setup_done`.
 - **Signing in to the forge.** heiko-github's step comes before the
   repositories: the device code to enter on GitHub (with "Copy code and
   open GitHub" and "I have approved it"), or a fine-grained personal
@@ -906,10 +901,9 @@ The host takes a model's messages one at a time: a hook's code from one
 await to the next is a step, and no other message is handled while it
 runs. Across an await anything may have changed: an action, another hook,
 a job, or another run's write to the store. So a hook reads what it uses
-of the model and the store again after each await. An action is a
-message to the same model, not a copy: a Pause pressed while heiko-goal's
-check waits on the decider is in the model when the check goes on. Hooks have no
-clock and no randomness; time is `env.now`. The return protocols
+of the model and the store again after each await. Actions update the
+same model while a hook waits. Hooks read the time from `env.now`.
+The return protocols
 (`heiko.continue`, `heiko.block`, `heiko.start`, `heiko.rewrite`, `heiko.result`,
 `heiko.effort`, `heiko.interface`, `heiko.steer_chat`,
 `heiko.allow`, `heiko.ask` and `heiko.answer` with their "then" actions) are
@@ -1064,9 +1058,8 @@ gives the next one and the effects the hook carries out as commands,
 and an event the state has no arm for changes nothing. The answer to an
 effect that waits is stepped on the state as it is after the await, so
 an answer that comes after a Stop finds no arm and is dropped.
-heiko-github's sign-in and heiko-goal's goal are machines;
-`plugins/examples/ship-gate` is the worked one the `heiko-plugins` skill
-teaches.
+See the sign-in machine in `heiko-github` and the
+[ship gate example](../../plugins/examples/ship-gate/).
 
 Two helpers of `heiko.test` test them on hegel's engine:
 `t.machine_of(name, machine, spec)` fires every event from every state,

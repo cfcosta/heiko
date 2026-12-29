@@ -42,7 +42,7 @@ its digest is lowercase hex, so a path can never pass as an id.
 
 ## How it fits
 
-It depends on no other heiko crate. `heiko-tools-host` publishes `bash` and `read`
+It depends on no other heiko crate. `heiko-tools` publishes `exec_command` and `read`
 output through it and reads ranges back for the model. `heiko-ui` keeps the
 storage in each project and prunes it against the retained run history.
 `heiko-codemode-eval` uses it in its evaluation runs.

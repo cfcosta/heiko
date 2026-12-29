@@ -7,31 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0] - Unreleased
 
-Initial public release of heiko on Linux desktop, alongside a sideloaded
-Android debug preview companion app.
-
 ### Added
 
-- **Desktop Rune workspace (`heiko`):** Parallel coding-agent runs backed by
-  isolated Jujutsu (`jj-lib`) workspaces per chat, landing queue with
-  conflict resolution, inline diff/code review, pull request drafting,
-  embedded `libghostty-vt` terminal output, history, and full-text search.
-- **Malleable plugin architecture (`heiko-plugin` CLI & Luau plugins):**
-  Full-Elm coroutine/mailbox Luau runtime with symmetric capabilities,
-  built-in plugins (including `heiko-ask`, `heiko-compaction`, `heiko-compaction-chain`,
-  `heiko-constitution`, `heiko-fast-compaction`, `heiko-github`, `heiko-goal`,
-  `heiko-issues`, `heiko-memory`, `heiko-notify`, `heiko-reasoning`,
-  `heiko-skills`, `heiko-suggestions`, `heiko-titles`, `heiko-todo`,
-  `heiko-tree-compaction`, `heiko-watcher`), user plugin installation/forking,
-  and `heiko-plugin check|test|new|install|types`.
-- **Sandboxed tools & integrations:** `bubblewrap` (`bwrap`) sandboxing for
-  agent shell commands, `direnv` environment consent, MCP server management,
-  and TypeSafe System One decider integration (`heiko-decide`).
-- **Offline-first sync & Android debug preview (`heiko-phone`):**
-  Canonical CBOR v4 wire protocol (`heiko-remote`), causal delta-state CRDTs
-  with Eg-walker draft merging and BLAKE3 Merkle reconciliation
-  (`heiko-crdt`), QR-code TLS pairing, and sideloaded arm64 Android preview
-  APK with launcher icon.
-- **Packaging & release automation:** Reproducible Nix flake packages
-  (`.#heiko`, `.#heiko-phone-apk`) and GitHub Release workflow with SHA-256
-  checksums.
+- **Persistent agents.** Give each agent a name, a role and its own
+  Inbox, memory, skills and issue tracker. Agents can work in parallel
+  and hand off issues. Your personal workspace stays separate.
+- **Programs and apps.** Agents can write Luau programs, test changes
+  and publish interactive apps to desktop and paired Android phones.
+  Timers and granted integrations can deliver reminders and check for
+  updates between conversations.
+- **Conversations.** Find past conversations by owner, follow active
+  work across the team and respond to requests for your input.
+- **Model accounts.** Sign in through ChatGPT, OpenRouter or Google.
+  Choose a default model and set individual agents’ preferences.
+- **Repository work.** Start without a checkout. Use Git or Jujutsu for
+  changes, review diffs, and publish a reviewed revision to a pull
+  request. Grant GitHub reads, local changes, publication and merge
+  separately for each agent.
+- **Tools and plugins.** Stream command output from a personal checkout,
+  connect MCP servers, or build, test and install a Luau plugin with
+  `heiko-plugin`.
+- **Distribution.** Nix packages the desktop app and the Android
+  preview. See the [installation and pairing guide](README.md#run-heiko).

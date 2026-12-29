@@ -204,5 +204,5 @@ exits and late replies. [Model retries](model_workflow.luau)
 check the original model and effort after a default change.
 [Plugin workflows](plugin_workflow.luau) exercise agent configuration,
 failed creation, retry and delayed scheduling.
-The [fork machine](regression_fork_workflow.luau) repeats submission
-while a fork is pending.
+[Conversations](client_conversations.luau) checks owner isolation,
+duplicate titles and scroll restoration on desktop and phone.

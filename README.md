@@ -26,6 +26,10 @@ Each agent has its own Inbox, memory, skills, local issue tracker and
 workspace. Your personal workspace and tracker stay separate. You can
 start with one agent and no repository or GitHub account.
 
+Open **Conversations** on desktop or **Chats** on your phone to return
+to a session in the selected workspace. **Active work** shows what needs
+attention across the team.
+
 Agents can save procedures as skills and write Luau programs to handle
 routine work. While Heiko is running, a message, a schedule or an event
 from a connected tool can start a new session when a task needs judgment.
@@ -55,7 +59,8 @@ open result/Applications/Heiko.app
 ```
 
 For live sessions, [sign in with ChatGPT](docs/reference/chatgpt-sign-in.md)
-using a plan that supports it. Plugins that use the
+using a plan that supports it. You can also connect Google or OpenRouter under
+**Models and accounts**. Plugins that use the
 [TypeSafe decider](crates/plugins/heiko-decide/README.md) read
 `TYPESAFE_API_KEY` from the environment.
 
@@ -203,6 +208,11 @@ handles each check without a model or a checkout session. See **Triggers
 and timers** for the next check.
 
 ## Files and settings
+
+The default [skill library](plugins/heiko-skills/README.md) covers agents,
+apps, working context and recursive analysis. To give one agent a writing,
+review or testing playbook, copy the corresponding [optional skill](examples/skills/)
+into its `skills/` folder.
 
 | Default location                                                | Contents                                     |
 | --------------------------------------------------------------- | -------------------------------------------- |

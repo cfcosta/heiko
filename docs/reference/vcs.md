@@ -7,21 +7,20 @@
 ## Working in a checkout
 
 Add an existing local Git or colocated Jujutsu repository, or sign in
-to GitHub and clone one. In **New run**, choose a checkout for a personal
-session or a named agent. Each run works in its own jj workspace in
-that repository. Reopening the run keeps the same checkout. To work in
-another repository, start a new run.
+to GitHub and clone one. Choose a checkout in **New run** for personal
+work. For an agent, [request a change](#requesting-a-code-change) in
+its Inbox. Each change has its own jj workspace in one repository.
+Reopening a change keeps the same checkout. For another repository,
+start a separate change.
 
 Repository permissions start off for each agent. You can [approve a GitHub checkout
 on first use](#requesting-a-code-change) or open **Agent settings →
 Repositories** and turn on **Local changes** for a registered repository. The
 local name appears with the GitHub name so you can distinguish clones
-like `acme/api` and `other/api`. Choosing a checkout for one run
-leaves these grants unchanged. Revoking a grant affects new changes.
+like `acme/api` and `other/api`. Revoking local access stops new changes.
 Existing sessions keep their checkout. Removing a registration clears
-its grants, so adding the folder again requires fresh permission.
-Heiko's plugin checkout is never available to agents. You can also
-open **Manage team → Settings** on the agent's row.
+its local, publication and merge permissions. [GitHub reads](#following-a-github-issue-or-pull-request)
+are tied to the remote name and remain available until you revoke them.
 
 | Session                                              | Built-in coding tools for in-process models on Unix       |
 | ---------------------------------------------------- | --------------------------------------------------------- |
@@ -99,8 +98,8 @@ Enable only the action you want and request it in the agent’s Inbox.
 The agent can act without asking again.
 
 - **Open pull requests** lets the agent prepare a proposal, push that
-  revision once and open a PR. Use **Review** for later pushes. The agent
-  cannot enable auto-push or request reviewers.
+  revision once and open a PR. Use **Review** for each later push.
+  The agent cannot request reviewers.
 - **Merge pull requests** allows a squash merge. Heiko rechecks that the
   PR is open, out of draft and mergeable, with all local changes published.
   Both branches and the published commit must still match. A reviewer
@@ -1145,16 +1144,14 @@ Use **Review** to publish a change yourself.
 1. Preparing a pull request fetches from GitHub and replays the run's
    commits onto the upstream default branch. A conflict stops preparation
    with the affected paths. The first branch is `heiko/<run-key>`.
-2. Choose how to handle later commits before opening this pull request.
-   Named agents default to manual pushes. The built-in draft for personal
-   runs defaults to automatic pushes. Choose **Turn on auto-push** or
-   **Turn off auto-push** to change the selection for this pull request.
-3. Creating the pull request checks the run tip and replay base against
-   the draft, pushes the prepared branch and opens the pull request.
-4. With auto-push enabled, Heiko pushes later commits to that pull request
-   automatically. In manual mode, choose **Push update**. Both paths replay
-   only new commits onto the last published tip and push with a lease. If
-   any previously published commit was rewritten or dropped, the update stops.
+2. Review the changes and the draft, then open the pull request. Heiko
+   checks the local revision and replay base, pushes the prepared branch
+   and opens the pull request.
+3. Later commits stay local. Review them and choose **Push update**.
+   Heiko checks the reviewed revision and remote head again, replays
+   the new commits onto the last published tip and pushes with a lease.
+   If the head changed or a published commit was rewritten or dropped,
+   the update stops.
 
 The host handles shipping and credentials. The ten VCS tools have no
 fetch, push or pull request operation.

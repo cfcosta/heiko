@@ -14,7 +14,7 @@ pi, and keep its behaviour, limits and some of its text:
 - `heiko-agent`: the agent loop, its events, argument validation and the
   strict schema rewrite.
 - `heiko-compaction`: the summary compaction, its prompts and format.
-- `heiko-tools-host`: `read`, `write`, `edit`, `ls`, `grep` and `find`,
+- `heiko-tools`: `read`, `write`, `edit`, `ls`, `grep` and `find`,
   with their truncation, paths, file locks and image handling.
 - `heiko-codemode` and `heiko-codemode-host`: pi's Codemode
   (`packages/codemode`), rewritten for Luau.
@@ -146,24 +146,25 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-## Fast compaction
+## Retired fast compaction plugin
 
-`heiko-fast-compaction` ports the decision logic of three MIT-licensed
-projects. Their notices are in
-[plugins/heiko-fast-compaction/THIRD_PARTY_NOTICES.md](plugins/heiko-fast-compaction/THIRD_PARTY_NOTICES.md).
+The former `heiko-fast-compaction` plugin ported decision logic from
+three MIT-licensed projects. The original notices are preserved at
+`plugins/heiko-fast-compaction/THIRD_PARTY_NOTICES.md` in revision
+`8599b3b71cfe`, before the plugin was retired.
 
 ## Fonts
 
-`heiko-ui-kit` builds these fonts into the app. They are under the SIL
+`heiko-ui-kit-rune` builds these fonts into the app. They are under the SIL
 Open Font License 1.1, whose text must go with any copy of heiko that
 includes them:
 
 - Instrument Sans, Copyright 2022 The Instrument Sans Project Authors
   (<https://github.com/Instrument/instrument-sans>):
-  [crates/heiko-ui-kit/assets/fonts/OFL-InstrumentSans.txt](crates/heiko-ui-kit/assets/fonts/OFL-InstrumentSans.txt).
+  [crates/heiko-ui-kit-rune/assets/fonts/OFL-InstrumentSans.txt](crates/heiko-ui-kit-rune/assets/fonts/OFL-InstrumentSans.txt).
 - JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors
   (<https://github.com/JetBrains/JetBrainsMono>):
-  [crates/heiko-ui-kit/assets/fonts/OFL-JetBrainsMono.txt](crates/heiko-ui-kit/assets/fonts/OFL-JetBrainsMono.txt).
+  [crates/heiko-ui-kit-rune/assets/fonts/OFL-JetBrainsMono.txt](crates/heiko-ui-kit-rune/assets/fonts/OFL-JetBrainsMono.txt).
 
 ## Designs followed, not copied
 

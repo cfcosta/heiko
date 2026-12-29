@@ -1,17 +1,15 @@
 # heiko-tools
 
-The interface half of the coding tools. It draws the cards that `read`,
-`exec_command`, `write_stdin`, `edit`, `write`, `grep`, `find` and `ls`
-leave in a run's
-transcript, and it holds the shapes those cards read. It does not run
-any tool. A phone links this crate to draw the cards of a run that a
-desktop host is running.
+Heiko builds the coding tools on the host and draws their cards on
+desktop and phone. The host runs commands through a pseudo-terminal
+for personal sessions with a checkout. The UI receives streamed output
+and the state of each process.
 
 ## What it provides
 
 | Item                          | What it is                                                                     |
 | ----------------------------- | ------------------------------------------------------------------------------ |
-| `ToolsUi`                     | The plugin's `UiPlugin`: the cards of the eight tools                          |
+| `ToolsUi`                     | The plugin’s implementation of the coding tool cards                          |
 | `ui::NAME`                    | `"heiko-tools"`, the name both halves go by                                    |
 | `ui::State`                   | The fold of the run's artifact grants, the same live and reloaded              |
 | `ui::Action`, `ActionReply`   | What a card asks the host half (a range of a granted artifact), and the answer |
@@ -28,38 +26,22 @@ Command cards show cleaned output and process status. `edit` and
 
 ## How it fits
 
-This is the interface half (decisions 0006, 0017, 0030). Its partner is
-[heiko-tools-host](../heiko-tools-host), which builds the tools on a run's
-workspace and re-exports `details` and `artifact_grant`.
-
-- Builds on `heiko-agent`, `heiko-ai`, `heiko-ui-plugin` (the `UiPlugin` and
-  `Fold` traits), and `heiko-ui-data` (theme, diffs, syntax).
-- Used by `heiko-plugins` (which lists `heiko_tools::ui::ToolsUi`), by
-  `heiko-demo`, and by `heiko-tools-host`.
-
-## Usage
-
-A client that only draws runs registers the UI without a host half:
+The default `host` feature includes [ToolsHost](src/half.rs), which
+selects tools for a session. Disable default features to build only the
+UI and shared card types. Register the UI with the plugin registry.
 
 ```rust
 use heiko_ui_plugin::Registry;
 
-let plugins = Registry::new().with(heiko_tools::ui::ToolsUi);
+let plugins = Registry::new().with(heiko_tools::ToolsUi);
 ```
 
-A host then gives it its half, in its place, with
-`.host(heiko_tools_host::ToolsHost)`.
-
-## Features
-
-| Feature    | Default | Effect                                                                                       |
-| ---------- | ------- | -------------------------------------------------------------------------------------------- |
+The host registers `heiko_tools::ToolsHost` for this plugin.
 
 ## Testing
 
 ```sh
 cargo nextest run --release -p heiko-tools
-cargo nextest run --release -p heiko-tools --features terminal
 ```
 
 `tests/ui.rs` checks what the cards read from a call: diffs, `read`

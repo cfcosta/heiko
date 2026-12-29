@@ -54,11 +54,11 @@ every test must meet. It covers:
 | `heiko_ui_plugin::testing`                | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `with_view`          |
 | `tokio::time::pause`                      | Deterministic time for retries, timeouts, idle timers and rotation    |
 | `turmoil`                                 | Deterministic simulated network and clock for the transport tests     |
-| `tempfile`                                | Filesystem fixtures for `heiko-tools-host`                            |
+| `tempfile`                                | Filesystem fixtures for `heiko-tools`                            |
 | `cargo mutants`                           | Test strength on the core modules                                     |
 | `python3 scripts/prepare-sqlx.py --check` | The committed `.sqlx/` metadata matches the queries                   |
 | `trybuild`                                | Compile-fail tests for the public API                                 |
-| `cargo bench`                             | `heiko-ai` `transport`, `http`, `input` and `heiko-tools-host` `grep` |
+| `cargo bench`                             | `heiko-ai` `transport`, `http`, `input` and `heiko-tools` `grep` |
 
 All of these are in the dev shell, except the crates, which come
 through Cargo. `hegeltest` is declared once in
@@ -143,7 +143,7 @@ For `input` and the regular `transport` run, compare the same load with
 `HISTORY=0` (slice) and `HISTORY=1` (owned transcript). Keep the extra
 reference work in `VERIFY=1` out of timing comparisons.
 
-The separate `cargo bench -p heiko-tools-host --bench grep` benchmark
+The separate `cargo bench -p heiko-tools --bench grep` benchmark
 generates a tree sized by `FILES` and `FILE_KB`.
 
 ## Layers
@@ -853,7 +853,7 @@ silent bug costs the most:
   and the strict schema rewrite;
 - `heiko-decide`: answer checking;
 - `heiko-store-sqlite`: the append and transcript queries;
-- `heiko-tools-host`: `edit`, which rewrites files, and truncation.
+- `heiko-tools`: `edit`, which rewrites files, and truncation.
 
 A surviving mutant means a behaviour no test checks. Either add the
 missing assertion, or record why the mutant is equivalent in
