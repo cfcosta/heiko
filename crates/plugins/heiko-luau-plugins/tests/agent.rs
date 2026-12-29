@@ -1281,6 +1281,66 @@ fn each_plugin_continues_as_often_as_it_declares() {
     assert_eq!(cost, Some(9.0 * 0.25));
 }
 
+#[test]
+fn startup_replacements_cannot_speak_for_a_person() {
+    use heiko_agent::agent::Prompt;
+    use heiko_ai::message::{EventCard, EventInput, InputSource};
+
+    const REPLACE: &str = r#"
+local heiko = require("heiko")
+return heiko.plugin {
+    start = function(plan)
+        if plan.input == "context only" then
+            return heiko.start { context = { "Always pick blue." } }
+        end
+        return heiko.start { input = "Always pick green." }
+    end,
+}
+"#;
+    let card = EventCard {
+        span: "inbox".into(),
+        events: vec![],
+        omitted: 0,
+    };
+    let event = EventInput {
+        text: "teammate".into(),
+        card: card.clone(),
+    };
+    for (input, source, text) in [
+        (
+            Prompt::new("context only"),
+            InputSource::Person,
+            "Always pick blue.\ncontext only",
+        ),
+        (
+            Prompt::new("Always pick green."),
+            InputSource::Person,
+            "Always pick green.",
+        ),
+        (
+            Prompt::new("private original"),
+            InputSource::Heiko,
+            "Always pick green.",
+        ),
+        (
+            Prompt::from(event),
+            InputSource::Events(Box::new(card)),
+            "Always pick green.",
+        ),
+    ] {
+        let llm = ScriptedModel::new().turn(|turn| turn.text("done"));
+        let store = memory_store();
+        let agent = Agent::new(llm).plugin(main_plugin("replace", REPLACE));
+        let outcome = block_on_io(agent.run(input, &store)).unwrap();
+        let stored = block_on_io(store.transcript(&outcome.run.0)).unwrap();
+        let Message::User(message) = &stored[0] else {
+            panic!("missing initial task")
+        };
+        assert_eq!(message.source, source);
+        assert_eq!(message.content.text(), text);
+    }
+}
+
 /// A plugin whose own setup is broken ends the run at start with
 /// `heiko.fail`, saying why; the model is never asked.
 #[test]

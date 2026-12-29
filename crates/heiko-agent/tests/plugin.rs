@@ -225,7 +225,7 @@ fn start_shapes_the_run() {
             plan: Some(Arc::new(|plan: &mut RunPlan| {
                 plan.reasoning = Some(ReasoningEffort::Low);
                 plan.context.push("note: water is wet".into());
-                plan.input = format!("{} (rewritten)", plan.input);
+                plan.replace_input(format!("{} (rewritten)", plan.input()));
             })),
             ..Probe::named("second")
         };
@@ -257,6 +257,9 @@ fn start_shapes_the_run() {
         );
         let requests = model.requests();
         let settings = &requests[0].settings;
+        assert!(
+            matches!(&requests[0].transcript[0], Message::User(user) if user.source == heiko_ai::message::InputSource::Heiko)
+        );
         assert_eq!(settings.instructions.as_deref(), Some("Be brief."));
         assert_eq!(settings.reasoning, Some(ReasoningEffort::Low));
         assert_eq!(

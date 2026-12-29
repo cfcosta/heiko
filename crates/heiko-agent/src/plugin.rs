@@ -17,7 +17,7 @@ use async_trait::async_trait;
 use heiko_ai::{
     call::End,
     llm::{EventStream, Llm, LlmError, LlmSession},
-    message::{AssistantMessage, Message, Timestamp, Usage},
+    message::{AssistantMessage, InputSource, Message, Timestamp, Usage},
     responses::request::{ReasoningEffort, Settings},
     retry::{AttemptBudget, RetryPolicy},
 };
@@ -425,8 +425,8 @@ pub struct FinishedRun<'a> {
 #[derive(Clone)]
 pub struct RunPlan {
     pub(crate) traces: Option<crate::context_mirror::TraceWriter>,
-    /// The user's input.
-    pub input: String,
+    pub(crate) input: String,
+    pub(crate) source: InputSource,
     /// The images sent with the input, which follow it in the run's
     /// first user message.
     pub images: Vec<heiko_ai::message::ImageContent>,
@@ -484,16 +484,30 @@ impl RunPlan {
         self.traces.clone()
     }
 
+    /// The task after any preceding startup plugins have run.
+    pub fn input(&self) -> &str {
+        &self.input
+    }
+
+    /// A generated task cannot speak for a person. Non-person inputs keep
+    /// their existing attribution, including any inbox event card.
+    pub fn replace_input(&mut self, text: String) {
+        if self.source == InputSource::Person && self.input != text {
+            self.source = InputSource::Heiko;
+        }
+        self.input = text;
+    }
+
     pub(crate) fn new(
-        input: String,
-        images: Vec<heiko_ai::message::ImageContent>,
+        prompt: crate::agent::Prompt,
         instructions: Option<String>,
         reasoning: Option<ReasoningEffort>,
         model: String,
     ) -> Self {
         Self {
-            input,
-            images,
+            input: prompt.text,
+            source: prompt.source,
+            images: prompt.images,
             context: Vec::new(),
             traces: None,
             instructions,

@@ -610,8 +610,7 @@ impl Resumed {
         );
         let shared = agent.run_shared(id.clone(), store, cancel.clone());
         let mut plan = RunPlan::new(
-            String::new(),
-            Vec::new(),
+            Prompt::heiko(""),
             request.instructions.clone(),
             request.reasoning,
             request.model.clone(),
@@ -859,8 +858,7 @@ async fn run_task(
         Default::default()
     };
     let mut plan = RunPlan::new(
-        input.text,
-        input.images,
+        input,
         agent.0.instructions.clone(),
         agent.0.reasoning,
         agent.0.model.clone(),
@@ -935,12 +933,12 @@ async fn run_task(
         charged: shared.charged,
         writes,
     };
-    let start = |content, history| Start {
+    let start = |content, source, history| Start {
         record: &mut record,
         limits: agent.0.limits,
         agent: agent.0.name.clone(),
         input: content,
-        source: input.source,
+        source,
         with_input,
         history,
         turns_before,
@@ -964,7 +962,7 @@ async fn run_task(
         let first = first_message(plan.context, plan.input, plan.images);
         let session = match crate::external::ExternalRunSession::begin(
             sink,
-            start(first, history),
+            start(first, plan.source, history),
             settings,
             agent.0.working_dir.clone(),
             resumed,
@@ -1033,7 +1031,7 @@ async fn run_task(
         .driver
         .run(crate::runner::driver::LoopRun(
             result,
-            start(first, history),
+            start(first, plan.source, history),
         ))
         .await
     {

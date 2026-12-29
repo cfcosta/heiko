@@ -182,7 +182,7 @@ impl Plugin for RunWorkspace {
             vcs: self.vcs.clone(),
             turns: self.turns.clone(),
             model: plan.model().to_owned(),
-            task: plan.input.clone(),
+            task: plan.input().to_owned(),
             since,
             held: false,
         }))

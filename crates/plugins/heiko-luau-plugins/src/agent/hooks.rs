@@ -375,7 +375,7 @@ fn tool_kind(actives: &[super::Active], name: &str) -> Option<&'static str> {
 
 fn apply_start(plan: &mut RunPlan, answer: StartAnswer, replaced: &mut bool) {
     if !*replaced && let Some(input) = answer.input {
-        plan.input = input;
+        plan.replace_input(input);
         *replaced = true;
     }
     plan.context
@@ -664,7 +664,7 @@ impl Plugin for LuauPlugins {
             );
             // `effort` is left out on auto, so it is `nil` in Luau, not `json.null`.
             let input = to_value(&StartInput {
-                input: &plan.input,
+                input: plan.input(),
                 context: &plan.context,
                 instructions: plan.instructions.as_deref(),
                 model: plan.model(),
