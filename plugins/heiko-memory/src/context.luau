@@ -15,12 +15,41 @@ local function read(file: string): string
 	return safety.sanitize(heiko.await(files.read(file)))
 end
 
-function M.load(): (string?, string?)
-	local file = path()
-	if not file then return nil, nil end
+local function load(file: string): (string?, string?)
 	local ok, text = pcall(read, file)
 	if not ok then return nil, "Could not read memory/context.md. Check the file and its 4096-byte limit." end
 	return if text ~= "" then text else nil, nil
+end
+
+function M.load(): (string?, string?)
+	local file = path()
+	if not file then return nil, nil end
+	return load(file)
+end
+
+-- Keep only a change detector in the saved chat model. Compare what
+-- the agent actually saw, so an edit hidden by redaction stays private.
+local function fingerprint(text: string): string
+	local a, b = #text, #text
+	for i = 1, #text do
+		local byte = string.byte(text, i)
+		a = (a * 257 + byte) % 4294967296
+		b = (b * 65599 + byte) % 4294967296
+	end
+	return string.format("%08x%08x", a, b)
+end
+
+export type Update = { kind: "cleared" } | { kind: "current", text: string }
+
+function M.refresh(previous: string?): (string?, Update?, string?)
+	local file = path()
+	if not file then return previous, nil, nil end
+	local text, problem = load(file)
+	if problem then return previous, nil, problem end
+	local stamp = if text then fingerprint(text) else nil
+	if stamp == previous then return previous, nil, nil end
+	if not text then return nil, { kind = "cleared" }, nil end
+	return stamp, { kind = "current", text = text }, nil
 end
 
 function M.call(args: { [string]: any }, _env: any): (string, { [string]: any })

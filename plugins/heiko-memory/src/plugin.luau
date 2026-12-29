@@ -38,6 +38,7 @@ type MemoryEnv = {
 }
 
 type GivenState = {
+	brief: string?,
 	owner: memory.Cursor?,
 	user: memory.Cursor,
 	head: string?,
@@ -402,7 +403,7 @@ local plugin = heiko.plugin({
 		memory_context = {
 			audience = "agent",
 			kind = "change",
-			description = "Read a named agent's private memory/context.md with {}. To replace the facts loaded at each new session, pass previous (the exact text you read) and text (up to 4096 UTF-8 bytes, empty to clear). Keep unrelated facts. Use memory_note for chronological findings.",
+			description = "Read a named agent's private memory/context.md with {}. New sessions load these facts and resumed sessions receive changes. To replace them, pass previous (the exact text you read) and text (up to 4096 UTF-8 bytes, empty to clear). Keep unrelated facts. Use memory_note for chronological findings.",
 			parameters = {
 				type = "object",
 				properties = { previous = { type = "string" }, text = { type = "string" } },
@@ -536,19 +537,20 @@ local plugin = heiko.plugin({
 			owner, owner_wake = scopes.owner:advance(ui_settings.wake_lines(env.settings), if given then given.owner else nil)
 		end
 		local user, user_wake = scopes.user:advance(ui_settings.user_wake_lines(env.settings), if given then given.user else nil)
-		state.given = { owner = owner, user = user, head = if given then given.head else nil }
 		state.notes = if owner then owner.count else user.count
 
 		local total = user.count + (if owner then owner.count else 0)
 		if not given and total > 0 then
 			log(state, { kind = "recalled", memories = total })
 		end
-		local brief: string? = nil
-		if not given and scopes.owner then
-			local text, why = context.load()
+		local stamp = if given then given.brief else nil
+		local brief: context.Update? = nil
+		if scopes.owner then
+			local why: string?
+			stamp, brief, why = context.refresh(stamp)
 			if why then log(state, { kind = "error", message = why }) end
-			brief = text
 		end
+		state.given = { owner = owner, user = user, brief = stamp, head = if given then given.head else nil }
 		local ctx = render.start_context(owner_wake, user_wake, given ~= nil, brief)
 		return if ctx then heiko.start({ context = { ctx } }) else nil
 	end,

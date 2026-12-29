@@ -19,9 +19,12 @@ log in place. Shared user preferences have a separate app-wide log.
 ## Workspace context
 
 A named agent can keep up to 4096 UTF-8 bytes of durable facts in
-`memory/context.md`. Each new session reads that file. The agent's
-Memory page shows it above the chronological log and filters it with
-the same search field. The file stays out of the log and search index.
+`memory/context.md`. New sessions read this file. Resumed sessions
+receive the revised text only when it changes, or a single notice when
+it is cleared. A read failure leaves the last delivered version in place
+until the next successful read. The agent's Memory page shows it above
+the chronological log and filters it with the same search field. The file
+stays out of the log and search index.
 
 Call `memory_context({})` to read the current text. To replace it, pass
 `previous` with the text you read and `text` with the full replacement.

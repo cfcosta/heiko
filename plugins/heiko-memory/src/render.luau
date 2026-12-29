@@ -9,6 +9,7 @@
 --   `serialize`.
 local heiko = require("@heiko")
 local tree = require("./tree")
+local context = require("./context")
 
 local entries = require("./entries")
 type MemoryEntry = entries.MemoryEntry
@@ -105,7 +106,7 @@ end
 -- Renders the Turn-1 `<memory>` wake block from `owner_wake` and `user_wake`
 -- (`scope:wake(budget)` outputs). On cold start (both scopes empty), emits a
 -- brief hint on the first turn and nothing for an empty delta.
-function M.start_context(owner_wake: WakeView?, user_wake: WakeView?, is_delta: boolean, brief: string?): string?
+function M.start_context(owner_wake: WakeView?, user_wake: WakeView?, is_delta: boolean, brief: context.Update?): string?
 	local p_count = if owner_wake ~= nil then owner_wake.count else 0
 	local u_count = if user_wake ~= nil then user_wake.count else 0
 	if p_count == 0 and u_count == 0 and not brief then
@@ -136,8 +137,10 @@ function M.start_context(owner_wake: WakeView?, user_wake: WakeView?, is_delta: 
 		end
 		table.insert(out, `{table.concat(wake.lines, "\n")}\n</wake>\n`)
 	end
-	if brief then
-		local escaped = brief:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+	if brief and brief.kind == "cleared" then
+		table.insert(out, '<context source="memory/context.md" status="cleared">The previous workspace context no longer applies.</context>\n')
+	elseif brief and brief.kind == "current" then
+		local escaped = brief.text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
 		table.insert(out, `<context source="memory/context.md">\n{escaped}\n</context>\n`)
 	end
 	append_wake("owner", "", owner_wake)
