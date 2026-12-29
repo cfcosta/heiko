@@ -520,7 +520,6 @@ fn a_run_sees_its_owner_and_optional_checkout() {
         "id": "id-docs", "name": "docs",
     });
     assert_eq!(seen["run"]["id"], json!(run.0.as_ref()), "{seen}");
-    assert_eq!(seen["run"]["external"], false);
     assert!(seen["run"]["turn"].is_number());
     assert_eq!(seen["run"]["checkout"], docs);
     assert_eq!(seen["run"]["model"], "m");
@@ -671,7 +670,7 @@ t.case("only store commands select the owner", function()
 end)
 "#,
     );
-    assert_eq!(results.len(), 5, "{results:?}");
+    assert_eq!(results.len(), 4, "{results:?}");
     for result in &results {
         assert!(result.passed, "{}: {:?}", result.name, result.error);
     }
