@@ -7,6 +7,8 @@ use anyhow::{Context, ensure};
 use heiko_ui_plugin::agents::{
     Actor,
     AgentId,
+    Delivery,
+    Handoff,
     Hop,
     apps::{Label, Target},
     work::{Brief, IssueId, Request, RequestKey},
@@ -73,16 +75,37 @@ pub(crate) struct Receipt {
     proposal: Option<Label>,
 }
 
+impl Transfers {
+    pub(super) fn handoffs(
+        &self,
+        sender: AgentId,
+    ) -> impl Iterator<Item = Handoff> {
+        self.sent.values().map(move |order| Handoff {
+            sender,
+            recipient: order.recipient,
+            title: order.brief.title().to_owned(),
+            delivery: match &order.status {
+                Status::Queued => Delivery::Waiting,
+                Status::Retrying { .. } => Delivery::Retrying,
+                Status::Filed { issue } => Delivery::Assigned {
+                    issue: issue.clone(),
+                    proposal: order.proposal().cloned(),
+                },
+            },
+        })
+    }
+}
+
 impl Order {
+    fn proposal(&self) -> Option<&Label> {
+        Some(&self.app.as_ref()?.proposal.as_ref()?.summary)
+    }
+
     fn receipt(&self) -> Receipt {
         Receipt {
             recipient: self.recipient,
             status: self.status.clone(),
-            proposal: self
-                .app
-                .as_ref()
-                .and_then(|a| a.proposal.as_ref())
-                .map(|p| p.summary.clone()),
+            proposal: self.proposal().cloned(),
         }
     }
 

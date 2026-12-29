@@ -250,11 +250,36 @@ pub struct Agent {
     pub apps: Vec<super::apps::App>,
 }
 
+/// One shared assignment, seen from either side of the conversation.
+/// The brief's details stay in the recipient's tracker.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handoff {
+    pub sender: AgentId,
+    pub recipient: AgentId,
+    pub title: String,
+    pub delivery: Delivery,
+}
+
+/// Only a delivered assignment has an issue to open. A proposal is a
+/// reply from the recipient, not confirmation of a published change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Delivery {
+    Waiting,
+    Retrying,
+    Assigned {
+        issue: super::work::IssueId,
+        proposal: Option<super::apps::Label>,
+    },
+}
+
 /// The agents as the host last read them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Overview {
     /// By name.
     pub agents: Vec<Agent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handoffs: Vec<Handoff>,
     /// Model IDs offered by signed-in providers; empty falls back to
     /// the static OpenAI plan list.
     #[serde(default)]

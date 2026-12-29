@@ -2619,6 +2619,17 @@ return {installed=#tools.app_list({})}
     assert_eq!(result, json!({"installed":0}));
     f.agents = f.restarted();
     let owner = block_on_io(f.agents.overview());
+    assert_eq!(
+        json!(owner.handoffs),
+        json!([{
+            "sender": f.id(), "recipient": turns[0].actor.id,
+            "title": "Export notes as CSV",
+            "delivery": {
+                "kind": "assigned", "issue": offer["issue"],
+                "proposal": "Save all notes as CSV",
+            },
+        }])
+    );
     let owner = owner.owner(f.id().scope()).unwrap();
     assert_eq!(owner.queued, 1, "retry must not duplicate a proposal");
     assert_eq!(json!(owner.apps[0].target), target);

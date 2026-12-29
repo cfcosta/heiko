@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     PluginValue,
+    agents::Delivery,
     client_surface::{
         ClientActionHost,
         ClientSurface,
@@ -26,6 +27,7 @@ use super::submission::{Phase, Reply};
 use crate::{Act, Agent, AgentId, ChatMessage, NAME, Overview};
 
 const TEAM: &str = "agent_team";
+const HANDOFFS: &str = "agent_handoffs";
 type Drafts = BTreeMap<AgentId, Phase>;
 
 fn field(agent: AgentId) -> String {
@@ -59,6 +61,34 @@ fn selected<'a>(
 
 pub(super) struct TeamSurface;
 
+/// A pending request belongs to the sender until the recipient's
+/// tracker acknowledges it. Resolve names by identity even after a rename.
+fn handoffs(overview: &Overview, agent: AgentId) -> Vec<Value> {
+    overview
+        .handoffs
+        .iter()
+        .filter_map(|order| {
+            let incoming = order.recipient == agent;
+            let peer = if incoming
+                && matches!(order.delivery, Delivery::Assigned { .. })
+            {
+                order.sender
+            } else if order.sender == agent {
+                order.recipient
+            } else {
+                return None;
+            };
+            let name = overview
+                .owner(peer.scope())
+                .map_or("Former teammate", |a| a.name.as_str());
+            Some(json!({
+                "incoming": incoming, "peer": name, "title":order.title,
+                "delivery":order.delivery,
+            }))
+        })
+        .collect()
+}
+
 impl ClientSurface for TeamSurface {
     fn key(&self) -> &'static str {
         TEAM
@@ -78,6 +108,15 @@ impl ClientSurface for TeamSurface {
         let mut view = json!({
             "name": agent.name, "purpose":agent.purpose, "token":digest(agent.id),
         });
+        let orders = handoffs(catalog.get::<Overview>(), agent.id);
+        if !orders.is_empty() {
+            view["handoffs"] = Value::Array(orders);
+            if host.local_ui::<Option<AgentId>>(NAME, HANDOFFS)
+                == Some(agent.id)
+            {
+                view["show_handoffs"] = json!(true);
+            }
+        }
         if let Some(recent) = recent {
             view["recent"] = json!(recent);
         }
@@ -104,9 +143,19 @@ impl ClientSurface for TeamSurface {
         payload: &Value,
         host: &mut dyn ClientActionHost,
     ) -> bool {
-        if !matches!(kind, "agent_message" | "agent_open_chat") {
-            return false;
-        }
+        let action: fn(AgentId, &mut dyn ClientActionHost) = match kind {
+            "agent_show_handoffs" => {
+                |agent, host| host.save_local_ui(NAME, HANDOFFS, &agent)
+            }
+            "agent_hide_handoffs" => {
+                |_, host| host.local_ui_remove(NAME, HANDOFFS)
+            }
+            "agent_open_chat" => |agent, host| {
+                host.emit_plugin_act(NAME, json!(Act::Chat { agent }))
+            },
+            "agent_message" => send_message,
+            _ => return false,
+        };
         let Some(agent) = host
             .catalog_plugin_data(NAME)
             .and_then(|catalog| selected(host, &catalog).map(|a| a.id))
@@ -114,20 +163,7 @@ impl ClientSurface for TeamSurface {
         else {
             return true;
         };
-        if kind == "agent_open_chat" {
-            host.emit_plugin_act(NAME, json!(Act::Chat { agent }));
-            return true;
-        }
-        let mut drafts: Drafts = host.local_ui(NAME, TEAM);
-        let raw = host.plugin_input_text(&field(agent));
-        let act = ChatMessage::try_from(raw.as_str())
-            .map(|text| Act::Say { agent, text })
-            .map_err(String::from);
-        let request = drafts.entry(agent).or_default().begin(act, &raw);
-        host.save_local_ui(NAME, TEAM, &drafts);
-        if let Some((id, act)) = request {
-            host.emit_plugin_act_with_request(NAME, json!(act), Some(id));
-        }
+        action(agent, host);
         true
     }
 
@@ -153,5 +189,18 @@ impl ClientSurface for TeamSurface {
             host.save_local_ui(NAME, TEAM, &drafts);
             break;
         }
+    }
+}
+
+fn send_message(agent: AgentId, host: &mut dyn ClientActionHost) {
+    let mut drafts: Drafts = host.local_ui(NAME, TEAM);
+    let raw = host.plugin_input_text(&field(agent));
+    let act = ChatMessage::try_from(raw.as_str())
+        .map(|text| Act::Say { agent, text })
+        .map_err(String::from);
+    let request = drafts.entry(agent).or_default().begin(act, &raw);
+    host.save_local_ui(NAME, TEAM, &drafts);
+    if let Some((id, act)) = request {
+        host.emit_plugin_act_with_request(NAME, json!(act), Some(id));
     }
 }

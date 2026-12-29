@@ -809,6 +809,7 @@ impl Agents {
         let watching = self.0.resources.open();
         let live_models = self.live_models();
         let mut agents = Vec::new();
+        let mut handoffs = Vec::new();
         for (name, read) in self.0.registry.agents() {
             let profile = self
                 .0
@@ -912,6 +913,7 @@ impl Agents {
                 .map(|name| (name.clone(), false))
                 .collect();
             secrets.extend(stored.into_iter().map(|name| (name, true)));
+            handoffs.extend(kept.transfers.handoffs(name));
             agents.push(Agent {
                 apps,
                 chat: kept.chat.clone(),
@@ -942,6 +944,7 @@ impl Agents {
             .then(|| crate::default_model_in(&live_models));
         Overview {
             agents,
+            handoffs,
             models,
             default_model,
         }

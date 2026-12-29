@@ -189,3 +189,55 @@ t.screen("client_issue_detail rejects removed issue, owner switch with same id, 
 	assert(find_button(app, "Start run") == nil, "removed issue cannot launch a run")
 	assert(find_button(app, "← Issues") ~= nil, "removed issue still allows returning to Issues")
 end)
+
+for _, mode in { "desktop", "phone" } do
+	t.screen("client_agent_handoffs " .. mode .. " opens only the recipient’s issue", function(app)
+		app:desktop()
+		app:open("client-inbox")
+		local catalog = make_issues_catalog({
+			make_issue_owner("alpha", { make_issue("42", "alpha") }),
+			make_issue_owner("beta", { make_issue("42", "beta") }),
+		})
+		local agents = {}
+		for _, name in { "alpha", "beta" } do
+			table.insert(agents, {
+				id = fixtures.actor(name), name = name, purpose = "Build apps",
+				status = { state = "waiting" }, triggers = empty, versions = empty,
+				used_today = 0, grant = { since = 86400, tokens = 0 }, queued = 0,
+			})
+		end
+		catalog.Catalog.plugin_data["heiko-agents"] = {
+			agents = agents,
+			handoffs = {
+				{
+					sender = agents[1].id, recipient = agents[2].id, title = "Export contacts",
+					delivery = { kind = "assigned", issue = "42", proposal = "Add a CSV download" },
+				},
+				{
+					sender = agents[1].id, recipient = agents[2].id, title = "Check imports",
+					delivery = { kind = "retrying" },
+				},
+			},
+		}
+		app:host_update(catalog)
+		app:click("alpha")
+		app:click("Issues")
+		app:click("team-handoffs")
+		app:assert_text("Add a CSV download")
+		app:assert_text("Check imports")
+		t.equal(find_button(app, "Open 42"), nil)
+		app:click("team-back")
+		app:click("beta")
+		app:click("Issues")
+		app[mode](app)
+		app:click("team-handoffs")
+		require_client_root(app)
+		app:assert_text("Export contacts")
+		app:assert_text("Add a CSV download")
+		t.equal(has_text(app, "Check imports"), false)
+		app:assert_layout_clean()
+		app:click("Open 42")
+		require_client_root(app, 'Issue { issue: "42" }')
+		app:assert_text("beta title 42")
+	end)
+end
