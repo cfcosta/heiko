@@ -6,10 +6,9 @@ pub mod authored;
 pub mod github;
 mod keys;
 mod overview;
-pub use keys::{KeyEdit, KeyWriter};
+mod schedule;
 pub mod work;
 
-use heiko_clock::ScheduleCadence;
 pub use heiko_identity::{
     Actor,
     AgentId,
@@ -19,7 +18,9 @@ pub use heiko_identity::{
     ScheduleId,
     SecretName,
 };
+pub use keys::{KeyEdit, KeyWriter};
 pub use overview::*;
+pub use schedule::{Plan, Scheduled, TimerAction, When};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -137,7 +138,7 @@ pub enum Command {
         summary: MessageText,
     },
     Schedule {
-        plan: Value,
+        plan: Plan,
     },
     Scheduled {},
     Unschedule {
@@ -208,46 +209,6 @@ pub trait AgentsControl: Send + Sync {
         actor: Actor,
         command: Command,
     ) -> HostFuture<'a, Result<Value, String>>;
-}
-
-/// What a due timer does. A notification never creates a model turn.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum TimerAction {
-    #[default]
-    Wake,
-    Notify,
-}
-
-/// Persisted timer, also used by the local UI and the plugin bridge.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Scheduled {
-    pub id: ScheduleId,
-    pub name: String,
-    pub note: MessageText,
-    pub when: When,
-    pub action: TimerAction,
-    /// Next occurrence as epoch seconds.
-    pub next: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum When {
-    Once,
-    Repeat(ScheduleCadence),
-}
-
-impl When {
-    /// How often, in a few words: `once`, `every 15m`, `09:00 Mon Fri`.
-    pub fn label(&self) -> String {
-        match self {
-            When::Once => "once".to_owned(),
-            When::Repeat(cadence) => cadence.label(),
-        }
-    }
 }
 
 /// Resolved from the installed roster each time a session opens.

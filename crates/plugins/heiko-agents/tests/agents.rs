@@ -1133,7 +1133,13 @@ fn try_plan(name: &str, when: Value) -> Result<heiko_agents::Plan, String> {
     args.as_object_mut()
         .unwrap()
         .extend(when.as_object().unwrap().clone());
-    serde_json::from_value(args).map_err(|e| e.to_string())
+    let request = json!({"schedule": {"plan": args}});
+    let heiko_ui_plugin::agents::Command::Schedule { plan } =
+        serde_json::from_value(request).map_err(|e| e.to_string())?
+    else {
+        panic!("expected schedule command")
+    };
+    Ok(plan)
 }
 
 /// What a turn's events carried, as JSON.
@@ -1388,6 +1394,7 @@ fn invalid_plans_fail_before_the_clock_or_registry_are_needed() {
         assert!(error.contains(why), "{error}");
     }
     assert!(try_plan("Bad name", json!({"in":"1h"})).is_err());
+    assert!(try_plan("ok", json!({"in":"1h","next":42})).is_err());
     assert!(try_plan("ok", json!({"in":"1h","note":" "})).is_err());
 }
 

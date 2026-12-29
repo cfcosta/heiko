@@ -30,6 +30,7 @@ pub use heiko_ui_plugin::{
         NoticeId,
         NoticeKind,
         Overview,
+        Plan,
         Purpose,
         ScheduleId,
         Scheduled,
@@ -70,7 +71,7 @@ pub mod ui;
 #[cfg(feature = "host")]
 pub use agents::{
     Agents,
-    scheduled::{MAX_SCHEDULED, Made, Plan},
+    scheduled::{MAX_SCHEDULED, Made},
     talk::MAX_MESSAGE,
 };
 #[cfg(feature = "host")]

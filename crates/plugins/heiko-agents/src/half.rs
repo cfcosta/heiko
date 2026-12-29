@@ -313,8 +313,6 @@ impl Agents {
                 )
             }
             Command::Schedule { plan } => {
-                let plan =
-                    serde_json::from_value(plan).map_err(|e| e.to_string())?;
                 let made = self.schedule(agent, plan).await?;
                 let s = made.scheduled;
                 json!({
