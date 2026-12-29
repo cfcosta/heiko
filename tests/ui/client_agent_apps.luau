@@ -1,0 +1,114 @@
+-- One published view drives the sidebar, native editing, and the host request.
+local heiko = require("heiko")
+local t = heiko.test
+local f = require("fixtures")
+local ui = require("ui")
+
+local version = "0199b283-f06a-722b-8c75-476700ee0200"
+local target = { app = "book", version = version }
+local function publish(app, title, installation)
+	local agent = {
+		id = f.actor("beta"),
+		name = "Milo",
+		purpose = "Manage sales",
+		status = { state = "waiting" },
+		triggers = f.empty,
+		versions = f.empty,
+		used_today = 0,
+		grant = { since = 86400, tokens = 0 },
+		queued = 0,
+		apps = {
+			{
+				installation = installation or "0199b283-f06a-722b-8c75-476700ee0210",
+				target = target,
+				can_revert = true,
+				view = {
+					title = title,
+					pages = {
+						{ title = "Contacts", body = { piece = "text", text = "No customers yet" } },
+						{ title = "New contact", body = {
+							piece = "card",
+							children = {
+								{ piece = "input", id = "name", placeholder = "Full name" },
+								{ piece = "input", id = "team", placeholder = "Team", keep = true },
+								{ piece = "row", children = {
+									{ piece = "button", label = "Preview", action = "preview" },
+									{ piece = "button", label = "Add contact", action = "save", args = { hidden = "local" }, kind = "primary" },
+								} },
+							},
+						} },
+					},
+				},
+			},
+		},
+	}
+	app:host_update(f.catalog({
+		owners = f.owners({ { id = f.scope("beta"), name = agent.name } }),
+		plugin_data = { ["heiko-agents"] = { agents = { agent } } },
+	}))
+end
+
+local function finish(app, sent, failure)
+	app:host_update({ PluginActionFinished = { plugin = "heiko-agents", request = sent.request, error = failure } })
+end
+
+local function send(app, button)
+	app:click(button)
+	local acts = ui.pick(app:take_events(), "PluginAct")
+	t.equal(#acts, 1)
+	t.equal(acts[1].plugin, "heiko-agents")
+	return acts[1]
+end
+
+for _, mode in { "desktop", "phone" } do
+	t.screen("client_agent_apps " .. mode .. " navigates and submits the visible form", function(app)
+		app:desktop()
+		app:open("client-inbox")
+		publish(app, "Address book")
+		t.equal(ui.has_text(app, "Address book"), false)
+		app:click("Milo")
+		t.equal(app:active_owner(), f.scope("beta"))
+		if mode == "phone" then
+			app:phone()
+			app:click("More")
+		end
+		app:click("Address book")
+		ui.assert_default_root(app)
+		t.equal(ui.has_text(app, "No customers yet"), true)
+		app:assert_layout_clean()
+		app:click("New contact")
+		app:click("app-field-name")
+		app:type("Érica")
+		app:click("app-field-team")
+		app:type("Sales")
+		app:assert_layout_clean()
+		app:take_events()
+		local sent = send(app, "Add contact")
+		t.equal(sent.action, {
+			act = "submit_app", agent = f.actor("beta"),
+			submit = { target = target, page = 2, button = 2, fields = { name = "Érica", team = "Sales" } },
+		})
+		finish(app, sent, "Pick a different name")
+		t.equal(ui.has_text(app, "Pick a different name"), true)
+		local retry = send(app, "Add contact")
+		t.equal(retry.action, sent.action)
+		finish(app, sent, "Late duplicate")
+		t.equal(ui.has_text(app, "Late duplicate"), false)
+		finish(app, retry)
+		local next = send(app, "Preview")
+		t.equal(next.action.submit.fields, { name = "", team = "Sales" })
+		finish(app, next)
+		app:click("Restore previous version")
+		app:click("Cancel")
+		ui.quiet(app)
+		app:click("Restore previous version")
+		local restore = send(app, "Restore")
+		t.equal(restore.action, { act = "revert_app", agent = f.actor("beta"), target = target })
+		finish(app, restore)
+		publish(app, "People", "0199b283-f06a-722b-8c75-476700ee0220")
+		t.equal(ui.has_text(app, "No customers yet"), true)
+		app:click("New contact")
+		local fresh = send(app, "Add contact")
+		t.equal(fresh.action.submit.fields, { name = "", team = "" })
+	end)
+end

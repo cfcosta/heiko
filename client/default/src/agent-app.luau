@@ -1,0 +1,111 @@
+--!strict
+-- An app describes the page. Only this renderer can make client actions.
+local heiko = require("@heiko")
+local ui = heiko.ui
+local kit = require("./ui-kit")
+
+type Piece = { piece: "stack" | "row" | "card", children: { Piece } }
+	| { piece: "heading" | "text" | "mono", text: string }
+	| { piece: "badge", text: string, hot: boolean }
+	| { piece: "input", id: string }
+	| { piece: "button", label: string, kind: "primary" | "plain" | "ghost" }
+
+type View = {
+	title: string,
+	agent: string,
+	pages: { string },
+	selected: number,
+	token: string,
+	body: Piece,
+	can_restore: boolean,
+	confirm: boolean?,
+	pending: boolean?,
+	error: string?,
+}
+
+local function action(view: View, request: { [string]: any }): heiko.Action
+	return { kind = "agent_app", token = view.token, action = request }
+end
+
+local function render(
+	view: View,
+	window: heiko.Window,
+	_nav: heiko.Navigation,
+	children: { [string]: heiko.Piece }
+): heiko.Piece
+	local compact = window.viewport.width < 720
+	local locked = view.pending == true or view.confirm == true
+	local ordinal = 0
+	local function draw(node: Piece): heiko.Piece
+		if node.piece == "heading" then
+			return kit.heading(node.text)
+		elseif node.piece == "text" then
+			return kit.body(node.text)
+		elseif node.piece == "mono" then
+			return kit.mono(node.text)
+		elseif node.piece == "badge" then
+			return ui.badge(node.text, node.hot)
+		elseif node.piece == "input" then
+			return assert(children["native/app-field-" .. node.id])
+		elseif node.piece == "button" then
+			ordinal += 1
+			local press = action(view, { op = "press", button = ordinal })
+			local variant = if node.kind == "plain" then "secondary" else node.kind
+			return ui.style(ui.button(node.label, press, "app-button-" .. ordinal), {
+				variant = variant,
+				disabled = locked,
+			})
+		end
+		local pieces: { heiko.Piece } = {}
+		for _, child in node.children do
+			table.insert(pieces, draw(child))
+		end
+		if node.piece == "card" then
+			return kit.card(pieces, "small")
+		elseif node.piece == "row" and not compact then
+			return kit.row(pieces, "normal", "center")
+		end
+		return kit.stack(pieces, if node.piece == "row" then "small" else "normal")
+	end
+
+	local heading: { heiko.Piece } = {
+		kit.page_header({
+			title = view.title,
+			title_text = "title",
+			breadcrumbs = { kit.caption(view.agent, "neutral") },
+			badges = if view.pending then { ui.badge("Saving…", false) } else nil,
+			error = view.error,
+		}),
+	}
+	if #view.pages > 1 then
+		local tabs: { heiko.Piece } = {}
+		for index, label in view.pages do
+			local select = action(view, { op = "select", page = index })
+			table.insert(tabs, ui.style(ui.button(label, select, "app-page-" .. index), {
+				variant = "tab",
+				selected = view.selected == index,
+				disabled = locked,
+			}))
+		end
+		for _, row in kit.chunk_rows(tabs, if compact then 3 else 6, "small") do
+			table.insert(heading, row)
+		end
+	end
+
+	local contents = { draw(view.body) }
+	if view.confirm then
+		table.insert(heading, kit.confirm_row({
+			prompt = "Restore the previous version of " .. view.title .. "? Your current records will stay.",
+			confirm_label = "Restore",
+			on_confirm = action(view, { op = "restore" }),
+			confirm_key = "app-restore",
+			on_cancel = action(view, { op = "cancel" }),
+			cancel_key = "app-cancel",
+		}))
+	elseif view.can_restore and not view.pending then
+		table.insert(contents, kit.button("Restore previous version", action(view, { op = "ask_to_restore" }), "app-ask-restore", "ghost"))
+	end
+	return ui.with_header(kit.stack(heading, "normal"), kit.stack(contents, "large"))
+end
+
+return table.freeze({ render = render })

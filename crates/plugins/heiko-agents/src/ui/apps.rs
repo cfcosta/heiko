@@ -1,0 +1,292 @@
+//! The app renderer is ordinary client Luau. Only this surface can read
+//! native edits, bind them to the selected owner, or emit an operation.
+
+mod session;
+
+use std::{collections::BTreeMap, num::NonZeroU16};
+
+use heiko_ui_data::assets::Icon;
+use heiko_ui_plugin::{
+    Link,
+    NavEntry,
+    PluginValue,
+    client_surface::{
+        ClientActionHost,
+        ClientSurface,
+        ClientSurfaceExt,
+        ClientSurfaceHost,
+        ClientSurfaceOutput,
+        InputKind,
+        InputSlot,
+        PluginActionFinished,
+        SurfaceRoute,
+        canonical_digest as digest,
+        plugin_input_key,
+    },
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use self::session::{Draft, Effect, Event, Session, State};
+use crate::{
+    Agent,
+    NAME,
+    Overview,
+    apps::{App, Page, Submit},
+};
+
+const PAGE: &str = "app";
+const SURFACE: &str = "agent_app";
+
+pub(super) fn entries(agent: &Agent) -> Vec<NavEntry> {
+    agent
+        .apps
+        .iter()
+        .map(|app| {
+            NavEntry::new(
+                app.view.title(),
+                Icon::Panel,
+                Link::page(PAGE)
+                    .param("owner", agent.id.scope().to_string())
+                    .param("app", app.target.app.as_str()),
+            )
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Action {
+    Select { page: NonZeroU16 },
+    Press { button: NonZeroU16 },
+    AskToRestore,
+    Restore,
+    Cancel,
+}
+
+struct Open<'a> {
+    agent: &'a Agent,
+    app: &'a App,
+    key: String,
+    session: Session,
+    page: &'a Page,
+    ordinal: NonZeroU16,
+}
+
+impl<'a> Open<'a> {
+    fn read(
+        host: &dyn ClientSurfaceHost,
+        catalog: &'a PluginValue,
+    ) -> Option<Self> {
+        let SurfaceRoute::Plugin {
+            plugin,
+            page,
+            params,
+        } = host.route()
+        else {
+            return None;
+        };
+        if plugin != NAME || page != PAGE || host.plugin_scope_denied(NAME) {
+            return None;
+        }
+        let (owner, _) = host.active_owner_data(NAME);
+        if params.get("owner")? != &owner.to_string() {
+            return None;
+        }
+        let agent = catalog.get::<Overview>().owner(owner)?;
+        let id = params.get("app")?;
+        let app = agent.apps.iter().find(|a| a.target.app.as_str() == id)?;
+        let key = digest((owner, id, app.installation));
+        let session: Session = host.local_ui(NAME, &key);
+        let pages = app.view.pages();
+        let selected = pages
+            .iter()
+            .position(|page| Some(&page.title) == session.inner().page.as_ref())
+            .unwrap_or(0);
+        Some(Self {
+            agent,
+            app,
+            key,
+            session,
+            page: &pages[selected],
+            ordinal: NonZeroU16::new(u16::try_from(selected + 1).ok()?)?,
+        })
+    }
+
+    fn token(&self) -> String {
+        digest((&self.key, self.app.target.version, self.ordinal))
+    }
+
+    fn field(&self, id: &str) -> String {
+        plugin_input_key(
+            NAME,
+            &digest((&self.key, &self.page.title, id)),
+            false,
+        )
+    }
+
+    fn capture(&self) -> ClientSurfaceOutput {
+        let slots = self
+            .page
+            .inputs()
+            .map(|field| {
+                let label = field.id.as_str();
+                InputSlot {
+                    field_key: self.field(label),
+                    dom_key: format!("app-field-{label}"),
+                    label: label.to_owned(),
+                    placeholder: field.placeholder.clone().unwrap_or_default(),
+                    kind: if field.multiline {
+                        InputKind::Paragraph
+                    } else {
+                        InputKind::Line
+                    },
+                    on_change: None,
+                }
+                .mount()
+            })
+            .collect();
+        let pages: Vec<_> =
+            self.app.view.pages().iter().map(|p| &p.title).collect();
+        let mut view = json!({
+            "agent": self.agent.name, "title": self.app.view.title(),
+            "token": self.token(), "pages": pages, "selected": self.ordinal,
+            "body": self.page.body, "can_restore": self.app.can_revert,
+        });
+        match self.session.state() {
+            State::Ready { .. } => (),
+            State::Rejected { message } => view["error"] = json!(message),
+            State::Confirming { .. } => view["confirm"] = json!(true),
+            State::Sending { .. } => view["pending"] = json!(true),
+        }
+        view["revision"] = json!(digest(&view));
+        ClientSurfaceOutput::with_slots(view, slots)
+    }
+
+    fn event(
+        &self,
+        action: Action,
+        host: &dyn ClientSurfaceHost,
+    ) -> Option<Event<'a>> {
+        let app = self.app;
+        let agent = self.agent.id;
+        let version = app.target.version;
+        Some(match action {
+            Action::Select { page } => {
+                Event::Select(&app.view.page(page)?.title)
+            }
+            Action::AskToRestore if app.can_revert => {
+                Event::AskToRestore(version)
+            }
+            Action::Restore if app.can_revert => {
+                Event::Restore(agent, app.target.clone())
+            }
+            Action::Cancel => Event::Cancel,
+            Action::Press { button } => {
+                self.page.buttons().nth(usize::from(button.get() - 1))?;
+                let mut fields = BTreeMap::new();
+                let mut drafts = Vec::new();
+                for input in self.page.inputs() {
+                    let id = input.id.as_str();
+                    let field = self.field(id);
+                    let value = host.plugin_input_text(&field);
+                    if !input.keep {
+                        drafts.push(Draft {
+                            field,
+                            fingerprint: digest(&value),
+                        });
+                    }
+                    fields.insert(id.to_owned(), value);
+                }
+                Event::Press(
+                    agent,
+                    Submit {
+                        target: app.target.clone(),
+                        page: self.ordinal,
+                        button,
+                        fields,
+                    },
+                    drafts,
+                )
+            }
+            _ => return None,
+        })
+    }
+}
+
+pub(super) struct AppSurface;
+
+impl ClientSurface for AppSurface {
+    fn key(&self) -> &'static str {
+        SURFACE
+    }
+    fn dedicated_plugin_route(&self) -> bool {
+        true
+    }
+
+    fn capture(
+        &self,
+        host: &dyn ClientSurfaceHost,
+    ) -> Option<ClientSurfaceOutput> {
+        Some(Open::read(host, &host.catalog_plugin_data(NAME)?)?.capture())
+    }
+
+    fn dispatch(
+        &self,
+        kind: &str,
+        payload: &Value,
+        host: &mut dyn ClientActionHost,
+    ) -> bool {
+        if kind != SURFACE {
+            return false;
+        }
+        if let Some(catalog) = host.catalog_plugin_data(NAME)
+            && let Some(mut open) = Open::read(host, &catalog)
+            && payload["token"] == open.token()
+            && let Ok(action) =
+                serde_json::from_value(payload["action"].clone())
+            && let Some(event) = open.event(action, host)
+        {
+            let mut effect = Effect::None;
+            open.session.handle_with_context(&event, &mut effect);
+            host.save_local_ui(NAME, &open.key, &open.session);
+            if let Effect::Send(request, act) = effect {
+                host.save_local_ui(NAME, &request.to_string(), &open.key);
+                host.emit_plugin_act_with_request(
+                    NAME,
+                    json!(act),
+                    Some(request),
+                );
+            }
+        }
+        true
+    }
+
+    fn on_plugin_action_finished(
+        &self,
+        event: &PluginActionFinished,
+        host: &mut dyn ClientActionHost,
+    ) {
+        if event.plugin != NAME {
+            return;
+        }
+        let receipt = event.request.to_string();
+        let Some(key) = host.local_ui_str(NAME, &receipt) else {
+            return;
+        };
+        host.local_ui_remove(NAME, &receipt);
+        let mut session: Session = host.local_ui(NAME, &key);
+        let mut effect = Effect::None;
+        session.handle_with_context(&Event::Finished(event), &mut effect);
+        host.save_local_ui(NAME, &key, &session);
+        if let Effect::Clear(drafts) = effect {
+            for draft in drafts {
+                if draft.fingerprint
+                    == digest(host.plugin_input_text(&draft.field))
+                {
+                    host.remove_plugin_input(&draft.field);
+                }
+            }
+        }
+    }
+}

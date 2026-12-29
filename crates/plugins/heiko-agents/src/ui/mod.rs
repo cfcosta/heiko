@@ -4,6 +4,7 @@
 //! What it shows comes from the host as the [`Overview`]; what the
 //! person asks goes back as an [`Act`].
 
+mod apps;
 pub mod client_surface;
 
 use heiko_agent::tool::RunId;
@@ -150,6 +151,12 @@ impl UiPlugin for AgentsUi {
                     tone: tone(&agent.status),
                 })
             })
+            .contribute_many(points::SIDEBAR_OWNER, |&owner, view| {
+                view.data
+                    .owner(owner)
+                    .map(apps::entries)
+                    .unwrap_or_default()
+            })
             .contribute(points::SIDEBAR_OWNER, |&owner, view| {
                 Some(wakes_entry(view.data.owner(owner)?))
             })
@@ -161,6 +168,7 @@ impl UiPlugin for AgentsUi {
                 Some(crate::alert::waiting(view.data))
             })
             .client_surface(client_surface::AgentSettingsSurface)
+            .client_surface(apps::AppSurface)
     }
 }
 

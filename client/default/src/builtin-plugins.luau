@@ -174,6 +174,10 @@ local function register_routes()
 		return require("./agents-overview").render(view, window, ctx.navigation, ctx.children, notices_piece)
 	end)
 
+	state_route(after_work, "agent-app", "App", "heiko-agents", "agent_app", nil, page(function()
+		return require("./agent-app")
+	end))
+
 	state_route(after_work, "agent-settings", "Agent settings", "heiko-agents", "agent_settings", nil, page(function()
 		return require("./agent-settings")
 	end))

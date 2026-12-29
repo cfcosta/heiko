@@ -93,7 +93,7 @@ impl Installed {
             submit
                 .fields
                 .keys()
-                .all(|id| page.inputs().any(|(name, _)| id == name)),
+                .all(|id| page.inputs().any(|field| id == field.id.as_str())),
             "Unexpected app field"
         );
         ensure!(

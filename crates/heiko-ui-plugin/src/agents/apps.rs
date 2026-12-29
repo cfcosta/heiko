@@ -134,17 +134,21 @@ pub enum Piece {
         #[serde(default)]
         kind: Style,
     },
-    Input {
-        id: Label,
-        placeholder: Option<String>,
-        #[serde(default)]
-        multiline: bool,
-        #[serde(default)]
-        keep: bool,
-        // heiko.ui.input emits null when no global submit hook was requested.
-        #[serde(default, skip_serializing)]
-        submit: (),
-    },
+    Input(Field),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Field {
+    pub id: Label,
+    pub placeholder: Option<String>,
+    #[serde(default)]
+    pub multiline: bool,
+    #[serde(default)]
+    pub keep: bool,
+    // The plugin SDK emits null when no host submit hook was requested.
+    #[serde(default, skip_serializing)]
+    submit: (),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -191,7 +195,7 @@ impl TryFrom<Layout> for View {
                     return Err("App view is too large or nested too deeply");
                 }
                 remaining -= 1;
-                if let Piece::Input { id, .. } = piece {
+                if let Piece::Input(Field { id, .. }) = piece {
                     if !inputs.insert(id.as_str()) {
                         return Err("Duplicate input on this page");
                     }
@@ -234,9 +238,9 @@ impl Page {
         })
     }
 
-    pub fn inputs(&self) -> impl Iterator<Item = (&str, bool)> {
+    pub fn inputs(&self) -> impl Iterator<Item = &Field> {
         self.pieces().filter_map(|(_, piece)| match piece {
-            Piece::Input { id, keep, .. } => Some((id.as_str(), *keep)),
+            Piece::Input(input) => Some(input),
             _ => None,
         })
     }
@@ -278,7 +282,7 @@ mod tests {
         let valid = layout(json!([field,{"piece":"card","children":[save]}]));
         let view: View = serde_json::from_value(valid).unwrap();
         let page = &view.pages()[0];
-        assert_eq!(page.inputs().collect::<Vec<_>>(), [("name", false)]);
+        assert_eq!(page.inputs().next().unwrap().id.as_str(), "name");
         assert_eq!(page.buttons().next(), Some(("save", &json!({"id":"a"}))));
         for bad in [
             layout(json!([field, field])),
