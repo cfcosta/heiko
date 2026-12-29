@@ -404,12 +404,12 @@ local function receipt(pull, value)
 	return { number = number, url = url }
 end
 
--- Recovery runs after the push has been recorded. Include closed and
--- merged PRs so a lost response cannot cause a second creation.
+-- A reviewer can retarget and close a PR after creation. Search all
+-- bases for this branch and let receipt reject a changed target.
 function github.find_pull(pull)
 	local owner = string.match(pull.repo, "^([^/]+)/")
 	local path = "/repos/" .. pull.repo
-	local query = form({ { "state", "all" }, { "head", owner .. ":" .. pull.head }, { "base", pull.base } })
+	local query = form({ { "state", "all" }, { "head", owner .. ":" .. pull.head } })
 	local results = expect("GET", path .. "/pulls?" .. query .. "&per_page=2", nil, "look up the pull request")
 	if not heiko.values.is_array(results) or #results > 1 then
 		error("Cannot identify a unique pull request for the pushed branch", 0)

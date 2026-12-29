@@ -147,7 +147,7 @@ local function pull_response(number)
 end
 
 t.case("a lost response resolves only to the same pushed target, even after closing", function()
-	local query = "GET /repos/o/r/pulls?state=all&head=o%3Aheiko%2Fh&base=main&per_page=2"
+	local query = "GET /repos/o/r/pulls?state=all&head=o%3Aheiko%2Fh&per_page=2"
 	local pull = { repo = "o/r", head = "heiko/h", expected_head = "abc", base = "main" }
 	local pr = pull_response(42)
 	pr.head.ref = pull.head
@@ -160,6 +160,9 @@ t.case("a lost response resolves only to the same pushed target, even after clos
 	pr.body = "Reviewed description\n\n<!-- heiko:publication heiko/h@abc -->"
 	t.equal(lookup({ pr }), { number = 42, url = pr.html_url })
 	t.errors(function() lookup({ pr, pr }) end, "Cannot identify a unique pull request for the pushed branch")
+	pr.base.ref = "release"
+	t.errors(function() lookup({ pr }) end, "GitHub returned a different pull request target")
+	pr.base.ref = pull.base
 	pr.head.repo.full_name = "fork/r"
 	t.errors(function() lookup({ pr }) end, "GitHub returned a different pull request target")
 	pr.head.repo.full_name = "o/r"
