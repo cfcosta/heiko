@@ -146,6 +146,11 @@ impl Agents {
         use serde_json::json;
         let agent = actor.id;
         Ok(match command {
+            Command::App(request) => self
+                .registry()
+                .app_command(agent, request)
+                .await
+                .map_err(|e| format!("{e:#}"))?,
             Command::Notify { text } => {
                 self.notify(agent, &text)
                     .await

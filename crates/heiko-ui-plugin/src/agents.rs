@@ -71,6 +71,7 @@ impl From<Identity> for SessionOwner {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    App(apps::Command),
     Notify {
         text: String,
     },

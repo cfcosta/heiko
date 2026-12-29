@@ -292,6 +292,12 @@ fn only_an_agents_runs_have_its_tools() {
         "notify",
         "ask",
         "pending_asks",
+        "app_list",
+        "app_read",
+        "app_publish",
+        "app_press",
+        "app_revert",
+        "app_guide",
         "agent_send",
         "schedule",
         "scheduled",
@@ -310,7 +316,17 @@ fn only_an_agents_runs_have_its_tools() {
             "{repo_tools:?}"
         );
     }
-    for agent_only in ["notify", "pending_asks", "agent_send"] {
+    for agent_only in [
+        "notify",
+        "pending_asks",
+        "agent_send",
+        "app_list",
+        "app_read",
+        "app_publish",
+        "app_press",
+        "app_revert",
+        "app_guide",
+    ] {
         assert!(
             !repo_tools.iter().any(|name| name == agent_only),
             "ordinary repo run must not expose agent-only tool `{agent_only}`"

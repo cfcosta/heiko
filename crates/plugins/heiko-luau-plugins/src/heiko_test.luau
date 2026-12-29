@@ -750,6 +750,7 @@ local function install_files_fakes(fakes, files, folders_made, spec, plugin)
 end
 
 local AGENT_DEFAULTS = {
+	app = function() error("Supply the app handler for this test") end,
 	notify = function() return { ok = true } end,
 	ask = function() return { id = "ask_1" } end,
 	waiting = function() return array({}) end,

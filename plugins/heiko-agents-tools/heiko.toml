@@ -1,4 +1,4 @@
 name = "heiko-agents-tools"
 version = "0.1.0"
-description = "Gives autonomous agents tools to notify you, ask questions, message other agents, and manage their own schedules."
+description = "Gives autonomous agents tools to notify you, ask questions, message other agents, manage their own schedules and build interactive apps."
 entry = "src/plugin.luau"

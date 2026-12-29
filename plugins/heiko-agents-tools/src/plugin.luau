@@ -22,11 +22,19 @@ local KEY = {
 	pattern = "^[a-zA-Z0-9_.-]{1,96}$",
 }
 
+local apps = require("apps")
+
 return heiko.plugin({
 	audience = "agent",
 	uses = { agents = true },
 
 	tools = {
+		app_guide = apps.guide,
+		app_list = apps.list,
+		app_read = apps.read,
+		app_publish = apps.publish,
+		app_press = apps.press,
+		app_revert = apps.revert,
 		notify = {
 			description = "Leave the person a note: something they should know, found while "
 				.. "they were away. It shows on your page and in their sidebar, and "

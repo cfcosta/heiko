@@ -44,6 +44,12 @@ mod tests {
                 "agents_send",
                 json!({"from":"admin","to":"review","text":"ping"}),
             ),
+            ("agents_app", json!({"op":"list","agent":"someone-else"})),
+            ("agents_app", json!({"op":"read","app":"../other"})),
+            (
+                "agents_app",
+                json!({"op":"publish","app":"notes","files":{},"owner":"other"}),
+            ),
             ("agents_send", json!({"to":"../other","text":"x"})),
             ("agents_send", json!({"to":"review","text":"ping","hops":1})),
             ("agents_ask", json!({"question":"ok?","choices":["yes",1]})),

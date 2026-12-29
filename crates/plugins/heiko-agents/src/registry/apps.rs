@@ -179,6 +179,24 @@ fn rejected(failure: Rejection) -> anyhow::Error {
 }
 
 impl Registry {
+    pub(crate) async fn app_command(
+        &self,
+        owner: AgentId,
+        request: heiko_ui_plugin::agents::apps::Command,
+    ) -> anyhow::Result<Value> {
+        use heiko_ui_plugin::agents::apps::Command;
+        let response=match request {
+            Command::List{}=>return Ok(Value::Array(self.apps(owner).await?.into_iter().map(|app|json!({
+                "target":app.target,"title":app.view.title(),"can_revert":app.can_revert
+            })).collect())),
+            Command::Read{app}=>return self.read_app(owner,&app).await,
+            Command::Publish(publish)=>self.publish_app(owner,publish).await?,
+            Command::Press(submit)=>self.submit_app(owner,submit).await?,
+            Command::Revert(target)=>self.revert_app(owner,target).await?,
+        };
+        Ok(json!(response))
+    }
+
     pub async fn apps(&self, owner: AgentId) -> anyhow::Result<Vec<App>> {
         self.0
             .apps

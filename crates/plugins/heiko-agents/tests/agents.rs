@@ -2311,3 +2311,26 @@ fn rollover_expires_a_usage_sample_even_if_it_is_one_second_old() {
     f.tick();
     assert_eq!(f.agent().status, Status::Waiting);
 }
+
+#[test]
+fn an_agent_builds_an_app_from_the_guide_and_uses_it_in_another_session() {
+    let f = Fixture::with(QUIET);
+    let run = |name, args| {
+        let text = call(&f, name, args).unwrap();
+        serde_json::from_str::<Value>(&text)
+            .unwrap_or_else(|e| panic!("{e}: {text}"))
+    };
+    let guide = run("app_guide", json!({}));
+    let example = &guide["example"];
+    let first = run("app_publish", example.clone());
+    assert_eq!(first["view"]["title"], "Notes");
+    assert_eq!(run("app_list", json!({}))[0]["target"], first["target"]);
+    let saved = run(
+        "app_press",
+        json!({"target":first["target"],"page":1,"button":1,"fields":{"note":"call Jo"}}),
+    );
+    let read = run("app_read", json!({"app":"notes"}));
+    assert_eq!(read["data"]["notes"], json!(["call Jo"]));
+    assert_eq!(read["app"], saved);
+    assert_eq!(read["files"], example["files"]);
+}

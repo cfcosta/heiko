@@ -24,6 +24,17 @@ impl Edition {
     }
 }
 
+/// Only the host can bind a command to an owner.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    List {},
+    Read { app: AppId },
+    Publish(Publish),
+    Press(Submit),
+    Revert(Target),
+}
+
 /// Omitting `base` means create only. Replacing an existing application
 /// requires the version the author started editing.
 #[derive(Debug, Deserialize)]
