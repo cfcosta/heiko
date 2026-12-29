@@ -53,6 +53,7 @@ pub(crate) mod talk;
 mod apps;
 mod jobs;
 pub(crate) mod outbox;
+mod polling;
 mod resources;
 mod streams;
 mod watchers;
@@ -357,7 +358,7 @@ impl Agents {
                 let due = plan
                     .polls
                     .iter()
-                    .filter(|(_, p)| p.next.is_none_or(|next| next <= now))
+                    .filter(|(_, p)| p.due(now, kept))
                     .map(|(n, p)| (n.clone(), p.kind.clone()))
                     .collect();
                 (kept.due(true, now), due, changed)
@@ -425,97 +426,6 @@ impl Agents {
                 Ok(())
             })
             .await
-    }
-
-    /// Waits for in-flight polls to finish.
-    pub async fn polls_settled(&self) {
-        let mut tasks = self.0.tasks.lock().await;
-        while tasks.join_next().await.is_some() {}
-    }
-
-    async fn start_polls(
-        &self,
-        agent: AgentId,
-        active: &Arc<Live>,
-        due: Vec<(String, crate::Poll)>,
-    ) {
-        if due.is_empty() {
-            return;
-        }
-        let mut tasks = self.0.tasks.lock().await;
-        for (name, kind) in due {
-            let watch = Watch::bind(agent, name.clone(), kind, active);
-            let agents = self.worker();
-            self.0.polling.start(
-                &mut tasks,
-                (agent, active.edition, name),
-                move |_| async move {
-                    agents
-                        .0
-                        .shutdown
-                        .run_until_cancelled(agents.run_poll(watch))
-                        .await;
-                },
-            );
-        }
-    }
-
-    async fn run_poll(&self, watch: Watch<crate::Poll>) {
-        let agent = watch.agent;
-        let trigger = &watch.name;
-        let result = match &watch.kind.poll {
-            crate::PollSource::Tool { name: tool, args } => {
-                let args = args.clone().unwrap_or_else(|| json!({}));
-                let Some(access) = self.server_access(agent) else {
-                    return;
-                };
-                self.0.env.call_tool(&access, tool, args).await
-            }
-            crate::PollSource::Http(spec) => {
-                self.0.env.fetch(agent, spec.clone()).await
-            }
-        };
-        let items = match result {
-            Ok(result) => Self::poll_items(&watch, &result).await,
-            Err(error) => Err(error),
-        };
-        let now = self.0.clock.now();
-        self.0
-            .store
-            .update(agent, |kept| {
-                let Some(polled) = watch.cursor(kept, |k| &mut k.cursors.polls)
-                else {
-                    return;
-                };
-                match items {
-                    Ok(items) => {
-                        for event in polled.found(trigger, items, now) {
-                            kept.enqueue(event);
-                        }
-                    }
-                    Err(error) => {
-                        eprintln!("{NAME}: {agent}'s poll {trigger}: {error}");
-                        polled.failed(error, now);
-                    }
-                }
-            })
-            .await
-            .unwrap_or_else(|e| eprintln!("{NAME}: {agent}: {e:#}"));
-        self.0.env.refresh();
-    }
-
-    async fn poll_items(
-        watch: &Watch<crate::Poll>,
-        result: &Value,
-    ) -> Result<Vec<(String, Value)>, String> {
-        if result.to_string().len() > heiko_net::http::MAX_JSON_BYTES {
-            return Err("the answer is longer than a poll reads".into());
-        }
-        let script = r#"return require("heiko")._poll_items(require("agent"), input.trigger, input.result)"#;
-        let found = watch
-            .evaluate(script, json!({"trigger": watch.name, "result": result}))
-            .await?;
-        poll::items(found)
     }
 
     fn usage(&self, id: AgentId, since: i64) -> Option<Usage> {

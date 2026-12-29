@@ -668,6 +668,14 @@ export type ScreenApp = {
 	assert_layout_clean: (self: ScreenApp) -> (),
 }
 
+type TestAgent = {
+	state: { [string]: any },
+	describe: (self: TestAgent) -> { triggers: { { name: string, kind: { [string]: any } } }, secrets: { string } },
+	parse: (self: TestAgent, name: string, frame: any) -> any,
+	poll: (self: TestAgent, name: string, result: any) -> { { id: string, data: any } },
+	notice: (self: TestAgent, name: string, result: any) -> string?,
+}
+
 type HeikoTest = {
 	case: (name: string, check: () -> ()) -> (),
 	fixture: (name: string, make: () -> any) -> (),
@@ -698,7 +706,7 @@ type HeikoTest = {
 	load: () -> { [string]: any },
 	normalize_remote: (url: string) -> string?,
 	run: (spec: { [string]: any }?) -> any,
-	agent: (spec: { [string]: any }?) -> any,
+	agent: (spec: { [string]: any }?) -> TestAgent,
 	gen: HeikoTestGen,
 	ui: HeikoTestUi,
 	assume: (ok: boolean) -> (),

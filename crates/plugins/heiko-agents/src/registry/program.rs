@@ -308,6 +308,14 @@ impl Edit {
                     self.profile.servers.contains(&resource.server)
                 }
                 Rule::Poll(poll) => match &poll.poll {
+                    PollSource::App(app) => {
+                        ensure!(
+                            self.registry.has_app(self.profile.id, app).await?,
+                            "Publish the {} app in your own workspace before watching it.",
+                            app.as_str()
+                        );
+                        true
+                    }
                     PollSource::Tool { name, .. } => {
                         self.profile.servers.iter().any(|server| {
                             name.strip_prefix(&mcp_namespace(server))

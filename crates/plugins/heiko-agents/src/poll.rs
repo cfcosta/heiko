@@ -1,21 +1,22 @@
-//! An agent's polls (ADR 0037): a tool or an HTTP request, made every
-//! interval, that fires once per item whose key it has not seen.
+//! An agent polls an app snapshot, a tool or an HTTP endpoint. A wake
+//! trigger first learns the existing items, then wakes for each new key.
+//! Notifications can fire on the first observation too. Both remember
+//! the latest [`KEYS`] keys and are due immediately on restart.
 //!
-//! A poll keeps the keys it saw, the last [`KEYS`]. Its first poll only
-//! records them, so a new poll does not fire once for everything already
-//! there. Every poll runs at once when heiko starts. One that fails fires
-//! nothing and says why on the agent's page; after [`BACK_OFF_AFTER`]
-//! failures in a row it waits four times as long, at most an hour.
+//! Failures appear on the agent's page. After [`BACK_OFF_AFTER`]
+//! consecutive failures the poll waits four times as long, up to an hour.
 
 use std::collections::{BTreeSet, VecDeque};
 
 use heiko_net::{http, secrets::SecretStore};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     Poll,
+    ScheduleId,
+    TimerAction,
     event::{Event, Kind},
 };
 
@@ -29,11 +30,22 @@ pub const BACK_OFF_AFTER: u32 = 3;
 /// is longer.
 const BACK_OFF_MAX: i64 = 3600;
 
+/// Only a notification channel owns an outstanding reminder. Its identity
+/// survives restarts and code-only updates with the same declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    Wake,
+    Notify(ScheduleId),
+}
+
+pub(crate) type Active = Poll<Delivery>;
+
 /// What heiko keeps of one poll across restarts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Polled {
     /// What it polls: a poll that changes starts over.
-    pub kind: Poll,
+    pub kind: Active,
     /// Process-local. Every poll is due immediately after startup.
     #[serde(skip)]
     pub next: Option<i64>,
@@ -50,12 +62,30 @@ struct Failure {
 
 impl Polled {
     pub fn new(kind: Poll) -> Self {
+        let action = match kind.action {
+            TimerAction::Wake => Delivery::Wake,
+            TimerAction::Notify => Delivery::Notify(ScheduleId::allocate()),
+        };
         Self {
-            kind,
+            kind: Poll {
+                action,
+                poll: kind.poll,
+                every: kind.every,
+            },
             next: None,
             seen: None,
             failure: None,
         }
+    }
+
+    pub(crate) fn matches(&self, declared: &Poll) -> bool {
+        let action = match self.kind.action {
+            Delivery::Wake => TimerAction::Wake,
+            Delivery::Notify(_) => TimerAction::Notify,
+        };
+        self.kind.poll == declared.poll
+            && self.kind.every == declared.every
+            && action == declared.action
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -65,21 +95,24 @@ impl Polled {
     /// Takes one result's `items` (key and item), and gives the events
     /// of those it had not seen; the first result gives none. `now` is
     /// when the result came; it polls next `every` from then.
-    pub fn found(
+    pub(crate) fn found(
         &mut self,
         trigger: &str,
-        items: Vec<(String, Value)>,
+        items: Vec<Item>,
         now: i64,
     ) -> Vec<Event> {
         let primed = self.seen.is_some();
         let seen = self.seen.get_or_insert_default();
-        let mut known: BTreeSet<String> = seen.iter().cloned().collect();
+        let mut known: BTreeSet<_> = seen.iter().map(String::as_str).collect();
+        let fresh: Vec<_> = items
+            .iter()
+            .map(|entry| known.insert(entry.key.as_str()))
+            .collect();
         let mut events = Vec::new();
-        for (key, item) in items {
-            if !known.insert(key.clone()) {
+        for (Item { key, item }, fresh) in items.into_iter().zip(fresh) {
+            if !fresh {
                 continue;
             }
-            seen.push_back(key.clone());
             if primed {
                 events.push(Event {
                     trigger: trigger.to_owned(),
@@ -89,13 +122,30 @@ impl Polled {
                     data: item,
                 });
             }
+            seen.push_back(key);
         }
-        while seen.len() > KEYS {
-            seen.pop_front();
+        self.succeeded(now);
+        events
+    }
+
+    /// A notice uses the first observation too. Remember a key only in
+    /// the same transaction as placing its reminder.
+    pub(crate) fn mark(&mut self, key: String, now: i64) -> bool {
+        let keys = self.seen.get_or_insert_default();
+        let fresh = !keys.contains(&key);
+        if fresh {
+            keys.push_back(key);
+        }
+        self.succeeded(now);
+        fresh
+    }
+
+    pub(crate) fn succeeded(&mut self, now: i64) {
+        if let Some(seen) = self.seen.as_mut() {
+            seen.drain(..seen.len().saturating_sub(KEYS));
         }
         self.failure = None;
         self.next = Some(now.saturating_add(self.kind.every.seconds()));
-        events
     }
 
     /// Notes that a poll failed with `error` at `now`.
@@ -142,37 +192,33 @@ pub async fn fetch(store: &SecretStore, spec: &Value) -> Result<Value, String> {
     Ok(fetched.json.unwrap_or(Value::String(fetched.body)))
 }
 
-/// The items `found` holds, as `heiko._poll_items` gives them.
-pub fn items(found: Value) -> Result<Vec<(String, Value)>, String> {
-    let found = match found {
-        // An empty table reads as an object.
-        Value::Object(map) if map.is_empty() => return Ok(Vec::new()),
-        Value::Array(found) => found,
-        other => {
-            return Err(format!("the poll's items are not a list: {other}"));
-        }
-    };
-    found
-        .into_iter()
-        .map(|entry| {
-            let key = entry
-                .get("key")
-                .and_then(Value::as_str)
-                .ok_or("an item has no key")?
-                .to_owned();
-            Ok((key, entry.get("item").cloned().unwrap_or(json!(null))))
-        })
-        .collect()
+/// Selected by the program. Keep the item as provided, including null.
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Item {
+    key: String,
+    item: Value,
+}
+
+pub(crate) fn items(found: Value) -> Result<Vec<Item>, String> {
+    // An empty Luau table can also arrive as an object.
+    if found.as_object().is_some_and(|map| map.is_empty()) {
+        return Ok(Vec::new());
+    }
+    serde_json::from_value(found)
+        .map_err(|e| format!("Invalid poll items: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use hegel::generators as gs;
+    use serde_json::json;
 
     use super::*;
 
     fn poll() -> Polled {
         Polled::new(Poll {
+            action: TimerAction::Wake,
             every: "10m".parse().unwrap(),
             poll: crate::PollSource::Tool {
                 name: "t".into(),
@@ -181,9 +227,12 @@ mod tests {
         })
     }
 
-    fn keyed(keys: &[&str]) -> Vec<(String, Value)> {
+    fn keyed(keys: &[&str]) -> Vec<Item> {
         keys.iter()
-            .map(|key| ((*key).to_owned(), json!({ "id": key })))
+            .map(|key| Item {
+                key: (*key).to_owned(),
+                item: json!({ "id": key }),
+            })
             .collect()
     }
 
@@ -260,8 +309,12 @@ mod tests {
         assert_eq!(items(json!({})), Ok(Vec::new()));
         assert_eq!(
             items(json!([{ "key": "1", "item": { "n": 1 } }])),
-            Ok(vec![("1".to_owned(), json!({ "n": 1 }))])
+            Ok(vec![Item {
+                key: "1".to_owned(),
+                item: json!({ "n": 1 })
+            }])
         );
         assert!(items(json!("x")).is_err());
+        assert!(items(json!([{"key":"a"}])).is_err());
     }
 }

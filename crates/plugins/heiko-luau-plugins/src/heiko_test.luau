@@ -1307,29 +1307,49 @@ function test.agent(spec)
 		fake.state[name] = fake.state[name] or {}
 		return heiko._parse_one(name, t, frame, fake.state[name])
 	end
-	function fake:poll(name, result)
-		trigger(name)
+	local function history(name)
 		local state = fake.state[name] or {}
 		fake.state[name] = state
 		local first = state.seen == nil
+		state.seen = state.seen or {}
+		return state.seen, first
+	end
+	local function trim(keys)
+		while #keys > heiko._POLL_KEYS do
+			table.remove(keys, 1)
+		end
+	end
+	function fake:notice(name, result)
+		local notice = heiko._poll_notice(agent, name, result)
+		if notice.key == nil then
+			return nil
+		end
+		local keys = history(name)
+		if table.find(keys, notice.key) then
+			return nil
+		end
+		table.insert(keys, notice.key)
+		trim(keys)
+		return notice.text
+	end
+	function fake:poll(name, result)
+		local items = heiko._poll_items(agent, name, result)
+		local keys, first = history(name)
 		local seen = {}
-		for _, key in ipairs(state.seen or {}) do
+		for _, key in ipairs(keys) do
 			seen[tostring(key)] = true
 		end
-		state.seen = state.seen or {}
 		local events = array({})
-		for _, found in ipairs(heiko._poll_items(agent, name, result)) do
+		for _, found in ipairs(items) do
 			if not seen[found.key] then
 				seen[found.key] = true
-				table.insert(state.seen, found.key)
+				table.insert(keys, found.key)
 				if not first then
 					table.insert(events, { id = name .. ":" .. found.key, data = found.item })
 				end
 			end
 		end
-		while #state.seen > heiko._POLL_KEYS do
-			table.remove(state.seen, 1)
-		end
+		trim(keys)
 		return events
 	end
 	return fake

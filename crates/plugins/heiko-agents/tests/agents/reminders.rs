@@ -39,9 +39,8 @@ fn morning_digest_still_accepts_work_after_restart() {
     assert_eq!(owner.queued, 1);
 }
 
-#[test]
-fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
-    let mut f = Fixture::with(QUIET);
+fn full_reminder_inbox() -> Fixture {
+    let f = Fixture::with(QUIET);
     let agent = f.id();
     for n in 0..MAX_SCHEDULED {
         block_on_io(f.agents.schedule(
@@ -53,6 +52,68 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
     f.clock.advance(60);
     f.tick();
     assert!(f.agent().scheduled.is_empty());
+    assert_eq!(f.agent().notices.len(), MAX_SCHEDULED);
+    f
+}
+
+#[test]
+fn a_notify_poll_waits_for_space_then_refreshes_its_own_slot() {
+    let f = full_reminder_inbox();
+    let agent = f.id();
+    let source = r#"
+return require("heiko").agent { triggers = {
+    reviews = {
+        poll = {tool="mcp__github__list_pull_requests"},
+        every = "15m",
+        notify = function(response) return response end,
+    },
+} }
+"#;
+    let version = block_on_io(
+        f.agents.registry().install(agent, common::program(source)),
+    )
+    .unwrap();
+    assert!(version.active(), "{version:?}");
+    let tool = "mcp__github__list_pull_requests";
+    let calls = || f.host.called.lock().unwrap().len();
+    f.host
+        .answer(tool, Ok(json!({"key":"one", "text":"One review"})));
+    f.tick();
+    f.clock.advance(900);
+    f.tick();
+    assert_eq!(calls(), 0);
+
+    let full = f.agent().notices;
+    block_on_io(f.agents.act(Act::Dismiss {
+        agent,
+        notice: full[0].id,
+    }))
+    .unwrap();
+    f.tick();
+    assert_eq!(calls(), 1);
+    let filled = f.agent().notices;
+    assert_eq!(filled.len(), MAX_SCHEDULED);
+    let review = filled.last().unwrap();
+    assert!(matches!(review.kind, NoticeKind::Reminder { .. }));
+    assert_eq!(review.text.as_str(), "One review");
+
+    f.host
+        .answer(tool, Ok(json!({"key":"two", "text":"Two reviews"})));
+    f.clock.advance(900);
+    f.tick();
+    assert_eq!(calls(), 2);
+    let refreshed = f.agent().notices;
+    assert_eq!(refreshed.len(), MAX_SCHEDULED);
+    assert_eq!(&refreshed[..MAX_SCHEDULED - 1], &full[1..]);
+    assert_eq!(refreshed.last().unwrap().text.as_str(), "Two reviews");
+    assert!(f.turns().is_empty());
+    assert_eq!(f.agent().queued, 0);
+}
+
+#[test]
+fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
+    let mut f = full_reminder_inbox();
+    let agent = f.id();
     for n in 0..22 {
         block_on_io(f.agents.notify(agent, &format!("note {n}"))).unwrap();
     }
@@ -102,7 +163,10 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
     .unwrap();
     f.tick();
     let repeat = f.agent();
-    assert_eq!(repeat.notices.last().unwrap().text.as_str(), "a-repeat, then");
+    assert_eq!(
+        repeat.notices.last().unwrap().text.as_str(),
+        "a-repeat, then"
+    );
     assert_eq!(repeat.scheduled[0].next, MONDAY_EIGHT + 60 + 4 * 900);
     f.clock.advance(870);
     f.tick();

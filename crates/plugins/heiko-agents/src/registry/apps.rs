@@ -408,6 +408,28 @@ impl Registry {
         Ok(app)
     }
 
+    pub(super) async fn has_app(
+        &self,
+        owner: AgentId,
+        id: &AppId,
+    ) -> anyhow::Result<bool> {
+        self.0.apps.read(owner, |apps| apps.contains_key(id)).await
+    }
+
+    /// Local checks see only the owner's records and the same date as the
+    /// UI. A check cannot load code, render a page or mutate an installation.
+    pub(crate) async fn poll_app(
+        &self,
+        owner: AgentId,
+        id: &AppId,
+    ) -> Result<Value, String> {
+        let clock = self.0.clock.as_ref();
+        self.0.apps.read(owner, |apps| apps.get(id)
+            .map(|app| json!({"data":app.data,"today":crate::clock::day(clock,clock.now())}))
+        ).await.map_err(|_|"Cannot read the app's records".to_owned())?
+            .ok_or_else(||format!("No app named {} in this workspace", id.as_str()))
+    }
+
     pub async fn read_app(
         &self,
         owner: AgentId,

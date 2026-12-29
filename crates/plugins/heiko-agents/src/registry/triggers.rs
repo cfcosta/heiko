@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use heiko_clock::{Clock, Interval, ScheduleCadence};
+use heiko_ui_plugin::agents::{TimerAction, apps::AppId};
 use serde::{Deserialize, Serialize};
 
 use super::Declaration;
@@ -13,6 +14,8 @@ use crate::{poll::Polled, resource::Watched, state::Kept, stream::Streamed};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum PollSource {
+    /// A read-only snapshot of an app in this agent's own workspace.
+    App(AppId),
     /// A tool call, with optional JSON arguments.
     Tool {
         name: String,
@@ -26,9 +29,10 @@ pub enum PollSource {
 /// be scheduled for polling or held in the poll cursor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Poll {
+pub struct Poll<A = TimerAction> {
     pub every: Interval,
     pub poll: PollSource,
+    pub action: A,
 }
 
 /// A stream declaration and the credentials to resolve when it opens.
@@ -61,7 +65,7 @@ pub enum Rule {
         command: String,
         hint: Option<String>,
     },
-    /// A tool or an HTTP request, every interval, once per new item.
+    /// Observe a source periodically to wake on items or post a notice.
     Poll(Poll),
     /// A stream it keeps open: server-sent events or a websocket. Its
     /// `parse` turns each frame into an event, or into nothing.
@@ -138,7 +142,7 @@ impl Kept {
                     let poll = previous
                         .polls
                         .remove(name)
-                        .filter(|p| &p.kind == poll)
+                        .filter(|p| p.matches(poll))
                         .unwrap_or_else(|| Polled::new(poll.clone()));
                     plan.polls.insert(name.clone(), poll);
                 }

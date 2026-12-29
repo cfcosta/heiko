@@ -200,7 +200,7 @@ function heiko.agent(spec: { [string]: any }): { [string]: any }
 		error("heiko.agent takes a table", 2)
 	end
 	if spec.name ~= nil or spec.description ~= nil then
-		error("an agent's name and description are in its heiko.toml", 2)
+		error("set the name and purpose in Agent settings, outside agent.luau", 2)
 	end
 	if spec.triggers ~= nil and type(spec.triggers) ~= "table" then
 		error("an agent's `triggers` is a table of triggers by name", 2)
@@ -1307,6 +1307,67 @@ local WEEKDAYS: { [string]: boolean } = table.freeze({
 
 local TRIGGER_KIND_KEYS: { string } = table.freeze({ "command", "stream", "mcp", "message" })
 
+local function poll_source(name: string, poll: any): { [string]: any }
+	local shape = `trigger \`{name}\`: choose one poll source, \`app\`, \`tool\` or \`http\``
+	if type(poll) ~= "table" then
+		error(shape, 0)
+	end
+	local source = if poll.app ~= nil then "app" elseif poll.tool ~= nil then "tool" else "http"
+	for field in pairs(poll) do
+		if field ~= source and not (source == "tool" and field == "args") then
+			error(`{shape}. Unexpected field \`{tostring(field)}\``, 0)
+		end
+	end
+	if source == "app" then
+		if type(poll.app) ~= "string" or #poll.app > 40 or not string.match(poll.app, "^[a-z][a-z0-9-]*$") then
+			error(`trigger \`{name}\`: an app id starts with a letter and uses up to 40 lowercase letters, digits or dashes`, 0)
+		end
+		return { app = poll.app }
+	end
+	if source == "tool" then
+		if type(poll.tool) ~= "string" or poll.tool == "" then
+			error(`trigger \`{name}\`: \`tool\` is a tool's name`, 0)
+		end
+		if poll.args ~= nil and type(poll.args) ~= "table" then
+			error(`trigger \`{name}\`: \`args\` is a table`, 0)
+		end
+		return { tool = { name = poll.tool, args = poll.args or {} } }
+	end
+	if poll.http == nil then
+		error(shape, 0)
+	end
+	if type(poll.http) ~= "table" or type(poll.http.url) ~= "string" then
+		error(`trigger \`{name}\`: \`http\` is a request, \`\{ url = ..., headers = ... \}\``, 0)
+	end
+	-- The whole request, secrets' markers and all: the host makes it.
+	return { http = poll.http }
+end
+
+local function describe_poll(name: string, trigger: { [string]: any }): { [string]: any }
+	local poll = poll_source(name, trigger.poll)
+	for field in pairs(trigger) do
+		if field ~= "poll" and field ~= "every" and field ~= "notify" and field ~= "items" and field ~= "key" then
+			error(`trigger \`{name}\`: a poll has no \`{tostring(field)}\``, 0)
+		end
+	end
+	if type(trigger.every) ~= "string" then
+		error(`trigger \`{name}\`: a poll needs \`every\``, 0)
+	end
+	if trigger.notify ~= nil then
+		if type(trigger.notify) ~= "function" or trigger.key ~= nil or trigger.items ~= nil then
+			error(`trigger \`{name}\`: use a \`notify\` function without \`items\` or \`key\``, 0)
+		end
+		return { kind = "poll", every = trigger.every, poll = poll, action = "notify" }
+	end
+	if type(trigger.key) ~= "string" and type(trigger.key) ~= "function" then
+		error(`trigger \`{name}\`: a poll needs \`key\`, a field or a function of an item`, 0)
+	end
+	if (trigger.items ~= nil or poll.app ~= nil) and type(trigger.items) ~= "function" then
+		error(`trigger \`{name}\`: \`items\` is a function of the poll's result`, 0)
+	end
+	return { kind = "poll", every = trigger.every, poll = poll, action = "wake" }
+end
+
 -- One trigger of an agent as the host reads it, or why it is not one.
 local function trigger_kind(name: string, trigger: any): { [string]: any }
 	if type(trigger) ~= "table" then
@@ -1329,37 +1390,10 @@ local function trigger_kind(name: string, trigger: any): { [string]: any }
 		)
 	end
 	if trigger.poll ~= nil then
-		local poll = trigger.poll
-		if type(poll) ~= "table" or (poll.tool == nil) == (poll.http == nil) then
-			error(`trigger \`{name}\`: \`poll\` is \`\{ tool = ..., args = ... \}\` or \`\{ http = \{ url = ... \} \}\``, 0)
-		end
-		if type(trigger.every) ~= "string" then
-			error(`trigger \`{name}\`: a poll needs \`every\``, 0)
-		end
-		if type(trigger.key) ~= "string" and type(trigger.key) ~= "function" then
-			error(`trigger \`{name}\`: a poll needs \`key\`, a field or a function of an item`, 0)
-		end
-		if trigger.items ~= nil and type(trigger.items) ~= "function" then
-			error(`trigger \`{name}\`: \`items\` is a function of the poll's result`, 0)
-		end
-		if poll.tool ~= nil then
-			if type(poll.tool) ~= "string" or poll.tool == "" then
-				error(`trigger \`{name}\`: \`tool\` is a tool's name`, 0)
-			end
-			if poll.args ~= nil and type(poll.args) ~= "table" then
-				error(`trigger \`{name}\`: \`args\` is a table`, 0)
-			end
-			return {
-				kind = "poll",
-				every = trigger.every,
-				poll = { tool = { name = poll.tool, args = poll.args or {} } },
-			}
-		end
-		if type(poll.http) ~= "table" or type(poll.http.url) ~= "string" then
-			error(`trigger \`{name}\`: \`http\` is a request, \`\{ url = ..., headers = ... \}\``, 0)
-		end
-		-- The whole request, secrets' markers and all: the host makes it.
-		return { kind = "poll", every = trigger.every, poll = { http = poll.http } }
+		return describe_poll(name, trigger)
+	end
+	if trigger.notify ~= nil then
+		error(`trigger \`{name}\`: \`notify\` requires a poll`, 0)
 	end
 	if trigger.stream ~= nil then
 		local stream = trigger.stream
@@ -1460,13 +1494,57 @@ local function poll_key(trigger: { [string]: any }, item: any): any
 	return item[key]
 end
 
--- What one result of the poll `name` holds, as the host reads it: each
--- item with its key, in order; an item without a key is left out.
-function heiko._poll_items(agent: { [string]: any }, name: string, result: any): { { key: string, item: any } }
+local function poll_trigger(agent: { [string]: any }, name: string): { [string]: any }
 	local triggers: { [string]: any } = agent.triggers or {}
 	local trigger = triggers[name]
 	if type(trigger) ~= "table" or trigger.poll == nil then
 		error(`the agent has no poll \`{tostring(name)}\``, 0)
+	end
+	describe_poll(name, trigger)
+	return trigger
+end
+
+-- A quiet observation has no key and consumes no space in the host's history.
+function heiko._poll_notice(agent: { [string]: any }, name: string, result: any): { key: string?, text: string? }
+	local trigger = poll_trigger(agent, name)
+	if trigger.notify == nil then
+		error(`trigger \`{name}\`: this poll has no \`notify\` function`, 0)
+	end
+	local notify: (any) -> ...any = trigger.notify
+	local values = table.pack(notify(result))
+	local notice = values[1]
+	local shape = `trigger \`{name}\`: \`notify\` returns nil or a single \`\{ key = ..., text = ... \}\``
+	if values.n > 1 then
+		error(shape, 0)
+	end
+	if notice == nil then
+		return {}
+	end
+	if type(notice) ~= "table" then
+		error(shape, 0)
+	end
+	for field in pairs(notice) do
+		if field ~= "key" and field ~= "text" then
+			error(shape, 0)
+		end
+	end
+	local key, text = rawget(notice, "key"), rawget(notice, "text")
+	if type(key) ~= "string" or #key > 256 or not utf8.len(key) or heiko.text.trim(key) == "" then
+		error(`trigger \`{name}\`: a notice needs a nonblank string key of up to 256 bytes`, 0)
+	end
+	local trimmed = if type(text) == "string" and utf8.len(text) then heiko.text.trim(text) else ""
+	if trimmed == "" or (utf8.len(trimmed) or math.huge) > 4000 then
+		error(`trigger \`{name}\`: a notice needs nonblank text of up to 4000 characters`, 0)
+	end
+	return { key = key, text = trimmed }
+end
+
+-- What one result of the poll `name` holds, as the host reads it: each
+-- item with its key, in order; an item without a key is left out.
+function heiko._poll_items(agent: { [string]: any }, name: string, result: any): { { key: string, item: any } }
+	local trigger = poll_trigger(agent, name)
+	if trigger.notify ~= nil then
+		error(`trigger \`{name}\`: use \`notice\` for a poll with \`notify\``, 0)
 	end
 	local items = result
 	if trigger.items ~= nil then

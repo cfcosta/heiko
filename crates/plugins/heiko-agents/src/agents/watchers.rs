@@ -212,9 +212,10 @@ impl Agents {
                     .map(|s| s.next),
             },
             Rule::Poll(poll) => {
-                let state = plan.polls.get(name).filter(|p| &p.kind == poll);
+                let state = plan.polls.get(name).filter(|p| p.matches(poll));
                 TriggerKind::Poll {
                     source: match &poll.poll {
+                        PollSource::App(app) => format!("{} app", app.as_str()),
                         PollSource::Tool { name, .. } => format!("tool {name}"),
                         PollSource::Http(_) => "HTTP request".into(),
                     },

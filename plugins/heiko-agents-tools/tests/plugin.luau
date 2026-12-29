@@ -5,6 +5,27 @@ local function agent_run(agents)
 	return t.run({ owner_name = "triage", agents = agents })
 end
 
+t.case("poll notices trim before counting characters and preserve the key", function()
+	local trigger = {
+		every = "15m",
+		poll = { app = "customers" },
+		notify = function(text)
+			return { key = " today ", text = text }
+		end,
+	}
+	local agent = { triggers = { followup = trigger } }
+	local function notice(text)
+		return heiko._poll_notice(agent, "followup", text)
+	end
+	local limit = string.rep("é", 4000)
+	t.equal(notice("\n\u{3000}" .. limit .. "\t "), { key = " today ", text = limit })
+	for _, invalid in { " \t\n", limit .. "x", "\255", false } do
+		local ok, why = pcall(notice, invalid)
+		t.equal(ok, false)
+		t.contains(tostring(why), "nonblank text")
+	end
+end)
+
 t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", function()
 	local run = agent_run({
 		ask = function()

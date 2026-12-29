@@ -351,6 +351,7 @@ mod tests {
             ),
             (
                 Rule::Poll(Poll {
+                    action: TimerAction::Wake,
                     every: "5m".parse().unwrap(),
                     poll: PollSource::Tool {
                         name: "list".into(),
@@ -358,20 +359,21 @@ mod tests {
                     },
                 }),
                 serde_json::json!({
-                    "kind": "poll",
+                    "kind": "poll", "action": "wake",
                     "every": "5m",
                     "poll": {"tool": {"name": "list", "args": { "limit": 10 }}},
                 }),
             ),
             (
                 Rule::Poll(Poll {
+                    action: TimerAction::Wake,
                     every: "5m".parse().unwrap(),
                     poll: PollSource::Http(
                         serde_json::json!({ "url": "https://example.com" }),
                     ),
                 }),
                 serde_json::json!({
-                    "kind": "poll",
+                    "kind": "poll", "action": "wake",
                     "every": "5m",
                     "poll": {"http": { "url": "https://example.com" }},
                 }),
@@ -388,11 +390,11 @@ mod tests {
             serde_json::json!({ "kind": "schedule" }),
             serde_json::json!({ "kind": "schedule", "cadence": "every", "every": "1h", "at": "09:00" }),
             serde_json::json!({ "kind": "schedule", "cadence": "every", "every": "1h", "days": ["Mon"] }),
-            serde_json::json!({ "kind": "poll", "every": "5m" }),
-            serde_json::json!({ "kind": "poll", "every": "1s", "poll":{"tool":{"name":"t"}} }),
-            serde_json::json!({ "kind": "poll", "every": "2m", "poll":{"tool":{"name":"t"},"http":{}} }),
+            serde_json::json!({ "kind": "poll", "action":"wake", "every": "5m" }),
+            serde_json::json!({ "kind": "poll", "action":"wake", "every": "1s", "poll":{"tool":{"name":"t"}} }),
+            serde_json::json!({ "kind": "poll", "action":"wake", "every": "2m", "poll":{"tool":{"name":"t"},"http":{}} }),
             serde_json::json!({
-                "kind": "poll",
+                "kind": "poll", "action":"wake",
                 "every": "5m",
                 "tool": "t",
                 "poll": {"http": { "url": "https://example.com" }},
