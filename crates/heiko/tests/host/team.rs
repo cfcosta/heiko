@@ -195,10 +195,19 @@ fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
     let choice = |host: &Host, agent| {
         let catalog = host.block_on(host.catalog());
         let repo = catalog.repo("tracker").unwrap();
-        repo.agent_access
+        let access = repo.agent_access.as_ref().unwrap();
+        access.change(&repo.id, agent, RepositoryPermission::Checkout, true)
+    };
+    let granted = |host: &Host, agent| {
+        let catalog = host.block_on(host.catalog());
+        catalog
+            .repo("tracker")
+            .unwrap()
+            .agent_access
             .as_ref()
             .unwrap()
-            .choice(&repo.id, &repo.name, agent)
+            .checkout_grant(agent)
+            .is_some()
     };
 
     let (milo, replacement, grant) = {
@@ -206,15 +215,8 @@ fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
         host.block_on(host.clone_from_forge("team/tracker"))
             .unwrap();
         let milo = register(&host, "milo");
-        let selected = choice(&host, milo);
-        assert!(!selected.granted);
-        let grant = RepositoryGrant {
-            permission: RepositoryPermission::Checkout,
-            agent: milo,
-            repo: selected.id,
-            version: selected.version,
-            allow: true,
-        };
+        assert!(!granted(&host, milo));
+        let grant = choice(&host, milo);
         assert!(
             host.block_on(host.set_agent_repository(RepositoryGrant {
                 agent: AgentId::allocate(),
@@ -224,7 +226,7 @@ fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
         );
         host.block_on(host.set_agent_repository(grant.clone()))
             .unwrap();
-        assert!(choice(&host, milo).granted);
+        assert!(granted(&host, milo));
 
         host.block_on(host.plugin_act(
             NAME,
@@ -232,14 +234,14 @@ fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
         ))
         .unwrap();
         let replacement = register(&host, "milo");
-        assert!(!choice(&host, replacement).granted);
+        assert!(!granted(&host, replacement));
         (milo, replacement, grant)
     };
 
     let (host, _events) = open();
-    assert!(choice(&host, milo).granted);
+    assert!(granted(&host, milo));
     let peer = choice(&host, replacement);
-    assert!(!peer.granted);
+    assert!(!granted(&host, replacement));
     // A pending click could still carry the last valid version before removal.
     let pending = RepositoryGrant {
         agent: replacement,
@@ -264,13 +266,13 @@ fn repository_grants_follow_agent_identity_until_the_checkout_is_removed() {
         .block_on(host.clone_from_forge("team/tracker"))
         .unwrap();
     assert_eq!(again.id, grant.repo);
-    assert!(!choice(&host, milo).granted);
+    assert!(!granted(&host, milo));
     assert_ne!(choice(&host, replacement).version, peer.version);
     for stale in [grant, pending] {
         assert!(host.block_on(host.set_agent_repository(stale)).is_err());
     }
-    assert!(!choice(&host, milo).granted);
-    assert!(!choice(&host, replacement).granted);
+    assert!(!granted(&host, milo));
+    assert!(!granted(&host, replacement));
 }
 
 fn assert_tools_succeeded(model: &ScriptedModel, expected: &str) {

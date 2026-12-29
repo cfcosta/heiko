@@ -71,20 +71,20 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			require_client_root(app)
 			app:assert_layout_clean()
 
-			-- All 4 row labels and captions from pane.rs are rendered.
+			-- Every preference explains its unit or effect.
 			t.equal(has_text(app, "Model", min_x), true, "Model label")
-			t.equal(has_text(app, "What its turns run on.", min_x), true, "Model caption")
+			t.equal(has_text(app, "The model this agent uses for new requests.", min_x), true, "Model caption")
 			t.equal(has_text(app, "Effort", min_x), true, "Effort label")
-			t.equal(has_text(app, "How hard each turn thinks.", min_x), true, "Effort caption")
-			t.equal(has_text(app, "Most it may use a day", min_x), true, "Daily cap label")
+			t.equal(has_text(app, "Higher effort gives the model more time to reason.", min_x), true, "Effort caption")
+			t.equal(has_text(app, "Daily token limit", min_x), true, "Daily cap label")
 			t.equal(
-				has_text(app, "At the cap it stops until tomorrow, or until you allow more.", min_x),
+				has_text(app, "At the limit, the agent pauses until tomorrow or until you allow more.", min_x),
 				true,
 				"Daily cap caption"
 			)
-			t.equal(has_text(app, "Gather events for", min_x), true, "Window label")
+			t.equal(has_text(app, "Group incoming events", min_x), true, "Window label")
 			t.equal(
-				has_text(app, "An event waits this long for others, so a burst is one turn.", min_x),
+				has_text(app, "Wait this long to handle related updates together.", min_x),
 				true,
 				"Window caption"
 			)
@@ -127,6 +127,12 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 	)
 end
 
+local function change_access(app, label)
+	local id = assert(ui.button_id(app, label), "missing permission " .. label)
+	app:scroll_into_view(id)
+	ui.click(app, id)
+end
+
 t.screen("client_agent_settings grants and revokes one agent's repository access", function(app)
 	app:desktop()
 	local agent = fixtures.actor("alpha")
@@ -158,19 +164,19 @@ t.screen("client_agent_settings grants and revokes one agent's repository access
 	app:assert_layout_clean()
 
 	t.equal(has_text(app, "Manage repositories", 244), true)
-	click_button(app, "acme/api", 244)
+	change_access(app, "acme/api · Local changes · Off")
 	t.equal(ui.events(app, "AgentRepository"), {
 		{ agent = agent, repo = "repo-1", permission = "checkout", version = initial, allow = true },
 	})
 
 	refresh(granted, { [agent] = "497c3364-985f-4b3c-ba19-96dc9afa2dd0" })
-	click_button(app, "✓ acme/api", 244)
+	change_access(app, "acme/api · Local changes · On")
 	t.equal(ui.events(app, "AgentRepository"), {
 		{ agent = agent, repo = "repo-1", permission = "checkout", version = granted, allow = false },
 	})
 
 	refresh("256a4251-5d53-4065-8cee-c76dde8bb53c", {})
-	t.equal(has_text(app, "✓ acme/api", 244), false)
+	t.equal(has_text(app, "acme/api · Local changes · Off", 244), true)
 	t.equal(has_text(app, "acme/api", 244), true)
 end)
 
@@ -180,7 +186,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		local min_x = mode == "desktop" and 244 or nil
 		local agent = fixtures.actor("alpha")
 		local settings = { model = "gpt-6-luna", effort = "low", daily_cap = 1000000, window_secs = 30 }
-		local function refresh(version, permission, forge_id)
+		local function refresh(version, permission, forge_id, another)
 			local grants = { checkout = { [agent] = "38e80a48-898b-4afe-93bb-eb249763348c" } }
 			if permission then
 				grants[permission] = { [agent] = "497c3364-985f-4b3c-ba19-96dc9afa2dd0" }
@@ -199,6 +205,17 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 					},
 				},
 			}
+			if another then
+				table.insert(update.Catalog.repos, {
+					id = "repo-2", name = "api-2", path = "/work/api-2",
+					origin = { forge = "github", remote = "other/api" },
+					agent_access = {
+						registration = "d885741d-dae9-495f-9f26-46923e1e923c",
+						version = another,
+						grants = {},
+					},
+				})
+			end
 			app:host_update(update)
 		end
 		local initial = "8b984bd1-2325-4f28-a310-d6c26507c4fc"
@@ -212,7 +229,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		t.equal(has_text(app, "acme/api", min_x), false)
 		t.equal(has_text(app, "Open pull requests", min_x), false)
 		t.equal(has_text(app, "Merge pull requests", min_x), false)
-		t.equal(has_text(app, "✓ api", min_x), true)
+		t.equal(has_text(app, "api · Local changes · On", min_x), true)
 		app:scroll_into_view(assert(ui.button_id(app, "Manage repositories", min_x)))
 		click_button(app, "Manage repositories", min_x)
 		app:assert_route("Repositories")
@@ -220,27 +237,39 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		app:open("page:heiko-agents/settings?owner=" .. fixtures.scope("alpha"))
 		refresh(initial)
 		app:assert_layout_clean()
-		t.equal(has_text(app, "Manage repositories", min_x), false)
+		t.equal(has_text(app, "Manage repositories", min_x), true)
+		t.equal(has_text(app, "acme/api", min_x), true)
+		t.equal(has_text(app, "Local name · api", min_x), true)
 		local function toggle(label, permission, version, allow)
-			t.equal(has_text(app, "✓ api", min_x), true)
-			app:scroll_into_view(assert(ui.button_id(app, label, min_x)))
-			click_button(app, label, min_x)
+			t.equal(has_text(app, "acme/api · Local changes · On", min_x), true)
+			change_access(app, "acme/api · " .. label .. (if allow then " · Off" else " · On"))
 			t.equal(ui.events(app, "AgentRepository"), {
 				{ agent = agent, repo = "repo-1", permission = permission, version = version, allow = allow },
 			})
 		end
 		for _, choice in {
-			{ "acme/api", "github_read" },
-			{ "Open PRs · acme/api", "github_publish" },
-			{ "Merge PRs · acme/api", "github_merge" },
+			{ "Read GitHub", "github_read" },
+			{ "Open pull requests", "github_publish" },
+			{ "Merge pull requests", "github_merge" },
 		} do
 			local label, permission = choice[1], choice[2]
+			t.equal(has_text(app, label, min_x), true)
 			toggle(label, permission, initial, true)
 			refresh(granted, permission)
-			toggle("✓ " .. label, permission, granted, false)
+			toggle(label, permission, granted, false)
 			refresh(initial)
-			t.equal(has_text(app, label, min_x), true)
+			t.equal(has_text(app, "acme/api · " .. label .. " · Off", min_x), true)
 		end
+
+		-- Two clones have the same short name. Choose the second without
+		-- granting anything to the first or trusting their display order.
+		refresh(initial, nil, nil, granted)
+		app:assert_layout_clean()
+		t.equal(has_text(app, "Local name · api-2", min_x), true)
+		change_access(app, "other/api · Local changes · Off")
+		t.equal(ui.events(app, "AgentRepository"), {
+			{ agent = agent, repo = "repo-2", permission = "checkout", version = granted, allow = true },
+		})
 	end)
 end
 

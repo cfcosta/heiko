@@ -268,10 +268,7 @@ impl Target {
 #[cfg(test)]
 mod tests {
     use heiko_testing::scripted::ScriptedModel;
-    use heiko_ui_plugin::agents::{
-        AgentId,
-        work::{RepositoryGrant, RepositoryPermission},
-    };
+    use heiko_ui_plugin::agents::{AgentId, work::RepositoryPermission};
 
     use super::*;
 
@@ -296,20 +293,13 @@ mod tests {
         let grant = |allow| {
             let mut catalog = host.catalog_state();
             let view = catalog.list.repo_by_id(&repo.id).unwrap().describe();
-            let choice = view
-                .agent_access
-                .unwrap()
-                .choice(&repo.id, &repo.name, profile.id);
-            catalog
-                .list
-                .grant(&RepositoryGrant {
-                    agent: profile.id,
-                    repo: repo.id.clone(),
-                    permission: RepositoryPermission::Checkout,
-                    version: choice.version,
-                    allow,
-                })
-                .unwrap();
+            let grant = view.agent_access.unwrap().change(
+                &repo.id,
+                profile.id,
+                RepositoryPermission::Checkout,
+                allow,
+            );
+            catalog.list.grant(&grant).unwrap();
         };
         host.block_on(async {
             let model = Agent::new(ScriptedModel::new().turn(|t| t.text("ok")));

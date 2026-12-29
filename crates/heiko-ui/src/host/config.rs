@@ -509,20 +509,9 @@ mod tests {
         let id = &view.id;
         let change = |list: &Repositories, permission, allow| {
             let repo = list.repo_by_id(id).unwrap();
-            let choice = repo.access().unwrap().permission_choice(
-                id,
-                "acme/core",
-                agent,
-                permission,
-            );
-            assert_ne!(choice.granted, allow);
-            RepositoryGrant {
-                agent,
-                repo: choice.id,
-                version: choice.version,
-                permission: choice.permission,
-                allow,
-            }
+            let access = repo.access().unwrap();
+            assert_ne!(access.grant(agent, permission).is_some(), allow);
+            access.change(id, agent, permission, allow)
         };
         let grant_id = |list: &Repositories, permission| {
             let repo = list.repo_by_id(id).unwrap();
@@ -615,18 +604,11 @@ mod tests {
         ] {
             let mut list = Repositories::default();
             let view = list.register(Path::new("core"), source).unwrap();
-            let repo = list.repo_by_id(&view.id).unwrap();
-            let access = repo.registration.as_ref().unwrap();
-            let version = access.choice(&view.id, &view.name, agent).version;
             let original = list.clone();
+            let repo = original.repo_by_id(&view.id).unwrap();
+            let access = repo.registration.as_ref().unwrap();
             for permission in GITHUB {
-                let forged = RepositoryGrant {
-                    agent,
-                    version,
-                    permission,
-                    repo: view.id.clone(),
-                    allow: true,
-                };
+                let forged = access.change(&view.id, agent, permission, true);
                 assert!(list.grant(&forged).is_err());
                 // Even a grant injected into the stored map cannot change
                 // the origin of an existing checkout.

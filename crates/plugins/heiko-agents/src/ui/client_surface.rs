@@ -2,24 +2,22 @@
 
 use std::collections::BTreeSet;
 
-use heiko_ui_plugin::{
-    agents::work::{RepositoryChoice, RepositoryGrant, RepositoryPermission},
-    client_surface::{
-        ClientActionHost,
-        ClientSurface,
-        ClientSurfaceExt,
-        ClientSurfaceHost,
-        ClientSurfaceOutput,
-        InputKind,
-        InputSlot,
-        OperationId,
-        PluginActionFinished,
-        SurfaceRoute,
-        canonical_digest as digest,
-        display_capped as display,
-        plugin_input_key,
-        str_field,
-    },
+use heiko_ui_plugin::client_surface::{
+    AgentRepository,
+    ClientActionHost,
+    ClientSurface,
+    ClientSurfaceExt,
+    ClientSurfaceHost,
+    ClientSurfaceOutput,
+    InputKind,
+    InputSlot,
+    OperationId,
+    PluginActionFinished,
+    SurfaceRoute,
+    canonical_digest as digest,
+    display_capped as display,
+    plugin_input_key,
+    str_field,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -38,18 +36,13 @@ const CAPS: [u64; 5] = [250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
 const WINDOWS: [(u64, &str); 4] =
     [(10, "10 s"), (30, "30 s"), (60, "1 min"), (300, "5 min")];
 
-enum Change {
-    Preference(Setting),
-    Repository(RepositoryGrant),
-}
-
 #[derive(Serialize)]
 struct Choice {
     id: String,
     label: String,
     active: bool,
     #[serde(skip)]
-    change: Change,
+    change: Setting,
 }
 
 #[derive(Serialize)]
@@ -58,73 +51,6 @@ struct Row {
     label: &'static str,
     caption: &'static str,
     choices: Vec<Choice>,
-}
-
-fn repositories(
-    agent: AgentId,
-    options: Vec<RepositoryChoice>,
-) -> impl Iterator<Item = Row> {
-    let mut checkouts = Row {
-        field: "repositories",
-        label: "Repositories",
-        caption: "Choose where this agent can start new local changes. Existing changes keep their checkout.",
-        choices: Vec::new(),
-    };
-    let mut github = Row {
-        field: "github",
-        label: "GitHub",
-        caption: "Allow read-only access to issues and pull requests on GitHub.",
-        choices: Vec::new(),
-    };
-    let mut publish = Row {
-        field: "github",
-        label: "Open pull requests",
-        caption: "This agent can push its own changes to GitHub and open pull requests without asking you. Requires local access under Repositories.",
-        choices: Vec::new(),
-    };
-    let mut merge = Row {
-        field: "github",
-        label: "Merge pull requests",
-        caption: "Once its own pull requests are reviewed and ready, this agent can merge them without asking you. Requires local access under Repositories.",
-        choices: Vec::new(),
-    };
-    for repo in options {
-        let id = digest(("repository", agent, &repo));
-        let (row, label) = match repo.permission {
-            RepositoryPermission::Checkout => (&mut checkouts, repo.name),
-            RepositoryPermission::GithubRead => (&mut github, repo.name),
-            RepositoryPermission::GithubPublish => {
-                (&mut publish, format!("Open PRs · {}", repo.name))
-            }
-            RepositoryPermission::GithubMerge => {
-                (&mut merge, format!("Merge PRs · {}", repo.name))
-            }
-        };
-        row.choices.push(Choice {
-            id,
-            label,
-            active: repo.granted,
-            change: Change::Repository(RepositoryGrant {
-                agent,
-                repo: repo.id,
-                version: repo.version,
-                permission: repo.permission,
-                allow: !repo.granted,
-            }),
-        });
-    }
-    if github.choices.is_empty() {
-        github.caption = "Choose Add a repository and clone from GitHub. Return here to grant read access to issues and pull requests.";
-    }
-    let populated = |row: Row| (!row.choices.is_empty()).then_some(row);
-    [
-        populated(checkouts),
-        Some(github),
-        populated(publish),
-        populated(merge),
-    ]
-    .into_iter()
-    .flatten()
 }
 
 const CREATE: &str = "registration";
@@ -186,7 +112,10 @@ impl Registration {
 
 enum Target {
     New(Registration),
-    Agent(AgentId),
+    Agent {
+        id: AgentId,
+        repositories: Vec<AgentRepository>,
+    },
     Defaults(Settings),
 }
 
@@ -217,7 +146,10 @@ impl Page {
             Some(owner) => {
                 let agent = data.owner(owner.parse().ok()?)?;
                 (
-                    Target::Agent(agent.id),
+                    Target::Agent {
+                        id: agent.id,
+                        repositories: host.agent_repositories(agent.id),
+                    },
                     agent.name.clone(),
                     agent.settings.clone(),
                 )
@@ -251,22 +183,22 @@ impl Page {
         // record, so they must also refer to the same settings revision.
         let scope = match &target {
             Target::New(_) => NEW.into(),
-            Target::Agent(id) => id.to_string(),
+            Target::Agent { id, .. } => id.to_string(),
             Target::Defaults(defaults) => digest(defaults),
         };
         let choice = |change: Setting, label: String, active: bool| Choice {
             id: digest((&scope, &change)),
-            change: Change::Preference(change),
+            change,
             label,
             active,
         };
         let model = stored.model.unwrap_or_else(|| data.default_model());
         let mut seen = BTreeSet::new();
-        let mut rows = vec![
+        let rows = vec![
             Row {
                 field: "model",
                 label: "Model",
-                caption: "What its turns run on.",
+                caption: "The model this agent uses for new requests.",
                 choices: data
                     .available_models()
                     .into_iter()
@@ -281,7 +213,7 @@ impl Page {
             Row {
                 field: "effort",
                 label: "Effort",
-                caption: "How hard each turn thinks.",
+                caption: "Higher effort gives the model more time to reason.",
                 choices: [
                     ReasoningEffort::Low,
                     ReasoningEffort::Medium,
@@ -299,8 +231,8 @@ impl Page {
             },
             Row {
                 field: "daily_cap",
-                label: "Most it may use a day",
-                caption: "At the cap it stops until tomorrow, or until you allow more.",
+                label: "Daily token limit",
+                caption: "At the limit, the agent pauses until tomorrow or until you allow more.",
                 choices: CAPS
                     .into_iter()
                     .map(|cap| {
@@ -314,8 +246,8 @@ impl Page {
             },
             Row {
                 field: "window_secs",
-                label: "Gather events for",
-                caption: "An event waits this long for others, so a burst is one turn.",
+                label: "Group incoming events",
+                caption: "Wait this long to handle related updates together.",
                 choices: WINDOWS
                     .into_iter()
                     .map(|(s, label)| {
@@ -328,9 +260,6 @@ impl Page {
                     .collect(),
             },
         ];
-        if let Target::Agent(agent) = &target {
-            rows.extend(repositories(*agent, host.agent_repositories(*agent)));
-        }
         Some(Self {
             target,
             title,
@@ -345,17 +274,23 @@ impl Page {
             .flat_map(|row| row.choices)
             .find(|choice| choice.id == id)
         else {
+            if let Target::Agent { repositories, .. } = self.target
+                && let Some(grant) =
+                    repositories.into_iter().find_map(|repo| repo.select(id))
+            {
+                host.set_agent_repository(grant);
+            }
             return;
         };
-        match (self.target, selected.change) {
-            (_, Change::Repository(grant)) => host.set_agent_repository(grant),
-            (Target::New(mut form), Change::Preference(change)) => {
+        let change = selected.change;
+        match self.target {
+            Target::New(mut form) => {
                 change.apply(&mut form.settings);
                 form.update(host);
             }
-            (Target::Agent(agent), Change::Preference(change)) => host
+            Target::Agent { id: agent, .. } => host
                 .emit_plugin_act(NAME, json!(Act::Configure { agent, change })),
-            (Target::Defaults(mut settings), Change::Preference(change)) => {
+            Target::Defaults(mut settings) => {
                 change.apply(&mut settings);
                 host.emit_plugin_settings(NAME, json!(settings));
             }
@@ -384,7 +319,10 @@ impl ClientSurface for AgentSettingsSurface {
             "rows":page.rows,
         });
         let mut slots = Vec::new();
-        if let Target::Agent(id) = &page.target
+        if let Target::Agent { repositories, .. } = &page.target {
+            view["repositories"] = json!(repositories);
+        }
+        if let Target::Agent { id, .. } = &page.target
             && host.agent_folder_available()
         {
             view["folder"] = json!(digest(id));
@@ -460,7 +398,7 @@ impl ClientSurface for AgentSettingsSurface {
             return true;
         }
         if kind == "agent_open_folder" {
-            if let Target::Agent(id) = page.target
+            if let Target::Agent { id, .. } = page.target
                 && host.agent_folder_available()
                 && payload["token"] == digest(id)
             {
@@ -548,77 +486,5 @@ impl ClientSurface for AgentSettingsSurface {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use heiko_ui_plugin::{RepoId, host::RequestId};
-
-    use super::*;
-
-    #[test]
-    fn repository_choices_bind_the_owner_listing_and_current_permission() {
-        let agent = AgentId::allocate();
-        let hint = repositories(agent, vec![]).next().unwrap();
-        assert_eq!(hint.field, "github");
-        assert!(hint.choices.is_empty());
-        let original = RepositoryChoice {
-            permission: RepositoryPermission::Checkout,
-            id: RepoId("first".into()),
-            name: "tracker".into(),
-            granted: false,
-            version: RequestId::fresh(),
-        };
-        let choice = |owner, repo| {
-            repositories(owner, vec![repo])
-                .next()
-                .unwrap()
-                .choices
-                .pop()
-                .unwrap()
-        };
-        let first = choice(agent, original.clone());
-        assert_eq!(
-            json!(first),
-            json!({"id":first.id,"label":"tracker","active":false})
-        );
-        let Change::Repository(grant) = first.change else {
-            panic!("expected a repository grant");
-        };
-        assert_eq!(grant.agent, agent);
-        assert_eq!(grant.repo, original.id);
-        assert_eq!(grant.version, original.version);
-        assert!(grant.allow);
-        assert_eq!(grant.permission, RepositoryPermission::Checkout);
-        let github = choice(
-            agent,
-            RepositoryChoice {
-                permission: RepositoryPermission::GithubRead,
-                ..original.clone()
-            },
-        );
-        assert_ne!(first.id, github.id);
-        assert!(
-            matches!(github.change, Change::Repository(g) if g.permission == RepositoryPermission::GithubRead)
-        );
-
-        assert_ne!(first.id, choice(AgentId::allocate(), original.clone()).id);
-        let mut other = original.clone();
-        other.id = RepoId("replacement".into());
-        assert_ne!(first.id, choice(agent, other).id);
-        let mut newer = original.clone();
-        newer.version = RequestId::fresh();
-        assert_ne!(first.id, choice(agent, newer).id);
-        let revoke = choice(
-            agent,
-            RepositoryChoice {
-                granted: true,
-                ..original
-            },
-        );
-        assert_ne!(first.id, revoke.id);
-        assert!(revoke.active);
-        assert!(matches!(revoke.change, Change::Repository(g) if !g.allow));
     }
 }

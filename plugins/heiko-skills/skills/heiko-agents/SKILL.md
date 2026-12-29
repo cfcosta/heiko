@@ -16,7 +16,7 @@ Only your Inbox can start a checkout. In a direct chat, ask the person to send t
 For a requested code change in your Inbox, use Codemode.
 
 1. Find matching work with `issue_ready` and check its scope with `issue_show({id = issueId})`. It must be ready, unblocked and have no runs. For new work, use `issue_create` with a title, description and criteria. Read the `.issue` field of the result and keep its `id`. The Inbox has no `issue_open` tool.
-2. Match the requested repository by name in `tools.agent_repositories({}).repositories`. If the target is unclear, ask which repository. If missing, ask the person to grant it in Agent settings.
+2. Match the requested repository by name in `tools.agent_repositories({}).repositories`. If the target is unclear, ask which repository. If missing, ask the person to turn on **Local changes** for that repository under **Agent settings → Repositories**.
 3. Use the matched entry's exact ID in `tools.agent_change({issue = issue.id, repository = repo.id})`.
 
 The result identifies the run, issue and repository. Each issue can start one change. Retry with the same two IDs to recover the same run. The checkout is a separate session under your name. It can edit files and commit locally, with no shell, automatic push or implicit credentials.
@@ -130,7 +130,7 @@ Include the example’s `tests/follow-ups.luau`, then save, test and publish. Ch
 
 ## Follow a GitHub pull request or issue
 
-In your Inbox, use the exact repository name from `tools.agent_repositories({}).github`. If it is missing, ask the person to grant GitHub read access for an existing clone in Agent settings → GitHub. This grant is separate from local checkout access.
+In your Inbox, use the exact repository name from `tools.agent_repositories({}).github`. If it is missing, ask the person to turn on **Read GitHub** for the clone under **Agent settings → Repositories**. This grant is separate from local checkout access.
 
 Load `tools.skill_example({name = "heiko-agents", example = "pr-checks"})`. Set the repository and PR number in `programs/pr-checks.luau` and merge its trigger and tests into your program. Every 15 minutes it checks one open PR and sends a notice once per commit and outcome (passed or failed), without waking you. Remove the trigger when tracking ends.
 

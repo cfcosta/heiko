@@ -3,7 +3,6 @@ use heiko_ui_plugin::agents::work::{
     Checkout,
     CheckoutResult,
     CheckoutStatus,
-    RepositoryGrant,
     RepositoryPermission,
 };
 
@@ -40,13 +39,12 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
         let catalog = host.block_on(host.catalog());
         let repo = catalog.repo(REPO).unwrap();
         let access = repo.agent_access.as_ref().unwrap();
-        host.block_on(host.set_agent_repository(RepositoryGrant {
-            permission: RepositoryPermission::Checkout,
-            agent: milo,
-            repo: repo.id.clone(),
-            allow: true,
-            version: access.choice(&repo.id, &repo.name, milo).version,
-        }))
+        host.block_on(host.set_agent_repository(access.change(
+            &repo.id,
+            milo,
+            RepositoryPermission::Checkout,
+            true,
+        )))
         .unwrap();
         let (host, channels) = host.drive(events);
         say(&host, milo, "Start a report");
@@ -171,11 +169,12 @@ fn a_known_repository_id_grants_nothing_to_an_inbox_or_direct_chat() {
     let milo = register(&host, "milo");
     let catalog = host.block_on(host.catalog());
     let repo = catalog.repo(REPO).unwrap();
-    let selected = repo
-        .agent_access
-        .as_ref()
-        .unwrap()
-        .choice(&repo.id, &repo.name, milo);
+    let selected = repo.agent_access.as_ref().unwrap().change(
+        &repo.id,
+        milo,
+        RepositoryPermission::Checkout,
+        true,
+    );
     let model = model
         .turn(|t| t.tool_call("codemode", json!({"code":format!(r#"
             assert(#tools.agent_repositories({{}}).repositories == 0)
@@ -196,14 +195,7 @@ fn a_known_repository_id_grants_nothing_to_an_inbox_or_direct_chat() {
     let inbox = host.block_on(host.history()).unwrap().remove(0).id;
     wait_until_done(&host, &inbox);
     assert_tools_succeeded(&model, "needs a grant");
-    host.block_on(host.set_agent_repository(RepositoryGrant {
-        permission: RepositoryPermission::Checkout,
-        agent: milo,
-        repo: selected.id,
-        version: selected.version,
-        allow: true,
-    }))
-    .unwrap();
+    host.block_on(host.set_agent_repository(selected)).unwrap();
     let direct = host
         .block_on(host.start_as(
             "Look around",

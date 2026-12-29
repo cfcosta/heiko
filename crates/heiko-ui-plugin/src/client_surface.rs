@@ -17,6 +17,9 @@ use heiko_ui_data::theme::ToolKind;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+mod repositories;
+pub use repositories::AgentRepository;
+
 pub use crate::view_types::{ToolCard, ToolState};
 use crate::{OwnerId, PluginValue, step::Step};
 
@@ -327,7 +330,7 @@ pub trait ClientSurfaceHost {
     fn agent_repositories(
         &self,
         _agent: crate::agents::AgentId,
-    ) -> Vec<crate::agents::work::RepositoryChoice> {
+    ) -> Vec<AgentRepository> {
         Vec::new()
     }
     fn agent_folder_available(&self) -> bool {

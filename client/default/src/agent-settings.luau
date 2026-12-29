@@ -4,14 +4,21 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-type Field = "model" | "effort" | "daily_cap" | "window_secs" | "repositories" | "github"
+type Field = "model" | "effort" | "daily_cap" | "window_secs"
 type Choice = { id: string, label: string, active: boolean }
 type Row = { field: Field, label: string, caption: string, choices: { Choice } }
+type Toggle = { id: string, active: boolean }
+type Repository = {
+	name: string,
+	checkout: Toggle,
+	github: { remote: string, read: Toggle, publish: Toggle, merge: Toggle }?,
+}
 type Creation = { pending: true }
 	| { pending: nil, error: string?, options_open: boolean, servers: { { name: string, granted: boolean } } }
 type View = {
 	title: string,
 	rows: { Row },
+	repositories: { Repository }?,
 	folder: string?,
 	folder_error: string?,
 	creation: Creation?,
@@ -30,33 +37,52 @@ local function render_choice(field: Field, choice: Choice): heiko.Piece
 end
 
 local function render_choices(row: Row): heiko.Piece
-	if row.field == "github" and #row.choices == 0 then
-		return kit.button("Manage repositories", kit.dispatch({ kind = "navigate", route = "repositories" }), "agent-github-repos", "secondary")
-	end
 	local buttons: { heiko.Piece } = {}
 	for _, choice in row.choices do
 		table.insert(buttons, render_choice(row.field, choice))
 	end
 
-	if row.field == "model" or row.field == "repositories" or row.field == "github" then
+	if row.field == "model" then
 		return kit.stack(buttons, "small")
 	end
 	return kit.row(buttons, "small")
 end
 
 local function render_row(row: Row): heiko.Piece
-	if row.field == "repositories" or row.field == "github" then
-		return kit.stack({
-			kit.body(row.label),
-			kit.caption(row.caption, "neutral"),
-			render_choices(row),
-		}, "small")
-	end
 	return kit.stack({
 		kit.body(row.label),
 		render_choices(row),
 		kit.caption(row.caption, "neutral"),
 	}, "small")
+end
+
+local function render_repository(repo: Repository): heiko.Piece
+	local github = repo.github
+	local name = if github then github.remote else repo.name
+	local items = { kit.body(name) }
+	if github and repo.name ~= name then
+		table.insert(items, kit.caption("Local name · " .. repo.name))
+	end
+	local function permission(key: string, toggle: Toggle, title: string, description: string)
+		local state = if toggle.active then "On" else "Off"
+		local action = { kind = "agent_settings_select", choice_id = toggle.id }
+		local button = ui.button(state, action, "agent-access-" .. key .. "-" .. toggle.id)
+		table.insert(items, kit.setting_row({
+			title = title,
+			description = description,
+			control = ui.style(button, {
+				selected = toggle.active,
+				accessible_name = name .. " · " .. title .. " · " .. state,
+			}),
+		}))
+	end
+	permission("checkout", repo.checkout, "Local changes", "Start new changes in this checkout. Existing sessions keep access.")
+	if github then
+		permission("github_read", github.read, "Read GitHub", "Read issues, pull requests and checks.")
+		permission("github_publish", github.publish, "Open pull requests", "Push this agent’s own changes and open PRs without asking again.")
+		permission("github_merge", github.merge, "Merge pull requests", "Squash this agent’s own PRs after approval and passing checks.")
+	end
+	return kit.card(items, "normal")
 end
 
 local function render(
@@ -130,7 +156,23 @@ local function render(
 	for _, row in data.rows do
 		table.insert(items, render_row(row))
 	end
-	return ui.with_header(kit.heading(data.title), kit.stack(items, "normal"))
+	if data.repositories then
+		table.insert(items, kit.heading("Repositories"))
+		local has_github = false
+		for _, repo in data.repositories do
+			has_github = has_github or repo.github ~= nil
+		end
+		if has_github then
+			table.insert(items, kit.caption("Changes apply immediately. Opening and merging PRs also require the original local access."))
+		else
+			table.insert(items, kit.caption("Clone a repository from GitHub to enable access to issues and pull requests."))
+		end
+		for _, repo in data.repositories do
+			table.insert(items, render_repository(repo))
+		end
+		table.insert(items, kit.button("Manage repositories", kit.dispatch({ kind = "navigate", route = "repositories" }), "agent-github-repos", "secondary"))
+	end
+	return ui.with_header(kit.heading(data.title), ui.style(ui.stack(items), { spacing = "normal", max_width = 720 }))
 end
 
 return table.freeze({ render = render })

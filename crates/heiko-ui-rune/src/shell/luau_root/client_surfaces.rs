@@ -252,34 +252,22 @@ impl ClientSurfaceHost for RuneShellState {
     fn agent_repositories(
         &self,
         agent: heiko_ui_plugin::agents::AgentId,
-    ) -> Vec<heiko_ui_plugin::agents::work::RepositoryChoice> {
-        use heiko_ui_plugin::agents::work::RepositoryPermission;
-
+    ) -> Vec<heiko_ui_plugin::client_surface::AgentRepository> {
+        use heiko_ui_plugin::client_surface::AgentRepository;
         self.with_workspace(|ws| {
-            let mut choices = Vec::new();
-            for repo in ws.synced.catalog.listed() {
-                let Some(access) = &repo.agent_access else {
-                    continue;
-                };
-                choices.push(access.choice(&repo.id, &repo.name, agent));
-                if let Some(remote) =
-                    repo.origin.as_ref().and_then(|origin| origin.github())
-                {
-                    for permission in [
-                        RepositoryPermission::GithubRead,
-                        RepositoryPermission::GithubPublish,
-                        RepositoryPermission::GithubMerge,
-                    ] {
-                        choices.push(access.permission_choice(
-                            &repo.id,
-                            remote.as_str(),
-                            agent,
-                            permission,
-                        ));
-                    }
-                }
-            }
-            choices
+            ws.synced
+                .catalog
+                .listed()
+                .filter_map(|repo| {
+                    Some(AgentRepository::new(
+                        agent,
+                        &repo.id,
+                        &repo.name,
+                        repo.agent_access.as_ref()?,
+                        repo.origin.as_ref().and_then(|origin| origin.github()),
+                    ))
+                })
+                .collect()
         })
     }
 

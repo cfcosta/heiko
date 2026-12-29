@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 use heiko_ui_plugin::{
     agents::{
         github::{Caller, Kind, Read},
-        work::{RepositoryGrant, RepositoryPermission},
+        work::RepositoryPermission,
     },
     forge::{Checks, Forge, OpenPull, PullState, ReviewDecision},
 };
@@ -40,15 +40,9 @@ fn set_grant(
         .agent_access
         .as_ref()
         .unwrap();
-    let choice =
-        access.permission_choice(&repo.id, REPO_NAME, agent, permission);
-    host.block_on(host.set_agent_repository(RepositoryGrant {
-        permission,
-        agent,
-        repo: repo.id.clone(),
-        allow,
-        version: choice.version,
-    }))
+    host.block_on(host.set_agent_repository(
+        access.change(&repo.id, agent, permission, allow),
+    ))
     .unwrap();
 }
 

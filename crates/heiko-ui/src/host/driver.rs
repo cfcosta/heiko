@@ -1383,10 +1383,7 @@ mod tests {
 
     #[test]
     fn delayed_repository_removal_cannot_retire_a_new_registration() {
-        use heiko_ui_plugin::agents::{
-            AgentId,
-            work::{RepositoryGrant, RepositoryPermission},
-        };
+        use heiko_ui_plugin::agents::{AgentId, work::RepositoryPermission};
 
         use crate::host::config::RepoSource;
 
@@ -1418,17 +1415,13 @@ mod tests {
         let agent = AgentId::allocate();
         let access = second.agent_access.unwrap();
         assert_ne!(access.registration, scope.registration);
-        let choice = access.choice(&second.id, &second.name, agent);
-        host.catalog_state()
-            .list
-            .grant(&RepositoryGrant {
-                permission: RepositoryPermission::Checkout,
-                agent,
-                repo: second.id.clone(),
-                version: choice.version,
-                allow: true,
-            })
-            .unwrap();
+        let grant = access.change(
+            &second.id,
+            agent,
+            RepositoryPermission::Checkout,
+            true,
+        );
+        host.catalog_state().list.grant(&grant).unwrap();
         assert!(block_on(&host, pending.perform()).is_err());
 
         let (out, mut rx) = out_channel(&host);

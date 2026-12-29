@@ -85,16 +85,6 @@ pub enum RepositoryPermission {
     GithubMerge,
 }
 
-/// A client may act on one repository as it appeared in Agent settings.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct RepositoryChoice {
-    pub permission: RepositoryPermission,
-    pub id: RepoId,
-    pub name: String,
-    pub granted: bool,
-    pub version: RequestId,
-}
-
 /// A person's explicit choice. This command is absent from the model API.
 #[derive(
     Debug, Clone, PartialEq, Eq, Serialize, minicbor::Encode, minicbor::Decode,
@@ -197,42 +187,20 @@ impl RepositoryAccess {
         self.grant(agent, RepositoryPermission::GithubRead)
     }
 
-    pub fn choice(
+    /// Capture the requested change against this exact listing.
+    pub fn change(
         &self,
-        id: &RepoId,
-        name: &str,
-        agent: AgentId,
-    ) -> RepositoryChoice {
-        self.permission_choice(id, name, agent, RepositoryPermission::Checkout)
-    }
-
-    pub fn github_choice(
-        &self,
-        id: &RepoId,
-        remote: &str,
-        agent: AgentId,
-    ) -> RepositoryChoice {
-        self.permission_choice(
-            id,
-            remote,
-            agent,
-            RepositoryPermission::GithubRead,
-        )
-    }
-
-    pub fn permission_choice(
-        &self,
-        id: &RepoId,
-        name: &str,
+        repo: &RepoId,
         agent: AgentId,
         permission: RepositoryPermission,
-    ) -> RepositoryChoice {
-        RepositoryChoice {
-            permission,
-            id: id.clone(),
-            name: name.to_owned(),
-            granted: self.grant(agent, permission).is_some(),
+        allow: bool,
+    ) -> RepositoryGrant {
+        RepositoryGrant {
+            agent,
+            repo: repo.clone(),
             version: self.version,
+            permission,
+            allow,
         }
     }
 

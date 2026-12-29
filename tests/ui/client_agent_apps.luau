@@ -96,7 +96,7 @@ for _, mode in { "desktop", "phone" } do
 		app:assert_layout_clean()
 		ui.click_button(app, "Agent settings")
 		t.equal(app:active_owner(), f.scope("beta"))
-		app:assert_text("Most it may use a day")
+		app:assert_text("Daily token limit")
 	end)
 
 	t.screen("client_agent_apps " .. mode .. " keeps unsent notes with the right record", function(app)

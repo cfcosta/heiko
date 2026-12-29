@@ -11,10 +11,7 @@ use heiko_ai::{
     chatgpt::{AccountStatus, ChatGpt, PlanUsage, Store},
     client::OpenAi,
 };
-use heiko_ui_plugin::{
-    agents::work::{RepositoryGrant, RepositoryPermission},
-    vcs::Repository,
-};
+use heiko_ui_plugin::{agents::work::RepositoryPermission, vcs::Repository};
 use heiko_ui_state::view::{Item, RunStatus};
 use serde_json::json;
 
@@ -83,13 +80,12 @@ fn milo_commits_a_requested_change_and_reports_back_to_the_inbox() {
     let catalog = host.block_on(host.catalog());
     let repo = catalog.repo(REPO).unwrap();
     let access = repo.agent_access.as_ref().unwrap();
-    host.block_on(host.set_agent_repository(RepositoryGrant {
-        permission: RepositoryPermission::Checkout,
-        agent: milo,
-        repo: repo.id.clone(),
-        version: access.choice(&repo.id, &repo.name, milo).version,
-        allow: true,
-    }))
+    host.block_on(host.set_agent_repository(access.change(
+        &repo.id,
+        milo,
+        RepositoryPermission::Checkout,
+        true,
+    )))
     .unwrap();
     let (host, channels) = host.drive(events);
     let _stop = channels.closed.clone().drop_guard();

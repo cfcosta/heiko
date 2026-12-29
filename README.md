@@ -124,8 +124,8 @@ The [agent guide](plugins/heiko-skills/skills/heiko-agents/SKILL.md)
 covers memory, private skills, schedules and trigger programs.
 
 For [repository work](docs/reference/vcs.md#requesting-a-code-change),
-add a repository, select it in Milo’s **Agent settings → Repositories**
-and send the code request to Milo’s Inbox. Each change gets its own
+turn on **Local changes** for that repository in Milo’s **Agent settings
+→ Repositories**. Send the code request to Milo’s Inbox. Each change gets its own
 checkout. Milo reports the result in the Inbox. On a **Ready for review**
 proposal, choose **Review** to inspect the change before deciding whether
 to publish. You can also open the run from its local issue.
@@ -138,8 +138,8 @@ Milo can then act on its own change without asking again. A squash merge
 requires approval of the published commit. Any checks must pass.
 
 For [GitHub updates](docs/reference/vcs.md#following-a-github-issue-or-pull-request),
-grant a GitHub clone separately under **Agent settings → GitHub**. Ask
-Milo to “Use the PR checks example to follow PR #42 in acme/widgets
+enable **Read GitHub** for a clone under **Agent settings → Repositories**.
+Ask Milo to “Use the PR checks example to follow PR #42 in acme/widgets
 every 15 minutes. Notify me when checks pass or fail.” The
 [program](plugins/heiko-skills/skills/heiko-agents/examples/pr-checks/)
 handles each check without a model or a checkout session. See **Triggers

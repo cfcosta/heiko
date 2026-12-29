@@ -13,8 +13,10 @@ that repository. Reopening the run keeps the same checkout. To work in
 another repository, start a new run.
 
 To let an agent start changes from its Inbox, create the agent and open
-**Agent settings → Repositories**. Select each repository you want it
-to use. None are selected by default. Choosing a checkout for one run
+**Agent settings → Repositories**. Turn on **Local changes** for each
+repository you want the agent to use. All permissions start off. The
+local name appears with the GitHub name so you can distinguish clones
+like `acme/api` and `other/api`. Choosing a checkout for one run
 leaves these grants unchanged. Revoking a grant affects new changes.
 Existing sessions keep their checkout. Removing a registration clears
 its grants, so adding the folder again requires fresh permission.
@@ -97,7 +99,7 @@ The agent can act without asking again.
   checks or commit statuses block the merge.
 
 Both actions require the agent’s own local issue started with `agent_change`
-and the original **Repositories** grant. Revoking and restoring that grant
+and the original **Local changes** grant. Revoking and restoring that grant
 leaves the older change under your control in **Review**. The same applies
 to work you started with **Set up run**. Stopping the turn or revoking a
 permission blocks the next write. A request already sent can still finish.
@@ -108,12 +110,13 @@ attempting another creation. Check **Review** if GitHub is unavailable.
 
 ## Following a GitHub issue or pull request
 
-Sign in with the built-in GitHub connection. In **Agent settings → GitHub**
-select the full repository name, such as `acme/widgets`. If no clones
+Sign in with the built-in GitHub connection. In **Agent settings →
+Repositories**, find the full name, such as `acme/widgets`, and turn
+on **Read GitHub**. If no clones
 are available, choose **Manage repositories → Add a repository**, clone
 the repository in Heiko and return to grant access. This lets
 one agent read individual issues and pull request status. A local folder
-with a GitHub remote does not qualify. The **Repositories** setting
+with a GitHub remote does not qualify. The **Local changes** setting
 independently controls whether the agent can work in a checkout.
 
 Ask in the agent's Inbox. Give it the repository, the number and whether
