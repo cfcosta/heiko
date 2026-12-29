@@ -703,14 +703,60 @@ return heiko.plugin { uses = { secrets = { "forge-token" } },
 }
 "#;
 
+fn forge_source(
+    registry: &Registry,
+) -> Arc<heiko_ui_plugin::forge::ForgeSource> {
+    use heiko_luau_plugins::{LuauPluginsHost, LuauPluginsUi};
+    use heiko_ui_plugin::{HostHalf, UiPlugin, slots::Fills};
+
+    let mut fills = Fills::default();
+    fills.filling(
+        LuauPluginsUi.name(),
+        &LuauPluginsUi.declaration().reach.fills,
+    );
+    LuauPluginsHost.fill(registry, &mut fills);
+    fills.get(&heiko_ui_plugin::forge::FORGE).unwrap()
+}
+
+#[test]
+fn a_forge_request_keeps_the_plugin_that_was_authorized() {
+    let home = tempfile::tempdir().unwrap();
+    let second = FORGE.replace("home", "other").replace("abc", "def");
+    let registry = crate::common::registry_with_built_ins(
+        home.path(),
+        &[("alpha", FORGE), ("beta", &second)],
+    );
+    let acquire = forge_source(&registry);
+    let first = acquire().unwrap();
+    assert_eq!(first.id().unwrap().as_str(), "home");
+    block_on_io(registry.set_enabled("alpha", false)).unwrap();
+    let next = acquire().unwrap();
+    assert_eq!(next.id().unwrap().as_str(), "other");
+    let repo = "me/heiko".parse().unwrap();
+    assert_eq!(first.clone_url(&repo), "https://git.home.lan/me/heiko.git");
+    assert_eq!(
+        block_on_io(first.pull_status("me/heiko", 1))
+            .unwrap()
+            .head_sha,
+        "abc"
+    );
+    assert_eq!(
+        block_on_io(next.pull_status("me/heiko", 1))
+            .unwrap()
+            .head_sha,
+        "def"
+    );
+    block_on_io(registry.set_enabled("beta", false)).unwrap();
+    assert!(acquire().is_none());
+}
+
 /// A plugin that fills `heiko.forge` is the forge heiko clones from and
 /// pushes to: it is named and placed by its `forge` table, signed in by
 /// the secret it names, which only heiko's remote reads, and asked the
 /// rest through its hooks.
 #[test]
 fn a_plugin_fills_the_forge_slot() {
-    use heiko_luau_plugins::slots::LuauForge;
-    use heiko_ui_plugin::forge::{Checks, Forge};
+    use heiko_ui_plugin::forge::Checks;
     let home = tempfile::tempdir().unwrap();
     let registry = open_with(
         home.path(),
@@ -721,7 +767,8 @@ fn a_plugin_fills_the_forge_slot() {
     );
     let (v1, trunk) = checkout(home.path(), 1, FORGE, None);
     block_on_io(registry.reload(&v1, &trunk));
-    let forge = LuauForge(registry.clone());
+    let acquire = forge_source(&registry);
+    let forge = acquire().unwrap();
     let me = "me/heiko".parse().unwrap();
     assert_eq!(
         (forge.name(), forge.id().unwrap().as_str()),
@@ -2421,12 +2468,8 @@ return heiko.plugin {
 
 #[test]
 fn forge_slot_surfaces_invalid_replies_and_uses_refused_hook_when_valid() {
-    use heiko_luau_plugins::slots::LuauForge;
-    use heiko_ui_plugin::forge::Forge;
-
     let home = tempfile::tempdir().unwrap();
     let registry = open_registry(home.path());
-    let forge = LuauForge(registry.clone());
 
     let source = r#"
 local heiko = require("heiko")
@@ -2438,7 +2481,7 @@ return heiko.plugin {
     id = "test",
     host = "git.test.lan",
     token = "tok",
-    can_push = function() return "not-a-bool" end,
+    repos = function() return "not-a-list" end,
     refused = function(input)
       if input.repo == "me/custom" then return "custom refusal" end
       error("refused hook broke")
@@ -2449,10 +2492,11 @@ return heiko.plugin {
     let (repo, trunk) = checkout(home.path(), 1, source, None);
     block_on_io(registry.reload(&repo, &trunk));
 
-    let err = block_on_io(forge.can_push(&"me/heiko".parse().unwrap()))
+    let forge = forge_source(&registry)().unwrap();
+    let err = block_on_io(forge.repos())
         .unwrap_err()
         .to_string();
-    assert!(err.contains("`can_push`"), "{err}");
+    assert!(err.contains("`repos`"), "{err}");
     assert!(err.contains("invalid reply"), "{err}");
 
     assert_eq!(

@@ -670,15 +670,17 @@ impl Host {
             .get(&heiko_ui_plugin::vcs::VCS)
     }
 
-    /// What fills the `heiko.forge` slot now.
+    /// Pin the selected forge for one operation.
     pub(crate) fn forge(
         &self,
     ) -> Option<Arc<dyn heiko_ui_plugin::forge::Forge>> {
         self.forge_override.clone().or_else(|| {
-            self.slots
+            let source = self
+                .slots
                 .lock()
                 .expect("not poisoned")
-                .get(&heiko_ui_plugin::forge::FORGE)
+                .get(&heiko_ui_plugin::forge::FORGE)?;
+            source()
         })
     }
 
@@ -853,7 +855,8 @@ impl Host {
         }
         // The person: their account on the forge, else their user on
         // this machine.
-        let signed_in = match self.forge() {
+        let forge = self.forge();
+        let signed_in = match &forge {
             Some(forge) => forge.signed_in().await,
             None => None,
         };
@@ -880,7 +883,7 @@ impl Host {
                     .into(),
             },
             pull_requests: signed_in.is_some(),
-            forge: self.forge().map(|forge| forge.name().to_owned()),
+            forge: forge.map(|forge| forge.name().to_owned()),
             slots: self.slot_infos(),
             maintenance,
             models: self.models(),

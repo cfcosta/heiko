@@ -312,8 +312,7 @@ impl HostHalf for LuauPluginsHost {
         );
         fills.fill(
             &heiko_ui_plugin::forge::FORGE,
-            std::sync::Arc::new(crate::slots::LuauForge(host.clone()))
-                as std::sync::Arc<dyn heiko_ui_plugin::forge::Forge>,
+            crate::slots::forge_source(host),
         );
         fills.fill(
             &heiko_ui_plugin::notify::NOTIFY,

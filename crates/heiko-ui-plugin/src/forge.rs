@@ -3,12 +3,16 @@
 //! plugin (heiko-github). A repository there is named by its full name,
 //! such as `owner/name`.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{registry::HostFuture, slots::Slot, vcs::Remote};
 
-/// The slot the host reaches where repositories are hosted through.
-pub const FORGE: Slot<dyn Forge> = Slot::new("heiko.forge");
+/// Resolve the active forge once per operation. Its identity, URLs and
+/// hooks must stay together even if plugin selection changes mid-request.
+pub type ForgeSource = dyn Fn() -> Option<Arc<dyn Forge>> + Send + Sync;
+pub const FORGE: Slot<ForgeSource> = Slot::new("heiko.forge");
 
 /// Two portable path components. The same name is used in the forge API,
 /// the credential lookup and the host's checkout path.
@@ -350,7 +354,7 @@ pub struct ForgeIssue {
     pub url: String,
 }
 
-/// Where repositories are hosted: what fills [`FORGE`].
+/// One provider selected through [`FORGE`].
 pub trait Forge: Send + Sync {
     /// Its name, for labels: `GitHub`.
     fn name(&self) -> &str;

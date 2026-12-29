@@ -5,8 +5,10 @@
 //! undeclared hooks, runtime failures, and invalid JSON replies are handled
 //! explicitly and uniformly.
 
+use std::sync::Arc;
+
 use heiko_ui_plugin::{
-    forge::{ForgeId, RepositoryName},
+    forge::{Forge, ForgeId, ForgeSource, RepositoryName},
     notify::{Notice, Notify},
     pr_draft::{PrDraft, PrDraftInput, PrDraftOutput},
     title::Title,
@@ -14,7 +16,7 @@ use heiko_ui_plugin::{
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
-use crate::{interned, registry::Registry, runtime::Hook};
+use crate::{registry::Registry, runtime::Hook};
 
 /// Action-scoped collector for `heiko.cmd.interface(action, args)` (ADR 0067).
 pub(crate) struct InterfaceSink {
@@ -474,57 +476,43 @@ impl Notify for LuauNotify {
     }
 }
 
-/// `heiko.forge` from the active plugin that fills it. What the forge is
-/// (its name, its clones' directory, the host repositories clone from)
-/// and the remote's token come from its `forge` table and its own secret
-/// store, which the plugin never reads; what it asks the forge goes to
-/// its hooks, which reach it over HTTP.
-pub struct LuauForge(pub Registry);
+/// Each acquisition sees the latest selection. Only the acquired forge
+/// keeps its registry and the selected plugin version alive.
+pub(crate) fn forge_source(registry: &Registry) -> Arc<ForgeSource> {
+    let weak = registry.downgrade();
+    Arc::new(move || {
+        let registry = weak.upgrade()?;
+        let active =
+            registry.filler_now(heiko_ui_plugin::forge::FORGE.name())?;
+        let fill = active.loaded.declaration.forge.clone()?;
+        Some(Arc::new(LuauForge {
+            registry,
+            active,
+            fill,
+        }))
+    })
+}
+
+struct LuauForge {
+    registry: Registry,
+    active: crate::agent::Active,
+    fill: crate::ForgeFill,
+}
 
 impl LuauForge {
-    fn filling(
-        &self,
-    ) -> anyhow::Result<(crate::agent::Active, crate::ForgeFill)> {
-        let active =
-            required_filler(&self.0, heiko_ui_plugin::forge::FORGE.name())?;
-        let fill = active
-            .loaded
-            .declaration
-            .forge
-            .clone()
-            .ok_or_else(|| anyhow::anyhow!("its `forge` table is gone"))?;
-        Ok((active, fill))
-    }
-
-    fn active(&self) -> Option<(crate::agent::Active, crate::ForgeFill)> {
-        self.filling().ok()
-    }
-
-    /// The sign-in's token: the forge's `token` secret, when it is set.
-    async fn token(
-        &self,
-        active: &crate::agent::Active,
-        fill: &crate::ForgeFill,
-    ) -> Option<String> {
-        let path = self.0.secrets_of(&active.loaded.declaration.name)?;
+    /// Resolve the pinned plugin's current token only when needed.
+    async fn token(&self) -> Option<String> {
+        let path = self
+            .registry
+            .secrets_of(&self.active.loaded.declaration.name)?;
         let secrets = heiko_net::secrets::SecretStore::new(path)
             .read()
             .await
             .ok()?;
         secrets
-            .get(fill.token.as_str())
+            .get(self.fill.token.as_str())
             .filter(|token| !token.is_empty())
             .cloned()
-    }
-
-    async fn ask_active<T: serde::de::DeserializeOwned>(
-        &self,
-        active: &crate::agent::Active,
-        name: &str,
-        input: serde_json::Value,
-    ) -> anyhow::Result<T> {
-        call_slot(&self.0, active, &Hook::Forge(name.to_owned()), input, None)
-            .await
     }
 
     /// Decode once at the plugin boundary, before a reply changes host state.
@@ -533,43 +521,36 @@ impl LuauForge {
         name: &str,
         input: serde_json::Value,
     ) -> anyhow::Result<T> {
-        let (active, _) = self.filling()?;
-        self.ask_active(&active, name, input).await
+        call_slot(&self.registry, &self.active, &Hook::Forge(name.to_owned()), input, None).await
     }
 }
 
-impl heiko_ui_plugin::forge::Forge for LuauForge {
+impl Forge for LuauForge {
     fn name(&self) -> &str {
-        self.active()
-            .map_or("A Luau forge", |(_, fill)| interned(&fill.name))
+        &self.fill.name
     }
 
     fn id(&self) -> anyhow::Result<ForgeId> {
-        self.active()
-            .map(|(_, fill)| fill.id)
-            .ok_or_else(|| anyhow::anyhow!("No forge is active"))
+        Ok(self.fill.id.clone())
     }
 
     fn clone_url(&self, full_name: &RepositoryName) -> String {
-        let host = self.active().map(|(_, fill)| fill.host).unwrap_or_default();
-        format!("https://{host}/{full_name}.git")
+        format!("https://{}/{full_name}.git", self.fill.host)
     }
 
     fn repository_of(&self, url: &str) -> Option<RepositoryName> {
-        let (_, fill) = self.active()?;
-        repository_of(&fill.host, url)
+        repository_of(&self.fill.host, url)
     }
 
     fn signed_in(
         &self,
     ) -> heiko_ui_plugin::registry::HostFuture<'_, Option<String>> {
         Box::pin(async move {
-            let (active, fill) = self.filling().ok()?;
-            self.token(&active, &fill).await?;
-            if !fill.hooks.iter().any(|hook| hook == "account") {
-                return Some(fill.name);
+            self.token().await?;
+            if !self.fill.hooks.iter().any(|hook| hook == "account") {
+                return Some(self.fill.name.clone());
             }
-            self.ask_active(&active, "account", json!({})).await.ok()
+            self.ask("account", json!({})).await.ok()
         })
     }
 
@@ -581,17 +562,16 @@ impl heiko_ui_plugin::forge::Forge for LuauForge {
         anyhow::Result<heiko_ui_plugin::vcs::Remote>,
     > {
         Box::pin(async move {
-            let (active, fill) = self.filling()?;
-            let token = self.token(&active, &fill).await.ok_or_else(|| {
+            let token = self.token().await.ok_or_else(|| {
                 anyhow::anyhow!(
                     "Sign in to {}: set its `{}` secret on {}'s settings",
-                    fill.name,
-                    fill.token,
-                    active.loaded.declaration.name
+                    self.fill.name,
+                    self.fill.token,
+                    self.active.loaded.declaration.name
                 )
             })?;
             Ok(heiko_ui_plugin::vcs::Remote {
-                url: format!("https://{}/{full_name}.git", fill.host),
+                url: self.clone_url(full_name),
                 token: Some(token),
             })
         })
@@ -1018,8 +998,6 @@ mod tests {
 
     #[tokio::test]
     async fn unfilled_slots_report_explicit_resolution_errors_or_empty() {
-        use heiko_ui_plugin::forge::Forge as _;
-
         let dir = tempfile::tempdir().unwrap();
         let registry = empty_registry(dir.path());
 
@@ -1036,17 +1014,6 @@ mod tests {
             .unwrap();
         assert_eq!(title, None);
 
-        let forge = LuauForge(registry.clone());
-        assert_eq!(forge.name(), "A Luau forge");
-        assert!(forge.id().is_err());
-        assert_eq!(forge.signed_in().await, None);
-        let repo_err = forge.repos().await.unwrap_err().to_string();
-        assert!(repo_err.contains("heiko.forge"), "{repo_err}");
-        assert!(
-            forge
-                .push_refused("me/heiko")
-                .await
-                .contains("refused the push to me/heiko")
-        );
+        assert!(forge_source(&registry)().is_none());
     }
 }
