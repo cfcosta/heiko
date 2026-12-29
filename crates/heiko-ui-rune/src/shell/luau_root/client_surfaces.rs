@@ -296,6 +296,14 @@ impl ClientActionHost for RuneShellState {
         self.navigate_workspace(Route::Run(run_id));
     }
 
+    fn navigate_owner(&mut self, owner: OwnerId) {
+        if self.with_workspace(|ws| ws.synced.catalog.owner(owner).is_some()) {
+            self.select_owner(owner);
+        } else {
+            self.pending_owner = Some((self.route(), owner));
+        }
+    }
+
     fn navigate_plugin(
         &mut self,
         plugin: &str,

@@ -70,6 +70,8 @@ for _, width in { 360, 390, 1440 } do
 		app:type("test-agent")
 		click(app, "new-agent-purpose")
 		app:type("review my tests")
+		ui.assert_button_absent(app, "reviews")
+		choose_option(app, "Model, limits and connections")
 		t.equal(ui.find_button(app, "disabled"), nil)
 		app:scroll_into_view(assert(ui.button_id(app, "reviews")))
 		ui.click_button(app, "reviews")
@@ -109,9 +111,94 @@ for _, width in { 360, 390, 1440 } do
 		ui.click_button(app, "New agent")
 		ui.click_button(app, "Create agent")
 		actions(app, "heiko-agents", 0)
+		choose_option(app, "Model, limits and connections")
 		t.equal(ui.find_button(app, "✓ reviews"), nil)
 	end)
 end
+
+local function new_teammate(app)
+	registration(app)
+	click(app, "new-agent-name")
+	app:type("milo")
+	click(app, "new-agent-purpose")
+	app:type("Plan the week")
+	choose_option(app, "Create agent")
+	local act, request = actions(app, "heiko-agents", 1)
+	t.equal(act.name, "milo")
+	t.equal(act.purpose, "Plan the week")
+	app:host_update({ PluginReply = {
+		plugin = "heiko-agents", request = request,
+		reply = { agent = act.name, id = fixtures.actor("beta") },
+	} })
+	return request
+end
+
+local function team_catalog(app)
+	app:host_update(fixtures.catalog({
+		owners = fixtures.owners({ { id = fixtures.scope("beta"), name = "milo" } }),
+		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
+		plugin_data = { ["heiko-agents"] = { agents = { {
+			id = fixtures.actor("beta"), name = "milo", purpose = "Plan the week",
+			status = { state = "waiting" }, triggers = fixtures.empty, versions = fixtures.empty,
+			used_today = 0, grant = { since = 86400, tokens = 0 }, queued = 0,
+		} } } },
+	}))
+end
+
+for _, mode in { "desktop", "phone" } do
+	t.screen("client_agent_first_request " .. mode .. " opens the new workspace and waits for Send", function(app)
+		app[mode](app)
+		local request = new_teammate(app)
+		if mode == "phone" then team_catalog(app) end
+		finish(app, request)
+		if mode == "desktop" then team_catalog(app) end
+		t.equal(app:active_owner(), fixtures.scope("beta"))
+		t.equal(app:route():find("Inbox", 1, true), 1)
+		ui.assert_default_root(app)
+		app:assert_text("Plan the week")
+		app:assert_layout_clean()
+		ui.click_button(app, "Build an app")
+		assert(ui.find_by_id(app, "team-message").text:find("app", 1, true))
+		ui.click_button(app, "Set a routine")
+		assert(ui.find_by_id(app, "team-message").text:find("Every Monday", 1, true))
+		click(app, "team-message")
+		app:key("ctrl+a")
+		app:type("Help me plan tomorrow")
+		t.equal(ui.find_by_id(app, "team-message").text, "Help me plan tomorrow")
+		ui.click_button(app, "View issues")
+		t.equal(app:route():find("Issues", 1, true), 1)
+		ui.click_button(app, "Inbox")
+		actions(app, "heiko-agents", 0)
+		ui.click_button(app, "Send")
+		local act = actions(app, "heiko-agents", 1)
+		t.equal(act, { act = "say", agent = fixtures.actor("beta"), text = "Help me plan tomorrow" })
+	end)
+end
+
+t.screen("client_agent_first_request ignores late roster updates after leaving", function(app)
+	app:desktop()
+	local request = new_teammate(app)
+	finish(app, request)
+	ui.click_button(app, "Inbox")
+	team_catalog(app)
+	t.equal(app:active_owner(), "personal")
+	ui.assert_button_absent(app, "Build an app")
+end)
+
+t.screen("client_agent_first_request small phone keeps the agent’s settings in reach", function(app)
+	app:resize(360, 600)
+	local request = new_teammate(app)
+	finish(app, request)
+	team_catalog(app)
+	app:assert_layout_clean()
+	app:assert_hittable("team-message")
+	ui.assert_button_hittable(app, "Send")
+	choose_option(app, "Agent settings")
+	ui.assert_default_root(app)
+	app:assert_text("Effort")
+	assert(app:route():find(fixtures.actor("beta"), 1, true))
+	actions(app, "heiko-agents", 0)
+end)
 
 t.screen("the agent command only prefills the local form", function(app)
 	app:desktop()
@@ -124,7 +211,7 @@ t.screen("the agent command only prefills the local form", function(app)
 	app:take_events()
 	app:key("enter")
 	ui.assert_default_root(app)
-	app:assert_text("What it should do")
+	app:assert_text("Role")
 	actions(app, "heiko-agents", 0)
 	ui.click_button(app, "Create agent")
 	local act, request = actions(app, "heiko-agents", 1)

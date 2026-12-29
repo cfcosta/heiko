@@ -23,6 +23,8 @@ type View = {
     error: string?,
     handoffs: { Handoff }?,
     show_handoffs: boolean?,
+    first_request: boolean?,
+    can_suggest: boolean?,
 }
 
 local function width(window: heiko.Window): number
@@ -78,7 +80,56 @@ local function handoff_list(view: View, orders: { Handoff }, window: heiko.Windo
     return ui.with_header(header, kit.stack(cards, "normal"))
 end
 
+local function composer(view: View, children: heiko.RootChildren): heiko.Piece
+    local items: { heiko.Piece } = {}
+    local banner = kit.error_banner(view.error)
+    if banner then table.insert(items, banner) end
+    table.insert(items, assert(children["native/team-message"]))
+    table.insert(items, ui.style(ui.button(
+        if view.pending then "Sending…" else "Send",
+        { kind = "agent_message", token = view.token },
+        "team-send"
+    ), { variant = "primary", disabled = view.pending == true }))
+    return kit.stack(items, "small")
+end
+
+local function first_request(view: View, children: heiko.RootChildren): heiko.Piece
+    local function example(label: string, kind: string): heiko.Piece
+        return ui.style(ui.button(label, { kind = kind, token = view.token }, kind),
+            { variant = "secondary", disabled = view.pending == true or not view.can_suggest })
+    end
+    local welcome = ui.stack({
+        kit.stack({
+            kit.caption("Private workspace", "info"),
+            kit.title(view.name),
+            kit.body(view.purpose),
+        }, "small"),
+        kit.card({
+            kit.heading("What should " .. view.name .. " do first?"),
+            kit.caption("Write a request or choose an example to edit."),
+            kit.row({
+                example("Build an app", "agent_suggest_app"),
+                example("Set a routine", "agent_suggest_routine"),
+            }, "small"),
+            composer(view, children),
+        }, "normal"),
+        kit.stack({
+            kit.caption("Apps appear in this workspace. You can track assigned work in Issues."),
+            kit.row({
+                kit.button("View issues", { kind = "phone_tab", tab = "issues" }, "team-issues", "ghost"),
+                kit.button("Agent settings", { kind = "agent_workspace_settings", token = view.token }, "team-settings", "ghost"),
+            }, "small"),
+        }, "small"),
+    })
+    return ui.style(welcome, { spacing = "large", max_width = 640 })
+end
+
 local function wrap(view: View, content: heiko.Piece, window: heiko.Window, children: heiko.RootChildren): heiko.Piece
+    local inbox = window.state.inbox_list
+    if view.first_request and inbox and inbox.waiting == 0 and inbox.done == 0 and not inbox.showing_done
+        and not window.state.inbox_preview and not children["native/inbox-plugin-rows"] then
+        return first_request(view, children)
+    end
     local open = { kind = "agent_open_chat", token = view.token }
     local size = width(window)
     -- On small screens the list takes the page. Opening an issue must
@@ -119,16 +170,7 @@ local function wrap(view: View, content: heiko.Piece, window: heiko.Window, chil
     if recent and recent.running then
         table.insert(lines, kit.caption(view.name .. " is working…", "info"))
     end
-    local composer: { heiko.Piece } = {}
-    local banner = kit.error_banner(view.error)
-    if banner then table.insert(composer, banner) end
-    table.insert(composer, assert(children["native/team-message"]))
-    table.insert(composer, ui.style(ui.button(
-        if view.pending then "Sending…" else "Send",
-        { kind = "agent_message", token = view.token },
-        "team-send"
-    ), { variant = "primary", disabled = view.pending == true }))
-    local panel = ui.with_footer(ui.with_header(header, kit.stack(lines, "large")), kit.stack(composer, "small"))
+    local panel = ui.with_footer(ui.with_header(header, kit.stack(lines, "large")), composer(view, children))
     return ui.split(panel, content, size, "right")
 end
 

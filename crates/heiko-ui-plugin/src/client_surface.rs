@@ -358,6 +358,8 @@ pub trait ClientActionHost: ClientSurfaceHost {
         request_id: Option<OperationId>,
     );
     fn navigate_run(&mut self, run_id: RunId);
+    /// Open a newly created workspace once its owner reaches the catalog.
+    fn navigate_owner(&mut self, _owner: OwnerId) {}
     fn navigate_plugin(
         &mut self,
         plugin: &str,

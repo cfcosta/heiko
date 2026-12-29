@@ -203,7 +203,11 @@ local function render(
 	end
 
 	if #data.rows == 0 then
-		table.insert(sections, ui.style(ui.text("No agents yet."), { tone = "neutral" }))
+		table.insert(sections, kit.card({
+			kit.heading("No agents yet."),
+			kit.body("Give your first agent a name and a role. Ask it to build an app, plan a routine or take on a task."),
+			kit.caption("Each agent has a private workspace. Agents can send each other messages and assign work through issues."),
+		}, { max_width = 560 }))
 	else
 		local table_rows: { heiko.Piece } = {}
 		if not compact then

@@ -30,6 +30,24 @@ const TEAM: &str = "agent_team";
 const HANDOFFS: &str = "agent_handoffs";
 type Drafts = BTreeMap<AgentId, Phase>;
 
+const APP: &str =
+    "Build me an app for tracking projects, deadlines and next steps.";
+const ROUTINE: &str =
+    "Every Monday at 9 am, ask me for my priorities and help me plan the week.";
+
+fn can_suggest(host: &dyn ClientSurfaceHost, agent: AgentId) -> bool {
+    matches!(
+        host.plugin_input_draft(&field(agent)),
+        None | Some("" | APP | ROUTINE)
+    )
+}
+
+fn suggest(agent: AgentId, host: &mut dyn ClientActionHost, text: &str) {
+    if can_suggest(host, agent) {
+        host.set_plugin_input(field(agent), text.into(), false);
+    }
+}
+
 fn field(agent: AgentId) -> String {
     plugin_input_key(NAME, &format!("chat/{agent}"), false)
 }
@@ -109,6 +127,17 @@ impl ClientSurface for TeamSurface {
             "name": agent.name, "purpose":agent.purpose, "token":digest(agent.id),
         });
         let orders = handoffs(catalog.get::<Overview>(), agent.id);
+        if matches!(host.route(), SurfaceRoute::Inbox)
+            && agent.chat.is_none()
+            && agent.apps.is_empty()
+            && orders.is_empty()
+            && agent.queued == 0
+            && !agent.needs_you()
+            && matches!(agent.status, crate::Status::Waiting)
+        {
+            view["first_request"] = json!(true);
+            view["can_suggest"] = json!(can_suggest(host, agent.id));
+        }
         if !orders.is_empty() {
             view["handoffs"] = Value::Array(orders);
             if host.local_ui::<Option<AgentId>>(NAME, HANDOFFS)
@@ -144,6 +173,17 @@ impl ClientSurface for TeamSurface {
         host: &mut dyn ClientActionHost,
     ) -> bool {
         let action: fn(AgentId, &mut dyn ClientActionHost) = match kind {
+            "agent_suggest_app" => |agent, host| suggest(agent, host, APP),
+            "agent_suggest_routine" => {
+                |agent, host| suggest(agent, host, ROUTINE)
+            }
+            "agent_workspace_settings" => |agent, host| {
+                host.navigate_plugin(
+                    NAME,
+                    "settings",
+                    BTreeMap::from([("agent".into(), agent.to_string())]),
+                );
+            },
             "agent_show_handoffs" => {
                 |agent, host| host.save_local_ui(NAME, HANDOFFS, &agent)
             }

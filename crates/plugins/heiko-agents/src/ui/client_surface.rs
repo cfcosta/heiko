@@ -10,6 +10,7 @@ use heiko_ui_plugin::client_surface::{
     ClientSurfaceOutput,
     InputKind,
     InputSlot,
+    OperationId,
     PluginActionFinished,
     SurfaceRoute,
     canonical_digest as digest,
@@ -59,7 +60,9 @@ const CREATE: &str = "registration";
 struct Registration {
     settings: Settings,
     servers: BTreeSet<String>,
+    options_open: bool,
     phase: Phase,
+    created: Option<AgentId>,
 }
 
 fn input(field: &str) -> String {
@@ -316,6 +319,7 @@ impl ClientSurface for AgentSettingsSurface {
                 if let Phase::Rejected(error) = form.phase {
                     creation["error"] = json!(error);
                 }
+                creation["options_open"] = json!(form.options_open);
                 creation["servers"] = json!(servers(host).into_iter().map(|name|
                     json!({"name": name, "granted":form.servers.contains(&name)})
                 ).collect::<Vec<_>>());
@@ -324,7 +328,7 @@ impl ClientSurface for AgentSettingsSurface {
                         field_key: input(NAME_INPUT),
                         dom_key: NAME_INPUT.into(),
                         label: "Name".into(),
-                        placeholder: "Optional, e.g. release-bot".into(),
+                        placeholder: "e.g. milo".into(),
                         kind: InputKind::Line(String::new()),
                         on_change: None,
                     }
@@ -334,8 +338,8 @@ impl ClientSurface for AgentSettingsSurface {
                     InputSlot {
                         field_key: input(PURPOSE_INPUT),
                         dom_key: PURPOSE_INPUT.into(),
-                        label: "What it should do".into(),
-                        placeholder: "Review pull requests".into(),
+                        label: "Role".into(),
+                        placeholder: "Help me plan my week and follow up on tasks".into(),
                         kind: InputKind::Paragraph(String::new()),
                         on_change: None,
                     }
@@ -356,7 +360,10 @@ impl ClientSurface for AgentSettingsSurface {
     ) -> bool {
         if !matches!(
             kind,
-            "agent_settings_select" | "agent_create" | "agent_server_toggle"
+            "agent_settings_select"
+                | "agent_create"
+                | "agent_server_toggle"
+                | "agent_creation_options"
         ) {
             return false;
         }
@@ -375,6 +382,9 @@ impl ClientSurface for AgentSettingsSurface {
         } else if let Target::New(mut form) = page.target {
             if kind == "agent_create" {
                 form.submit(host);
+            } else if kind == "agent_creation_options" {
+                form.options_open = !form.options_open;
+                form.update(host);
             } else if let Some(server) = str_field(payload, "name")
                 && servers(host).contains(server)
             {
@@ -387,6 +397,28 @@ impl ClientSurface for AgentSettingsSurface {
         true
     }
 
+    fn on_plugin_reply(
+        &self,
+        plugin: &str,
+        request: OperationId,
+        reply: &Value,
+        host: &mut dyn ClientActionHost,
+    ) -> bool {
+        if plugin != NAME {
+            return false;
+        }
+        let mut form: Registration = host.local_ui(NAME, CREATE);
+        if !matches!(form.phase, Phase::Submitting { request: pending, .. } if pending == request)
+        {
+            return false;
+        }
+        // Names can change or be reused. Only the creation receipt
+        // identifies the workspace to open after success.
+        form.created = serde_json::from_value(reply["id"].clone()).ok();
+        form.update(host);
+        true
+    }
+
     fn on_plugin_action_finished(
         &self,
         event: &PluginActionFinished,
@@ -396,6 +428,7 @@ impl ClientSurface for AgentSettingsSurface {
             return;
         }
         let mut form: Registration = host.local_ui(NAME, CREATE);
+        let created = form.created.take();
         match form.phase.finish(event, || text(host)) {
             Reply::Unrelated => (),
             Reply::Keep => form.update(host),
@@ -406,6 +439,9 @@ impl ClientSurface for AgentSettingsSurface {
                 }
                 if creating(host) {
                     host.navigate_plugin(NAME, OVERVIEW, Default::default());
+                    if let Some(agent) = created {
+                        host.navigate_owner(agent.scope());
+                    }
                 }
             }
         }

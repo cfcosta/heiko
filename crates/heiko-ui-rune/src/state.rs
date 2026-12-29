@@ -268,6 +268,9 @@ pub struct RuneShellState {
         &'static str,
         std::collections::BTreeMap<String, serde_json::Value>,
     >,
+    /// A creation receipt may arrive before its owner is in the catalog.
+    /// Leaving the source screen cancels the pending navigation.
+    pub(crate) pending_owner: Option<(Route, OwnerId)>,
     pub(crate) plugin_saves: crate::plugins::PluginSaves,
     pub plugin_inputs: HashMap<String, TextEdit>,
     /// Non-secret plugin inputs mapped from `"{plugin}:{key}"` to
@@ -378,6 +381,7 @@ impl RuneShellState {
             pair_code: TextEdit::new("").secure(),
             search_input: TextEdit::default(),
             local_plugin_ui: HashMap::new(),
+            pending_owner: None,
             plugin_saves: Default::default(),
             plugin_inputs: HashMap::new(),
             synced_plugin_inputs: HashMap::new(),
@@ -568,7 +572,14 @@ impl RuneShellState {
         match update {
             // If the forge just signed in during a BeforeRepositories plugin
             // step, advance onboarding to the Repos step automatically.
-            HostUpdate::Catalog(_) => {
+            HostUpdate::Catalog(catalog) => {
+                if let Some((from, owner)) = self
+                    .pending_owner
+                    .take_if(|(_, id)| catalog.owner(*id).is_some())
+                    && self.route() == from
+                {
+                    self.select_owner(owner);
+                }
                 let steps = crate::plugins::plugin_setup_meta(self);
                 let forge_events = {
                     let mut ws = self.lock_workspace();
@@ -684,6 +695,7 @@ impl RuneShellState {
         let ws = ws_arc
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.pending_owner.take_if(|(from, _)| from != ws.route());
         let setup = match ws.route() {
             Route::Setup(step) => Some(*step),
             _ => None,

@@ -48,20 +48,30 @@ local function render(
 		if creation.pending then
 			return ui.with_header(kit.heading(data.title), kit.caption("Creating agent…", "info"))
 		end
+		table.insert(items, kit.body("Give your agent a role and a private workspace for chats, tasks and apps."))
 		table.insert(items, kit.body("Name"))
 		table.insert(items, assert(children["native/new-agent-name"]))
-		table.insert(items, kit.body("What it should do"))
+		table.insert(items, kit.caption("Use lowercase letters, numbers or dashes. Leave blank for a name based on the role."))
+		table.insert(items, kit.body("Role"))
 		table.insert(items, assert(children["native/new-agent-purpose"]))
 		if creation.error then
 			table.insert(items, kit.caption(creation.error, "bad"))
 		end
 		table.insert(
 			items,
-			ui.button(if creation.error then "Try again" else "Create agent", { kind = "agent_create" }, "agent-create")
+			kit.button(if creation.error then "Try again" else "Create agent", { kind = "agent_create" }, "agent-create", "primary")
 		)
-		table.insert(items, kit.caption("Creating an agent leaves it idle. Open a chat when you need it.", "neutral"))
+		table.insert(items, kit.caption("You’ll send your first request in the workspace."))
+		table.insert(items, kit.button(
+			if creation.options_open then "Hide options" else "Model, limits and connections",
+			{ kind = "agent_creation_options" }, "agent-options", "ghost"
+		))
+		if not creation.options_open then
+			return ui.with_header(kit.heading(data.title), ui.style(ui.stack(items), { spacing = "normal", max_width = 600 }))
+		end
 		if #creation.servers > 0 then
-			table.insert(items, kit.body("MCP access"))
+			table.insert(items, kit.body("Connections"))
+			table.insert(items, kit.caption("Choose which services this agent can use."))
 			for _, server in creation.servers do
 				local caption = if server.granted then "✓ " .. server.name else server.name
 				table.insert(
