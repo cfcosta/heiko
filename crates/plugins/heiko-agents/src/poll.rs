@@ -128,16 +128,17 @@ impl Polled {
         events
     }
 
+    pub(crate) fn knows(&self, key: &str) -> bool {
+        self.seen
+            .as_ref()
+            .is_some_and(|keys| keys.iter().any(|k| k == key))
+    }
+
     /// A notice uses the first observation too. Remember a key only in
     /// the same transaction as placing its reminder.
-    pub(crate) fn mark(&mut self, key: String, now: i64) -> bool {
-        let keys = self.seen.get_or_insert_default();
-        let fresh = !keys.contains(&key);
-        if fresh {
-            keys.push_back(key);
-        }
+    pub(crate) fn mark(&mut self, key: String, now: i64) {
+        self.seen.get_or_insert_default().push_back(key);
         self.succeeded(now);
-        fresh
     }
 
     pub(crate) fn succeeded(&mut self, now: i64) {
@@ -145,6 +146,10 @@ impl Polled {
             seen.drain(..seen.len().saturating_sub(KEYS));
         }
         self.failure = None;
+        self.reschedule(now);
+    }
+
+    pub(crate) fn reschedule(&mut self, now: i64) {
         self.next = Some(now.saturating_add(self.kind.every.seconds()));
     }
 

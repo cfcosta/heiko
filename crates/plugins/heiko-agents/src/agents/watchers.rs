@@ -41,6 +41,10 @@ impl<K> Watch<K> {
         }
     }
 
+    pub(super) fn edition(&self) -> Edition {
+        self.active.edition
+    }
+
     /// A stale result cannot advance the new program's cursor, even if
     /// activation occurred after the request finished but before commit.
     pub(super) fn cursor<'a, C: 'a>(
@@ -48,7 +52,7 @@ impl<K> Watch<K> {
         kept: &'a mut Kept,
         collection: impl FnOnce(&'a mut Kept) -> &'a mut Triggers<C>,
     ) -> Option<&'a mut C> {
-        if kept.definition.active() != Some(self.active.edition) {
+        if kept.definition.active() != Some(self.edition()) {
             return None;
         }
         collection(kept).get_mut(&self.name)

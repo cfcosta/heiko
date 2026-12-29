@@ -18,7 +18,11 @@ use std::{
 };
 
 use anyhow::Context;
-use heiko_ui_plugin::{Waking, agents::AgentId, host::RequestId};
+use heiko_ui_plugin::{
+    Waking,
+    agents::{AgentId, authored::Edition},
+    host::RequestId,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -329,6 +333,40 @@ where
 }
 
 impl Store {
+    /// A successful poll with no durable effects only advances its local
+    /// deadline. Decide and commit against the same activation and inbox.
+    pub(crate) async fn finish_poll<F: FnOnce(&mut Kept)>(
+        &self,
+        agent: AgentId,
+        edition: Edition,
+        name: &str,
+        now: i64,
+        prepare: impl FnOnce(&crate::poll::Polled) -> Option<F>,
+    ) -> anyhow::Result<()> {
+        let mut current = self.open(agent).await?.lock_owned().await;
+        if current.data.definition.active() != Some(edition) {
+            return Ok(());
+        }
+        let Some(cursor) = current.data.cursors.polls.get(name) else {
+            return Ok(());
+        };
+        if let Some(apply) = prepare(cursor) {
+            let mut next = (*current.data).clone();
+            apply(&mut next);
+            if next != *current.data {
+                Self::write(current, Some(next)).await?;
+            }
+        } else {
+            Arc::make_mut(&mut current.data)
+                .cursors
+                .polls
+                .get_mut(name)
+                .expect("locked poll")
+                .reschedule(now);
+        }
+        Ok(())
+    }
+
     /// Only replayable stream frames may wait. The cursor and its events
     /// always travel in the same write, including a subsequent update.
     pub(crate) async fn frame(

@@ -93,9 +93,8 @@ impl Watch<poll::Active> {
             }
             Ok(Observation::Quiet) => cursor.succeeded(now),
             Ok(Observation::Notify(_, note)) => {
-                if let Some(slot) = slot
-                    && cursor.mark(note.key.0, now)
-                {
+                if let Some(slot) = slot {
+                    cursor.mark(note.key.0, now);
                     slot.post(kept, now, note.text);
                     kept.fired.insert(self.name.clone(), now);
                 }
@@ -167,7 +166,22 @@ impl Agents {
         let now = self.0.clock.now();
         self.0
             .store
-            .update(agent, |kept| watch.deliver(kept, result, now))
+            .finish_poll(agent, watch.edition(), &watch.name, now, |cursor| {
+                let result = match result {
+                    Ok(Observation::Notify(_, note))
+                        if cursor.knows(&note.key.0) =>
+                    {
+                        Ok(Observation::Quiet)
+                    }
+                    other => other,
+                };
+                if matches!(result, Ok(Observation::Quiet))
+                    && cursor.error().is_none()
+                {
+                    return None;
+                }
+                Some(|kept: &mut Kept| watch.deliver(kept, result, now))
+            })
             .await
             .unwrap_or_else(|e| eprintln!("{NAME}: {agent}: {e:#}"));
         self.0.env.refresh();

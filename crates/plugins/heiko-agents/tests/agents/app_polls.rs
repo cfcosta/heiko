@@ -55,7 +55,9 @@ const ONE_DUE: &str =
 #[test]
 fn a_quiet_first_poll_leaves_room_for_a_follow_up_later_today() {
     let f = with_follow_ups();
+    let writes = f.agents.kept_writes();
     f.tick();
+    assert_eq!(f.agents.kept_writes(), writes);
     assert_eq!(
         f.trigger("followup").next(),
         Some(super::MONDAY_EIGHT + 900)
@@ -68,9 +70,18 @@ fn a_quiet_first_poll_leaves_room_for_a_follow_up_later_today() {
     add_customer(&f, "Orbit", "2026-10-12");
     f.clock.advance(900);
     f.tick();
+    assert_eq!(f.agents.kept_writes(), writes + 1);
     let agent = f.agent();
     assert_eq!(agent.notices.len(), 1);
     assert_eq!(agent.notices[0].text.as_str(), ONE_DUE);
+    f.clock.advance(900);
+    f.tick();
+    assert_eq!(f.agents.kept_writes(), writes + 1);
+    assert_eq!(
+        f.trigger("followup").next(),
+        Some(super::MONDAY_EIGHT + 2700)
+    );
+    assert_eq!(f.agent().notices, agent.notices);
     assert_eq!(agent.queued, 0);
     assert!(f.turns().is_empty());
 }
