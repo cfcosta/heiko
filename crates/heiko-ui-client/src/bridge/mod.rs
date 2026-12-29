@@ -1,7 +1,7 @@
 //! Renderer-agnostic typed Rust ↔ Luau UI bridge contract.
 //!
-//! All state snapshots sent to Luau (`window.state`) and dispatch commands
-//! returned from Luau controls (`{ kind = "..." }`) are defined here with
+//! Shell state snapshots sent to Luau (`window.state`) and dispatch commands
+//! returned from Luau controls are defined here with
 //! zero dependency on any renderer (`rune`) or scripting engine (`mlua`).
 
 pub mod command;
@@ -11,8 +11,8 @@ pub mod state;
 use std::collections::BTreeMap;
 
 pub use command::{
-    AgentsCommand,
     IssuesCommand,
+    KeyIntent,
     ModelsCommand,
     NavCommand,
     PluginDetailsCommand,

@@ -6,10 +6,13 @@
 
 mod apps;
 pub mod client_surface;
+mod management;
 mod team;
 
 use heiko_agent::tool::RunId;
 use heiko_ui_data::{assets::Icon, theme::Tone};
+/// The Agents page.
+pub use heiko_ui_plugin::agents::management::OVERVIEW;
 use heiko_ui_plugin::{
     Handle,
     Link,
@@ -20,6 +23,7 @@ use heiko_ui_plugin::{
     SlashCommand,
     UiPlugin,
     ViewCx,
+    agents::management::AgentSection,
     points::{self, AtApp, AtRun, InboxItem, InboxMark, InboxOpen},
     tree::{self, Node},
 };
@@ -35,9 +39,6 @@ use crate::{
     Settings,
     Status,
 };
-
-/// The Agents page.
-pub const OVERVIEW: &str = "agents";
 
 /// The New agent form.
 pub const NEW: &str = "new-agent";
@@ -190,18 +191,8 @@ impl UiPlugin for AgentsUi {
             .client_surface(client_surface::AgentSettingsSurface)
             .client_surface(apps::AppSurface)
             .client_surface(team::TeamSurface)
+            .client_surface(management::Management)
     }
-}
-
-/// The panel to open on the selected agent page.
-pub const SECTION: &str = "section";
-pub const WAKES: &str = "wakes";
-pub const KEYS: &str = "keys";
-
-fn section_link(agent: &Agent, section: &str) -> Link {
-    Link::page(OVERVIEW)
-        .param("owner", agent.id.scope().to_string())
-        .param(SECTION, section)
 }
 
 /// An agent's entry for what wakes it: how many triggers its live
@@ -210,14 +201,14 @@ pub fn wakes_entry(agent: &Agent) -> NavEntry {
     NavEntry::new(
         "Triggers and timers",
         Icon::Clock,
-        section_link(agent, WAKES),
+        AgentSection::Wakes.link(agent.id),
     )
     .detail((agent.triggers.len() + agent.scheduled.len()).to_string())
 }
 
 /// A newly registered agent can receive a key before its first turn.
 fn keys_entry(agent: &Agent) -> NavEntry {
-    NavEntry::new("Keys", Icon::Key, section_link(agent, KEYS))
+    NavEntry::new("Keys", Icon::Key, AgentSection::Keys.link(agent.id))
         .detail(agent.secrets.len().to_string())
 }
 

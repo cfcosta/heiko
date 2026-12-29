@@ -62,15 +62,6 @@ pub(crate) fn display_capped(text: &str, limit: usize) -> String {
     text
 }
 
-pub(crate) fn clipped(text: &str, room: usize) -> String {
-    let clean = display_capped(text, room.saturating_mul(4));
-    if clean.chars().count() <= room {
-        return clean;
-    }
-    let mut cut: String = clean.chars().take(room.saturating_sub(1)).collect();
-    cut.push('…');
-    cut
-}
 const PHONE_DRAWER: &str = "phone-drawer";
 
 const NAVIGATION_LISTS: [&str; 6] = [
@@ -132,7 +123,7 @@ const SCOPED_FETCH_PREFIXES: &[&str] = &[
     native_slots::widgets::COMPOSER_CONTEXT_FETCH_PREFIX,
     native_slots::transcript_text::FETCH_PREFIX,
     native_slots::transcript_tools::FETCH_PREFIX,
-    native_slots::agents::PLUGIN_DETAILS_FETCH_PREFIX,
+    native_slots::plugin_details::PLUGIN_DETAILS_FETCH_PREFIX,
 ];
 
 pub(crate) fn accepts_scoped_plugin_fetch(
@@ -235,7 +226,6 @@ pub(super) fn prepare(
 #[derive(Default)]
 struct SliceMounts {
     native: NativeMounts,
-    agents_notices: native_slots::agents::NoticeAnswerMounts,
     transcript_text: native_slots::transcript_text::SlotMounts,
     transcript_tools: native_slots::transcript_tools::Mounts,
     client_surfaces: client_surfaces::ClientSurfaceMounts,
@@ -253,7 +243,6 @@ impl SliceMounts {
         input: &Input,
         mounts: &mut BTreeMap<String, MountId>,
     ) {
-        mounts.extend(self.agents_notices.mounts_from_state(&input.answers));
         mounts.extend(
             self.transcript_text
                 .sync_mounts(input.transcript.as_ref().map(|n| &n.text)),
@@ -273,36 +262,34 @@ impl SliceMounts {
         child_frame: &ContentFrame<'_>,
         installation: u64,
     ) -> Option<El> {
-        self.agents_notices
-            .draw_mount(mount, state, frame.theme)
-            .or_else(|| {
-                let slot = self.transcript_text.slot_name(mount)?;
-                input?.transcript.as_ref()?.text.draw_slot(
-                    slot,
-                    state,
-                    child_frame,
-                    installation,
-                    &self.transcript_text,
-                )
-            })
-            .or_else(|| {
-                input?.transcript.as_ref()?.tools.draw_mount(
-                    state,
-                    child_frame,
-                    &self.transcript_tools,
-                    mount,
-                )
-            })
-            .or_else(|| {
-                native_slots::client_surfaces::draw_mount(
-                    state,
-                    &self.client_surfaces,
-                    mount,
-                    &input?.client_surfaces,
-                    frame,
-                    child_frame,
-                )
-            })
+        (|| {
+            let slot = self.transcript_text.slot_name(mount)?;
+            input?.transcript.as_ref()?.text.draw_slot(
+                slot,
+                state,
+                child_frame,
+                installation,
+                &self.transcript_text,
+            )
+        })()
+        .or_else(|| {
+            input?.transcript.as_ref()?.tools.draw_mount(
+                state,
+                child_frame,
+                &self.transcript_tools,
+                mount,
+            )
+        })
+        .or_else(|| {
+            native_slots::client_surfaces::draw_mount(
+                state,
+                &self.client_surfaces,
+                mount,
+                &input?.client_surfaces,
+                frame,
+                child_frame,
+            )
+        })
     }
 }
 
@@ -340,7 +327,7 @@ impl NativeMounts {
 #[derive(PartialEq)]
 struct Input {
     plugin_details_settings:
-        Option<native_slots::agents::PluginDetailsSettingsSlot>,
+        Option<native_slots::plugin_details::PluginDetailsSettingsSlot>,
     search: Option<search::Snapshot>,
     // Native Rune slot backing state (NOT emitted as window.<slice> props):
     selected_run_id: Option<heiko_agent::tool::RunId>,
@@ -350,7 +337,6 @@ struct Input {
     models: ui_state::models::Panels,
     issue_editor: Option<issue_editor::Editor>,
     composer: Option<crate::composer::Slot>,
-    answers: Vec<heiko_ui_client::bridge::state::agents::NoticeTarget>,
     inbox_slot: Option<inbox::PluginRows>,
     inbox_preview_slot: Option<inbox::InboxPreview>,
     inspector_slot: Option<native_slots::inspector::Inspector>,
@@ -361,18 +347,11 @@ struct Input {
     ui_state: heiko_ui_client::bridge::UiStateSnapshot,
 }
 
-const DEDICATED_STATE_KEYS: &[&str] = &[
-    "issues_board",
-    "phones_management",
-    "agents_overview",
-    "plugin_details",
-];
+const DEDICATED_STATE_KEYS: &[&str] =
+    &["issues_board", "phones_management", "plugin_details"];
 
-const DEDICATED_PLACEMENTS: &[(&str, &str)] = &[
-    ("decide_settings", "key_page"),
-    ("agent_wakes", "full_page"),
-    ("agent_keys", "full_page"),
-];
+const DEDICATED_PLACEMENTS: &[(&str, &str)] =
+    &[("decide_settings", "key_page"), ("agent_keys", "full_page")];
 
 const STATE_KEY_SLOTS: &[(&str, &str)] = &[
     (
@@ -448,7 +427,9 @@ impl Input {
             )
         });
         let plugin_details_settings =
-            native_slots::agents::PluginDetailsSettingsSlot::capture(state);
+            native_slots::plugin_details::PluginDetailsSettingsSlot::capture(
+                state,
+            );
         let client_surfaces =
             client_surfaces::CapturedClientSurfaces::capture(state);
         let ui_state::Captured {
@@ -458,7 +439,6 @@ impl Input {
             models,
             inbox,
             editor: issue_editor,
-            answers,
         } = ui_state::capture(
             state,
             viewport,
@@ -517,7 +497,6 @@ impl Input {
                     .as_ref()
                     .and_then(inbox::InboxPreview::waiting_run),
             ),
-            answers,
             inbox_slot,
             inbox_preview_slot,
             inspector_slot,
@@ -574,7 +553,7 @@ impl Input {
             ),
             (
                 self.plugin_details_settings.is_some(),
-                native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
+                native_slots::plugin_details::PLUGIN_DETAILS_SETTINGS_SLOT,
             ),
             (self.inbox_preview_slot.is_some(), native_slots::inbox::BODY),
             (self.inbox_slot.is_some(), native_slots::inbox::PLUGIN_ROWS),
@@ -841,14 +820,14 @@ impl Live {
             inst,
         );
         let has_plugin_details = self.has_native_slot(
-            native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT,
+            native_slots::plugin_details::PLUGIN_DETAILS_SETTINGS_SLOT,
         );
         plugin_helpers::reconcile_scoped_mount(
             &mut self.scoped_mounts,
             ScopedMountKey::PluginDetailsSettings,
             has_plugin_details,
             input.and_then(|i| i.plugin_details_settings.as_ref()).map(
-                native_slots::agents::PluginDetailsSettingsSlot::mount_spec,
+                native_slots::plugin_details::PluginDetailsSettingsSlot::mount_spec,
             ),
             state,
             inst,
@@ -1304,7 +1283,7 @@ impl Live {
                 ),
                 native_slots::setup::SLOT => setup_provider_slot.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::SetupProvider)?),
                 native_slots::phones_management::PAIRING_SLOT => phones_pairing_slot.draw(state, child_frame),
-                native_slots::agents::PLUGIN_DETAILS_SETTINGS_SLOT => plugin_details_settings.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::PluginDetailsSettings)?),
+                native_slots::plugin_details::PLUGIN_DETAILS_SETTINGS_SLOT => plugin_details_settings.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::PluginDetailsSettings)?),
                 native_slots::inbox::BODY => inbox_preview_slot.draw_body(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::InboxPreview)),
                 native_slots::settings::SLOT => settings_slot.draw(state, child_frame, self.scoped_mounts.get(&ScopedMountKey::Settings)?),
             ),

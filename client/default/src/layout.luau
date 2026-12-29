@@ -2,11 +2,13 @@
 
 local heiko = require("@heiko")
 local kit = require("./ui-kit")
+local agent_panel = require("./agent-panel")
 local layout = {}
 
 -- A plugin can disappear while its page is still open.
 local function main(window: heiko.Window, navigation: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local state = window.state
+	local agents: agent_panel.Page? = state.agents
 	local function unavailable(): heiko.Piece
 		return heiko.ui.text("This page is unavailable.")
 	end
@@ -57,18 +59,18 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 	elseif state.direnv_settings then
 		if not kit.enabled(window, "heiko-direnv") then return unavailable() end
 		return require("./direnv-settings").render(state.direnv_settings, window, navigation, children)
-	elseif state.agent_wakes and state.agent_wakes.placement == "full_page" then
+	elseif agents and agents.page == "wakes" then
 		if not kit.enabled(window, "heiko-agents") then return unavailable() end
-		return require("./agent-wakes").render(state.agent_wakes, window, navigation)
+		return require("./agent-wakes").render(agents.wakes, window, navigation)
 	elseif state.agent_keys and state.agent_keys.placement == "full_page" then
 		if not kit.enabled(window, "heiko-agents") then return unavailable() end
 		return require("./agent-keys").render(state.agent_keys, window, navigation, children)
-	elseif state.agents_overview then
+	elseif agents and agents.page == "overview" then
 		if not kit.enabled(window, "heiko-agents") then return unavailable() end
 		local notice_ui = require("./agents-notices")
-		local rows: notice_ui.View? = state.agents_notices
+		local rows = agents.notices
 		local notices = if rows then notice_ui.render(rows, window, navigation, children) else nil
-		return require("./agents-overview").render(state.agents_overview, window, navigation, children, notices)
+		return require("./agents-overview").render(agents.overview, window, navigation, children, notices)
 	elseif state.agent_app then
 		if not kit.enabled(window, "heiko-agents") then return unavailable() end
 		return require("./agent-app").render(state.agent_app, window, navigation, children)

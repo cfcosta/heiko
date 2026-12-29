@@ -64,6 +64,15 @@ fn draw_native_slot(
                 state,
                 frame.theme,
                 spec,
+                None,
+            )
+        }
+        NativeSlot::BoundInput { surface, input } => {
+            crate::shell::luau_root::plugin_helpers::draw_plugin_input_box(
+                state,
+                frame.theme,
+                input,
+                Some(surface),
             )
         }
         NativeSlot::Mark {

@@ -142,7 +142,7 @@ local function apps(window: heiko.Window, children: heiko.RootChildren, slot: "i
     local view: View? = state.agent_team
     local inbox = state.inbox_list
     if not view or not view.apps or not inbox or inbox.showing_done then return nil end
-    local notices, env = state.agents_notices, state.direnv_contributions
+    local notices, env = state.agents and state.agents.notices, state.direnv_contributions
     local occupied = state.inbox_preview ~= nil or (window.viewport.width < 720 and (
         #inbox.rows > 0 or children["native/inbox-plugin-rows"] ~= nil
         or notices ~= nil or (env ~= nil and #env.inbox_pending > 0)

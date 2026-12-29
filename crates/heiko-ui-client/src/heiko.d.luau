@@ -201,14 +201,11 @@ export type ModelSelector = {
 }
 
 export type AgentWakeTriggerRow = {
-	name: string,
 	kind_label: string,
 	label: string,
 	connection: string?,
 	live: boolean?,
 	next_check: string?,
-	next_ms: number?,
-	last_ms: number?,
 	error: string?,
 }
 

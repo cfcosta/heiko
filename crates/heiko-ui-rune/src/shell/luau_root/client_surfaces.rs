@@ -52,7 +52,7 @@ use crate::{
 
 fn convert_route(route: &Route) -> SurfaceRoute {
     match route {
-        Route::Inbox { .. } => SurfaceRoute::Inbox,
+        Route::Inbox { done, .. } => SurfaceRoute::Inbox { done: *done },
         Route::Issue { .. } | Route::Issues { .. } => SurfaceRoute::Issues,
         Route::Run(id) => SurfaceRoute::Run(id.clone()),
         Route::PullRequest(id) => SurfaceRoute::PullRequest(id.clone()),
@@ -118,6 +118,18 @@ impl ClientSurfaceHost for RuneShellState {
 
     fn selected_run(&self) -> Option<SurfaceRun> {
         self.with_workspace(build_surface_run)
+    }
+
+    fn open_run_owner(&self, id: &RunId) -> Option<OwnerId> {
+        self.with_workspace(|ws| {
+            let run = ws.synced.runs.iter().find(|run| &run.id == id)?;
+            ws.synced.catalog.owner(run.owner)?;
+            (!ws.synced.is_closed(id)).then_some(run.owner)
+        })
+    }
+
+    fn can_go_back(&self) -> bool {
+        self.with_workspace(HeadlessWorkspace::can_go_back)
     }
 
     fn is_card_expanded(&self, run_id: &RunId, call_id: &str) -> bool {
@@ -341,6 +353,10 @@ impl ClientActionHost for RuneShellState {
         request_id: Option<OperationId>,
     ) {
         emit_plugin_act_with_request(self, plugin, payload, request_id);
+    }
+
+    fn go_back(&mut self) {
+        self.workspace_back();
     }
 
     fn navigate_run(&mut self, run_id: RunId) {

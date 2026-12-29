@@ -85,6 +85,11 @@ impl InputSlot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeSlot {
     Input(InputSlot),
+    /// A field whose edit permission can expire while a native callback is mounted.
+    BoundInput {
+        surface: &'static str,
+        input: InputSlot,
+    },
     Mark {
         call_id: String,
         tool: String,
@@ -169,7 +174,9 @@ impl ClientSurfaceOutput {
 /// Toolkit-free projection of the current shell route.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SurfaceRoute {
-    Inbox,
+    Inbox {
+        done: bool,
+    },
     Issues,
     Run(RunId),
     PullRequest(RunId),
@@ -269,6 +276,13 @@ pub trait ClientSurfaceHost {
     fn route(&self) -> SurfaceRoute;
     /// The selected session, including its pull request view.
     fn selected_run(&self) -> Option<SurfaceRun>;
+    /// Only the owner is needed to follow a live conversation across workspaces.
+    fn open_run_owner(&self, _run: &RunId) -> Option<OwnerId> {
+        None
+    }
+    fn can_go_back(&self) -> bool {
+        false
+    }
     fn is_card_expanded(&self, run_id: &RunId, call_id: &str) -> bool;
     fn local_ui_raw(&self, namespace: &str, key: &str) -> Option<Value>;
     fn merged_plugin_ui(&self, plugin: &str) -> BTreeMap<String, Value>;
@@ -372,6 +386,7 @@ pub trait ClientActionHost: ClientSurfaceHost {
         request_id: Option<OperationId>,
     );
     fn navigate_run(&mut self, run_id: RunId);
+    fn go_back(&mut self) {}
     /// Open a newly created workspace once its owner reaches the catalog.
     fn navigate_owner(&mut self, _owner: OwnerId) {}
     fn set_agent_repository(
@@ -481,6 +496,11 @@ pub trait ClientSurface: Send + Sync {
         &self,
         host: &dyn ClientSurfaceHost,
     ) -> Option<ClientSurfaceOutput>;
+
+    /// Recheck the live binding before handing an editor the mutable draft.
+    fn permits_edit(&self, _host: &dyn ClientSurfaceHost, _key: &str) -> bool {
+        false
+    }
 
     /// Handles a client action `kind` with JSON `payload`. Returns `true` when
     /// handled.

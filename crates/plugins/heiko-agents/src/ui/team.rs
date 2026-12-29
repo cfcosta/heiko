@@ -69,7 +69,7 @@ fn selected<'a>(
     }
     let (owner, _) = host.active_owner_data(NAME);
     match host.route() {
-        SurfaceRoute::Inbox | SurfaceRoute::Issues => (),
+        SurfaceRoute::Inbox { .. } | SurfaceRoute::Issues => (),
         SurfaceRoute::Plugin {
             plugin,
             page,
@@ -112,7 +112,7 @@ fn app_links(agent: &Agent) -> Vec<Value> {
 }
 
 fn open_tab(host: &mut dyn ClientActionHost, token: &str) {
-    if !matches!(host.route(), SurfaceRoute::Inbox) {
+    if !matches!(host.route(), SurfaceRoute::Inbox { .. }) {
         return;
     }
     let Some(catalog) = host.catalog_plugin_data(NAME) else {
@@ -182,11 +182,12 @@ impl ClientSurface for TeamSurface {
             "name": agent.name, "purpose":agent.purpose, "token":digest(agent.id),
         });
         let orders = handoffs(catalog.get::<Overview>(), agent.id);
-        if matches!(host.route(), SurfaceRoute::Inbox) && !agent.apps.is_empty()
+        if matches!(host.route(), SurfaceRoute::Inbox { .. })
+            && !agent.apps.is_empty()
         {
             view["apps"] = Value::Array(app_links(agent));
         }
-        if matches!(host.route(), SurfaceRoute::Inbox)
+        if matches!(host.route(), SurfaceRoute::Inbox { .. })
             && agent.chat.is_none()
             && agent.apps.is_empty()
             && orders.is_empty()

@@ -3,6 +3,7 @@
 local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local overview = require("./agents-overview")
+local notices = require("./agents-notices")
 local ui = heiko.ui
 
 export type EventCard = {
@@ -26,6 +27,11 @@ export type Panel = {
 	broken_error: string?,
 }
 
+export type Page = { page: "overview", overview: overview.View, notices: notices.View? }
+	| { page: "inbox", notices: notices.View }
+	| { page: "panel", panel: Panel, notices: notices.View?, wakes: heiko.AgentWakes }
+	| { page: "wakes", wakes: heiko.AgentWakes }
+
 local function events_count_label(count: number): string
 	if count == 0 then
 		return "no events"
@@ -37,7 +43,8 @@ end
 
 local function drawer_anchor(window: heiko.Window): string?
 	local state = window.state
-	local panel: Panel? = state.agent_panel
+	local agents: Page? = state.agents
+	local panel = if agents and agents.page == "panel" then agents.panel else nil
 	local inspector: { placement: string }? = state.inspector
 	if panel and panel.waits > 0 and inspector and inspector.placement == "drawer" then
 		return "agent-panel-open-details"

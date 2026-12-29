@@ -4304,6 +4304,7 @@ dependencies = [
  "base64 0.23.1",
  "hegeltest",
  "heiko-agent",
+ "heiko-agents",
  "heiko-ai",
  "heiko-crdt",
  "heiko-remote",

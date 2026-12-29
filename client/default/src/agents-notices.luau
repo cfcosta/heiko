@@ -26,6 +26,7 @@ local function render_notice_controls(
 	compact: boolean,
 	children: heiko.RootChildren
 ): { heiko.Piece }
+	local target = { agent = row.agent, notice_id = row.notice_id }
 	local pending = row.delivery.state == "pending"
 	if pending and row.kind ~= "free_text" then
 		local message = if row.kind == "repository" then "Saving decision…"
@@ -35,10 +36,9 @@ local function render_notice_controls(
 	if row.kind == "repository" then
 		local function decide(label: string, decision: "allow" | "decline"): heiko.Piece
 			return kit.button(label, {
-				kind = "agents_notices_repository",
-				agent = row.agent,
-				notice_id = row.notice_id,
-				decision = decision,
+				kind = "agent_notice",
+				target = target,
+				reply = { repository = decision },
 			}, "agent-repository-" .. decision .. "-" .. row.agent .. "-" .. row.notice_id,
 				if decision == "allow" then "primary" else "secondary")
 		end
@@ -50,9 +50,9 @@ local function render_notice_controls(
 
 	if row.kind == "note" then
 		return { ui.button("Dismiss", {
-			kind = "agents_notices_dismiss",
-			agent = row.agent,
-			notice_id = row.notice_id,
+			kind = "agent_notice",
+			target = target,
+			reply = "dismiss",
 		}, "agent-notice-dismiss-" .. row.agent .. "-" .. row.notice_id) }
 	end
 
@@ -60,10 +60,9 @@ local function render_notice_controls(
 		local buttons: { heiko.Piece } = {}
 		for idx, choice in row.choices do
 			local btn = ui.button(choice, {
-				kind = "agents_notices_choose",
-				agent = row.agent,
-				notice_id = row.notice_id,
-				answer = choice,
+				kind = "agent_notice",
+				target = target,
+				reply = { choose = choice },
 			}, "agent-notice-choice-" .. row.agent .. "-" .. row.notice_id .. "-" .. tostring(idx))
 			if idx == 1 then
 				btn = ui.style(btn, { tone = "info" })
@@ -87,9 +86,9 @@ local function render_notice_controls(
 			field_row,
 			ui.style(
 				ui.button("Answer", {
-					kind = "agents_notices_submit",
-					agent = row.agent,
-					notice_id = row.notice_id,
+					kind = "agent_notice",
+					target = target,
+					reply = "submit",
 				}, "agent-notice-answer-" .. row.agent .. "-" .. row.notice_id),
 				{ tone = "info" }
 			)

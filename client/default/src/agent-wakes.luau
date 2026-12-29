@@ -29,6 +29,7 @@ local function render_trigger_row(row: heiko.AgentWakeTriggerRow): heiko.Piece
 end
 
 local function render_scheduled_controls(row: heiko.AgentWakeScheduledRow): { heiko.Piece }
+	local target = { agent = row.agent, schedule = row.id }
 	if row.status == "pending" then
 		return {
 			kit.caption("Cancelling...", "info"),
@@ -39,15 +40,15 @@ local function render_scheduled_controls(row: heiko.AgentWakeScheduledRow): { he
 		return {
 			ui.style(
 				ui.button("Confirm cancel", {
-					kind = "agent_wakes_confirm_unschedule",
-					agent = row.agent,
-					schedule = row.id,
+					kind = "agent_timer",
+					target = target,
+					action = "confirm",
 				}, "agent-wake-confirm-" .. row.id),
 				{ tone = "bad" }
 			),
 			ui.button(
 				"Keep",
-				{ kind = "agent_wakes_cancel_confirm", agent = row.agent, schedule = row.id },
+				{ kind = "agent_timer", target = target, action = "keep" },
 				"agent-wake-keep-" .. row.id
 			),
 		}
@@ -55,9 +56,9 @@ local function render_scheduled_controls(row: heiko.AgentWakeScheduledRow): { he
 
 	return {
 		ui.button("Cancel", {
-			kind = "agent_wakes_request_unschedule",
-			agent = row.agent,
-			schedule = row.id,
+			kind = "agent_timer",
+			target = target,
+			action = "request",
 		}, "agent-wake-cancel-" .. row.id),
 	}
 end

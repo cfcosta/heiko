@@ -278,11 +278,11 @@ local function render_panel(
 	if insp.selected == "details" then
 		body = detail_body(insp, window, nav)
 		local state = window.state
-		if state.agent_panel and kit.enabled(window, "heiko-agents") then
-			local panel = agent_panel.render_inspector(state.agent_panel, window, nav, children, {
-				notices = if state.agents_notices then require("./agents-notices").render(state.agents_notices, window, nav, children) else nil,
-				wakes = if state.agent_wakes and state.agent_wakes.placement == "inspector_preview"
-					then require("./agent-wakes").render(state.agent_wakes, window, nav) else nil,
+		local agents: agent_panel.Page? = state.agents
+		if agents and agents.page == "panel" then
+			local panel = agent_panel.render_inspector(agents.panel, window, nav, children, {
+				notices = if agents.notices then require("./agents-notices").render(agents.notices, window, nav, children) else nil,
+				wakes = require("./agent-wakes").render(agents.wakes, window, nav),
 				keys = if state.agent_keys and state.agent_keys.placement == "inspector_preview"
 					then require("./agent-keys").render(state.agent_keys, window, nav, children) else nil,
 			})

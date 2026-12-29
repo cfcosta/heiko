@@ -7,7 +7,6 @@ use serde_json::{Map, Value};
 
 use crate::RuneShellState;
 
-pub(super) mod agents;
 mod issues;
 pub(crate) mod models;
 pub(super) mod nav;
@@ -42,7 +41,6 @@ pub(super) struct Captured {
     pub models: models::Panels,
     pub inbox: Option<super::inbox::InboxPage>,
     pub editor: Option<super::issue_editor::Editor>,
-    pub answers: Vec<heiko_ui_client::bridge::state::agents::NoticeTarget>,
 }
 
 pub(super) fn capture(
@@ -129,7 +127,7 @@ pub(super) fn capture(
 
     let (transcript, inspector_slot) =
         run::insert(&mut map, state, viewport, inspector_drawer_open, position);
-    let answers = agents::insert(state, &mut map);
+    insert_opt(&mut map, "agent_keys", super::agent_keys::capture(state));
     plugin_details::insert(state, &mut map);
     let domains: BTreeMap<String, Value> = map.into_iter().collect();
     Captured {
@@ -146,7 +144,6 @@ pub(super) fn capture(
         },
         inbox,
         editor,
-        answers,
     }
 }
 

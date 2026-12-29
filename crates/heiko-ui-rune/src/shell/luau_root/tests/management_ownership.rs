@@ -200,6 +200,25 @@ fn client_management_ownership_rejects_stale_scope_and_preserves_trusted_secret_
     assert_secret_canary_absent(&key_runner, SECRET_CANARY);
 }
 
+fn agents() -> heiko_ui_plugin::Registry {
+    heiko_ui_plugin::Registry::new().with(heiko_agents::AgentsUi)
+}
+
+pub(super) fn agent_page(state: &RuneShellState) -> serde_json::Value {
+    agents()
+        .capture_client_surfaces(state)
+        .into_iter()
+        .find(|(key, _)| *key == "agents")
+        .unwrap()
+        .1
+        .view
+}
+
+fn dispatch(state: &mut RuneShellState, value: serde_json::Value) {
+    let kind = value["kind"].as_str().unwrap();
+    agents().dispatch_client_surface(kind, &value, state);
+}
+
 #[test]
 fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
     let mut state = workspace(1000.);
@@ -217,7 +236,7 @@ fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
     state.navigate_workspace(Route::Run(RunId("run-b".into())));
     state.take_workspace_events();
     let mut send = |agent: &str, delivery: &str| {
-        ui_dispatch::apply(
+        dispatch(
             &mut state,
             json!({
                 "kind":"agent_panel_delivery", "agent":agent, "delivery":delivery
@@ -236,11 +255,13 @@ fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
 
 #[test]
 fn phone_snapshot_keeps_submissions_pending_until_their_own_result() {
-    use heiko_ui_client::bridge::state::agents::NoticeTarget;
     use heiko_ui_plugin::agents::{AgentId, NAME, NoticeId};
 
     let mut state = workspace(390.);
-    state.use_remote_shell();
+    state.bind_client(Some(heiko_ui_state::pairing::ClientScope {
+        host: heiko_crdt::dot::ReplicaId::from_bytes([7; 16]),
+        pairing: "phone".into(),
+    }));
     let agent: AgentId =
         "0199b283-f06a-722b-8c75-476700ee1002".parse().unwrap();
     let repository = NoticeId::allocate();
@@ -257,24 +278,25 @@ fn phone_snapshot_keeps_submissions_pending_until_their_own_result() {
     }]}).into());
     let catalog = HostUpdate::catalog(snapshot.catalog.clone());
     state.apply_host_update(&catalog, 1);
-    let allow = json!({"kind":"agents_notices_repository","agent":agent,
-        "notice_id":repository,"decision":"allow"});
-    let text = NoticeTarget {
-        agent,
-        notice_id: question,
+    let notice = |id, reply| json!({"kind":"agent_notice","target":{"agent":agent, "notice_id":id},"reply":reply});
+    let allow = notice(repository, json!({"repository":"allow"}));
+    let submit = notice(question, json!("submit"));
+    let text = format!("agent-answer-{agent}-{question}");
+    state.plugin_inputs.entry(text.clone()).or_default().text = "Login".into();
+    dispatch(&mut state, submit.clone());
+    dispatch(&mut state, allow.clone());
+    let delivery = |state: &RuneShellState, id: NoticeId| {
+        let page = agent_page(state);
+        page["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["notice_id"] == json!(id))
+            .unwrap()["delivery"]["state"]
+            .clone()
     };
-    state
-        .plugin_inputs
-        .entry(text.input_key())
-        .or_default()
-        .text = "Login".into();
-    ui_dispatch::apply(
-        &mut state,
-        json!({"kind":"agents_notices_submit",
-        "agent":agent,"notice_id":question}),
-    );
-    ui_dispatch::apply(&mut state, allow.clone());
-    assert_eq!(state.notice_saves.len(), 2);
+    assert_eq!(delivery(&state, question), "pending");
+    assert_eq!(delivery(&state, repository), "pending");
 
     state.apply_host_update(&catalog, 2);
     let request = state
@@ -289,26 +311,31 @@ fn phone_snapshot_keeps_submissions_pending_until_their_own_result() {
             _ => None,
         })
         .unwrap();
-    ui_dispatch::apply(&mut state, allow.clone());
+    dispatch(&mut state, allow.clone());
     assert!(state.take_workspace_events().is_empty());
 
     state.apply_host_update(&HostUpdate::Snapshot(Box::new(snapshot)), 3);
     state.take_workspace_events();
-    ui_dispatch::apply(&mut state, allow.clone());
+    dispatch(&mut state, allow.clone());
     assert!(state.take_workspace_events().is_empty());
     use heiko_ui_plugin::client_surface::{
         ActionResult,
         submission::Resolution,
     };
-    state.complete_action(&ActionResult {
-        plugin: NAME,
-        request,
-        outcome: Resolution::Unconfirmed,
-    });
+    agents().notify_plugin_action_finished(
+        &ActionResult {
+            plugin: NAME,
+            request,
+            outcome: Resolution::Unconfirmed,
+        },
+        &mut state,
+    );
+    dispatch(&mut state, submit);
     assert!(state.take_workspace_events().is_empty());
-    assert!(state.notice_saves[&text].pending());
-    assert_eq!(state.plugin_inputs[&text.input_key()].text, "Login");
-    ui_dispatch::apply(&mut state, allow);
+    assert_eq!(delivery(&state, question), "pending");
+    assert_eq!(delivery(&state, repository), "failed");
+    assert_eq!(state.plugin_inputs[&text].text, "Login");
+    dispatch(&mut state, allow);
     assert!(matches!(state.take_workspace_events().as_slice(),
         [WorkspaceEvent::Command(HostCommand::PluginAct { action, request:Some(next), .. })]
             if *next != request && action == &json!({"act":"for","agent":agent,"operation":{"repository":{"notice":repository,"decision":"allow"}}})

@@ -165,6 +165,7 @@ pub(super) fn draw_plugin_input_box(
     state: &RuneShellState,
     theme: &Theme,
     spec: &InputSlot,
+    binding: Option<&'static str>,
 ) -> El {
     let single_line = !matches!(spec.kind, InputKind::Paragraph(_));
     let kind = spec.kind.clone();
@@ -194,6 +195,14 @@ pub(super) fn draw_plugin_input_box(
         .color(theme.text)
         .placeholder(spec.placeholder.clone(), theme.dim)
         .on_edit(edit_access(move |s: &mut RuneShellState| {
+            if let Some(key) = binding
+                && !heiko_ui_state::plugins::registry()
+                    .client_surfaces()
+                    .find(|surface| surface.key() == key)
+                    .is_some_and(|surface| surface.permits_edit(s, &edit_key))
+            {
+                return &mut s.ignored_edit;
+            }
             s.plugin_inputs
                 .entry(edit_key.clone())
                 .or_insert_with(&initial)

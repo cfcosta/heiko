@@ -54,7 +54,7 @@ use crate::{
         oauth_adapter,
         secret_slot,
         tracker::issue_prompt,
-        ui_dispatch::{agents, issues},
+        ui_dispatch::issues,
         ui_state::review::can_start_review,
     },
 };
@@ -232,8 +232,6 @@ pub struct RuneShellState {
     pub pending_fetches: Arc<Mutex<Vec<(String, String, serde_json::Value)>>>,
     pub(crate) triage: issues::TriageByIssue,
     pub(crate) key_saves: secret_slot::Saves,
-    pub(crate) notice_saves: agents::NoticeSaves,
-    pub(crate) cancellations: agents::Cancellations,
     pub(crate) issue_edits: issue_editor::Saves,
 
     pub desktop_actions: Vec<DesktopAction>,
@@ -374,8 +372,6 @@ impl RuneShellState {
             triage: Default::default(),
             issue_edits: Default::default(),
             key_saves: Default::default(),
-            notice_saves: Default::default(),
-            cancellations: Default::default(),
             desktop_actions: Vec::new(),
             agent_folder: None,
             pending_clipboard: Vec::new(),
@@ -1979,8 +1975,6 @@ impl RuneShellState {
         crate::plugins::finish_plugin_save(self, receipt);
         heiko_ui_state::plugins::registry()
             .notify_plugin_action_finished(receipt, self);
-        agents::finish_notice_action(self, receipt);
-        agents::finish_wake_action(self, receipt);
     }
 
     fn finish_composer_save(

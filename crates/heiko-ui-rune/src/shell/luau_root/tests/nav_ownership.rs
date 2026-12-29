@@ -260,7 +260,13 @@ fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
         state.navigate_workspace(Route::inbox());
         let inbox = sent(&state, size);
         assert_eq!(inbox["inbox_list"]["waiting"], baseline + 1);
-        assert_eq!(inbox["agents_notices"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            super::management_ownership::agent_page(&state)["notices"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
         state.select_owner(OwnerId::Personal);
         assert_eq!(
             state.attention_count(),
@@ -437,11 +443,7 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
             Default::default(),
         );
         assert!(input.inbox_preview_slot.is_some());
-        assert_eq!(
-            READS.get(),
-            2,
-            "one read per provider at {width}"
-        );
+        assert_eq!(READS.get(), 2, "one read per provider at {width}");
     }
 
     state.select_owner(

@@ -21,7 +21,12 @@ pub struct Repository {
     merge: bool,
 }
 
-pub use heiko_ui_client::bridge::state::agents::RepositoryDecision;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepositoryDecision {
+    Allow,
+    Decline,
+}
 
 /// A person's approval applies to exactly what they were shown. An
 /// unlisted clone can only create a listing. An existing clone can only

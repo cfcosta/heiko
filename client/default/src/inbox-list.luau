@@ -138,7 +138,7 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 	local waiting = if not inbox_view.loaded then "Loading Inbox…" elseif inbox_view.showing_done then "No resolved items yet." else "All caught up."
 	local show_pending = not inbox_view.showing_done
 	local env: heiko.DirenvContributions? = state.direnv_contributions
-	local notices: agents_notices.View? = state.agents_notices
+	local notices: agents_notices.View? = state.agents and state.agents.notices
 	local direnv_inbox = if show_pending and env
 		then direnv_contributions.render_inbox(env, nav, children)
 		else nil

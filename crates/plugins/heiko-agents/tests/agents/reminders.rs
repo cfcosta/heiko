@@ -117,7 +117,7 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
     for notice in &notices[..MAX_SCHEDULED] {
         assert!(matches!(notice.kind, NoticeKind::Reminder { .. }));
         assert!(!notice.asks());
-        assert!(!notice.kind.accepts("reply"));
+        assert!(!notice.kind.accepts(&"reply".try_into().unwrap()));
     }
     // The repeating timer sorts first by name. Both come due together.
     for (name, when) in [

@@ -5,6 +5,7 @@ pub mod apps;
 pub mod authored;
 pub mod github;
 mod keys;
+pub mod management;
 mod overview;
 mod schedule;
 pub mod work;
@@ -330,15 +331,16 @@ impl NoticeKind {
         }
     }
 
-    pub fn accepts(&self, answer: &str) -> bool {
+    pub fn accepts(&self, answer: &MessageText) -> bool {
         match self {
             Self::Note | Self::Reminder { .. } | Self::Repository { .. } => {
                 false
             }
-            Self::FreeText => !answer.trim().is_empty(),
-            Self::Choices { choices } => {
-                choices.as_slice().iter().any(|item| item == answer)
-            }
+            Self::FreeText => true,
+            Self::Choices { choices } => choices
+                .as_slice()
+                .iter()
+                .any(|item| item == answer.as_str()),
         }
     }
 }

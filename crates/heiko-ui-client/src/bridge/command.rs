@@ -1,6 +1,6 @@
 //! Typed, renderer-agnostic Luau UI dispatch command contract.
 //!
-//! Every `{ kind = "..." }` control payload emitted by Luau screens decodes
+//! Every shell `{ kind = "..." }` control payload emitted by Luau screens decodes
 //! once into [`UiCommand`] by inspecting `"kind"` and deserializing directly
 //! into the owning domain sub-enum.
 
@@ -18,7 +18,6 @@ pub enum UiCommand {
     Setup(SetupCommand),
     Nav(NavCommand),
     Run(RunCommand),
-    Agents(AgentsCommand),
     PluginDetails(PluginDetailsCommand),
 }
 
@@ -58,8 +57,6 @@ impl UiCommand {
             || kind.starts_with("inspector_")
         {
             serde_json::from_value(value).ok().map(Self::Run)
-        } else if kind.starts_with("agents_") || kind.starts_with("agent_") {
-            serde_json::from_value(value).ok().map(Self::Agents)
         } else if kind.starts_with("plugin_details_") {
             serde_json::from_value(value).ok().map(Self::PluginDetails)
         } else {
@@ -72,6 +69,11 @@ impl UiCommand {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ShellCommand {
+    /// Open the native desktop editor. The bridge never sees the secret.
+    AgentKeysBegin {
+        agent: heiko_identity::AgentId,
+        intent: KeyIntent,
+    },
     /// Navigates back in workspace history.
     Back,
     /// Navigates to a top-level workspace screen by slug name.
@@ -359,67 +361,14 @@ pub enum RunCommand {
     InspectorToggleEvents,
 }
 
-/// Agent management, notifications and schedules.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AgentsCommand {
-    AgentsOverviewOpenChat {
-        id: heiko_identity::AgentId,
-    },
-    AgentsOverviewOpenSettings {
-        id: heiko_identity::AgentId,
-    },
-    AgentsOverviewNewAgent,
-    AgentsAllowMore {
-        agent: heiko_identity::AgentId,
-        expected: super::state::agents::Allowance,
-    },
-    AgentsNoticesSubmit {
-        #[serde(flatten)]
-        target: super::state::agents::NoticeTarget,
-    },
-    AgentsNoticesChoose {
-        #[serde(flatten)]
-        target: super::state::agents::NoticeTarget,
-        answer: String,
-    },
-    AgentsNoticesRepository {
-        #[serde(flatten)]
-        target: super::state::agents::NoticeTarget,
-        decision: super::state::agents::RepositoryDecision,
-    },
-    AgentsNoticesDismiss {
-        #[serde(flatten)]
-        target: super::state::agents::NoticeTarget,
-    },
-    AgentPanelDelivery {
-        agent: heiko_identity::AgentId,
-        delivery: super::state::agents::DeliveryControl,
-    },
-    AgentSectionOpen {
-        section: super::state::agents::AgentSection,
-        agent: heiko_identity::AgentId,
-    },
-    AgentSectionBack {
-        section: super::state::agents::AgentSection,
-        agent: heiko_identity::AgentId,
-    },
-    AgentKeysBegin {
-        agent: heiko_identity::AgentId,
-        intent: super::state::agents::KeyIntent,
-    },
-    AgentWakesRequestUnschedule {
-        agent: heiko_identity::AgentId,
-        schedule: heiko_identity::ScheduleId,
-    },
-    AgentWakesCancelConfirm {
-        agent: heiko_identity::AgentId,
-        schedule: heiko_identity::ScheduleId,
-    },
-    AgentWakesConfirmUnschedule {
-        agent: heiko_identity::AgentId,
-        schedule: heiko_identity::ScheduleId,
-    },
+/// The native editor, never the bridge, receives the actual secret.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum KeyIntent {
+    New {},
+    Add { name: heiko_identity::SecretName },
+    Replace { name: heiko_identity::SecretName },
+    Remove { name: heiko_identity::SecretName },
 }
 
 /// Plugin details screen commands.
@@ -547,7 +496,7 @@ mod tests {
             UiCommand::from_value(
                 json!({ "kind": "agents_overview_new_agent" })
             ),
-            Some(UiCommand::Agents(AgentsCommand::AgentsOverviewNewAgent))
+            None
         );
         assert_eq!(
             UiCommand::from_value(

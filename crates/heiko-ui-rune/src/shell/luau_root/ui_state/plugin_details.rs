@@ -23,7 +23,7 @@ use heiko_ui_state::{
 };
 use serde_json::{Map, Value};
 
-use super::{agents::plugin_route_params, insert_opt, nav::MANAGER_PAGE};
+use super::{insert_opt, nav::MANAGER_PAGE};
 use crate::{
     RuneShellState,
     shell::luau_root::{
@@ -66,7 +66,17 @@ pub(crate) enum Selection<'a> {
 }
 
 pub(crate) fn manager_page(ws: &HeadlessWorkspace) -> Option<Selection<'_>> {
-    let params = plugin_route_params(ws, MANAGER, MANAGER_PAGE)?;
+    let heiko_ui_state::route::Route::Plugin {
+        plugin,
+        page,
+        params,
+    } = ws.route()
+    else {
+        return None;
+    };
+    if plugin != MANAGER || page != MANAGER_PAGE {
+        return None;
+    }
     if params.contains_key("page") {
         return None;
     }

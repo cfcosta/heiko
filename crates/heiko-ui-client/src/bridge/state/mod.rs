@@ -5,7 +5,6 @@
 //! `None` omits the key (arriving as `nil` in Luau) without post-pass null
 //! stripping.
 
-pub mod agents;
 pub mod issues;
 pub mod models;
 pub mod nav;

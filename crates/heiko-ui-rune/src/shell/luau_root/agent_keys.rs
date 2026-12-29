@@ -3,12 +3,15 @@
 
 use std::sync::{Arc, Mutex};
 
-use heiko_ui_client::{
-    binding::MountId,
-    bridge::state::agents::{AgentPlacement, AgentSection, KeyIntent},
-};
+use heiko_ui_client::{binding::MountId, bridge::KeyIntent};
 use heiko_ui_plugin::{
-    agents::{Agent, AgentId, KeyEdit, SecretName},
+    agents::{
+        Agent,
+        AgentId,
+        KeyEdit,
+        SecretName,
+        management::{AgentPage, AgentPlacement, AgentSection},
+    },
     credentials::{Edit, KeyValue, Target},
 };
 use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
@@ -16,7 +19,7 @@ use rune::El;
 use serde::Serialize;
 
 use super::{
-    plugin_helpers::{is_desktop_local, plugin_input_text},
+    plugin_helpers::{is_desktop_local, plugin_input_text, read_overview},
     secret_slot::{
         self,
         SecretEntryState,
@@ -26,7 +29,6 @@ use super::{
         draw_secret_entry_slot,
         take_and_wipe_input,
     },
-    ui_state::agents::agent_section,
 };
 use crate::{RuneShellState, shell::ContentFrame, state::submission::Save};
 
@@ -51,52 +53,61 @@ struct Row {
     save: secret_slot::Progress,
 }
 
-pub(super) fn capture(
+fn with_editor_agent<T>(
     state: &RuneShellState,
-    ws: &HeadlessWorkspace,
-) -> Option<View> {
-    let (placement, agent) = agent_section(ws, AgentSection::Keys)?;
-    let offline_reason = if state.remote_connection() == Some(false) {
-        Some("Connect to the host to manage agent keys.")
-    } else if !is_desktop_local(state, true) {
-        Some("Manage agent keys on the computer hosting this agent.")
-    } else {
-        None
-    };
-    let mut names = agent.secrets.clone();
-    for target in state.key_saves.keys() {
-        if let Target::Agent(id, name) = target
-            && *id == agent.id
-        {
-            names.insert(name.clone());
+    read: impl FnOnce(&HeadlessWorkspace, AgentPlacement, &Agent) -> T,
+) -> Option<T> {
+    let (placement, id) =
+        AgentPage::current(state)?.section(AgentSection::Keys)?;
+    state.with_workspace(|ws| {
+        let agent = read_overview(ws)?.owner(id.scope())?;
+        Some(read(ws, placement, agent))
+    })
+}
+
+pub(super) fn capture(state: &RuneShellState) -> Option<View> {
+    with_editor_agent(state, |ws, placement, agent| {
+        let offline_reason = if state.remote_connection() == Some(false) {
+            Some("Connect to the host to manage agent keys.")
+        } else if !is_desktop_local(state, true) {
+            Some("Manage agent keys on the computer hosting this agent.")
+        } else {
+            None
+        };
+        let mut names = agent.secrets.clone();
+        for target in state.key_saves.keys() {
+            if let Target::Agent(id, name) = target
+                && *id == agent.id
+            {
+                names.insert(name.clone());
+            }
         }
-    }
-    let secrets = names
-        .into_iter()
-        .map(|name| {
-            let is_set = agent.secrets.contains(&name);
-            let save = secret_slot::progress(
-                state,
-                &Target::Agent(agent.id, name.clone()),
-            );
-            Row { name, is_set, save }
-        })
-        .collect();
-    let has_entry_slot = offline_reason.is_none()
-        && state
-            .secret_entries
-            .agent_keys
-            .lock()
-            .expect("agent key editor")
-            .session()
-            .is_some_and(|s| s.scope.live(state, ws, agent));
-    Some(View {
-        agent: agent.id,
-        agent_name: agent.name.clone(),
-        placement,
-        offline_reason,
-        secrets,
-        has_entry_slot,
+        let secrets = names
+            .into_iter()
+            .map(|name| {
+                let is_set = agent.secrets.contains(&name);
+                let save = secret_slot::progress(
+                    state,
+                    &Target::Agent(agent.id, name.clone()),
+                );
+                Row { name, is_set, save }
+            })
+            .collect();
+        let has_entry_slot = offline_reason.is_none()
+            && state
+                .secret_entries.agent_keys
+                .lock()
+                .expect("agent key editor")
+                .session()
+                .is_some_and(|s| s.scope.live(state, ws, agent));
+        View {
+            agent: agent.id,
+            agent_name: agent.name.clone(),
+            placement,
+            offline_reason,
+            secrets,
+            has_entry_slot,
+        }
     })
 }
 
@@ -152,10 +163,10 @@ impl EntryScope {
                 {
                     return Err("A change to this key is still pending.");
                 }
-                if state.with_workspace(|ws| {
-                    agent_section(ws, AgentSection::Keys)
-                        .is_some_and(|(_, agent)| agent.secrets.contains(&name))
-                }) {
+                if with_editor_agent(state, |_, _, agent| {
+                    agent.secrets.contains(&name)
+                }) == Some(true)
+                {
                     return Err(
                         "This key is set. Choose Replace to change it.",
                     );
@@ -188,10 +199,9 @@ impl EntryScope {
 impl SecretScope for EntryScope {
     fn matches(&self, state: &RuneShellState) -> bool {
         is_desktop_local(state, true)
-            && state.with_workspace(|ws| {
-                agent_section(ws, AgentSection::Keys)
-                    .is_some_and(|(_, agent)| self.live(state, ws, agent))
-            })
+            && with_editor_agent(state, |ws, _, agent| {
+                self.live(state, ws, agent)
+            }) == Some(true)
     }
 }
 

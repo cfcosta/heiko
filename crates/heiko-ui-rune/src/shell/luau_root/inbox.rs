@@ -352,3 +352,15 @@ pub(super) fn apply_choice(
         &origin,
     );
 }
+
+impl RuneShellState {
+    pub(crate) fn inbox_notice_count(&self) -> usize {
+        self.with_workspace(|ws| {
+            super::plugin_helpers::read_overview(ws)
+                .into_iter()
+                .flat_map(|overview| overview.notice_agents(ws.owner))
+                .map(|agent| agent.notices.len())
+                .sum()
+        })
+    }
+}

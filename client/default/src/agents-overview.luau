@@ -25,7 +25,7 @@ type Row = {
 	allowance: AllowanceMeter,
 	has_chat: boolean,
 }
-type View = { waits: number, rows: { Row } }
+export type View = { waits: number, rows: { Row } }
 
 local function count_label(total: number): string
 	if total == 1 then

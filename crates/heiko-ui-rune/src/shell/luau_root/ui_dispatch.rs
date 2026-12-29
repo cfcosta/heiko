@@ -8,7 +8,6 @@ use heiko_ui_state::route::Route;
 
 use crate::{RuneShellState, ShellAction, effect::ShellEffect};
 
-pub(crate) mod agents;
 pub(crate) mod issues;
 mod models;
 pub(super) mod nav;
@@ -68,7 +67,6 @@ pub(super) fn apply(
         UiCommand::Setup(event) => setup::apply(cx.state, &mut effects, event),
         UiCommand::Nav(event) => nav::apply(cx.state, event),
         UiCommand::Run(event) => run::apply(cx.state, &mut effects, event),
-        UiCommand::Agents(event) => agents::apply(&mut cx, event),
         UiCommand::PluginDetails(event) => {
             plugin_details::apply(&mut cx, event)
         }
@@ -78,6 +76,9 @@ pub(super) fn apply(
 
 fn apply_shell(state: &mut RuneShellState, event: ShellCommand) {
     match event {
+        ShellCommand::AgentKeysBegin { agent, intent } => {
+            super::agent_keys::begin(state, agent, intent)
+        }
         ShellCommand::Back => state.workspace_back(),
         ShellCommand::Navigate { route } => {
             let target = match route.as_str() {

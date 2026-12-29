@@ -1,13 +1,10 @@
-//! Native Rune slot drawers and mount tables backing `children["native/..."]`
-//! for the Agents and Plugin Details screens.
+//! Native settings slot for the plugin details page.
 
 use std::collections::BTreeMap;
 
-use heiko_ui_client::{binding::MountId, bridge::state::agents::NoticeTarget};
-use heiko_ui_kit_rune::theme::Theme;
-use heiko_ui_plugin::{agents::NoticeKind, tree::Node};
+use heiko_ui_plugin::tree::Node;
 use heiko_ui_state::plugins::{Origin, registry};
-use rune::{El, col, edit_access};
+use rune::{El, col};
 
 use crate::{
     RuneShellState,
@@ -16,14 +13,9 @@ use crate::{
     shell::{
         ContentFrame,
         luau_root::{
-            plugin_helpers::{
-                ScopedSlotSpec,
-                draw_card_text_input,
-                draw_scoped_plugin_node,
-            },
+            plugin_helpers::{ScopedSlotSpec, draw_scoped_plugin_node},
             scoped_plugin::{Mounted, Scope},
-            slot_mounts::SlotTable,
-            ui_state::{agents::live_notice, plugin_details::settings_params},
+            ui_state::plugin_details::settings_params,
         },
     },
 };
@@ -103,59 +95,6 @@ impl PluginDetailsSettingsSlot {
                 .w_full()
                 .min_w(0.0)
                 .child(body),
-        )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Agents notices native free-text answer mounts
-// ---------------------------------------------------------------------------
-
-#[derive(Default)]
-pub(crate) struct NoticeAnswerMounts {
-    table: SlotTable<NoticeTarget>,
-}
-
-impl NoticeAnswerMounts {
-    pub(crate) fn mounts_from_state(
-        &mut self,
-        inputs: &[NoticeTarget],
-    ) -> BTreeMap<String, MountId> {
-        self.table.sync_entries(
-            inputs.iter().map(|target| (target.slot(), *target)),
-            "agent notice answer mount",
-        )
-    }
-
-    pub(crate) fn draw_mount(
-        &self,
-        mount: MountId,
-        state: &RuneShellState,
-        theme: &Theme,
-    ) -> Option<El> {
-        let target = *self.table.get(mount)?;
-        let key = target.input_key();
-        let edit = state.plugin_inputs.get(&key).cloned().unwrap_or_default();
-        Some(
-            draw_card_text_input(
-                &edit,
-                key.clone(),
-                format!("{} answer for {}", target.agent, target.notice_id),
-                "Your answer",
-                true,
-                theme,
-            )
-            .on_edit(edit_access(
-                move |state: &mut RuneShellState| {
-                    if !matches!(
-                        live_notice(state, target),
-                        Some(NoticeKind::FreeText)
-                    ) {
-                        return &mut state.ignored_edit;
-                    }
-                    state.plugin_inputs.entry(key.clone()).or_default()
-                },
-            )),
         )
     }
 }

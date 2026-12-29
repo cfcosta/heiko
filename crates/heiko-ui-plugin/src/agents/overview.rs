@@ -3,14 +3,48 @@
 
 use heiko_ai::responses::request::ReasoningEffort;
 use heiko_clock::{Interval, ScheduleCadence};
-pub use heiko_ui_client::bridge::state::agents::{
-    Allowance,
-    DailyGrant,
-    DeliveryControl,
-};
 use serde::{Deserialize, Serialize};
 
 use super::{AgentId, Notice, Scheduled, TimerAction};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryControl {
+    Pause,
+    Resume,
+}
+
+/// Extra tokens explicitly granted for one usage interval.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DailyGrant {
+    pub since: i64,
+    pub tokens: u64,
+}
+
+/// The allowance the person saw. Only a matching grant and base can
+/// authorize one further increase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Allowance {
+    pub daily_cap: u64,
+    pub grant: DailyGrant,
+}
+
+impl Allowance {
+    pub fn limit(self) -> u64 {
+        self.daily_cap.saturating_add(self.grant.tokens)
+    }
+
+    pub fn increased(self) -> Option<DailyGrant> {
+        let tokens = self.limit();
+        tokens.checked_add(self.daily_cap)?;
+        (self.daily_cap > 0).then_some(DailyGrant {
+            tokens,
+            ..self.grant
+        })
+    }
+}
 
 /// The host plugin's name, for both its halves.
 pub const NAME: &str = "heiko-agents";
@@ -222,6 +256,17 @@ impl Overview {
     /// Identity is shared by all of an agent's sessions.
     pub fn owner(&self, scope: crate::OwnerId) -> Option<&Agent> {
         self.agents.iter().find(|agent| agent.id.scope() == scope)
+    }
+
+    /// The personal Inbox gathers the whole team. A named Inbox sees its own cards.
+    pub fn notice_agents(
+        &self,
+        scope: crate::OwnerId,
+    ) -> impl Iterator<Item = &Agent> {
+        self.agents.iter().filter(move |agent| {
+            !agent.notices.is_empty()
+                && scope.agent().is_none_or(|id| id == agent.id)
+        })
     }
 
     pub fn agent(&self, name: &str) -> Option<&Agent> {

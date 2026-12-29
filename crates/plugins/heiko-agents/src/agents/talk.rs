@@ -250,7 +250,7 @@ impl Agents {
                 let asked = kept
                     .notices
                     .extract_if(.., |item| {
-                        item.id == notice && item.kind.accepts(answer.as_str())
+                        item.id == notice && item.kind.accepts(&answer)
                     })
                     .next()
                     .ok_or_else(|| {

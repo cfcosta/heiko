@@ -108,9 +108,9 @@ local function render(
 		)
 	end
 
-	local panel: agent_panel.Panel? = state.agent_panel
-	if panel then
-		table.insert(items, agent_panel.render_banner(panel, window, navigation))
+	local agents: agent_panel.Page? = state.agents
+	if agents and agents.page == "panel" then
+		table.insert(items, agent_panel.render_banner(agents.panel, window, navigation))
 	end
 
 	local direnv: heiko.DirenvContributions? = state.direnv_contributions
