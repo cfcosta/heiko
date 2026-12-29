@@ -124,11 +124,17 @@ The [agent guide](plugins/heiko-skills/skills/heiko-agents/SKILL.md)
 covers memory, private skills, schedules and trigger programs.
 
 For [repository work](docs/reference/vcs.md#requesting-a-code-change),
-turn on **Local changes** for that repository in Milo’s **Agent settings
-→ Repositories**. Send the code request to Milo’s Inbox. Each change gets its own
-checkout. Milo reports the result in the Inbox. On a **Ready for review**
-proposal, choose **Review** to inspect the change before deciding whether
-to publish. You can also open the run from its local issue.
+send Milo’s Inbox a request like “Fix the broken sign-in link in
+acme/widgets.” If Milo needs local access, look under **Waiting**.
+Choose **Clone and allow** for a new GitHub clone, **Allow local changes**
+for an existing clone, or **Decline**. Approval lets Milo start future
+changes there until you turn off **Local changes** in **Agent settings →
+Repositories**. GitHub permissions stay separate.
+
+Each change gets its own checkout. Milo reports the result in the Inbox.
+On a **Ready for review** proposal, choose **Review** to inspect the
+change before deciding whether to publish. You can also open the run
+from its local issue.
 
 To [delegate publication](docs/reference/vcs.md#delegating-a-pull-request),
 use a clone from the built-in GitHub connection. In Milo’s **Agent settings**,

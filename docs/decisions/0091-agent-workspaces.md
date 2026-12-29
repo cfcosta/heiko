@@ -141,6 +141,21 @@ Renaming the agent preserves access. Removing the registration retires
 its grants, even if the person later adds the same folder. Heiko's plugin
 checkout is never eligible. Existing sessions keep their checkout.
 
+For a GitHub repository without local access, the registered Inbox can
+call `agent_request_repository` with the full `owner/repo` name. The
+[host](../../crates/heiko-ui/src/host/conversations.rs) records the target
+and delegation depth in a persistent request. Identical pending requests
+return the same notice ID. Only the person's [approval](../../crates/heiko-ui/src/host/repos.rs)
+can clone an unlisted repository or grant access to an existing registration
+at the recorded version. GitHub read, publish and merge grants stay unchanged.
+The [answer](../../crates/plugins/heiko-agents/src/agents/talk.rs) returns
+to the Inbox with that ID and status `declined` or `granted`. A grant
+includes the local repository ID and name. Starting work is a separate step.
+The checkout grant uses the notice ID as its receipt. If the app stops
+after saving the grant but before delivering the answer, retrying the
+decision delivers the recorded result. Revoking access removes the receipt.
+A later grant in settings or a new listing cannot satisfy the old request.
+
 Only the agent's registered Inbox can start a separate change with
 `agent_change`. The [host](../../crates/heiko-ui/src/host/issues.rs)
 checks the agent's local issue, current allowance, pause state and
@@ -235,10 +250,11 @@ cargo test -p heiko-agents --test tests agents::live::build_an_app -- --ignored 
 ```
 
 The [live checkout exercise](../../crates/heiko/tests/host/team/live.rs)
-uses the same opt-in account and a disposable local repository. It gives
-Milo only that repository, sends a plain-language request, and checks
-the issue, exact file, commit, clean tree, completion event and Inbox
-reply. Keep the sign-in valid for the duration of the test. Set
+uses the same opt-in account and a disposable Git remote on disk.
+It starts with no checkout, asks Milo for a change in plain language
+and approves one matching request. It checks the permission, issue,
+file contents, commit, clean tree and Inbox reply. The remote stays
+unchanged. Keep the sign-in valid for the duration of the test. Set
 `HEIKO_LIVE_MODEL` to select the model for either exercise.
 
 ```sh

@@ -12,9 +12,9 @@ session or a named agent. Each run works in its own jj workspace in
 that repository. Reopening the run keeps the same checkout. To work in
 another repository, start a new run.
 
-To let an agent start changes from its Inbox, create the agent and open
-**Agent settings → Repositories**. Turn on **Local changes** for each
-repository you want the agent to use. All permissions start off. The
+Repository permissions start off for each agent. You can [approve a GitHub checkout
+on first use](#requesting-a-code-change) or open **Agent settings →
+Repositories** and turn on **Local changes** for a registered repository. The
 local name appears with the GitHub name so you can distinguish clones
 like `acme/api` and `other/api`. Choosing a checkout for one run
 leaves these grants unchanged. Revoking a grant affects new changes.
@@ -56,9 +56,19 @@ chat cannot dispatch a change. The Inbox uses the agent's own local tracker.
 1. Find a ready, unblocked issue with no runs using `issue_ready` and
    `issue_show`, or file one with `issue_create` and read the `issue`
    field. Only a work session can attach itself with `issue_open`.
-2. Match the repository by name in `agent_repositories({}).repositories`.
-   Ask for clarification or a grant if there is no clear match.
-3. Call `agent_change({issue = issue.id, repository = repo.id})` with
+2. Match the repository in `agent_repositories({}).repositories`. Use
+   `repo` for the GitHub name and `name` for the local name. Clarify an
+   ambiguous target. If access is already granted, use that entry as
+   `repo` and go to step 4.
+3. For a missing GitHub checkout, call
+   `agent_request_repository({repo = "acme/widgets"})` once. The request
+   stays under **Waiting** across restarts. Choose **Clone and allow**
+   to clone through the built-in GitHub connection or **Allow local changes**
+   to use an existing clone. **Decline** leaves access unchanged. The agent
+   can do independent work or end its turn while waiting.
+   On a `repository` answer, match its event ID to the request's `id`.
+   Stop on `declined`. On `granted`, use the returned `repository` as `repo`.
+4. Call `agent_change({issue = issue.id, repository = repo.id})` with
    the exact IDs. Retrying the same pair returns the same run. A second
    repository needs a separate issue.
 

@@ -16,8 +16,9 @@ Only your Inbox can start a checkout. In a direct chat, ask the person to send t
 For a requested code change in your Inbox, use Codemode.
 
 1. Find matching work with `issue_ready` and check its scope with `issue_show({id = issueId})`. It must be ready, unblocked and have no runs. For new work, use `issue_create` with a title, description and criteria. Read the `.issue` field of the result and keep its `id`. The Inbox has no `issue_open` tool.
-2. Match the requested repository by name in `tools.agent_repositories({}).repositories`. If the target is unclear, ask which repository. If missing, ask the person to turn on **Local changes** for that repository under **Agent settings → Repositories**.
-3. Use the matched entry's exact ID in `tools.agent_change({issue = issue.id, repository = repo.id})`.
+2. Match the full GitHub name (`repo`) or local name (`name`) in `tools.agent_repositories({}).repositories`. Ask which repository if unclear. If already granted, go to step 4. For a local folder without access, ask the person to enable **Local changes** in **Agent settings → Repositories**.
+3. If you need local access to a GitHub repository, check `tools.pending_asks({})` first. If no request is pending, call `tools.agent_request_repository({repo = "acme/api"})` once. Keep the notice `id` with the issue ID. Continue independent work or end your turn. On a `repository` answer, match the event ID and `repo`. Stop on `declined`. On `granted`, check `repository.name` and use the returned `repository` as `repo`. GitHub read and PR permissions stay separate.
+4. Recheck that the issue is ready and use the matched entry's exact ID in `tools.agent_change({issue = issue.id, repository = repo.id})`.
 
 The result identifies the run, issue and repository. Each issue can start one change. Retry with the same two IDs to recover the same run. The checkout is a separate session under your name. It can edit files and commit locally, with no shell, automatic push or implicit credentials.
 
