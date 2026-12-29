@@ -223,7 +223,7 @@ return heiko.plugin({
 			return github.checks(input.repo, input.head)
 		end,
 		pull_status = function(input)
-			return github.pull_status(input.repo, input.number)
+			return github.pull_status(input.repo, input.number, input.expected)
 		end,
 		merge_pull = function(input)
 			return github.merge_pull(input.repo, input.number, input.sha, input.method)

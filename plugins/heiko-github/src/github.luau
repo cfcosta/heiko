@@ -160,7 +160,7 @@ end
 -- Every item of a paged list: `path` page by page, until a page comes
 -- back short. `key` names the array in each page, or nil when the page
 -- is it. Nil and the status of a page that failed.
-local function all_pages(path, key)
+local function all_pages(path, key, strict)
 	local join = string.find(path, "?", 1, true) and "&" or "?"
 	local items = {}
 	local page = 1
@@ -169,7 +169,10 @@ local function all_pages(path, key)
 		if status ~= 200 then
 			return nil, status
 		end
-		local list = key and type(value) == "table" and value[key] or value
+		local list = if key and type(value) == "table" then value[key] else value
+		if strict and not heiko.values.is_array(list) then
+			error("Invalid GitHub response list", 0)
+		end
 		if type(list) ~= "table" then
 			list = {}
 		end
@@ -177,9 +180,15 @@ local function all_pages(path, key)
 			table.insert(items, item)
 		end
 		if #list < github.PER_PAGE then
+			if strict and key and value.total_count ~= #items then
+				error("Incomplete GitHub check runs", 0)
+			end
 			return items
 		end
 		page += 1
+	end
+	if strict then
+		error("Too many pages to verify this pull request", 0)
 	end
 	return items
 end
@@ -374,20 +383,24 @@ end
 
 -- Accept only the target this session pushed. An identically named
 -- branch in a fork can never stand in for that target.
-local function receipt(pull, value)
-	local number = item_number(value.number)
-	local url = required(value.html_url, "pull request URL")
+local function verify_target(value, repository, branch, target, sha)
 	local head, base = value.head, value.base
-	local repo = string.lower(pull.repo)
+	local repo = string.lower(repository)
 	if type(head) ~= "table" or type(base) ~= "table"
-		or head.ref ~= pull.head or base.ref ~= pull.base
+		or head.ref ~= required(branch, "branch") or base.ref ~= required(target, "base")
 		or string.lower(str_field(head.repo, "full_name", "")) ~= repo
 		or string.lower(str_field(base.repo, "full_name", "")) ~= repo then
 		error("GitHub returned a different pull request target", 0)
 	end
-	if head.sha ~= required(pull.expected_head, "pushed commit") then
+	if head.sha ~= required(sha, "pushed commit") then
 		error("The pull request branch moved after the push", 0)
 	end
+end
+
+local function receipt(pull, value)
+	local number = item_number(value.number)
+	local url = required(value.html_url, "pull request URL")
+	verify_target(value, pull.repo, pull.head, pull.base, pull.expected_head)
 	return { number = number, url = url }
 end
 
@@ -442,8 +455,8 @@ end
 
 -- How the check runs on `commit` stand: "none", "failed", "passed" or
 -- "running".
-function github.checks(repo, commit)
-	local runs, status = all_pages("/repos/" .. repo .. "/commits/" .. commit .. "/check-runs", "check_runs")
+function github.checks(repo, commit, strict)
+	local runs, status = all_pages("/repos/" .. repo .. "/commits/" .. commit .. "/check-runs", "check_runs", strict)
 	if runs == nil then
 		error("GitHub answered " .. tostring(status) .. " for the checks", 0)
 	end
@@ -453,6 +466,10 @@ function github.checks(repo, commit)
 	local failed, done = false, true
 	for _, run in ipairs(runs) do
 		local conclusion = run.conclusion
+		if strict and (run.head_sha ~= commit or (run.status == "completed"
+			and conclusion ~= "success" and conclusion ~= "neutral" and conclusion ~= "skipped")) then
+			return "failed"
+		end
 		if
 			conclusion == "failure"
 			or conclusion == "timed_out"
@@ -475,9 +492,51 @@ function github.checks(repo, commit)
 	return "running"
 end
 
--- Aggregate review standing from `/pulls/{n}/reviews` and `requested_reviewers`.
-local function review_standing(repo, number, requested_reviewers)
-	local reviews, status = all_pages(pull_path(repo, number, "/reviews"))
+-- Commit statuses and check runs are separate on GitHub. The combined
+-- state covers all status pages, even when the response lists only one.
+local function merge_checks(repo, sha)
+	local checks = github.checks(repo, sha, true)
+	if checks == "failed" or checks == "running" then
+		return checks
+	end
+	local status, result = api("GET", "/repos/" .. repo .. "/commits/" .. sha .. "/status")
+	if status ~= 200 or type(result) ~= "table" or result.sha ~= sha
+		or not heiko.values.is_array(result.statuses)
+		or type(result.total_count) ~= "number" or result.total_count % 1 ~= 0
+		or result.total_count < #result.statuses then
+		return "failed"
+	end
+	if result.total_count == 0 and result.state == "pending" then
+		return checks
+	end
+	if #result.statuses == 0 or result.state ~= "success" then
+		return if result.state == "pending" then "running" else "failed"
+	end
+	for _, entry in ipairs(result.statuses) do
+		if entry.state ~= "success" then
+			return "failed"
+		end
+	end
+	return "passed"
+end
+
+local function can_approve(repo, login)
+	if not string.match(login, "^[%w_%-]+$") then
+		return false
+	end
+	local path = "/repos/" .. repo .. "/collaborators/" .. login .. "/permission"
+	local status, result = api("GET", path)
+	if status ~= 200 or type(result) ~= "table" or string.lower(str_field(result.user, "login", "")) ~= login then
+		return false
+	end
+	return result.permission == "write" or result.permission == "maintain" or result.permission == "admin"
+end
+
+-- Keep only each reviewer's last verdict. An approval for an older push
+-- cannot authorize a merge, and a request for changes still blocks it.
+local function review_standing(repo, number, pull, expected)
+	local strict = expected ~= nil
+	local reviews, status = all_pages(pull_path(repo, number, "/reviews"), nil, strict)
 	if reviews == nil then
 		if status == 404 or status == 403 then
 			return "none"
@@ -485,38 +544,48 @@ local function review_standing(repo, number, requested_reviewers)
 		error("GitHub answered " .. tostring(status) .. " for the pull request reviews", 0)
 	end
 	local latest = {}
-	local order = {}
 	for _, r in ipairs(reviews) do
 		local login = str_field(r.user, "login", nil)
 		local state = r.state
-		if login and (state == "APPROVED" or state == "CHANGES_REQUESTED" or state == "DISMISSED") then
-			if latest[login] == nil then
-				table.insert(order, login)
+		if state == "APPROVED" or state == "CHANGES_REQUESTED" or state == "DISMISSED" then
+			if login and string.find(login, "%S") then
+				latest[string.lower(login)] = r
+			elseif strict then
+				return "none"
 			end
-			latest[login] = state
+		elseif strict and state ~= "COMMENTED" then
+			return "pending"
 		end
 	end
-	local approved = false
-	for _, login in ipairs(order) do
-		local st = latest[login]
-		if st == "CHANGES_REQUESTED" then
+	for _, review in pairs(latest) do
+		if review.state == "CHANGES_REQUESTED" then
 			return "changes_requested"
-		elseif st == "APPROVED" then
-			approved = true
 		end
 	end
-	local waiting = type(requested_reviewers) == "table" and #requested_reviewers > 0
-	if waiting then
+	local requested = pull.requested_reviewers
+	if type(requested) == "table" and #requested > 0 then
 		return "pending"
-	elseif approved then
-		return "approved"
+	end
+	local author
+	if strict then
+		if not heiko.values.is_array(requested) or not heiko.values.is_array(pull.requested_teams)
+			or #pull.requested_teams > 0 then
+			return "pending"
+		end
+		author = string.lower(required(str_field(pull.user, "login", nil), "pull request author"))
+	end
+	for login, review in pairs(latest) do
+		if review.state == "APPROVED" and (not strict or
+			(review.commit_id == expected.sha and login ~= author and can_approve(repo, login))) then
+			return "approved"
+		end
 	end
 	return "none"
 end
 
 -- Live state, head SHA, mergeability, review standing, and checks of a pull
 -- request (ADR 0077).
-function github.pull_status(repo, number)
+function github.pull_status(repo, number, expected)
 	local value = expect("GET", pull_path(repo, number), nil, "read the pull request")
 	if value.number ~= number
 		or (value.state ~= "open" and value.state ~= "closed")
@@ -525,14 +594,17 @@ function github.pull_status(repo, number)
 	then
 		error("Invalid pull request status", 0)
 	end
+	if expected ~= nil then
+		verify_target(value, repo, expected.branch, expected.base, expected.sha)
+	end
 	local state = if value.merged then "merged" elseif value.state == "closed" then "closed" elseif value.draft then "draft" else "open"
 	local head_sha = required(str_field(value.head, "sha", nil), "pull request head")
 	local mergeable = if type(value.mergeable) == "boolean" then value.mergeable else json.null
 	local review = "none"
 	local checks = "none"
 	if state == "open" or state == "draft" then
-		review = review_standing(repo, number, value.requested_reviewers)
-		checks = github.checks(repo, head_sha)
+		review = review_standing(repo, number, value, expected)
+		checks = if expected then merge_checks(repo, head_sha) else github.checks(repo, head_sha)
 	end
 	return {
 		state = state,

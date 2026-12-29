@@ -367,6 +367,104 @@ t.case("pull_status reports open/draft/merged/closed, reviews, and check standin
 	})
 end)
 
+local function preflight()
+	local pr = pull_response(42)
+	pr.state, pr.draft, pr.merged, pr.mergeable = "open", false, false, true
+	pr.user = { login = "owner" }
+	pr.requested_reviewers, pr.requested_teams = json.decode("[]"), json.decode("[]")
+	local f = {
+		pr = pr,
+		reviews = { { user = { login = "ann" }, state = "APPROVED", commit_id = "abc" } },
+		permission = { json = { user = { login = "ann" }, permission = "write" } },
+		runs = { total_count = 0, check_runs = json.decode("[]") },
+		combined = { sha = "abc", state = "pending", total_count = 0, statuses = json.decode("[]") },
+	}
+	local r, asked = h.authed({
+		["GET /repos/o/r/pulls/42"] = { json = pr },
+		["GET /repos/o/r/pulls/42/reviews?per_page=100&page=1"] = { json = f.reviews },
+		["GET /repos/o/r/collaborators/ann/permission"] = f.permission,
+		["GET /repos/o/r/commits/abc/check-runs?per_page=100&page=1"] = { json = f.runs },
+		["GET /repos/o/r/commits/abc/status"] = { json = f.combined },
+	})
+	return function()
+		return r:forge("pull_status", {
+			repo = "o/r", number = 42, expected = { base = "main", branch = "h", sha = "abc" },
+		})
+	end, f, asked
+end
+
+t.case("agent merge binds both repositories, refs and commit even on recovery", function()
+	local read, f, asked = preflight()
+	f.pr.merged, f.pr.state = true, "closed"
+	t.equal(read().state, "merged")
+	t.equal(#asked, 1)
+	for _, side in ipairs({ f.pr.head, f.pr.base }) do
+		side.repo.full_name = "fork/r"
+		t.errors(read, "GitHub returned a different pull request target")
+		side.repo.full_name = "o/r"
+		local ref = side.ref
+		side.ref = "other"
+		t.errors(read, "GitHub returned a different pull request target")
+		side.ref = ref
+	end
+	f.pr.head.sha = "new"
+	t.errors(read, "The pull request branch moved after the push")
+end)
+
+t.case("agent merge requires independent write access and approval of this commit", function()
+	local read, f, asked = preflight()
+	table.insert(f.reviews, { user = { login = "Ann" }, state = "APPROVED", commit_id = "abc" })
+	t.equal(read(), { state = "open", head_sha = "abc", mergeable = true, review = "approved", checks = "none" })
+	t.equal(#asked, 5)
+	f.reviews[2].commit_id = "obsolete"
+	t.equal(read().review, "none")
+	f.reviews[2].commit_id = nil
+	t.equal(read().review, "none")
+	f.reviews[2].commit_id = "abc"
+	f.pr.user.login = "ANN"
+	t.equal(read().review, "none")
+	f.pr.user.login = "owner"
+	f.permission.json.permission = "read"
+	t.equal(read().review, "none")
+	f.permission.json.permission = "admin"
+	f.permission.status = 403
+	t.equal(read().review, "none")
+end)
+
+t.case("agent merge waits for reviewers, teams and outstanding change requests", function()
+	local read, f = preflight()
+	f.pr.requested_reviewers = { { login = "ben" } }
+	t.equal(read().review, "pending")
+	f.pr.requested_reviewers = json.decode("[]")
+	f.pr.requested_teams = { { slug = "team" } }
+	t.equal(read().review, "pending")
+	f.pr.requested_teams = json.decode("[]")
+	table.insert(f.reviews, { user = { login = "ben" }, state = "CHANGES_REQUESTED" })
+	t.equal(read().review, "changes_requested")
+end)
+
+t.case("agent merge checks combined commit statuses as well as complete check runs", function()
+	local read, f = preflight()
+	local run = { status = "completed", conclusion = "success", head_sha = "abc" }
+	f.runs.total_count, f.runs.check_runs = 1, { run }
+	t.equal(read().checks, "passed")
+	f.combined.total_count, f.combined.statuses = 1, { { state = "pending" } }
+	t.equal(read().checks, "running")
+	for _, state in ipairs({ "error", "failure", "success" }) do
+		f.combined.state, f.combined.statuses[1].state = state, state
+		t.equal(read().checks, if state == "success" then "passed" else "failed")
+	end
+	f.combined.sha = "other"
+	t.equal(read().checks, "failed")
+	f.combined.sha = "abc"
+	run.conclusion = nil
+	t.equal(read().checks, "failed")
+	f.runs.total_count = 2
+	t.errors(read, "Incomplete GitHub check runs")
+	f.runs.check_runs = nil
+	t.errors(read, "Invalid GitHub response list")
+end)
+
 t.case("the issue and pull paths cannot return each other's items or another number", function()
 	local r, asked = h.authed({
 		["GET /repos/o/r/issues/3"] = {
