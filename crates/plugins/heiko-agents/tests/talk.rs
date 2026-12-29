@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 
 use crate::{
     common::{self, MONDAY_EIGHT as NOW, SimpleHost},
-    message::Message,
+    message::events,
 };
 
 /// An agent that hears messages, in its `inbox`.
@@ -106,16 +106,14 @@ impl Fixture {
     }
 }
 
-/// What the turn heard, as the card reads it: each event's trigger,
-/// kind and data.
-fn heard(turn: &Turn) -> Vec<(String, &'static str, Value)> {
-    Message::parse(&turn.input.text)
-        .expect("an event message")
-        .events
-        .into_iter()
-        .map(|event| {
-            let data = serde_json::from_str(&event.data).unwrap();
-            (event.trigger, event.kind, data)
+fn heard(turn: &Turn) -> Vec<(String, &str, Value)> {
+    events(&turn.input)
+        .map(|(event, data)| {
+            (
+                event.trigger.clone(),
+                event.kind.as_str(),
+                serde_json::from_str(data).unwrap(),
+            )
         })
         .collect()
 }

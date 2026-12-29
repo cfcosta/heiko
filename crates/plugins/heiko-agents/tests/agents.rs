@@ -37,7 +37,7 @@ use serde_json::{Value, json};
 
 use crate::{
     common::{self, MONDAY_EIGHT},
-    message::Message,
+    message::events,
 };
 
 const AGENT: &str = r#"
@@ -470,13 +470,9 @@ fn open(home: &Path, clock: &Arc<FakeClock>, host: &Arc<Host>) -> Agents {
     .unwrap()
 }
 
-/// What a turn's message says, read back as the card reads it.
 fn heard(turn: &Turn) -> Vec<(String, String)> {
-    Message::parse(&turn.input.text)
-        .expect("an event message")
-        .events
-        .into_iter()
-        .map(|event| (event.trigger, event.data))
+    events(&turn.input)
+        .map(|(event, data)| (event.trigger.clone(), data.to_owned()))
         .collect()
 }
 
@@ -772,9 +768,8 @@ fn checkout_results_must_be_durable_before_the_next_turn() {
     f.tick();
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
-    let message = Message::parse(&turns[0].input.text).unwrap();
-    assert_eq!(message.events.len(), 1);
-    let data = serde_json::from_str::<Value>(&message.events[0].data).unwrap();
+    let [(trigger, data)] = heard_data(&turns[0]).try_into().unwrap();
+    assert_eq!(trigger, "change");
     assert_eq!(data["result"]["status"], "interrupted");
 }
 
@@ -832,9 +827,9 @@ fn checkout_results_survive_restart_and_reach_the_inbox_once_after_resume() {
     assert_eq!(turns.len(), 1);
     assert_eq!(turns[0].actor.via, Some(hop));
     assert!(turns[0].actor.forward().is_err());
-    let message = Message::parse(&turns[0].input.text).unwrap();
-    assert_eq!(message.events.len(), 2);
-    for (event, (run, result)) in message.events.iter().zip([
+    let input = &turns[0].input;
+    assert_eq!(input.card.events.len(), 2);
+    for ((event, data), (run, result)) in events(input).zip([
         ("a", json!({"status":"completed","summary":"Added report"})),
         ("b", json!({"status":"limit"})),
     ]) {
@@ -842,7 +837,7 @@ fn checkout_results_survive_restart_and_reach_the_inbox_once_after_resume() {
         assert_eq!(event.kind, "change");
         assert_eq!(event.id, format!("change:{run}"));
         assert_eq!(
-            serde_json::from_str::<Value>(&event.data).unwrap(),
+            serde_json::from_str::<Value>(data).unwrap(),
             json!({
                 "run":run, "issue":format!("is-{run}"), "repository":"repo-a", "result":result,
             })
@@ -1526,8 +1521,7 @@ fn an_agent_schedules_itself_once_and_hears_its_note() {
     f.tick();
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
-    let message = Message::parse(&turns[0].input.text).unwrap();
-    assert_eq!(message.events[0].kind, "scheduled");
+    assert_eq!(turns[0].input.card.events[0].kind, "scheduled");
     assert_eq!(
         heard_data(&turns[0]),
         [(
@@ -2464,20 +2458,21 @@ impl AgentsLifecycleMachine {
                 before + 1,
                 "expected turn delivery at {now}"
             );
-            let events = heard(&turns[before]);
+            let mut lines = turns[before].input.text.lines().skip(1);
             let expected: Vec<String> = self
                 .queue
                 .drain(..self.offered.take().unwrap())
                 .map(|(_, payload)| payload)
                 .collect();
-            assert_eq!(events.len(), expected.len());
-            for ((trig, data), want) in events.into_iter().zip(&expected) {
-                assert_eq!(trig, "hello");
+            for want in &expected {
                 assert!(
-                    data.contains(want),
-                    "missing payload {want:?} in {data:?}"
+                    lines.next().unwrap().starts_with("- hello · command · ")
                 );
+                let data: Value =
+                    serde_json::from_str(lines.next().unwrap()).unwrap();
+                assert_eq!(data["args"], *want);
             }
+            assert!(lines.next().is_none());
             self.delivered.extend(expected);
             self.retry_at = None;
         } else {

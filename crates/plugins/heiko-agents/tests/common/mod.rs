@@ -51,7 +51,7 @@ mod host {
     use heiko_ui_plugin::{Conversations, Turn, registry::HostFuture};
     use serde_json::Value;
 
-    use crate::message::Message;
+    use crate::message::events;
 
     /// 2026-10-12T08:00:00Z, a Monday, in UTC.
     pub const MONDAY_EIGHT: i64 = 1_791_792_000;
@@ -69,10 +69,8 @@ mod host {
                 .lock()
                 .unwrap()
                 .iter()
-                .flat_map(|turn| {
-                    Message::parse(&turn.input.text).unwrap().events
-                })
-                .map(|event| (event.id, event.data))
+                .flat_map(|turn| events(&turn.input))
+                .map(|(event, data)| (event.id.clone(), data.to_owned()))
                 .collect()
         }
     }

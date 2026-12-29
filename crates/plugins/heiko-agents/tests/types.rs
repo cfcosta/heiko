@@ -6,7 +6,7 @@ use hegel::generators::{self as gs, Generator as _};
 use heiko_agents::event::{Batch, Event, INLINE_DATA, Kind, clock};
 use serde_json::{Value, json};
 
-use crate::message::{KINDS, Message};
+use crate::message::KINDS;
 
 /// A name or an id: any short text, mostly of letters, but with line
 /// breaks and the line's separator `·` anywhere, beside each other, at
@@ -48,9 +48,8 @@ fn an_event_message_reads_back_as_its_events(tc: hegel::TestCase) {
             .max_value(14 * 3600),
     );
     let batch = Batch::gather(events.clone()).unwrap();
-    let message = Message::parse(&batch.input(offset).text)
-        .expect("an event message reads back");
-    assert_eq!(message.events.len(), events.len());
+    let input = batch.input(offset);
+    assert_eq!(input.card.events.len(), events.len());
     // What is left of a field once spaces and separators are taken out.
     let words = |field: &str| -> String {
         field
@@ -58,7 +57,8 @@ fn an_event_message_reads_back_as_its_events(tc: hegel::TestCase) {
             .filter(|c| !matches!(c, ' ' | '\n' | '\r' | '·'))
             .collect()
     };
-    for (shown, event) in message.events.iter().zip(&events) {
+    for ((shown, payload), event) in crate::message::events(&input).zip(&events)
+    {
         for (shown, written) in
             [(&shown.trigger, &event.trigger), (&shown.id, &event.id)]
         {
@@ -73,7 +73,7 @@ fn an_event_message_reads_back_as_its_events(tc: hegel::TestCase) {
         }
         assert_eq!(shown.kind, event.kind.as_str());
         assert_eq!(shown.time, clock(event.at, offset));
-        let data: Value = serde_json::from_str(&shown.data).unwrap();
+        let data: Value = serde_json::from_str(payload).unwrap();
         assert_eq!(data, event.data);
     }
 }
@@ -159,7 +159,7 @@ fn data_past_the_inline_limit_is_cut_at_a_character_and_says_its_size(
         at: 0,
         data: json!(text),
     });
-    let message = Message::parse(&batch.input(0).text).unwrap();
+    let input = batch.input(0);
     let expected = if json_bytes <= INLINE_DATA {
         tc.event("whole");
         json
@@ -176,21 +176,7 @@ fn data_past_the_inline_limit_is_cut_at_a_character_and_says_its_size(
         }
         format!("{head} … (cut: {json_bytes} bytes in all)")
     };
-    assert_eq!(message.events[0].data, expected);
-}
-
-/// Text that is not an event message is not read as one.
-#[test]
-fn other_text_is_not_an_event_message() {
-    for text in [
-        "",
-        "hello",
-        "[events · 2 · 10:00:00]\n- a · poll · a:1 · 10:00:00\n  null",
-        "[events · 1 · 10:00:00]\n- a · nope · a:1 · 10:00:00\n  null",
-        "[events · 1 · 10:00:00]\n- a · poll · a:1 · 10:00:00",
-    ] {
-        assert_eq!(Message::parse(text), None, "{text:?}");
-    }
+    assert_eq!(crate::message::events(&input).next().unwrap().1, expected);
 }
 
 #[test]
