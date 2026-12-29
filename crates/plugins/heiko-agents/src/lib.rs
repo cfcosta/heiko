@@ -212,6 +212,12 @@ pub enum Act {
     Resume {
         agent: AgentId,
     },
+    /// Resolve an exact local-access request. Text replies never grant access.
+    Repository {
+        agent: AgentId,
+        notice: NoticeId,
+        decision: heiko_ui_plugin::agents::work::RepositoryDecision,
+    },
     /// The person answered `agent`'s question `notice`: it hears the
     /// answer as an event, and the question goes.
     Answer {
@@ -256,6 +262,7 @@ impl Act {
             | Self::AllowMore { agent, .. }
             | Self::Pause { agent }
             | Self::Resume { agent }
+            | Self::Repository { agent, .. }
             | Self::Answer { agent, .. }
             | Self::Dismiss { agent, .. }
             | Self::Unschedule { agent, .. }

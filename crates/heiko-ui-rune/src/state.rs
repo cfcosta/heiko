@@ -601,6 +601,11 @@ impl RuneShellState {
                 ReplicaRole::Computer
             };
             let applied = ws.apply_as(role, update, now_nanos);
+            if self.remote_connection.is_some()
+                && matches!(update, HostUpdate::Snapshot(_))
+            {
+                agents::resync_repository_notices(&mut self.notice_saves, &ws);
+            }
             (applied.events, applied.mirror_updates)
         };
         match update {
@@ -1701,7 +1706,7 @@ impl RuneShellState {
     }
 
     /// Number of items currently requiring attention in the active workspace's
-    /// Inbox (waiting runs plus owner-scoped plugin inbox items).
+    /// Inbox (waiting runs, plugin items and agent notices).
     pub fn attention_count(&self) -> usize {
         let waiting_runs = self.with_workspace(|ws| {
             ws.synced
@@ -1710,7 +1715,9 @@ impl RuneShellState {
                 .filter(|run| ws.run_in_inbox(run))
                 .count()
         });
-        waiting_runs + self.plugin_inbox_items().len()
+        waiting_runs
+            + self.plugin_inbox_items().len()
+            + self.inbox_notice_count()
     }
 
     /// Sets the composer text directly (used by slash commands, plugin actions,

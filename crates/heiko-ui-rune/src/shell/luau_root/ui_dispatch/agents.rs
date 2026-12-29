@@ -12,6 +12,7 @@ use heiko_ui_client::bridge::state::agents::{
     AgentSection,
     Cancellation,
     NoticeTarget,
+    RepositoryDecision,
 };
 use heiko_ui_plugin::{
     agents::{Agent, AgentId, NAME as AGENTS_PLUGIN, NoticeKind, ScheduleId},
@@ -85,6 +86,9 @@ pub(super) fn apply(
         }
         C::AgentsNoticesChoose { target, answer } => {
             submit_notice(state, target, Reply::Choose(answer))
+        }
+        C::AgentsNoticesRepository { target, decision } => {
+            submit_notice(state, target, Reply::Repository(decision))
         }
         C::AgentsNoticesSubmit { target } => {
             submit_notice(state, target, Reply::Submit)
@@ -190,9 +194,25 @@ fn overview_agent(
 
 pub(crate) type NoticeSaves = PendingSaves<NoticeTarget, Option<String>>;
 
+/// A phone can get a fresh snapshot after losing the action receipt.
+/// Offer another decision only for a request the host still lists.
+pub(crate) fn resync_repository_notices(
+    saves: &mut NoticeSaves,
+    ws: &heiko_ui_state::workspace::headless::HeadlessWorkspace,
+) {
+    saves.retain(|target, save| {
+        !save.pending()
+            || !matches!(
+                st::notice_kind(ws, *target),
+                Some(NoticeKind::Repository { .. })
+            )
+    });
+}
+
 enum Reply {
     Dismiss,
     Choose(String),
+    Repository(RepositoryDecision),
     Submit,
 }
 
@@ -208,6 +228,10 @@ fn submit_notice(
     let (action, draft) = match (&kind, reply) {
         (NoticeKind::Note | NoticeKind::Reminder { .. }, Reply::Dismiss) => (
             json!({"act":"dismiss","agent":agent,"notice":notice_id}),
+            None,
+        ),
+        (NoticeKind::Repository { .. }, Reply::Repository(decision)) => (
+            json!({"act":"repository","agent":agent,"notice":notice_id,"decision":decision}),
             None,
         ),
         (NoticeKind::Choices { .. }, Reply::Choose(answer))

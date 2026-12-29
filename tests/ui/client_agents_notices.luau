@@ -76,6 +76,65 @@ local function find_notice_button(app, agent_name, button_label, min_x)
 end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
+	t.screen("client_agents_notices " .. mode .. " binds repository access to the requested checkout and agent", function(app)
+		app[mode](app)
+		app:open("client-inbox")
+		local reason = "Allow local changes to fix login?"
+		local function request(name, repo, listing)
+			return agent_entry(name, { {
+				id = shared, at = 1700000001, kind = "repository", text = reason,
+				request = { repo = repo, listing = listing, via = json.null },
+			} })
+		end
+		local function decide(label, name, decision)
+			app:scroll_into_view(assert(ui.button_id(app, label), label))
+			app:take_events()
+			ui.click_button(app, label)
+			local events = ui.events(app, "PluginAct")
+			t.equal(#events, 1)
+			t.equal(events[1].plugin, "heiko-agents")
+			t.equal(events[1].action, {
+				act = "repository", agent = fixtures.actor(name), notice = shared, decision = decision,
+			})
+			return assert(events[1].request)
+		end
+
+		publish(app, { agent_entry("beta", { notice_entry(shared, 1700000001, reason, empty) }) })
+		require_client_root(app)
+		app:assert_text(reason)
+		t.equal(ui.button_id(app, "Clone and allow"), nil)
+		t.equal(ui.button_id(app, "Allow local changes"), nil)
+		t.equal(ui.button_id(app, "Decline"), nil)
+
+		local alpha = request("alpha", "acme/api", { kind = "unlisted" })
+		publish(app, { alpha })
+		app:assert_text("acme/api")
+		app:assert_text("Can I clone this repository and make local changes?")
+		app:assert_text("Access lasts until you turn it off in Agent settings. GitHub permissions stay the same.")
+		app:assert_layout_clean()
+		local first = decide("Clone and allow", "alpha", "allow")
+		t.equal(ui.button_id(app, "Clone and allow"), nil)
+		t.equal(ui.button_id(app, "Decline"), nil)
+		app:host_update({ PluginActionFinished = {
+			plugin = "heiko-agents", request = first, error = "Check your GitHub connection.",
+		} })
+		app:assert_text("Check your GitHub connection.")
+		local retry = decide("Clone and allow", "alpha", "allow")
+		assert(retry ~= first)
+
+		local beta = request("beta", "other/api", {
+			kind = "registered", id = "repo-1", version = "8b984bd1-2325-4f28-a310-d6c26507c4fc",
+		})
+		publish(app, { beta })
+		app:host_update({ PluginActionFinished = { plugin = "heiko-agents", request = retry } })
+		app:assert_text("other/api")
+		app:assert_text("Can I make local changes here?")
+		t.equal(ui.button_id(app, "Clone and allow"), nil)
+		assert(ui.button_id(app, "Allow local changes"))
+		app:assert_layout_clean()
+		decide("Decline", "beta", "decline")
+	end)
+
 	t.screen(
 		"client_agents_notices "
 			.. mode

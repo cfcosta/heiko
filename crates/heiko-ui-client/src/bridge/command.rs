@@ -383,6 +383,11 @@ pub enum AgentsCommand {
         target: super::state::agents::NoticeTarget,
         answer: String,
     },
+    AgentsNoticesRepository {
+        #[serde(flatten)]
+        target: super::state::agents::NoticeTarget,
+        decision: super::state::agents::RepositoryDecision,
+    },
     AgentsNoticesDismiss {
         #[serde(flatten)]
         target: super::state::agents::NoticeTarget,

@@ -38,7 +38,7 @@ pub enum Kind {
     /// failed: the agent hears so it can fix it.
     Version,
     /// The person's answer to one of its questions (`ask`).
-    Answer,
+    Answer(Option<Hop>),
     /// What it scheduled for itself from its conversation came due.
     Scheduled,
     /// A checkout started from this Inbox reached a terminal state.
@@ -56,7 +56,7 @@ impl Kind {
             | Self::Mcp
             | Self::Message(_) => true,
             Self::Version
-            | Self::Answer
+            | Self::Answer(_)
             | Self::Scheduled
             | Self::Change(_) => false,
         }
@@ -71,7 +71,7 @@ impl Kind {
             Kind::Mcp => "mcp",
             Kind::Message(_) => "message",
             Kind::Version => "version",
-            Kind::Answer => "answer",
+            Kind::Answer(_) => "answer",
             Kind::Scheduled => "scheduled",
             Kind::Change(_) => "change",
         }
@@ -143,7 +143,7 @@ impl Batch {
             .events()
             .filter_map(|event| match event.kind {
                 Kind::Message(hop) => Some(hop),
-                Kind::Change(via) => via,
+                Kind::Change(via) | Kind::Answer(via) => via,
                 _ => None,
             })
             .max();

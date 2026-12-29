@@ -256,6 +256,13 @@ allocated_id!(
     NoticeId, "invalid notice id"
 );
 
+/// A durable answer can use its notice as the idempotency key.
+impl NoticeId {
+    pub fn request_id(self) -> RequestId {
+        self.0.into()
+    }
+}
+
 impl AgentId {
     pub fn scope(self) -> OwnerId {
         OwnerId::Agent(self)

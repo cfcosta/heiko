@@ -544,6 +544,30 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { anyhow::bail!("Repository access is unavailable") })
     }
 
+    /// An Inbox can ask for local access. No credentials or repository
+    /// content leave the host, and the request itself has no authority.
+    fn request_repository(
+        &self,
+        _actor: crate::agents::Actor,
+        _inbox: RunId,
+        _repo: crate::forge::RepositoryName,
+    ) -> crate::registry::HostFuture<'_, anyhow::Result<crate::agents::NoticeId>>
+    {
+        Box::pin(async { anyhow::bail!("Repository requests are unavailable") })
+    }
+
+    /// Invoked by the agent host on a person's decision. The original
+    /// typed notice supplies the target. No Luau command can call this.
+    fn review_repository(
+        &self,
+        _review: crate::agents::work::RepositoryReview,
+    ) -> crate::registry::HostFuture<
+        '_,
+        anyhow::Result<crate::agents::work::RepositoryAnswer>,
+    > {
+        Box::pin(async { anyhow::bail!("Repository access is unavailable") })
+    }
+
     /// A program can test its dependencies without making a remote call.
     fn github_access(
         &self,

@@ -34,7 +34,7 @@ impl Host {
             .find_map(|(name, version)| (name == target).then_some(version))
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "Choose a repository granted under GitHub in Agent settings"
+                    "Turn on Read GitHub for the repository in Agent settings"
                 )
             })
     }

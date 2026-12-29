@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{AgentId, MessageText};
+use super::{AgentId, MessageText, NoticeId};
 use crate::{RepoId, host::RequestId, registry::HostFuture};
 
 /// The only repository information an agent can request.
@@ -12,11 +12,53 @@ use crate::{RepoId, host::RequestId, registry::HostFuture};
 pub struct Repository {
     pub id: RepoId,
     pub name: String,
-    /// The forge identity is only needed if the checkout can publish or merge.
+    /// Distinguish same-named GitHub clones even with local access alone.
+    /// Listing a name never grants a remote operation.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub repo: Option<crate::forge::RepositoryName>,
-    pub publish: bool,
-    pub merge: bool,
+    repo: Option<crate::forge::RepositoryName>,
+    publish: bool,
+    merge: bool,
+}
+
+pub use heiko_ui_client::bridge::state::agents::RepositoryDecision;
+
+/// A person's approval applies to exactly what they were shown. An
+/// unlisted clone can only create a listing. An existing clone can only
+/// receive a grant against its unchanged version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CheckoutListing {
+    Unlisted,
+    Registered { id: RepoId, version: RequestId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryRequest {
+    pub repo: crate::forge::RepositoryName,
+    pub listing: CheckoutListing,
+    pub via: Option<super::Hop>,
+}
+
+/// Only the host can join a human decision to the original saved request.
+pub struct RepositoryReview {
+    pub agent: AgentId,
+    pub notice: NoticeId,
+    pub request: RepositoryRequest,
+    pub decision: RepositoryDecision,
+}
+
+/// The answer sent to the requesting Inbox. A decline carries no checkout.
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum RepositoryAnswer {
+    Declined {
+        repo: crate::forge::RepositoryName,
+    },
+    Granted {
+        repo: crate::forge::RepositoryName,
+        repository: Repository,
+    },
 }
 
 /// Work always starts from an issue on the caller's own tracker.
@@ -187,6 +229,36 @@ impl RepositoryAccess {
         self.grant(agent, RepositoryPermission::GithubRead)
     }
 
+    pub fn for_agent(
+        &self,
+        agent: AgentId,
+        id: &RepoId,
+        name: &str,
+        origin: Option<&crate::forge::CloneSource>,
+    ) -> Option<Repository> {
+        self.checkout_grant(agent)?;
+        let remote = origin.and_then(crate::forge::CloneSource::github);
+        let allowed = |permission| {
+            remote.is_some() && self.grant(agent, permission).is_some()
+        };
+        let publish = allowed(RepositoryPermission::GithubPublish);
+        let merge = allowed(RepositoryPermission::GithubMerge);
+        Some(Repository {
+            id: id.clone(),
+            name: name.to_owned(),
+            repo: remote.cloned(),
+            publish,
+            merge,
+        })
+    }
+
+    pub fn listing(&self, id: &RepoId) -> CheckoutListing {
+        CheckoutListing::Registered {
+            id: id.clone(),
+            version: self.version,
+        }
+    }
+
     /// Capture the requested change against this exact listing.
     pub fn change(
         &self,
@@ -204,6 +276,31 @@ impl RepositoryAccess {
         }
     }
 
+    /// The grant doubles as a durable receipt. If an interruption separates
+    /// the catalog write from the Inbox write, that exact notice can finish
+    /// without cloning or granting again. Revocation removes the receipt.
+    pub fn approved(&self, agent: AgentId, notice: NoticeId) -> bool {
+        self.checkout_grant(agent)
+            == Some(RepositoryGrantId(notice.request_id()))
+    }
+
+    pub fn approve(
+        &mut self,
+        agent: AgentId,
+        notice: NoticeId,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.checkout_grant(agent).is_none(),
+            "Checkout already allowed"
+        );
+        self.set(
+            agent,
+            RepositoryPermission::Checkout,
+            Some(RepositoryGrantId(notice.request_id())),
+        );
+        Ok(())
+    }
+
     pub fn apply(&mut self, change: &RepositoryGrant) -> anyhow::Result<()> {
         if self.grant(change.agent, change.permission).is_some() == change.allow
         {
@@ -213,17 +310,30 @@ impl RepositoryAccess {
             self.version == change.version,
             "Repository access changed. Choose again."
         );
-        let allowed = self.grants.entry(change.permission).or_default();
-        if change.allow {
-            allowed.insert(change.agent, RepositoryGrantId(RequestId::fresh()));
+        self.set(
+            change.agent,
+            change.permission,
+            change.allow.then(|| RepositoryGrantId(RequestId::fresh())),
+        );
+        Ok(())
+    }
+
+    fn set(
+        &mut self,
+        agent: AgentId,
+        permission: RepositoryPermission,
+        grant: Option<RepositoryGrantId>,
+    ) {
+        let allowed = self.grants.entry(permission).or_default();
+        if let Some(id) = grant {
+            allowed.insert(agent, id);
         } else {
-            allowed.remove(&change.agent);
+            allowed.remove(&agent);
             if allowed.is_empty() {
-                self.grants.remove(&change.permission);
+                self.grants.remove(&permission);
             }
         }
         self.version = RequestId::fresh();
-        Ok(())
     }
 }
 

@@ -128,6 +128,22 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
         })
     }
 
+    fn request_repository(
+        &self,
+        agent: crate::AgentId,
+        request: heiko_ui_plugin::agents::work::RepositoryRequest,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        '_,
+        anyhow::Result<crate::NoticeId>,
+    > {
+        Box::pin(async move {
+            self.upgrade()
+                .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?
+                .request_repository(agent, request)
+                .await
+        })
+    }
+
     fn admit_change(
         &self,
         agent: crate::AgentId,
@@ -229,7 +245,16 @@ impl Agents {
                 json!({"id":id})
             }
             Command::Waiting {} => {
-                json!(self.waiting(agent).await.map_err(|e| format!("{e:#}"))?)
+                let notices =
+                    self.waiting(agent).await.map_err(|e| format!("{e:#}"))?;
+                // A request is visible to the agent, its local listing is not.
+                Value::Array(notices.into_iter().map(|notice| match &notice.kind {
+                    crate::NoticeKind::Repository { request } => json!({
+                        "id":notice.id, "at":notice.at, "kind":"repository", "text":notice.text,
+                        "request":{"repo":request.repo}
+                    }),
+                    _ => json!(notice),
+                }).collect())
             }
             Command::Peers {} => {
                 let peers = self

@@ -1,10 +1,16 @@
 //! Where the host keeps its files, and the repositories it lists.
 
 use heiko_ui_plugin::{
-    agents::work::{
-        RepositoryGrantId,
-        RepositoryPermission,
-        RepositoryRegistration,
+    agents::{
+        AgentId,
+        NoticeId,
+        work::{
+            CheckoutListing,
+            Repository as AgentRepository,
+            RepositoryGrantId,
+            RepositoryPermission,
+            RepositoryRegistration,
+        },
     },
     forge::{CloneSource, RepositoryName},
 };
@@ -191,28 +197,32 @@ impl Listed {
 
     pub(super) fn checkout_grant(
         &self,
-        agent: heiko_ui_plugin::agents::AgentId,
+        agent: AgentId,
     ) -> Option<RepositoryGrantId> {
         self.access()?.checkout_grant(agent)
     }
 
-    pub(super) fn allows(
-        &self,
-        agent: heiko_ui_plugin::agents::AgentId,
-    ) -> bool {
-        self.checkout_grant(agent).is_some()
+    /// Only granted checkouts belong in a tool result. Forge operations
+    /// require their own grant even when the checkout came from GitHub.
+    pub(super) fn for_agent(&self, agent: AgentId) -> Option<AgentRepository> {
+        self.access()?.for_agent(
+            agent,
+            &self.id,
+            &self.name,
+            self.source.origin(),
+        )
     }
 
     pub(super) fn github_grant(
         &self,
-        agent: heiko_ui_plugin::agents::AgentId,
+        agent: AgentId,
     ) -> Option<(&RepositoryName, RepositoryGrantId)> {
         self.github_permission(agent, RepositoryPermission::GithubRead)
     }
 
     pub(super) fn github_permission(
         &self,
-        agent: heiko_ui_plugin::agents::AgentId,
+        agent: AgentId,
         permission: RepositoryPermission,
     ) -> Option<(&RepositoryName, RepositoryGrantId)> {
         if permission == RepositoryPermission::Checkout {
@@ -260,10 +270,91 @@ impl Repositories {
     pub(super) fn entries(&self) -> &[Listed] {
         &self.0
     }
-    pub(super) fn github_repos(
+
+    /// A local alias is never evidence of a particular GitHub checkout.
+    fn github_checkouts<'a>(
+        &'a self,
+        remote: &'a RepositoryName,
+    ) -> impl Iterator<Item = &'a Listed> {
+        self.0.iter().filter(|entry| {
+            entry
+                .source
+                .origin()
+                .and_then(CloneSource::github)
+                .is_some_and(|name| {
+                    name.as_str().eq_ignore_ascii_case(remote.as_str())
+                })
+        })
+    }
+
+    /// Hidden or ambiguous clones need a person to choose in Repositories.
+    pub(super) fn checkout_listing(
         &self,
-        agent: heiko_ui_plugin::agents::AgentId,
-    ) -> Vec<RepositoryName> {
+        remote: &RepositoryName,
+        agent: AgentId,
+    ) -> anyhow::Result<CheckoutListing> {
+        let mut entries = self.github_checkouts(remote);
+        let Some(entry) = entries.next() else {
+            return Ok(CheckoutListing::Unlisted);
+        };
+        let access = entry
+            .access()
+            .filter(|_| entries.next().is_none())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Ask the person to select the checkout in Repositories"
+                )
+            })?;
+        anyhow::ensure!(
+            access.checkout_grant(agent).is_none(),
+            "You already have local access. Use agent_repositories."
+        );
+        Ok(access.listing(&entry.id))
+    }
+
+    pub(super) fn expect_new(
+        &self,
+        remote: &RepositoryName,
+        agent: AgentId,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.checkout_listing(remote, agent)? == CheckoutListing::Unlisted,
+            "This checkout was added separately. Use Agent settings to grant access."
+        );
+        Ok(())
+    }
+
+    pub(super) fn approved_checkout(
+        &self,
+        remote: &RepositoryName,
+        agent: AgentId,
+        notice: NoticeId,
+    ) -> Option<AgentRepository> {
+        self.github_checkouts(remote)
+            .find(|entry| {
+                entry
+                    .access()
+                    .is_some_and(|access| access.approved(agent, notice))
+            })?
+            .for_agent(agent)
+    }
+
+    pub(super) fn approve_checkout(
+        &mut self,
+        repo: &RepoId,
+        agent: AgentId,
+        notice: NoticeId,
+    ) -> anyhow::Result<Repo> {
+        let entry = self.editable(repo)?;
+        entry
+            .registration
+            .as_mut()
+            .ok_or_else(|| anyhow::anyhow!("Checkout unavailable"))?
+            .approve(agent, notice)?;
+        Ok(entry.describe())
+    }
+
+    pub(super) fn github_repos(&self, agent: AgentId) -> Vec<RepositoryName> {
         self.entries()
             .iter()
             .filter_map(|repo| {
@@ -519,7 +610,10 @@ mod tests {
         };
         let check = |list: &Repositories, granted: &[RepositoryPermission]| {
             let repo = list.repo_by_id(id).unwrap();
-            assert_eq!(repo.allows(agent), granted.contains(&Checkout));
+            assert_eq!(
+                repo.for_agent(agent).is_some(),
+                granted.contains(&Checkout)
+            );
             assert!(repo.github_permission(agent, Checkout).is_none());
             for permission in GITHUB {
                 let actual = repo.github_permission(agent, permission);

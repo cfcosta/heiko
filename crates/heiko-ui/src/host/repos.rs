@@ -1,8 +1,25 @@
 //! Import repositories, acquire checkouts and activate sessions.
 
-use heiko_ui_plugin::forge::CloneSource;
+use heiko_ui_plugin::{
+    agents::{
+        AgentId,
+        NoticeId,
+        work::{
+            CheckoutListing,
+            RepositoryAnswer,
+            RepositoryDecision,
+            RepositoryReview,
+        },
+    },
+    forge::{CloneSource, RepositoryName},
+};
 
 use super::*;
+
+enum CloneFor {
+    Person,
+    Agent { agent: AgentId, notice: NoticeId },
+}
 
 /// Each accepted input records its plan, including a model change on resume.
 pub(super) struct RunTag {
@@ -358,27 +375,126 @@ impl Host {
 
     pub(super) async fn acquire_clone(
         &self,
-        full_name: heiko_ui_plugin::forge::RepositoryName,
+        full_name: RepositoryName,
+    ) -> anyhow::Result<Repo> {
+        self.clone_for(full_name, CloneFor::Person).await
+    }
+
+    /// The decision and target meet only in the host. A grant from a
+    /// previous attempt is authoritative, even if a second client tapped
+    /// Decline before receiving the refreshed catalog.
+    pub(super) async fn review_repository(
+        &self,
+        review: RepositoryReview,
+    ) -> anyhow::Result<RepositoryAnswer> {
+        let RepositoryReview {
+            agent,
+            notice,
+            request,
+            decision,
+        } = review;
+        self.identity(agent)?;
+        let repo = request.repo;
+        let receipt = || {
+            self.catalog_state()
+                .list
+                .approved_checkout(&repo, agent, notice)
+        };
+        if let Some(repository) = receipt() {
+            return Ok(RepositoryAnswer::Granted { repo, repository });
+        }
+        if decision == RepositoryDecision::Decline {
+            return Ok(RepositoryAnswer::Declined { repo });
+        }
+
+        match &request.listing {
+            CheckoutListing::Unlisted => {
+                self.clone_for(repo.clone(), CloneFor::Agent { agent, notice })
+                    .await?;
+            }
+            CheckoutListing::Registered { id, .. } => {
+                let id = id.clone();
+                let remote = repo.clone();
+                self.edit_catalog(move |catalog| {
+                    anyhow::ensure!(
+                        catalog.list.checkout_listing(&remote, agent)? == request.listing,
+                        "Repository access changed. Decline this request and ask again."
+                    );
+                    catalog.list.approve_checkout(&id, agent, notice)
+                }).await?;
+            }
+        }
+        self.catalog_changed();
+        let repository = receipt()
+            .ok_or_else(|| anyhow::anyhow!("Repository access changed"))?;
+        Ok(RepositoryAnswer::Granted { repo, repository })
+    }
+
+    async fn clone_for(
+        &self,
+        full_name: RepositoryName,
+        by: CloneFor,
     ) -> anyhow::Result<Repo> {
         let forge = self.forge().ok_or_else(no_forge)?;
         let origin = CloneSource {
             forge: forge.id().clone(),
             remote: full_name,
         };
-        let dir = self
-            .config
-            .forge_dir(&origin.forge)
-            .join(origin.remote.as_str());
+        let root = self.config.forge_dir(&origin.forge);
+        let dir = root.join(origin.remote.as_str());
         let gate = self.catalog_state().importing(&dir);
         let _turn = gate.lock().await;
-        let remote = forge.remote(&origin.remote).await?;
         let vcs = self.vcs().ok_or_else(no_vcs)?;
-        if !vcs.is_checkout(&dir) {
-            vcs.clone_repository(remote, &dir).await?;
+        if let CloneFor::Agent { agent, .. } = by {
+            anyhow::ensure!(
+                origin.github().is_some() && forge.permits_agent_requests(),
+                "Enable the built-in GitHub connection to clone this repository"
+            );
+            self.catalog_state()
+                .list
+                .expect_new(&origin.remote, agent)?;
+            // Do not adopt a preexisting checkout or follow an owner link.
+            for path in [&root, dir.parent().expect("repository owner"), &dir] {
+                match tokio::fs::symlink_metadata(path).await {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                    Ok(info) if path != dir && info.is_dir() => {}
+                    _ => anyhow::bail!(
+                        "A folder already exists for this checkout. Add it in Repositories instead."
+                    ),
+                }
+            }
         }
-        let dir = tokio::fs::canonicalize(dir).await?;
-        self.edit_catalog(move |catalog| {
-            catalog.list.register(&dir, RepoSource::Clone(origin))
+        let download = async {
+            let remote = forge.remote(&origin.remote).await?;
+            // Only a manual import may reopen an existing checkout. For
+            // approval, the VCS must stage and publish a fresh clone.
+            if matches!(by, CloneFor::Agent { .. }) || !vcs.is_checkout(&dir) {
+                vcs.clone_repository(remote, &dir).await?;
+            }
+            Ok::<_, anyhow::Error>(tokio::fs::canonicalize(&dir).await?)
+        }
+        .await;
+        let dir = match by {
+            CloneFor::Person => download?,
+            CloneFor::Agent { agent, .. } => {
+                self.identity(agent)?;
+                download.map_err(|_| anyhow::anyhow!(
+                    "Could not clone {}. Check your GitHub connection and try again.", origin.remote
+                ))?
+            }
+        };
+        self.edit_catalog(move |catalog| match by {
+            CloneFor::Person => {
+                catalog.list.register(&dir, RepoSource::Clone(origin))
+            }
+            CloneFor::Agent { agent, notice } => {
+                catalog.list.expect_new(&origin.remote, agent)?;
+                let id = new_id();
+                catalog
+                    .list
+                    .add(id.clone(), dir, RepoSource::Clone(origin))?;
+                catalog.list.approve_checkout(&id, agent, notice)
+            }
         })
         .await
     }

@@ -113,6 +113,7 @@ struct Inner {
     resources: watchers::WatcherPool,
     shutdown: CancellationToken,
     ticking: Jobs<AgentId>,
+    deciding: Jobs<(AgentId, crate::NoticeId)>,
     calendar: std::sync::Mutex<Option<apps::Calendar>>,
 }
 
@@ -243,6 +244,7 @@ impl Agents {
                 resources: watchers::WatcherPool::default(),
                 shutdown: shutdown.clone(),
                 ticking: Jobs::default(),
+                deciding: Jobs::default(),
                 calendar: Default::default(),
             }),
             Some(Arc::new(shutdown.drop_guard())),
@@ -891,6 +893,13 @@ impl Agents {
                         kept.allow_more(since, settings.daily_cap, expected)
                     })
                     .await?;
+            }
+            Act::Repository {
+                agent,
+                notice,
+                decision,
+            } => {
+                self.decide_repository(agent, notice, decision).await?;
             }
             Act::Answer {
                 agent,

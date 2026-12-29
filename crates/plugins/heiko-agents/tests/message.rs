@@ -9,7 +9,7 @@ pub const KINDS: [Kind; 10] = [
     Kind::Mcp,
     Kind::Message(Hop::FIRST),
     Kind::Version,
-    Kind::Answer,
+    Kind::Answer(None),
     Kind::Scheduled,
     Kind::Change(None),
 ];

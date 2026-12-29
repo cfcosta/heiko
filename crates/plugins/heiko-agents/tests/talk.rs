@@ -592,7 +592,7 @@ fn a_failed_save_neither_acknowledges_nor_consumes_an_answer() {
         block_on_io(fresh.read(f.id("triage"), Clone::clone)).unwrap();
     assert!(persisted.notices.is_empty());
     assert_eq!(persisted.waiting.len(), 1);
-    assert_eq!(persisted.waiting[0].kind, Kind::Answer);
+    assert_eq!(persisted.waiting[0].kind, Kind::Answer(None));
     assert_eq!(persisted.waiting[0].data["answer"], "Yes");
 }
 

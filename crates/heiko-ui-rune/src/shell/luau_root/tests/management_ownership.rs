@@ -235,6 +235,64 @@ fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
 }
 
 #[test]
+fn phone_snapshot_reopens_a_repository_decision_but_keeps_text_pending() {
+    use heiko_ui_client::bridge::state::agents::NoticeTarget;
+    use heiko_ui_plugin::agents::{AgentId, NAME, NoticeId};
+
+    let mut state = workspace(390.);
+    state.use_remote_shell();
+    let agent: AgentId =
+        "0199b283-f06a-722b-8c75-476700ee1002".parse().unwrap();
+    let repository = NoticeId::allocate();
+    let question = NoticeId::allocate();
+    let mut snapshot = state.with_workspace(|ws| ws.synced.clone());
+    snapshot.catalog.plugin_data.insert(NAME.into(), json!({"agents":[{
+        "id":agent,"name":"beta","purpose":"review","status":{"state":"waiting"},
+        "triggers":[],"versions":[],"used_today":0,"grant":{"since":0,"tokens":0},"queued":0,
+        "notices":[
+            {"id":repository,"at":1,"kind":"repository","text":"Make local changes?",
+             "request":{"repo":"acme/api","listing":{"kind":"unlisted"},"via":null}},
+            {"id":question,"at":2,"kind":"free_text","text":"What should I fix?"}
+        ]
+    }]}).into());
+    let catalog = HostUpdate::catalog(snapshot.catalog.clone());
+    state.apply_host_update(&catalog, 1);
+    let allow = json!({"kind":"agents_notices_repository","agent":agent,
+        "notice_id":repository,"decision":"allow"});
+    let text = NoticeTarget {
+        agent,
+        notice_id: question,
+    };
+    state
+        .plugin_inputs
+        .entry(text.input_key())
+        .or_default()
+        .text = "Login".into();
+    ui_dispatch::apply(
+        &mut state,
+        json!({"kind":"agents_notices_submit",
+        "agent":agent,"notice_id":question}),
+    );
+    ui_dispatch::apply(&mut state, allow.clone());
+    assert_eq!(state.notice_saves.len(), 2);
+
+    state.apply_host_update(&catalog, 2);
+    state.take_workspace_events();
+    ui_dispatch::apply(&mut state, allow.clone());
+    assert!(state.take_workspace_events().is_empty());
+
+    state.apply_host_update(&HostUpdate::Snapshot(Box::new(snapshot)), 3);
+    assert!(state.notice_saves[&text].pending());
+    assert_eq!(state.plugin_inputs[&text.input_key()].text, "Login");
+    state.take_workspace_events();
+    ui_dispatch::apply(&mut state, allow);
+    assert!(matches!(state.take_workspace_events().as_slice(),
+        [WorkspaceEvent::Command(HostCommand::PluginAct { action, .. })]
+            if action == &json!({"act":"repository","agent":agent,"notice":repository,"decision":"allow"})
+    ));
+}
+
+#[test]
 fn phone_revoke_is_bound_to_the_exact_pairing_shown_on_screen() {
     use heiko_ui_plugin::phones::{NAME, PAGE};
 

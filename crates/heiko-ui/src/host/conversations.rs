@@ -6,14 +6,18 @@ use heiko_ui_plugin::{
     Turn,
     Waking,
     agents::{
+        Actor,
         AgentId,
         AgentsControl,
+        NoticeId,
         github,
         work::{
             Checkout as Watched,
             CheckoutResult,
             CheckoutStatus,
-            Repository as AgentRepository,
+            RepositoryAnswer,
+            RepositoryRequest,
+            RepositoryReview,
             StartChange,
         },
     },
@@ -45,6 +49,16 @@ pub(super) enum Ask {
         agent: AgentId,
         inbox: RunId,
         done: oneshot::Sender<anyhow::Result<github::Access>>,
+    },
+    RequestRepository {
+        actor: Actor,
+        inbox: RunId,
+        repo: RepositoryName,
+        done: oneshot::Sender<anyhow::Result<NoticeId>>,
+    },
+    ReviewRepository {
+        review: RepositoryReview,
+        done: oneshot::Sender<anyhow::Result<RepositoryAnswer>>,
     },
     GithubAccess {
         agent: AgentId,
@@ -285,6 +299,27 @@ impl Conversations for HostConversations {
         self.ask(move |done| Ask::Repositories { agent, inbox, done })
     }
 
+    fn request_repository(
+        &self,
+        actor: Actor,
+        inbox: RunId,
+        repo: RepositoryName,
+    ) -> HostFuture<'_, anyhow::Result<NoticeId>> {
+        self.ask(move |done| Ask::RequestRepository {
+            actor,
+            inbox,
+            repo,
+            done,
+        })
+    }
+
+    fn review_repository(
+        &self,
+        review: RepositoryReview,
+    ) -> HostFuture<'_, anyhow::Result<RepositoryAnswer>> {
+        self.ask(move |done| Ask::ReviewRepository { review, done })
+    }
+
     fn github_access(
         &self,
         agent: AgentId,
@@ -396,6 +431,29 @@ impl Host {
         Ok(control)
     }
 
+    pub(super) async fn request_repository(
+        &self,
+        actor: Actor,
+        inbox: &RunId,
+        repo: RepositoryName,
+    ) -> anyhow::Result<NoticeId> {
+        let control = self.inbox_control(actor.id, inbox).await?;
+        let listing = self
+            .catalog_state()
+            .list
+            .checkout_listing(&repo, actor.id)?;
+        control
+            .request_repository(
+                actor.id,
+                RepositoryRequest {
+                    repo,
+                    listing,
+                    via: actor.via,
+                },
+            )
+            .await
+    }
+
     pub(super) async fn agent_repositories(
         &self,
         agent: AgentId,
@@ -403,27 +461,12 @@ impl Host {
     ) -> anyhow::Result<github::Access> {
         self.inbox_control(agent, inbox).await?;
         let catalog = self.catalog_state();
-        let entries = catalog.list.entries();
         Ok(github::Access {
-            repositories: entries
+            repositories: catalog
+                .list
+                .entries()
                 .iter()
-                .filter(|repo| repo.allows(agent))
-                .map(|repo| {
-                    use heiko_ui_plugin::agents::work::RepositoryPermission::{
-                        GithubMerge,
-                        GithubPublish,
-                    };
-
-                    let publish = repo.github_permission(agent, GithubPublish);
-                    let merge = repo.github_permission(agent, GithubMerge);
-                    AgentRepository {
-                        id: repo.id.clone(),
-                        name: repo.name.clone(),
-                        repo: publish.or(merge).map(|(name, _)| name.clone()),
-                        publish: publish.is_some(),
-                        merge: merge.is_some(),
-                    }
-                })
+                .filter_map(|repo| repo.for_agent(agent))
                 .collect(),
             github: catalog.list.github_repos(agent),
         })

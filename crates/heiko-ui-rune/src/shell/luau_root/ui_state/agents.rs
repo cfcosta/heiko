@@ -33,6 +33,7 @@ use heiko_ui_plugin::agents::{
     Version,
     VersionState,
     When,
+    work::CheckoutListing,
 };
 use heiko_ui_state::{route::Route, workspace::headless::HeadlessWorkspace};
 use serde_json::{Map, Value};
@@ -223,6 +224,25 @@ fn capture_agents_overview(
 // 2. agents_notices
 // ---------------------------------------------------------------------------
 
+/// Personal Inbox gathers the whole team. A named Inbox sees its own cards.
+pub(super) fn notice_agents(
+    ws: &HeadlessWorkspace,
+    filter: Option<AgentId>,
+) -> Option<impl Iterator<Item = &Agent>> {
+    Some(ph::read_overview(ws)?.agents.iter().filter(move |agent| {
+        !agent.notices.is_empty() && filter.is_none_or(|id| id == agent.id)
+    }))
+}
+
+impl RuneShellState {
+    pub(crate) fn inbox_notice_count(&self) -> usize {
+        self.with_workspace(|ws| {
+            notice_agents(ws, ws.owner.agent())
+                .map_or(0, |agents| agents.map(|a| a.notices.len()).sum())
+        })
+    }
+}
+
 fn notice_surface(
     ws: &HeadlessWorkspace,
 ) -> Option<(&'static str, Option<AgentId>)> {
@@ -243,6 +263,18 @@ fn notice_surface(
     }
 }
 
+pub(crate) fn notice_kind(
+    ws: &HeadlessWorkspace,
+    target: NoticeTarget,
+) -> Option<&NoticeKind> {
+    ph::read_overview(ws)?
+        .owner(target.agent.scope())?
+        .notices
+        .iter()
+        .find(|n| n.id == target.notice_id)
+        .map(|n| &n.kind)
+}
+
 pub(crate) fn live_notice(
     state: &RuneShellState,
     target: NoticeTarget,
@@ -255,15 +287,7 @@ pub(crate) fn live_notice(
         if agent.is_some_and(|id| id != target.agent) {
             return None;
         }
-        let author = ph::read_overview(ws)?.owner(target.agent.scope())?;
-        Some(
-            author
-                .notices
-                .iter()
-                .find(|n| n.id == target.notice_id)?
-                .kind
-                .clone(),
-        )
+        notice_kind(ws, target).cloned()
     })
 }
 
@@ -272,15 +296,8 @@ fn capture_agents_notices_workspace(
     ws: &HeadlessWorkspace,
 ) -> Option<AgentsNoticesState> {
     let (surface, filter) = notice_surface(ws)?;
-    let overview = ph::read_overview(ws)?;
-    let mut waiting_count = 0;
     let mut notices = Vec::new();
-    for agent in overview
-        .agents
-        .iter()
-        .filter(|a| filter.is_none_or(|id| id == a.id))
-    {
-        waiting_count += agent.waits_on_you();
+    for agent in notice_agents(ws, filter)? {
         for notice in &agent.notices {
             let target = NoticeTarget {
                 agent: agent.id,
@@ -297,6 +314,13 @@ fn capture_agents_notices_workspace(
                 NoticeKind::Note | NoticeKind::Reminder { .. } => {
                     NoticeBody::Note
                 }
+                NoticeKind::Repository { request } => NoticeBody::Repository {
+                    repo: request.repo.as_str().to_owned(),
+                    clone_required: matches!(
+                        request.listing,
+                        CheckoutListing::Unlisted
+                    ),
+                },
                 NoticeKind::Choices { choices } => NoticeBody::Choices {
                     choices: choices.as_slice().to_vec(),
                 },
@@ -319,7 +343,7 @@ fn capture_agents_notices_workspace(
     }
     Some(AgentsNoticesState {
         surface,
-        waiting_count,
+        waiting_count: notices.len(),
         notices,
     })
 }

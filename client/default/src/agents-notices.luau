@@ -13,6 +13,7 @@ type NoticeFields = {
 	error: string?,
 }
 type Notice = (NoticeFields & { kind: "note" })
+	| (NoticeFields & { kind: "repository", repo: string, clone_required: boolean })
 	| (NoticeFields & { kind: "choices", choices: { string } })
 	| (NoticeFields & { kind: "free_text", can_submit: boolean })
 
@@ -32,6 +33,25 @@ local function render_notice_controls(
 	children: heiko.RootChildren
 ): { heiko.Piece }
 	local controls: { heiko.Piece } = {}
+
+	if row.kind == "repository" then
+		if row.pending then
+			return { kit.caption("Saving decision…", "info") }
+		end
+		local function decide(label: string, decision: "allow" | "decline"): heiko.Piece
+			return kit.button(label, {
+				kind = "agents_notices_repository",
+				agent = row.agent,
+				notice_id = row.notice_id,
+				decision = decision,
+			}, "agent-repository-" .. decision .. "-" .. row.agent .. "-" .. row.notice_id,
+				if decision == "allow" then "primary" else "secondary")
+		end
+		return {
+			decide(if row.clone_required then "Clone and allow" else "Allow local changes", "allow"),
+			decide("Decline", "decline"),
+		}
+	end
 
 	if row.kind == "note" then
 		if row.pending then
@@ -114,16 +134,26 @@ local function render_notice(row: Notice, compact: boolean, children: heiko.Root
 		{ spacing = "small" }
 	)
 
-	local body_items: { heiko.Piece } = {
-		head,
-		ui.text(row.text),
-	}
+	local body_items: { heiko.Piece } = { head }
+	if row.kind == "repository" then
+		table.insert(body_items, kit.heading(row.repo))
+		table.insert(body_items, ui.text(if row.clone_required
+			then "Can I clone this repository and make local changes?"
+			else "Can I make local changes here?"))
+		table.insert(body_items, kit.caption("Access lasts until you turn it off in Agent settings. GitHub permissions stay the same."))
+	else
+		table.insert(body_items, ui.text(row.text))
+	end
 
 	if type(row.error) == "string" and #row.error > 0 then
 		table.insert(body_items, kit.caption(row.error, "bad"))
 	end
 
 	local controls = render_notice_controls(row, compact, children)
+	if row.kind == "repository" then
+		table.insert(body_items, kit.actions(controls, compact))
+		return kit.card(body_items, "small")
+	end
 	if compact then
 		for _, control in controls do
 			table.insert(body_items, control)
@@ -145,13 +175,14 @@ local function render(
 	data: View,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
-	children: heiko.RootChildren
+	children: heiko.RootChildren,
+	narrow: boolean?
 ): heiko.Piece
 	if #data.notices == 0 then
 		return ui.stack({})
 	end
 
-	local compact = window.viewport.width < 720
+	local compact = narrow == true or window.viewport.width < 720
 	local header_items: { heiko.Piece } = {
 		kit.heading("Needs you"),
 	}
@@ -166,7 +197,7 @@ local function render(
 		table.insert(sections, render_notice(row, compact, children))
 	end
 
-	return kit.stack(sections, "small")
+	return ui.style(ui.stack(sections), { spacing = "small", max_width = 560 })
 end
 
 return table.freeze({ render = render })

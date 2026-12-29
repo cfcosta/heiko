@@ -2,7 +2,11 @@
 //! notes and questions, the person's answers, which it hears as events,
 //! and its messages to other agents.
 
-use heiko_ui_plugin::agents::{Actor, Directory};
+use heiko_ui_plugin::agents::{
+    Actor,
+    Directory,
+    work::{RepositoryDecision, RepositoryRequest, RepositoryReview},
+};
 use serde_json::json;
 
 use super::{AgentId, Agents};
@@ -74,7 +78,15 @@ impl crate::state::Kept {
     ) -> NoticeId {
         if kind.asks()
             && let Some(existing) =
-                self.notices.iter().find(|n| n.asks() && n.text == text)
+                self.notices.iter().find(|n| match (&kind, &n.kind) {
+                    (
+                        NoticeKind::Repository { request },
+                        NoticeKind::Repository { request: pending },
+                    ) => request == pending,
+                    (NoticeKind::Repository { .. }, _)
+                    | (_, NoticeKind::Repository { .. }) => false,
+                    _ => n.asks() && n.text == text,
+                })
         {
             return existing.id;
         }
@@ -151,6 +163,78 @@ impl Agents {
         Ok(id)
     }
 
+    pub(crate) async fn request_repository(
+        &self,
+        agent: AgentId,
+        request: RepositoryRequest,
+    ) -> anyhow::Result<NoticeId> {
+        let text = format!("May I make local changes in {}?", request.repo);
+        self.leave(agent, &text, NoticeKind::Repository { request })
+            .await
+    }
+
+    /// Resolve the stored target, never a repository supplied with an
+    /// answer. A second client cannot race a denial against a slow clone.
+    pub(super) async fn decide_repository(
+        &self,
+        agent: AgentId,
+        notice: NoticeId,
+        decision: RepositoryDecision,
+    ) -> anyhow::Result<()> {
+        let _claim =
+            self.0.deciding.claim((agent, notice)).ok_or_else(|| {
+                anyhow::anyhow!("Already handling this repository request")
+            })?;
+        let gone =
+            || anyhow::anyhow!("This repository request is no longer waiting");
+        let request = self
+            .0
+            .store
+            .read(agent, |kept| {
+                kept.notices.iter().find_map(|item| match &item.kind {
+                    NoticeKind::Repository { request } if item.id == notice => {
+                        Some(request.clone())
+                    }
+                    _ => None,
+                })
+            })
+            .await?
+            .ok_or_else(gone)?;
+        let via = request.via;
+        let chats = self.0.env.conversations().ok_or_else(|| {
+            anyhow::anyhow!("Repository access is unavailable")
+        })?;
+        let answer = chats
+            .review_repository(RepositoryReview {
+                agent,
+                notice,
+                request,
+                decision,
+            })
+            .await?;
+        let data = serde_json::to_value(answer)?;
+        let at = self.0.clock.now();
+        self.0
+            .store
+            .transact(agent, |kept| {
+                let index = kept
+                    .notices
+                    .iter()
+                    .position(|n| n.id == notice)
+                    .ok_or_else(gone)?;
+                kept.notices.remove(index);
+                kept.enqueue(Event {
+                    trigger: "repository".into(),
+                    kind: Kind::Answer(via),
+                    id: notice.to_string(),
+                    at,
+                    data,
+                });
+                Ok(())
+            })
+            .await
+    }
+
     /// The person answered `agent`'s question `notice`: it goes, and the
     /// agent hears the answer as an event.
     pub(super) async fn answer(
@@ -178,7 +262,7 @@ impl Agents {
                     })?;
                 kept.enqueue(Event {
                     trigger: "ask".into(),
-                    kind: Kind::Answer,
+                    kind: Kind::Answer(None),
                     id: asked.id.to_string(),
                     at: now,
                     data: json!({ "question": asked.text, "answer": answer }),

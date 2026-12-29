@@ -28,18 +28,25 @@ impl<K: Ord> Drop for Claim<K> {
 }
 
 impl<K: Ord + Clone + Send + 'static> Jobs<K> {
+    pub(super) fn claim(&self, key: K) -> Option<impl Drop + use<K>> {
+        self.0
+            .lock()
+            .expect("not poisoned")
+            .insert(key.clone())
+            .then(|| Claim {
+                active: self.0.clone(),
+                key,
+            })
+    }
+
     pub(super) fn start<F: Future<Output = ()> + Send + 'static>(
         &self,
         tasks: &mut JoinSet<()>,
         key: K,
         run: impl FnOnce(K) -> F,
     ) {
-        if !self.0.lock().expect("not poisoned").insert(key.clone()) {
+        let Some(claim) = self.claim(key.clone()) else {
             return;
-        }
-        let claim = Claim {
-            active: self.0.clone(),
-            key: key.clone(),
         };
         let work = run(key);
         tasks.spawn(async move {

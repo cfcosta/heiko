@@ -101,10 +101,18 @@ impl NoticeTarget {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepositoryDecision {
+    Allow,
+    Decline,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NoticeBody {
     Note,
+    Repository { repo: String, clone_required: bool },
     Choices { choices: Vec<String> },
     FreeText { can_submit: bool },
 }

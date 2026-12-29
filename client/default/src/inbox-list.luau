@@ -142,8 +142,10 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 	local direnv_inbox = if show_pending and env
 		then direnv_contributions.render_inbox(env, nav, children)
 		else nil
+	local apps = team.apps(window, children, "inline")
+	local split = not compact and (preview_view ~= nil or apps ~= nil or #inbox_view.rows > 0)
 	local notices_inbox = if show_pending and notices and #notices.notices > 0
-		then agents_notices.render(notices, window, nav, children)
+		then agents_notices.render(notices, window, nav, children, split)
 		else nil
 	local plugins = if show_pending then children["native/inbox-plugin-rows"] else nil
 	local inbox_banners: { heiko.Piece } = {}
@@ -175,16 +177,15 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 	if plugins then
 		body = if body then ui.with_footer(body, plugins) else plugins
 	end
-	local apps = team.apps(window, children, "inline")
 	if not body and apps then
 		return ui.with_header(header, apps)
 	end
 	local list = ui.with_header(header, body or ui.text(waiting))
-	if compact then
+	if not split then
 		return list
 	end
 	local preview = if preview_view then render_preview(preview_view, false, window.viewport.width < 960, children) else nil
-	return ui.split(list, preview or apps or ui.text(if #inbox_view.rows > 0 then "Select an item to preview." else ""), if window.viewport.width >= 1100 then 320 else 256)
+	return ui.split(list, preview or apps or ui.text("Select an item to preview."), if window.viewport.width >= 1100 then 320 else 256)
 end
 
 return table.freeze({render = render})

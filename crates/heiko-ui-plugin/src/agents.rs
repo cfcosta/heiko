@@ -167,6 +167,15 @@ pub trait AgentsControl: Send + Sync {
         agent: AgentId,
     ) -> HostFuture<'_, anyhow::Result<Option<heiko_agent::tool::RunId>>>;
 
+    /// Only the host can bind a remote to a snapshot of its local listing.
+    fn request_repository(
+        &self,
+        _agent: AgentId,
+        _request: work::RepositoryRequest,
+    ) -> HostFuture<'_, anyhow::Result<NoticeId>> {
+        Box::pin(async { anyhow::bail!("Repository requests are unavailable") })
+    }
+
     /// Background work uses the same pause and daily spending limit
     /// as other autonomous turns. A read-only host grants no starts.
     fn admit_change(
@@ -323,6 +332,9 @@ pub enum NoticeKind {
     Reminder {
         timer: ScheduleId,
     },
+    Repository {
+        request: work::RepositoryRequest,
+    },
     FreeText,
     Choices {
         choices: Choices,
@@ -331,7 +343,10 @@ pub enum NoticeKind {
 
 impl NoticeKind {
     pub fn asks(&self) -> bool {
-        matches!(self, Self::FreeText | Self::Choices { .. })
+        matches!(
+            self,
+            Self::FreeText | Self::Choices { .. } | Self::Repository { .. }
+        )
     }
 
     pub fn question(options: Vec<String>) -> Result<Self, String> {
@@ -346,7 +361,9 @@ impl NoticeKind {
 
     pub fn accepts(&self, answer: &str) -> bool {
         match self {
-            Self::Note | Self::Reminder { .. } => false,
+            Self::Note | Self::Reminder { .. } | Self::Repository { .. } => {
+                false
+            }
             Self::FreeText => !answer.trim().is_empty(),
             Self::Choices { choices } => {
                 choices.as_slice().iter().any(|item| item == answer)

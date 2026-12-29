@@ -494,6 +494,21 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
                 host.agent_repositories(agent, &inbox).await
             });
         }
+        conversations::Ask::RequestRepository {
+            actor,
+            inbox,
+            repo,
+            done,
+        } => {
+            reply(host, out, done, async move |host| {
+                host.request_repository(actor, &inbox, repo).await
+            });
+        }
+        conversations::Ask::ReviewRepository { review, done } => {
+            reply(host, out, done, async move |host| {
+                host.review_repository(review).await
+            });
+        }
         conversations::Ask::GithubAccess { agent, done } => {
             let _ = done.send(host.github_access(agent));
         }
@@ -1436,7 +1451,7 @@ mod tests {
             HostOut::Update(HostUpdate::RepositoryFinished { scope: rejected, error: Some(_) }) if rejected == scope));
         let catalog = host.catalog_state();
         let repo = catalog.list.manageable(&second.id).unwrap();
-        assert!(repo.allows(agent));
+        assert!(repo.for_agent(agent).is_some());
         assert_eq!(repo.registration(), Some(access.registration));
     }
 
