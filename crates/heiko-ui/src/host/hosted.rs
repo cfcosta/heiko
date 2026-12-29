@@ -267,12 +267,21 @@ impl Host {
         }
     }
 
-    fn agent_directory(
+    pub(super) fn agent_directory(
         &self,
     ) -> Option<Arc<dyn heiko_ui_plugin::agents::Directory>> {
         self.provided(Services::default())
             .get::<Arc<dyn heiko_ui_plugin::agents::Directory>>()
             .cloned()
+    }
+
+    pub(super) fn agent_control(
+        &self,
+    ) -> anyhow::Result<Arc<dyn heiko_ui_plugin::agents::AgentsControl>> {
+        self.provided(Services::default())
+            .get::<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>()
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Agent service unavailable"))
     }
 
     pub(super) fn identity(
@@ -284,7 +293,7 @@ impl Host {
             .ok_or_else(|| anyhow::anyhow!("No registered agent {id}"))
     }
 
-    /// Plugin messages have no composer selection. Resolve an agent's
+    /// Plugin messages and the Inbox use the agent's
     /// current preference even when its chat predates a settings change.
     pub(super) fn conversation_choice(
         &self,

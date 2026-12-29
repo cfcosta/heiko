@@ -162,6 +162,25 @@ impl Host {
     /// Runs from earlier sessions, newest first, rebuilt from the store.
     pub async fn history(&self) -> anyhow::Result<Vec<RunView>> {
         let mut views = history(&self.store).await?;
+        // The global recent-session limit must not strand a registered
+        // agent's Inbox. The catalog opens these conversations by id.
+        if views.len() == HISTORY as usize
+            && let Some(directory) = self.agent_directory()
+        {
+            let agents = self.agent_control()?;
+            for agent in directory.list() {
+                // A broken inbox is reported on its agent's page. The other
+                // owners and the person's session history stay accessible.
+                if let Ok(Some(run)) = agents.inbox(agent.id).await
+                    && !views.iter().any(|view| view.id == run)
+                    && let Some(record) = self.store.run(&run.0).await?
+                    && record.origin.as_ref().and_then(SessionOrigin::inbox)
+                        == Some(agent.id)
+                {
+                    views.push(stored_view(&self.store, &record).await?);
+                }
+            }
+        }
         let models = self.models();
         for view in &mut views {
             self.fill_context_window(view, &models);

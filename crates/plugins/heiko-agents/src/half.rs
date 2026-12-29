@@ -110,6 +110,24 @@ impl heiko_ui_plugin::agents::KeyWriter for WeakAgents {
 }
 
 impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
+    fn inbox(
+        &self,
+        agent: crate::AgentId,
+    ) -> heiko_ui_plugin::registry::HostFuture<
+        '_,
+        anyhow::Result<Option<heiko_agent::tool::RunId>>,
+    > {
+        Box::pin(async move {
+            let agents = self
+                .upgrade()
+                .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?;
+            Ok(agents
+                .saved_chat(agent)
+                .await?
+                .map(|id| heiko_agent::tool::RunId(id.into())))
+        })
+    }
+
     fn home(&self, actor: crate::AgentId) -> Option<std::path::PathBuf> {
         self.upgrade()?.roster().home(actor)
     }

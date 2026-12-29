@@ -123,6 +123,12 @@ pub struct ServerAccess {
 }
 
 pub trait AgentsControl: Send + Sync {
+    /// Read the saved conversation without opening one or waking the agent.
+    fn inbox(
+        &self,
+        agent: AgentId,
+    ) -> HostFuture<'_, anyhow::Result<Option<heiko_agent::tool::RunId>>>;
+
     /// An active registration's private workspace. Resolve from the session
     /// owner, never from a path supplied by a plugin.
     fn home(&self, actor: AgentId) -> Option<std::path::PathBuf>;

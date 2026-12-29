@@ -118,9 +118,8 @@ impl Target {
         };
         let id = actor.id;
         let access = host
-            .provided(Services::default())
-            .get::<Arc<dyn heiko_ui_plugin::agents::AgentsControl>>()
-            .and_then(|control| control.server_access(id))
+            .agent_control()?
+            .server_access(id)
             .ok_or_else(|| anyhow::anyhow!("Unknown agent {id}"))?;
         Ok(services.offer(names::AGENT_SERVERS, access))
     }

@@ -51,6 +51,13 @@ const FOLLOW_UP: &str = "Please add a Pipeline page to my existing Customers \
 struct AppsOnly(Agents);
 
 impl AgentsControl for AppsOnly {
+    fn inbox(
+        &self,
+        _: AgentId,
+    ) -> HostFuture<'_, anyhow::Result<Option<heiko_agent::tool::RunId>>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn home(&self, _: AgentId) -> Option<PathBuf> {
         None
     }

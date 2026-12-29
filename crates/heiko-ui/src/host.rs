@@ -1122,6 +1122,18 @@ impl Host {
         let claim = self.claim_open(run).await?;
         let record = HostRecord::load(&self.store, &run.0).await?;
         let target = self.reopen(&record.origin)?;
+        // Full chat and paired clients may send a personal composer choice.
+        // Only the agent's saved Inbox follows its current settings.
+        let assigned;
+        let choice = if let Some(id) = record.origin.inbox()
+            && self.agent_control()?.inbox(id).await?.as_ref() == Some(run)
+        {
+            assigned =
+                self.conversation_choice(record.origin.owner, Some(run))?;
+            &assigned
+        } else {
+            choice
+        };
         self.activate(claim, target, record.issue, prompt, choice)
             .await
     }

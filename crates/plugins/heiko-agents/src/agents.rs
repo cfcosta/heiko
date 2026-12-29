@@ -618,6 +618,13 @@ impl Agents {
         self.open_chat(agent).await.map(|(_, id)| id)
     }
 
+    pub(crate) async fn saved_chat(
+        &self,
+        agent: AgentId,
+    ) -> anyhow::Result<Option<String>> {
+        self.0.store.read(agent, |kept| kept.chat.clone()).await
+    }
+
     async fn open_chat(
         &self,
         agent: AgentId,
@@ -633,7 +640,7 @@ impl Agents {
             .context("this host makes no chats")?;
         let slot = self.0.store.slot(agent);
         let _opening = slot.opening.lock().await;
-        let known = self.0.store.read(agent, |kept| kept.chat.clone()).await?;
+        let known = self.saved_chat(agent).await?;
         let run = conversations.chat(agent, known.as_deref()).await?;
         if known.as_ref() != Some(&run) {
             self.0

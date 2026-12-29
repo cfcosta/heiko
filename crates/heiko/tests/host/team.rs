@@ -3,7 +3,17 @@ use heiko_testing::scripted::ScriptedModel;
 use heiko_ui::host::Host;
 use serde_json::json;
 
-use super::{instructions_of, register, reopen, wait_until_done};
+use super::{
+    Effort,
+    ModelChoice,
+    REPO,
+    fresh_checkout,
+    instructions_of,
+    jj_repo,
+    register,
+    reopen,
+    wait_until_done,
+};
 
 fn say(host: &Host, agent: AgentId, text: &str) {
     let message = json!({"act":"say", "agent":agent, "text":text});
@@ -16,7 +26,8 @@ fn team_messages_use_the_current_agent_choice_even_after_restart() {
     let model = ScriptedModel::new()
         .turn(|t| t.text("initial"))
         .turn(|t| t.text("updated"))
-        .turn(|t| t.text("resumed"));
+        .turn(|t| t.text("resumed"))
+        .turn(|t| t.text("full chat"));
     let (agent, run) = {
         let (host, events) = reopen(data.path(), model.clone());
         let create = json!({
@@ -49,13 +60,19 @@ fn team_messages_use_the_current_agent_choice_even_after_restart() {
     let (host, channels) = host.drive(events);
     say(&host, agent, "And Wednesday");
     wait_until_done(&host, &run);
+    // A paired client's global composer may still hold a personal model.
+    let personal = ModelChoice::new("personal-only", Effort::Auto);
+    host.block_on(host.resume(&run, "And Thursday", &personal))
+        .unwrap();
+    wait_until_done(&host, &run);
     let history = host.block_on(host.history()).unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].id, run);
     let requests = model.requests();
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 4);
     for (request, effort) in requests.iter().zip([
         ReasoningEffort::High,
+        ReasoningEffort::Low,
         ReasoningEffort::Low,
         ReasoningEffort::Low,
     ]) {
@@ -65,6 +82,39 @@ fn team_messages_use_the_current_agent_choice_even_after_restart() {
     channels.closed.cancel();
     drop(channels);
     host.detach();
+}
+
+#[test]
+fn an_older_team_chat_remains_available_after_a_cold_start() {
+    let home = tempfile::tempdir().unwrap();
+    let (milo, chat) = {
+        let (host, events) = reopen(home.path(), ScriptedModel::new());
+        let host = host
+            .with_repository(REPO, jj_repo(fresh_checkout()))
+            .unwrap();
+        let milo = register(&host, "milo");
+        let (host, channels) = host.drive(events);
+        let reply = host
+            .block_on(host.plugin_act(NAME, json!({"act":"chat","agent":milo})))
+            .unwrap()
+            .unwrap();
+        let chat = reply["run"].as_str().unwrap().to_owned();
+        for _ in 0..51 {
+            host.block_on(host.new_conversation(REPO)).unwrap();
+        }
+        channels.closed.cancel();
+        drop(channels);
+        host.detach();
+        (milo, chat)
+    };
+    let (host, _events) = reopen(home.path(), ScriptedModel::new());
+    let history = host.block_on(host.history()).unwrap();
+    assert_eq!(history.len(), 51);
+    assert!(
+        history
+            .iter()
+            .any(|run| run.owner == milo.scope() && run.id.0.as_ref() == chat)
+    );
 }
 
 /// Only the model is scripted. Use the normal Inbox, tool discovery,
