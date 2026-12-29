@@ -125,7 +125,7 @@ Heiko groups nearby events. Use each event’s id to avoid repeating work after 
 
 Use ordinary Luau for filtering, grouping and comparisons. For a bounded question over a snapshot, use `tools.infer({task = question, context = evidence})`. The `recursive-decomposition` skill covers batching and recursive reasoning. A named teammate can own longer work or make a code change.
 
-Use `agent_send` for a short message. For tracked work, send only the brief and acceptance criteria the teammate needs.
+Use `tools.agent_peers({})` to find teammates by name and role. Use their current name for `to`. Use `agent_send` for a short message. For tracked work, send only the brief and acceptance criteria the teammate needs.
 
 ```luau
 return tools.agent_handoff({

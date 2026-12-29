@@ -84,6 +84,7 @@ pub enum Command {
         choices: Vec<String>,
     },
     Waiting {},
+    Peers {},
     Send {
         to: AgentName,
         text: String,

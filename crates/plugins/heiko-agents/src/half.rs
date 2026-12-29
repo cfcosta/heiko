@@ -140,13 +140,21 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
     }
 }
 
+/// A teammate can address another by name without receiving its identity
+/// or any of its grants.
+#[derive(serde::Serialize)]
+struct Peer {
+    name: heiko_ui_plugin::AgentName,
+    purpose: heiko_ui_plugin::agents::Purpose,
+}
+
 impl Agents {
     async fn command(
         &self,
         actor: heiko_ui_plugin::agents::Actor,
         command: heiko_ui_plugin::agents::Command,
     ) -> Result<Value, String> {
-        use heiko_ui_plugin::agents::Command;
+        use heiko_ui_plugin::agents::{Command, Directory};
         use serde_json::json;
         let agent = actor.id;
         Ok(match command {
@@ -179,6 +187,19 @@ impl Agents {
             }
             Command::Waiting {} => {
                 json!(self.waiting(agent).await.map_err(|e| format!("{e:#}"))?)
+            }
+            Command::Peers {} => {
+                let peers = self
+                    .roster()
+                    .list()
+                    .into_iter()
+                    .filter(|peer| peer.id != agent)
+                    .map(|peer| Peer {
+                        name: peer.name,
+                        purpose: peer.purpose,
+                    })
+                    .collect::<Vec<_>>();
+                json!(peers)
             }
             Command::Send { to, text } => {
                 self.send(actor, to.as_str(), &text).await?;

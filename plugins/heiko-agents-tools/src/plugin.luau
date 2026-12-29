@@ -152,9 +152,24 @@ return heiko.plugin({
 			end,
 		},
 
+		agent_peers = {
+			description = "Find teammates by name and role. Use a current name as the recipient for agent_send or agent_handoff.",
+			parameters = author.empty,
+			output_schema = {
+				type = "array",
+				items = author.object({
+					name = { type = "string" },
+					purpose = { type = "string" },
+				}, { "name", "purpose" }),
+			},
+			call = function(args)
+				return heiko.await(cmd.agents.peers(args))
+			end,
+		},
+
 		agent_send = {
-			description = "Send work to another named agent's inbox. An installed package "
-				.. "must accept messages. The recipient uses its own daily budget. "
+			description = "Send a message to a teammate by name. Use agent_peers to find them. "
+				.. "If they have a program, it must accept messages. The recipient uses its own daily budget. "
 				.. "Chains stop after eight messages. Finish the work or notify "
 				.. "the person when you reach the limit.",
 			parameters = {
@@ -178,7 +193,7 @@ return heiko.plugin({
 		},
 
 		agent_handoff = {
-			description = "Send a named agent work for its local tracker. Share only the brief "
+			description = "Assign work to a teammate by name in their local tracker. Use agent_peers to find them. Share only the brief "
 				.. "and criteria you intend to send. Reusing a key for different work fails. "
 				.. "Optionally attach app.target to share only that app's code and tests for a proposal. "
 				.. "Use agent_receipt to check which local issue it received.",

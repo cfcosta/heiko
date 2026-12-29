@@ -755,6 +755,7 @@ local AGENT_DEFAULTS = {
 	notify = function() return { ok = true } end,
 	ask = function() return { id = "ask_1" } end,
 	waiting = function() return array({}) end,
+	peers = function() return array({}) end,
 	send = function() return { ok = true } end,
 	handoff = function() return { recipient = "peer", status = { kind = "queued" } } end,
 	receipt = function() error("No such handoff") end,

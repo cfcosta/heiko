@@ -98,6 +98,9 @@ end)
 t.case("a handoff sends the explicit brief and reads the host receipt", function()
 	local brief = { title = "Fix login", criteria = { "Reject expired tokens" } }
 	local run = agent_run({
+		peers = function()
+			return { { name = "ui", purpose = "Design the client" } }
+		end,
 		handoff = function(args)
 			t.equal(args, { to = "ui", key = "login-42", brief = brief })
 			return { recipient = "agent-id", status = { kind = "queued" } }
@@ -107,7 +110,9 @@ t.case("a handoff sends the explicit brief and reads the host receipt", function
 			return { recipient = "agent-id", status = { kind = "filed", issue = "is-abc1" } }
 		end,
 	})
-	local sent = run:tool("agent_handoff", { to = "ui", key = "login-42", brief = brief })
+	local peer = run:tool("agent_peers", {})[1]
+	t.equal(peer.purpose, "Design the client")
+	local sent = run:tool("agent_handoff", { to = peer.name, key = "login-42", brief = brief })
 	t.equal(sent.status.kind, "queued")
 	local received = run:tool("agent_receipt", { key = "login-42" })
 	t.equal(received.recipient, sent.recipient)
