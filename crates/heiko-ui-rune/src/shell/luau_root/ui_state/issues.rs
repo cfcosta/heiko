@@ -36,7 +36,14 @@ use super::{
         canonical_digest as digest,
         display_capped as display,
         issue_editor::Editor,
-        tracker::{linked_runs, moves, proposals, reason_key, tracker},
+        tracker::{
+            linked_runs,
+            moves,
+            proposals,
+            ready_to_start,
+            reason_key,
+            tracker,
+        },
     },
     insert_view,
 };
@@ -325,9 +332,7 @@ fn capture_issues_board(
                 .map(|dep| display(&dep.id, 64))
                 .filter(|id| !id.is_empty());
             let can_start_run = !pending_issue_launches.contains(&issue.id)
-                && issue.runs.is_empty()
-                && issue.waits_on.is_empty()
-                && column == "ready";
+                && ready_to_start(issue);
 
             IssueCardView {
                 target: IssueTarget {
@@ -482,7 +487,10 @@ fn capture_issue_detail(
     };
 
     let is_found = found_issue.is_some();
-    let can_launch = is_found && launch_state != "pending";
+    let can_launch = launch_state != "pending"
+        && found_issue.is_some_and(|issue| {
+            owner == OwnerId::Personal || ready_to_start(issue)
+        });
     let can_edit =
         is_found && found_book.is_some_and(|book| book.edit.is_some());
     IssueDetailState {

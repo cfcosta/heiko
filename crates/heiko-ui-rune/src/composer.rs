@@ -774,6 +774,8 @@ fn draw_composer(
                 ComposerPopover::Checkout,
                 t,
             )));
+        } else if s.active_owner().agent().is_some() {
+            sentence.push(Phrase::Said("No checkout".to_owned()));
         }
         sentence.push(Phrase::Said("for".to_owned()));
         sentence.push(Phrase::Word(picker_word_btn(

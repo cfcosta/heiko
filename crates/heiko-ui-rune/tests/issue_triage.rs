@@ -14,6 +14,7 @@ use heiko_ui_plugin::{
 };
 use heiko_ui_rune::{RuneScreenRunner, RuneShellState};
 use heiko_ui_state::{
+    catalog::Repo,
     route::Route,
     update::HostUpdate,
     workspace::{HostCommand, WorkspaceEvent},
@@ -26,6 +27,7 @@ use crate::common::{
     apply_update,
     button_by_label,
     click_label,
+    has_key,
     has_live_text,
     install_default_root,
     make_catalog,
@@ -221,13 +223,22 @@ fn an_issue_can_only_link_to_the_owners_own_work() {
         make_catalog(&[("personal", "heiko"), (&peer.to_string(), "peer")]);
     updated.plugin_data.insert(
         PLUGIN.into(),
-        PluginValue::from_json(json!({"personal":book()})),
+        PluginValue::from_json(
+            json!({"personal":book(), (peer.to_string()):input}),
+        ),
     );
     runner
         .state_mut()
         .apply_host_update(&HostUpdate::Catalog(Box::new(updated)), 4);
     runner.click_xy(x + w / 2., y + h / 2.);
     assert_eq!(runner.state().route(), Route::issue("is-1"));
+
+    runner.state_mut().select_owner(peer);
+    open(&mut runner, "is-1");
+    assert!(button_by_label(&runner, "Set up run").is_none());
+    assert!(button_by_label(&runner, "Start run").is_none());
+    click_label(&mut runner, "Private peer work");
+    assert_eq!(runner.state().route(), Route::run_id("foreign"));
 }
 
 #[test]
@@ -259,12 +270,87 @@ fn a_board_action_cannot_jump_to_another_owners_matching_issue() {
         assert_eq!(runner.state().route(), Route::board());
         runner.invalidate();
         runner.settle();
-        click_label(&mut runner, label);
         if label == "Start a run" {
-            assert!(!runner.state_mut().take_workspace_events().is_empty());
+            click_label(&mut runner, "Set up run");
+            assert_eq!(runner.state().route(), Route::NewRun);
+            assert_eq!(
+                runner.state().composer_text(),
+                "Work on Honor Retry-After"
+            );
         } else {
+            click_label(&mut runner, label);
             assert_eq!(runner.state().route(), Route::issue("is-1"));
         }
+    }
+}
+
+#[test]
+fn agent_issue_setup_keeps_the_owners_draft_and_asks_for_a_checkout() {
+    for size in [DESKTOP, PHONE] {
+        let peer = heiko_ui_plugin::agents::AgentId::allocate().scope();
+        let mut state = state(size.0);
+        let mut catalog =
+            make_catalog(&[("personal", "heiko"), (&peer.to_string(), "peer")]);
+        catalog.repos.push(Repo::new("api", "/api"));
+        let mut plugins = Repo::new("plugins", "/plugins");
+        plugins.kind = Some("plugins".into());
+        catalog.repos.push(plugins);
+        catalog.plugin_data.insert(
+            PLUGIN.into(),
+            PluginValue::from_json(json!({(peer.to_string()):book()})),
+        );
+        state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 2);
+        state.navigate_workspace(Route::NewRun);
+        state.set_composer_text("Personal notes");
+        state.select_owner(peer);
+        state.navigate_workspace(Route::NewRun);
+        assert_eq!(state.composer_text(), "");
+        let question = "Can you fix the retry logic and add a test?";
+        state.set_composer_text(question);
+        state.update_workspace(|ws| {
+            ws.select_new_run_checkout(Some(heiko_ui_plugin::RepoId(
+                "api".into(),
+            )));
+            ((), Vec::new())
+        });
+        let mut runner = RuneScreenRunner::new(state, size);
+        runner.settle();
+        click_label(&mut runner, "Honor Retry-After");
+        assert_eq!(runner.state().route(), Route::issue("is-1"));
+        runner.state_mut().take_workspace_events();
+        click_label(&mut runner, "Set up run");
+        assert_eq!(runner.state().route(), Route::NewRun);
+        assert_eq!(runner.state().composer_text(), question);
+        assert!(runner.state().with_workspace(|ws| {
+            ws.new_run_issue() == Some("is-1")
+                && ws.new_run_checkout().is_none()
+        }));
+        assert!(!runner.state_mut().take_workspace_events().iter().any(
+            |event| matches!(
+                event,
+                WorkspaceEvent::Command(HostCommand::NewRun { .. })
+            )
+        ));
+        runner.click("composer-checkout-picker").unwrap();
+        assert!(has_live_text(&runner, "No checkout"));
+        assert!(!has_key(&runner, "pick-checkout-plugins"));
+        runner.click("pick-checkout-api").unwrap();
+        let use_checkout = size == DESKTOP;
+        if !use_checkout {
+            runner.click("composer-checkout-picker").unwrap();
+            runner.click("pick-checkout-none").unwrap();
+        }
+        runner.click("composer-submit").unwrap();
+        let sent = runner.state_mut().take_workspace_events();
+        assert!(sent.iter().any(|event| matches!(event,
+            WorkspaceEvent::Command(HostCommand::NewRun {
+                owner, issue: Some(id), checkout, prompt, ..
+            }) if *owner == peer && id == "is-1" && prompt == question
+                && checkout.as_ref().map(|repo| repo.0.as_str()) == use_checkout.then_some("api")
+        )), "{sent:?}");
+        runner.state_mut().select_owner(OwnerId::Personal);
+        runner.state_mut().navigate_workspace(Route::NewRun);
+        assert_eq!(runner.state().composer_text(), "Personal notes");
     }
 }
 

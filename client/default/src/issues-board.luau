@@ -66,7 +66,7 @@ local function issue_piece(item: any, show_column: boolean): heiko.Piece
 				ui.row({
 					ui.style(
 						ui.button(
-							"Start a run",
+							if item.target.owner == "personal" then "Start a run" else "Set up run",
 							kit.dispatch({ kind = "issues_board_start_run", target = item.target }),
 							"issue-start-run-" .. item.target.id
 						),
@@ -136,7 +136,7 @@ local function issue_list_row(item: any, compact: boolean): heiko.Piece
 	if item.can_start_run then
 		run_cell = ui.style(
 			ui.button(
-				"Start a run",
+				if item.target.owner == "personal" then "Start a run" else "Set up run",
 				kit.dispatch({ kind = "issues_board_start_run", target = item.target }),
 				"issue-start-run-" .. item.target.id
 			),

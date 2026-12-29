@@ -88,6 +88,7 @@ local function render_recent_row(
 end
 
 local function render_ready_issue_row(
+	owner: string,
 	issue: any
 ): heiko.Piece
 	local id_text = kit.mono(issue.id)
@@ -96,7 +97,7 @@ local function render_ready_issue_row(
 			issue.title,
 			{
 				kind = "issues_board_open_issue",
-				issue = issue.id,
+				target = { owner = owner, id = issue.id },
 			},
 			"ready-issue-" .. issue.id
 		),
@@ -150,7 +151,7 @@ local function render(
 			if index > 1 then
 				table.insert(issue_rows, ui.rule())
 			end
-			table.insert(issue_rows, render_ready_issue_row(issue))
+			table.insert(issue_rows, render_ready_issue_row(window.state.owner.id, issue))
 		end
 		table.insert(
 			body_items,

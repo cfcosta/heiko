@@ -20,7 +20,14 @@ use super::super::{
     display_capped as display,
     issue_editor,
     plugin_helpers::plugin_input_text,
-    tracker::{linked_runs, moves, proposals, reason_key, tracker},
+    tracker::{
+        linked_runs,
+        moves,
+        proposals,
+        ready_to_start,
+        reason_key,
+        tracker,
+    },
 };
 use crate::{RuneShellState, state::submission};
 
@@ -49,7 +56,9 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
             apply_board_open_view(state, &view);
         }
         IssuesDispatchEvent::IssuesBoardOpenIssue { target } => {
-            if resolve_board_issue(state, &target).is_some() {
+            if matches!(state.route(), Route::Issues { .. } | Route::NewRun)
+                && resolve_listed_issue(state, &target).is_some()
+            {
                 state.navigate_workspace(Route::issue(target.id));
             }
         }
@@ -65,7 +74,12 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
             }
         }
         IssuesDispatchEvent::IssuesBoardStartRun { target } => {
-            apply_board_start_run(state, &target)
+            if matches!(state.route(), Route::Issues { .. })
+                && let Some(issue) = resolve_listed_issue(state, &target)
+                && ready_to_start(&issue)
+            {
+                launch_issue_run(state, target, issue);
+            }
         }
         IssuesDispatchEvent::IssuesBoardNewIssue { owner } => {
             if active_board_owner(state) == Some(owner)
@@ -85,7 +99,11 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
             state.update_workspace(|ws| ((), ws.return_to_issues()));
         }
         IssuesDispatchEvent::IssueDetailStartRun { target } => {
-            apply_detail_start_run(state, &target);
+            if let Some((_, _, issue)) = resolve_live_issue(state, &target)
+                && (target.owner.agent().is_none() || ready_to_start(&issue))
+            {
+                launch_issue_run(state, target, issue);
+            }
         }
         IssuesDispatchEvent::IssueDetailOpenRun { target, run } => {
             if let Some((_, _, head)) = resolve_live_issue(state, &target)
@@ -170,16 +188,41 @@ fn resolve_live_issue(
     Some((plugin, book, head))
 }
 
-fn launch_issue_run(state: &mut RuneShellState, issue_id: String, title: &str) {
-    let model = state.active_model_choice();
-    let launch_title = if title.is_empty() {
-        issue_id.clone()
+fn launch_issue_run(
+    state: &mut RuneShellState,
+    target: IssueTarget,
+    issue: IssueHead,
+) {
+    if state.with_workspace(|ws| {
+        matches!(
+            ws.issue_launch(&target.id).map(|l| &l.state),
+            Some(LaunchState::Pending)
+        )
+    }) {
+        return;
+    }
+    let title = if issue.title.is_empty() {
+        target.id.clone()
     } else {
-        title.to_owned()
+        issue.title
     };
-    state.update_workspace(|ws| {
-        ((), ws.launch_issue(issue_id, launch_title, model))
-    });
+    if target.owner.agent().is_some() {
+        // Load this owner's New run draft before deciding whether it needs a prompt.
+        state.navigate_workspace(Route::NewRun);
+        state.update_workspace(|ws| {
+            ws.select_new_run_checkout(None);
+            ws.select_new_run_issue(Some(target.id));
+            ((), Vec::new())
+        });
+        if state.composer_text().is_empty()
+            && !state.has_active_composer_images()
+        {
+            state.set_composer_text(format!("Work on {title}"));
+        }
+        return;
+    }
+    let model = state.active_model_choice();
+    state.update_workspace(|ws| ((), ws.launch_issue(target.id, title, model)));
 }
 
 fn apply_board_open_view(state: &mut RuneShellState, view_id: &str) {
@@ -219,52 +262,15 @@ fn apply_board_open_view(state: &mut RuneShellState, view_id: &str) {
     }
 }
 
-fn resolve_board_issue(
+fn resolve_listed_issue(
     state: &RuneShellState,
     target: &IssueTarget,
 ) -> Option<IssueHead> {
-    if active_board_owner(state)? != target.owner {
+    if state.active_owner() != target.owner {
         return None;
     }
     let (_, book) = tracker(state, target.owner)?;
     book.issues.into_iter().find(|head| head.id == target.id)
-}
-fn apply_board_start_run(state: &mut RuneShellState, target: &IssueTarget) {
-    let Some(issue) = resolve_board_issue(state, target) else {
-        return;
-    };
-    let issue_id = target.id.as_str();
-    let is_pending = state.with_workspace(|ws| {
-        matches!(
-            ws.issue_launch(issue_id).map(|l| &l.state),
-            Some(LaunchState::Pending)
-        )
-    });
-    if is_pending
-        || !issue.runs.is_empty()
-        || !issue.waits_on.is_empty()
-        || issue.column != "ready"
-    {
-        return;
-    }
-    launch_issue_run(state, issue_id.to_owned(), &issue.title);
-}
-
-fn apply_detail_start_run(state: &mut RuneShellState, target: &IssueTarget) {
-    let issue_id = target.id.as_str();
-    let is_pending = state.with_workspace(|ws| {
-        matches!(
-            ws.issue_launch(issue_id).map(|l| &l.state),
-            Some(LaunchState::Pending)
-        )
-    });
-    if is_pending {
-        return;
-    }
-    let Some((_, _, head)) = resolve_live_issue(state, target) else {
-        return;
-    };
-    launch_issue_run(state, issue_id.to_owned(), &head.title);
 }
 
 // ---------------------------------------------------------------------------

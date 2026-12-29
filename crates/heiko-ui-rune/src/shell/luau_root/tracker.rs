@@ -40,6 +40,12 @@ pub(super) fn proposals<'a>(
     })
 }
 
+pub(super) fn ready_to_start(issue: &IssueHead) -> bool {
+    issue.column == "ready"
+        && issue.waits_on.is_empty()
+        && issue.runs.is_empty()
+}
+
 pub(super) fn linked_runs(
     issue: &IssueHead,
 ) -> impl Iterator<Item = (&heiko_agent::tool::RunId, &'static str)> {

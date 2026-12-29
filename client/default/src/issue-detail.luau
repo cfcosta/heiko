@@ -84,7 +84,10 @@ local function render(
 	if detail.launch_state == "pending" then
 		table.insert(action_items, kit.caption("Starting…", "info"))
 	elseif detail.can_launch then
-		local launch_label = if detail.launch_state == "failed" then "Retry start" else "Start run"
+		local launch_label = if detail.target.owner ~= "personal"
+			then "Set up run"
+			elseif detail.launch_state == "failed" then "Retry start"
+			else "Start run"
 		table.insert(
 			action_items,
 			ui.style(

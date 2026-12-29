@@ -22,7 +22,11 @@ use serde_json::{Map, Value};
 use super::super::insert_opt;
 use crate::{
     RuneShellState,
-    shell::luau_root::{MAX_LABEL_BYTES, display_capped as capped},
+    shell::luau_root::{
+        MAX_LABEL_BYTES,
+        display_capped as capped,
+        tracker::{ready_to_start, tracker},
+    },
     state::SteeringDelivery,
 };
 
@@ -73,21 +77,14 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
             .collect();
         Some((owner, launches, recent_runs))
     })?;
-    let ready_issues: Vec<NewRunReadyIssueRow> =
-        crate::plugins::contributions_by(
-            state,
-            heiko_ui_plugin::points::ISSUES,
-            &owner,
-        )
-        .into_iter()
-        .next()
+    let ready_issues: Vec<NewRunReadyIssueRow> = tracker(state, owner)
         .map(|(_, book)| {
             book.issues
                 .iter()
-                .filter(|issue| issue.column.eq_ignore_ascii_case("ready"))
+                .filter(|issue| ready_to_start(issue))
                 .take(MAX_READY_ISSUES)
                 .map(|issue| NewRunReadyIssueRow {
-                    id: capped(&issue.id, 48),
+                    id: issue.id.clone(),
                     title: capped(&issue.title, 200),
                     priority: capped(&issue.priority, 16),
                 })
