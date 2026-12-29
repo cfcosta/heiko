@@ -51,19 +51,6 @@ t.screen_property("slash click and Enter consume the same source draft", functio
 	consume(app, phone, command, "/" .. string.sub(command, 1, length), keyboard)
 end, { cases = 12 })
 
-t.screen("inserting the goal command keeps it editable and shared", function(app)
-	app:open("new-run")
-	app:click("composer-input")
-	app:type("/go")
-	app:take_events()
-	app:click("slash-goal")
-	t.equal(draft(app), "/goal ")
-	inspect_commands(app)
-	ui.click_button(app, "Inbox")
-	ui.click_button(app, "New run")
-	t.equal(draft(app), "/goal ")
-end)
-
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen("slash_submission_target " .. mode .. " forwards one command with the exact prompt", function(app)
 		app[mode](app)

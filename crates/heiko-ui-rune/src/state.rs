@@ -22,7 +22,6 @@ use heiko_ui_client::bridge::state::run::RunControls;
 use heiko_ui_plugin::{OwnerId, RepoId};
 pub(crate) use heiko_ui_shell::WaitingInboxRun;
 pub use heiko_ui_shell::{
-    BuiltInSlashCommand,
     ComposerImage,
     DesktopAction,
     FetchedTreeCache,
@@ -30,7 +29,6 @@ pub use heiko_ui_shell::{
     ResolvedInboxItem,
     RunAlert,
     RunId,
-    SLASH_COMMANDS,
     ShellAction,
     ShellEvent,
     ShellLayout,
@@ -1762,24 +1760,6 @@ impl RuneShellState {
                 ));
             }
         }
-    }
-
-    /// Both Enter and the suggestion list consume built-ins on the source route.
-    fn consume_builtin_slash_command(&mut self, command: &str) -> bool {
-        match command {
-            "/clear" => {
-                self.clear_composer_draft_in_workspace();
-                if let Some(key) = self.active_draft_key() {
-                    self.draft_media.clear(&key);
-                }
-            }
-            "/models" => {
-                self.clear_composer_draft_in_workspace();
-                self.apply(ShellAction::Navigate(Route::Models));
-            }
-            _ => return false,
-        }
-        true
     }
 
     /// Clears the live Rune composer and emits a causal Class A clear for the

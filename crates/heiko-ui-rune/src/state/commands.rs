@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_plugin::{CommandTarget, PluginValue};
-use heiko_ui_state::plugins::registry;
+use heiko_ui_state::{plugins::registry, route::Route};
 
-use super::{RuneShellState, SLASH_COMMANDS};
+use super::RuneShellState;
 use crate::{
+    ShellAction,
     machines::ComposerPopover,
     plugins,
     shell::luau_root::plugin_scope_denied,
@@ -15,7 +16,8 @@ use crate::{
 
 #[derive(Clone, PartialEq, Eq)]
 enum Action {
-    Builtin,
+    ClearDraft,
+    Models,
     Prompt(heiko_ui_plugin::OwnerId),
     Bound {
         plugin: &'static str,
@@ -37,6 +39,15 @@ pub(crate) struct Command {
 }
 
 impl Command {
+    fn local(name: &str, summary: &str, action: Action) -> Self {
+        Self {
+            name: name.into(),
+            hint: name.into(),
+            summary: summary.into(),
+            action,
+        }
+    }
+
     pub(crate) fn key(&self) -> String {
         format!("slash-{}", self.name.trim_start_matches('/'))
     }
@@ -46,20 +57,15 @@ impl RuneShellState {
     fn commands(&self) -> Vec<Command> {
         // Local commands can open controls before the catalog allows a launch.
         if !self.with_workspace(|ws| {
-            matches!(ws.route(), heiko_ui_state::route::Route::NewRun)
+            matches!(ws.route(), Route::NewRun)
                 || ws.composer_target().is_some()
         }) {
             return Vec::new();
         }
-        let mut choices: Vec<_> = SLASH_COMMANDS
-            .iter()
-            .map(|command| Command {
-                name: command.name.into(),
-                hint: command.hint.into(),
-                summary: command.summary.into(),
-                action: Action::Builtin,
-            })
-            .collect();
+        let mut choices = vec![
+            Command::local("/models", "Open model selection", Action::Models),
+            Command::local("/clear", "Clear the draft", Action::ClearDraft),
+        ];
         let mut seen: BTreeSet<_> =
             choices.iter().map(|item| item.name.clone()).collect();
         self.with_workspace(|ws| {
@@ -235,8 +241,17 @@ impl RuneShellState {
     fn consume_command(&mut self, command: &Command, args: &str) -> bool {
         let (plugin, name) = match &command.action {
             Action::Prompt(_) => return false,
-            Action::Builtin => {
-                return self.consume_builtin_slash_command(&command.name);
+            Action::ClearDraft => {
+                self.clear_composer_draft_in_workspace();
+                if let Some(key) = self.active_draft_key() {
+                    self.draft_media.clear(&key);
+                }
+                return true;
+            }
+            Action::Models => {
+                self.clear_composer_draft_in_workspace();
+                self.apply(ShellAction::Navigate(Route::Models));
+                return true;
             }
             Action::Plugin { plugin, name, .. } => (plugin, name),
             Action::Bound { plugin, key } => (plugin, key),

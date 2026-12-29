@@ -124,8 +124,8 @@ t.screen("client_composer_submit_command_menu_owns_enter_and_phone_layout", func
 
 	-- Open slash command menu; Enter must not emit NewRun.
 	app:click("composer-input")
-	app:type("/go")
-	app:assert_hittable("slash-goal")
+	app:type("/cl")
+	app:assert_hittable("slash-clear")
 	app:take_events()
 	app:key("enter")
 	local events = app:take_events()

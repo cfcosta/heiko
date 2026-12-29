@@ -28,25 +28,16 @@ t.screen("starting a new run from composer emits NewRun with prompt and active m
 	app:assert_layout_clean()
 end)
 
-t.screen("slash commands popover opens on slash and applies /models and /goal", function(app)
+t.screen("slash commands show working local actions", function(app)
 	app:desktop()
 	app:open("new-run")
 
 	app:click("composer-input")
 	app:type("/")
 	app:assert_visible("slash-popover")
-	app:assert_visible("slash-goal")
+	app:assert_visible("slash-clear")
 	app:assert_visible("slash-models")
 
-	app:click("slash-goal")
-	app:assert_text("/goal ")
-
-	-- Clear the persisted composer draft and test /models navigation.
-	app:click("composer-input")
-	for _ = 1, #"/goal " do
-		app:key("backspace")
-	end
-	app:type("/")
 	app:assert_visible("slash-models")
 	app:click("slash-models")
 	t.equal(app:route(), "Models", "clicking /models navigates to Models screen")

@@ -19,7 +19,6 @@ pub use machines::{ComposerPopover, ShellOverlay, SyncedEdit};
 pub use screen_runner::RuneScreenRunner;
 pub use shell::{handle_key, view};
 pub use state::{
-    BuiltInSlashCommand,
     ComposerImage,
     DesktopAction,
     PackagedRootHealth,
@@ -27,7 +26,6 @@ pub use state::{
     RunAlert,
     RunId,
     RuneShellState,
-    SLASH_COMMANDS,
     ShellAction,
     ShellEvent,
     ShellLayout,

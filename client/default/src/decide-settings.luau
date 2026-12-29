@@ -28,9 +28,9 @@ local function summary(status: string): string
 	if status == "unreadable" then
 		return "TypeSafe key status could not be read. Key changes are disabled until status recovers."
 	elseif status == "unconfigured" then
-		return "Without it, efforts on auto are the model's, and rules and goals are not checked"
+		return "Optional. Connect TypeSafe for browser and Codemode decisions."
 	end
-	return "Picks efforts on auto, prunes the context, checks each repository's rules and /goal"
+	return "Helps browser tools and Codemode choose between options."
 end
 
 local function render_card(

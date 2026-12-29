@@ -66,21 +66,16 @@ t.screen("client_composer_slash_filter_dismiss_select_width_and_owners", functio
 	click_button(app, "New run")
 	t.equal(composer_text(app), "keep café 並行", "Alpha Unicode draft restored after owner switch")
 
-	-- 3. Built-in /clear consumes the draft; /mo filters and selects /models; /go inserts `/goal `.
+	-- The two local commands consume their own source drafts.
 	app:click("composer-slash-btn")
 	app:click("slash-clear")
 	assert_no_send_or_launch(app:take_events())
 	t.equal(composer_text(app), "", "/clear consumes draft")
 
 	app:click("composer-input")
-	app:type("/go")
-	app:assert_hittable("slash-goal")
-	t.equal(element(app, "slash-clear"), nil, "/go filters out non-matching commands")
-	app:click("slash-goal")
-	assert_no_send_or_launch(app:take_events())
-	t.equal(composer_text(app), "/goal ", "/goal inserts editable command prefix")
-
-	app:click("composer-slash-btn")
+	app:type("/mo")
+	app:assert_hittable("slash-models")
+	t.equal(element(app, "slash-clear"), nil, "filter out non-matching commands")
 	app:click("slash-models")
 	assert_no_send_or_launch(app:take_events())
 	app:assert_route("Models")
