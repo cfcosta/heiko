@@ -62,7 +62,9 @@
             name = builtins.baseNameOf path;
           in
           if type == "directory" then
-            name != "tests" && builtins.match "[.].*" name == null
+            # Worked examples include tests that agents copy with skill_example.
+            builtins.match "[.].*" name == null
+            && (name != "tests" || builtins.match ".*/skills/[^/]+/examples/[^/]+/tests" path != null)
           else
             type == "regular" && builtins.match ".*[.](json|luau|md|toml)" name != null;
       };
@@ -409,6 +411,9 @@
                   "$out/bin/heiko-plugin" check
                   "$out/bin/heiko-plugin" check-root
                   test -f "$out/share/heiko/plugins/heiko-memory/fixtures/demo.json"
+                  test -f "$out/share/heiko/plugins/heiko-skills/skills/heiko-apps/examples/customers/tests/customers.luau"
+                  test -f "$out/share/heiko/plugins/heiko-skills/skills/heiko-agents/examples/checks/tests/checks.luau"
+                  test ! -d "$out/share/heiko/plugins/heiko-skills/tests"
                   test -f "$out/share/heiko/plugins/examples/word-count/heiko.toml"
                   test -f "$out/share/licenses/heiko/LICENSE"
                   test -f "$out/share/licenses/heiko/THIRD_PARTY_NOTICES.md"

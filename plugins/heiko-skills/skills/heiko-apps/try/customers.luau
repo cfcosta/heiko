@@ -1,4 +1,5 @@
 -- A Codemode session. The caller supplies the app's files as 'source'.
+assert(#tools.app_test(source).tests > 0, "The example must include its tests")
 local app = tools.app_publish(source)
 assert(#app.view.pages == 3)
 
