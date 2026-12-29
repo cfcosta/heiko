@@ -58,10 +58,9 @@ A trusted tool publishes through `publish_artifact(bytes, reader, source,
 ctx)`. It needs a live `CodingTools` plugin context and stores an
 `artifact_grant` record for that run. The record binds the opaque ID to
 immutable digest and size metadata, the owner run ID, and source. Publication
-fails if it cannot store the grant. A fork inherits only records at or before
-its checkpoint sequence; grants added to the parent later are invisible to
-that fork. Resumed runs and later forks can see records within their own
-chain. Unrelated conversations cannot read each other's artifacts.
+fails if it cannot store the grant. [Resuming the same session](../../crates/plugins/heiko-tools/tests/artifact_ranges.rs)
+restores access, including after a host restart. A new session of the
+same agent gets no access through the old session’s grant.
 
 `artifact_read` resolves metadata only from those stored records. Supplying
 an ID, digest, metadata, or a path in tool arguments cannot create a grant.

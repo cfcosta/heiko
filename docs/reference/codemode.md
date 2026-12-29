@@ -550,11 +550,11 @@ holds for every input:
   loop times out; cancel stops a tight loop; the memory limit; no
   `io`, `os.execute`, or file imports; globals are read-only; calls still
   running at the end are cancelled.
-- **In the loop** (`heiko-testing::ScriptedModel`): a codemode call
+- **In the loop** (`heiko_testing::scripted::ScriptedModel`): a codemode call
   makes one transcript result however many nested calls it makes; a
   plugin's `before_tool` blocks a nested call; the decider's usage reaches the
   run's total; a decider request reaches the run as the call's updates,
-  before its end; the store holds across runs and follows forks.
+  before its end. Stored values survive a [session resume](../../crates/plugins/heiko-codemode/tests/artifacts.rs).
 - **Interface** (`tests/ui.rs`): for any generated script, its tool
   calls and decider requests in turn or in `parallel_settled`, failing or
   not, the rows folded from its nested calls' events and its updates

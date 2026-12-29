@@ -28,8 +28,8 @@ Successful structured text and image values include:
 
 `id` is an opaque reference. `digest` is lowercase SHA-256 of the complete
 original bytes; `size_bytes` is their count. `source` is the resolved file
-path used for the read. The grant is scoped to the run and its permitted
-forks. A script can call `artifact_read` with the ID and byte ranges to page
+path used for the read. Only the session holding the grant can use it.
+A script can call `artifact_read` with the ID and byte ranges to page
 through the content. See [artifact ranges](codemode-artifact-ranges.md).
 
 If publication cannot finish, the structured value contains
@@ -65,7 +65,7 @@ it may remain as an ungranted orphan; it cannot be read through
 
 `tests/artifact_ranges.rs` checks bytes beyond both display limits, large
 first lines, binary recovery, quota errors, future-drop cancellation, and
-run/fork access. Its Hegel property compares complete Unicode pages to the
+session isolation across restarts. Its Hegel property compares Unicode pages to the
 original source bytes and resolved source path. The property inventory,
 generator plan, and CI notes are in the test comments; the workspace
 `hegel.toml` controls counts.
