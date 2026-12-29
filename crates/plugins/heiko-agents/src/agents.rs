@@ -53,7 +53,6 @@ pub(crate) mod scheduled;
 pub(crate) mod talk;
 
 mod apps;
-mod changes;
 mod jobs;
 mod polling;
 mod resources;
@@ -378,7 +377,7 @@ impl Agents {
             self.start_polls(name, live, due).await;
         }
         changed |= self.dispatch_work(name, now).await?;
-        changed |= self.collect_changes(name, now).await?;
+        self.collect_changes(name).await?;
         changed |= self.deliver_work(name).await?;
         let since = clock::midnight(self.0.clock.as_ref(), now);
         let old = self.usage(name, since);

@@ -202,9 +202,28 @@ pub trait AgentsControl: Send + Sync {
     fn admit_change(
         &self,
         _agent: AgentId,
-        _work: work::Checkout,
+        _work: work::Assignment,
     ) -> HostFuture<'_, anyhow::Result<()>> {
         Box::pin(async { anyhow::bail!("Checkout work is unavailable") })
+    }
+
+    /// The session host binds these capabilities after checking the
+    /// active caller. Neither is part of the generic command protocol.
+    fn executor(
+        &self,
+        _agent: AgentId,
+        _run: heiko_agent::tool::RunId,
+    ) -> anyhow::Result<Box<dyn work::Execute>> {
+        anyhow::bail!("Checkout reporting is unavailable")
+    }
+
+    fn supervisor(
+        &self,
+        _agent: AgentId,
+        _run: heiko_agent::tool::RunId,
+        _inbox: heiko_agent::tool::RunId,
+    ) -> anyhow::Result<Box<dyn work::Supervise>> {
+        anyhow::bail!("Checkout review is unavailable")
     }
 
     /// Under the host's exclusive claim, save any pending checkout

@@ -20,7 +20,7 @@ use std::{
 use anyhow::Context;
 use heiko_ui_plugin::{
     Waking,
-    agents::{AgentId, authored::Edition, work::Checkout},
+    agents::{AgentId, authored::Edition},
     host::RequestId,
 };
 use serde::{Deserialize, Serialize};
@@ -40,9 +40,6 @@ pub struct Kept {
     pub waiting: Vec<Event>,
     /// Until acknowledged, a delivery always targets the original chat.
     offered: Option<Box<Offer>>,
-    /// Each checkout waits here until its outcome joins the Inbox.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) checkouts: Vec<Checkout>,
     /// Highest consecutive work delivery saved with this Inbox.
     pub(crate) delivered_work: i64,
     pub(crate) cursors: crate::registry::Cursors,
@@ -434,9 +431,17 @@ impl Kept {
         run: String,
         offset: i32,
     ) -> Option<Box<Offer>> {
-        if self.paused() {
+        if self.paused()
+            || self.offered.is_some()
+            || self.chat.as_ref() != Some(&run)
+        {
             return None;
         }
+        // A gone Inbox returns its batch to the queue. Results for the old
+        // conversation must never be offered to a replacement chat.
+        self.waiting.retain(|event| !matches!(&event.kind,
+            crate::event::Kind::Change { inbox, .. } if inbox.0.as_ref() != run
+        ));
         let offer = Box::new(Offer {
             request: RequestId::fresh(),
             run,
@@ -516,10 +521,25 @@ mod tests {
             data: serde_json::Value::Null,
         };
         kept.enqueue(event(Kind::Poll, 20));
-        kept.enqueue(event(Kind::Change(None), 21));
-        kept.enqueue(event(Kind::Change(None), 22));
+        let change = Kind::Change {
+            inbox: heiko_agent::tool::RunId("inbox".into()),
+            via: None,
+        };
+        kept.enqueue(event(change.clone(), 21));
+        kept.enqueue(event(change, 22));
         assert_eq!(kept.queued(), 2);
         assert_eq!(kept.fired["change"], 20);
+
+        kept.chat = Some("inbox".into());
+        let first = kept.offer("inbox".into(), 0).unwrap();
+        assert_eq!(first.batch.events().count(), 2);
+        assert!(kept.offer("inbox".into(), 0).is_none());
+        kept.finish_delivery(Waking::Gone, 23);
+        kept.chat = Some("other".into());
+        let next = kept.offer("other".into(), 0).unwrap();
+        let [only] =
+            next.batch.events().collect::<Vec<_>>().try_into().unwrap();
+        assert_eq!(only.kind, Kind::Poll);
     }
 
     #[test]

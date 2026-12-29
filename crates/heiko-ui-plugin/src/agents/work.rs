@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use super::{AgentId, MessageText, NoticeId};
 use crate::{RepoId, host::RequestId, registry::HostFuture};
 
+mod supervision;
+pub use supervision::*;
+
 /// The only repository information an agent can request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Repository {
@@ -96,7 +99,7 @@ pub enum CheckoutStatus {
     Finished(CheckoutResult),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum CheckoutResult {
     Completed { summary: String },

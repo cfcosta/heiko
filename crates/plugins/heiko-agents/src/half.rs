@@ -171,7 +171,7 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
     fn admit_change(
         &self,
         agent: crate::AgentId,
-        work: heiko_ui_plugin::agents::work::Checkout,
+        work: heiko_ui_plugin::agents::work::Assignment,
     ) -> heiko_ui_plugin::registry::HostFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
             self.upgrade()
@@ -179,6 +179,29 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
                 .admit_change(agent, work)
                 .await
         })
+    }
+
+    fn executor(
+        &self,
+        agent: crate::AgentId,
+        run: heiko_agent::tool::RunId,
+    ) -> anyhow::Result<Box<dyn heiko_ui_plugin::agents::work::Execute>> {
+        let agents = self
+            .upgrade()
+            .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?;
+        Ok(Box::new(agents.bind_change(agent, run, ())))
+    }
+
+    fn supervisor(
+        &self,
+        agent: crate::AgentId,
+        run: heiko_agent::tool::RunId,
+        inbox: heiko_agent::tool::RunId,
+    ) -> anyhow::Result<Box<dyn heiko_ui_plugin::agents::work::Supervise>> {
+        let agents = self
+            .upgrade()
+            .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?;
+        Ok(Box::new(agents.bind_change(agent, run, inbox)))
     }
 
     fn before_checkout_resume<'a>(

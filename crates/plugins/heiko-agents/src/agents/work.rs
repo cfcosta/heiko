@@ -4,11 +4,14 @@
 use std::path::Path;
 
 use anyhow::{Result, ensure};
+use heiko_agent::tool::RunId;
 use heiko_ui_plugin::agents::{
     AgentId,
     Hop,
+    MessageText,
+    NoticeKind,
     apps::AppId,
-    work::{Answer, IssueId, Request, RequestKey},
+    work::{Answer, Checkout, CheckoutResult, IssueId, Request, RequestKey},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -30,6 +33,7 @@ use crate::{
     state::Kept,
 };
 
+mod changes;
 mod handoffs;
 
 pub(super) struct WorkStore(SqlitePool);
@@ -58,6 +62,15 @@ impl WorkStore {
 /// host-supplied peer chain can authorize another automatic delivery.
 #[derive(Debug, Serialize, Deserialize)]
 enum Notice {
+    Change {
+        inbox: RunId,
+        checkout: Checkout,
+        result: CheckoutResult,
+    },
+    Outcome {
+        inbox: RunId,
+        text: MessageText,
+    },
     Assignment {
         request: Request,
         issue: IssueId,
@@ -99,8 +112,31 @@ impl Notice {
         Ok(())
     }
 
-    fn event(self, at: i64) -> Event {
-        match self {
+    fn deliver(self, kept: &mut Kept, at: i64) {
+        let event = match self {
+            Self::Change {
+                inbox,
+                checkout,
+                result,
+            } => Event {
+                trigger: "change".into(),
+                kind: Kind::Change {
+                    inbox,
+                    via: checkout.via,
+                },
+                id: format!("change:{}", checkout.run.0),
+                at,
+                data: json!({
+                    "run":checkout.run, "issue":checkout.issue,
+                    "repository":checkout.repository, "result":result,
+                }),
+            },
+            Self::Outcome { inbox, text } => {
+                if kept.chat.as_deref() == Some(inbox.0.as_ref()) {
+                    kept.leave(at, text, NoticeKind::Note);
+                }
+                return;
+            }
             Self::Assignment {
                 request,
                 issue,
@@ -142,7 +178,8 @@ impl Notice {
                 at,
                 data: json!({"key":key, "from":from, "title":title, "answer":answer}),
             },
-        }
+        };
+        kept.enqueue(event);
     }
 }
 
@@ -156,8 +193,11 @@ impl Kept {
             if number <= self.delivered_work {
                 continue;
             }
-            ensure!(number - self.delivered_work == 1, "Missing work delivery");
-            self.enqueue(notice.event(at));
+            ensure!(
+                self.delivered_work.checked_add(1) == Some(number),
+                "Missing work delivery"
+            );
+            notice.deliver(self, at);
             self.delivered_work = number;
         }
         Ok(())

@@ -1,16 +1,21 @@
 use heiko_agents::event::Kind;
 use heiko_ui_plugin::agents::Hop;
 
-pub const KINDS: [Kind; 8] = [
-    Kind::Schedule,
-    Kind::Command,
-    Kind::Poll,
-    Kind::Mcp,
-    Kind::Message(Hop::FIRST),
-    Kind::Answer(None),
-    Kind::Scheduled,
-    Kind::Change(None),
-];
+pub fn kinds() -> [Kind; 8] {
+    [
+        Kind::Schedule,
+        Kind::Command,
+        Kind::Poll,
+        Kind::Mcp,
+        Kind::Message(Hop::FIRST),
+        Kind::Answer(None),
+        Kind::Scheduled,
+        Kind::Change {
+            inbox: heiko_agent::tool::RunId("inbox".into()),
+            via: None,
+        },
+    ]
+}
 
 /// For short batches, pair the actual card with the full data delivered
 /// to the model. Receipts never carry the model payload.

@@ -25,7 +25,7 @@ use serde_json::Value;
 pub const INLINE_DATA: usize = 8 * 1024;
 
 /// What fired an event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Schedule,
@@ -38,24 +38,27 @@ pub enum Kind {
     /// What it scheduled for itself from its conversation came due.
     Scheduled,
     /// A checkout started from this Inbox reached a terminal state.
-    Change(Option<Hop>),
+    Change {
+        inbox: heiko_agent::tool::RunId,
+        via: Option<Hop>,
+    },
 }
 
 impl Kind {
     #[cfg(feature = "host")]
     /// Only events produced by a declared rule update its last-run time.
-    pub(crate) fn records_trigger(self) -> bool {
+    pub(crate) fn records_trigger(&self) -> bool {
         match self {
             Self::Schedule
             | Self::Command
             | Self::Poll
             | Self::Mcp
             | Self::Message(_) => true,
-            Self::Answer(_) | Self::Scheduled | Self::Change(_) => false,
+            Self::Answer(_) | Self::Scheduled | Self::Change { .. } => false,
         }
     }
 
-    pub fn source(self) -> EventKind {
+    pub fn source(&self) -> EventKind {
         match self {
             Self::Schedule => EventKind::Schedule,
             Self::Command => EventKind::Command,
@@ -64,7 +67,7 @@ impl Kind {
             Self::Message(_) => EventKind::Message,
             Self::Answer(_) => EventKind::Answer,
             Self::Scheduled => EventKind::Scheduled,
-            Self::Change(_) => EventKind::Change,
+            Self::Change { .. } => EventKind::Change,
         }
     }
 }
@@ -134,7 +137,7 @@ impl Batch {
             .events()
             .filter_map(|event| match event.kind {
                 Kind::Message(hop) => Some(hop),
-                Kind::Change(via) | Kind::Answer(via) => via,
+                Kind::Change { via, .. } | Kind::Answer(via) => via,
                 _ => None,
             })
             .max();

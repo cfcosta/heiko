@@ -6,7 +6,7 @@ use hegel::generators::{self as gs, Generator as _};
 use heiko_agents::event::{Batch, Event, INLINE_DATA, Kind, clock};
 use serde_json::{Value, json};
 
-use crate::message::KINDS;
+use crate::message::kinds;
 
 /// A name or an id: any short text, mostly of letters, but with line
 /// breaks and the line's separator `·` anywhere, beside each other, at
@@ -21,7 +21,7 @@ fn field_text(tc: &hegel::TestCase, alphabet: &str) -> String {
 fn event(tc: &hegel::TestCase) -> Event {
     Event {
         trigger: field_text(tc, "abc_"),
-        kind: tc.draw(gs::sampled_from(KINDS.to_vec()).print_as_debug()),
+        kind: tc.draw(gs::sampled_from(kinds().to_vec()).print_as_debug()),
         id: field_text(tc, "abc:019"),
         at: tc
             .draw(gs::integers::<i64>().min_value(0).max_value(4_000_000_000)),

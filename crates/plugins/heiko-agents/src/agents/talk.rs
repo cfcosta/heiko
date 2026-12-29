@@ -70,7 +70,7 @@ impl crate::state::Kept {
     }
 
     /// Duplicated asks race under the same lock and return the original id.
-    fn leave(
+    pub(in crate::agents) fn leave(
         &mut self,
         at: i64,
         text: MessageText,
