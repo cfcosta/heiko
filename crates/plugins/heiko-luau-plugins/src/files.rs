@@ -11,6 +11,9 @@
 //! gap L): a file whole or not at all, a folder made, a file removed or
 //! moved, each where it really is, in one of those.
 
+#[cfg(unix)]
+mod private;
+
 use std::{
     io::Cursor,
     path::{Path, PathBuf},
@@ -51,6 +54,8 @@ pub struct Files {
     data: Option<PathBuf>,
     /// The person's skills folder, as the host has it.
     skills: Option<PathBuf>,
+    #[cfg(unix)]
+    private: Option<private::Mount>,
     /// Notified when a plugin mutates files under `uses.writes`.
     changed: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
@@ -92,7 +97,11 @@ impl Files {
         )
         .writing(&declaration.uses.writes)
         .with_package(crate::runtime::package_dir(&declaration.name))
-        .with_skills(folders.skills.clone())
+        .with_skills(match (owner, declaration.name.as_str()) {
+            (Some(heiko_ui_plugin::OwnerId::Agent(_)), _)
+            | (_, crate::names::AGENTS_TOOLS) => None,
+            _ => folders.skills.clone(),
+        })
         .with_home(folders.home.clone())
         .with_repository(folders.repository.clone());
         if let Some(data) = &folders.data {
@@ -121,6 +130,8 @@ impl Files {
             package: None,
             data: heiko_ai::files::default_data_dir(),
             skills: None,
+            #[cfg(unix)]
+            private: None,
             changed: None,
         }
     }
@@ -212,6 +223,16 @@ impl Files {
         let input = args["path"]
             .as_str()
             .ok_or_else(|| format!("`{name}` needs its `path`, a string"))?;
+        #[cfg(unix)]
+        if let Some(mount) = &self.private
+            && let Some(relative) = mount.relative(input)
+        {
+            let value = mount.call(name, relative, args).await?;
+            if name == "files_write" {
+                self.note_changed();
+            }
+            return Ok(ToolReply::success(value));
+        }
         if name == "files_remote" {
             let path = self.resolve(input).await?;
             let roots = self.canonical_roots().await;
@@ -437,6 +458,11 @@ impl Files {
             if let Some(path) = self.root(folder) {
                 named.insert(folder.clone(), json!(path.display().to_string()));
             }
+        }
+        #[cfg(unix)]
+        if let Some(mount) = &self.private {
+            let (token, path) = mount.root();
+            named.insert(token.to_owned(), json!(path));
         }
         Value::Object(named)
     }
@@ -978,13 +1004,17 @@ async fn frontmatter(input: &str, path: &Path) -> Result<Value, String> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| input.to_owned());
-    Ok(match split_front(&text, &file) {
+    Ok(parsed_frontmatter(&text, &file))
+}
+
+fn parsed_frontmatter(text: &str, file: &str) -> Value {
+    match split_front(text, file) {
         Err(error) => json!({ "error": error }),
         Ok((front, body)) => match front_keys(front) {
             Err(error) => json!({ "error": error, "body": body }),
             Ok(keys) => json!({ "keys": keys, "body": body }),
         },
-    })
+    }
 }
 
 /// `text` split into its frontmatter and what follows it.

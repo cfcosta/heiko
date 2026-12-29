@@ -66,17 +66,16 @@ pub fn read(person: Option<&Path>, package: Option<&Path>) -> Skills {
         site: crate::turn(
             heiko_ui_plugin::OwnerId::Personal,
             "skills",
-            Default::default(),
+            heiko_luau_plugins::runtime::Data {
+                store: None,
+                search: Some(std::sync::Arc::new(
+                    SearchIndex::in_memory().unwrap(),
+                )),
+            },
         ),
         now: json!({}),
         settings: json!({}),
         state: json!({}),
-        app: heiko_luau_plugins::runtime::Data {
-            store: None,
-            search: Some(std::sync::Arc::new(
-                SearchIndex::in_memory().unwrap(),
-            )),
-        },
         ..Default::default()
     };
     let call = |hook: Hook| {

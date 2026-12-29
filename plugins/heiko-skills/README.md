@@ -29,7 +29,16 @@ message that starts with `/name` asks for that skill, and each skill but
 `principle-*` is a `/name` command in the composer. Frontmatter keys heiko
 does not act on, such as `allowed-tools`, show on the Skills page.
 
-## Where skills come from
+## Named agents
+
+For a named agent, the host binds `skills` to that agent's own
+`/home/agent/skills`. The agent can use `save_skill` to write
+`skills/<name>/SKILL.md`. The next session lists it alongside shipped
+skills, with a private skill taking precedence on a name collision.
+Search indexes belong to individual owners. Private skills stay out of
+the shared Skills page and command menu. No checkout is scanned.
+
+## Personal sessions
 
 `uses.files` names three folders: `skills`, the person's, as the host
 has it; `package/skills`, those this package ships; and `data/skills`,
@@ -46,7 +55,7 @@ mark.
 
 ## The skills it ships
 
-`skills/` holds 15 procedures such as `how`, `why`, `architect`,
+`skills/` holds procedures such as `how`, `why`, `architect`,
 `arena`, `interrogate`, `tdd` and `humanizer`. They are adapted from
 pstack and humanizer (see THIRD_PARTY_NOTICES.md) to heiko's tools:
 sub-agents, commits and landing, `ask`, `schedule` and `/goal`. A skill

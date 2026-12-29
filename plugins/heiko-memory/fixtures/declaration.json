@@ -12,7 +12,8 @@
     "search": true,
     "transcript": true,
     "chats": true,
-    "files": []
+    "files": ["agent-memory"],
+    "writes": ["agent-memory"]
   },
   "settings": {
     "default": {
@@ -35,6 +36,33 @@
   },
   "tools": [
     {
+      "name": "memory_context",
+      "description": "Read a named agent's private memory/context.md with {}. To replace the facts loaded at each new session, pass previous (the exact text you read) and text (up to 4096 UTF-8 bytes, empty to clear). Keep unrelated facts. Use memory_note for chronological findings.",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "previous": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "step": false,
+      "kind": "change",
+      "exposure": "direct",
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "text": { "type": "string" },
+          "redacted": { "type": "integer" }
+        },
+        "required": ["text"]
+      }
+    },
+    {
       "name": "memory_forget",
       "description": "Invalidate a compressed summary block (`\"16-31\"` or `\"user:0-7\"`) and any larger ancestor summaries built from it when zooming reveals the summary dropped an important detail. Raw memories are never deleted; background compression rebuilds the dropped summaries cleanly.",
       "parameters": {
@@ -53,7 +81,8 @@
       },
       "step": true,
       "subject": "id",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     },
     {
       "name": "memory_note",
@@ -89,7 +118,8 @@
       },
       "step": true,
       "subject": "text",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     },
     {
       "name": "memory_recall",
@@ -120,7 +150,8 @@
       },
       "step": true,
       "subject": "query",
-      "kind": "search"
+      "kind": "search",
+      "exposure": "direct"
     },
     {
       "name": "memory_zoom",
@@ -141,7 +172,8 @@
       },
       "step": true,
       "subject": "id",
-      "kind": "look"
+      "kind": "look",
+      "exposure": "direct"
     }
   ],
   "hooks": {

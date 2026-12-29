@@ -1,0 +1,250 @@
+//! Only the named owner's built-in tools receive these virtual paths.
+//! They never enter the general host path resolver or its canonical roots.
+
+use std::{io, path::PathBuf};
+
+use heiko_ai::files::confined::Dir;
+use serde_json::{Value, json};
+
+use super::{Files, MAX_BYTES, parsed_frontmatter};
+use crate::{Declaration, SKILLS, names};
+
+const MEMORY: &str = "agent-memory";
+const CONTEXT_LIMIT: u64 = 4096;
+
+#[derive(Clone, Copy)]
+enum Access {
+    LoadSkills,
+    SaveSkill,
+    Context { write: bool },
+}
+
+#[derive(Clone)]
+pub(super) struct Mount {
+    home: PathBuf,
+    access: Access,
+}
+
+impl Files {
+    /// A page may read context. Only a running agent may change its files.
+    pub(crate) fn with_agent_home(
+        mut self,
+        declaration: &Declaration,
+        home: PathBuf,
+        run: bool,
+    ) -> Self {
+        let writes = |token: &str| self.writes.iter().any(|name| name == token);
+        let access = match declaration.name.as_str() {
+            names::SKILLS if run => Access::LoadSkills,
+            names::AGENTS_TOOLS if run && writes(SKILLS) => Access::SaveSkill,
+            names::MEMORY => Access::Context {
+                write: run && writes(MEMORY),
+            },
+            _ => return self,
+        };
+        let mount = Mount { home, access };
+        if self.declared.iter().any(|key| key == mount.root().0) {
+            self.private = Some(mount);
+        }
+        self
+    }
+}
+
+impl Mount {
+    pub(super) fn root(&self) -> (&'static str, &'static str) {
+        match self.access {
+            Access::LoadSkills | Access::SaveSkill => {
+                (SKILLS, "/home/agent/skills")
+            }
+            Access::Context { .. } => (MEMORY, "/home/agent/memory"),
+        }
+    }
+
+    pub(super) fn relative<'a>(&self, input: &'a str) -> Option<&'a str> {
+        let rest = input.strip_prefix(self.root().1)?;
+        if rest.is_empty() {
+            Some("")
+        } else {
+            rest.strip_prefix('/')
+        }
+    }
+
+    pub(super) async fn call(
+        &self,
+        op: &str,
+        path: &str,
+        args: &Value,
+    ) -> Result<Value, String> {
+        let mount = self.clone();
+        let name = op.to_owned();
+        let relative = path.to_owned();
+        let text = args["text"].as_str().map(str::to_owned);
+        tokio::task::spawn_blocking(move || {
+            mount.perform(&name, &relative, text.as_deref())
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| format!("Cannot perform {op} on {path}: {error}"))
+    }
+
+    fn perform(
+        &self,
+        op: &str,
+        path: &str,
+        text: Option<&str>,
+    ) -> io::Result<Value> {
+        let home = Dir::open(&self.home)?;
+        let save = |dir: Dir, file: &str, limit: u64| {
+            let text =
+                text.filter(|s| s.len() as u64 <= limit).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("expected text up to {limit} bytes"),
+                    )
+                })?;
+            dir.write(file, text)?;
+            Ok(Value::Null)
+        };
+        match (self.access, op, path) {
+            (Access::Context { .. }, "files_read", "context.md") => {
+                match home
+                    .child("memory")
+                    .and_then(|dir| dir.read(path, CONTEXT_LIMIT))
+                {
+                    Ok(text) => Ok(Value::String(text)),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        Ok(Value::String(String::new()))
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            (Access::Context { write: true }, "files_write", "context.md") => {
+                save(home.ensure_child("memory")?, path, CONTEXT_LIMIT)
+            }
+            (Access::SaveSkill, "files_write", _)
+                if let Some(name) = path.strip_suffix("/SKILL.md") =>
+            {
+                save(
+                    home.ensure_child(SKILLS)?.ensure_child(name)?,
+                    "SKILL.md",
+                    MAX_BYTES,
+                )
+            }
+            (
+                Access::LoadSkills,
+                "files_list" | "files_frontmatter" | "files_read",
+                _,
+            ) => {
+                let (folder, file) = if op == "files_list" {
+                    (path, None)
+                } else {
+                    let (folder, file) =
+                        path.rsplit_once('/').unwrap_or(("", path));
+                    (folder, Some(file))
+                };
+                let mut dir = home.child(SKILLS)?;
+                if !folder.is_empty() {
+                    for part in folder.split('/') {
+                        dir = dir.child(part)?;
+                    }
+                }
+                if let Some(file) = file {
+                    let text = dir.read(file, MAX_BYTES)?;
+                    return Ok(if op == "files_read" {
+                        Value::String(text)
+                    } else {
+                        parsed_frontmatter(&text, file)
+                    });
+                }
+                Ok(Value::Array(
+                    dir.entries()?
+                        .into_iter()
+                        .map(|(name, dir)| json!({ "name": name, "dir": dir }))
+                        .collect(),
+                ))
+            }
+            _ => Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "outside this tool's private files",
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heiko_ui_plugin::agents::AgentId;
+
+    use super::*;
+    use crate::files::Folders;
+
+    #[tokio::test]
+    async fn a_named_run_never_falls_back_to_the_persons_skills() {
+        let mut reader = Declaration::named(names::SKILLS);
+        reader.uses.files.push(SKILLS.into());
+        let folders = Folders {
+            skills: Some("/mine".into()),
+            ..Folders::default()
+        };
+        let owner = AgentId::allocate().scope();
+        let files =
+            Files::for_declaration(&reader, &folders, Some(owner)).unwrap();
+        assert_eq!(files.named_roots(), json!({}));
+        let home = tempfile::tempdir().unwrap();
+        let files =
+            files.with_agent_home(&reader, home.path().to_owned(), true);
+        assert_eq!(files.named_roots(), json!({"skills":"/home/agent/skills"}));
+        assert!(files.root_paths().is_empty());
+        for path in [
+            "/home/agent/skills/../memory/context.md",
+            "/home/agent/skills/test/SKILL.md",
+        ] {
+            assert!(
+                files
+                    .call("files_write", &json!({"path":path,"text":"bad"}))
+                    .await
+                    .is_err()
+            );
+        }
+        let mut writer = Declaration::named(names::AGENTS_TOOLS);
+        writer.uses.files.push(SKILLS.into());
+        writer.uses.writes.push(SKILLS.into());
+        let files = Files::for_declaration(&writer, &folders, None).unwrap();
+        assert_eq!(files.named_roots(), json!({}));
+    }
+
+    #[tokio::test]
+    async fn context_is_read_only_on_pages_and_bounded_in_runs() {
+        let mut memory = Declaration::named(names::MEMORY);
+        memory.uses.files.push(MEMORY.into());
+        memory.uses.writes.push(MEMORY.into());
+        let home = tempfile::tempdir().unwrap();
+        let files = |run| {
+            Files::new(&memory.uses.files, None, None)
+                .writing(&memory.uses.writes)
+                .with_agent_home(&memory, home.path().to_owned(), run)
+        };
+        let page = files(false);
+        let run = files(true);
+        let args =
+            json!({"path":"/home/agent/memory/context.md","text":"remember"});
+        assert_eq!(page.call("files_read", &args).await.unwrap().value, "");
+        assert!(page.call("files_write", &args).await.is_err());
+        run.call("files_write", &args).await.unwrap();
+        let mut oversized = args.clone();
+        oversized["text"] = json!("x".repeat(4097));
+        assert!(run.call("files_write", &oversized).await.is_err());
+        assert_eq!(
+            page.call("files_read", &args).await.unwrap().value,
+            "remember"
+        );
+        assert!(
+            run.call(
+                "files_read",
+                &json!({"path":"/home/agent/memory/other.md"})
+            )
+            .await
+            .is_err()
+        );
+    }
+}

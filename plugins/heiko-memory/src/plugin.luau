@@ -11,12 +11,13 @@
 --   blocking when tail blocks are still merging.
 -- - Background parallel `nap` job (`jobs.memory`): compresses pending blocks
 --   asynchronously via `heiko.infer_all` off the coding agent's critical path.
--- - Four tools (`memory_note`, `memory_zoom`, `memory_recall`, `memory_forget`).
+-- - Chronological memory tools and an editable context file for named agents.
 -- - Pre-compaction (`rewritten`) and post-run (`run_end`) distillation, plus
 --   automatic VCS commit and file-edit staleness marks (`turn_end`,
 --   `after_tool_result`).
 
 local heiko = require("@heiko")
+local context = require("./context")
 local entries = require("./entries")
 local memory = require("./memory")
 local render = require("./render")
@@ -91,7 +92,7 @@ local MAX_ROUNDS = 4
 local EDITS: { string } = { "edit", "write" }
 local USER: string = memory.USER
 
-local TOOLS: { string } = { "memory_note", "memory_zoom", "memory_recall", "memory_forget" }
+local TOOLS: { string } = { "memory_context", "memory_note", "memory_zoom", "memory_recall", "memory_forget" }
 local DISTILL_TOOLS: { string } = { "memory_recall", "memory_zoom", "memory_note" }
 
 local now_ms = heiko.now_ms
@@ -369,6 +370,7 @@ end
 
 local plugin = heiko.plugin({
 	uses = {
+		files = { { "agent-memory", write = true } },
 		store = true,
 		search = true,
 		chats = true,
@@ -397,6 +399,21 @@ local plugin = heiko.plugin({
 		end,
 	},
 	tools = {
+		memory_context = {
+			kind = "change",
+			description = "Read a named agent's private memory/context.md with {}. To replace the facts loaded at each new session, pass previous (the exact text you read) and text (up to 4096 UTF-8 bytes, empty to clear). Keep unrelated facts. Use memory_note for chronological findings.",
+			parameters = {
+				type = "object",
+				properties = { previous = { type = "string" }, text = { type = "string" } },
+				additionalProperties = false,
+			},
+			output_schema = {
+				type = "object",
+				properties = { text = { type = "string" }, redacted = { type = "integer" } },
+				required = { "text" },
+			},
+			call = tool(context.call),
+		},
 		memory_note = {
 			kind = "change",
 			description = "Append one durable, non-obvious finding to chronological memory for future runs: an architectural decision and why, a hidden repository invariant, a non-default build/test command, a gotcha (symptom, cause, fix, and failed attempts not to repeat), or a lasting preference the user explicitly asked to keep. Keep `text` to one dense line (at most 280 UTF-8 bytes) so it fits the wake timeline; put exact commands, flags, versions, error strings, or multi-step details in `detail`, and tracked repository paths in `files`. If this finding replaces an outdated memory `#k`, pass `supersedes = k`. Never record task progress, TODOs, plans, git history, or facts trivially visible from `ls` or manifest files.",
@@ -525,7 +542,13 @@ local plugin = heiko.plugin({
 		if not given and total > 0 then
 			log(state, { kind = "recalled", memories = total })
 		end
-		local ctx = render.start_context(owner_wake, user_wake, given ~= nil)
+		local brief: string? = nil
+		if not given and scopes.owner then
+			local text, why = context.load()
+			if why then log(state, { kind = "error", message = why }) end
+			brief = text
+		end
+		local ctx = render.start_context(owner_wake, user_wake, given ~= nil, brief)
 		return if ctx then heiko.start({ context = { ctx } }) else nil
 	end,
 

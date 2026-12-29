@@ -105,10 +105,10 @@ end
 -- Renders the Turn-1 `<memory>` wake block from `owner_wake` and `user_wake`
 -- (`scope:wake(budget)` outputs). On cold start (both scopes empty), emits a
 -- brief hint on the first turn and nothing for an empty delta.
-function M.start_context(owner_wake: WakeView?, user_wake: WakeView?, is_delta: boolean): string?
+function M.start_context(owner_wake: WakeView?, user_wake: WakeView?, is_delta: boolean, brief: string?): string?
 	local p_count = if owner_wake ~= nil then owner_wake.count else 0
 	local u_count = if user_wake ~= nil then user_wake.count else 0
-	if p_count == 0 and u_count == 0 then
+	if p_count == 0 and u_count == 0 and not brief then
 		if is_delta then
 			return nil
 		end
@@ -135,6 +135,10 @@ function M.start_context(owner_wake: WakeView?, user_wake: WakeView?, is_delta: 
 			)
 		end
 		table.insert(out, `{table.concat(wake.lines, "\n")}\n</wake>\n`)
+	end
+	if brief then
+		local escaped = brief:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;")
+		table.insert(out, `<context source="memory/context.md">\n{escaped}\n</context>\n`)
 	end
 	append_wake("owner", "", owner_wake)
 	append_wake("user", "user:", user_wake)
@@ -229,9 +233,11 @@ function M.serialize(messages: { TranscriptMessage }): string
 				table.insert(out, `[assistant]\n{message.text}\n\n`)
 			end
 			for _, call in ipairs(message.calls or {}) do
-				table.insert(out, `[call {call.name}]\n{heiko.compaction.format_call_json(call)}\n\n`)
+				if call.name ~= "memory_context" then
+					table.insert(out, `[call {call.name}]\n{heiko.compaction.format_call_json(call)}\n\n`)
+				end
 			end
-		elseif message.role == "toolResult" then
+		elseif message.role == "toolResult" and message.name ~= "memory_context" then
 			local result: string, more: boolean = heiko.text.prefix(message.text or "", RESULT_CHARS)
 			if more then
 				result ..= "… (cut)"

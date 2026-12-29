@@ -113,3 +113,18 @@ t.case("a handoff sends the explicit brief and reads the host receipt", function
 	t.equal(received.recipient, sent.recipient)
 	t.equal(received.status, { kind = "filed", issue = "is-abc1" })
 end)
+
+t.case("save_skill writes one private procedure with quoted frontmatter", function()
+	local r = t.run({ owner_name = "milo", roots = { skills = "/home/agent/skills" } })
+	local args = { name = "check-2", description = 'Check: "invoices"\n---', instructions = "Read totals." }
+	local path = "/home/agent/skills/check-2/SKILL.md"
+	t.contains(r:tool("save_skill", args), path)
+	t.equal(r.files[path], '---\nname: "check-2"\ndescription: "Check: \\"invoices\\" ---"\n---\n\nRead totals.\n')
+	for _, name in { "", "../escape", "/tmp", "-bad", "bad-", "BAD", string.rep("a", 65) } do
+		args.name = name
+		t.equal(pcall(r.tool, r, "save_skill", args), false)
+	end
+	args.name = "check-2"
+	args.instructions = "   "
+	t.equal(pcall(r.tool, r, "save_skill", args), false)
+end)

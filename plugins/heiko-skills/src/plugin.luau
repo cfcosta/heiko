@@ -1,11 +1,11 @@
 -- heiko-skills: instructions the agent loads when a task calls for them.
--- A skill is a folder in the person's skills folder (`~/.agents/skills`)
+-- A skill is a folder in the current owner's skills folder
 -- holding a `SKILL.md`: YAML frontmatter with a `name` and a
 -- `description`, then the instructions. A run's instructions list each
 -- skill by name and description; the model loads one with the `skill`
 -- tool when a task fits it, and reads or runs the folder's other files
 -- with the usual tools. heiko ships skills of its own, in this package and
--- those other plugins put in heiko's data folder; a skill of the person's
+-- those other plugins put in heiko's data folder; a skill of the owner's
 -- with the same name is offered instead.
 local heiko = require("heiko")
 local ui = heiko.ui
@@ -15,11 +15,10 @@ local scan = require("scan")
 -- What the model reads of the tool.
 local DESCRIPTION = "Loads a skill: its instructions, from its SKILL.md, and the folder its other files are in. Load one when a task fits its description in the instructions' list, before starting."
 
--- The person's skills, and the folders of those heiko ships, as the host
--- has them.
-local PERSONS = "skills"
+-- The host selects the owner's folder before the scan.
+local OWNED = "skills"
 local SHIPPED = { "package/skills", "data/skills" }
-local SKILLS_SEARCH = heiko.search.app.namespace("skills")
+local SKILLS_SEARCH = heiko.search.namespace("skills")
 
 local function skills_of()
 	local roots = heiko.await(cmd.files.roots())
@@ -29,10 +28,10 @@ local function skills_of()
 			table.insert(shipped, roots[folder])
 		end
 	end
-	return scan.all(roots[PERSONS], shipped)
+	return scan.all(roots[OWNED], shipped)
 end
 
--- Indexes every scanned skill into the app-level Tantivy `skills` namespace.
+-- A run indexes only what this owner can read, including any overrides.
 local function index_skills(skills, bodies)
 	local docs = {}
 	for _, skill in ipairs(skills.found) do
@@ -326,8 +325,10 @@ return heiko.plugin({
 	-- how many skills, and the folders that are not one as an item in
 	-- the inbox.
 	app = function()
-		local skills, bodies = skills_of()
-		index_skills(skills, bodies)
+		local skills = skills_of()
+		for _, skill in ipairs(skills.found) do
+			skill.files = scan.count_files(skill.dir)
+		end
 		return {
 			skills = skills,
 			nav = { detail = heiko.count.plural(#skills.found, "skill") },

@@ -76,7 +76,7 @@ end
 
 -- The files under `folder`, counted natively in Rust up to `FILES_LIMIT`,
 -- bounded by `MAX_DEPTH` and `DIRS_LIMIT` so symlink cycles cannot loop.
-local function count_files(folder)
+function scan.count_files(folder)
 	local ok, count = pcall(
 		heiko.await,
 		cmd.files.count(folder, {
@@ -125,7 +125,6 @@ local function parse_skill(dir, name, ok, front)
 		name = skill_name,
 		description = description,
 		dir = folder,
-		files = count_files(folder),
 		ignored = array(ignored),
 		builtin = false,
 	}, nil, body

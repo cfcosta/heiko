@@ -29,9 +29,38 @@ local program = require("program")
 
 return heiko.plugin({
 	audience = "agent",
-	uses = { agents = true },
+	uses = { agents = true, files = { { "skills", write = true } } },
 
 	tools = {
+		save_skill = {
+			description = "Save or replace a private procedure in your skills folder for future sessions. "
+				.. "Use a short lowercase name with digits or hyphens, a description of when to use it, and Markdown instructions.",
+			parameters = author.object({
+				name = { type = "string" },
+				description = { type = "string" },
+				instructions = { type = "string" },
+			}, { "name", "description", "instructions" }),
+			call = function(args)
+				local name = require_string(args, "name")
+				if #name > 64 or not name:match("^[a-z0-9%-]+$") or name:match("^%-") or name:match("%-$") then
+					error("Use 1 to 64 lowercase letters, digits or hyphens, starting and ending with a letter or digit.", 0)
+				end
+				local description = heiko.text.one_line(require_string(args, "description"))
+				local instructions = heiko.text.trim(require_string(args, "instructions"))
+				if description == "" or instructions == "" then
+					error("A skill needs a description and instructions.", 0)
+				end
+				local root = heiko.await(cmd.files.roots()).skills
+				if not root then
+					error("No private skills folder is available.", 0)
+				end
+				local path = root .. "/" .. name .. "/SKILL.md"
+				local text = "---\nname: " .. json.encode(name) .. "\ndescription: " .. json.encode(description)
+					.. "\n---\n\n" .. instructions .. "\n"
+				heiko.await(cmd.files.write(path, text))
+				return "Saved " .. path .. ". Available next session."
+			end,
+		},
 		program_guide = program.guide,
         program_read = program.read,
         program_test = program.test,

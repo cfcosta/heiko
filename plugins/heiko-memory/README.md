@@ -16,6 +16,18 @@ log in place. Shared user preferences have a separate app-wide log.
 - `memory_forget` drops a summary and its ancestors so the background
   job can rebuild them. The raw entries remain available.
 
+## Workspace context
+
+A named agent can keep up to 4096 UTF-8 bytes of durable facts in
+`memory/context.md`. Each new session reads that file. The agent's
+Memory page shows it above the chronological log and filters it with
+the same search field. The file stays out of the log and search index.
+
+Call `memory_context({})` to read the current text. To replace it, pass
+`previous` with the text you read and `text` with the full replacement.
+An empty replacement clears the file. The personal workspace and shared
+notes have no access to this file.
+
 ## How notes reach the next run
 
 `src/plugin.luau` supplies the first turn with a compact view of each

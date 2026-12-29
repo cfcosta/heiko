@@ -90,3 +90,24 @@ t.case("examples only copy modules and tests from a listed skill", function()
 	end
 	t.equal(pcall(load, "missing", "notes"), false)
 end)
+
+t.case("private skills are searched in the current owner only", function()
+	local shared = {}
+	local function session(owner, word)
+		local root = "/home/agent/skills"
+		local r = t.run({
+			owner = owner, store = shared, app_store = shared,
+			roots = { skills = root },
+			files = { [root .. "/review/SKILL.md"] = "---\ndescription: Reviews\n---\n" .. word },
+		})
+		r:start({})
+		return r
+	end
+	local milo = session("milo", "dandelion")
+	local peer = session("peer", "orchard")
+	t.equal(#milo:tool("search_skills", { query = "dandelion" }).skills, 1)
+	t.equal(#peer:tool("search_skills", { query = "dandelion" }).skills, 0)
+	t.equal(milo:call(function()
+		return #heiko.search.app.query("dandelion")
+	end), 0)
+end)

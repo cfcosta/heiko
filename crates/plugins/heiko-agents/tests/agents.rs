@@ -1699,49 +1699,170 @@ fn script<T: serde::de::DeserializeOwned>(
         .unwrap_or_else(|e| panic!("{e}: {}", output.text_content()))
 }
 
+#[test]
+fn a_learned_skill_survives_sessions_and_is_private_to_its_owner() {
+    let f = Fixture::with(QUIET);
+    block_on_io(common::register(
+        &f.agents,
+        "peer",
+        QUIET,
+        Settings::default(),
+    ));
+    let name = json!({"name": "check-invoices"});
+    let saved = call(
+        &f,
+        "save_skill",
+        json!({
+            "name": "check-invoices",
+            "description": "Check: \"paid\" receipts",
+            "instructions": "Use the dandelion ledger."
+        }),
+    )
+    .unwrap();
+    assert!(saved.contains("/home/agent/skills/check-invoices/SKILL.md"));
+    assert!(
+        call(&f, "skill", name.clone())
+            .unwrap()
+            .contains("Use the dandelion ledger.")
+    );
+    assert!(call_as(&f, "peer", "skill", name).is_err());
+    let query = json!({"query": "dandelion"});
+    assert!(
+        call(&f, "search_skills", query.clone())
+            .unwrap()
+            .contains("check-invoices")
+    );
+    assert!(
+        !call_as(&f, "peer", "search_skills", query)
+            .unwrap()
+            .text_content()
+            .contains("check-invoices")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn workspace_context_survives_restart_and_only_appears_on_its_owners_page() {
+    use heiko_luau_plugins::names::MEMORY;
+    use heiko_ui_plugin::{OwnerId, Scope};
+
+    let mut f = Fixture::with(QUIET);
+    let peer = block_on_io(common::register(
+        &f.agents,
+        "peer",
+        QUIET,
+        Settings::default(),
+    ));
+    let fact = "Orbit renews in May.";
+    let registry = tool_registry(&f, &[MEMORY]);
+    call_with(
+        &f,
+        registry,
+        "greet",
+        "memory_context",
+        json!({"previous":"", "text":fact}),
+    )
+    .unwrap();
+    let home = f.agents.roster().home(f.id()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(home.join("memory/context.md")).unwrap(),
+        fact
+    );
+
+    f.agents = f.restarted();
+    let registry = tool_registry(&f, &[MEMORY]);
+    let read = |owner| {
+        call_with(&f, registry.clone(), owner, "memory_context", json!({}))
+            .unwrap()
+            .text_content()
+    };
+    assert_eq!(read("greet"), fact);
+    assert_eq!(read("peer"), "No workspace context yet.");
+    for (scope, title, visible) in [
+        (Scope::Owner(f.id().scope()), "Memory", true),
+        (Scope::Owner(peer.scope()), "Memory", false),
+        (Scope::Owner(OwnerId::Personal), "Memory", false),
+        (Scope::App, "Your notes", false),
+    ] {
+        let page = block_on_io(registry.page(
+            MEMORY,
+            "notes",
+            scope,
+            &Default::default(),
+            false,
+            &Default::default(),
+        ))
+        .value()
+        .to_string();
+        assert!(page.contains(title), "{page}");
+        assert_eq!(page.contains(fact), visible, "{page}");
+    }
+}
+
+fn tool_registry(
+    f: &Fixture,
+    packages: &[&str],
+) -> heiko_luau_plugins::registry::Registry {
+    local_registry(f._home.path(), Arc::new(f.agents.downgrade()), packages)
+}
+
+fn local_registry(
+    home: &Path,
+    control: Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
+    packages: &[&str],
+) -> heiko_luau_plugins::registry::Registry {
+    use heiko_luau_plugins::{built_in, registry::Registry, runtime::load};
+
+    let built_in = packages
+        .iter()
+        .map(|name| {
+            block_on_io(load(name, built_in::files(name).unwrap())).unwrap()
+        })
+        .collect();
+    let dir = home.join("plugins");
+    let registry = Registry::at(
+        dir.clone(),
+        dir.join("allowed"),
+        || {},
+        heiko_luau_plugins::registry::Setup {
+            built_in,
+            ..Default::default()
+        },
+    );
+    registry.bind_services(
+        &heiko_ui_plugin::Services::default()
+            .offer(heiko_ui_plugin::services::names::AGENTS, control),
+    );
+    block_on_io(registry.load_built_in());
+    registry
+}
+
 fn call_as(
     f: &Fixture,
     owner: &str,
     name: &str,
     args: Value,
 ) -> Result<Arc<heiko_agent::tool::ToolOutput>, String> {
-    use futures_util::StreamExt;
-    use heiko_agent::{agent::Agent, event::RunEvent};
-    use heiko_luau_plugins::{
-        agent::{Active, Dispatch, LuauPlugins},
-        built_in,
-        names::{AGENTS_TOOLS, SKILLS},
-        registry::Registry,
-        runtime::load,
-    };
-    use heiko_testing::scripted::ScriptedModel;
-    let active = [AGENTS_TOOLS, SKILLS]
-        .into_iter()
-        .map(|name| Active {
-            loaded: block_on_io(load(name, built_in::files(name).unwrap()))
-                .unwrap(),
-            settings: json!({}),
-        })
-        .collect();
-    let dir = tempfile::tempdir().unwrap();
-    let registry = Registry::at(
-        dir.path().to_path_buf(),
-        dir.path().join("allowed"),
-        || {},
-        Default::default(),
-    );
-    registry.bind_services(&heiko_ui_plugin::Services::default().offer(
-        heiko_ui_plugin::services::names::AGENTS,
-        Arc::new(f.agents.downgrade())
-            as Arc<dyn heiko_ui_plugin::agents::AgentsControl>,
-    ));
-    let plugin = LuauPlugins::new(
-        active,
-        &heiko_ui_plugin::RunCtx::new(
-            f.agents.identity(owner).unwrap().into(),
-            "test",
-        ),
-        heiko_luau_plugins::agent::Bindings {
+    use heiko_luau_plugins::names::{AGENTS_TOOLS, SKILLS};
+
+    call_with(
+        f,
+        tool_registry(f, &[AGENTS_TOOLS, SKILLS]),
+        owner,
+        name,
+        args,
+    )
+}
+
+fn local_plugin(
+    registry: heiko_luau_plugins::registry::Registry,
+    context: &heiko_ui_plugin::RunCtx,
+) -> heiko_luau_plugins::agent::LuauPlugins {
+    use heiko_luau_plugins::agent::{Bindings, Dispatch, LuauPlugins};
+    LuauPlugins::new(
+        block_on_io(registry.active()),
+        context,
+        Bindings {
             searches: Some(registry.searches()),
             stores: Some(registry.stores()),
             dispatch: Some(Dispatch {
@@ -1750,6 +1871,26 @@ fn call_as(
             }),
             ..Default::default()
         },
+    )
+}
+
+fn call_with(
+    f: &Fixture,
+    registry: heiko_luau_plugins::registry::Registry,
+    owner: &str,
+    name: &str,
+    args: Value,
+) -> Result<Arc<heiko_agent::tool::ToolOutput>, String> {
+    use futures_util::StreamExt;
+    use heiko_agent::{agent::Agent, event::RunEvent};
+    use heiko_testing::scripted::ScriptedModel;
+
+    let plugin = local_plugin(
+        registry,
+        &heiko_ui_plugin::RunCtx::new(
+            f.agents.identity(owner).unwrap().into(),
+            "test",
+        ),
     );
     let tool_name = name.to_owned();
     let model = ScriptedModel::new()

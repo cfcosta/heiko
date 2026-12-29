@@ -687,17 +687,29 @@ impl Registry {
             forms,
             interface,
         );
-        match crate::files::Files::for_declaration(
-            &active.loaded.declaration,
+        let declaration = &active.loaded.declaration;
+        let Some(files) = crate::files::Files::for_declaration(
+            declaration,
             &self.folders(checkout),
             owner,
-        ) {
-            Some(files) => Arc::new(crate::runtime::WithFiles {
-                reach: base,
-                files: Arc::new(files),
-            }),
-            None => base,
-        }
+        ) else {
+            return base;
+        };
+        // Workspace pages may show their owner's context, never act as it.
+        #[cfg(unix)]
+        let files = if declaration.name == crate::names::MEMORY
+            && self.is_bundled(active)
+            && let Some(OwnerId::Agent(id)) = owner
+            && let Some(home) = self.agents().and_then(|agents| agents.home(id))
+        {
+            files.with_agent_home(declaration, home, false)
+        } else {
+            files
+        };
+        Arc::new(crate::runtime::WithFiles {
+            reach: base,
+            files: Arc::new(files),
+        })
     }
 
     /// The host's runtime, once given, else the one this runs on.
@@ -1674,6 +1686,14 @@ impl Registry {
         let trunk = repo.commit_folder_on_trunk(plugin, &[], &desc).await?;
         self.reload_inner(repo.as_ref(), &trunk).await;
         Ok(())
+    }
+
+    /// A local fork keeps the name but cannot inherit a private file grant.
+    pub(crate) fn is_bundled(&self, active: &Active) -> bool {
+        self.0.setup.built_in.iter().any(|loaded| {
+            loaded.declaration.name == active.loaded.declaration.name
+                && loaded.digest == active.loaded.digest
+        })
     }
 
     fn is_built_in(&self, plugin: &str) -> bool {

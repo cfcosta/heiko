@@ -15,6 +15,7 @@ type EntrySource = entries.EntrySource
 type MemoryEntry = entries.MemoryEntry
 
 local memory = require("./memory")
+local context = require("./context")
 
 export type PageParams = {
 	note: string?,
@@ -307,6 +308,19 @@ local function list_tree(wake: entries.Wake, notes: { MemoryEntry }, now: number
 	local drafts = params.drafts or {}
 	local q = unicode.lowercase(heiko.text.trim(drafts[M.SEARCH] or ""))
 	local title = if params.owner then "Memory" else "Your notes"
+	local items = { ui.header(title) }
+	local empty = "No memories yet."
+	if params.owner then
+		local brief, problem = context.load()
+		if problem then
+			table.insert(items, ui.text(problem))
+		elseif brief then
+			empty = "No chronological notes yet."
+			if string.find(unicode.lowercase(brief), q, 1, true) then
+				table.insert(items, ui.card({ ui.heading("Workspace context"), ui.text(brief) }))
+			end
+		end
+	end
 	local wake_rows: { any } = {}
 	local wake_items = wake.items
 	for i = #wake_items, 1, -1 do
@@ -325,7 +339,7 @@ local function list_tree(wake: entries.Wake, notes: { MemoryEntry }, now: number
 	if #wake_rows == 0 then
 		table.insert(
 			wake_rows,
-			ui.empty(if total_count == 0 then "No memories yet." else "No wake lines match.") :: any
+			ui.empty(if total_count == 0 then empty else "No wake lines match.") :: any
 		)
 	end
 
@@ -338,7 +352,7 @@ local function list_tree(wake: entries.Wake, notes: { MemoryEntry }, now: number
 	if #all_rows == 0 then
 		table.insert(
 			all_rows,
-			ui.empty(if total_count == 0 then "No memories yet." else "No memories match.") :: any
+			ui.empty(if total_count == 0 then empty else "No memories match.") :: any
 		)
 	end
 
@@ -347,7 +361,8 @@ local function list_tree(wake: entries.Wake, notes: { MemoryEntry }, now: number
 		{ "All memories", { ui.stack(all_rows) }, badge = tostring(total_count) },
 	}
 	local search = ui.search(M.SEARCH, { placeholder = "Search memories" })
-	return ui.stack({ ui.header(title), ui.tabs(M.TABS, tabs, { before = { search } }) })
+	table.insert(items, ui.tabs(M.TABS, tabs, { before = { search } }))
+	return ui.stack(items)
 end
 
 -- Draws a scope's Memory page: either an opened raw entry (`params.note = "42"`),

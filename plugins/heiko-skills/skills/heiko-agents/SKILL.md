@@ -9,6 +9,27 @@ Your identity, inbox, local issues, programs and apps survive the conversation. 
 
 Start with the outcome. If the person wants a reminder, use a timer. If the person wants you to respond to new events, write a trigger. If they want to work with records or buttons, load the `heiko-apps` skill. Acquire a checkout only for work that needs one.
 
+## Keep facts for future sessions
+
+Use `memory/context.md` for a short set of facts you need every session. Read it with `local current = tools.memory_context({})`. Save the complete revision with `tools.memory_context({ previous = current.text, text = revised })`. Preserve unrelated facts and keep the file under 4096 UTF-8 bytes. Your Memory page shows this file alongside your chronological notes. Use `memory_note` for individual findings.
+
+## Remember a procedure
+
+After verifying a repeatable procedure, save it for your future sessions.
+Use a specific name and explain when to load it. Skip secrets and one-off
+task details. Saving the same name replaces your previous instructions.
+
+```luau
+return tools.save_skill({
+    name = "review-invoices",
+    description = "Check a monthly invoice export for duplicate charges.",
+    instructions = "Group rows by invoice ID. Compare dates and totals within each group. Flag repeated charges for review.",
+})
+```
+
+Your next session lists the skill. Use `skill` to load it by name or
+`search_skills` to find it by keyword. Your teammates have separate skills.
+
 ## Reminders and scheduled work
 
 Look at `tools.scheduled({})` for existing timers and the current local time. Choose a stable name. Scheduling it again replaces the old timer. A timer name must differ from every program trigger name.

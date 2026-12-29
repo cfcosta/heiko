@@ -61,12 +61,26 @@ impl Inner {
         &self,
         active: &Active,
     ) -> Option<Arc<crate::files::Files>> {
-        crate::files::Files::for_declaration(
-            &active.loaded.declaration,
+        let declaration = &active.loaded.declaration;
+        let files = crate::files::Files::for_declaration(
+            declaration,
             &self.bindings.folders,
             Some(self.chat.owner.id()),
-        )
-        .map(Arc::new)
+        )?;
+        #[cfg(unix)]
+        if let Some(actor) = self.chat.owner.actor()
+            && let Some(dispatch) = &self.bindings.dispatch
+            && dispatch.registry.is_bundled(active)
+            && let Some(agents) = dispatch.registry.agents()
+            && let Some(home) = agents.home(actor.id)
+        {
+            return Some(Arc::new(files.with_agent_home(
+                declaration,
+                home,
+                true,
+            )));
+        }
+        Some(Arc::new(files))
     }
 
     pub(super) fn reach(
