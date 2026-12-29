@@ -1,10 +1,4 @@
 {
-  "pages": {
-    "personal": {
-      "piece": "empty",
-      "text": "No epics: an epic's children show here as a graph."
-    }
-  },
   "owner_data": {
     "personal": {
       "issues": {
@@ -446,6 +440,12 @@
       },
       "ready": 3,
       "rev": 9
+    }
+  },
+  "pages": {
+    "personal": {
+      "piece": "empty",
+      "text": "No epics: an epic's children show here as a graph."
     }
   }
 }

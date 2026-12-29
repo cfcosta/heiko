@@ -38,7 +38,8 @@
       },
       "step": true,
       "subject": "id",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     },
     {
       "name": "issue_comment",
@@ -59,7 +60,8 @@
       },
       "step": true,
       "subject": "id",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     },
     {
       "name": "issue_create",
@@ -114,11 +116,49 @@
       },
       "step": true,
       "subject": "title",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct",
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "properties": {
+              "column": {
+                "type": "string"
+              },
+              "id": {
+                "description": "The issue's id, such as is-4e1b.",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "title", "column"],
+            "type": "object"
+          },
+          "line": {
+            "type": "string"
+          },
+          "undo": {
+            "additionalProperties": false,
+            "properties": {
+              "forget": {
+                "description": "The issue's id, such as is-4e1b.",
+                "type": "string"
+              }
+            },
+            "required": ["forget"],
+            "type": "object"
+          }
+        },
+        "required": ["issue", "line", "undo"],
+        "type": "object"
+      }
     },
     {
       "name": "issue_dispatch",
-      "description": "Asks the person to start a run of its own on a ready issue. It is the one thing you cannot do alone: the person allows it, or says why not.",
+      "description": "Ask the person to start a conversation on a ready issue. For a code change from your Inbox, use agent_change with a granted repository.",
       "parameters": {
         "additionalProperties": false,
         "properties": {
@@ -133,7 +173,7 @@
       "step": false,
       "subject": "id",
       "kind": "people",
-      "model_only": true
+      "exposure": "model_only"
     },
     {
       "name": "issue_link",
@@ -162,7 +202,8 @@
       },
       "step": true,
       "subject": "id",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     },
     {
       "name": "issue_link_github",
@@ -200,7 +241,8 @@
       },
       "step": true,
       "subject": "repo",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     },
     {
       "name": "issue_list",
@@ -236,7 +278,8 @@
         "type": "object"
       },
       "step": true,
-      "kind": "look"
+      "kind": "look",
+      "exposure": "direct"
     },
     {
       "name": "issue_open",
@@ -289,7 +332,8 @@
       },
       "step": true,
       "subject": "title",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     },
     {
       "name": "issue_propose",
@@ -315,7 +359,8 @@
       },
       "step": true,
       "subject": "id",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     },
     {
       "name": "issue_ready",
@@ -344,7 +389,53 @@
         "type": "object"
       },
       "step": true,
-      "kind": "look"
+      "kind": "look",
+      "exposure": "direct",
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "blocked": {
+            "items": {
+              "properties": {
+                "column": {
+                  "type": "string"
+                },
+                "id": {
+                  "description": "The issue's id, such as is-4e1b.",
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "title", "column"],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ready": {
+            "items": {
+              "properties": {
+                "column": {
+                  "type": "string"
+                },
+                "id": {
+                  "description": "The issue's id, such as is-4e1b.",
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": ["id", "title", "column"],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
     },
     {
       "name": "issue_search",
@@ -371,7 +462,8 @@
       },
       "step": true,
       "subject": "query",
-      "kind": "search"
+      "kind": "search",
+      "exposure": "direct"
     },
     {
       "name": "issue_show",
@@ -389,7 +481,34 @@
       },
       "step": true,
       "subject": "id",
-      "kind": "look"
+      "kind": "look",
+      "exposure": "direct",
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "issue": {
+            "properties": {
+              "column": {
+                "type": "string"
+              },
+              "id": {
+                "description": "The issue's id, such as is-4e1b.",
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["id", "title", "column"],
+            "type": "object"
+          },
+          "none": {
+            "type": "string"
+          }
+        },
+        "required": [],
+        "type": "object"
+      }
     },
     {
       "name": "issue_update",
@@ -436,7 +555,8 @@
       },
       "step": true,
       "subject": "id",
-      "kind": "change"
+      "kind": "change",
+      "exposure": "direct"
     }
   ],
   "hooks": {

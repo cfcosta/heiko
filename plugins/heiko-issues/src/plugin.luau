@@ -247,6 +247,15 @@ local function object(properties, required)
 	return { type = "object", properties = properties, required = array(required or {}), additionalProperties = false }
 end
 
+-- Codemode can pass an owner-local issue directly to agent_change.
+-- The full record and a brief share these fields. Extra detail varies by view.
+local ISSUE = {
+	type = "object",
+	properties = { id = ID, title = { type = "string" }, column = { type = "string" } },
+	required = array({ "id", "title", "column" }),
+}
+local LIST = { type = "array", items = ISSUE }
+
 -- A change's step: the issue's title, what the call did, and an undo.
 local function change_step(input)
 	local result = input.result
@@ -345,6 +354,7 @@ end
 local tools = {
 	issue_ready = {
 		kind = "look",
+		output_schema = object({ ready = LIST, blocked = LIST }),
 		description = "The ready local issues: in Ready and waiting on nothing, sorted by priority then age. Ask before choosing work. With blocked, what waits on what instead.",
 		parameters = object({
 			label = { type = "string" },
@@ -411,6 +421,7 @@ local tools = {
 	},
 	issue_show = {
 		kind = "look",
+		output_schema = object({ issue = ISSUE, none = { type = "string" } }),
 		description = "One local issue whole: its description, criteria, links, what blocks it, its runs, its comments and the move that waits for the person. With no id, the issue this run works on, or that it has none yet.",
 		parameters = object({ id = ID }),
 		call = function(args, model, env, store)
@@ -462,6 +473,11 @@ local tools = {
 	},
 	issue_create = {
 		kind = "change",
+		output_schema = object({
+			issue = ISSUE,
+			line = { type = "string" },
+			undo = object({ forget = ID }, { "forget" }),
+		}, { "issue", "line", "undo" }),
 		description = "File a persistent local issue. Work discovered during this session links back to its current issue. Use blocked_by for prerequisites and issue_dispatch to ask someone to start work.",
 		parameters = object({
 			title = { type = "string" },
@@ -716,7 +732,7 @@ local tools = {
 	},
 	issue_dispatch = {
 		kind = "people",
-		description = "Asks the person to start a run of its own on a ready issue. It is the one thing you cannot do alone: the person allows it, or says why not.",
+		description = "Ask the person to start a conversation on a ready issue. For a code change from your Inbox, use agent_change with a granted repository.",
 		parameters = object({ id = ID }, { "id" }),
 		exposure = "model_only",
 		call = function(args, model, env, store)
