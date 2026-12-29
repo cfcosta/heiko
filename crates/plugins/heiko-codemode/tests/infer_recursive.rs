@@ -926,14 +926,66 @@ impl Llm for AnsweringLlm {
 }
 
 /// The recipe as the model reads it in the shipped skill.
-fn dag_recipe() -> String {
+fn recipe(number: u8) -> String {
     let skill = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
         "../../../plugins/heiko-skills/skills/recursive-decomposition/SKILL.md",
     );
     let text = std::fs::read_to_string(skill).unwrap();
-    let (_, section) = text.split_once("## 3. ").unwrap();
+    let (_, section) = text.split_once(&format!("## {number}. ")).unwrap();
+    let section = section.split("\n## ").next().unwrap();
     let (_, code) = section.split_once("```luau\n").unwrap();
     code.split_once("```").unwrap().0.to_owned()
+}
+
+#[test]
+fn the_extraction_recipe_keeps_records_across_a_short_utf8_page() {
+    fn answer(prompt: &str) -> String {
+        let page: String = prompt
+            .lines()
+            .find_map(|line| serde_json::from_str(line).ok())
+            .expect("JSON string context");
+        let records: Vec<_> = page
+            .lines()
+            .filter(|line| !line.starts_with("padding"))
+            .collect();
+        json!({"matches": records}).to_string()
+    }
+
+    block_on(async {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes = heiko_artifacts::Bytes::new(dir.path(), Default::default())
+            .unwrap();
+        // The first 32 KiB end between the two bytes of é. The last
+        // record has no trailing newline.
+        let inspect = recipe(1).replace(
+            r#""art:...""#,
+            r#"artifacts.write(
+    "padding" .. string.rep("x", 32767 - #"padding\npart:") .. "\npart:é\nlast",
+    "records"
+).handle"#,
+        );
+        let outer = ScriptedModel::new()
+            .turn(outer_call(&inspect))
+            .turn(outer_call(&recipe(2)))
+            .turn(outer_call(r#"return load("merged")"#))
+            .turn(|turn| turn.text("done"));
+        let llm = AnsweringLlm {
+            outer,
+            answer,
+            prompts: Default::default(),
+        };
+        let agent =
+            Agent::new(llm).plugin(Codemode::new(None).with_artifacts(bytes));
+        let res = go(&agent).await;
+        for result in &res {
+            assert!(!result.is_error, "{:?}", result.content);
+        }
+        assert_eq!(
+            body(&res[1]),
+            json!({"done":true, "total":2, "bytes":body(&res[0])["bytes"]})
+        );
+        assert_eq!(body(&res[2]), json!(["part:é", "last"]));
+    });
 }
 
 /// A node that keeps failing used to be retried without end, and every node
@@ -964,7 +1016,7 @@ fn the_dag_recipe_stops_and_names_what_it_could_not_solve() {
     }
 
     block_on(async {
-        let recipe = dag_recipe();
+        let recipe = recipe(3);
         let outer = ScriptedModel::new()
             .turn(outer_call("store(\"problem\", \"the problem\")\nreturn 1"))
             .turn(outer_call(&recipe))
