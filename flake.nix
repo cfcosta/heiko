@@ -495,6 +495,21 @@
     {
       formatter = forEachSupportedSystem ({ formatter, ... }: formatter);
 
+      checks = forEachSupportedSystem (
+        { pkgs, ... }: {
+          # Preserve the relative @heiko alias in the client's .luaurc.
+          client-types = pkgs.runCommand "heiko-client-types" { nativeBuildInputs = [ pkgs.luau ]; } ''
+            mkdir -p client/default crates/heiko-ui-client/src
+            cp -R ${clientSource} client/default/src
+            cp ${./client/default/.luaurc} client/default/.luaurc
+            cp ${./crates/heiko-ui-client/src/heiko.d.luau} crates/heiko-ui-client/src/heiko.d.luau
+            cd client/default
+            luau-analyze --mode=strict src
+            touch "$out"
+          '';
+        }
+      );
+
       # `nix build .#heiko-plugins` also accepts a store path. The packages
       # output, unlike legacyPackages, requires a derivation.
       legacyPackages = eachSystem (_: {

@@ -655,6 +655,13 @@ certificate is said so.
 
 ## Screens
 
+To type-check the default client from the repository root in the dev shell,
+run `(cd client/default && luau-analyze --mode=strict src)`. The client's
+[`.luaurc`](../../client/default/.luaurc) resolves `@heiko` to the
+[SDK declarations](../../crates/heiko-ui-client/src/heiko.d.luau).
+CI runs the same check through `nix flake check`. On x86-64 Linux, run
+`nix build --no-link .#checks.x86_64-linux.client-types` for this check alone.
+
 There is no pixel test. What the interface draws is held four ways:
 
 - **Layout laws.** The headless Rune screen runner reads presented boxes
