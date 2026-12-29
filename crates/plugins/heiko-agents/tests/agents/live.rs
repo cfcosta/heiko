@@ -242,9 +242,8 @@ fn session(root: &Path, agents: Agents, request: &str) {
             .model(&model)
             .reasoning(heiko_agents::ReasoningEffort::Medium)
             .instructions(
-                "You are Milo, a persistent Heiko agent. Use the relevant \
-                 bundled skills and your own app tools. Only local \
-                 applications are enabled.",
+                "Your name is milo. Your purpose is to help me organize \
+                 my work. Only local applications are enabled.",
             )
             .limits(limits)
             .plugin(plugin)

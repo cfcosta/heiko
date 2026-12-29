@@ -1,0 +1,129 @@
+use heiko_agents::{AgentId, NAME, ReasoningEffort};
+use heiko_testing::scripted::ScriptedModel;
+use heiko_ui::host::Host;
+use serde_json::json;
+
+use super::{instructions_of, register, reopen, wait_until_done};
+
+fn say(host: &Host, agent: AgentId, text: &str) {
+    let message = json!({"act":"say", "agent":agent, "text":text});
+    host.block_on(host.plugin_act(NAME, message)).unwrap();
+}
+
+#[test]
+fn team_messages_use_the_current_agent_choice_even_after_restart() {
+    let data = tempfile::tempdir().unwrap();
+    let model = ScriptedModel::new()
+        .turn(|t| t.text("initial"))
+        .turn(|t| t.text("updated"))
+        .turn(|t| t.text("resumed"));
+    let (agent, run) = {
+        let (host, events) = reopen(data.path(), model.clone());
+        let create = json!({
+            "act": "create", "name": "milo", "purpose": "Plan the week",
+            "settings": {"model": "gpt-6-sol", "effort": "high"}
+        });
+        let created = host
+            .block_on(host.plugin_act(NAME, create))
+            .unwrap()
+            .unwrap();
+        let agent = serde_json::from_value(created["id"].clone()).unwrap();
+        let (host, channels) = host.drive(events);
+        say(&host, agent, "Plan Monday");
+        let run = host.block_on(host.history()).unwrap().remove(0).id;
+        wait_until_done(&host, &run);
+
+        let configure = json!({
+            "act": "configure", "agent": agent,
+            "change": {"field": "effort", "value": "low"}
+        });
+        host.block_on(host.plugin_act(NAME, configure)).unwrap();
+        say(&host, agent, "And Tuesday");
+        wait_until_done(&host, &run);
+        channels.closed.cancel();
+        drop(channels);
+        host.detach();
+        (agent, run)
+    };
+    let (host, events) = reopen(data.path(), model.clone());
+    let (host, channels) = host.drive(events);
+    say(&host, agent, "And Wednesday");
+    wait_until_done(&host, &run);
+    let history = host.block_on(host.history()).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].id, run);
+    let requests = model.requests();
+    assert_eq!(requests.len(), 3);
+    for (request, effort) in requests.iter().zip([
+        ReasoningEffort::High,
+        ReasoningEffort::Low,
+        ReasoningEffort::Low,
+    ]) {
+        assert_eq!(request.settings.model, "gpt-6-sol");
+        assert_eq!(request.settings.reasoning, Some(effort));
+    }
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
+}
+
+/// Only the model is scripted. Use the normal Inbox, tool discovery,
+/// Codemode, bundle, workspace, app tests and catalog projection.
+#[test]
+fn a_message_can_build_and_reopen_an_app_without_a_repository() {
+    let home = tempfile::tempdir().unwrap();
+    let model = ScriptedModel::new()
+        .turn(|t| {
+            t.tool_call("codemode", json!({"code": r#"
+                local draft = tools.workspace_read({app = "customers"})
+                local source = tools.skill_example({name = "heiko-apps", example = "customers"})
+                draft.change.files = source.files
+                local saved = tools.workspace_save(draft)
+                local tested = tools.app_test(saved.change)
+                assert(#tested.tests > 0)
+                return tools.app_publish(saved.change).view.title
+            "#}))
+        })
+        .turn(|t| t.text("Published Customers."));
+    let (host, events) = reopen(home.path(), model.clone());
+    let milo = register(&host, "milo");
+    let other = register(&host, "atlas");
+    let (host, channels) = host.drive(events);
+    say(&host, milo, "Build me the Customers example.");
+    let id = host.block_on(host.history()).unwrap().remove(0).id;
+    wait_until_done(&host, &id);
+    let requests = model.requests();
+    assert_eq!(requests.len(), 2);
+    let prompt = instructions_of(&requests[0]);
+    assert!(prompt.contains("Your name is milo."));
+    assert!(prompt.contains("workspace_read"), "{prompt}");
+    let published = |host: &Host| {
+        let catalog = host.block_on(host.catalog());
+        let team = catalog.plugin_data[NAME].get::<heiko_agents::Overview>();
+        assert!(team.owner(other.scope()).unwrap().apps.is_empty());
+        let [app] = team.owner(milo.scope()).unwrap().apps.as_slice() else {
+            panic!("Expected a published app. {:?}", requests[1].transcript);
+        };
+        assert_eq!(app.view.title(), "Customers");
+        assert!(
+            app.view
+                .pages()
+                .iter()
+                .any(|p| p.title.as_str() == "Pipeline")
+        );
+        app.target.clone()
+    };
+    let app = published(&host);
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
+    let (restarted, _events) = reopen(home.path(), ScriptedModel::new());
+    assert_eq!(published(&restarted), app);
+    assert!(
+        home.path()
+            .join(
+                "plugins/heiko-agents/workspaces/milo/apps/customers/app.luau"
+            )
+            .is_file()
+    );
+}

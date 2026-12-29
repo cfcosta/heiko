@@ -322,14 +322,6 @@ fn coder(slots: &Arc<Mutex<heiko_ui_plugin::slots::Fills>>) -> Agent {
         .with_external_resolver(Arc::new(provider_llm))
 }
 
-/// What every run's instructions start with, before the plugins' parts
-/// (`HostHalf::prompt`).
-const LEAD: &str = "You are heiko, a coding agent working in the user's \
-    repository.";
-
-/// What every run's instructions end with, after the plugins' parts.
-const CLOSING: &str = "Be concise, and say which tests you ran.";
-
 impl Host {
     fn base_agent(&self) -> Agent {
         self.supplied.clone().unwrap_or_else(|| coder(&self.slots))
@@ -929,31 +921,12 @@ impl Host {
             )
         })
         .await??;
-        let clm_notice = "Use the context tool to read the working transcript and its revision, \
-            add a note, prune, summarize, or rewind whole exchanges. Use op=read with trace_id \
-            to inspect a recursive inference. File edits never change your context.";
         let is_external = self.is_external_model(&choice.model);
-        let mut instructions = registered.instructions();
-        if let heiko_ui_plugin::agents::SessionOwner::Agent {
-            name,
-            purpose,
-            ..
-        } = &target.owner
-        {
-            anyhow::ensure!(
-                !is_external,
-                "An autonomous session needs an in-process model"
-            );
-            instructions.push_str(&format!(
-                "\n\nYour name is {}. Your purpose is {}.",
-                name.as_str(),
-                purpose.as_str()
-            ));
-        }
-        if !is_external {
-            instructions.push_str("\n\n");
-            instructions.push_str(clm_notice);
-        }
+        anyhow::ensure!(
+            !is_external || target.owner.actor().is_none(),
+            "An autonomous session needs an in-process model"
+        );
+        let instructions = registered.instructions(is_external);
         let wake = {
             let (events, session) = (self.events.clone(), id.clone());
             heiko_ui_plugin::RunWake(Arc::new(move |wake| {

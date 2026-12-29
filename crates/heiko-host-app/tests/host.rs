@@ -2324,6 +2324,10 @@ fn agents_without_checkouts_have_no_shell_or_checkout_tools() {
     let agent = available(0);
     let person = available(1);
     assert!(agent.contains("codemode"));
+    for tool in ["agent_peers", "agent_handoff", "app_publish", "workspace_read"] {
+        assert!(agent.contains(tool), "Agent lacks {tool}");
+        assert!(!person.contains(tool), "Personal session received {tool}");
+    }
     for tool in ["exec_command", "write_stdin", "vcs_commit"] {
         assert!(
             !agent.contains(tool),
@@ -3111,7 +3115,7 @@ fn plugin_starts_stay_with_the_owner_and_never_acquire_a_default_checkout() {
     host.detach();
 }
 
-mod agent_choice;
+mod team;
 
 /// The plugin service must deliver messages even when nobody drains the UI.
 #[test]

@@ -480,19 +480,38 @@ impl Registered {
         }
     }
 
-    pub(super) fn instructions(&self) -> String {
-        if self.checkout.is_none() {
-            return format!(
-                "You are heiko. Work in this session's private directory. {CLOSING}"
+    /// Keep the same identity and work scope on a turn and its compaction.
+    /// Enabled plugins supply the guidance for their own capabilities.
+    pub(super) fn instructions(&self, external: bool) -> String {
+        use heiko_ui_plugin::agents::SessionOwner;
+
+        let identity = match &self.owner {
+            SessionOwner::Personal => "You are heiko.".to_owned(),
+            SessionOwner::Agent { name, purpose, .. } => format!(
+                "Your name is {}. Your purpose is {}. Your workspace, inbox \
+                 and local issues persist across work sessions.",
+                name.as_str(),
+                purpose.as_str(),
+            ),
+        };
+        let mut parts = vec![identity.as_str()];
+        if self.checkout.is_some() {
+            parts.push("You are working in the user's repository.");
+            parts.extend(self.hosted.iter().filter_map(|(hosted, _)| {
+                hosted.plugin.checkout_instructions()
+            }));
+        } else {
+            parts.push("Ordinary file edits are private to this session.");
+        }
+        if !external {
+            parts.push(
+                "Use the context tool to read the working transcript and its revision, \
+                 add a note, prune, summarize, or rewind whole exchanges. Use op=read with trace_id \
+                 to inspect a recursive inference. File edits never change your context."
             );
         }
-        std::iter::once(LEAD)
-            .chain(self.hosted.iter().filter_map(|(hosted, _)| {
-                hosted.plugin.checkout_instructions()
-            }))
-            .chain(std::iter::once(CLOSING))
-            .collect::<Vec<_>>()
-            .join(" ")
+        parts.push("Be concise. When changing code, say which tests you ran.");
+        parts.join(" ")
     }
 
     pub(super) async fn with_tools(

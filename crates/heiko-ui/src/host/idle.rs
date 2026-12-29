@@ -514,8 +514,9 @@ impl Host {
             .or_else(|| find(&choice.model).map(|model| model.context_window));
         // The run's own instructions, so it reads the run's prompt cache.
         let agent = {
-            let base =
-                self.base_agent().instructions(registered.instructions());
+            let base = self.base_agent().instructions(
+                registered.instructions(self.is_external_model(&choice.model)),
+            );
             for_model(base, &choice, window)
         };
         let ctx = registered.run(&choice, Services::default());
