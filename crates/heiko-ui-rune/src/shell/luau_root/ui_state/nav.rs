@@ -479,6 +479,14 @@ fn menu(
     };
     m.heading(Team, "heading-team", "Team");
     let (work, repos) = state.with_workspace(|ws| {
+        let mut notices: BTreeMap<_, _> =
+            super::agents::notice_agents(ws, None)
+                .into_iter()
+                .flatten()
+                .map(|agent| {
+                    (agent.id.scope(), agent.notices.len().to_string())
+                })
+                .collect();
         for (id, entry) in ws.synced.catalog.owners() {
             let key = address_id("nav-owner", id);
             m.link(
@@ -487,7 +495,7 @@ fn menu(
                 &entry.name,
                 Icon::Agent,
                 SidebarTarget::Owner(id),
-                None,
+                notices.remove(&id),
             );
         }
         let work = active_work_runs(ws);

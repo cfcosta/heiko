@@ -176,6 +176,106 @@ fn sent(state: &RuneShellState, size: (f32, f32)) -> serde_json::Value {
     .expect("ui_state")
 }
 
+#[test]
+fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
+    use heiko_ui_plugin::{
+        OwnerId,
+        agents::{AgentId, NAME, NoticeId},
+    };
+    use serde_json::json;
+
+    let milo = AgentId::allocate();
+    let peer = AgentId::allocate();
+    let question = json!({
+        "id":NoticeId::allocate(), "at":1, "kind":"repository", "text":"Make local changes?",
+        "request":{"repo":"acme/api","listing":{"kind":"unlisted"},"via":null}
+    });
+    let catalog = |pending: bool| {
+        let mut catalog = Catalog {
+            owners: Some(OwnerCatalog::new([
+                (OwnerId::Personal, "Home"),
+                (milo.scope(), "Milo"),
+                (peer.scope(), "Ada"),
+            ])),
+            ..Default::default()
+        };
+        let agent = |id: AgentId, name: &str, notices: serde_json::Value| {
+            json!({
+                "id":id, "name":name, "purpose":"review", "status":{"state":"waiting"},
+                "triggers":[], "versions":[], "used_today":0, "grant":{"since":0,"tokens":0},
+                "queued":0, "notices":notices
+            })
+        };
+        let requests = if pending {
+            json!([question])
+        } else {
+            json!([])
+        };
+        let note = json!([{"id":NoticeId::allocate(),"at":2,"kind":"note","text":"Ready"}]);
+        catalog.plugin_data.insert(
+            NAME.into(),
+            json!({"agents":[
+                agent(milo, "Milo", requests), agent(peer, "Ada", note)
+            ]})
+            .into(),
+        );
+        HostUpdate::catalog(catalog)
+    };
+
+    for size in [(1280., 800.), (390., 844.)] {
+        let mut state = RuneShellState::new_workspace(size.0);
+        state.window_size = size;
+        state.apply_host_update(&catalog(false), 1);
+        state.select_owner(milo.scope());
+        state.navigate_workspace(Route::board());
+        let baseline = state.plugin_inbox_items().len();
+        let check = |state: &RuneShellState, count: usize| {
+            let view = sent(state, size);
+            let phone = size.0 < 720.;
+            let menu = if phone { "phone_drawer" } else { "sidebar" };
+            let detail = |label: &str| {
+                view[menu]["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["label"] == label)
+                    .unwrap()["detail"]
+                    .as_str()
+                    .unwrap_or("0")
+                    .parse::<usize>()
+                    .unwrap()
+            };
+            assert_eq!(detail("Milo"), count);
+            assert_eq!(detail("Ada"), 1);
+            assert_eq!(detail("Inbox"), baseline + count);
+            if phone {
+                assert_eq!(
+                    view["phone_navigation"]["attention"],
+                    baseline + count
+                );
+            }
+        };
+        state.apply_host_update(&catalog(true), 2);
+        check(&state, 1);
+        state.navigate_workspace(Route::inbox());
+        let inbox = sent(&state, size);
+        assert_eq!(inbox["inbox_list"]["waiting"], baseline + 1);
+        assert_eq!(
+            inbox["agents_notices"]["notices"].as_array().unwrap().len(),
+            1
+        );
+        state.select_owner(OwnerId::Personal);
+        assert_eq!(
+            state.attention_count(),
+            state.plugin_inbox_items().len() + 2
+        );
+        state.select_owner(milo.scope());
+        state.navigate_workspace(Route::board());
+        state.apply_host_update(&catalog(false), 3);
+        check(&state, 0);
+    }
+}
+
 /// The word each of the two seeded runs' rows carries.
 fn row_statuses(rows: &serde_json::Value) -> Vec<(String, String)> {
     rows.as_array()

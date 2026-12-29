@@ -177,7 +177,7 @@ impl InboxPage {
                 compact,
                 rows.iter().map(|row| &row.id).collect::<Vec<_>>(),
             )),
-            waiting: wait.len() + visible_plugins,
+            waiting: wait.len() + visible_plugins + state.inbox_notice_count(),
             done: resolved.len(),
             showing_done: done,
             loaded,
