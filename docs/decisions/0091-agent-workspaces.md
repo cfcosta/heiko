@@ -249,13 +249,15 @@ revisions.
 cargo test -p heiko-agents --test tests agents::live::build_an_app -- --ignored --exact --nocapture
 ```
 
-The [live checkout exercise](../../crates/heiko/tests/host/team/live.rs)
-uses the same opt-in account and a disposable Git remote on disk.
-It starts with no checkout, asks Milo for a change in plain language
-and approves one matching request. It checks the permission, issue,
-file contents, commit, clean tree and Inbox reply. The remote stays
-unchanged. Keep the sign-in valid for the duration of the test. Set
-`HEIKO_LIVE_MODEL` to select the model for either exercise.
+The [checkout exercise](../../crates/heiko/tests/host/team/live.rs)
+runs in the normal test suite with a scripted model and a disposable
+Git remote on disk. It starts with no checkout, asks Milo for a change
+in plain language and approves one matching request. It checks the
+permission, issue, file contents, commit, clean tree and Inbox reply.
+The remote stays unchanged. To run the same exercise against a real
+model, use the opt-in account above and keep the sign-in valid for the
+duration of the test. Set `HEIKO_LIVE_MODEL` to select the model for
+either exercise.
 
 ```sh
 cargo test -p heiko --test tests host::team::live::milo_commits_a_requested_change_and_reports_back_to_the_inbox -- --ignored --exact

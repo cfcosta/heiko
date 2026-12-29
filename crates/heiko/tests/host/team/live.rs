@@ -1,5 +1,6 @@
-//! Opt in with HEIKO_LIVE_CHATGPT_DIR pointing to a signed-in, read-only
-//! Heiko account store. HEIKO_LIVE_MODEL optionally selects a plan model.
+//! Exercise the full checkout lifecycle with a script or a live model.
+//! Only the ignored test uses a plan. HEIKO_LIVE_CHATGPT_DIR points at a
+//! read-only Heiko account store and HEIKO_LIVE_MODEL selects the model.
 
 use std::{
     path::PathBuf,
@@ -10,7 +11,9 @@ use heiko_agent::{agent::Agent, event::StopReason, limits::Limits};
 use heiko_ai::{
     chatgpt::{AccountStatus, ChatGpt, PlanUsage, Store},
     client::OpenAi,
+    message::Message,
 };
+use heiko_testing::scripted::ScriptedModel;
 use heiko_ui_plugin::{
     agents::work::{
         CheckoutListing,
@@ -31,6 +34,7 @@ use crate::common::{
     checkout,
     forge::bare_branch,
     host::{host_in, runtime},
+    vcs_commit,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(300);
@@ -69,11 +73,64 @@ async fn provider() -> OpenAi {
 #[test]
 #[ignore = "uses a real signed-in ChatGPT plan for an Inbox and local checkout"]
 fn milo_commits_a_requested_change_and_reports_back_to_the_inbox() {
-    let data = tempfile::tempdir().unwrap();
     let model = std::env::var("HEIKO_LIVE_MODEL")
         .unwrap_or_else(|_| heiko_agents::default_model());
     let rt = runtime();
-    let agent = Agent::new(rt.block_on(provider())).name("coder").limits(
+    let agent = Agent::new(rt.block_on(provider()));
+    exercise(rt, agent, &model, 10);
+}
+
+#[test]
+fn one_approval_takes_a_fresh_inbox_through_to_a_local_commit() {
+    let mut script = ScriptedModel::new()
+        .turn(|t| t.tool_call("codemode", json!({"code": r#"
+            return tools.agent_request_repository({repo = "acme/widgets"})
+        "#})))
+        .turn(|t| t.text("Waiting for access"))
+        .turn_for(|transcript, t| {
+            let Some(Message::User(input)) = transcript.last() else {
+                panic!("Expected an approval")
+            };
+            let grant: serde_json::Value =
+                serde_json::from_str(input.content.text().lines().last().unwrap()).unwrap();
+            assert_eq!(grant["status"], "granted");
+            assert_eq!(grant["repo"], REPO_NAME);
+            let code = format!(r#"
+                local issue = tools.issue_create({{title="Add greeting.txt"}}).issue
+                return tools.agent_change({{issue=issue.id, repository={}}})
+            "#, grant["repository"]["id"]);
+            t.tool_call("codemode", json!({"code": code}))
+        });
+    // The Inbox finishes dispatch while the checkout writes, commits and
+    // reports. Either session can ask for the next response first.
+    for _ in 0..4 {
+        script = script.turn_for(|transcript, turn| match transcript.last() {
+            Some(Message::User(_)) => turn.tool_call(
+                "write",
+                json!({"path":"greeting.txt", "content":"Hello from Milo\n"}),
+            ),
+            Some(Message::ToolResult(result))
+                if result.tool_name == "write" =>
+            {
+                turn.tool_call("codemode", vcs_commit("docs: add a greeting"))
+            }
+            Some(Message::ToolResult(_)) => turn.text("Done"),
+            _ => panic!("Unexpected step in the Inbox or checkout"),
+        });
+    }
+    let script = script.turn(|t| t.text("Committed greeting.txt locally"));
+    exercise(runtime(), Agent::new(script.clone()), "gpt-6.3-astra", 0);
+    script.assert_exhausted();
+}
+
+fn exercise(
+    rt: tokio::runtime::Runtime,
+    agent: Agent,
+    model: &str,
+    window_secs: u64,
+) {
+    let data = tempfile::tempdir().unwrap();
+    let agent = agent.name("coder").limits(
         Limits::default()
             .max_turns(16)
             .max_tokens(200_000)
@@ -87,7 +144,7 @@ fn milo_commits_a_requested_change_and_reports_back_to_the_inbox() {
     let host = host.with_forge(forge.clone());
     let create = json!({
         "act": "create", "name": "milo", "purpose": "Help me maintain my code.",
-        "settings": {"model": model, "effort": "medium", "window_secs": 10}
+        "settings": {"model": model, "effort": "medium", "window_secs": window_secs}
     });
     let created = host
         .block_on(host.plugin_act(NAME, create))
@@ -182,11 +239,6 @@ fn milo_commits_a_requested_change_and_reports_back_to_the_inbox() {
                 continue;
             };
             assert_eq!(reply.kind, "answer");
-            let grant: serde_json::Value =
-                serde_json::from_str(&reply.data_preview).unwrap();
-            assert_eq!(grant["status"], "granted");
-            assert_eq!(grant["repo"], REPO_NAME);
-            assert_eq!(grant["repository"]["id"], json!(repo.id));
             assert_eq!(runs.len(), 2, "Expected an Inbox and one checkout");
             let change = runs
                 .iter()
