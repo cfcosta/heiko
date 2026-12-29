@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
     RuneShellState,
-    state::{PluginInbox, ResolvedInboxItem, WaitingInboxRun},
+    state::{InboxNotice, ResolvedInboxItem, WaitingInboxRun},
 };
 
 #[derive(PartialEq)]
@@ -36,10 +36,7 @@ pub(super) struct InboxPreview {
 pub(super) enum Target {
     Waiting(WaitingInboxRun),
     Done(ResolvedInboxItem),
-    Plugin {
-        provider: &'static str,
-        item: Box<InboxItem>,
-    },
+    Plugin(Box<InboxNotice>),
 }
 
 pub(super) struct InboxPage {
@@ -53,7 +50,7 @@ pub(super) struct PluginRows {
     pub(super) scope: ScreenScope,
     pub(super) has_run_rows: bool,
     pub(super) compact: bool,
-    pub(super) plugins: PluginInbox,
+    pub(super) plugins: Vec<InboxNotice>,
 }
 
 impl InboxPage {
@@ -91,10 +88,10 @@ impl InboxPage {
                 ))
             })?;
         let owner = scope.owner;
-        let plugins = state.plugin_inbox();
-        let resolved = state.done_inbox_entries_with(&plugins.items);
+        let plugins = state.plugin_inbox_items();
+        let resolved = state.done_inbox_entries_with(&plugins);
         let wait = state.waiting_inbox_runs();
-        let visible_plugins = plugins.items.len();
+        let visible_plugins = plugins.len();
 
         let target = if compact && item.is_none() {
             None
@@ -108,13 +105,11 @@ impl InboxPage {
         } else {
             match &item {
                 Some(InboxSelection::Notice { provider, id }) => plugins
-                    .items
                     .iter()
-                    .find(|(by, i)| by == provider && &i.id == id)
-                    .map(|(provider, item)| Target::Plugin {
-                        provider,
-                        item: Box::new(item.clone()),
-                    }),
+                    .find(|notice| {
+                        notice.provider == provider && &notice.item.id == id
+                    })
+                    .map(|notice| Target::Plugin(Box::new(notice.clone()))),
                 Some(InboxSelection::Run { id }) => wait
                     .iter()
                     .find(|e| e.run_id.0.as_ref() == id)
@@ -126,7 +121,7 @@ impl InboxPage {
         let selected = target.as_ref().and_then(|t| match t {
             Target::Waiting(entry) => Some(InboxSelection::run(&entry.run_id)),
             Target::Done(e) => Some(e.id.clone()),
-            Target::Plugin { .. } => None,
+            Target::Plugin(_) => None,
         });
         let mut rows = Vec::new();
         // A waiting row is a run, and says its state; a resolved one is
@@ -215,7 +210,7 @@ impl InboxPreview {
         match &self.target {
             Target::Waiting(entry) => Some(&entry.run_id),
             Target::Done(entry) => entry.run_id.as_ref(),
-            Target::Plugin { item, .. } => item.run.as_ref(),
+            Target::Plugin(notice) => notice.item.run.as_ref(),
         }
     }
 
@@ -231,10 +226,10 @@ impl InboxPreview {
         let (title, caption, answers) = match &self.target {
             Target::Waiting(entry) => (&entry.title, "", vec![]),
             Target::Done(entry) => (&entry.title, "", vec![]),
-            Target::Plugin { provider, item } => (
-                &item.title,
-                item.prompt.as_str(),
-                choices(owner, provider, item)
+            Target::Plugin(notice) => (
+                &notice.item.title,
+                notice.item.prompt.as_str(),
+                choices(owner, notice)
                     .map(|(id, a)| InboxPreviewAnswer {
                         id,
                         label: display(a.label(), 124),
@@ -252,8 +247,8 @@ impl InboxPreview {
     }
 
     pub(super) fn answer(&self, state: &mut RuneShellState, id: &str) {
-        if let Target::Plugin { provider, item } = &self.target {
-            apply_choice(state, provider, item, id);
+        if let Target::Plugin(notice) = &self.target {
+            apply_choice(state, notice, id);
         }
     }
 }
@@ -262,6 +257,7 @@ impl InboxPreview {
 pub(super) enum Choice<'a> {
     Answer(&'a InboxAction),
     Open(&'a InboxOpen),
+    Review(&'a RunId),
 }
 
 impl Choice<'_> {
@@ -269,6 +265,7 @@ impl Choice<'_> {
         match self {
             Self::Answer(a) => &a.label,
             Self::Open(link) => &link.label,
+            Self::Review(_) => "Review",
         }
     }
     pub(super) fn primary(&self) -> bool {
@@ -276,18 +273,30 @@ impl Choice<'_> {
     }
 }
 
-pub(super) fn choices<'a>(
+pub(super) fn choices(
     owner: OwnerId,
-    provider: &'static str,
-    item: &'a InboxItem,
-) -> impl Iterator<Item = (String, Choice<'a>)> {
+    notice: &InboxNotice,
+) -> impl Iterator<Item = (String, Choice<'_>)> {
+    let item = &notice.item;
     item.actions
         .iter()
         .map(Choice::Answer)
         .chain(item.open.iter().map(Choice::Open))
+        .chain(notice.review().map(Choice::Review))
         .enumerate()
         .map(move |(i, a)| {
-            (digest((owner, provider, &item.id, &item.run, i, &a)), a)
+            (
+                digest((
+                    owner,
+                    notice.provider,
+                    &item.id,
+                    &item.run,
+                    &item.issue,
+                    i,
+                    &a,
+                )),
+                a,
+            )
         })
 }
 
@@ -300,18 +309,22 @@ pub(super) fn origin(owner: OwnerId, item: &InboxItem) -> Origin {
 
 pub(super) fn apply_choice(
     state: &mut RuneShellState,
-    plugin: &'static str,
-    item: &InboxItem,
+    notice: &InboxNotice,
     id: &str,
 ) {
     let owner = state.active_owner();
-    let Some((_, action)) =
-        choices(owner, plugin, item).find(|(key, _)| key == id)
+    let plugin = notice.provider;
+    let item = &notice.item;
+    let Some((_, action)) = choices(owner, notice).find(|(key, _)| key == id)
     else {
         return;
     };
     let action = match action {
         Choice::Answer(action) => action,
+        Choice::Review(run) => {
+            state.navigate_workspace(Route::PullRequest(run.clone()));
+            return;
+        }
         Choice::Open(open) => {
             let route =
                 crate::plugins::link_to_route(state, plugin, open.link.clone());
@@ -320,7 +333,7 @@ pub(super) fn apply_choice(
         }
     };
     state.record_resolved_inbox(ResolvedInboxItem {
-        id: InboxSelection::notice(plugin, &item.id),
+        id: notice.selection(),
         run_id: item.run.clone(),
         title: item.title.clone(),
         summary: item.line.clone(),

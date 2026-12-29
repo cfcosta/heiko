@@ -303,6 +303,16 @@ for _, mode in { "desktop", "phone" } do
 		publish()
 		app:assert_text("Move to In review")
 		app:assert_text("Leave in In progress")
+		if mode == "phone" then
+			click_button(app, "Ready for review")
+			app:assert_text("Open the run")
+			app:assert_hittable("Review")
+			move.to = "done"
+			publish()
+			t.equal(find_button(app, "Review"), nil, "a stale preview can't review another proposal")
+			move.to = "in_review"
+			publish()
+		end
 		app:assert_layout_clean()
 		app:take_events()
 		click_button(app, "Review")

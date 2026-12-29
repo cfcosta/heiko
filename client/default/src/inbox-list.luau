@@ -51,7 +51,7 @@ local function render_preview(
 			)
 			table.insert(answer_buttons, btn)
 		end
-		table.insert(footer_items, ui.row(answer_buttons))
+		table.insert(footer_items, if compact or narrow then kit.stack(answer_buttons, "small") else kit.row(answer_buttons, "small"))
 	end
 	local reply = children.composer
 	if reply then

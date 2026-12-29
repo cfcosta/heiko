@@ -174,10 +174,23 @@ pub(crate) enum ShipRequest {
     Failed(String),
 }
 
-#[derive(PartialEq)]
-pub(crate) struct PluginInbox {
-    pub items: Vec<(&'static str, heiko_ui_plugin::points::InboxItem)>,
-    pub reviews: HashSet<InboxSelection>,
+/// One scoped offer, shared by the row and the preview. Only the
+/// tracker projection can contribute a link to a review.
+#[derive(Clone, PartialEq)]
+pub(crate) struct InboxNotice {
+    pub provider: &'static str,
+    pub item: heiko_ui_plugin::points::InboxItem,
+    review: Option<heiko_agent::tool::RunId>,
+}
+
+impl InboxNotice {
+    pub(crate) fn review(&self) -> Option<&heiko_agent::tool::RunId> {
+        self.review.as_ref()
+    }
+
+    pub(crate) fn selection(&self) -> InboxSelection {
+        InboxSelection::notice(self.provider, &self.item.id)
+    }
 }
 
 #[derive(Default)]
@@ -1582,45 +1595,47 @@ impl RuneShellState {
     }
 
     /// Owner-scoped plugin items waiting in `points::INBOX`.
-    pub(crate) fn plugin_inbox_items(
-        &self,
-    ) -> Vec<(&'static str, heiko_ui_plugin::points::InboxItem)> {
-        self.plugin_inbox().items
-    }
-
-    pub(crate) fn plugin_inbox(&self) -> PluginInbox {
-        let at = self.active_owner();
+    pub(crate) fn plugin_inbox_items(&self) -> Vec<InboxNotice> {
         use heiko_ui_plugin::points::{INBOX, ISSUES};
-        let mut items = crate::plugins::contributions_by(self, INBOX, &at);
-        let mut reviews = HashSet::new();
-        if let Some((plugin, book)) =
+        let at = self.active_owner();
+        let mut items: Vec<_> =
+            crate::plugins::contributions_by(self, INBOX, &at)
+                .into_iter()
+                .map(|(provider, item)| InboxNotice {
+                    provider,
+                    item,
+                    review: None,
+                })
+                .collect();
+        if let Some((provider, book)) =
             crate::plugins::contributions_by(self, ISSUES, &at)
                 .into_iter()
                 .next()
         {
             self.with_workspace(|ws| {
                 for proposal in book.moves {
-                    // A chat can propose a move too. Only the issue's
-                    // own checkout can offer a shortcut to review.
-                    let run =
-                        proposal.run.as_ref().and_then(|id| ws.owned_run(id));
-                    let review = at.agent().is_some()
-                        && proposal.to == "in_review"
-                        && run.is_some_and(|run| {
-                            run.issue.as_ref() == Some(&proposal.issue)
+                    // A chat can propose a move too. Only the issue's own
+                    // checkout can offer a shortcut to review.
+                    let review = proposal
+                        .run
+                        .as_ref()
+                        .and_then(|id| ws.owned_run(id))
+                        .filter(|run| {
+                            at.agent().is_some()
+                                && proposal.to == "in_review"
+                                && run.issue.as_ref() == Some(&proposal.issue)
                                 && can_start_review(run)
                                 && book.issues.iter().any(|head| {
                                     head.id == proposal.issue
                                         && head.runs.contains(&run.id)
                                 })
-                        });
-                    let item =
-                        heiko_ui_plugin::points::InboxItem::from(proposal);
-                    if review {
-                        reviews
-                            .insert(InboxSelection::notice(plugin, &item.id));
-                    }
-                    items.push((plugin, item));
+                        })
+                        .map(|run| run.id.clone());
+                    items.push(InboxNotice {
+                        provider,
+                        item: proposal.into(),
+                        review,
+                    });
                 }
             });
         }
@@ -1629,16 +1644,18 @@ impl RuneShellState {
         // both rows, including any preview still open on the old route.
         let mut first = HashMap::new();
         let mut ambiguous = HashSet::new();
-        for (index, (provider, item)) in items.iter().enumerate() {
-            if let Some(previous) = first.insert((*provider, &item.id), index) {
+        for (index, notice) in items.iter().enumerate() {
+            let key = (notice.provider, &notice.item.id);
+            if let Some(previous) = first.insert(key, index) {
                 ambiguous.extend([index, previous]);
             }
         }
-        let items = self.with_workspace(|ws| {
+        self.with_workspace(|ws| {
             items
                 .into_iter()
                 .enumerate()
-                .filter_map(|(index, (provider, mut item))| {
+                .filter_map(|(index, mut notice)| {
+                    let item = &mut notice.item;
                     if ambiguous.contains(&index) {
                         return None;
                     }
@@ -1650,11 +1667,10 @@ impl RuneShellState {
                             _ => return None,
                         }
                     }
-                    Some((provider, item))
+                    Some(notice)
                 })
                 .collect()
-        });
-        PluginInbox { items, reviews }
+        })
     }
 
     /// Records a resolved Inbox item (e.g. after clicking a plugin approval)
@@ -1668,12 +1684,10 @@ impl RuneShellState {
 
     pub(crate) fn done_inbox_entries_with(
         &self,
-        plugin_items: &[(&'static str, heiko_ui_plugin::points::InboxItem)],
+        plugin_items: &[InboxNotice],
     ) -> Vec<ResolvedInboxItem> {
-        let pending: HashSet<_> = plugin_items
-            .iter()
-            .map(|(plugin, item)| InboxSelection::notice(plugin, &item.id))
-            .collect();
+        let pending: HashSet<_> =
+            plugin_items.iter().map(InboxNotice::selection).collect();
         self.with_workspace(|ws| {
             let answers = self
                 .resolved_inbox

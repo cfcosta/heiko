@@ -297,10 +297,10 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
     assert_eq!(
         items
             .iter()
-            .map(|(by, item)| (
-                *by,
-                item.id.as_str(),
-                item.run.as_ref().map(|id| id.0.as_ref())
+            .map(|notice| (
+                notice.provider,
+                notice.item.id.as_str(),
+                notice.item.run.as_ref().map(|id| id.0.as_ref())
             ))
             .collect::<Vec<_>>(),
         [
