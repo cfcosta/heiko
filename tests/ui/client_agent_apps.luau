@@ -6,7 +6,7 @@ local ui = require("ui")
 
 local version = "0199b283-f06a-722b-8c75-476700ee0200"
 local target = { app = "book", version = version }
-local function publish(app, title, installation, chat)
+local function publish(app, title, installation, chat, body)
 	local agent = {
 		id = f.actor("beta"),
 		name = "Milo",
@@ -26,7 +26,7 @@ local function publish(app, title, installation, chat)
 				view = {
 					title = title,
 					pages = {
-						{ title = "Contacts", body = {
+						{ title = "Contacts", body = body or {
 							piece = "table",
 							head = { "Company", "Contact", "Details" },
 							rows = {
@@ -76,6 +76,70 @@ local function send(app, button)
 end
 
 for _, mode in { "desktop", "phone" } do
+	t.screen("client_agent_apps " .. mode .. " keeps record details together and dispatches in view order", function(app)
+		app:desktop()
+		app:open("client-inbox")
+		publish(app, "Inventory", nil, nil, { piece = "stack", children = {
+			{ piece = "row", children = {
+				{ piece = "heading", text = "Supplies" },
+				{ piece = "badge", text = "1 item" },
+				{ piece = "row", children = {
+					{ piece = "csv", label = "Download", action = "all" },
+					{ piece = "button", label = "New item", action = "new", kind = "primary" },
+				} },
+			} },
+			{ piece = "row", children = {
+				{ piece = "input", id = "query", placeholder = "Search supplies" },
+				{ piece = "button", label = "Find", action = "find" },
+			} },
+			{ piece = "row", children = {
+				{ piece = "button", label = "All", action = "all" },
+				{ piece = "button", label = "New", action = "newStock", kind = "ghost" },
+				{ piece = "button", label = "On shelf", action = "shelf", kind = "ghost" },
+				{ piece = "button", label = "Reserved", action = "reserved", kind = "ghost" },
+				{ piece = "button", label = "Out", action = "out", kind = "ghost" },
+			} },
+			{ piece = "table", head = { "Name", "Unit", "Cost", "Stock" }, rows = { {
+				{ piece = "stack", children = {
+					{ piece = "button", label = "Pencil", action = "edit", kind = "ghost" },
+					{ piece = "text", text = "Graphite" },
+				} },
+				{ piece = "badge", text = "Box" },
+				{ piece = "text", text = "$12" },
+				{ piece = "badge", text = "Low", hot = true },
+			} } },
+		} })
+		app:click("Milo")
+		if mode == "phone" then
+			app:phone()
+			app:click("More")
+			app:click("Inventory")
+		end
+		ui.assert_default_root(app)
+		app:assert_layout_clean()
+		local function label(text)
+			return assert(ui.find_element(app, function(el) return el.text == text end), text)
+		end
+		local query = assert(ui.find_by_id(app, "app-field-query"))
+		t.equal(math.abs(label("Find").y - query.y) < 15, true)
+		t.equal(label("New item").x > label("Download").x, true)
+		t.equal(label("Reserved").x < label("Out").x, true)
+		t.equal(label("Pencil").y < label("Graphite").y, true)
+		t.equal(label("Unit").x < label("Cost").x, true)
+		if mode == "phone" then
+			t.equal(label("Graphite").y < label("Unit").y, true)
+			app:resize(320, 844)
+			app:assert_layout_clean()
+			app:phone()
+		else
+			t.equal(label("Download").x > label("Stock").x, true)
+		end
+		app:take_events()
+		local row = send(app, "Pencil")
+		t.equal(row.action.submit.button, 8)
+		t.equal(row.action.submit.page, 1)
+	end)
+
 	t.screen("client_agent_apps " .. mode .. " navigates and submits the visible form", function(app)
 		app:desktop()
 		app:open("client-inbox")

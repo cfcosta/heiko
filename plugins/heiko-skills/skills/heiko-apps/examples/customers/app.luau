@@ -40,8 +40,9 @@ function app.update(data, action, args, fields)
 		local _, index = customers.find(data, data.editor.id)
 		table.remove(data.records, index)
 		data.editor = nil
-	elseif action == "find" or action == "clear" then
-		data.query = if action == "find" then fields.query else ""
+	elseif action == "stage" or action == "find" or action == "clear" then
+		if action == "stage" then data.stage = args.stage end
+		data.query = if action == "clear" then "" else fields.query
 		data.offsets.Customers = 0
 	elseif action == "page" then
 		data.offsets[args.key] = args.offset

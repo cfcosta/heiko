@@ -71,6 +71,7 @@ function customers.save(data, fields)
 		data.nextId += 1
 		table.insert(data.records, 1, record)
 		data.query = ""
+		data.stage = nil
 		data.offsets.Customers = 0
 	end
 end
@@ -81,11 +82,14 @@ end
 
 function customers.query(data, today)
 	local matches, due = {}, {}
+	local needle = string.lower(data.query)
 	local pipeline, open = {}, 0
 	for _, stage in customers.stages do pipeline[stage] = { entries = {}, total = 0 } end
 	for _, record in data.records do
 		local text = string.lower(record.company .. " " .. record.contact .. " " .. record.stage)
-		if string.find(text, string.lower(data.query), 1, true) then table.insert(matches, record) end
+		if (not data.stage or record.stage == data.stage) and string.find(text, needle, 1, true) then
+			table.insert(matches, record)
+		end
 		if customers.due(record, today) then table.insert(due, record) end
 		local group = pipeline[record.stage]
 		table.insert(group.entries, record)
@@ -150,38 +154,48 @@ function customers.slice(data, key, records, size)
 end
 
 function customers.list(data, records, today, total)
-	local actions = { ui.button("Add customer", "new", {}, "primary") }
+	local actions = {}
+	local filtered = data.stage ~= nil or data.query ~= ""
+	if #records > 0 then
+		table.insert(actions, ui.csv(if filtered then "Export matches" else "Export CSV", "customers"))
+	end
+	table.insert(actions, ui.button("Add customer", "new", {}, "primary"))
 	local toolbar = {
 		ui.input("query", { initial = data.query, placeholder = "Company, contact or stage" }),
 		ui.button("Find", "find"),
 	}
-	if data.query ~= "" then table.insert(toolbar, ui.button("Show all", "clear", {}, "ghost")) end
+	if data.query ~= "" then table.insert(toolbar, ui.button("Clear", "clear", {}, "ghost")) end
 	local summary = tostring(#data.records) .. (if #data.records == 1 then " customer" else " customers")
-	local items = {
-		ui.row({ ui.heading(summary), ui.badge(customers.money(total) .. " open"), ui.row(actions) }),
-	}
+	local detail = if filtered then #records .. " matching" else customers.money(total) .. " open"
+	local items = { ui.row({ ui.heading(summary), ui.badge(detail), ui.row(actions) }) }
 	if #data.records == 0 then
 		table.insert(items, ui.text("Add a customer to track a deal and set your first follow-up."))
 		return ui.stack(items)
 	end
 	table.insert(items, ui.row(toolbar))
+	local function filter(stage)
+		return ui.button(stage or "All", "stage", { stage = stage }, if stage == data.stage then "plain" else "ghost")
+	end
+	local stages = { filter(nil) }
+	for _, stage in customers.stages do table.insert(stages, filter(stage)) end
+	table.insert(items, ui.row(stages))
 	local rows, pager = customers.slice(data, "Customers", records, 8)
 	local cells = {}
 	for _, record in rows do
+		local when = if record.date == "" then "—"
+			elseif record.date == today then ui.badge("Today", true)
+			elseif record.date < today then ui.badge("Overdue", true)
+			else record.date
 		table.insert(cells, {
-			customers.open(record, "Customers"),
-			record.contact,
+			ui.stack({ customers.open(record, "Customers"), ui.text(record.contact) }),
 			ui.badge(record.stage),
 			customers.money(record.value),
-			if customers.due(record, today) then ui.badge(record.date, true) else record.date,
+			when,
 		})
 	end
 	table.insert(items, if #rows == 0 then ui.text("No matching customers.") else
-		ui.table({ "Company", "Contact", "Stage", "Value", "Follow-up" }, cells))
+		ui.table({ "Company", "Stage", "Value", "Follow-up" }, cells))
 	if pager then table.insert(items, pager) end
-	if #records > 0 then
-		table.insert(items, ui.csv(if data.query == "" then "Export CSV" else "Export matches", "customers"))
-	end
 	return ui.stack(items)
 end
 
