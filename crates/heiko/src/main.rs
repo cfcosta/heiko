@@ -1377,14 +1377,25 @@ fn main() {
         match heiko::load_built_in_plugins().and_then(|()| Host::new(config)) {
             Ok((host, wiring)) => {
                 let catalog = host.catalog_now();
-                let signed_in = host.signed_in();
+                let mut state =
+                    build_live_state(&args, Some(catalog), host.signed_in());
+                if let Some(directory) = host
+                    .host_cx()
+                    .services
+                    .get::<Arc<dyn heiko_ui_plugin::agents::Directory>>()
+                    .cloned()
+                {
+                    state.set_agent_folder_resolver(Arc::new(move |agent| {
+                        directory.workspace(agent)
+                    }));
+                }
                 let (host, channels) = host.drive(wiring);
                 install_live_bridge(LiveBridge::start(
                     host,
                     channels,
                     instance_lock,
                 ));
-                build_live_state(&args, Some(catalog), signed_in)
+                state
             }
             Err(error) => {
                 eprintln!("heiko-rune: cannot start agents: {error:#}");
@@ -1932,6 +1943,78 @@ mod tests {
             ..Args::default()
         };
         assert!(build_demo_state(&unknown).is_err());
+    }
+
+    #[test]
+    fn only_local_agent_settings_can_open_the_workspace_folder() {
+        use heiko_ui_plugin::client_surface::canonical_digest;
+        use heiko_ui_state::plugins::registry;
+        use serde_json::json;
+
+        heiko::install();
+        let agent = heiko_agents::AgentId::allocate();
+        let mut catalog = Catalog::default();
+        let overview: heiko_agents::Overview = serde_json::from_value(json!({
+            "agents": [{
+                "id":agent, "name":"milo", "purpose":"Plan the week",
+                "status":{"state":"waiting"}, "versions":[], "triggers":[],
+                "used_today":0, "grant":{"since":0,"tokens":0}, "queued":0
+            }]
+        }))
+        .unwrap();
+        catalog.plugin_data.insert(
+            heiko_agents::NAME.into(),
+            heiko_ui_plugin::PluginValue::typed(overview),
+        );
+        let mut state = build_live_state(&Args::default(), Some(catalog), true);
+        install_default_root(&mut state);
+        state.navigate_workspace(Route::Plugin {
+            plugin: heiko_agents::NAME.into(),
+            page: "settings".into(),
+            params: [("agent".to_owned(), agent.to_string())].into(),
+        });
+        let (tx, rx) = std_mpsc::channel();
+        state.set_agent_folder_resolver(Arc::new(move |id| {
+            tx.send(id).unwrap();
+            Some(PathBuf::from("/workspaces/milo"))
+        }));
+        let mut runner = RuneScreenRunner::new(state, DESKTOP_SIZE);
+        let button = |runner: &RuneScreenRunner| {
+            runner
+                .elements()
+                .into_iter()
+                .find(|el| {
+                    !el.exiting
+                        && el.role == "button"
+                        && el.label.as_deref() == Some("Open workspace folder")
+                })
+                .and_then(|el| el.key)
+        };
+        assert!(rx.try_recv().is_err(), "rendering must not access disk");
+        let key = button(&runner).unwrap();
+        runner.click(&key).unwrap();
+        assert_eq!(rx.try_recv().unwrap(), agent);
+        assert_eq!(
+            runner.state_mut().take_desktop_actions(),
+            [DesktopAction::OpenPath(PathBuf::from("/workspaces/milo"))]
+        );
+        let replay = |state: &mut RuneShellState, id| {
+            registry().dispatch_client_surface(
+                "agent_open_folder",
+                &json!({"token":canonical_digest(id)}),
+                state,
+            );
+            assert!(state.take_desktop_actions().is_empty());
+            assert!(rx.try_recv().is_err());
+        };
+        replay(runner.state_mut(), heiko_agents::AgentId::allocate());
+        runner.resize(PHONE_SIZE.0, PHONE_SIZE.1);
+        assert!(button(&runner).is_none());
+        replay(runner.state_mut(), agent);
+        runner.state_mut().use_remote_shell();
+        runner.resize(DESKTOP_SIZE.0, DESKTOP_SIZE.1);
+        assert!(button(&runner).is_none());
+        replay(runner.state_mut(), agent);
     }
 
     #[test]

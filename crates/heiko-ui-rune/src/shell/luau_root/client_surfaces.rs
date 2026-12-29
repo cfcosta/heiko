@@ -248,9 +248,29 @@ impl ClientSurfaceHost for RuneShellState {
             && !cfg!(any(target_os = "android", target_os = "ios"))
             && self.mode.is_desktop()
     }
+
+    fn agent_folder_available(&self) -> bool {
+        self.agent_folder.is_some()
+            && !self.is_compact()
+            && super::plugin_helpers::is_desktop_local(self, true)
+    }
 }
 
 impl ClientActionHost for RuneShellState {
+    fn open_agent_folder(
+        &mut self,
+        agent: heiko_ui_plugin::agents::AgentId,
+    ) -> bool {
+        if self.agent_folder_available()
+            && let Some(resolve) = &self.agent_folder
+            && let Some(folder) = resolve(agent)
+        {
+            self.push_desktop_action(crate::DesktopAction::OpenPath(folder));
+            return true;
+        }
+        false
+    }
+
     fn toggle_card(&mut self, run_id: &RunId, call_id: &str) {
         self.toggle_card(&run_id.0, call_id);
     }

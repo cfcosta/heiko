@@ -43,6 +43,17 @@ local function render(
 	children: { [string]: heiko.Piece }
 ): heiko.Piece
 	local items: { heiko.Piece } = {}
+	if data.folder then
+		table.insert(items, kit.button(
+			"Open workspace folder",
+			{ kind = "agent_open_folder", token = data.folder },
+			"agent-open-folder",
+			"secondary"
+		))
+		if data.folder_error then
+			table.insert(items, kit.caption(data.folder_error, "bad"))
+		end
+	end
 	local creation = data.creation
 	if creation then
 		if creation.pending then

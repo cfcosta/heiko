@@ -53,6 +53,7 @@ struct Row {
 }
 
 const CREATE: &str = "registration";
+const FOLDER_ERROR: &str = "workspace_folder_error";
 
 /// Registration lives in this window. Only the submitted action crosses
 /// the bridge. A reply belongs to its own request even after navigation.
@@ -311,6 +312,16 @@ impl ClientSurface for AgentSettingsSurface {
             "rows":page.rows,
         });
         let mut slots = Vec::new();
+        if let Target::Agent(id) = &page.target
+            && host.agent_folder_available()
+        {
+            view["folder"] = json!(digest(id));
+            if host.local_ui::<Option<AgentId>>(NAME, FOLDER_ERROR) == Some(*id)
+            {
+                view["folder_error"] =
+                    json!("The workspace folder is unavailable.");
+            }
+        }
         if let Target::New(form) = page.target {
             let mut creation = json!({});
             if matches!(form.phase, Phase::Submitting { .. }) {
@@ -361,6 +372,7 @@ impl ClientSurface for AgentSettingsSurface {
         if !matches!(
             kind,
             "agent_settings_select"
+                | "agent_open_folder"
                 | "agent_create"
                 | "agent_server_toggle"
                 | "agent_creation_options"
@@ -375,7 +387,18 @@ impl ClientSurface for AgentSettingsSurface {
         {
             return true;
         }
-        if kind == "agent_settings_select" {
+        if kind == "agent_open_folder" {
+            if let Target::Agent(id) = page.target
+                && host.agent_folder_available()
+                && payload["token"] == digest(id)
+            {
+                if host.open_agent_folder(id) {
+                    host.local_ui_remove(NAME, FOLDER_ERROR);
+                } else {
+                    host.save_local_ui(NAME, FOLDER_ERROR, &id);
+                }
+            }
+        } else if kind == "agent_settings_select" {
             if let Some(id) = str_field(payload, "choice_id") {
                 page.apply(id, host);
             }

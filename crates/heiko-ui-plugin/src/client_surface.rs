@@ -324,6 +324,9 @@ pub trait ClientSurfaceHost {
     fn manage_available(&self) -> bool {
         false
     }
+    fn agent_folder_available(&self) -> bool {
+        false
+    }
 }
 
 /// A local save request. Only the platform picker supplies a destination.
@@ -360,6 +363,10 @@ pub trait ClientActionHost: ClientSurfaceHost {
     fn navigate_run(&mut self, run_id: RunId);
     /// Open a newly created workspace once its owner reaches the catalog.
     fn navigate_owner(&mut self, _owner: OwnerId) {}
+    /// Only the local desktop can resolve a registered agent to a folder.
+    fn open_agent_folder(&mut self, _agent: crate::agents::AgentId) -> bool {
+        false
+    }
     fn navigate_plugin(
         &mut self,
         plugin: &str,

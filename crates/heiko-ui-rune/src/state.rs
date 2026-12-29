@@ -5,6 +5,11 @@ mod commands;
 pub(crate) mod submission;
 use submission::{PendingSaves, Save};
 type ComposerSave = Save<heiko_crdt::egwalker::DraftSlot>;
+type AgentFolder = Arc<
+    dyn Fn(heiko_ui_plugin::agents::AgentId) -> Option<std::path::PathBuf>
+        + Send
+        + Sync,
+>;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -209,6 +214,7 @@ pub struct RuneShellState {
     pub(crate) issue_edits: issue_editor::Saves,
 
     pub desktop_actions: Vec<DesktopAction>,
+    pub(crate) agent_folder: Option<AgentFolder>,
     /// Strings requested to copy to the system clipboard (`Request::Copy`).
     pub pending_clipboard: Vec<String>,
     pub(crate) documents: crate::documents::Documents,
@@ -346,6 +352,7 @@ impl RuneShellState {
             notice_saves: Default::default(),
             cancellations: Default::default(),
             desktop_actions: Vec::new(),
+            agent_folder: None,
             pending_clipboard: Vec::new(),
             documents: Default::default(),
             window_size: (viewport_width, 900.0),
@@ -902,6 +909,11 @@ impl RuneShellState {
             events.extend(fetches.drain(..).map(plugin_fetch_event));
         }
         events
+    }
+
+    /// Installed only by a desktop attached to its own live host.
+    pub fn set_agent_folder_resolver(&mut self, resolve: AgentFolder) {
+        self.agent_folder = Some(resolve);
     }
 
     /// Queues a host-local [`DesktopAction`] (e.g. open URL, editor, or terminal).
