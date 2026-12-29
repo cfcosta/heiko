@@ -36,9 +36,6 @@ scan.HEADING = "# Skills"
 -- for one by name.
 scan.PRINCIPLE = "principle-"
 
--- The tool's name, as the model calls it.
-scan.TOOL = "skill"
-
 -- `text` on one line, its runs of white space one space, cut to
 -- `DESCRIPTION_LIMIT` characters and an ellipsis after them.
 function scan.one_line(text)
@@ -230,12 +227,7 @@ function scan.section(skills, budget_chars)
 	end
 	local budget = budget_chars or scan.SECTION_BUDGET_CHARS
 	local text = scan.HEADING
-		.. "\n\n"
-		.. "Read a skill's `"
-		.. scan.SKILL_FILE
-		.. "` on demand (or call `"
-		.. scan.TOOL
-		.. "`), and prune its exchange with the `context` tool when no longer needed. A message starting with `/name` asks for that skill.\n"
+		.. "\n\nLoad a matching skill with `skill` by name. For a Markdown reference, pass its relative path as `reference` with the same name. A message starting with `/name` asks for that skill.\n"
 	local included = 0
 	local omitted = {}
 	local overflowed = false
@@ -244,8 +236,7 @@ function scan.section(skills, budget_chars)
 			table.insert(omitted, skill.name)
 			return
 		end
-		local path = skill.dir and (skill.dir .. "/" .. scan.SKILL_FILE) or scan.SKILL_FILE
-		local candidate = text .. "\n- " .. skill.name .. " (" .. path .. "): " .. skill.description
+		local candidate = text .. "\n- " .. skill.name .. ": " .. skill.description
 		if included > 0 and #candidate > budget then
 			overflowed = true
 			table.insert(omitted, skill.name)
@@ -254,8 +245,7 @@ function scan.section(skills, budget_chars)
 			included += 1
 		end
 	end
-	-- List the person's own skills before built-ins so user skills are never
-	-- crowded out by the section budget.
+	-- The owner's skills get first choice of space in the prompt.
 	for _, skill in ipairs(skills.found) do
 		if not skill.builtin then
 			add(skill)
@@ -269,9 +259,7 @@ function scan.section(skills, budget_chars)
 	if #omitted > 0 then
 		table.sort(omitted)
 		text = heiko.text.trim_end(text)
-			.. "\n\nAlso available (call `"
-			.. scan.TOOL
-			.. "` by name or search the skills directory): "
+			.. "\n\nAlso available (use `search_skills` for details): "
 			.. table.concat(omitted, ", ")
 			.. "."
 	end

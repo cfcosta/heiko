@@ -19,10 +19,8 @@ t.loop("the model loads a listed skill", {
 	-- The instructions list both, and keep the skills' own text out.
 	local instructions = run.requests[1].instructions
 	t.contains(instructions, "# Skills", instructions)
-	t.contains(instructions, "- code-review (")
-	t.contains(instructions, "/skills/code-review/SKILL.md): Reviews the diff")
-	t.contains(instructions, "- release-notes (")
-	t.contains(instructions, "/skills/release-notes/SKILL.md): Writes release notes between two tags")
+	t.contains(instructions, "- code-review: Reviews the diff")
+	t.contains(instructions, "- release-notes: Writes release notes between two tags")
 	t.equal(string.find(instructions, "Group the commits", 1, true), nil)
 	-- The call gives its instructions, without the frontmatter, and its
 	-- folder, for the files it names.
@@ -31,7 +29,7 @@ t.loop("the model loads a listed skill", {
 	t.equal(result.error, false, result.text)
 	t.contains(result.text, "Group the commits by kind.")
 	t.equal(string.find(result.text, "description:", 1, true), nil)
-	t.contains(result.text, "/skills/release-notes\n\n", result.text)
+	t.contains(result.text, "/skills/release-notes)\n\n", result.text)
 end)
 
 t.loop("an unknown skill names the ones there are", {

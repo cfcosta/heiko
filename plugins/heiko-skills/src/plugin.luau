@@ -1,19 +1,12 @@
 -- heiko-skills: instructions the agent loads when a task calls for them.
--- A skill is a folder in the current owner's skills folder
--- holding a `SKILL.md`: YAML frontmatter with a `name` and a
--- `description`, then the instructions. A run's instructions list each
--- skill by name and description; the model loads one with the `skill`
--- tool when a task fits it, and reads or runs the folder's other files
--- with the usual tools. heiko ships skills of its own, in this package and
--- those other plugins put in heiko's data folder; a skill of the owner's
--- with the same name is offered instead.
+-- The host provides the current owner’s skills and the shared library.
+-- A local skill shadows the entire bundled folder, including references.
 local heiko = require("heiko")
 local ui = heiko.ui
 local cmd = heiko.cmd
 local scan = require("scan")
 
--- What the model reads of the tool.
-local DESCRIPTION = "Loads a skill: its instructions, from its SKILL.md, and the folder its other files are in. Load one when a task fits its description in the instructions' list, before starting."
+local DESCRIPTION = "Load a listed skill by name before using it. For a Markdown file it names under references/, call again with the same name and the relative reference path."
 
 -- The host selects the owner's folder before the scan.
 local OWNED = "skills"
@@ -155,6 +148,28 @@ local function listed_skill(model, name)
 	return skill
 end
 
+local function instructions(args, model)
+	local name = args.name
+	local dir = listed_skill(model, name).dir
+	local reference = heiko.values.opt(args.reference)
+	local title, body
+	if reference then
+		local file = reference:match("^references/([%w_/-]+%.md)$")
+		if not file or string.find(reference, "//", 1, true) then
+			error("Use a Markdown path such as references/guide.md", 0)
+		end
+		body = heiko.await(cmd.files.read(dir .. "/references/" .. file))
+		title = name .. " · " .. reference
+	else
+		local file = dir .. "/" .. scan.SKILL_FILE
+		local front = heiko.await(cmd.files.frontmatter(file))
+		body = heiko.values.opt(front.body) or heiko.await(cmd.files.read(file))
+		title = "Skill " .. name .. " (" .. dir .. ")"
+	end
+	local text = heiko.text.trim(body)
+	return heiko.reply(title .. "\n\n" .. text, { name = name, reference = reference, instructions = text })
+end
+
 -- Give Codemode a copy it can adapt without needing a checkout.
 local function example(args, model)
 	local skill = listed_skill(model, args.name)
@@ -226,41 +241,37 @@ return heiko.plugin({
 	end,
 
 	tools = {
-		[scan.TOOL] = {
+		skill = {
 			kind = "look",
 			description = DESCRIPTION,
 			parameters = {
 				type = "object",
 				properties = {
-					name = { type = "string", description = "The skill's name, as the list gives it." },
+					name = { type = "string", description = "The listed skill name." },
+					reference = { type = "string", description = "Optional Markdown path such as references/guide.md." },
 				},
 				required = { "name" },
 				additionalProperties = false,
 			},
+			output_schema = {
+				type = "object",
+				properties = {
+					name = { type = "string" },
+					reference = { type = "string" },
+					instructions = { type = "string" },
+				},
+				required = { "name", "instructions" },
+				additionalProperties = false,
+			},
 			subject = "name",
-			-- A listed skill's instructions, as its SKILL.md has them now.
-			call = function(args, model)
-				local name = args.name
-				local skill = listed_skill(model, name)
-				local file = skill.dir .. "/" .. scan.SKILL_FILE
-				local front = heiko.await(cmd.files.frontmatter(file))
-				local body = heiko.values.opt(front.body)
-				if body == nil then
-					body = heiko.await(cmd.files.read(file))
-				end
-				local instructions = heiko.text.trim(body)
-				return heiko.reply(
-					"Skill " .. name .. ". Its folder, where the files it names are: " .. skill.dir .. "\n\n" .. instructions,
-					{ name = name, instructions = instructions }
-				)
-			end,
+			call = instructions,
 			-- Which skill, and how long it is; a click opens what the model
 			-- read: its instructions as written.
 			step = function(input)
 				local loaded = input.result
 				local lines = #heiko.text.lines(loaded.instructions or "")
 				return {
-					subject = loaded.name,
+					subject = if loaded.reference then loaded.name .. " · " .. loaded.reference else loaded.name,
 					receipt = { ui.receipt.count(lines, "line") },
 					body = ui.form.code("markdown", loaded.instructions),
 				}

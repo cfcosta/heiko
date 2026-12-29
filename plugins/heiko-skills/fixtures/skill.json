@@ -15,7 +15,7 @@
     ],
     "subject": "release-notes"
   },
-  "text": "Skill release-notes. Its folder, where the files it names are: ~/.agents/skills/release-notes\n\nRun scripts/commits.sh with the two tags, group what it lists, and lead with what users will notice.",
+  "text": "Skill release-notes (~/.agents/skills/release-notes)\n\nRun scripts/commits.sh with the two tags, group what it lists, and lead with what users will notice.",
   "value": {
     "instructions": "Run scripts/commits.sh with the two tags, group what it lists, and lead with what users will notice.",
     "name": "release-notes"

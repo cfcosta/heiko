@@ -1909,6 +1909,54 @@ fn a_learned_skill_survives_sessions_and_is_private_to_its_owner() {
 
 #[cfg(unix)]
 #[test]
+fn a_skill_can_load_a_reference_in_codemode_without_a_checkout() {
+    use std::{fs, os::unix::fs::symlink};
+    let f = Fixture::with(QUIET);
+    block_on_io(common::register(
+        &f.agents,
+        "peer",
+        QUIET,
+        Settings::default(),
+    ));
+    let home = f.agents.roster().home(f.id()).unwrap();
+    let dir = home.join("skills/triage");
+    let refs = dir.join("references");
+    fs::create_dir_all(&refs).unwrap();
+    fs::write(
+        dir.join("SKILL.md"),
+        "---\ndescription: Check incidents\n---\nUse the escalation guide.",
+    )
+    .unwrap();
+    fs::write(refs.join("guide.md"), "Escalate urgent reports.").unwrap();
+    symlink(dir.join("SKILL.md"), refs.join("escape.md")).unwrap();
+    let response: Value = script(
+        &f,
+        "greet",
+        r#"
+        local private = tools.skill({name="triage", reference="references/guide.md"})
+        local public = tools.skill({name="humanizer", reference="references/patterns.md"})
+        return { private.instructions, string.match(public.instructions, "^[^\n]+") }
+    "#,
+    );
+    assert_eq!(
+        response,
+        json!(["Escalate urgent reports.", "# Pattern catalogue"])
+    );
+    let read = |owner, reference| {
+        call_as(
+            &f,
+            owner,
+            "skill",
+            json!({"name":"triage","reference":reference}),
+        )
+    };
+    assert!(read("peer", "references/guide.md").is_err());
+    assert!(read("greet", "references/escape.md").is_err());
+    assert!(read("greet", "references/../SKILL.md").is_err());
+}
+
+#[cfg(unix)]
+#[test]
 fn workspace_context_survives_restart_and_only_appears_on_its_owners_page() {
     use heiko_luau_plugins::names::MEMORY;
     use heiko_ui_plugin::{OwnerId, Scope};

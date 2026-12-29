@@ -20,13 +20,13 @@ end
 t.case("a run lists the skills and loads one by name", function()
 	local r = run()
 	local plan = r:start({})
-	t.contains(plan.instructions, "- principle-small (/shipped/principle-small/SKILL.md): Keep it small")
-	t.contains(plan.instructions, "- release-notes (/mine/release-notes/SKILL.md): Writes release notes")
+	t.contains(plan.instructions, "- principle-small: Keep it small")
+	t.contains(plan.instructions, "- release-notes: Writes release notes")
 	t.equal(string.find(plan.instructions, "## Principles", 1, true), nil)
 	local text, loaded = r:tool("skill", { name = "release-notes" }, "c1")
 	t.equal(
 		text,
-		"Skill release-notes. Its folder, where the files it names are: /mine/release-notes\n\nGroup the commits by kind."
+		"Skill release-notes (/mine/release-notes)\n\nGroup the commits by kind."
 	)
 	local ok, why = pcall(r.tool, r, "skill", { name = "nope" })
 	t.equal(ok, false)
@@ -72,6 +72,30 @@ t.case("each skill but the principles is a command that sends its name", functio
 	t.equal(r.interfaces[#r.interfaces], { action = "send", args = { text = "/release-notes since v1" } })
 	r:action("/release-notes", { text = "" })
 	t.equal(r.interfaces[#r.interfaces], { action = "send", args = { text = "/release-notes" } })
+end)
+
+t.case("references stay under the listed skill and respect overrides", function()
+	local files = table.clone(FILES)
+	local ref = "references/format/README.md"
+	files["/mine/release-notes/" .. ref] = "# Local format"
+	files["/shipped/release-notes/SKILL.md"] = "---\ndescription: Fallback\n---\nShipped"
+	files["/shipped/release-notes/" .. ref] = "Overridden"
+	files["/shipped/release-notes/references/other.md"] = "Hidden by override"
+	files["/mine/release-notes/references/build.sh"] = "Not a reference"
+	local r = t.run({ files = files, roots = ROOTS })
+	r:start({})
+	local function read(reference)
+		return r:tool("skill", { name = "release-notes", reference = reference })
+	end
+	local text, loaded = read(ref)
+	t.contains(text, ref)
+	t.equal(loaded, { name = "release-notes", reference = ref, instructions = "# Local format" })
+	for _, path in {
+		"references/other.md", "references/../SKILL.md", "references//format/README.md",
+		"/mine/release-notes/SKILL.md", "SKILL.md", "references/build.sh", "",
+	} do
+		t.equal(pcall(read, path), false, path)
+	end
 end)
 
 t.case("examples only copy modules and tests from a listed skill", function()
