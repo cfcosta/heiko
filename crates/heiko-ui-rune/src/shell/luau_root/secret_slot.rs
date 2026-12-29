@@ -92,9 +92,7 @@ pub(crate) fn submit_plugin(
     match KeyValue::parse(&raw) {
         Ok(value) => submit(state, Edit::Plugin { key, value }),
         Err(error) => {
-            state
-                .key_saves
-                .insert(target, Save::failed(&error.to_string(), ()));
+            state.key_saves.insert(target, Save::failed(error, ()));
         }
     }
 }
