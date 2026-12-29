@@ -52,6 +52,10 @@ local function render(
 		))
 		if data.folder_error then
 			table.insert(items, kit.caption(data.folder_error, "bad"))
+		else
+			table.insert(items, kit.caption(
+				"Copy workspace contents here with agent.luau at the top level. Ask the agent to test and publish your changes."
+			))
 		end
 	end
 	local creation = data.creation

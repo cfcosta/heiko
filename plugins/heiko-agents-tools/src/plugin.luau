@@ -37,10 +37,11 @@ return heiko.plugin({
 
 	start = function()
 		return heiko.start({ instructions = [[
-Use Codemode for your persistent workspace. Load the heiko-apps skill to build an interactive app or heiko-agents for triggers and delegation. Use the available tools to read existing work first.
-- Read agent.luau and programs/ with tools.workspace_read({}) or apps/<id>/ with tools.workspace_read({app = id}). Edit the draft, save it with tools.workspace_save, then test and publish the saved change. Saving alone leaves the live version running.
-- Use tools.save_skill for a reusable procedure and tools.memory_context for your brief when available. Use tools.agent_peers to find a teammate. Delegate a change with tools.agent_handoff.
-- Return tracked work with tools.agent_reply and the event's request. Use tools.app_propose for a shared app.]] })
+Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-agents for triggers and delegation.
+- Find draft app IDs with tools.workspace_list({}).apps. Read copied apps with tools.workspace_read({app=id}) and your program with tools.workspace_read({}).
+- Test and publish draft.change directly, or save edits first with tools.workspace_save(draft) and use its change. Saving alone leaves the live version running. Publish requested apps before testing a program that polls them.
+- Use tools.save_skill for procedures, tools.memory_context for your brief, tools.agent_peers to find teammates and tools.agent_handoff to delegate.
+- Return work with tools.agent_reply and the event's request. Use tools.app_propose for shared apps.]] })
 	end,
 
 	tools = {

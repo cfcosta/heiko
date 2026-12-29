@@ -2,10 +2,51 @@
 
 use std::fs;
 
-use heiko_testing::block_on_io;
+use heiko_luau_plugins::packages;
+use heiko_testing::{block_on_io, files::copy_dir_all};
 use serde_json::{Value, json};
 
 use super::{Fixture, QUIET, call_as, script};
+
+#[test]
+fn a_new_agent_discovers_and_publishes_a_copied_workspace() {
+    let f = Fixture::with(QUIET);
+    let owner = block_on_io(f.agents.roster().create(
+        "milo".to_owned().try_into().unwrap(),
+        "Track follow-ups".to_owned().try_into().unwrap(),
+        [].into(),
+        Default::default(),
+    ))
+    .unwrap();
+    let root = f._home.path().join("state/workspaces/milo");
+    let skills = packages::find().unwrap().join("heiko-skills/skills");
+    copy_dir_all(&skills.join("heiko-agents/examples/due-follow-ups"), &root);
+    copy_dir_all(
+        &skills.join("heiko-apps/examples/customers"),
+        &root.join("apps/customers"),
+    );
+
+    let target: heiko_agents::apps::Target = script(
+        &f,
+        owner.name.as_str(),
+        r#"
+        assert(#tools.app_list({}) == 0)
+        local ids = tools.workspace_list({}).apps
+        assert(#ids == 1)
+        local app = tools.workspace_read({app=ids[1]}).change
+        local program = tools.workspace_read({}).change
+        assert(#tools.app_test(app).tests > 0)
+        local published = tools.app_publish(app)
+        assert(#tools.program_test(program).tests > 0)
+        assert(tools.program_publish(program).installed)
+        return published.target
+    "#,
+    );
+    let overview = block_on_io(f.restarted().overview());
+    let milo = overview.owner(owner.id.scope()).unwrap();
+    assert_eq!(milo.apps[0].target, target);
+    assert!(milo.triggers.iter().any(|t| t.name == "followup"));
+}
 
 #[test]
 fn workspace_drafts_are_real_files_but_activation_is_explicit() {
