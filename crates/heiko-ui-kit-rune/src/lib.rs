@@ -4,7 +4,6 @@
 //! colors, typography, icons, and flat-printed components.
 
 pub mod assets;
-pub mod components;
 pub mod diff;
 pub mod pieces;
 pub mod qr;

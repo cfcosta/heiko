@@ -3,23 +3,7 @@
 //! Each builder takes plain data and a [`Theme`] and returns a Rune [`El`].
 //! Callers attach keys, press handlers, and layout placement.
 
-use std::ops::Range;
-
-pub use heiko_ui_data::diff::DiffKind;
-use rune::{
-    Color,
-    Cursor,
-    Cycle,
-    El,
-    LoopSpec,
-    Span,
-    col,
-    el,
-    rich,
-    row,
-    spacer,
-    text,
-};
+use rune::{Color, Cursor, Cycle, El, LoopSpec, col, el, row, spacer, text};
 
 use crate::{
     assets::{Icon, State, icon, working_comet_icon, working_track_icon},
@@ -28,13 +12,11 @@ use crate::{
         Theme,
         ToolKind,
         Type,
-        Weight,
         radius,
         shadow_ring,
         size,
         sp,
         text_style,
-        text_style_weighted,
     },
 };
 
@@ -96,41 +78,7 @@ pub fn btn_with(
     disabled: bool,
     t: &Theme,
 ) -> El {
-    button(
-        leading,
-        label.into(),
-        trailing,
-        kind,
-        sz,
-        Caption::Single { disabled },
-        t,
-    )
-}
-
-pub fn btn_wrapping(
-    label: impl Into<String>,
-    kind: BtnKind,
-    sz: BtnSize,
-    t: &Theme,
-) -> El {
-    button(None, label.into(), None, kind, sz, Caption::Wrapping, t)
-}
-
-enum Caption {
-    Single { disabled: bool },
-    Wrapping,
-}
-
-fn button(
-    leading: Option<El>,
-    label: String,
-    trailing: Option<El>,
-    kind: BtnKind,
-    sz: BtnSize,
-    caption: Caption,
-    t: &Theme,
-) -> El {
-    let disabled = matches!(caption, Caption::Single { disabled: true });
+    let label = label.into();
     let primary = kind == BtnKind::Primary;
     let style = match sz {
         BtnSize::Small => text_style(Type::LABEL),
@@ -203,15 +151,7 @@ fn button(
         button = button.child(lead);
     }
     let label = text(label).font(style).color(ink);
-    button = match caption {
-        Caption::Single { .. } => button.child(label),
-        Caption::Wrapping => button
-            .h_fit()
-            .min_h(height)
-            .min_w(0.)
-            .py(sp(1.0))
-            .child(label.wrap_anywhere().shrink()),
-    };
+    button = button.child(label);
     if let Some(trail) = trailing {
         button = button.child(trail);
     }
@@ -255,21 +195,7 @@ fn pill_label(label: impl Into<String>, ty: Type, t: &Theme) -> El {
         .shrink()
 }
 
-/// A word in a crisp outline: a column, kind of note, or filter.
-pub fn pill(label: impl Into<String>, t: &Theme) -> El {
-    pill_frame(t).child(pill_label(label, Type::LABEL, t))
-}
-
-/// A [`pill`] with a status icon before its label.
-pub fn state_pill(state: El, label: impl Into<String>, t: &Theme) -> El {
-    pill_frame(t).gap(sp(1.0)).child(state).child(pill_label(
-        label,
-        Type::LABEL,
-        t,
-    ))
-}
-
-/// A [`pill`] set in monospace: a priority or code token.
+/// A pill set in monospace: a priority or code token.
 pub fn mono_pill(label: impl Into<String>, t: &Theme) -> El {
     pill_frame(t).child(pill_label(label, Type::LABEL.mono(), t))
 }
@@ -317,18 +243,6 @@ pub fn avatar(letter: impl Into<String>, t: &Theme) -> El {
                 .font(text_style(Type::INITIAL))
                 .color(t.roles.on_primary),
         )
-}
-
-/// Small status dot in `color` (e.g. violet attention, red conflict, or dirty mark).
-pub fn status_dot(color: Color, _t: &Theme) -> El {
-    el().size(size::DOT, size::DOT)
-        .radius(radius::DOT)
-        .fill(color)
-}
-
-/// Small violet dot indicating something waits on the user.
-pub fn attention_dot(t: &Theme) -> El {
-    status_dot(t.accent_text, t)
 }
 
 // ── Status icons ──────────────────────────────────────────────────────────────
@@ -416,23 +330,6 @@ pub fn status_icon_in(state: State, c: Color) -> El {
     }
 }
 
-/// A status icon paired with a non-zero count.
-pub fn state_count(state: State, count: usize, t: &Theme) -> El {
-    let mut r = row()
-        .center_y()
-        .gap(sp(1.75))
-        .min_h(size::STATE)
-        .child(status_icon(state, t));
-    if count > 0 {
-        r = r.child(
-            text(count.to_string())
-                .font(text_style(Type::NUM))
-                .color(t.text),
-        );
-    }
-    r
-}
-
 // ── Feed & tool rows ──────────────────────────────────────────────────────────
 
 /// How far a card hangs in from the feed's vertical spine.
@@ -516,21 +413,6 @@ pub fn feed_line(from_top: bool, t: &Theme) -> El {
         .fill(t.border_strong)
 }
 
-/// A turn of the chat: rows, prose, and cards over a vertical spine line.
-pub fn feed(children: Vec<El>, t: &Theme) -> El {
-    col()
-        .min_w(0.0)
-        .w_full()
-        .gap(sp(3.5))
-        .child(feed_line(false, t))
-        .children(children)
-}
-
-/// Consecutive feed rows with nothing said between them.
-pub fn feed_rows(rows: Vec<El>) -> El {
-    col().min_w(0.0).w_full().children(rows)
-}
-
 /// A row of the feed holding an icon box on the spine, body, and right receipt.
 pub fn feed_row_of(glyph: El, body: El, receipt: Option<El>, t: &Theme) -> El {
     let mut r = row()
@@ -609,307 +491,6 @@ pub fn feed_said(said: El, compact: bool, _t: &Theme) -> El {
         size::FEED_INDENT
     };
     col().min_w(0.0).ml(indent).child(said)
-}
-
-/// Indented container under a feed row.
-pub fn feed_under(hang: Hang) -> El {
-    col().min_w(0.0).ml(hang.left())
-}
-
-/// Open tool call card hanging from the spine. `refused` uses pink/red framing.
-pub fn feed_card(refused: bool, hang: Hang, t: &Theme) -> El {
-    let mut card = col()
-        .min_w(0.0)
-        .ml(hang.left())
-        .radius(radius::BOX)
-        .clip_rounded(radius::BOX);
-    if !hang.flush() {
-        card = card.mt(sp(0.5)).mb(sp(1.0));
-    }
-    if refused {
-        card.fill(t.red_soft).border(1.0, t.red_border)
-    } else {
-        card.fill(t.card).border(1.0, t.border_strong)
-    }
-}
-
-/// A file header row inside a card, with optional right-aligned receipt.
-pub fn file_head(
-    path: impl Into<String>,
-    receipt: Option<String>,
-    first: bool,
-    t: &Theme,
-) -> El {
-    let mut head = row()
-        .w_full()
-        .min_w(0.0)
-        .center_y()
-        .gap(sp(2.5))
-        .min_h(size::FILE_HEAD)
-        .px(sp(3.0))
-        .fill(t.raised)
-        .border_sides([if first { 0.0 } else { 1.0 }, 0.0, 1.0, 0.0], t.border)
-        .child(
-            text(path)
-                .font(text_style(Type::CODE.leading(1.0)))
-                .color(t.text_soft)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        );
-    if let Some(receipt) = receipt {
-        head = head
-            .child(text(receipt).font(text_style(Type::CAPTION)).color(t.dim));
-    }
-    head
-}
-
-/// Builds washed [`Span`]s for search match byte ranges, clamping safely to char boundaries.
-pub fn wash_spans(
-    line: &str,
-    ranges: &[Range<usize>],
-    ink: Color,
-    wash: Color,
-) -> Vec<Span> {
-    let floor = |at: usize| {
-        let mut at = at.min(line.len());
-        while !line.is_char_boundary(at) {
-            at -= 1;
-        }
-        at
-    };
-    let mut marked: Vec<(usize, usize)> = ranges
-        .iter()
-        .map(|r| (floor(r.start), floor(r.end)))
-        .collect();
-    marked.sort_unstable();
-    let mut spans = Vec::new();
-    let mut at = 0;
-    for (start, end) in marked {
-        let start = start.max(at);
-        if start >= end {
-            continue;
-        }
-        spans.push(Span::new(start, end).color(ink).bg(wash, 1.0));
-        at = end;
-    }
-    spans
-}
-
-/// A grep match line: line number gutter + selectable mono text with match wash.
-pub fn match_line(
-    number: u32,
-    line: &str,
-    ranges: &[Range<usize>],
-    t: &Theme,
-) -> El {
-    let spans = wash_spans(line, ranges, t.text, t.match_wash);
-    let code_style = text_style(Type::CODE).lh(size::CODE_LINE);
-    row()
-        .w_full()
-        .min_w(0.0)
-        .min_h(size::CODE_LINE)
-        .center_y()
-        .child(
-            row()
-                .w(size::MATCH_GUTTER)
-                .pr(sp(3.5))
-                .justify_end()
-                .child(text(number.to_string()).font(code_style).color(t.dim)),
-        )
-        .child(
-            rich(line.to_owned(), spans)
-                .font(code_style)
-                .color(t.text)
-                .selectable(true)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-}
-
-/// A diff line with `+` / `−` / context sign and optional green/pink wash.
-pub fn diff_line(kind: DiffKind, line: &str, t: &Theme) -> El {
-    let (sign, sign_ink, wash) = match kind {
-        DiffKind::Added => ("+", t.added_text, Some(t.added_wash)),
-        DiffKind::Removed => ("\u{2212}", t.red, Some(t.removed_wash)),
-        DiffKind::Context => ("", t.dim, None),
-    };
-    let code_style = text_style(Type::CODE).lh(size::CODE_LINE);
-    let mut r = row()
-        .w_full()
-        .min_w(0.0)
-        .min_h(size::CODE_LINE)
-        .center_y()
-        .child(
-            row()
-                .w(size::DIFF_GUTTER)
-                .justify_center()
-                .child(text(sign).font(code_style).color(sign_ink)),
-        )
-        .child(
-            text(line.to_owned())
-                .font(code_style)
-                .color(t.text)
-                .selectable(true)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        );
-    if let Some(bg) = wash {
-        r = r.fill(bg);
-    }
-    r
-}
-
-/// Tone of a command output line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum OutputLook {
-    Plain,
-    Bad,
-    Dim,
-}
-
-/// A single truncated mono line of command output.
-pub fn output_line(line: &str, look: OutputLook, t: &Theme) -> El {
-    let ink = match look {
-        OutputLook::Plain => t.text_soft,
-        OutputLook::Bad => t.red,
-        OutputLook::Dim => t.dim,
-    };
-    row()
-        .w_full()
-        .min_w(0.0)
-        .min_h(size::OUTPUT_LINE)
-        .px(sp(3.5))
-        .center_y()
-        .child(
-            text(line.to_owned())
-                .font(text_style(Type::CODE).lh(size::OUTPUT_LINE))
-                .color(ink)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-}
-
-/// A card footer with facts on the left and actions on the right.
-pub fn card_foot(
-    facts: Vec<El>,
-    actions: Vec<El>,
-    refused: bool,
-    t: &Theme,
-) -> El {
-    row()
-        .w_full()
-        .min_w(0.0)
-        .flex_wrap()
-        .center_y()
-        .gap(sp(2.0))
-        .min_h(size::CARD_FOOT)
-        .py(sp(1.0))
-        .pr(sp(3.0))
-        .pl(sp(3.5))
-        .border_sides(
-            [1.0, 0.0, 0.0, 0.0],
-            if refused { t.red_border } else { t.border },
-        )
-        .children(facts)
-        .child(spacer())
-        .child(row().flex_wrap().gap(sp(2.0)).children(actions))
-}
-
-fn underlined_link(
-    label: impl Into<String>,
-    style: rune::TextStyle,
-    ink: Color,
-    t: &Theme,
-) -> El {
-    row()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.border_strong)
-        .cursor(Cursor::Pointer)
-        .child(text(label).font(style).color(ink))
-}
-
-/// An underlined rule name cited by a refusal.
-pub fn rule_link(label: impl Into<String>, t: &Theme) -> El {
-    underlined_link(
-        label,
-        text_style_weighted(Type::BASE.leading(1.3), Weight::MEDIUM),
-        t.text,
-        t,
-    )
-}
-
-/// A quiet underlined disclosure link (e.g. `Earlier steps`).
-pub fn more_link(label: impl Into<String>, t: &Theme) -> El {
-    underlined_link(label, text_style(Type::BASE.leading(1.3)), t.dim, t)
-}
-
-/// A refused tool call card: attempted command in a dark well, rule + reason, optional meter.
-pub fn refusal_card(
-    tried: &str,
-    rule_el: El,
-    reason: impl Into<String>,
-    meter: Option<El>,
-    hang: Hang,
-    stacked: bool,
-    t: &Theme,
-) -> El {
-    let reason_col = col()
-        .items_start()
-        .min_w(0.0)
-        .grow(1.0)
-        .gap(sp(0.5))
-        .child(rule_el)
-        .child(
-            text(reason)
-                .font(text_style(Type::BODY))
-                .color(t.text)
-                .wrap()
-                .selectable(true),
-        );
-
-    let mut why = if stacked {
-        col().gap(sp(3.0)).px(sp(3.5)).pt(sp(2.5)).pb(sp(3.5))
-    } else {
-        row()
-            .flex_wrap()
-            .items_end()
-            .gap(sp(4.0))
-            .px(sp(3.5))
-            .pt(sp(3.0))
-            .pb(sp(3.5))
-    };
-    why = why.child(reason_col);
-    if let Some(meter_el) = meter {
-        why = why.child(if stacked {
-            col().min_w(0.0).w_full().child(meter_el)
-        } else {
-            col().w(size::METER).shrink().child(meter_el)
-        });
-    }
-
-    feed_card(true, hang, t)
-        .child(
-            row()
-                .w_full()
-                .min_w(0.0)
-                .px(sp(3.0))
-                .py(sp(2.25))
-                .fill(t.well)
-                .border_sides([0.0, 0.0, 1.0, 0.0], t.red_border)
-                .child(
-                    text(tried.to_owned())
-                        .font(text_style(Type::CODE.leading(1.5)))
-                        .color(t.text_soft)
-                        .selectable(true)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
-        )
-        .child(why)
 }
 
 /// A question card waiting on user input.
@@ -997,23 +578,6 @@ pub fn change_counts(added: usize, removed: usize, t: &Theme) -> El {
 
 // ── Sidebar ───────────────────────────────────────────────────────────────────
 
-/// The 244 pt sidebar column on the window's ground.
-pub fn sidebar(t: &Theme) -> El {
-    col()
-        .w(size::SIDEBAR)
-        .h_full()
-        .pt(sp(3.0))
-        .pr(sp(2.0))
-        .pb(sp(2.5))
-        .pl(sp(3.0))
-        .fill(t.panel)
-}
-
-/// Footer pushed to the bottom of the sidebar.
-pub fn side_foot() -> El {
-    col().pt(sp(4.0))
-}
-
 /// Heiko's mark: violet rounded square holding two horizontal bars.
 pub fn brand_mark(t: &Theme) -> El {
     let bar = || {
@@ -1078,161 +642,6 @@ pub fn workspace_square(
     sq
 }
 
-/// A sidebar navigation or run row.
-pub fn side_row(
-    leading: Option<El>,
-    label: impl Into<String>,
-    trailing: Option<El>,
-    selected: bool,
-    t: &Theme,
-) -> El {
-    let ink = if selected { t.text } else { t.text_soft };
-    let mut r = row()
-        .w_full()
-        .min_w(0.0)
-        .center_y()
-        .gap(sp(2.25))
-        .h(size::ROW)
-        .px(sp(2.0))
-        .radius(radius::SELECTED)
-        .cursor(Cursor::Pointer);
-    r = if selected {
-        r.fill(t.card)
-    } else {
-        r.hover_fill(t.bg)
-    };
-    if let Some(lead) = leading {
-        r = r.child(lead);
-    }
-    r = r.child(
-        text(label)
-            .font(text_style(Type::CONTROL))
-            .color(ink)
-            .truncate()
-            .grow(1.0)
-            .min_w(0.0),
-    );
-    if let Some(trail) = trailing {
-        r = r.child(trail);
-    }
-    r
-}
-
-/// A touch-sized sidebar row (44 pt) for phone screens.
-pub fn touch_row(
-    leading: Option<El>,
-    label: impl Into<String>,
-    trailing: Option<El>,
-    selected: bool,
-    t: &Theme,
-) -> El {
-    side_row(leading, label, trailing, selected, t).h(size::TOUCH)
-}
-
-/// Quiet metadata text at the right end of a sidebar row.
-pub fn row_meta(label: impl Into<String>, t: &Theme) -> El {
-    text(label)
-        .font(text_style_weighted(Type::CAPTION, Weight::NORMAL))
-        .color(t.dim)
-}
-
-/// Violet attention text at the right end of a sidebar row.
-pub fn row_need(label: impl Into<String>, t: &Theme) -> El {
-    text(label)
-        .font(text_style(Type::LABEL))
-        .color(t.accent_text)
-}
-
-/// A quiet section label in the sidebar (`Runs`, `Workspace`).
-pub fn side_section(label: impl Into<String>, t: &Theme) -> El {
-    row()
-        .mt(sp(4.5))
-        .mb(sp(1.0))
-        .px(sp(2.0))
-        .child(text(label).font(text_style(Type::LABEL)).color(t.dim))
-}
-
-// ── Content panel & layout ────────────────────────────────────────────────────
-
-/// The main rounded content panel beside the sidebar.
-pub fn content_panel(t: &Theme) -> El {
-    col()
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .my(sp(2.0))
-        .mr(sp(2.0))
-        .fill(t.bg)
-        .border(1.0, t.border)
-        .radius(radius::LARGE)
-        .clip_rounded(radius::LARGE)
-}
-
-/// The top bar inside [`content_panel`].
-pub fn top_bar(t: &Theme) -> El {
-    row()
-        .w_full()
-        .flex_wrap()
-        .center_y()
-        .gap(sp(3.0))
-        .min_h(size::TOP_BAR)
-        .py(sp(1.5))
-        .pr(sp(3.5))
-        .pl(sp(5.5))
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.border)
-}
-
-/// Right-aligned action cluster in a top bar.
-pub fn bar_actions(actions: Vec<El>) -> El {
-    row().flex_wrap().center_y().gap(sp(1.0)).children(actions)
-}
-
-/// Breadcrumb trail in a top bar.
-pub fn crumbs(leading: Option<El>, path: &[String], t: &Theme) -> El {
-    let last = path.len().saturating_sub(1);
-    let mut r = row().center_y().min_w(0.0).gap(sp(2.0));
-    if let Some(lead) = leading {
-        r = r.child(lead);
-    }
-    let mut trail = row().center_y().min_w(0.0);
-    for (i, part) in path.iter().enumerate() {
-        let ink = if i == last { t.text } else { t.dim };
-        trail = trail.child(
-            text(part.clone())
-                .font(text_style(Type::CONTROL))
-                .color(ink)
-                .truncate()
-                .shrink(),
-        );
-        if i < last {
-            trail = trail.child(
-                text("  /  ").font(text_style(Type::CONTROL)).color(t.dim),
-            );
-        }
-    }
-    r.child(trail)
-}
-
-/// Centered page column (max 1000 pt).
-pub fn page_column() -> El {
-    col()
-        .w_full()
-        .max_w(size::PAGE)
-        .pt(sp(5.0))
-        .px(sp(6.0))
-        .pb(sp(8.0))
-}
-
-/// Centered chat column (max 720 pt).
-pub fn thread_column() -> El {
-    col()
-        .grow(1.0)
-        .w_full()
-        .max_w(size::THREAD)
-        .min_w(0.0)
-        .gap(sp(5.0))
-}
-
 /// Page or issue title.
 pub fn page_title(label: impl Into<String>, compact: bool, t: &Theme) -> El {
     let style = if compact {
@@ -1241,63 +650,6 @@ pub fn page_title(label: impl Into<String>, compact: bool, t: &Theme) -> El {
         Type::PAGE_TITLE
     };
     text(label).font(text_style(style)).color(t.text).wrap()
-}
-
-/// Issue description paragraph.
-pub fn description(label: impl Into<String>, t: &Theme) -> El {
-    col().max_w(size::DESCRIPTION).child(
-        text(label)
-            .font(text_style(Type::DESCRIPTION))
-            .color(t.text_soft)
-            .wrap(),
-    )
-}
-
-/// Quiet sub-heading over a group.
-pub fn sub_heading(label: impl Into<String>, t: &Theme) -> El {
-    text(label).font(text_style(Type::CONTROL)).color(t.dim)
-}
-
-/// Section title on a page.
-pub fn section_title(label: impl Into<String>, t: &Theme) -> El {
-    row()
-        .mt(sp(7.5))
-        .mb(sp(1.5))
-        .child(text(label).font(text_style(Type::SECTION)).color(t.text))
-}
-
-/// Right-hand properties panel.
-pub fn prop_panel(groups: Vec<El>, t: &Theme) -> El {
-    col()
-        .grow(1.0)
-        .max_w(size::PROPS_MAX)
-        .min_w(0.0)
-        .gap(sp(5.5))
-        .padding(sp(4.5))
-        .border_sides([0.0, 0.0, 0.0, 1.0], t.border)
-        .children(groups)
-}
-
-/// Property row with a 92 pt name column and value.
-pub fn prop_row(name: impl Into<String>, value: El, t: &Theme) -> El {
-    row()
-        .w_full()
-        .min_w(0.0)
-        .center_y()
-        .min_h(size::PROP_ROW)
-        .child(
-            row()
-                .w(size::PROP_NAME)
-                .child(text(name).font(text_style(Type::BASE)).color(t.dim)),
-        )
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .center_y()
-                .gap(sp(1.75))
-                .child(value),
-        )
 }
 
 // ── Composer ──────────────────────────────────────────────────────────────────

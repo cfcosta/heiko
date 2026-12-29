@@ -8,48 +8,22 @@ use heiko_ui_data::{
 };
 use heiko_ui_kit_rune::{
     assets::{FONTS, State, icon, icon_svg, register_fonts, rune_icon},
-    components::{
+    pieces::{
         BtnKind,
         BtnSize,
         ComposerLook,
-        DiffKind,
-        Hang,
-        OutputLook,
         Phrase,
-        SquareLook,
-        badge,
-        bar,
-        brand,
         btn,
         btn_disabled,
-        change_counts,
-        checkbox,
         composer_shell,
-        content_panel,
-        diff_line,
-        feed,
-        feed_card,
         feed_icon,
         feed_row,
         feed_said,
-        file_head,
-        match_line,
         message_box,
-        output_line,
-        panel,
-        refusal_card,
-        rule_link,
-        side_row,
-        side_section,
-        sidebar,
-        state_pill,
         status_icon,
-        switch,
         tool_icon,
-        top_bar,
         with_sentence,
         word,
-        workspace_square,
     },
     qr::Matrix,
     theme::{IconSize, Theme, Type, color, heiko_kit, sp, text_style},
@@ -217,86 +191,29 @@ fn headless_buttons_disabled_verb_and_press_interaction() {
 }
 
 #[test]
-fn headless_feed_sidebar_composer_and_cards_fit_without_overflow() {
-    fn view(_: &(), _: &mut Cx<()>) -> El {
+fn headless_feed_and_composer_fit_without_overflow() {
+    fn view(width: &f32, _: &mut Cx<f32>) -> El {
         let t = Theme::heiko();
-        let side = sidebar(&t)
-            .key("sidebar")
-            .child(brand(&t))
-            .child(side_section("Runs", &t))
-            .child(
-                side_row(
-                    Some(status_icon(State::Working, &t)),
-                    "Build Rune UI kit",
-                    Some(badge("3", true, &t)),
-                    true,
-                    &t,
-                )
-                .key("side-row"),
-            )
-            .child(workspace_square("HK", SquareLook::Current, &t));
-
-        let card_el = feed_card(false, Hang::Feed, &t)
-            .key("feed-card")
-            .child(file_head(
-                "crates/heiko-ui-kit-rune/src/theme.rs",
-                Some("+42".into()),
+        let feed_el = col().w_full().min_w(0.).gap(sp(2.)).children([
+            message_box("Implement the Rune UI kit.", &t).key("msg-box"),
+            feed_row(
+                feed_icon(tool_icon("grep", None), &t),
+                "grep",
+                "heiko_kit",
                 true,
+                Some(status_icon(State::Met, &t)),
                 &t,
-            ))
-            .child(match_line(
-                12,
-                "pub fn heiko_kit() -> rune_kit::Kit {",
-                std::slice::from_ref(&(7..16)),
+            )
+            .key("feed-row"),
+            feed_said(
+                text("Updated theme.rs with flat-printed tokens.")
+                    .font(text_style(Type::PROSE))
+                    .color(t.text),
+                false,
                 &t,
-            ))
-            .child(diff_line(DiffKind::Added, "    kit.dark = true;", &t))
-            .child(output_line(
-                "test result: ok. 12 passed",
-                OutputLook::Plain,
-                &t,
-            ));
-
-        let refusal = refusal_card(
-            "rm -rf /",
-            rule_link("no-destructive-shell", &t),
-            "Blocked destructive root command.",
-            Some(bar(0.85, 6.0, t.red, t.bar_idle)),
-            Hang::Feed,
-            false,
-            &t,
-        )
-        .key("refusal-card");
-
-        let feed_el = feed(
-            vec![
-                message_box("Implement the Rune UI kit.", &t).key("msg-box"),
-                feed_row(
-                    feed_icon(tool_icon("grep", None), &t),
-                    "grep",
-                    "heiko_kit",
-                    true,
-                    Some(state_pill(
-                        status_icon(State::Met, &t),
-                        "12 hits",
-                        &t,
-                    )),
-                    &t,
-                )
-                .key("feed-row"),
-                card_el,
-                refusal,
-                feed_said(
-                    text("Updated theme.rs with flat-printed tokens.")
-                        .font(text_style(Type::PROSE))
-                        .color(t.text),
-                    false,
-                    &t,
-                )
-                .key("feed-said"),
-            ],
-            &t,
-        );
+            )
+            .key("feed-said"),
+        ]);
 
         let sentence = with_sentence(
             [
@@ -317,49 +234,21 @@ fn headless_feed_sidebar_composer_and_cards_fit_without_overflow() {
         )
         .key("composer");
 
-        let main = content_panel(&t)
-            .key("content-panel")
-            .child(
-                top_bar(&t)
-                    .child(change_counts(18, 4, &t))
-                    .child(switch(true, &t))
-                    .child(checkbox(true, false, &t)),
-            )
-            .child(
-                col()
-                    .w_full()
-                    .min_w(0.0)
-                    .padding(sp(4.0))
-                    .gap(sp(3.0))
-                    .child(feed_el)
-                    .child(panel(3.0, &t).key("panel").child(composer)),
-            );
-
-        row()
-            .size(1200.0, 900.0)
-            .fill(t.panel)
-            .child(side)
-            .child(main)
+        col()
+            .w(*width)
+            .padding(sp(4.))
+            .gap(sp(3.))
+            .child(feed_el)
+            .child(composer)
     }
-
-    let rt = mount((), view, (1200.0, 900.0));
-
-    assert_within_width(
-        &rt,
-        &[
-            "sidebar",
-            "side-row",
-            "content-panel",
-            "msg-box",
-            "feed-row",
-            "feed-card",
-            "refusal-card",
-            "feed-said",
-            "panel",
-            "composer",
-        ],
-        1200.0,
-    );
+    for width in [390., 1200.] {
+        let rt = mount(width, view, (width, 900.));
+        assert_within_width(
+            &rt,
+            &["msg-box", "feed-row", "feed-said", "composer"],
+            width,
+        );
+    }
 }
 
 // ── Hegel property tests ──────────────────────────────────────────────────────
@@ -507,17 +396,13 @@ fn working_status_icon_animates_smoothly_and_keeps_base_footprint() {
 }
 
 #[test]
-fn multi_file_diff_left_rule_strip_and_status_dot_render_without_overflow() {
-    use heiko_ui_kit_rune::{
-        components::{attention_dot, left_rule_strip, status_dot},
-        diff::{
-            DiffFileView,
-            file_diff_card,
-            multi_file_diff,
-            parse_files,
-            unified_diff,
-        },
-        theme::size,
+fn multi_file_diff_renders_without_overflow() {
+    use heiko_ui_kit_rune::diff::{
+        DiffFileView,
+        file_diff_card,
+        multi_file_diff,
+        parse_files,
+        unified_diff,
     };
 
     const PATCH: &str = "\
@@ -554,22 +439,6 @@ new file mode 100644
                     .padding(sp(3.0))
                     .gap(sp(3.0))
                     .fill(t.bg)
-                    .child(
-                        row()
-                            .gap(sp(2.0))
-                            .child(status_dot(t.red, &t).key("conflict-dot"))
-                            .child(attention_dot(&t).key("attention-dot")),
-                    )
-                    .child(
-                        left_rule_strip(
-                            t.red,
-                            text("Conflict in crates/heiko-ai/src/retry.rs (auth-fix × ui-cards)")
-                                .color(t.text)
-                                .wrap(),
-                            &t,
-                        )
-                        .key("conflict-strip"),
-                    )
                     .child(multi_file_diff(&entries, &t).key("multi-diff"))
                     .child(
                         file_diff_card(entries[0], &t).key("single-file-card"),
@@ -588,21 +457,9 @@ new file mode 100644
 
         assert_within_width(
             &rt,
-            &[
-                "conflict-dot",
-                "attention-dot",
-                "conflict-strip",
-                "multi-diff",
-                "single-file-card",
-                "single-unified",
-            ],
+            &["multi-diff", "single-file-card", "single-unified"],
             width,
         );
-
-        let dot_a = rt.presented("conflict-dot").unwrap().0;
-        let dot_b = rt.presented("attention-dot").unwrap().0;
-        assert_eq!((dot_a[2], dot_a[3]), (size::DOT, size::DOT));
-        assert_eq!((dot_a[2], dot_a[3]), (dot_b[2], dot_b[3]));
 
         let texts = all_texts(&rt);
         assert!(
