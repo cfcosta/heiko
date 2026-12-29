@@ -67,14 +67,16 @@ impl Package {
 /// How a package's tests go as they run, for a runner to show.
 #[derive(Debug, Clone, Copy)]
 pub enum Step<'a> {
-    /// A test began: a file's cases, named after the file, or a
-    /// property, machine or loop; a property says the cases it asks for.
+    /// File evaluation or one separately scheduled test began.
     Began {
         file: &'a str,
         name: &'a str,
         kind: TestKind,
         cases: Option<u64>,
     },
+    /// A file finished registering tests and running its inline cases.
+    /// A file can produce zero results, including when a filter is active.
+    FileFinished(&'a str),
     /// The property `name` of `file` began a case: the cases begun, and
     /// the case its first failure was found in. Several go on at once.
     Case {
@@ -286,17 +288,17 @@ pub async fn run_all_with(
              loops = require(\"heiko\")._loops(), \
              screens = require(\"heiko\")._screens() }",
         );
-        let (modules, cancel, progress) =
+        let (modules, cancel, telling) =
             (modules.clone(), cancel.clone(), progress.clone());
-        let (name, file) = (name.to_owned(), file.clone());
+        let name = name.to_owned();
         // What every other test waits on goes first.
         async move {
-            crate::pool::run(u64::MAX, move || async move {
-                let whole = format!("tests/{file}.luau");
-                progress.tell(Step::Began {
-                    file: &file,
-                    name: &whole,
-                    kind: TestKind::Case,
+            let source = file.clone();
+            let result = crate::pool::run(u64::MAX, move || async move {
+                telling.tell(Step::Began {
+                    file: &source,
+                    name: &format!("tests/{source}.luau"),
+                    kind: TestKind::File,
                     cases: None,
                 });
                 run(
@@ -310,8 +312,9 @@ pub async fn run_all_with(
                 )
                 .await
             })
-            .await
-            .unwrap_or_else(|why| (Value::Null, Some(Failed { why })))
+            .await;
+            progress.tell(Step::FileFinished(file));
+            result.unwrap_or_else(|why| (Value::Null, Some(Failed { why })))
         }
     }))
     .await;

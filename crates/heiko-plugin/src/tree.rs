@@ -64,12 +64,9 @@ pub struct Tree {
 }
 
 impl Tree {
-    /// A tree with `look`, showing only the tests whose file or name
-    /// holds `filter`, when one is given.
-    pub fn new(look: Look, filter: Option<String>) -> Self {
+    pub fn new(look: Look) -> Self {
         let state = Arc::new(Mutex::new(State {
             look,
-            filter,
             began: Instant::now(),
             blocks: Vec::new(),
             drawn: 0,
@@ -112,7 +109,7 @@ impl Tree {
         state.blocks.push(Block {
             name: name.to_owned(),
             began: Instant::now(),
-            tests: Vec::new(),
+            done: 0,
             running: Vec::new(),
         });
         drop(state);
@@ -122,8 +119,7 @@ impl Tree {
         })
     }
 
-    /// Ends the package `name`: what its tests came to, the ones the
-    /// filter keeps, or why it did not load.
+    /// Shows the package's selected results or its load error.
     pub fn end(&self, name: &str, outcome: Result<&[TestResult], &str>) {
         self.state.lock().expect("not poisoned").end(name, outcome);
     }
@@ -184,7 +180,6 @@ const BAR: usize = 10;
 
 struct State {
     look: Look,
-    filter: Option<String>,
     began: Instant,
     /// The packages going on, in the order they began.
     blocks: Vec<Block>,
@@ -205,7 +200,7 @@ struct State {
 struct Block {
     name: String,
     began: Instant,
-    tests: Vec<TestResult>,
+    done: usize,
     running: Vec<Running>,
 }
 
@@ -234,17 +229,7 @@ enum Failure {
 }
 
 impl State {
-    fn kept(&self, test: &TestResult) -> bool {
-        self.filter.as_deref().is_none_or(|filter| {
-            test.file.contains(filter) || test.name.contains(filter)
-        })
-    }
-
     fn step(&mut self, package: &str, step: Step<'_>) {
-        let kept = match step {
-            Step::Ended(test) => self.kept(test),
-            _ => true,
-        };
         let Some(block) =
             self.blocks.iter_mut().find(|block| block.name == package)
         else {
@@ -282,25 +267,18 @@ impl State {
                     running.failed_at = failed_at;
                 }
             }
-            Step::Ended(test) => {
-                // A property or loop ends as itself; a file's cases, run
-                // together, end when the first of them is told.
-                block.running.retain(|running| match test.kind {
-                    TestKind::Property
-                    | TestKind::Machine
-                    | TestKind::Loop
-                    | TestKind::Screen => {
-                        !(running.file == test.file
-                            && running.name == test.name)
-                    }
-                    _ => {
-                        !(running.file == test.file
-                            && running.kind == TestKind::Case)
-                    }
+            Step::FileFinished(file) => {
+                block.running.retain(|job| {
+                    job.kind != TestKind::File || job.file != file
                 });
-                if kept {
-                    block.tests.push(test.clone());
-                }
+            }
+            Step::Ended(test) => {
+                block.running.retain(|job| {
+                    job.kind != test.kind
+                        || job.file != test.file
+                        || job.name != test.name
+                });
+                block.done += 1;
             }
         }
         // Drawn on the next tick: a property tells every case, far more
@@ -419,7 +397,7 @@ impl State {
                 Line::new()
                     .add(YELLOW, &format!(" {spinner} "))
                     .add(BOLD, &block.name)
-                    .add(DIM, &format!("  {} done  ", block.tests.len()))
+                    .add(DIM, &format!("  {} done  ", block.done))
                     .add(DIM, &duration(block.began.elapsed())),
             );
             for running in &block.running {
@@ -778,6 +756,36 @@ impl Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn discovering_a_screen_only_file_does_not_leave_a_running_job() {
+        use heiko_luau_plugins::runtime::{Files, TestOptions, load};
+
+        let look = Look {
+            color: false,
+            live: false,
+            verbose: false,
+        };
+        let tree = Tree::new(look);
+        let mut files = Files::named("ui");
+        files.source = "return {}".into();
+        files.tests.insert(
+            "customers".into(),
+            r#"require("heiko").test.screen("opens", function(app) end)"#
+                .into(),
+        );
+        let suite = load("ui", files).await.unwrap();
+        let options = TestOptions {
+            filter: Some("another".into()),
+            ..Default::default()
+        };
+        let tested = suite
+            .tested_with(Default::default(), &tree.begin("ui"), &options)
+            .await;
+        assert!(tested.results.is_empty());
+        let state = tree.state.lock().unwrap();
+        assert!(state.blocks[0].running.is_empty());
+    }
 
     #[test]
     fn a_line_is_cut_to_its_width_with_an_ellipsis() {

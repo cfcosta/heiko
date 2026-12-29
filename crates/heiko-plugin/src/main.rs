@@ -572,12 +572,8 @@ async fn test(asked: &TestArgs, packages: Vec<Package>) -> bool {
     } else {
         Fixtures::Check
     };
-    let tree = (!asked.json).then(|| {
-        tree::Tree::new(
-            tree::Look::of_stdout(asked.verbose),
-            asked.filter.clone(),
-        )
-    });
+    let tree = (!asked.json)
+        .then(|| tree::Tree::new(tree::Look::of_stdout(asked.verbose)));
     let options = TestOptions {
         filter: asked.filter.clone(),
         exact: None,
