@@ -997,26 +997,6 @@ function test.run(spec)
 				return search_id(store_of(args), args.owner)
 			end, job_only)
 		end
-		local next_chat = 0
-		fakes.chat_start = function(args, site)
-			if not has_owner(site) then error("starting work requires an owner", 0) end
-			for key in pairs(args) do
-				if key ~= "text" and key ~= "issue" then error("unknown field `" .. key .. "`", 0) end
-			end
-			if type(args.text) ~= "string" then error("expected a chat message", 0) end
-			if args.issue ~= nil and (type(args.issue) ~= "string" or not args.issue:match("^%S") or not args.issue:match("%S$")) then
-				error("expected an issue id", 0)
-			end
-			local req = { owner = owner, text = args.text, issue = args.issue }
-			table.insert(chats_asked, { kind = "start", owner = owner, text = args.text, issue = args.issue })
-			local handler = spec.chats and spec.chats.start
-			if type(handler) == "function" then
-				local res = handler(req)
-				return if type(res) == "string" then { run = res, owner = owner } else res
-			end
-			next_chat += 1
-			return { run = "chat_" .. next_chat, owner = owner }
-		end
 		fakes.chat_steer = function(args, site)
 			if not has_owner(site) then error("steering a session requires an owner", 0) end
 			table.insert(chats_asked, { kind = "steer", run = args.run, text = args.text })

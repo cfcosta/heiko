@@ -129,7 +129,7 @@ impl CommandOp {
             "time_parse" => Some(Self::Time(TimeOp::Parse)),
             "infer" | "infer_turn" => Some(Self::Infer),
             "transcript" => Some(Self::Transcript),
-            "chat_start" | "chat_steer" => Some(Self::Chat),
+            "chat_steer" => Some(Self::Chat),
             "allow" | "ask" | "answer" | "interface" => Some(Self::BuiltIn),
             n if n == crate::desktop::NOTICE => Some(Self::BuiltIn),
             "files_read" | "files_list" | "files_count" | "files_image"
@@ -239,7 +239,6 @@ mod tests {
             "infer",
             "decide",
             "tool_call",
-            "chat_start",
             "agents_notify",
         ] {
             let parsed = CommandOp::parse(op)

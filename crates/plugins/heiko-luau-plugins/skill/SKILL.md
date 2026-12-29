@@ -387,7 +387,7 @@ The commands, in `heiko.cmd`:
 | `cmd.secrets.has(name)`; `cmd.secrets.forget(name)`                                                                            | whether a secret is set, awaited; emptying it, given (below)                                                                                                                                                                        |
 | `cmd.notice{ title, body }`                                                                                                    | in `notify`: a notice on the desktop, whose click opens its chat; given                                                                                                                                                             |
 | `cmd.owners()`, `cmd.stores(owner)`, `cmd.searches(owner)`                                                                     | Jobs with `uses.chats` also need `uses.store` for owner stores or `uses.search` for indexes.                                                                                                                                        |
-| `cmd.chats.start`, `steer` | With `uses.chats`, hooks with an owner can request a new session or steer one within that workspace. |
+| `cmd.chats.steer` | With `uses.chats`, steer a session owned by the current workspace. |
 | `cmd.agents.*`                                                                                                                 | with `uses.agents`: autonomous-agent control (`notify`, `ask`, `waiting`, `send`, `handoff`, `receipt`, `schedule`, `scheduled`, `unschedule`) for the current agent; awaited                                                       |
 | `cmd.allow{ title, text? }`                                                                                                    | in a tool's `call`: asks the person Allow/Deny, awaiting `{ allowed, reason }`                                                                                                                                                      |
 | `cmd.ask{ questions }`, `cmd.answer{ call, answers?, declined? }`                                                              | in a tool's `call` / UI action: asks a 1..4-question form and delivers the person's response                                                                                                                                        |
@@ -514,8 +514,7 @@ so far, to count steps without reading it.
   `heiko.result(text, options)`,
   `heiko.rewrite(rewrite)`, `heiko.effort(level)`,
   `heiko.continue(message)`.
-- `heiko.cmd.chats.start`, `heiko.cmd.chats.steer` and `heiko.cmd.allow`:
-  typed Elm commands for starting/steering chats and asking human approval.
+- `heiko.cmd.chats.steer` steers an existing session. `heiko.cmd.allow` asks the person for approval.
 - `heiko.cmd.agents`: typed Elm commands (`notify`,
   `ask`, `waiting`, `send`, `handoff`, `receipt`, `schedule`, `scheduled`, `unschedule`)
   for the current agent (`uses.agents`). The host supplies the sender.
@@ -785,8 +784,7 @@ A button whose action starts with `heiko.` asks heiko, not the plugin, on
 the run the tree is drawn in (or its page shows):
 `ui.button("Ship it", "heiko.send", { text = "ship it" })` sends the next
 message; `heiko.steer` cuts into a turn going on; `heiko.composer` puts
-`text` in the composer. Use `heiko.cmd.chats.start` from an action to open
-a chat on its own tracker.
+`text` in the composer.
 `heiko.alert` shows `title` and `message`; `heiko.details` opens the run's
 details; `heiko.pane` opens the run's pane; `heiko.open_run` opens the run
 `run`; `heiko.cancel` stops the run, as its Stop button does. An action of the
@@ -926,12 +924,8 @@ Use `run:page_action(name, args)` for workspace entries and
 `run:app_action(name, args)` for app entries. Check the detail view on
 desktop and phone with `t.screen`.
 
-With `uses = { chats = true }`, call
-`heiko.await(heiko.cmd.chats.start{ text = message, issue = id })`.
-The host opens a conversation for the current owner and returns
-`{ run, owner }`. The issue is optional and must belong to that owner.
-A conversation starts without a checkout. Send work to a peer through
-`heiko.cmd.agents.handoff`. To steer a chat owned by the same agent, call
+Use `heiko.cmd.agents.handoff` to offer an issue to a teammate.
+With `uses.chats` a plugin can steer a session owned by the same workspace using
 `heiko.await(heiko.cmd.chats.steer{ run = id, text = message })`.
 
 A tool asks the person first by awaiting `local ans =
@@ -1174,7 +1168,7 @@ t.case("what it checks", function()
     archive = { path = fn, write = fn }, -- or leave nil to record into run.archive
     allow = { allowed = true, reason = "" }, -- cmd.allow fake; recorded in run.allows
     ask = { answers = { ... } },   -- cmd.ask fake (or use run:begin_tool); recorded in run.asks
-    chats = { start = fn, steer = fn }, -- cmd.chats.start/steer fakes; recorded in run.chats
+    chats = { steer = fn }, -- Records steering requests.
     store = { ... },               -- the store's keys to start from
     transcript = { ... },          -- what cmd.transcript() answers, with uses.transcript
     models = { ... },              -- env.models, else none

@@ -11,7 +11,7 @@
     "store": true,
     "search": true,
     "transcript": true,
-    "chats": true,
+    "chats": false,
     "files": ["agent-memory"],
     "writes": ["agent-memory"]
   },

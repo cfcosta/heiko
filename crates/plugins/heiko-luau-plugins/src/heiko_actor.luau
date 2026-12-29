@@ -322,9 +322,6 @@ function cmd.notice(notice)
 end
 
 cmd.chats = {
-	start = function(chat)
-		return command("chat_start", chat)
-	end,
 	steer = function(chat)
 		return command("chat_steer",chat)
 	end,

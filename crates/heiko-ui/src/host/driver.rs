@@ -514,7 +514,10 @@ fn start_for_plugin(
     spawn_host_job(
         host,
         out,
-        async move |host| opening.start(&host).await,
+        async move |host| {
+            host.issue_change(opening.actor, opening.inbox, opening.change)
+                .await
+        },
         move |opened, out| match opened {
             Opened::Existing(id) => done.send(Ok(id)),
             Opened::Started(view) => {

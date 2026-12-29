@@ -975,7 +975,6 @@ pub(crate) async fn dispatch_host_command(
     context: &'static str,
 ) -> Result<ToolReply, String> {
     match call.name.as_str() {
-        "chat_start" => crate::chats::start(chats, place, call.args).await,
         "chat_steer" => crate::chats::steer(chats, place, call.args).await,
         name => {
             let op =

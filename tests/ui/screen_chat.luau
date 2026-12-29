@@ -57,19 +57,6 @@ t.screen("steering and canceling an active run emits Say and Cancel events", fun
 	t.equal(canceled, true, "clicking Cancel the run emits WorkspaceEvent::Cancel")
 end)
 
-t.screen("live HostUpdate Titled updates the open run header immediately", function(app)
-	app:desktop()
-	app:open("run")
-	app:host_update({
-		Titled = {
-			run = "retry-after",
-			title = "Honor Retry-After header cleanly",
-		},
-	})
-	app:assert_text("Honor Retry-After header cleanly")
-	app:assert_layout_clean()
-end)
-
 t.screen("Inspector Events toggle expands and collapses cleanly", function(app)
 	app:desktop()
 	app:open("run")

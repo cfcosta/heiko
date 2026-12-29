@@ -234,26 +234,8 @@ t.machine("what a workspace files never shows or changes in another", {
 			end
 			t.equal(others(w, owner), before)
 		end,
-		starts = isolated(function(w, draw, owner, home, _, r)
-			-- Only this board owns the new chat.
-			local own = sorted_ids(w.filed[owner])
-			t.assume(#own > 0)
-			r:action("start", { issue = draw(g.sampled_from(own)) })
-			for _, chat in ipairs(r.chats) do
-				t.equal(w.filed[owner][chat.issue] ~= nil, true, "a run on an issue of " .. owner)
-				t.equal(chat.owner, owner)
-				t.equal(chat.repo, nil)
-				t.equal(tagged(chat.text), owner)
-			end
-		end),
 		run_ends = isolated(function(_, _, _, _, _, r)
 			r:run_end({ stop = "Stop", text = "done" })
-		end),
-		recovers = isolated(function(w, _, owner, home)
-			-- As heiko starts, with the runs it found cut off.
-			local own = json.encode(run_in(w, owner, home):owner_data().issues)
-			run_in(w, owner, home):recover({ runs = RUNS })
-			t.equal(json.encode(run_in(w, owner, home):owner_data().issues), own, "nothing moves in " .. owner)
 		end),
 	},
 	invariant = function(w)
@@ -277,10 +259,6 @@ t.case("an issue filed in one workspace is not in another", function()
 		t.errors(function()
 			r:tool("issue_propose", { id = id, to = "done", reason = "done" })
 		end, "there is no issue " .. id)
-		t.errors(function()
-			r:action("start", { issue = id })
-		end, "there is no issue " .. id)
-		t.equal(#r.chats, 0)
 		t.equal(w.stores[other], {})
 	end
 end)
@@ -326,14 +304,3 @@ t.case("a run of the same name in two owners is each workspace's own", function(
 	t.equal(run_in(w, "beta", 1):tool("issue_show", { id = b }).issue.runs, { "r1" })
 end)
 
-t.case("the board starts a chat without borrowing the current checkout", function()
-	local w = world()
-	local id = run_in(w, "beta", 1):tool("issue_create", { title = "Fix tag:beta:1" }).issue.id
-	local r = run_in(w, "beta", 2)
-	r:action("start", { issue = id })
-	t.equal(#r.chats, 1)
-	t.equal(r.chats[1].issue, id)
-	t.equal(r.chats[1].owner, "beta")
-	t.equal(r.chats[1].repo, nil)
-	t.equal(w.stores.alpha, {})
-end)

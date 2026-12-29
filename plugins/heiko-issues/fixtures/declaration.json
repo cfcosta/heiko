@@ -11,7 +11,7 @@
     "store": true,
     "search": true,
     "transcript": false,
-    "chats": true,
+    "chats": false,
     "files": []
   },
   "settings": null,
@@ -155,25 +155,6 @@
         "required": ["issue", "line", "undo"],
         "type": "object"
       }
-    },
-    {
-      "name": "issue_dispatch",
-      "description": "Ask the person to start a conversation on a ready issue. For a code change from your Inbox, use agent_change with a granted repository.",
-      "parameters": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "description": "The issue's id, such as is-4e1b.",
-            "type": "string"
-          }
-        },
-        "required": ["id"],
-        "type": "object"
-      },
-      "step": false,
-      "subject": "id",
-      "kind": "people",
-      "exposure": "model_only"
     },
     {
       "name": "issue_link",
@@ -572,7 +553,7 @@
     "on_event": false,
     "notify": false,
     "owner_data": true,
-    "recover": true,
+    "recover": false,
     "receive_work": true,
     "run_started": true,
     "run_published": true,
@@ -584,7 +565,7 @@
     "setup": false,
     "models": false
   },
-  "actions": ["confirm", "edit", "link_github", "refuse", "save", "start", "triage", "undo"],
+  "actions": ["confirm", "edit", "link_github", "refuse", "save", "triage", "undo"],
   "events": [],
   "fills": [],
   "forge": null,

@@ -452,7 +452,6 @@ export type HeikoCmd = {
 	},
 	notice: (notice: { title: string, body: string? }) -> Command,
 	chats: {
-		start: (chat: { text: string, issue: string? }) -> Command,
 		steer: (chat: { run: string, text: string }) -> Command,
 	},
 	agents: {

@@ -1,5 +1,4 @@
-//! What a Luau plugin asks of heiko's chats (`heiko.cmd.chats.start`,
-//! `heiko.cmd.chats.steer`, `heiko.cmd.allow`, ADR 0048 & ADR 0067).
+//! Steering and human approval for Luau plugins.
 
 use std::{
     collections::BTreeMap,
@@ -13,29 +12,6 @@ use tokio::sync::oneshot;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Start {
-    text: String,
-    issue: Option<heiko_ui_plugin::agents::work::IssueId>,
-}
-
-pub(crate) async fn start(
-    chats: Option<&dyn Conversations>,
-    place: &crate::place::Place,
-    args: Value,
-) -> Result<Value, String> {
-    let chats = chats.ok_or("this host starts and steers no chats")?;
-    let owner = place.owner().ok_or("starting work requires an owner")?;
-    let Start { text, issue } =
-        serde_json::from_value(args).map_err(|error| error.to_string())?;
-    let run = chats
-        .start(owner, text, issue)
-        .await
-        .map_err(|error| format!("{error:#}"))?;
-    Ok(json!({ "run":run,"owner":owner }))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Steer {
     run: heiko_agent::tool::RunId,
     text: String,
@@ -46,7 +22,7 @@ pub(crate) async fn steer(
     place: &crate::place::Place,
     args: Value,
 ) -> Result<Value, String> {
-    let chats = chats.ok_or("this host starts and steers no chats")?;
+    let chats = chats.ok_or("this host steers no chats")?;
     let owner = place
         .owner()
         .ok_or("steering a session requires an owner")?;

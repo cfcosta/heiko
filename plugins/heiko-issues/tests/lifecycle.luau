@@ -999,10 +999,6 @@ local function invariant(w)
 		t.equal(waiting[id] ~= nil, w.moves[id] ~= nil, "whether a move waits for " .. id)
 	end
 	t.equal(#book.columns, #COLUMNS)
-	-- As heiko starts again, nothing moves.
-	local before = kept(w)
-	run_of(w):recover({ runs = w.run_ids })
-	t.equal(kept(w), before, "recover changes nothing")
 end
 
 t.machine("issues lifecycle", {
@@ -1047,16 +1043,6 @@ local function tell(r, world, run, issue)
 	end
 end
 
-local function start_via(invoke)
-	return function(r, draw, world)
-		local id = pick(world, draw)
-		local run = string.match(tostring(invoke(r, id)), "Started the run (%S+) on")
-		if run then
-			tell(r, world, run, id)
-		end
-	end
-end
-
 local function answer_move(action)
 	return function(r, draw)
 		local moves = r:owner_data().issues.moves
@@ -1069,21 +1055,9 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 	run = {
 		id = "r1",
 		now = "2026-11-05T09:00:00Z",
-		allow = function(_, draw)
-			return { allowed = draw(g.booleans({ p = 0.8 })) }
-		end,
-		chats = {
-			start = function(chat)
-				started += 1
-				return { run = "chat-" .. started, issue = chat.issue }
-			end,
-		},
 	},
 	may_fail = function(hook, why)
-		-- What a tool or a press may refuse: a move that cannot be, an
-		-- issue that is not ready, a start heiko failed.
-		-- Opening, from a run that has its issue already.
-		return hook == "propose" or hook == "link" or hook == "dispatch" or hook == "confirm" or hook == "open"
+		return hook == "propose" or hook == "link" or hook == "confirm" or hook == "open"
 	end,
 	hooks = {
 		create = {
@@ -1101,20 +1075,6 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 			t.assume(world.saved < 4)
 			r:action("save", { text = "saved " .. world.saved })
 		end,
-		-- The person's press on a card: heiko starts the run, and tells
-		-- of it once it has.
-		start = {
-			weight = 3,
-			run = start_via(function(r, id)
-				return r:action("start", { issue = id })
-			end),
-		},
-		dispatch = {
-			weight = 3,
-			run = start_via(function(r, id)
-				return r:tool("issue_dispatch", { id = id })
-			end),
-		},
 		started = {
 			weight = 2,
 			run = function(r, draw, world)
@@ -1155,11 +1115,6 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 				table.insert(world.ids, said.issue.id)
 			end
 		end,
-		recover = function(r, draw, world)
-			-- Only with nothing under way: heiko starts with no hook going.
-			t.assume(#world.under_way == 0)
-			r:recover({ runs = world.runs or {} })
-		end,
 	},
 	invariant = function(world)
 		local store = world.run.store
@@ -1180,7 +1135,6 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 				for _, run in ipairs(issue.runs) do
 					t.equal(of_run[run], nil, run .. " is one issue's")
 					of_run[run] = issue.id
-					t.equal(string.sub(run, 1, 8) ~= "starting", true, "a start under way is no run")
 				end
 			end
 		end
@@ -1191,11 +1145,5 @@ t.hooks("tools, presses, starts and landings in any order keep the store whole",
 		-- issue, none to the column its issue shows in, and the ready
 		-- count the same three ways.
 		check_book(world.run:owner_data())
-		-- A start is reserved only while one is under way.
-		if #world.under_way == 0 then
-			for key in pairs(store) do
-				t.equal(string.sub(key, 1, 9) ~= "starting/", true, "no start is left under way: " .. key)
-			end
-		end
 	end,
 }, { cases = 60 })

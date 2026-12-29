@@ -2909,7 +2909,6 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         );
         let id = event.actor.id;
         let peer = register(&host, "writer");
-        let service = host.conversations();
         let run = RunId(event.run.clone().into());
         assert!(model.requests()[0].transcript.iter().any(
                 |message| matches!(
@@ -2931,8 +2930,17 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         .unwrap();
         wait_until_done(&host, &run);
         let direct = host
-            .block_on(service.start(id.scope(), "Work separately".into(), None))
-            .unwrap();
+            .block_on(host.start_scoped(
+                "Work separately",
+                &ModelChoice::default(),
+                &heiko_ui_plugin::OwnerId::Personal,
+                None,
+                None,
+            ))
+            .unwrap()
+            .id
+            .0
+            .to_string();
         wait_until_done(&host, &RunId(direct.clone().into()));
         channels.closed.cancel();
         drop(channels);
@@ -2978,7 +2986,7 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         host.block_on(service.received(peer, &event.run, event.request))
             .is_err()
     );
-    // A direct chat is in the same workspace but cannot become the Inbox,
+    // A personal session cannot become an agent Inbox,
     // accept a pending delivery or acknowledge its receipt.
     let agent = event.actor.id;
     assert!(host.block_on(service.chat(agent, Some(&direct))).is_err());
@@ -3013,37 +3021,6 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         ..event
     };
     assert!(host.block_on(service.turn(next)).is_err());
-    model.assert_exhausted();
-    channels.closed.cancel();
-    drop(channels);
-    host.detach();
-}
-
-#[test]
-fn plugin_starts_stay_with_the_owner_and_never_acquire_a_default_checkout() {
-    let model = ScriptedModel::new()
-        .turn(|t| t.text("hello"))
-        .turn(|t| t.text("done"));
-    let (host, events) = host(model.clone());
-    let agent = register(&host, "dispatch");
-    let local = heiko_ui_plugin::OwnerId::Personal;
-    let (host, channels) = host.drive(events);
-    let service = host.conversations();
-    for owner in [local, agent.scope()] {
-        let chat = host
-            .block_on(service.start(owner, "hello".into(), None))
-            .unwrap();
-        let run = RunId(chat.into());
-        wait_until_done(&host, &run);
-        let history = host.block_on(host.history()).unwrap();
-        let view = history.iter().find(|view| view.id == run).unwrap();
-        assert_eq!(view.owner, owner);
-        assert_eq!(view.checkout, None);
-    }
-    assert!(
-        instructions_of(model.requests().last().unwrap())
-            .contains("Your name is dispatch.")
-    );
     model.assert_exhausted();
     channels.closed.cancel();
     drop(channels);

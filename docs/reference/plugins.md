@@ -911,7 +911,7 @@ message to the same model, not a copy: a Pause pressed while heiko-goal's
 check waits on the decider is in the model when the check goes on. Hooks have no
 clock and no randomness; time is `env.now`. The return protocols
 (`heiko.continue`, `heiko.block`, `heiko.start`, `heiko.rewrite`, `heiko.result`,
-`heiko.effort`, `heiko.interface`, `heiko.start_chat`, `heiko.steer_chat`,
+`heiko.effort`, `heiko.interface`, `heiko.steer_chat`,
 `heiko.allow`, `heiko.ask` and `heiko.answer` with their "then" actions) are
 what a hook returns, as before.
 
@@ -966,9 +966,7 @@ pages = {
 
 An owner hook runs against that owner's store. Only a session with an
 attached checkout has a repository. A page can display a workspace
-without gaining permission to speak as that agent. From an authorized
-session, `heiko.cmd.chats.start({ text = "Review this", issue = id })`
-uses the current owner. The issue is optional. The host resolves the
+without gaining permission to speak as that agent. The host resolves the
 target run of `heiko.cmd.chats.steer({ run = id, text = text })` and
 checks that it belongs to that owner.
 

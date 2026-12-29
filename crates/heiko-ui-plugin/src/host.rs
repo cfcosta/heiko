@@ -578,18 +578,6 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { anyhow::bail!("Checkout results are unavailable") })
     }
 
-    /// A plugin starts work in its own tracker. Repository acquisition
-    /// requires a separate, explicit choice by the owner.
-    fn start(
-        &self,
-        owner: OwnerId,
-        text: String,
-        issue: Option<IssueId>,
-    ) -> crate::registry::HostFuture<'_, anyhow::Result<String>> {
-        let _ = (owner, text, issue);
-        Box::pin(async { anyhow::bail!("This host starts no chats") })
-    }
-
     /// A plugin can steer an existing session of the same owner.
     fn steer(
         &self,

@@ -35,7 +35,7 @@ local function assert_title_once(app, title, message)
 	t.equal(other, 0, message .. " (no other copy)")
 end
 
-t.screen("client_run_header updates title and review state, activates review, and ignores unrelated runs", function(app)
+t.screen("client_run_header keeps the session title while review state changes", function(app)
 	app:desktop()
 	setup_catalog(app)
 	app:host_update({ History = json.decode("[]") })
@@ -78,12 +78,11 @@ t.screen("client_run_header updates title and review state, activates review, an
 	app:assert_layout_clean()
 	app:desktop()
 
-	-- Unrelated run Titled update does not alter the displayed header.
-	app:host_update({ Titled = { run = "run-b", title = "Changed unrelated run" } })
+	-- Activity in another session leaves this header unchanged.
+	app:host_update({ Revision = { run = "run-b", revision = "unrelated" } })
 	assert_title_once(app, "Initial alpha run", "selected title stays unchanged")
-	t.equal(has_text(app, "Changed unrelated run", 244), false, "unrelated title does not leak into header")
+	t.equal(has_text(app, "Unrelated beta run", 244), false, "unrelated title does not leak into header")
 
-	app:host_update({ Titled = { run = "run-a", title = "Titled header update" } })
 	app:host_update({ Revision = { run = "run-a", revision = "abc" } })
 	app:host_update({
 		Review = {
@@ -94,14 +93,13 @@ t.screen("client_run_header updates title and review state, activates review, an
 					label = "alpha",
 					bookmark = "ship/run-a",
 					revision = "abc",
-					title = "Titled header update",
+					title = "Review of the alpha change",
 					body = "Summary",
 				},
 			},
 		},
 	})
-	assert_title_once(app, "Titled header update", "updated title renders once")
-	t.equal(has_text(app, "Initial alpha run", 244), false, "prior title is gone")
+	assert_title_once(app, "Initial alpha run", "review leaves the session title intact")
 	t.equal(has_text(app, "Review", 244), true, "review entry stays eligible")
 	t.equal(has_text(app, "Draft", 244), true, "new review stage is shown")
 	app:assert_layout_clean()

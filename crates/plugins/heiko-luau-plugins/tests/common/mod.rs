@@ -286,35 +286,15 @@ pub fn single_plugin_checkout(
     init_checkout(path, &files)
 }
 
-/// Fake `Conversations` recording started chats, steered runs, and issues.
+/// Captures plugin requests to steer an existing session.
 #[derive(Default)]
 pub struct FakeChats {
-    pub started: Mutex<Vec<(String, String)>>,
     pub steered: Mutex<Vec<(String, String, String)>>,
-    pub issues: Mutex<Vec<Option<String>>>,
-    pub refuse: bool,
 }
 
 impl Conversations for FakeChats {
     fn running(&self, _run: &str) -> bool {
         false
-    }
-
-    fn start(
-        &self,
-        owner: heiko_ui_plugin::OwnerId,
-        text: String,
-        issue: Option<heiko_ui_plugin::agents::work::IssueId>,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
-        self.started.lock().unwrap().push((owner.to_string(), text));
-        self.issues.lock().unwrap().push(issue.map(Into::into));
-        let refuse = self.refuse;
-        Box::pin(async move {
-            if refuse {
-                anyhow::bail!("the code is conflicted")
-            }
-            Ok("r-new".to_owned())
-        })
     }
 
     fn steer(

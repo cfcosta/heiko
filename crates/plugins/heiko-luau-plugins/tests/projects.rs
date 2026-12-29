@@ -26,8 +26,8 @@ use crate::common::{
     run_with_events,
 };
 
-/// A plugin that answers what its hooks are given, keeps a store, starts
-/// chats and, as a job, reads its store in every workspace.
+/// A plugin that answers what its hooks are given, keeps a store
+/// and, as a job, reads its store in every workspace.
 const PROBE: &str = r#"
 local heiko = require("heiko")
 local cmd = heiko.cmd
@@ -52,9 +52,6 @@ return heiko.plugin({
     put = function(args) heiko.give(cmd.store.put(args.key, args.value)) end,
     drop = function(args) heiko.give(cmd.store.delete(args.key)) end,
     list = function() return heiko.await(cmd.store.list("")) end,
-    start = function(args)
-      return heiko.await(cmd.chats.start({ owner = args.owner, repo = args.repo, text = "go", issue = args.issue }))
-    end,
   },
   jobs = {
     sweep = {
@@ -302,47 +299,6 @@ fn recover_runs_in_each_owner_by_id() {
     assert_eq!(kept["recovered"]["owner"]["id"], STORED, "{kept:?}");
 }
 
-use crate::common::FakeChats as Chats;
-
-#[test]
-fn only_the_host_selects_the_owner_for_a_chat() {
-    let home = tempfile::tempdir().unwrap();
-    let registry = registry_of(home.path(), PROBE);
-    let chats = Arc::new(Chats::default());
-    let start = |owner: &str, args: Value| {
-        block_on_io(registry.page_action(
-            "probe",
-            heiko_luau_plugins::Scope::Owner(owner.parse().unwrap()),
-            "start",
-            args,
-            Some(chats.clone()),
-            None,
-        ))
-    };
-    for owner in [ALPHA, BETA] {
-        assert_eq!(
-            start(owner, json!({"issue":"is-7a20"})).unwrap(),
-            json!({"run":"r-new","owner":owner})
-        );
-        for args in [
-            json!({"owner":ALPHA}),
-            json!({"repo":"shop"}),
-            json!({"issue":" "}),
-            json!({"issue":0}),
-        ] {
-            assert!(start(owner, args.clone()).is_err(), "{args}");
-        }
-    }
-    assert_eq!(
-        *chats.started.lock().unwrap(),
-        [(ALPHA.into(), "go".into()), (BETA.into(), "go".into())]
-    );
-    assert_eq!(
-        *chats.issues.lock().unwrap(),
-        [Some("is-7a20".to_owned()), Some("is-7a20".to_owned())]
-    );
-}
-
 #[test]
 fn a_tracker_update_is_private_to_the_tracker_of_the_given_owner() {
     use heiko_luau_plugins::names::ISSUES;
@@ -435,7 +391,6 @@ fn an_action_uses_only_the_attached_checkout() {
         },
     ));
     assert!(missing.is_err());
-    let chats = Arc::new(Chats::default());
     let act = |action: &'static str| {
         let done = block_on_io(
             registry.action(heiko_luau_plugins::registry::ActionCall {
@@ -451,18 +406,13 @@ fn an_action_uses_only_the_attached_checkout() {
                 args: &json!({}),
 
                 settings: None,
-                chats: Some(chats.clone()),
+                chats: None,
                 decide: None,
             }),
         );
         assert_eq!(done.error, None);
         done
     };
-    act("start");
-    assert_eq!(
-        chats.started.lock().unwrap().as_slice(),
-        [("personal".to_owned(), "go".to_owned())]
-    );
     // The owner selects the store, even when it comes second.
     act("put_seen");
     let kv = block_on_io(
@@ -627,7 +577,6 @@ return heiko.plugin({
   actions = {
     seen = function(args, model, env) return { run = env.run, owner = env.owner } end,
     put = function(args) heiko.give(cmd.store.put(args.key, args.value)) end,
-    start = function(args) return heiko.await(cmd.chats.start(args)) end,
   },
   jobs = {
     sweep = {
@@ -668,7 +617,6 @@ t.case("a fake run is in the workspace `test` by default", function()
   t.equal(run:page_action("seen").run, nil)
   t.equal(run:app_action("seen").owner, nil)
   t.equal(run:app().run, nil)
-  t.errors(function() run:app_action("start", { text = "bad" }) end, "requires an owner")
   t.equal(run:recover({ runs = {} }).owner.name, "test")
   t.equal(run:app().owner, "none", "the app has no workspace")
   run:action("put", { key = "k", value = 1 })
@@ -702,12 +650,6 @@ t.case("a fake run takes one optional checkout", function()
   t.equal(run.job_state.mine, "mine")
   t.equal(run.stores.other.swept, true)
   t.equal(run.store.swept, nil)
-  t.equal(run:action("start", { text = "go" }), { run = "chat_1", owner = "p-1" })
-  t.errors(function() run:action("start", { text = "go", repo = "web" }) end, "unknown field")
-  t.errors(function() run:action("start", { text = "go", owner = "p-2" }) end, "unknown field")
-  t.equal(run.chats[1], { kind = "start", owner = "p-1", text = "go" })
-  run:action("start", { text = "go", issue = "is-7a20" })
-  t.equal(run.chats[2], { kind = "start", owner = "p-1", text = "go", issue = "is-7a20" })
 end)
 t.case("a fake run tells the plugin of runs that start and publish", function()
   local run = t.run({ owner = "p-1" })
@@ -726,8 +668,6 @@ end)
 t.case("only store commands select the owner", function()
   t.equal(heiko.cmd.owners().op, "owner_stores")
   t.equal(heiko.cmd.stores("p").get("k"), { op = "owner_store_get", args = { owner = "p", key = "k" } })
-  t.equal(heiko.cmd.chats.start({ text = "x" }),
-    { op = "chat_start", args = { text = "x" } })
 end)
 "#,
     );

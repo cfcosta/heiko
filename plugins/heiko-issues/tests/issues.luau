@@ -685,141 +685,6 @@ t.case("the tools that moved issues are gone", function()
 	t.equal(listed(run, id).column, "ready")
 end)
 
-t.case("dispatch asks the person, and once allowed starts a run on the issue", function()
-	local run = t.run({
-		id = "r1",
-		allow = { allowed = true, reason = "" },
-		chats = {
-			start = function(chat)
-				return { run = "r-new", owner = chat.owner }
-			end,
-		},
-	})
-	local id = save_issue(run, "fix it")
-	local said = run:tool("issue_dispatch", { id = id })
-	t.equal(#run.allows, 1)
-	t.equal(run.allows[1].title, "Start a run on " .. id)
-	t.equal(#run.chats, 1)
-	t.equal({ run.chats[1].kind, run.chats[1].issue }, { "start", id })
-	t.starts_with(run.chats[1].text, "Work on " .. id .. ": fix it.")
-	t.contains(said, "r-new")
-	-- Asking for the run moves nothing and joins nothing: heiko tells of
-	-- the run, and that does.
-	t.equal({ listed(run, id).column, listed(run, id).runs }, { "ready", {} })
-	t.equal(run.store["starting/" .. id], nil)
-	run:started({ run = "r-new", issue = id, text = run.chats[1].text })
-	t.equal({ listed(run, id).column, listed(run, id).runs }, { "in_progress", { "r-new" } })
-end)
-
-t.case("dispatch starts only a ready issue, and nothing the person did not allow", function()
-	local run = t.run({ id = "r1", allow = { allowed = false, reason = "not now" } })
-	local id = save_issue(run, "fix it")
-	t.equal(run:tool("issue_dispatch", { id = id }), "The person did not allow it: not now")
-	t.equal(#run.chats, 0)
-	local going = open_in(run, "r1", "busy")
-	t.errors(function()
-		run:tool("issue_dispatch", { id = going })
-	end, "only a ready issue is started")
-	t.equal(#run.allows, 1)
-end)
-
-t.case("a dispatch for an issue started meanwhile starts nothing", function()
-	local shared = {}
-	local id
-	local run = t.run({
-		id = "r1",
-		store = shared,
-		allow = function()
-			-- The person starts a run on it while they are asked.
-			t.run({ id = "person", store = shared }):started({ run = "r2", issue = id, text = "Go." })
-			return { allowed = true, reason = "" }
-		end,
-	})
-	id = save_issue(run, "fix it")
-	local said = run:tool("issue_dispatch", { id = id })
-	t.contains(said, "is in In progress now: nothing was started")
-	t.equal(#run.chats, 0)
-	t.equal(listed(run, id).runs, { "r2" })
-end)
-
--- Regression: the start is reserved BEFORE `cmd.chats.start` is asked,
--- so a second press starts nothing, and a `rev` that moves meanwhile
--- never asks for a second run. The reservation is no run of the issue.
-t.case("a start is reserved first, asks for one run, and shows as no run", function()
-	local store = {}
-	local starts = 0
-	local seen, second
-	local id
-	local run = t.run({
-		id = "r1",
-		store = store,
-		chats = {
-			start = function(chat)
-				starts += 1
-				seen = { reserved = store["starting/" .. id] ~= nil, issue = chat.issue }
-				local other = t.run({ id = "phone", store = store })
-				second = other:action("start", { issue = id })
-				t.equal(#other.chats, 0, "the second press asks for no run")
-				t.equal(listed(other, id).runs, {}, "a start under way is no run")
-				t.equal(listed(other, id).column, "ready")
-				-- Another run changes the store while the run starts.
-				store.rev = (store.rev or 0) + 10
-				return { run = "chat-99" }
-			end,
-		},
-	})
-	id = save_issue(run, "build it")
-	local said = run:action("start", { issue = id })
-	t.equal(starts, 1, "cmd.chats.start runs once")
-	t.equal(seen, { reserved = true, issue = id })
-	t.contains(second, "is being started in a run already")
-	t.contains(said, "chat-99")
-	t.equal(store["starting/" .. id], nil, "the reservation ends with the start")
-end)
-
-t.case("a start that fails says so and reserves nothing; a Done issue is not started", function()
-	local run = t.run({
-		id = "r1",
-		chats = {
-			start = function()
-				error("no model is signed in", 0)
-			end,
-		},
-	})
-	local id = save_issue(run, "build it")
-	t.contains(run:action("start", { issue = id }), "was not started: no model is signed in")
-	t.equal(run.store["starting/" .. id], nil)
-	finish(run, id)
-	t.contains(run:action("start", { issue = id }), "is done: nothing was started")
-	t.equal(#run.chats, 1)
-end)
-
--- Regression: issue_dispatch asks the person once even if `rev` moves
--- while they decide.
-t.case("issue_dispatch never asks the person twice when rev moves", function()
-	local store = {}
-	local allows, starts = 0, 0
-	local run = t.run({
-		id = "r1",
-		store = store,
-		allow = function()
-			allows += 1
-			store.rev = (store.rev or 0) + 5
-			return { allowed = true }
-		end,
-		chats = {
-			start = function()
-				starts += 1
-				return { run = "chat-2" }
-			end,
-		},
-	})
-	local id = save_issue(run, "hand off")
-	run:tool("issue_dispatch", { id = id })
-	t.equal(allows, 1, "cmd.allow must not repeat")
-	t.equal(starts, 1, "cmd.chats.start must not repeat")
-end)
-
 t.case("filing either a ready or a blocked issue keeps the session on its original work", function()
 	local run = t.run({ id = "r1" })
 	local original = run:tool("issue_open", { title = "Improve retry handling" }).issue.id
@@ -833,7 +698,6 @@ t.case("filing either a ready or a blocked issue keeps the session on its origin
 	for _, response in ipairs({ready, blocked}) do
 		local id = response.issue.id
 		t.equal(response.run, nil)
-		t.equal(run.store["starting/" .. id], nil)
 		t.equal(response.undo.forget, id)
 		t.equal(#listed(run, id).runs, 0)
 		local source
@@ -844,19 +708,7 @@ t.case("filing either a ready or a blocked issue keeps the session on its origin
 		end
 		t.equal(source, original)
 	end
-	t.equal(#run.chats, 0)
 	t.equal(run:tool("issue_show", {}).issue.id, original)
-end)
-
-t.case("as heiko starts, a start left under way is dropped, and nothing else moves", function()
-	local run = t.run({ id = "r1" })
-	local id = open_in(run, "dead", "cut off")
-	run.store["starting/" .. id] = 1
-	local before = book(run)
-	run:recover({ runs = { "dead" } })
-	t.equal(run.store["starting/" .. id], nil)
-	t.equal(book(run), before, "a run cut off is still its issue's")
-	t.equal(listed(run, id).runs, { "dead" })
 end)
 
 t.case("the band shows the issue the run works on; the row its id", function()
@@ -1092,7 +944,6 @@ t.property("the book is the same from any run on the workspace's store", functio
 	t.equal(other:owner_data(), data, "from another run")
 	local copy = H.clone_json({ store = store }).store
 	local restarted = t.run({ id = "restarted", store = copy, now = "2026-11-05T09:00:00Z" })
-	restarted:recover({ runs = {} })
 	t.equal(restarted:owner_data(), data, "from the store read back")
 end, { cases = 100 })
 

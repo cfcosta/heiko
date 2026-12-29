@@ -80,47 +80,15 @@ pub(super) enum Ask {
     },
 }
 
-pub(super) enum Opening {
-    Conversation {
-        owner: OwnerId,
-        text: String,
-        issue: Option<IssueId>,
-    },
-    Change {
-        actor: heiko_ui_plugin::agents::Actor,
-        inbox: RunId,
-        change: StartChange,
-    },
+pub(super) struct Opening {
+    pub(super) actor: Actor,
+    pub(super) inbox: RunId,
+    pub(super) change: StartChange,
 }
 
 pub(super) enum Opened {
     Existing(RunId),
     Started(Box<RunView>),
-}
-
-impl Opening {
-    pub(super) async fn start(self, host: &Host) -> anyhow::Result<Opened> {
-        match self {
-            Self::Conversation { owner, text, issue } => {
-                let model = host.conversation_choice(owner, None)?;
-                let view = host
-                    .start_scoped(
-                        Prompt::heiko(text),
-                        &model,
-                        &owner,
-                        None,
-                        issue,
-                    )
-                    .await?;
-                Ok(Opened::Started(Box::new(view)))
-            }
-            Self::Change {
-                actor,
-                inbox,
-                change,
-            } => host.issue_change(actor, inbox, change).await,
-        }
-    }
 }
 
 /// A remote effect belongs to one waiting tool on one running turn. A
@@ -337,26 +305,13 @@ impl Conversations for HostConversations {
         change: StartChange,
     ) -> HostFuture<'_, anyhow::Result<RunId>> {
         self.ask(move |done| Ask::Start {
-            opening: Opening::Change {
+            opening: Opening {
                 actor,
                 inbox,
                 change,
             },
             done,
         })
-    }
-
-    fn start(
-        &self,
-        owner: OwnerId,
-        text: String,
-        issue: Option<IssueId>,
-    ) -> HostFuture<'_, anyhow::Result<String>> {
-        let started = self.ask(move |done| Ask::Start {
-            opening: Opening::Conversation { owner, text, issue },
-            done,
-        });
-        Box::pin(async move { Ok(started.await?.0.to_string()) })
     }
 
     fn steer(

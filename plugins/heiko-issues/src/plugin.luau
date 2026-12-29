@@ -177,64 +177,6 @@ local function changed(store, issue, line, before)
 	return { issue = brief(issues.all(store), issue), line = line, undo = before and { restore = before } or nil }
 end
 
--- What a new run on `issue` starts with.
-local function opening(issue)
-	local lines = { "Work on " .. issue.id .. ": " .. issue.title .. "." }
-	if (issue.description or "") ~= "" then
-		table.insert(lines, "")
-		table.insert(lines, issue.description)
-	end
-	if #(issue.criteria or {}) > 0 then
-		table.insert(lines, "")
-		table.insert(lines, "Done when:")
-		for _, criterion in ipairs(issue.criteria) do
-			table.insert(lines, (criterion.done and "- [x] " or "- [ ] ") .. criterion.text)
-		end
-	end
-	return table.concat(lines, "\n")
-end
-
-local STARTING = "starting/"
-
--- Starts a run on `id` (ADR 0075). heiko tells `run_started` of the new
--- run, which joins it to the issue and moves a Ready one to In
--- progress: nothing of that is done here. The key `starting/<id>` is
--- kept while the start is under way, committed BEFORE `cmd.chats.start`,
--- so two presses start one run and a `rev` that moves never asks for a
--- second; it is no run of the issue and shows nowhere. With
--- `opts.ready`, only an issue that is still ready is started.
-local function start_chat(model, at, id, opts)
-	opts = opts or {}
-	local reserved = run_tx(model, function(store)
-		local all = issues.all(store)
-		local issue = issues.find(all, id)
-		local shown = graph.shown(all, id)
-		if shown == "done" then
-			return { message = id .. " is done: nothing was started" }
-		end
-		if opts.ready and shown ~= "ready" then
-			return { message = id .. " is in " .. graph.TITLES[shown] .. " now: nothing was started" }
-		end
-		if store.get(STARTING .. id) ~= nil then
-			return { message = id .. " is being started in a run already" }
-		end
-		store.put(STARTING .. id, at)
-		return { issue = issue }
-	end)
-	if reserved.message ~= nil then
-		return reserved.message
-	end
-	local ok, started = pcall(heiko.await, heiko.cmd.chats.start({ text = opening(reserved.issue), issue = id }))
-	run_tx(model, function(store)
-		store.delete(STARTING .. id)
-		store.bump()
-	end)
-	if not ok then
-		return id .. " was not started: " .. tostring(started)
-	end
-	return "Started the run " .. started.run .. " on " .. id .. "."
-end
-
 -- Why a run with no issue has no move of its own to propose (ADR 0075).
 local NO_ISSUE = "this run works on no issue: name the issue to move by its id"
 
@@ -739,35 +681,6 @@ local tools = {
 		step = change_step,
 		subject = "id",
 	},
-	issue_dispatch = {
-		kind = "people",
-		description = "Ask the person to start a conversation on a ready issue. For a code change from your Inbox, use agent_change with a granted repository.",
-		parameters = object({ id = ID }, { "id" }),
-		exposure = "model_only",
-		call = function(args, model, env, store)
-			local all = issues.all(store)
-			local issue = issues.find(all, args.id)
-			local shown = graph.shown(all, issue.id)
-			if shown ~= "ready" then
-				error(issue.id .. " is in " .. graph.TITLES[shown] .. ": only a ready issue is started", 0)
-			end
-			local answer = heiko.await(heiko.cmd.allow({
-				title = "Start a run on " .. issue.id,
-				text = "**" .. heiko.text.escape_rich(issue.title) .. "**, in a new run.",
-			}))
-			if not answer.allowed then
-				if answer.reason ~= nil and answer.reason ~= "" then
-					return "The person did not allow it: " .. answer.reason
-				end
-				return "The person did not allow it."
-			end
-			-- The store is read again after the person: the issue may have
-			-- moved, or been started, meanwhile.
-			local message = start_chat(model, heiko.now(env), issue.id, { ready = true })
-			return message
-		end,
-		subject = "id",
-	},
 }
 
 local actions = {
@@ -818,12 +731,6 @@ local actions = {
 	triage = function(args, model, env, store)
 		issues.triage(store, heiko.now(env), opt(args.issue) or opt(args.id), args.to, args.reason)
 		store.bump()
-	end,
-	-- The person starts a run on an issue. Runs outside `atomic`: it
-	-- asks heiko for the run.
-	start = function(args, model, env)
-		local message = start_chat(model, heiko.now(env), args.issue)
-		return message
 	end,
 	-- Undoes a change a run's card shows: an issue it filed is forgotten;
 	-- one it changed gets its fields back, never its column or its runs.
@@ -951,18 +858,15 @@ local function band(model)
 	return ui.section("issues-band", "", lines, { small = true, open = true, lead = lead }), id
 end
 
--- The tools and actions that ask heiko for something, so run outside a transaction.
-local EXTERNAL_ACTIONS = { start = true }
-
 for _, tool in pairs(tools) do
 	tool.call = refreshing(tool.call, tool.kind ~= "change")
 end
 for name, action in pairs(actions) do
-	actions[name] = refreshing(action, EXTERNAL_ACTIONS[name] == true)
+	actions[name] = refreshing(action, false)
 end
 
 return heiko.plugin({
-	uses = { store = true, chats = true, search = true },
+	uses = { store = true, search = true },
 	services = {
 		issues = {
 			records = { prefix = "issue/" },
@@ -1071,18 +975,6 @@ return heiko.plugin({
 			store.bump()
 		end
 		return nil
-	end),
-	-- As heiko starts: no run is being started any more. Nothing moves:
-	-- a run cut off is still one of its issue's.
-	recover = atomic(function(input, model, env, store)
-		local any = false
-		for _, kept in ipairs(store.list(STARTING)) do
-			store.delete(kept.key)
-			any = true
-		end
-		if any then
-			store.bump()
-		end
 	end),
 	view = function(model, env)
 		local drawn, id = band(model)

@@ -28,7 +28,7 @@ pub(crate) struct InterfaceSink {
 }
 
 /// What a hook outside any run reaches: `infer` through the person's
-/// model, `decide` through the host's decider, `chat_start`/`chat_steer`
+/// model, `decide` through the host's decider, `chat_steer`
 /// through `chats`, `answer` through `forms`, and `interface` through
 /// `InterfaceSink`, gated strictly by `declaration.uses.*` (ADR 0067).
 pub(crate) struct ModelReach {
@@ -40,7 +40,7 @@ pub(crate) struct ModelReach {
     fallback: Option<String>,
     /// The host's decider, when available.
     decide: Option<std::sync::Arc<dyn heiko_decide::Decider>>,
-    /// The host's chats, for `chat_start`/`chat_steer`.
+    /// The host's chats, for `chat_steer`.
     chats: Option<std::sync::Arc<dyn heiko_ui_plugin::Conversations>>,
     /// Autonomous-agent runtime control bridge (`uses.agents`, ADR 0071).
     agents: Option<std::sync::Arc<dyn heiko_ui_plugin::agents::AgentsControl>>,
