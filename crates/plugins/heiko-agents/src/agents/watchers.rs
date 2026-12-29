@@ -192,9 +192,34 @@ impl WatcherPool {
     }
 }
 
-use heiko_ui_plugin::agents::github;
+use heiko_ui_plugin::agents::{PollStatus, github};
 
 use crate::{PollSource, Trigger, TriggerKind, registry::Declaration};
+
+impl crate::Poll {
+    pub(crate) fn status(&self, state: Option<&poll::Polled>) -> PollStatus {
+        let state = state.filter(|p| p.matches(self));
+        let source = match &self.poll {
+            PollSource::App(app) => format!("{} app", app.as_str()),
+            PollSource::Github(read) => {
+                let kind = match read.kind {
+                    github::Kind::Pull => "PR",
+                    github::Kind::Issue => "issue",
+                };
+                format!("GitHub {kind} {}#{}", read.repo, read.number.get())
+            }
+            PollSource::Tool { name, .. } => format!("tool {name}"),
+            PollSource::Http(_) => "HTTP request".into(),
+        };
+        PollStatus {
+            source,
+            action: self.action,
+            every: self.every,
+            next: state.and_then(|p| p.next),
+            error: state.and_then(|p| p.error()).map(str::to_owned),
+        }
+    }
+}
 
 impl Agents {
     /// A new trigger can reuse a name before the next tick replaces the
@@ -223,28 +248,7 @@ impl Agents {
                     .map(|s| s.next),
             },
             Rule::Poll(poll) => {
-                let state = plan.polls.get(name).filter(|p| p.matches(poll));
-                TriggerKind::Poll {
-                    source: match &poll.poll {
-                        PollSource::App(app) => format!("{} app", app.as_str()),
-                        PollSource::Github(read) => {
-                            let kind = match read.kind {
-                                github::Kind::Pull => "PR",
-                                github::Kind::Issue => "issue",
-                            };
-                            format!(
-                                "GitHub {kind} {}#{}",
-                                read.repo,
-                                read.number.get()
-                            )
-                        }
-                        PollSource::Tool { name, .. } => format!("tool {name}"),
-                        PollSource::Http(_) => "HTTP request".into(),
-                    },
-                    every: poll.every,
-                    next: state.and_then(|p| p.next),
-                    error: state.and_then(|p| p.error()).map(str::to_owned),
-                }
+                TriggerKind::Poll(poll.status(plan.polls.get(name)))
             }
             Rule::Stream(stream) => TriggerKind::Stream {
                 live: self.0.streams.is_open(owner, edition, name),

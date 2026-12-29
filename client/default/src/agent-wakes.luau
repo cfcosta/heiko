@@ -19,6 +19,9 @@ local function render_trigger_row(row: heiko.AgentWakeTriggerRow): heiko.Piece
 	local lines: { heiko.Piece } = {
 		kit.row(top_items, "small"),
 	}
+	if row.next_check then
+		table.insert(lines, kit.caption("Next check · " .. row.next_check, "neutral"))
+	end
 	if has_error then
 		table.insert(lines, kit.caption(row.error :: string, "bad"))
 	end
@@ -120,7 +123,7 @@ local function render(data: heiko.AgentWakes, window: heiko.Window, _nav: heiko.
 				)
 			)
 		end
-		table.insert(header_items, kit.heading(data.agent_name .. " / What wakes it"))
+		table.insert(header_items, kit.heading(data.agent_name .. " / Triggers and timers"))
 		if data.total_count > 0 then
 			table.insert(header_items, kit.caption(tostring(data.total_count)))
 		end
@@ -129,7 +132,7 @@ local function render(data: heiko.AgentWakes, window: heiko.Window, _nav: heiko.
 	end
 
 	local preview_head: { heiko.Piece } = {
-		kit.heading("What wakes it"),
+		kit.heading("Triggers and timers"),
 	}
 	if data.total_count > 0 then
 		table.insert(preview_head, kit.caption(tostring(data.total_count)))

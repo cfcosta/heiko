@@ -182,6 +182,7 @@ export type AgentWakeTriggerRow = {
 	label: string,
 	connection: string?,
 	live: boolean?,
+	next_check: string?,
 	next_ms: number?,
 	last_ms: number?,
 	error: string?,

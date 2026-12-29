@@ -6,6 +6,11 @@ local installed = {type="boolean"}
 local names = {type="array",items={type="string"}}
 local result = object({installed=installed,version=version},{"installed","version"})
 
+local poll = object({
+    source={type="string"}, every={type="string"}, action={type="string",enum={"notify","wake"}},
+    next={type="integer"}, error={type="string"},
+},{"source","every","action"})
+
 local example = {
     ["agent.luau"] = [==[
 local heiko = require("heiko")
@@ -58,6 +63,8 @@ Both kinds supply repo, number and state. A pull adds head_sha, mergeable, revie
 
 For any poll, notify(snapshot) can return nil or {key=...,text=...} to send a direct Inbox notice on the first occurrence of each key, including the first poll. Use a nonempty string key up to 256 bytes and nonempty text up to 4000 characters. Heiko remembers the latest 10000 keys. Test with t.agent({}):notice("followup", snapshot). Omit items and key on the trigger when using notify. To wake yourself for new items from an app or GitHub, use items(snapshot) and key instead. The first poll sets the baseline.
 
+Check tools.program_read({}).polls by trigger name. Each entry gives source, every, action (notify or wake), next check when known (next, Unix seconds) and error if the last check failed. A quiet check can succeed without a notice.
+
 Load the heiko-agents skill for trigger definitions and examples, and app_guide to build interactive pages.
 ]==]
 
@@ -68,8 +75,9 @@ return {
         output_schema=object({guide={type="string"},example=files},{"guide","example"}),
         call=function() return {guide=guide,example=example} end,
     },
-    read=command("read","Read your installed program, its version and granted server names. Use workspace_read for editable files, including unpublished changes.",author.empty,
-        object({installed=installed,version=version,files=files,servers=names},{"installed","files","servers"})),
+    read=command("read","Read your installed program, its version, poll status and granted server names. Use workspace_read for editable files, including unpublished changes.",author.empty,
+        object({installed=installed,version=version,files=files,servers=names,
+            polls={type="object",additionalProperties=poll}},{"installed","files","servers","polls"})),
     test=command("test","Compile and run a complete program and its tests without installing it.",
         object({base=version,files=files},{"files"}),object({triggers=names,tests={type="array",items={type="object"}}},{"tests","triggers"})),
     publish=command("publish","Test and install your own Luau program. After editing a draft, pass the change returned by workspace_save, including its base.",

@@ -320,6 +320,23 @@ impl Edit {
             json!({(crate::ENTRY):crate::roster::STARTER})
         };
         view["servers"] = json!(self.profile.servers);
+        let id = self.profile.id;
+        let kept = self.registry.0.store.snapshot(id).await?;
+        kept.definition.history.expect(history.version())?;
+        let mut polls = std::collections::BTreeMap::new();
+        if let Some(live) = self.registry.live(id)
+            && Some(live.edition) == self.before.active()
+        {
+            for trigger in &live.declared.triggers {
+                if let Rule::Poll(poll) = &trigger.kind {
+                    polls.insert(
+                        trigger.name.clone(),
+                        poll.status(kept.cursors.polls.get(&trigger.name)),
+                    );
+                }
+            }
+        }
+        view["polls"] = json!(polls);
         Ok(view)
     }
 

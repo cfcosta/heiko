@@ -6,7 +6,7 @@ use heiko_clock::{Interval, ScheduleCadence};
 pub use heiko_ui_client::bridge::state::agents::{Allowance, DailyGrant};
 use serde::{Deserialize, Serialize};
 
-use super::{AgentId, Notice, Scheduled};
+use super::{AgentId, Notice, Scheduled, TimerAction};
 use crate::luau::TestResult;
 
 /// The host plugin's name, for both its halves.
@@ -66,12 +66,7 @@ pub enum TriggerKind {
         hint: Option<String>,
     },
     Message,
-    Poll {
-        source: String,
-        every: Interval,
-        next: Option<i64>,
-        error: Option<String>,
-    },
+    Poll(PollStatus),
     Stream {
         live: bool,
         error: Option<String>,
@@ -81,6 +76,20 @@ pub enum TriggerKind {
         live: bool,
         error: Option<String>,
     },
+}
+
+/// Shared by the owner’s program tools and the person's agent page.
+/// Only a display name crosses the boundary, never requests or responses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PollStatus {
+    pub source: String,
+    pub every: Interval,
+    pub action: TimerAction,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// A tested program revision or a rejected candidate. The diagnostic
@@ -396,7 +405,7 @@ impl Trigger {
                 Some(hint) => format!("/{command}:{agent} {hint}"),
                 None => format!("/{command}:{agent}"),
             },
-            TriggerKind::Poll { source, every, .. } => {
+            TriggerKind::Poll(PollStatus { source, every, .. }) => {
                 format!("{source} every {every}")
             }
             TriggerKind::Stream { .. } => "event stream".into(),
@@ -408,14 +417,22 @@ impl Trigger {
     pub fn next(&self) -> Option<i64> {
         match self.kind {
             TriggerKind::Schedule { next, .. }
-            | TriggerKind::Poll { next, .. } => next,
+            | TriggerKind::Poll(PollStatus { next, .. }) => next,
             _ => None,
         }
     }
 
+    /// Show when a check is due in the viewing device's local time.
+    pub fn next_check(&self) -> Option<String> {
+        let TriggerKind::Poll(status) = &self.kind else {
+            return None;
+        };
+        Some(heiko_clock::local(&heiko_clock::SystemClock, status.next?))
+    }
+
     pub fn error(&self) -> Option<&str> {
         match &self.kind {
-            TriggerKind::Poll { error, .. }
+            TriggerKind::Poll(PollStatus { error, .. })
             | TriggerKind::Stream { error, .. }
             | TriggerKind::Mcp { error, .. } => error.as_deref(),
             _ => None,
@@ -444,10 +461,13 @@ impl Trigger {
 
     /// Its kind, as a tag says it.
     pub fn kind_label(&self) -> &'static str {
-        match self.kind {
+        match &self.kind {
             TriggerKind::Schedule { .. } => "schedule",
             TriggerKind::Command { .. } => "command",
-            TriggerKind::Poll { .. } => "poll",
+            TriggerKind::Poll(status) => match status.action {
+                TimerAction::Wake => "Wakes agent",
+                TimerAction::Notify => "Inbox notice",
+            },
             TriggerKind::Stream { .. } => "stream",
             TriggerKind::Mcp { .. } => "mcp",
             TriggerKind::Message => "message",

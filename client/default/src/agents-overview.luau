@@ -147,7 +147,7 @@ local function table_head(): heiko.Piece
 		ui.row({
 			ui.style(ui.text("Agent"), { text = "caption", grow = true }),
 			ui.style(ui.text("What it does"), { text = "caption", grow = true }),
-			ui.style(ui.text("Wakes on"), { text = "caption", grow = true }),
+			ui.style(ui.text("Triggers"), { text = "caption", grow = true }),
 			ui.style(ui.text("Last"), { text = "caption", grow = true }),
 			ui.style(ui.text("Today"), { text = "caption", grow = true }),
 			kit.caption(""),

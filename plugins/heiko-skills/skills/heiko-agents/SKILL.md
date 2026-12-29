@@ -89,7 +89,7 @@ Cancel a timer with `tools.unschedule({name = "stretch"})`.
 
 Use `tools.skill_example({name="heiko-agents", example="review-desk"})` for a message handler or `morning-digest` for a weekday schedule. `main-status` uses a granted MCP resource. The `release-watch` and `build-watch` examples demonstrate host-provisioned HTTP and stream integrations. Only the host can install those integrations.
 
-Call `tools.program_read({})` to see published files, version and granted server names. `tools.program_guide({})` includes a starter and a test. Heiko supplies your identity. Make edits in Codemode.
+Call `tools.program_read({})` to see published files, version and granted server names. Check `.polls[triggerName]` for the source, interval (`every`), action (`notify` or `wake`), next check (`next` in Unix seconds when known) and any error. A successful check can be quiet. The person can see this in **Triggers and timers** in run details. `tools.program_guide({})` includes a starter and a test. Heiko supplies your identity. Make edits in Codemode.
 
 - `agent.luau` at the workspace root returns `require("heiko").agent({ triggers = { ... } })`.
 - Put reusable triggers in `programs/<slug>.luau`. The starter loads `programs/morning-briefing.luau` with `require("morning-briefing")` for weekday mornings and `programs/follow-up-reminder.luau` with `require("follow-up-reminder")` for the followup command. Declare a unique local command starting with a lowercase letter, using lowercase letters, digits, dashes or underscores. In **New run** or **Full chat**, type `/followup`, pick `/followup:milo` and enter the customer. The quick Inbox message field sends plain text.

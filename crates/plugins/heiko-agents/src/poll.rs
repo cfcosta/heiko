@@ -67,7 +67,17 @@ pub struct Polled {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Failure {
     attempts: std::num::NonZeroU32,
-    error: String,
+    error: PollFailure,
+}
+
+/// A response, URL or callback error can contain secrets or untrusted text.
+/// Only record the stage of the failure.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum PollFailure {
+    Process,
+    #[serde(other)]
+    Read,
 }
 
 impl Polled {
@@ -96,7 +106,26 @@ impl Polled {
     }
 
     pub fn error(&self) -> Option<&str> {
-        self.failure.as_ref().map(|failure| failure.error.as_str())
+        use crate::PollSource;
+        Some(match self.failure.as_ref()?.error {
+            PollFailure::Process => {
+                "The program couldn't process the result. Check its poll function."
+            }
+            PollFailure::Read => match self.kind.poll {
+                PollSource::Github(_) => {
+                    "Couldn't read GitHub. Check the number, connection and repository access."
+                }
+                PollSource::App(_) => {
+                    "Couldn't read the app. Check that it is published."
+                }
+                PollSource::Tool { .. } => {
+                    "Couldn't run the tool. Check its connection and access."
+                }
+                PollSource::Http(_) => {
+                    "Couldn't read the service. Check its connection and access."
+                }
+            },
+        })
     }
 
     /// Takes one result's `items` (key and item), and gives the events
@@ -161,7 +190,7 @@ impl Polled {
     }
 
     /// Notes that a poll failed with `error` at `now`.
-    pub fn failed(&mut self, error: String, now: i64) {
+    pub(crate) fn failed(&mut self, error: PollFailure, now: i64) {
         let attempts = self
             .failure
             .as_ref()

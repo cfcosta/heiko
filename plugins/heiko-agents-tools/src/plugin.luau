@@ -407,14 +407,14 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 		scheduled = {
 			description = "What you scheduled for yourself with `schedule` that is still to "
 				.. "come, soonest first, and the host's local time now. Look before "
-				.. "you schedule something again.",
+				.. "you schedule something again. Use program_read for polls.",
 			parameters = EMPTY_PARAMS,
 			call = function()
 				local res = heiko.await(cmd.agents.scheduled({}))
 				local now = tostring(res and res.now_local or "")
 				local items = res and res.items or {}
 				if #items == 0 then
-					return "It is " .. now .. ". Nothing is scheduled."
+					return "It is " .. now .. ". No timers are scheduled. Check program_read for polls."
 				end
 				local lines = {
 					"It is "

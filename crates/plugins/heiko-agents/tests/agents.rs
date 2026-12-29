@@ -1186,7 +1186,7 @@ return heiko.agent {
         .answer("mcp__github__list_pull_requests", Err("outage".into()));
     f.tick();
     assert!(f.trigger("pulls").next().is_some());
-    assert_eq!(f.trigger("pulls").error(), Some("outage"));
+    assert!(f.trigger("pulls").error().is_some());
     let replace = |rule: &str| {
         let source = format!(
             "local heiko = require('heiko') return heiko.agent {{ triggers = {{pulls={rule}}} }}"
@@ -1334,7 +1334,7 @@ fn a_poll_that_fails_says_why_and_waits_longer_after_three() {
     f.host.answer(tool, Err("the server is down".into()));
     f.tick();
     let trigger = f.trigger("pulls");
-    assert_eq!(trigger.error(), Some("the server is down"));
+    assert!(trigger.error().unwrap().contains("tool"));
     assert_eq!(trigger.next(), Some(MONDAY_EIGHT + 600));
     for n in 1..=2 {
         f.clock.set(MONDAY_EIGHT + 600 * n);
@@ -1384,7 +1384,8 @@ return heiko.agent { triggers = {
     f.host.answer(tool, pulls(&[1, 3, 2]));
     f.tick();
     let error = f.trigger("pulls").error().unwrap().to_owned();
-    assert!(error.contains("no key here"), "{error}");
+    assert!(error.contains("process the result"), "{error}");
+    assert!(!error.contains("no key here"));
     assert_eq!(f.agent().queued, 0);
     f.clock.advance(30);
     f.tick();
@@ -1502,8 +1503,8 @@ fn an_http_poll_that_fails_says_why_without_its_secret() {
         .unwrap();
     f.tick();
     let error = f.trigger("releases").error().unwrap().to_owned();
-    assert!(error.contains("500"), "{error}");
-    assert!(error.contains("[secret:github]"), "{error}");
+    assert!(error.contains("service"), "{error}");
+    assert!(!error.contains(&server.url));
     assert!(!error.contains("tok-value-1234"), "{error}");
 }
 
@@ -2370,7 +2371,7 @@ fn the_tools_say_what_was_scheduled_in_local_time() {
     let f = Fixture::with(QUIET);
     assert_eq!(
         call(&f, "scheduled", json!({})).unwrap(),
-        "It is 2026-10-12 08:00. Nothing is scheduled."
+        "It is 2026-10-12 08:00. No timers are scheduled. Check program_read for polls."
     );
     assert_eq!(
         call(

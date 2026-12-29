@@ -23,11 +23,13 @@ local function seed_owners()
 	}
 end
 
-local function trigger_entry(name, source, every)
+local function trigger_entry(name, source, every, action, problem)
 	return {
 		name = name,
 		kind = {
 			kind = "poll",
+			action = action or "wake",
+			error = problem,
 			source = source,
 			every = every,
 			next = 1700000300,
@@ -144,7 +146,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:open("client-inbox")
 			app:open("agents")
 			publish(app, {
-				agent_entry("alpha", "run-alpha", { trigger_entry("alpha-poll", "github", "10m") }, {
+				agent_entry("alpha", "run-alpha", { trigger_entry("alpha-poll", "alpha-only", "10m") }, {
 					scheduled_entry(
 						"daily-digest",
 						"Alpha digest",
@@ -156,13 +158,17 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				agent_entry(
 					"beta",
 					"run-beta",
-					{ trigger_entry("pr-poll", "github-prs", "5m") },
+					{ trigger_entry("pr-poll", "GitHub PR acme/widgets#42", "5m", "notify", "Check GitHub access.") },
 					{ scheduled_entry("daily-digest", "Beta digest", 1700000600, true) }
 				),
 			})
 			app:host_update({ Run = make_run("run-alpha", fixtures.scope("alpha")) })
 			open_timers(app, mode, min_x)
-			t.equal(has_text(app, "beta / What wakes it", min_x), true)
+			t.equal(has_text(app, "beta / Triggers and timers", min_x), true)
+			t.equal(has_text(app, "Inbox notice", min_x), true)
+			t.equal(ui.has_text_substr(app, "Next check · ", min_x), true)
+			t.equal(has_text(app, "Check GitHub access.", min_x), true)
+			t.equal(ui.has_text_substr(app, "alpha-only", min_x), false)
 			t.equal(has_text(app, "daily-digest", min_x), true)
 
 			-- Request cancel on beta's "daily-digest" -> shows Confirm cancel & Keep, emits 0 events.
@@ -210,6 +216,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			})
 			app:assert_layout_clean()
 			t.equal(has_text(app, "daily-digest", min_x), false)
+			t.equal(has_text(app, "Wakes agent", min_x), true)
+			t.equal(has_text(app, "Check GitHub access.", min_x), false)
 
 			-- Back returns to beta's run with 0 host events.
 			local back_btn = find_button(app, "Back", min_x)

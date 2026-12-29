@@ -859,12 +859,13 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             status: Status::Working,
             triggers: vec![Trigger {
                 name: "pulls".into(),
-                kind: TriggerKind::Poll {
+                kind: TriggerKind::Poll(heiko_ui_plugin::agents::PollStatus {
+                    action: heiko_agents::TimerAction::Wake,
                     source: "mcp__github__list_pull_requests".into(),
                     every: "5m".parse().unwrap(),
                     next: Some(now + 60),
                     error: None,
-                },
+                }),
                 last: Some(now - 240),
             }],
             versions: Vec::new(),

@@ -55,7 +55,17 @@ return {base=tools.program_read({}).version, files=example.files}
     }
     f.clock.advance(900);
     f.tick();
-    assert_eq!(f.trigger("checks").error(), Some("GitHub read revoked"));
+    let trigger = f.trigger("checks");
+    assert_eq!(trigger.kind_label(), "Inbox notice");
+    let status: Value =
+        script(&f, "greet", "return tools.program_read({}).polls.checks");
+    assert_eq!(status["source"], "GitHub PR acme/widgets#42");
+    assert_eq!(status["action"], "notify");
+    assert_eq!(status["every"], "15m");
+    assert_eq!(status["next"], trigger.next().unwrap());
+    assert_eq!(status["error"], trigger.error().unwrap());
+    assert!(trigger.error().unwrap().contains("repository access"));
+    assert!(!status.to_string().contains("GitHub read revoked"));
     assert_eq!(f.agent().notices, notices);
     forge
         .lock()
@@ -65,6 +75,9 @@ return {base=tools.program_read({}).version, files=example.files}
     f.clock.advance(900);
     f.tick();
     assert_eq!(f.trigger("checks").error(), None);
+    let recovered: Value =
+        script(&f, "greet", "return tools.program_read({}).polls.checks");
+    assert!(recovered.get("error").is_none());
     assert_eq!(
         f.agent().notices[0].text.as_str(),
         "Checks passed for acme/widgets#42."
@@ -101,6 +114,14 @@ return tools.program_publish({base=tools.program_read({}).version, files={["agen
     );
     f.tick();
     assert_eq!(f.agent().queued, 0);
+    assert_eq!(f.trigger("changed").kind_label(), "Wakes agent");
+    f.create("peer", "Separate program");
+    let isolated: bool = script(
+        &f,
+        "peer",
+        "return next(tools.program_read({}).polls) == nil",
+    );
+    assert!(isolated);
     {
         let mut forge = forge.lock().unwrap();
         assert_eq!(forge.reads[0].kind, github::Kind::Issue);

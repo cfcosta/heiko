@@ -166,6 +166,8 @@ pub struct AgentTriggerRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub live: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_check: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub next_ms: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_ms: Option<i64>,

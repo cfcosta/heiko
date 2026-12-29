@@ -110,7 +110,7 @@ t.case("schedule, scheduled, and unschedule format local times", function()
 			return { removed = had }
 		end,
 	})
-	t.equal(run:tool("scheduled", {}), "It is 2026-10-12 08:00. Nothing is scheduled.")
+	t.equal(run:tool("scheduled", {}), "It is 2026-10-12 08:00. No timers are scheduled. Check program_read for polls.")
 	t.equal(
 		run:tool("schedule", { name = "recheck", note = "Line one\nLine two", ["in"] = "90m" }),
 		"Scheduled `recheck`: once, next 2026-10-12 09:30. It comes as an event `recheck · scheduled`."

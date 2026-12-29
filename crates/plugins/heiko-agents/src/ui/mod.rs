@@ -199,8 +199,12 @@ fn section_link(agent: &Agent, section: &str) -> Link {
 /// An agent's entry for what wakes it: how many triggers its live
 /// version declares and schedules it made itself.
 pub fn wakes_entry(agent: &Agent) -> NavEntry {
-    NavEntry::new("What wakes it", Icon::Clock, section_link(agent, WAKES))
-        .detail((agent.triggers.len() + agent.scheduled.len()).to_string())
+    NavEntry::new(
+        "Triggers and timers",
+        Icon::Clock,
+        section_link(agent, WAKES),
+    )
+    .detail((agent.triggers.len() + agent.scheduled.len()).to_string())
 }
 
 /// A newly registered agent can receive a key before its first turn.

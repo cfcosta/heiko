@@ -108,7 +108,7 @@ impl Watch<poll::Active> {
     fn deliver(
         &self,
         kept: &mut Kept,
-        result: Result<Observation, String>,
+        result: Result<Observation, poll::PollFailure>,
         now: i64,
     ) {
         // A pause or another notice can take the last slot during I/O.
@@ -134,13 +134,7 @@ impl Watch<poll::Active> {
                     kept.fired.insert(self.name.clone(), now);
                 }
             }
-            Err(error) => {
-                eprintln!(
-                    "{NAME}: {}'s poll {}: {error}",
-                    self.agent, self.name
-                );
-                cursor.failed(error, now);
-            }
+            Err(error) => cursor.failed(error, now),
         }
     }
 }
@@ -216,14 +210,13 @@ impl Agents {
             }
         };
         let result = match result {
-            Ok(value) => {
-                watch
-                    .kind
-                    .action
-                    .observe(watch.package(), &watch.name, value)
-                    .await
-            }
-            Err(error) => Err(error),
+            Ok(value) => watch
+                .kind
+                .action
+                .observe(watch.package(), &watch.name, value)
+                .await
+                .map_err(|_| poll::PollFailure::Process),
+            Err(_) => Err(poll::PollFailure::Read),
         };
         let now = self.0.clock.now();
         self.0

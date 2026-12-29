@@ -456,6 +456,7 @@ fn capture_agent_wakes(
             label: clipped(&t.label(&agent.name), room),
             connection: t.connection(),
             live: t.live(),
+            next_check: t.next_check(),
             next_ms: t.next().map(secs_to_ms),
             last_ms: t.last.map(secs_to_ms),
             error: t.error().map(|e| display(e, 200)),
