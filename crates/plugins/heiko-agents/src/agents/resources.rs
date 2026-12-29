@@ -6,10 +6,11 @@
 //! change missed in between still fires. What it keeps is
 //! `crate::resource`'s.
 
+use heiko_ai::retry::{RetryPolicy, jitter};
 use heiko_ui_plugin::{WatchError, agents::ServerAccess};
 
 use super::*;
-use crate::{Resource, resource, stream};
+use crate::{Resource, resource};
 
 impl Agents {
     /// The same agents, their watches waiting from `first` to `longest`
@@ -73,7 +74,12 @@ impl Agents {
             }
             self.0.env.refresh();
             let wait = wait.unwrap_or_else(|| {
-                stream::backoff(failures, first, longest, None)
+                RetryPolicy {
+                    max_attempts: u32::MAX,
+                    base: first,
+                    max_delay: longest,
+                }
+                .delay(failures.max(1), jitter())
             });
             let changed = async {
                 if unsupported {

@@ -205,9 +205,6 @@ impl Agents {
                 };
                 self.0.env.call_tool(&access, tool, args).await
             }
-            PollSource::Http(spec) => {
-                self.0.env.fetch(agent, spec.clone()).await
-            }
         };
         let result = match result {
             Ok(value) => watch

@@ -15,15 +15,12 @@ host = [
   "dep:anyhow",
   "dep:async-trait",
   "dep:base64",
-  "dep:futures-util",
   "dep:heiko-artifacts",
   "dep:heiko-net",
   "dep:heiko-ui-client",
-  "dep:reqwest",
   "dep:sha2",
   "dep:hex",
   "dep:tokio",
-  "dep:tokio-tungstenite",
   "dep:tokio-util",
   "dep:which",
 ]
@@ -46,27 +43,22 @@ heiko-ui-client = { workspace = true, optional = true }
 # Host-half dependencies.
 anyhow = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
-# A websocket's binary messages reach `parse` in base64.
+# Inline MCP resource data.
 base64 = { workspace = true, optional = true }
-futures-util = { workspace = true, optional = true }
 # An event's data too large for its message.
 heiko-artifacts = { workspace = true, optional = true }
 # The clock and local days its schedules go by, which Luau plugins' share.
 heiko-clock.workspace = true
-# heiko's HTTP client and secret store, which an agent's requests name keys from.
 heiko-net = { workspace = true, optional = true }
-# Server-sent events, over heiko's TLS.
-reqwest = { workspace = true, optional = true }
 # What an `mcp` trigger read last, as a digest.
 sha2 = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true, features = ["net"] }
-# Websocket streams.
-tokio-tungstenite = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
 tokio-util = { workspace = true, optional = true }
 which = { workspace = true, optional = true }
 
 [dev-dependencies]
+futures-util.workspace = true
 heiko-codemode.workspace = true
 hegeltest.workspace = true
 heiko-luau-plugins.workspace = true
@@ -76,9 +68,7 @@ heiko-ui-plugin = { workspace = true, features = ["testing"] }
 regex.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = [
-  "io-util",
   "macros",
-  "net",
   "rt-multi-thread",
   "time",
 ] }

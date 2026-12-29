@@ -57,7 +57,7 @@ pub mod poll;
 #[cfg(feature = "host")]
 pub mod registry;
 #[cfg(feature = "host")]
-pub use registry::{Poll, PollSource, Resource, Stream, StreamVia};
+pub use registry::{Poll, PollSource, Resource};
 #[cfg(feature = "host")]
 pub mod resource;
 #[cfg(feature = "host")]
@@ -67,14 +67,11 @@ pub mod sandbox;
 pub mod shown;
 #[cfg(feature = "host")]
 pub mod state;
-#[cfg(feature = "host")]
-pub mod stream;
 pub mod ui;
 
 #[cfg(feature = "host")]
 pub use agents::{
     Agents,
-    SAVE_SOON,
     scheduled::{MAX_SCHEDULED, Made, Plan},
     talk::MAX_MESSAGE,
 };
@@ -364,20 +361,6 @@ mod tests {
                     "kind": "poll", "action": "wake",
                     "every": "5m",
                     "poll": {"tool": {"name": "list", "args": { "limit": 10 }}},
-                }),
-            ),
-            (
-                Rule::Poll(Poll {
-                    action: TimerAction::Wake,
-                    every: "5m".parse().unwrap(),
-                    poll: PollSource::Http(
-                        serde_json::json!({ "url": "https://example.com" }),
-                    ),
-                }),
-                serde_json::json!({
-                    "kind": "poll", "action": "wake",
-                    "every": "5m",
-                    "poll": {"http": { "url": "https://example.com" }},
                 }),
             ),
         ];

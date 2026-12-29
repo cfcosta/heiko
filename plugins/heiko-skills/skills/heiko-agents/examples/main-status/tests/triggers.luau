@@ -12,7 +12,3 @@ end)
 t.case("nothing else wakes it", function()
   t.equal(#t.agent({}):describe().triggers, 1)
 end)
-
-t.case("it needs no key: the server is the person's", function()
-  t.equal(#t.agent({}):describe().secrets, 0)
-end)

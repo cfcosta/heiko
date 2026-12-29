@@ -126,14 +126,6 @@ impl Env for Host {
         Box::pin(async { Err("no tools here".into()) })
     }
 
-    fn fetch<'a>(
-        &'a self,
-        _agent: heiko_ui_plugin::agents::AgentId,
-        _spec: Value,
-    ) -> HostFuture<'a, Result<Value, String>> {
-        Box::pin(async { Err("no requests here".into()) })
-    }
-
     fn watch_resource<'a>(
         &'a self,
         access: &'a heiko_ui_plugin::agents::ServerAccess,

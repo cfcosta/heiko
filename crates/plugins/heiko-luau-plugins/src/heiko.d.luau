@@ -673,8 +673,7 @@ export type ScreenApp = {
 
 type TestAgent = {
 	state: { [string]: any },
-	describe: (self: TestAgent) -> { triggers: { { name: string, kind: { [string]: any } } }, secrets: { string } },
-	parse: (self: TestAgent, name: string, frame: any) -> any,
+	describe: (self: TestAgent) -> { triggers: { { name: string, kind: { [string]: any } } } },
 	poll: (self: TestAgent, name: string, result: any) -> { { id: string, data: any } },
 	notice: (self: TestAgent, name: string, result: any) -> string?,
 }

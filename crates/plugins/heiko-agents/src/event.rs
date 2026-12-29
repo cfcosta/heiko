@@ -31,7 +31,6 @@ pub enum Kind {
     Schedule,
     Command,
     Poll,
-    Stream,
     Mcp,
     Message(Hop),
     /// A version of its `agent.luau` that did not load or whose tests
@@ -46,13 +45,13 @@ pub enum Kind {
 }
 
 impl Kind {
+    #[cfg(feature = "host")]
     /// Only events produced by a declared rule update its last-run time.
     pub(crate) fn records_trigger(self) -> bool {
         match self {
             Self::Schedule
             | Self::Command
             | Self::Poll
-            | Self::Stream
             | Self::Mcp
             | Self::Message(_) => true,
             Self::Version
@@ -67,7 +66,6 @@ impl Kind {
             Kind::Schedule => "schedule",
             Kind::Command => "command",
             Kind::Poll => "poll",
-            Kind::Stream => "stream",
             Kind::Mcp => "mcp",
             Kind::Message(_) => "message",
             Kind::Version => "version",

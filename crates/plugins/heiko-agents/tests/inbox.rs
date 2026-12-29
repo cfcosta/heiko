@@ -1,85 +1,19 @@
-//! Each agent sees its missing keys and any missing wake trigger.
-//! Alerts addressed to the person go through the waiting list.
+//! Each agent sees only its own startup problems.
 
 use std::rc::Rc;
 
-use hegel::generators::{self as gs, Generator as _};
 use heiko_agents::{
     Agent,
     NAME,
     Overview,
-    SecretName,
     Status,
-    ui::{self, AgentsUi, BROKEN_ITEM, KEYS, KEYS_ITEM, SECTION},
+    ui::{self, AgentsUi, BROKEN_ITEM},
 };
 use heiko_ui_plugin::{
     Handle,
     points::{InboxItem, InboxMark},
-    tree::{Node, State},
+    tree::State,
 };
-
-/// The keys an agent may name.
-const KEY_NAMES: [&str; 4] = ["github", "linear", "sentry", "slack"];
-
-fn agent(name: &str, status: Status, keys: &[Option<bool>]) -> Agent {
-    Agent {
-        status,
-        secrets: KEY_NAMES
-            .iter()
-            .zip(keys)
-            .filter_map(|(name, set)| {
-                Some((
-                    SecretName::try_from((*name).to_owned()).unwrap(),
-                    (*set)?,
-                ))
-            })
-            .collect(),
-        ..crate::common::stub_agent(name)
-    }
-}
-
-/// An agent as one look shows it: each key not named, missing or set;
-/// and whether a version of it loads.
-#[derive(Debug, Clone)]
-struct Look {
-    keys: Vec<Option<bool>>,
-    broken: bool,
-    at_cap: bool,
-}
-
-#[hegel::composite]
-fn look(tc: &hegel::TestCase) -> Look {
-    Look {
-        keys: tc.draw(
-            gs::vecs(gs::optional(gs::booleans()))
-                .min_size(KEY_NAMES.len())
-                .max_size(KEY_NAMES.len()),
-        ),
-        broken: tc.draw(gs::weighted_booleans(0.3)),
-        at_cap: tc.draw(gs::booleans()),
-    }
-}
-
-fn shown(name: &str, look: &Look) -> Agent {
-    let status = match (look.broken, look.at_cap) {
-        (true, _) => Status::Broken {
-            paused: false,
-            error: format!("{name}: agent.luau:3: unexpected symbol"),
-        },
-        (false, true) => Status::AtCap,
-        (false, false) => Status::Waiting,
-    };
-    agent(name, status, &look.keys)
-}
-
-fn missing(look: &Look) -> Vec<&'static str> {
-    KEY_NAMES
-        .iter()
-        .zip(&look.keys)
-        .filter(|(_, set)| **set == Some(false))
-        .map(|(name, _)| *name)
-        .collect()
-}
 
 fn inbox_of(
     owner: heiko_ui_plugin::OwnerId,
@@ -97,131 +31,31 @@ fn inbox_of(
     )
 }
 
-/// A missing key update changes one stable item. The personal
-/// workspace and the other agent never inherit it. Following a link
-/// on a phone must take the reader to the same agent.
-#[hegel::test(test_cases = 300)]
-fn an_agents_inbox_holds_its_missing_keys_once(tc: hegel::TestCase) {
-    let looks: Vec<(Look, Look)> = tc.draw(
-        gs::vecs(gs::tuples!(look(), look()).print_as_debug())
-            .min_size(1)
-            .max_size(6),
-    );
-    for (triage, deps) in &looks {
-        let agents = [shown("triage", triage), shown("deps", deps)];
-        assert!(
-            inbox_of(heiko_ui_plugin::OwnerId::Personal, &agents).is_empty()
-        );
-        assert!(
-            inbox_of(
-                heiko_ui_plugin::agents::AgentId::allocate().scope(),
-                &agents
-            )
-            .is_empty()
-        );
-        for (agent, look) in agents.iter().zip([triage, deps]) {
-            let name = agent.name.as_str();
-            let scope = agent.id.scope();
-            let owner = scope.to_string();
-            let items = inbox_of(scope, &agents);
-            let missing = missing(look);
-            let mut expected = Vec::new();
-            if !missing.is_empty() {
-                expected.push(KEYS_ITEM);
-            }
-            if look.broken {
-                expected.push(BROKEN_ITEM);
-            }
-            let ids: Vec<&str> =
-                items.iter().map(|item| item.id.as_str()).collect();
-            assert_eq!(ids, expected, "{name}: {items:?}");
-            for item in &items {
-                assert_eq!(item.title, name);
-                assert!(item.actions.is_empty() && item.prompt.is_empty());
-                assert_eq!((&item.run, &item.issue), (&None, &None));
-            }
-            if let Some(keys) = items.iter().find(|item| item.id == KEYS_ITEM) {
-                assert_eq!(
-                    keys.line,
-                    match missing.len() {
-                        1 => "1 key is not set".to_owned(),
-                        n => format!("{n} keys are not set"),
-                    }
-                );
-                let named: Vec<String> = mono(&keys.detail);
-                assert_eq!(named, missing, "the keys it names");
-                let open = keys.open.as_ref().unwrap();
-                assert_eq!(open.link.params["owner"], owner);
-                assert_eq!(open.link.params[SECTION], KEYS);
-            }
-            if let Some(broken) =
-                items.iter().find(|item| item.id == BROKEN_ITEM)
-            {
-                assert_eq!(broken.mark, InboxMark::Status(State::Stopped));
-                assert!(
-                    format!("{:?}", broken.detail).contains(name),
-                    "its own error: {:?}",
-                    broken.detail
-                );
-            }
-            // One of its missing keys saved: one less, or none.
-            if let Some(saved) = missing.first() {
-                let at = KEY_NAMES.iter().position(|key| key == saved).unwrap();
-                let mut next = look.clone();
-                next.keys[at] = Some(true);
-                let after = ui::inbox_items(&Agent {
-                    id: agent.id,
-                    ..shown(name, &next)
-                });
-                let left: Vec<InboxItem> = items
-                    .iter()
-                    .filter(|item| item.id != KEYS_ITEM || missing.len() > 1)
-                    .cloned()
-                    .collect();
-                assert_eq!(after.len(), left.len());
-                for (after, before) in after.iter().zip(&left) {
-                    assert_eq!(after.id, before.id);
-                    if after.id != KEYS_ITEM {
-                        assert_eq!(after, before);
-                    }
-                }
-            }
-        }
+#[test]
+fn an_agents_inbox_only_shows_its_own_program_error() {
+    let mut broken = crate::common::stub_agent("triage");
+    broken.status = Status::Broken {
+        paused: false,
+        error: "triage: agent.luau:3".into(),
+    };
+    let mut capped = crate::common::stub_agent("deps");
+    capped.status = Status::AtCap;
+    let agents = [broken, capped];
+    for owner in [
+        heiko_ui_plugin::OwnerId::Personal,
+        heiko_ui_plugin::agents::AgentId::allocate().scope(),
+        agents[1].id.scope(),
+    ] {
+        assert!(inbox_of(owner, &agents).is_empty());
     }
-}
-
-/// Every text set in mono in `node`, in order.
-fn mono(node: &Node) -> Vec<String> {
-    fn walk(value: &serde_json::Value, in_mono: bool, out: &mut Vec<String>) {
-        match value {
-            serde_json::Value::Object(piece) => {
-                let kind = piece.get("piece").and_then(|p| p.as_str());
-                if in_mono
-                    && kind == Some("text")
-                    && let Some(text) =
-                        piece.get("text").and_then(|text| text.as_str())
-                {
-                    out.push(text.to_owned());
-                }
-                let next_mono = if kind == Some("styled")
-                    && let Some(text_style) = piece
-                        .get("style")
-                        .and_then(|style| style.get("text"))
-                        .and_then(|text| text.as_str())
-                {
-                    text_style == "mono"
-                } else {
-                    in_mono
-                };
-                piece.values().for_each(|value| walk(value, next_mono, out));
-            }
-            serde_json::Value::Array(children) => {
-                children.iter().for_each(|value| walk(value, in_mono, out));
-            }
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    walk(&node.value(), false, &mut out);
-    out
+    let items = inbox_of(agents[0].id.scope(), &agents);
+    let [item] = items.as_slice() else {
+        panic!("{items:?}")
+    };
+    assert_eq!(item.id, BROKEN_ITEM);
+    assert_eq!(item.title, "triage");
+    assert_eq!(item.mark, InboxMark::Status(State::Stopped));
+    assert!(format!("{:?}", item.detail).contains("agent.luau:3"));
+    assert!(item.actions.is_empty() && item.prompt.is_empty());
+    assert_eq!((&item.run, &item.issue), (&None, &None));
 }

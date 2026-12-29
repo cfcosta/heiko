@@ -8,7 +8,7 @@ use heiko_ui_plugin::agents::{TimerAction, apps::AppId, github};
 use serde::{Deserialize, Serialize};
 
 use super::Declaration;
-use crate::{poll::Polled, resource::Watched, state::Kept, stream::Streamed};
+use crate::{poll::Polled, resource::Watched, state::Kept};
 
 /// What a poll trigger calls on each interval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,8 +23,6 @@ pub enum PollSource {
         name: String,
         args: Option<serde_json::Value>,
     },
-    /// An HTTP request spec, its secrets as markers (`{ "$secret": name }`).
-    Http(serde_json::Value),
 }
 
 /// A poll has one source and one bounded interval. Only this variant can
@@ -35,17 +33,6 @@ pub struct Poll<A = TimerAction> {
     pub every: Interval,
     pub poll: PollSource,
     pub action: A,
-}
-
-/// A stream declaration and the credentials to resolve when it opens.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Stream {
-    pub url: String,
-    #[serde(default)]
-    pub via: StreamVia,
-    /// Sent as it opens. Secrets are markers (`{ "$secret": name }`).
-    pub headers: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,26 +56,10 @@ pub enum Rule {
     },
     /// Observe a source periodically to wake on items or post a notice.
     Poll(Poll),
-    /// A stream it keeps open: server-sent events or a websocket. Its
-    /// `parse` turns each frame into an event, or into nothing.
-    Stream(Stream),
     /// An MCP server's resource, through `resources/subscribe`.
     Mcp(Resource),
     /// Another agent's messages.
     Message,
-}
-
-/// What a stream trigger reads.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum StreamVia {
-    /// Server-sent events (`text/event-stream`), over HTTP.
-    #[default]
-    Sse,
-    /// A websocket's messages.
-    Websocket,
 }
 
 /// The durable plan for a tested program. Bind on activation and restore.
@@ -99,7 +70,6 @@ pub enum StreamVia {
 pub(crate) struct Cursors {
     pub schedules: BTreeMap<String, Due>,
     pub polls: BTreeMap<String, Polled>,
-    pub streams: BTreeMap<String, Streamed>,
     pub resources: BTreeMap<String, Watched>,
 }
 
@@ -147,14 +117,6 @@ impl Kept {
                         .filter(|p| p.matches(poll))
                         .unwrap_or_else(|| Polled::new(poll.clone()));
                     plan.polls.insert(name.clone(), poll);
-                }
-                Rule::Stream(stream) => {
-                    let stream = previous
-                        .streams
-                        .remove(name)
-                        .filter(|s| &s.kind == stream)
-                        .unwrap_or_else(|| Streamed::new(stream.clone()));
-                    plan.streams.insert(name.clone(), stream);
                 }
                 Rule::Mcp(resource) => {
                     let resource = previous

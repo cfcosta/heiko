@@ -49,14 +49,6 @@ pub trait Env: Send + Sync {
         args: Value,
     ) -> HostFuture<'a, Result<Value, String>>;
 
-    /// Makes `agent`'s HTTP request `spec`, its secrets from its own
-    /// [`Self::secrets`]: what its poll reads ([`crate::poll::fetch`]).
-    fn fetch<'a>(
-        &'a self,
-        agent: AgentId,
-        spec: Value,
-    ) -> HostFuture<'a, Result<Value, String>>;
-
     fn watch_resource<'a>(
         &'a self,
         _access: &'a ServerAccess,
@@ -197,16 +189,6 @@ impl Env for HostEnv {
                 Some(tools) => tools.call(access, name, args).await,
                 None => Err("this host calls no tools outside a run".into()),
             }
-        })
-    }
-
-    fn fetch<'a>(
-        &'a self,
-        agent: AgentId,
-        spec: Value,
-    ) -> HostFuture<'a, Result<Value, String>> {
-        Box::pin(async move {
-            crate::poll::fetch(&self.secrets(agent), &spec).await
         })
     }
 

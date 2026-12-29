@@ -44,7 +44,7 @@ mod triggers;
 pub(crate) use triggers::Cursors;
 mod workspace;
 use program::{Change, Edit, History};
-pub use triggers::{Poll, PollSource, Resource, Rule, Stream, StreamVia};
+pub use triggers::{Poll, PollSource, Resource, Rule};
 pub use workspace::{WorkspaceTest, test_workspace};
 mod package;
 pub type Source = Files<AgentEntry>;
@@ -94,8 +94,6 @@ pub(crate) struct Selection {
 pub struct Declared {
     #[serde(default)]
     pub triggers: Vec<Declaration>,
-    #[serde(default)]
-    pub secrets: std::collections::BTreeSet<crate::SecretName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

@@ -24,17 +24,9 @@ return heiko.agent { triggers = {
       key = function(pr) return pr.number end,
     },
     releases = {
-      poll = { http = { url = "https://example.com/releases", headers = { authorization = "Bearer " .. heiko.secret("github"), ["x-ci"] = heiko.secret("ci") } } },
+      poll = { tool = "mcp__github__releases" },
       every = "1h",
       key = "id",
-    },
-    builds = {
-      stream = { sse = "https://ci.example.com/events", headers = { authorization = "Bearer " .. heiko.secret("ci") } },
-      parse = function(frame, state)
-        if frame.event == "ping" then return nil end
-        local build = json.decode(frame.data)
-        return { id = "build:" .. build.number, data = build }
-      end,
     },
     ci_status = { mcp = { server = "ci", uri = "ci://heiko-agent/main" } },
     evening = { at = "18:00", days = { "Mon", "Fri" } },
@@ -73,34 +65,21 @@ async fn an_agent_declares_what_wakes_it() {
     assert_eq!(
         described["triggers"],
         json!([
-            // A stream's headers go to the host as a poll's do.
-            { "name": "builds", "kind": {
-                "kind": "stream", "url": "https://ci.example.com/events", "via": "sse",
-                "headers": { "authorization": { "$secret": "ci", "prefix": "Bearer " } },
-            } },
             { "name": "ci_status", "kind": { "kind": "mcp", "server": "ci", "uri": "ci://heiko-agent/main" } },
             { "name": "evening", "kind": { "kind": "schedule", "cadence": "daily_at", "at": "18:00", "days": ["Mon", "Fri"] } },
             { "name": "hourly", "kind": { "kind": "schedule", "cadence": "every", "every": "1h" } },
             { "name": "inbox", "kind": { "kind": "message" } },
             { "name": "pull_requests", "kind": {
-                "kind": "poll", "source": "tool mcp__github__list_pull_requests", "every": "10m",
+                "kind": "poll", "action":"wake", "every": "10m",
                 "poll": {"tool": {"name": "mcp__github__list_pull_requests", "args": { "state": "open" }}},
             } },
-            // The whole request goes to the host, its secrets as markers.
             { "name": "releases", "kind": {
-                "kind": "poll", "source": "https://example.com/releases", "every": "1h",
-                "poll": { "http": {
-                    "url": "https://example.com/releases",
-                    "headers": {
-                        "authorization": { "$secret": "github", "prefix": "Bearer " },
-                        "x-ci": { "$secret": "ci" },
-                    },
-                } },
+                "kind":"poll", "action":"wake", "every":"1h",
+                "poll":{"tool":{"name":"mcp__github__releases","args":{}}}
             } },
             { "name": "triage", "kind": { "kind": "command", "command": "pr-triage", "hint": "<number>" } },
         ])
     );
-    assert_eq!(described["secrets"], json!(["ci", "github"]));
 }
 
 #[tokio::test]
@@ -127,33 +106,16 @@ async fn a_trigger_that_is_not_one_says_why() {
         ),
         (
             "{ poll = { http = {} }, every = \"1m\", key = \"id\" }",
-            "`http` is a request",
+            "choose one poll source",
         ),
         (
             "{ poll = { tool = \"t\" }, every = \"1m\", key = \"id\", items = 1 }",
             "`items` is a function",
         ),
         ("{ at = \"09:00\", days = { \"Funday\" } }", "not a day"),
-        ("{ stream = { sse = \"https://u\" } }", "needs `parse`"),
         (
-            "{ stream = { sse = \"wss://u\" }, parse = print }",
-            "an http or https URL",
-        ),
-        (
-            "{ stream = { websocket = \"https://u\" }, parse = print }",
-            "a ws or wss URL",
-        ),
-        (
-            "{ stream = { sse = \"https://u\", websocket = \"wss://u\" }, parse = print }",
-            "`{ sse = url }` or `{ websocket = url }`",
-        ),
-        (
-            "{ stream = { sse = \"https://u\", every = 1 }, parse = print }",
-            "a stream has no `every`",
-        ),
-        (
-            "{ stream = { sse = \"https://u\", headers = 1 }, parse = print }",
-            "`headers` is a table",
+            r#"{ stream = { sse = "https://u" }, parse = print }"#,
+            "must be one of",
         ),
     ];
     for (trigger, why) in cases {
@@ -167,23 +129,12 @@ async fn a_trigger_that_is_not_one_says_why() {
     let named = "local heiko = require(\"heiko\")\n\
                  return heiko.agent { name = \"a\", triggers = {} }\n";
     let error = describe(&agent(named)).await.unwrap_err();
-    assert!(error.contains("in its heiko.toml"), "{error}");
+    assert!(error.contains("in Agent settings"), "{error}");
 }
 
 const TESTS: &str = r#"
 local heiko = require("heiko")
 local t = heiko.test
-
-t.case("a ping is not an event", function()
-  local agent = t.agent {}
-  t.equal(agent:parse("builds", { event = "ping", data = "" }), nil)
-end)
-
-t.case("a build frame is an event keyed by its number", function()
-  local agent = t.agent {}
-  local event = agent:parse("builds", { event = "build", data = '{"number":7,"state":"failed"}' })
-  t.equal(event.id, "build:7")
-end)
 
 t.case("a poll fires only for keys it has not seen", function()
   local agent = t.agent { state = { pull_requests = { seen = { 412 } } } }
@@ -200,7 +151,7 @@ end)
 
 t.case("it declares an evening schedule", function()
   local agent = t.agent {}
-  t.equal(agent:describe().triggers[3].name, "evening")
+  t.equal(agent:describe().triggers[2].name, "evening")
 end)
 
 t.case("this one fails", function()
@@ -222,8 +173,6 @@ async fn an_agents_tests_run_against_a_fake_agent() {
     assert_eq!(
         outcome,
         [
-            ("a ping is not an event", true),
-            ("a build frame is an event keyed by its number", true),
             ("a poll fires only for keys it has not seen", true),
             ("the first poll only records keys", true),
             ("it declares an evening schedule", true),
@@ -280,7 +229,7 @@ async fn a_poll_s_items_may_be_picked_from_its_result() {
 local heiko = require("heiko")
 return heiko.agent { triggers = {
     issues = {
-      poll = { http = { url = "https://example.com/issues" } },
+      poll = { tool = "mcp__github__issues" },
       every = "1h",
       key = "id",
       items = function(result) return result.items end,
@@ -297,62 +246,4 @@ return heiko.agent { triggers = {
         .await
         .unwrap_err();
     assert!(wrong.contains("a list"), "{wrong}");
-}
-
-const COUNTER: &str = r#"
-local heiko = require("heiko")
-
-return heiko.agent { triggers = {
-    ticks = {
-      stream = { websocket = "wss://example.com/ticks" },
-      parse = function(frame, state)
-        state.seen = (state.seen or 0) + 1
-        if frame.data == "skip" then return nil end
-        if frame.data == "bad" then return { data = 1 } end
-        return { id = state.seen, data = { text = frame.data, seen = state.seen } }
-      end,
-    },
-  },
-}
-"#;
-
-async fn parse_frame(frame: Value, state: Value) -> Result<Value, String> {
-    let modules = Arc::new(agent(COUNTER).modules()?);
-    evaluate(
-        "counter",
-        modules,
-        format!(
-            "local heiko = require(\"heiko\")\n\
-             return heiko._parse_frame(require(\"agent\"), \"ticks\", \
-             json.decode({frame:?}), json.decode({state:?}))\n",
-            frame = frame.to_string(),
-            state = state.to_string(),
-        ),
-        Duration::from_secs(2),
-        CancellationToken::new(),
-    )
-    .await
-}
-
-#[tokio::test]
-async fn a_frame_is_an_event_or_nothing_and_its_state_carries_on() {
-    let parsed = parse_frame(json!({ "data": "hi" }), json!({ "seen": 4 }))
-        .await
-        .unwrap();
-    // The id comes back as text, whatever `parse` gave.
-    assert_eq!(
-        parsed,
-        json!({
-            "event": { "id": "5", "data": { "text": "hi", "seen": 5 } },
-            "state": { "seen": 5 },
-        })
-    );
-    let skipped = parse_frame(json!({ "data": "skip" }), json!({}))
-        .await
-        .unwrap();
-    assert_eq!(skipped, json!({ "event": null, "state": { "seen": 1 } }));
-    let error = parse_frame(json!({ "data": "bad" }), json!({}))
-        .await
-        .unwrap_err();
-    assert!(error.contains("needs an `id`"), "{error}");
 }

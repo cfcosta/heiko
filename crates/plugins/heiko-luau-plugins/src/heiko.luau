@@ -1304,17 +1304,16 @@ local WEEKDAYS: { [string]: boolean } = table.freeze({
 	Sun = true,
 } :: { [string]: boolean })
 
-local TRIGGER_KIND_KEYS: { string } = table.freeze({ "command", "stream", "mcp", "message" })
+local TRIGGER_KIND_KEYS: { string } = table.freeze({ "command", "mcp", "message" })
 
 local function poll_source(name: string, poll: any): { [string]: any }
-	local shape = `trigger \`{name}\`: choose one poll source, \`app\`, \`github\`, \`tool\` or \`http\``
+	local shape = `trigger \`{name}\`: choose one poll source, \`app\`, \`github\` or \`tool\``
 	if type(poll) ~= "table" then
 		error(shape, 0)
 	end
 	local source = if poll.app ~= nil then "app"
 		elseif poll.github ~= nil then "github"
-		elseif poll.tool ~= nil then "tool"
-		else "http"
+		else "tool"
 	for field in pairs(poll) do
 		if field ~= source and not (source == "tool" and field == "args") then
 			error(`{shape}. Unexpected field \`{tostring(field)}\``, 0)
@@ -1330,23 +1329,13 @@ local function poll_source(name: string, poll: any): { [string]: any }
 		-- The host parses the exact repository, kind and positive number.
 		return { github = poll.github }
 	end
-	if source == "tool" then
-		if type(poll.tool) ~= "string" or poll.tool == "" then
-			error(`trigger \`{name}\`: \`tool\` is a tool's name`, 0)
-		end
-		if poll.args ~= nil and type(poll.args) ~= "table" then
-			error(`trigger \`{name}\`: \`args\` is a table`, 0)
-		end
-		return { tool = { name = poll.tool, args = poll.args or {} } }
-	end
-	if poll.http == nil then
+	if type(poll.tool) ~= "string" or poll.tool == "" then
 		error(shape, 0)
 	end
-	if type(poll.http) ~= "table" or type(poll.http.url) ~= "string" then
-		error(`trigger \`{name}\`: \`http\` is a request, \`\{ url = ..., headers = ... \}\``, 0)
+	if poll.args ~= nil and type(poll.args) ~= "table" then
+		error(`trigger \`{name}\`: \`args\` is a table`, 0)
 	end
-	-- The whole request, secrets' markers and all: the host makes it.
-	return { http = poll.http }
+	return { tool = { name = poll.tool, args = poll.args or {} } }
 end
 
 local function describe_poll(name: string, trigger: { [string]: any }): { [string]: any }
@@ -1391,7 +1380,7 @@ local function trigger_kind(name: string, trigger: any): { [string]: any }
 	end
 	if kinds ~= 1 then
 		error(
-			`trigger \`{name}\` must be one of: a schedule (\`every\` or \`at\`), \`command\`, \`poll\`, \`stream\`, \`mcp\` or \`message\``,
+			`trigger \`{name}\` must be one of: a schedule (\`every\` or \`at\`), \`command\`, \`poll\`, \`mcp\` or \`message\``,
 			0
 		)
 	end
@@ -1400,41 +1389,6 @@ local function trigger_kind(name: string, trigger: any): { [string]: any }
 	end
 	if trigger.notify ~= nil then
 		error(`trigger \`{name}\`: \`notify\` requires a poll`, 0)
-	end
-	if trigger.stream ~= nil then
-		local stream = trigger.stream
-		local shape = `trigger \`{name}\`: \`stream\` is \`\{ sse = url \}\` or \`\{ websocket = url \}\``
-		if type(stream) ~= "table" or (stream.sse == nil) == (stream.websocket == nil) then
-			error(shape, 0)
-		end
-		for key in stream :: { [any]: any } do
-			if key ~= "sse" and key ~= "websocket" and key ~= "headers" then
-				error(`trigger \`{name}\`: a stream has no \`{tostring(key)}\``, 0)
-			end
-		end
-		local via = if stream.sse ~= nil then "sse" else "websocket"
-		local url = stream.sse or stream.websocket
-		if type(url) ~= "string" then
-			error(shape, 0)
-		end
-		local scheme = string.match(url, "^(%a+)://")
-		local schemes: { [string]: boolean } = if via == "sse"
-			then { http = true, https = true }
-			else { ws = true, wss = true }
-		if scheme == nil or not schemes[scheme] then
-			local hint = if via == "sse"
-				then "server-sent events come from an http or https URL"
-				else "a websocket is a ws or wss URL"
-			error(`trigger \`{name}\`: {hint}`, 0)
-		end
-		if stream.headers ~= nil and type(stream.headers) ~= "table" then
-			error(`trigger \`{name}\`: \`headers\` is a table of names to values`, 0)
-		end
-		if type(trigger.parse) ~= "function" then
-			error(`trigger \`{name}\`: a stream needs \`parse\`, a function of a frame`, 0)
-		end
-		-- The headers, secrets' markers and all: the host opens it.
-		return { kind = "stream", url = url, via = via, headers = stream.headers }
 	end
 	if trigger.mcp ~= nil then
 		local mcp = trigger.mcp
@@ -1570,48 +1524,10 @@ function heiko._poll_items(agent: { [string]: any }, name: string, result: any):
 	return out
 end
 
--- The event the stream `name`'s frame is, or nil, as `parse` gives it
--- and the host reads it: `{ id, data }`, the id as text.
-local function parse_frame(
-	name: string,
-	trigger: { [string]: any },
-	frame: any,
-	stream_state: any
-): { id: string, data: any }?
-	local event = trigger.parse(frame, stream_state)
-	if event == nil then
-		return nil
-	end
-	if type(event) ~= "table" then
-		error(`trigger \`{name}\`: \`parse\` gives \`\{ id = ..., data = ... \}\` or nil, not {type(event)}`, 0)
-	end
-	if type(event.id) ~= "string" and type(event.id) ~= "number" then
-		error(`trigger \`{name}\`: an event from \`parse\` needs an \`id\``, 0)
-	end
-	return { id = tostring(event.id), data = event.data }
-end
-
--- What one frame of the stream `name` is, for the host: the event, if
--- any, and the stream's state as `parse` left it.
-function heiko._parse_frame(
-	agent: { [string]: any },
-	name: string,
-	frame: any,
-	stream_state: any
-): { event: any, state: any }
-	local triggers: { [string]: any } = agent.triggers or {}
-	local trigger = triggers[name]
-	if type(trigger) ~= "table" or type(trigger.parse) ~= "function" then
-		error(`the agent has no stream \`{tostring(name)}\``, 0)
-	end
-	local event = parse_frame(name, trigger, frame, stream_state)
-	return { event = if event ~= nil then event else json.null, state = stream_state }
-end
-
--- What the host reads of an agent: its name and what wakes it.
+-- The host reads the declared triggers before activation.
 function heiko._describe_agent(
 	agent: { [string]: any }
-): { triggers: { { name: string, kind: { [string]: any } } }, secrets: { string } }
+): { triggers: { { name: string, kind: { [string]: any } } } }
 	local names: { string } = {}
 	for name in (agent.triggers or {}) :: { [any]: any } do
 		if type(name) ~= "string" then
@@ -1633,30 +1549,7 @@ function heiko._describe_agent(
 		end
 		table.insert(triggers, { name = name, kind = kind })
 	end
-	-- The secrets its triggers name, for its page: the person fills them.
-	local secrets: { string }, seen: { [string]: boolean } = array({}), {}
-	local function walk(value: any, depth: number)
-		if type(value) ~= "table" or depth > 16 then
-			return
-		end
-		local secret_name = rawget(value, "$secret")
-		if type(secret_name) == "string" then
-			if not seen[secret_name] then
-				seen[secret_name] = true
-				table.insert(secrets, secret_name)
-			end
-			return
-		end
-		for _, inner in value :: { [any]: any } do
-			walk(inner, depth + 1)
-		end
-	end
-	walk(agent.triggers, 0)
-	table.sort(secrets)
-	return {
-		triggers = triggers,
-		secrets = secrets,
-	}
+	return { triggers = triggers }
 end
 
 -- The `ctx` a hook gets, from what the host sends; a test gives its own
@@ -1707,9 +1600,6 @@ for _, part in STD_PARTS do
 	load_module(`heiko_{part}`)(heiko)
 end
 
--- For the test harness (`heiko_test`): reading a frame as a stream does,
--- and how many keys a poll keeps.
-heiko._parse_one = parse_frame
 heiko._POLL_KEYS = POLL_KEYS
 
 return heiko

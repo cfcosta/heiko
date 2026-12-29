@@ -11,9 +11,7 @@
 //!
 //! Polls run beside the ticks, each in a task of its own, so a slow one
 //! holds up nothing else; what one finds joins the queue when it ends.
-//! Streams are kept open in tasks of their own (`streams`), one per
-//! stream a live version declares, and so are watches on MCP resources
-//! (`resources`), one per `mcp` trigger.
+//! Each declared MCP resource has a watch task of its own.
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
@@ -56,7 +54,6 @@ mod jobs;
 pub(crate) mod outbox;
 mod polling;
 mod resources;
-mod streams;
 mod watchers;
 use jobs::Jobs;
 use watchers::Watch;
@@ -107,8 +104,6 @@ struct Inner {
     /// The `bwrap` its commands run in; without one that can make a
     /// sandbox here, why, and they have no command tools.
     sandbox: Result<Arc<crate::sandbox::Sandbox>, String>,
-    /// The streams kept open, by agent and trigger.
-    streams: watchers::WatcherPool,
     /// The MCP resources watched, by agent and trigger.
     resources: watchers::WatcherPool,
     shutdown: CancellationToken,
@@ -116,10 +111,6 @@ struct Inner {
     deciding: Jobs<(AgentId, crate::NoticeId)>,
     calendar: std::sync::Mutex<Option<apps::Calendar>>,
 }
-
-/// How long a stream's changes to what is kept of its agent may wait
-/// before they are written.
-pub const SAVE_SOON: Duration = Duration::from_secs(1);
 
 impl PluginHost for Agents {
     async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
@@ -240,7 +231,6 @@ impl Agents {
                 tasks: Mutex::default(),
                 sandbox: bwrap
                     .map(|bwrap| Arc::new(crate::sandbox::Sandbox { bwrap })),
-                streams: watchers::WatcherPool::default(),
                 resources: watchers::WatcherPool::default(),
                 shutdown: shutdown.clone(),
                 ticking: Jobs::default(),
@@ -308,7 +298,6 @@ impl Agents {
             while tasks.try_join_next().is_some() {}
         }
         let roster = self.0.registry.agents();
-        self.0.streams.retain_agents(&roster);
         self.0.resources.retain_agents(&roster);
         self.refresh_apps(now, roster.keys().copied(), ticks);
         for (name, read) in roster {
@@ -334,7 +323,7 @@ impl Agents {
             read.live()
                 .filter(|live| Some(live.edition) == kept.definition.active())
         };
-        // An idle second must not copy an inbox, stream state or thousands
+        // An idle second must not copy an inbox or thousands
         // of remembered poll keys. Only a due timer needs a transaction.
         let (timed, due, mut changed) = self
             .0
@@ -344,14 +333,7 @@ impl Agents {
                     return (kept.due(false, now), Vec::new(), false);
                 };
                 let plan = &kept.cursors;
-                let mut changed = self.0.streams.reconcile(
-                    self,
-                    name,
-                    live,
-                    plan.streams.iter().map(|(n, s)| (n, &s.kind)),
-                    Self::run_stream,
-                );
-                changed |= self.0.resources.reconcile(
+                let changed = self.0.resources.reconcile(
                     self,
                     name,
                     live,
@@ -403,10 +385,6 @@ impl Agents {
             }
         }
         Ok(changed)
-    }
-
-    pub async fn flush(&self) -> anyhow::Result<()> {
-        self.0.store.flush().await
     }
 
     pub fn kept_writes(&self) -> u64 {
@@ -740,18 +718,11 @@ impl Agents {
             let mut scheduled: Vec<_> =
                 kept.scheduled.values().cloned().collect();
             scheduled.sort_by(|a, b| (a.next, &a.name).cmp(&(b.next, &b.name)));
-            let mut secrets: BTreeMap<_, _> = read
-                .live()
-                .into_iter()
-                .flat_map(|live| &live.declared.secrets)
-                .map(|name| (name.clone(), false))
-                .collect();
-            secrets.extend(stored.into_iter().map(|name| (name, true)));
             handoffs.extend(kept.transfers.handoffs(name));
             agents.push(Agent {
                 apps,
                 chat: kept.chat.clone(),
-                secrets,
+                secrets: stored.into_iter().collect(),
                 sandbox: self.sandbox_problem(),
                 notices: kept.notices.clone(),
                 scheduled,

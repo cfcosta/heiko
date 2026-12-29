@@ -1,11 +1,10 @@
 use heiko_agents::event::Kind;
 use heiko_ui_plugin::agents::Hop;
 
-pub const KINDS: [Kind; 10] = [
+pub const KINDS: [Kind; 9] = [
     Kind::Schedule,
     Kind::Command,
     Kind::Poll,
-    Kind::Stream,
     Kind::Mcp,
     Kind::Message(Hop::FIRST),
     Kind::Version,

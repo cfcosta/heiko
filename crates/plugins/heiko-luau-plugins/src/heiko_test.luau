@@ -1310,14 +1310,6 @@ function test.agent(spec)
 	function fake:describe()
 		return heiko._describe_agent(agent)
 	end
-	function fake:parse(name, frame)
-		local t = trigger(name)
-		if type(t.parse) ~= "function" then
-			error("trigger `" .. name .. "` has no `parse`", 2)
-		end
-		fake.state[name] = fake.state[name] or {}
-		return heiko._parse_one(name, t, frame, fake.state[name])
-	end
 	local function history(name)
 		local state = fake.state[name] or {}
 		fake.state[name] = state

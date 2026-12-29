@@ -67,10 +67,6 @@ pub enum TriggerKind {
     },
     Message,
     Poll(PollStatus),
-    Stream {
-        live: bool,
-        error: Option<String>,
-    },
     Mcp {
         server: String,
         live: bool,
@@ -183,10 +179,9 @@ pub struct Agent {
     /// what its row and its card open.
     #[serde(default)]
     pub chat: Option<String>,
-    /// The secrets its live version's triggers name, and whether heiko's
-    /// secret store holds each: its page asks the person for the rest.
+    /// Names in this agent’s private key store. Values stay on the host.
     #[serde(default)]
-    pub secrets: std::collections::BTreeMap<super::SecretName, bool>,
+    pub secrets: std::collections::BTreeSet<super::SecretName>,
     /// Why MCP servers using stdio cannot run on this machine.
     #[serde(default)]
     pub sandbox: Option<String>,
@@ -408,7 +403,6 @@ impl Trigger {
             TriggerKind::Poll(PollStatus { source, every, .. }) => {
                 format!("{source} every {every}")
             }
-            TriggerKind::Stream { .. } => "event stream".into(),
             TriggerKind::Mcp { server, .. } => format!("{server} resource"),
             TriggerKind::Message => "messages from agents".to_owned(),
         }
@@ -433,7 +427,6 @@ impl Trigger {
     pub fn error(&self) -> Option<&str> {
         match &self.kind {
             TriggerKind::Poll(PollStatus { error, .. })
-            | TriggerKind::Stream { error, .. }
             | TriggerKind::Mcp { error, .. } => error.as_deref(),
             _ => None,
         }
@@ -441,17 +434,13 @@ impl Trigger {
 
     pub fn live(&self) -> Option<bool> {
         match self.kind {
-            TriggerKind::Stream { live, .. }
-            | TriggerKind::Mcp { live, .. } => Some(live),
+            TriggerKind::Mcp { live, .. } => Some(live),
             _ => None,
         }
     }
 
     pub fn connection(&self) -> Option<&'static str> {
         match self.kind {
-            TriggerKind::Stream { live, .. } => {
-                Some(if live { "open" } else { "closed" })
-            }
             TriggerKind::Mcp { live, .. } => {
                 Some(if live { "watching" } else { "not watching" })
             }
@@ -468,7 +457,6 @@ impl Trigger {
                 TimerAction::Wake => "Wakes agent",
                 TimerAction::Notify => "Inbox notice",
             },
-            TriggerKind::Stream { .. } => "stream",
             TriggerKind::Mcp { .. } => "mcp",
             TriggerKind::Message => "message",
         }

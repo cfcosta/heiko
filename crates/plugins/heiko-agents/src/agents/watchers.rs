@@ -5,7 +5,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::*;
-use crate::stream;
 
 #[derive(Clone, Default)]
 pub(super) struct Status(Arc<AtomicBool>);
@@ -63,22 +62,6 @@ impl<K> Watch<K> {
     ) -> &dyn heiko_ui_plugin::luau::CompiledPackage {
         self.active.package.as_ref()
     }
-
-    pub(super) async fn evaluate(
-        &self,
-        script: &'static str,
-        input: Value,
-    ) -> Result<Value, String> {
-        self.package()
-            .evaluate(
-                &self.agent.to_string(),
-                script,
-                input,
-                Duration::from_secs(2),
-                CancellationToken::new(),
-            )
-            .await
-    }
 }
 
 struct Going {
@@ -105,7 +88,7 @@ impl Default for WatcherPool {
     fn default() -> Self {
         Self {
             going: Default::default(),
-            waits: (stream::FIRST_WAIT, stream::LONGEST_WAIT),
+            waits: (Duration::from_secs(1), Duration::from_secs(300)),
         }
     }
 }
@@ -209,7 +192,6 @@ impl crate::Poll {
                 format!("GitHub {kind} {}#{}", read.repo, read.number.get())
             }
             PollSource::Tool { name, .. } => format!("tool {name}"),
-            PollSource::Http(_) => "HTTP request".into(),
         };
         PollStatus {
             source,
@@ -250,14 +232,6 @@ impl Agents {
             Rule::Poll(poll) => {
                 TriggerKind::Poll(poll.status(plan.polls.get(name)))
             }
-            Rule::Stream(stream) => TriggerKind::Stream {
-                live: self.0.streams.is_open(owner, edition, name),
-                error: plan
-                    .streams
-                    .get(name)
-                    .filter(|s| &s.kind == stream)
-                    .and_then(|s| s.error.clone()),
-            },
             Rule::Mcp(resource) => TriggerKind::Mcp {
                 server: resource.server.clone(),
                 live: self.0.resources.is_open(owner, edition, name),

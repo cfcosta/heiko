@@ -1,7 +1,7 @@
 //! What heiko keeps of each agent across restarts (ADR 0037): the events
 //! waiting for its next turn, when its schedules and polls are due,
 //! what it scheduled for itself,
-//! what each poll saw, where each stream was, what each watched resource
+//! what each poll saw, what each watched resource
 //! read last, what its day's use is counted from, and the chat it talks in.
 //!
 //! Each agent's is a JSON file of its own in heiko-agents' directory,
@@ -165,18 +165,10 @@ pub struct Documents<D> {
     writes: Arc<AtomicU64>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Flush {
-    Clean,
-    Scheduled,
-    Retry,
-}
-
 #[derive(Debug)]
 struct Snapshot<D> {
     path: PathBuf,
     data: Arc<D>,
-    flush: Flush,
     writes: Arc<AtomicU64>,
 }
 
@@ -238,7 +230,6 @@ where
                     Ok(Arc::new(tokio::sync::Mutex::new(Snapshot {
                         path,
                         data: Arc::new(data),
-                        flush: Flush::Clean,
                         writes: self.writes.clone(),
                     })))
                 })
@@ -308,26 +299,22 @@ where
         let changed = next != *current.data;
         if changed {
             prepare.await?;
-            Self::write(current, Some(next)).await?;
+            Self::write(current, next).await?;
         }
         Ok((result, changed))
     }
 
     async fn write(
         mut current: tokio::sync::OwnedMutexGuard<Snapshot<D>>,
-        next: Option<D>,
+        next: D,
     ) -> anyhow::Result<()> {
         tokio::task::spawn_blocking(move || {
-            let bytes =
-                serde_json::to_vec(next.as_ref().unwrap_or(&current.data))?;
+            let bytes = serde_json::to_vec(&next)?;
             heiko_ai::files::write_private(&current.path, &bytes)
                 .with_context(|| {
                     format!("Cannot save {}", current.path.display())
                 })?;
-            if let Some(next) = next {
-                current.data = Arc::new(next);
-            }
-            current.flush = Flush::Clean;
+            current.data = Arc::new(next);
             current.writes.fetch_add(1, Ordering::Relaxed);
             Ok(())
         })
@@ -357,7 +344,7 @@ impl Store {
             let mut next = (*current.data).clone();
             apply(&mut next);
             if next != *current.data {
-                Self::write(current, Some(next)).await?;
+                Self::write(current, next).await?;
             }
         } else {
             Arc::make_mut(&mut current.data)
@@ -368,55 +355,6 @@ impl Store {
                 .reschedule(now);
         }
         Ok(())
-    }
-
-    /// Only replayable stream frames may wait. The cursor and its events
-    /// always travel in the same write, including a subsequent update.
-    pub(crate) async fn frame(
-        &self,
-        agent: AgentId,
-        change: impl FnOnce(&mut Kept),
-    ) -> anyhow::Result<()> {
-        let state = self.open(agent).await?;
-        let mut current = state.lock().await;
-        change(Arc::make_mut(&mut current.data));
-        if current.flush != Flush::Scheduled {
-            current.flush = Flush::Scheduled;
-            drop(current);
-            tokio::spawn(async move {
-                tokio::time::sleep(crate::SAVE_SOON).await;
-                if let Err(e) = Self::flush_one(state).await {
-                    eprintln!("{}: {e:#}", crate::NAME);
-                }
-            });
-        }
-        Ok(())
-    }
-
-    async fn flush_one(
-        state: Arc<tokio::sync::Mutex<Snapshot<Kept>>>,
-    ) -> anyhow::Result<()> {
-        let mut current = state.lock_owned().await;
-        if current.flush == Flush::Clean {
-            return Ok(());
-        }
-        current.flush = Flush::Retry;
-        Self::write(current, None).await
-    }
-
-    pub async fn flush(&self) -> anyhow::Result<()> {
-        let states: Vec<_> = self
-            .slots
-            .lock()
-            .expect("not poisoned")
-            .values()
-            .filter_map(|slot| slot.snapshot.get().cloned())
-            .collect();
-        let results = futures_util::future::join_all(
-            states.into_iter().map(Self::flush_one),
-        )
-        .await;
-        results.into_iter().collect()
     }
 }
 /// Keep a retry tied to the same delivery even if the chat or timezone changes.
@@ -541,26 +479,6 @@ mod tests {
         kept.enqueue(event(Kind::Change(None), 22));
         assert_eq!(kept.queued(), 2);
         assert_eq!(kept.fired["change"], 20);
-    }
-
-    #[test]
-    fn failed_stream_flush_can_be_retried_without_another_frame() {
-        heiko_testing::block_on_io(async {
-            let dir = tempfile::tempdir().unwrap();
-            let store = Store::at(dir.path().to_owned());
-            let reader = AgentId::allocate();
-            let path = dir.path().join(format!("{reader}.json"));
-            store
-                .frame(reader, |state| state.event_seq = 54)
-                .await
-                .unwrap();
-            std::fs::create_dir(&path).unwrap();
-            assert!(store.flush().await.is_err());
-            std::fs::remove_dir(&path).unwrap();
-            store.flush().await.unwrap();
-            let fresh = Store::at(dir.path().to_owned());
-            assert_eq!(fresh.read(reader, |s| s.event_seq).await.unwrap(), 54);
-        });
     }
 
     #[test]

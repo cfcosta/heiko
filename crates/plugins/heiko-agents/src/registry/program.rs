@@ -374,9 +374,7 @@ impl Edit {
                                 .is_some_and(|suffix| suffix.starts_with("__"))
                         })
                     }
-                    PollSource::Http(_) => false,
                 },
-                Rule::Stream(_) => false,
             };
             ensure!(
                 allowed,

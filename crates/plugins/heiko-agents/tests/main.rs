@@ -17,8 +17,6 @@ mod shown;
 #[cfg(feature = "host")]
 mod skill;
 #[cfg(feature = "host")]
-mod streams;
-#[cfg(feature = "host")]
 mod talk;
 mod types;
 

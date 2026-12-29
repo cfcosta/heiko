@@ -236,14 +236,6 @@ mod host {
             let error = format!("no {name} here");
             Box::pin(async move { Err(error) })
         }
-
-        fn fetch<'a>(
-            &'a self,
-            _agent: heiko_ui_plugin::agents::AgentId,
-            _spec: Value,
-        ) -> HostFuture<'a, Result<Value, String>> {
-            Box::pin(async { Err("offline".into()) })
-        }
     }
 
     /// Finds trigger `name` on the first agent in `agents`'s overview.

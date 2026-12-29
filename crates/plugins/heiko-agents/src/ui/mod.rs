@@ -212,12 +212,10 @@ fn keys_entry(agent: &Agent) -> NavEntry {
         .detail(agent.secrets.len().to_string())
 }
 
-/// The id of an agent's missing keys among its workspace's inbox items.
-pub const KEYS_ITEM: &str = "keys";
 /// The id of an agent nothing wakes among its workspace's inbox items.
 pub const BROKEN_ITEM: &str = "broken";
 
-/// Issues with keys or schedules belong in the agent’s inbox.
+/// Problems starting a program belong in the agent’s inbox.
 pub fn inbox(
     owner: &heiko_ui_plugin::OwnerId,
     view: &mut ViewCx<'_, AgentsUi>,
@@ -225,71 +223,26 @@ pub fn inbox(
     view.data.owner(*owner).map(inbox_items).unwrap_or_default()
 }
 
-/// The inbox lists the keys its triggers name
-/// that the store lacks, as one item that leads to where they are set;
-/// and that nothing wakes it, with why. Neither has an answer to give
-/// in place: the first goes once the keys are saved, the second once a
-/// version of the agent loads. Its notes, its questions and its spent
-/// day are [`points::WAITING`]'s.
 pub fn inbox_items(agent: &Agent) -> Vec<InboxItem> {
-    let item = |id: &str, mark, line: String, detail, open| InboxItem {
-        id: id.to_owned(),
-        mark,
+    let Status::Broken { error, .. } = &agent.status else {
+        return Vec::new();
+    };
+    vec![InboxItem {
+        id: BROKEN_ITEM.into(),
+        mark: InboxMark::Status(tree::State::Stopped),
         title: agent.name.clone(),
-        line,
+        line: "Nothing wakes it".into(),
         at: None,
         run: None,
         issue: None,
-        detail,
+        detail: Node::code(None, error.clone()),
         prompt: String::new(),
         actions: Vec::new(),
-        open: Some(open),
-    };
-    let mut items = Vec::new();
-    let missing: Vec<&str> = agent
-        .secrets
-        .iter()
-        .filter_map(|(name, set)| (!*set).then_some(name.as_str()))
-        .collect();
-    if !missing.is_empty() {
-        let line = match missing.len() {
-            1 => "1 key is not set".to_owned(),
-            n => format!("{n} keys are not set"),
-        };
-        let mut rows = Vec::new();
-        for (idx, name) in missing.iter().enumerate() {
-            if idx > 0 {
-                rows.push(Node::rule());
-            }
-            rows.push(Node::row([
-                Node::toned("Not set", tree::Tone::Warn, false),
-                Node::mono(*name),
-            ]));
-        }
-        items.push(item(
-            KEYS_ITEM,
-            InboxMark::Icon(Icon::Key),
-            line,
-            Node::card(rows),
-            InboxOpen {
-                label: "Keys".into(),
-                link: section_link(agent, KEYS),
-            },
-        ));
-    }
-    if let Status::Broken { error, .. } = &agent.status {
-        items.push(item(
-            BROKEN_ITEM,
-            InboxMark::Status(tree::State::Stopped),
-            "Nothing wakes it".into(),
-            Node::code(None, error.clone()),
-            InboxOpen {
-                label: "All agents".into(),
-                link: Link::page(OVERVIEW),
-            },
-        ));
-    }
-    items
+        open: Some(InboxOpen {
+            label: "All agents".into(),
+            link: Link::page(OVERVIEW),
+        }),
+    }]
 }
 
 /// `/agent <purpose>`: the New agent form, filled in from what follows.

@@ -46,12 +46,6 @@ return heiko.agent { triggers = {
     hourly = { every = "1h" },
     morning = { at = "09:00" },
     hello = { command = "hello", hint = "<who>" },
-    releases = {
-      poll = { http = { url = "https://example.com/releases",
-                        headers = { authorization = "Bearer " .. heiko.secret("github") } } },
-      every = "1h",
-      key = "id",
-    },
     pulls = {
       poll = { tool = "mcp__github__list_pull_requests", args = { state = "open" } },
       every = "10m",
@@ -258,8 +252,6 @@ struct Host {
     called: Mutex<Vec<(heiko_agents::AgentId, String, Value)>>,
     /// The artifact grants stored, by run.
     grants: Mutex<Vec<(String, Value)>>,
-    /// Whether requests go out; else they fail, offline.
-    online: AtomicBool,
 }
 
 impl Host {
@@ -354,19 +346,6 @@ impl Env for Host {
                 pause.resume.notified().await;
             }
             answer
-        })
-    }
-
-    fn fetch<'a>(
-        &'a self,
-        agent: heiko_ui_plugin::agents::AgentId,
-        spec: Value,
-    ) -> HostFuture<'a, Result<Value, String>> {
-        Box::pin(async move {
-            if !self.online.load(Ordering::SeqCst) {
-                return Err("offline".into());
-            }
-            heiko_agents::poll::fetch(&self.secrets(agent), &spec).await
         })
     }
 }
@@ -1072,16 +1051,16 @@ fn a_version_that_fails_is_heard_as_an_event() {
 }
 
 #[test]
-fn an_agent_names_its_secrets_and_the_person_fills_them() {
+fn the_person_manages_each_agents_secrets_independently() {
     let f = Fixture::new();
-    let names = |f: &Fixture| -> Vec<(String, bool)> {
+    let names = |f: &Fixture| -> Vec<String> {
         f.agent()
             .secrets
             .into_iter()
-            .map(|(name, set)| (name.as_str().to_owned(), set))
+            .map(|name| name.as_str().to_owned())
             .collect()
     };
-    assert_eq!(names(&f), [("github".to_owned(), false)]);
+    assert!(names(&f).is_empty());
     // Another agent's key of the same name is not this one's.
     let other = block_on_io(common::register(
         &f.agents,
@@ -1110,10 +1089,10 @@ fn an_agent_names_its_secrets_and_the_person_fills_them() {
     };
     assert!(change(heiko_agents::AgentId::allocate(), add("unknown")).is_err());
     change(other, add("another-agents-value")).unwrap();
-    assert_eq!(names(&f), [("github".to_owned(), false)]);
+    assert!(names(&f).is_empty());
     assert!(change(f.id(), replace()).is_err());
     change(f.id(), add("a-value-never-shown")).unwrap();
-    assert_eq!(names(&f), [("github".to_owned(), true)]);
+    assert_eq!(names(&f), ["github"]);
     let shown = serde_json::to_string(&f.agent()).unwrap();
     assert!(!shown.contains("a-value-never-shown"));
     assert!(change(f.id(), add("stale edit")).is_err());
@@ -1125,17 +1104,13 @@ fn an_agent_names_its_secrets_and_the_person_fills_them() {
     assert_eq!(read(), "new value");
     change(f.id(), KeyEdit::Remove).unwrap();
     assert!(change(f.id(), KeyEdit::Remove).is_err());
-    assert_eq!(names(&f), [("github".to_owned(), false)]);
+    assert!(names(&f).is_empty());
 
     let other_overview = block_on_io(f.restarted().overview());
 
     let saved = other_overview.agent("other").unwrap();
-    let keys: Vec<_> = saved
-        .secrets
-        .iter()
-        .map(|(name, set)| (name.as_str(), *set))
-        .collect();
-    assert_eq!(keys, [("github", true)]);
+    let keys: Vec<_> = saved.secrets.iter().map(|name| name.as_str()).collect();
+    assert_eq!(keys, ["github"]);
     // The other agent's key is still its own.
     let other = block_on_io(f.host.secrets(other).read()).unwrap();
     assert_eq!(
@@ -1163,18 +1138,14 @@ fn the_catalog_only_publishes_the_current_trigger_status() {
 local heiko = require("heiko")
 return heiko.agent {
     triggers = {
-        feed = { stream = { sse = "https://example.org/sensitive_url",
-            headers = { authorization = "sensitive_header" } },
-            parse = function(frame) return frame end },
-        jobs = { poll = { http = { url = "https://example.org/sensitive_http" } }, every = "1h", key = "id" },
         repo = { poll = { tool = "mcp__github__pulls", args = { repo = "sensitive_repo" } }, every = "5m", key = "id" },
-        docs = { mcp = { server = "documents", uri = "files://sensitive_doc" } },
+        docs = { mcp = { server = "github", uri = "files://sensitive_doc" } },
     }
 }
 "#,
     );
     let overview = block_on_io(f.agents.overview());
-    assert_eq!(overview.agents[0].triggers.len(), 4);
+    assert_eq!(overview.agents[0].triggers.len(), 2);
     let catalog = serde_json::to_string(&overview).unwrap();
     assert!(!catalog.contains("sensitive_"), "{catalog}");
     assert_eq!(
@@ -1261,9 +1232,9 @@ fn a_poll_records_what_is_there_then_fires_what_is_new() {
     f.host.answer(tool, pulls(&[1, 2]));
     let initial = f.agents.kept_writes();
     f.tick();
-    // Both polls record their results. The timers were already armed
+    // The poll records its baseline. The timers were already armed
     // in the same commit as the program itself.
-    assert_eq!(f.agents.kept_writes() - initial, 2);
+    assert_eq!(f.agents.kept_writes() - initial, 1);
     // The first poll ran at once, with its args, under the agent's identity.
     // it only recorded what is there.
     let called = f.host.called.lock().unwrap().clone();
@@ -1278,7 +1249,7 @@ fn a_poll_records_what_is_there_then_fires_what_is_new() {
     // An idle tick should neither call a tool nor write the inbox.
     f.clock.advance(300);
     f.tick();
-    assert_eq!(f.agents.kept_writes() - initial, 2);
+    assert_eq!(f.agents.kept_writes() - initial, 1);
     assert_eq!(f.host.called.lock().unwrap().len(), 1);
 
     // Due: what is new fires, once.
@@ -1396,116 +1367,6 @@ return heiko.agent { triggers = {
     f.tick();
     assert_eq!(f.trigger("pulls").error(), None);
     assert_eq!(f.agent().queued, 1);
-}
-
-/// A server on 127.0.0.1 that answers each request with `status` and
-/// `body`, and keeps what it was sent.
-struct Server {
-    url: String,
-    seen: Arc<Mutex<Vec<String>>>,
-}
-
-fn serve(answers: Vec<(u16, String)>) -> Server {
-    use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/releases", listener.local_addr().unwrap());
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let kept = seen.clone();
-    std::thread::spawn(move || {
-        for (status, body) in answers {
-            let Ok((mut stream, _)) = listener.accept() else {
-                return;
-            };
-            let mut request = Vec::new();
-            let mut buffer = [0; 4096];
-            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
-                let Ok(read) = stream.read(&mut buffer) else {
-                    return;
-                };
-                if read == 0 {
-                    break;
-                }
-                request.extend_from_slice(&buffer[..read]);
-            }
-            kept.lock()
-                .unwrap()
-                .push(String::from_utf8_lossy(&request).into_owned());
-            let answer = format!(
-                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n\
-                 content-length: {}\r\nconnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            let _ = stream.write_all(answer.as_bytes());
-        }
-    });
-    Server { url, seen }
-}
-
-fn http_agent(url: &str) -> String {
-    format!(
-        r#"
-local heiko = require("heiko")
-return heiko.agent {{
-  triggers = {{
-    releases = {{
-      poll = {{ http = {{ url = "{url}", headers = {{ authorization = "Bearer " .. heiko.secret("github") }} }} }},
-      every = "1h",
-      key = "id",
-      items = function(result) return result.releases end,
-    }},
-  }},
-}}
-"#
-    )
-}
-
-#[test]
-fn an_http_poll_sends_its_secret_and_fires_what_is_new() {
-    let server = serve(vec![
-        (200, r#"{"releases":[{"id":1}]}"#.to_owned()),
-        (200, r#"{"releases":[{"id":1},{"id":2}]}"#.to_owned()),
-    ]);
-    let f = Fixture::with(&http_agent(&server.url));
-    f.host.online.store(true, Ordering::SeqCst);
-    block_on_io(f.host.secrets(f.id()).set("github", "tok-value-1234"))
-        .unwrap();
-    f.tick();
-    assert_eq!(f.trigger("releases").error(), None);
-    let sent = server.seen.lock().unwrap().clone();
-    assert_eq!(sent.len(), 1);
-    assert!(
-        sent[0]
-            .to_ascii_lowercase()
-            .contains("authorization: bearer tok-value-1234"),
-        "{}",
-        sent[0]
-    );
-    f.clock.advance(3600);
-    f.tick();
-    assert_eq!(f.agent().queued, 1);
-    f.clock.advance(30);
-    f.tick();
-    assert_eq!(
-        heard(&f.turns()[0]),
-        [("releases".to_owned(), "{\"id\":2}".to_owned())]
-    );
-}
-
-#[test]
-fn an_http_poll_that_fails_says_why_without_its_secret() {
-    let server = serve(vec![(
-        500,
-        r#"{"error":"bad token tok-value-1234"}"#.to_owned(),
-    )]);
-    let f = Fixture::with(&http_agent(&server.url));
-    f.host.online.store(true, Ordering::SeqCst);
-    block_on_io(f.host.secrets(f.id()).set("github", "tok-value-1234"))
-        .unwrap();
-    f.tick();
-    let error = f.trigger("releases").error().unwrap().to_owned();
-    assert!(error.contains("service"), "{error}");
-    assert!(!error.contains(&server.url));
-    assert!(!error.contains("tok-value-1234"), "{error}");
 }
 
 #[test]
@@ -3557,7 +3418,7 @@ fn a_program_cannot_grant_itself_a_connection_or_overwrite_the_host_manifest() {
         ),
         (
             r#"return require("heiko").agent {triggers={watch={stream={sse="https://example.com/feed"},parse=function(x) return x end}}}"#,
-            "No granted connection",
+            "must be one of",
         ),
     ] {
         let error = call_as(

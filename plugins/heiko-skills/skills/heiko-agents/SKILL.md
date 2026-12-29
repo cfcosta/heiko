@@ -95,7 +95,7 @@ Cancel a timer with `tools.unschedule({name = "stretch"})`.
 
 ## Program your triggers
 
-Use `tools.skill_example({name="heiko-agents", example="review-desk"})` for a message handler or `morning-digest` for a weekday schedule. `main-status` uses a granted MCP resource. The `release-watch` and `build-watch` examples demonstrate host-provisioned HTTP and stream integrations. Only the host can install those integrations.
+Use `tools.skill_example({name="heiko-agents", example="review-desk"})` for a message handler or `morning-digest` for a weekday schedule. `main-status` uses a granted MCP resource.
 
 Call `tools.program_read({})` to see published files, version and granted server names. Check `.polls[triggerName]` for the source, interval (`every`), action (`notify` or `wake`), next check (`next` in Unix seconds when known) and any error. A successful check can be quiet. The person can see this in **Triggers and timers** in run details. `tools.program_guide({})` includes a starter and a test. Heiko supplies your identity. Make edits in Codemode.
 
@@ -112,7 +112,7 @@ Call `tools.program_read({})` to see published files, version and granted server
 | A granted resource changes | `repo = {mcp = {server = "ci", uri = "builds://main"}}`                             |
 | A poll finds new work      | `build = {poll = {tool = "mcp__ci__checks", args = {}}, every = "15m", key = "id"}` |
 
-Use the actual tool name, arguments and result shape of a granted server. A program cannot add permissions. Direct HTTP polls and streams require installation by the person.
+Use the actual tool name, arguments and result shape of a granted server. A program cannot add permissions.
 
 ## Remind the person when records need attention
 

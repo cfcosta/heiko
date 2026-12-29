@@ -1,4 +1,4 @@
-//! An agent polls an app snapshot, a tool or an HTTP endpoint. A wake
+//! An agent polls an app snapshot, a granted GitHub repository or MCP tool. A wake
 //! trigger first learns the existing items, then wakes for each new key.
 //! Notifications can fire on the first observation too. Both remember
 //! the latest [`KEYS`] keys and are due immediately on restart.
@@ -8,10 +8,8 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use heiko_net::{http, secrets::SecretStore};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     Poll,
@@ -121,9 +119,6 @@ impl Polled {
                 PollSource::Tool { .. } => {
                     "Couldn't run the tool. Check its connection and access."
                 }
-                PollSource::Http(_) => {
-                    "Couldn't read the service. Check its connection and access."
-                }
             },
         })
     }
@@ -206,31 +201,6 @@ impl Polled {
         };
         self.next = Some(now.saturating_add(delay));
     }
-}
-
-/// Makes the request a poll names, its secrets from `store`, and gives
-/// what its `key` and `items` read: the answer as JSON when it is, else
-/// its text. An answer that is not a success, is cut, or is too long to
-/// read is a failure; every error is scrubbed of the secrets' values.
-pub async fn fetch(store: &SecretStore, spec: &Value) -> Result<Value, String> {
-    let fetched = http::fetch(
-        &http::client(),
-        Some(store),
-        spec,
-        &CancellationToken::new(),
-    )
-    .await?;
-    if !(200..300).contains(&fetched.status) {
-        let body: String = fetched.body.chars().take(200).collect();
-        return Err(format!("the answer was {}: {body}", fetched.status));
-    }
-    if fetched.cut || fetched.body.len() > http::MAX_JSON_BYTES {
-        return Err(format!(
-            "the answer is longer than a poll reads ({} KiB)",
-            http::MAX_JSON_BYTES / 1024
-        ));
-    }
-    Ok(fetched.json.unwrap_or(Value::String(fetched.body)))
 }
 
 /// Selected by the program. Keep the item as provided, including null.

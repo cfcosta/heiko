@@ -68,12 +68,13 @@ pub(super) fn capture(
         if let Target::Agent(id, name) = target
             && *id == agent.id
         {
-            names.entry(name.clone()).or_default();
+            names.insert(name.clone());
         }
     }
     let secrets = names
         .into_iter()
-        .map(|(name, is_set)| {
+        .map(|name| {
+            let is_set = agent.secrets.contains(&name);
             let save = secret_slot::progress(
                 state,
                 &Target::Agent(agent.id, name.clone()),
@@ -128,8 +129,8 @@ impl EntryScope {
             .get(&Target::Agent(self.agent, name.clone()));
         let present = agent
             .secrets
-            .get(name)
-            .copied()
+            .contains(name)
+            .then_some(true)
             .or_else(|| save.map(|_| false));
         present == Some(expected) && !save.is_some_and(Save::pending)
     }
@@ -152,9 +153,8 @@ impl EntryScope {
                     return Err("A change to this key is still pending.");
                 }
                 if state.with_workspace(|ws| {
-                    agent_section(ws, AgentSection::Keys).is_some_and(
-                        |(_, agent)| agent.secrets.get(&name) == Some(&true),
-                    )
+                    agent_section(ws, AgentSection::Keys)
+                        .is_some_and(|(_, agent)| agent.secrets.contains(&name))
                 }) {
                     return Err(
                         "This key is set. Choose Replace to change it.",
