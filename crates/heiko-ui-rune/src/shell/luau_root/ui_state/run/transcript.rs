@@ -136,11 +136,12 @@ fn capture_transcript_page(
         .map(|(_, item)| item.as_str());
     let start = range.start;
     let mut rows = Vec::with_capacity(range.len());
+    let mut preview_bytes = 0;
     for idx in range {
         let item = &run.items[idx];
         let id = logical_item_id(&run.id, idx, item);
         let row_selected = selected_item == Some(id.as_str());
-        let item = match item {
+        let mut item = match item {
             Item::Tool(card) if calls.insert(card.call_id.as_str()) => {
                 TranscriptPageItem::Tool(Box::new(project_tool(
                     state,
@@ -159,6 +160,9 @@ fn capture_transcript_page(
                 native.as_mut().map(|n| &mut n.text),
             ),
         };
+        if let Some(text) = preview(&mut item) {
+            preview_bytes += text.len();
+        }
         rows.push(TranscriptPageRow {
             id,
             selected: row_selected,
@@ -175,6 +179,22 @@ fn capture_transcript_page(
             > heiko_ui_client::plan::Limits::default().nodes / 2
     }) {
         *native = None;
+    }
+    // Leave room for controls and screen-reader labels. Native markdown
+    // still renders the original body, even on a page of long messages.
+    let preview_limit = heiko_ui_client::plan::Limits::default().bytes / 3;
+    if preview_bytes > preview_limit {
+        let per_row = preview_limit / rows.len();
+        for row in &mut rows {
+            if let Some(text) = preview(&mut row.item)
+                && text.len() > per_row
+            {
+                text.truncate(
+                    text.floor_char_boundary(per_row - '…'.len_utf8()),
+                );
+                text.push('…');
+            }
+        }
     }
     let revision = digest((
         run.owner,
@@ -196,6 +216,15 @@ fn capture_transcript_page(
         inline: native.is_some(),
         context_slot: context_slot.filter(|_| native.is_some()),
         rows,
+    }
+}
+
+fn preview(item: &mut TranscriptPageItem) -> Option<&mut String> {
+    match item {
+        TranscriptPageItem::User { text, .. }
+        | TranscriptPageItem::Assistant { text, .. } => Some(text),
+        TranscriptPageItem::Notice { detail, .. } => detail.as_mut(),
+        _ => None,
     }
 }
 

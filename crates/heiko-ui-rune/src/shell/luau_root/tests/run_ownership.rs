@@ -617,7 +617,8 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
             .unwrap();
             mounts
         };
-        let rich = render(vec![Item::Text("Check in".into()); 64]);
+        render(vec![Item::User("🚀".repeat(1024)); 64]);
+        let rich = render(vec![Item::Text("x".repeat(4096)); 64]);
         assert_eq!(
             rich.keys()
                 .filter(|k| k.starts_with("native/transcript-rich/"))
@@ -626,8 +627,11 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
         );
         let mut cards = (0..32)
             .map(|i| {
-                let mut card =
-                    ToolCard::new(format!("lookup-{i}"), "lookup", json!({}));
+                let mut card = ToolCard::new(
+                    format!("lookup-{i}"),
+                    "lookup",
+                    json!({"query":"x".repeat(4096)}),
+                );
                 card.state = ToolState::Done {
                     summary: Some("Found".into()),
                 };
@@ -643,7 +647,7 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
                 .count(),
             32
         );
-        let window = render(vec![Item::Text("Check in".into()); 65]);
+        let window = render(vec![Item::Text("x".repeat(4096)); 65]);
         assert!(!window.keys().any(|k| k.starts_with("native/tool-")
             || k.starts_with("native/transcript-")));
     }
