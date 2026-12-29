@@ -869,14 +869,17 @@ built" section for the interface as it is.
 
 ## Luau packages
 
-heiko's Luau plugins are packages under `plugins/` (ADR 0051), a person's and
-an agent's the same: `heiko.toml` (`name`, `version`, `description`, `entry`),
-`src/`, `tests/`, and for heiko's own the `fixtures/` the demo reads.
-`plugins/built-in.toml` lists heiko's own, in the order they are active: the
-compactions rewrite in that order. Adding one is a folder and a line, with
-nothing to compile. `plugins/examples/` holds the worked plugins and agents
-the `heiko-plugins` and `heiko-agents` skills teach, read as the skills install;
-no package lives under `crates/`.
+Regular Luau plugins have a `heiko.toml` manifest, a `src/plugin.luau`
+entry by convention, and optional `tests/` and `fixtures/`. The host
+loads built-ins in the order specified by `plugins/built-in.toml`.
+See [the plugin examples](../../plugins/examples/).
+
+A named agent edits its own [workspace](../decisions/0091-agent-workspaces.md)
+using Codemode. `agent.luau` and `apps/<id>/app.luau` compile under
+separate capability limits. The [agent](../../plugins/heiko-skills/skills/heiko-agents/)
+and [application](../../plugins/heiko-skills/skills/heiko-apps/) skills
+include executable examples and tests. Use `program_test` or `app_test`
+for these sources.
 
 | Command                                               | What it does                                                         |
 | ----------------------------------------------------- | -------------------------------------------------------------------- |

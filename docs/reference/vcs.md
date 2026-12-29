@@ -951,7 +951,7 @@ folder listed already as `NotAdded::Listed`; one the person removed
 from the list is listed again as it was), sets jj up in it with
 `Checkout::setup_local` under heiko's own directory for it
 (`HostConfig::local_dir`: `main/`, the main workspace, and `runs/`,
-the runs'), and lists it in `projects.json` with its `Local` entry (the
+the runs'), and lists it in `repositories.json` with its `Local` entry (the
 folder, those two directories, the main workspace's name, where pushes
 go, and the untracked paths linked into each run's workspace). It makes
 no run (ADR 0076). Local folders added in place do not use GitHub forge

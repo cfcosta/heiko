@@ -1,0 +1,116 @@
+# 0091 · Named agents own their workspaces
+
+- Implemented for the desktop host and paired client, 2026-12-29.
+- Revises the agent lifecycle in [0037](0037-agents.md), the project
+  ownership model in [0076](0076-projects-own-runs-and-workspaces.md)
+  and the tracker boundary in [0087](0087-issues-are-github-issues.md).
+
+## Decision
+
+A person has a personal workspace. Each registered agent owns an inbox,
+an issue tracker, a memory brief, skills and a folder for editable code.
+A session can finish without retiring its owner. A checkout belongs to
+a specific piece of work. Neither a repository nor a running chat is
+required to create an agent, run a timer or publish an app.
+
+When the person opens **Agent settings → Open workspace folder** on the
+desktop, Heiko resolves the current name using the registered identity.
+A workspace with two triggers and a customer tracker could look like this.
+
+```text
+milo/
+├── agent.luau
+├── memory/
+│   └── context.md
+├── skills/
+│   └── triage/
+│       └── SKILL.md
+├── programs/
+│   ├── morning-briefing.luau
+│   └── follow-up-reminder.luau
+└── apps/
+    └── customers/
+        ├── app.luau
+        ├── customers.luau
+        ├── pipeline.luau
+        ├── follow-ups.luau
+        └── tests/
+            └── pipeline.luau
+```
+
+The [roster](../../crates/plugins/heiko-agents/src/roster/address.rs)
+creates `agent.luau` and the four empty folders. The person can open
+`workspaces/milo`. The host uses `homes/<agent-id>`, so a new agent
+taking an old name starts fresh. A rename changes the link. Host file
+operations open directories relative to trusted handles and refuse
+redirected source files. Secrets, live app records, grants and inbox
+state stay outside the editable tree.
+
+## What code can do
+
+| Location        | Entry and authority                                                                                                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Agent root      | `agent.luau` loads modules from `programs/`. Its optional `tests/` sits next to `programs/`. The program can declare triggers within the owner's grants. A timer can leave a notice without starting a model turn.             |
+| `apps/<id>/`    | `app.luau` loads sibling modules and has its own `tests/`. The host calls the app with structured data and a clock. An app returns a view, updated records or an export. It cannot call arbitrary tools or open files.         |
+| Ordinary plugin | [Plugin packages](0051-luau-plugins-are-packages.md) keep `heiko.toml` and `src/plugin.luau`. The host supplies their declared hooks and services. A file in an agent workspace cannot install a plugin or grant a connection. |
+
+A named agent can use its assigned tools between app edits. The person
+controls MCP access in settings. For example, the agent can check a
+service and decide whether to send a reminder. An app button by itself
+has no access to those credentials.
+
+## Publishing an edit
+
+1. Read the working files with `workspace_read`. The reply carries the
+   active version and a stamp for this owner's exact draft. A person can
+   leave incomplete Luau on disk for the next session to repair.
+2. Save the complete file set with `workspace_save`. A concurrent edit
+   or an intervening activation requires another read. A successful save
+   leaves the last tested version running.
+3. Preview the change with `app_test` or `program_test`. The
+   [source parser](../../crates/heiko-ui-plugin/src/agents/authored.rs)
+   resolves the layout before compilation. A program carries its
+   declarations through testing. An app must render a supported view
+   against a copy of the current records.
+4. Publish with `app_publish` or `program_publish`. The host repeats
+   the checks against the exact submitted files, stores the immutable
+   archive, and compares the live version under the owner's lock.
+   A failed publication leaves the previous selection usable. If the
+   draft write succeeded, it remains available for another attempt.
+
+The [client](../../crates/plugins/heiko-agents/src/ui/apps/session.rs)
+keeps selection and pending operations per window and installation.
+Tabs come from the published view. An editor shared by several records
+sets a stable `record` key. The host resolves a click against the exact
+version and page the person saw. Accepted edits commit data and view
+together. A code rollback uses current records and can fail if the earlier
+program cannot render them. It does not restore a database backup.
+
+## Delegating a change
+
+Transient inference can help an agent reason about a change. To give
+work to another agent, send a local issue with `agent_handoff`. A
+sender-chosen key makes delivery retryable. The receiving tracker owns
+the issue. A local tracker and GitHub each keep their own identifiers.
+
+Sharing an app in a handoff grants the assignee the selected revision's
+source and tests. Build examples with synthetic fixtures. Anything
+embedded in source travels with it. The assignee can propose a change
+against empty data. Only the owner can test it against the real records
+and publish it. The [app skill](../../plugins/heiko-skills/skills/heiko-apps/SKILL.md)
+shows the tools and their arguments.
+
+## Exercising the lifecycle
+
+The [Host tests](../../crates/heiko/tests/host/team.rs) exercise the real
+Inbox using a scripted model. To try the [two-session model exercise](../../crates/plugins/heiko-agents/tests/agents/live.rs),
+point `HEIKO_LIVE_CHATGPT_DIR` at a signed-in Heiko ChatGPT store. This
+uses plan capacity. It creates a disposable agent with only local app
+authoring access, asks for a customer tracker, then asks for a Pipeline
+page and a CSV export. The fixture uses synthetic data. Set
+`HEIKO_LIVE_OUTPUT_DIR` to an empty private directory to inspect both
+revisions.
+
+```sh
+cargo test -p heiko-agents --test tests agents::live::build_an_app -- --ignored --exact --nocapture
+```

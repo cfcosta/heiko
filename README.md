@@ -143,8 +143,9 @@ model and `--prompt <text>` queues an initial task. Run `heiko --help` for
 `cargo +nightly-2026-08-04 fmt`.
 
 Regular Luau plugins have a [manifest](plugins/heiko-skills/heiko.toml)
-and a `src/plugin.luau` entry. Agent programs and apps use the workspace
-layout above and need no plugin manifest. By default, Heiko loads the installed
+and a `src/plugin.luau` entry. Agent programs and apps use the
+[workspace layout](docs/decisions/0091-agent-workspaces.md) and need no plugin
+manifest. By default, Heiko loads the installed
 `share/heiko/plugins` or the build checkout’s `plugins/`. Set
 `HEIKO_PLUGINS_DIR` to override both locations. Nix packages
 the binary and plugin bundle separately as `.#heiko-bin` and

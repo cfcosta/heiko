@@ -324,10 +324,8 @@ file held, or from nothing for a new file or one that was not text),
 
 ## http: `{ method?, url, headers?, body?, timeout? }` (an agent's runs)
 
-- Added by `CodingTools::with_http(store)`, which heiko-ui calls for the
-  runs of an agent's repository only (ADR 0037). It is `Nested`:
-  scripts call it as `http.request` ([codemode.md](codemode.md),
-  "HTTP"); the model is never declared it.
+- `CodingTools::with_http(store)` gives named agents a nested HTTP tool.
+  Scripts call it as `http.request` ([Codemode](codemode.md)).
 - A header is a string or a secret's marker, `{ "$secret": name,
   "prefix"?: text }`. The body is a string sent as it is, a marker sent
   as its value, or any JSON value sent as `application/json` with its
@@ -354,7 +352,7 @@ file held, or from nothing for a new file or one that was not text),
   (0600, directory 0700) and replaces it in one rename. Each agent's
   requests can use only its own keys. Names accept 1 to 64 ASCII letters,
   digits, underscores, dashes and dots.
-- **Keys** lists the names declared in `src/agent.luau` and the names saved
+- **Keys** lists the names declared in `agent.luau` and the names saved
   for that agent. The local desktop editor can add, replace and remove a key.
   The phone and the agent plugin command interface cannot change keys.
   Only names and presence are visible in the agent overview.

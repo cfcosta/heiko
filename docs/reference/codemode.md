@@ -259,23 +259,22 @@ returns a copy. Entries can hold inline JSON or an artifact reference.
 
 ### HTTP (an agent's runs only)
 
-- `http` exists only in a run that has the `http` tool: heiko-ui gives it
-  to the runs of an agent's repository (ADR 0037) and to no other run.
-  Elsewhere `http` is nil.
+- Heiko supplies `http` to named agent sessions. Personal sessions
+  and app views have no HTTP capability.
 - `http.request { method?, url, headers?, body?, timeout? }` calls the
   tool and returns `{ status, headers, body, json, artifact, truncated }`
   ([tools.md](tools.md), "http"). `method` is `GET` when left out;
   `timeout` is in seconds, 30 by default and at most 60. Only `http` and
   `https` URLs; redirects are answered, not followed.
 - `http.secret(name, prefix?)` names a secret from the agent's own
-  secret store (`~/.config/heiko/secrets/<agent>.json`). It is a table, `{ ["$secret"] = name,
+  secret store (`~/.config/heiko/secrets/<agent-id>.json`). It is a table, `{ ["$secret"] = name,
   prefix = prefix }`, that a header or the body may hold, at any depth
   of a JSON body. `"Bearer " .. http.secret("github")` is the same as
   `http.secret("github", "Bearer ")`; a secret can follow text, nothing
   else. The value goes in as the request leaves: the script, the
   transcript and the run's records never hold it, and every value in
   the store is scrubbed (as `[secret:<name>]`) from what comes back.
-- `heiko.secret` in an agent's `src/agent.luau` is the same marker, for its
+- `heiko.secret` in an agent's `agent.luau` is the same marker, for its
   polls.
 
 ### Discovery

@@ -1,162 +1,55 @@
 # Architecture
 
-## Crates
+## Owners, sessions and checkouts
 
-```
-heiko/
-├── crates/
-│   ├── heiko/               # the desktop app: composition root wiring heiko-ui with
-│   │                        # every plugin's host half, including Luau (ADR 0030, 0069)
-│   ├── heiko-ai/            # inference, HTTP and WebSocket pools, SSE, retry, cost
-│   ├── heiko-agent/         # Agent, Run, loop, AgentTool + Plugin, typed results,
-│   │                        # limits, sub-agents, forks, context estimate
-│   ├── heiko-artifacts/     # content-addressed artifact store and byte-range pagination
-│   ├── heiko-built-in-tests/# integration tests for built-in Luau plugins
-│   ├── heiko-cbor-json/     # minicbor codecs for serde_json values as native CBOR
-│   │                        # items; no heiko deps, so heiko-ui-client may use it
-│   ├── heiko-clock/         # the host's clock and local days: agents' schedules,
-│   │                        # Luau plugins' local time (ADR 0037, 0050)
-│   ├── heiko-crdt/          # causal delta-state CRDTs, Eg-walker drafts, BLAKE3 Merkle trees,
-│   │                        # canonical binary CBOR (ADR 0072)
-│   ├── heiko-demo/          # scripted demo host and screens (`--demo`, `--open`)
-│   ├── heiko-luau/          # Luau sandbox primitives shared by codemode and Luau plugins
-│   ├── heiko-net/           # shared HTTP/TLS client utilities
-│   ├── heiko-perf/          # where the time goes: timings, and stalls of the
-│   │                        # interface's thread (docs/reference/performance.md)
-│   ├── heiko-phone/         # Rune phone client (heiko-ui-rune + heiko-ui-state on Android)
-│   ├── heiko-plugin/        # `heiko-plugin` CLI (`new`, `install`, `check`, `test`, `types`)
-│   ├── heiko-plugins/       # built-in plugin registry helper
-│   ├── heiko-remote/        # pairing, TLS identity, CBOR v4 wire protocol, durable outbox
-│   ├── heiko-scripted/      # scripted model definitions shared by tests and demo
-│   ├── heiko-store/         # runs, messages, context edits: the types and the
-│   │                        # Backend a Store is, with no database driver
-│   ├── heiko-store-sqlite/  # the Backend on SQLite via sqlx and the
-│   │                        # `heiko-sqlite` plugin (`heiko.store`, optional `plugin` feature)
-│   ├── heiko-terminal/      # libghostty-vt terminal parser, plain text, styled snapshots;
-│   │                        # no heiko deps
-│   ├── heiko-terminal-pty/  # PTY command runner built on heiko-terminal
-│   ├── heiko-testing/       # ScriptedModel, recorded-stream replay
-│   ├── heiko-ui-data/       # pure UI data types shared across plugins and frontends
-│   ├── heiko-ui-kit-rune/   # the design language on Rune: theme tokens, icons, fonts,
-│   │                        # components, text field, marked-up text (ADR 0017, 0057)
-│   ├── heiko-ui-plugin/     # UiPlugin, HostHalf, its Fold, the registry, extension
-│   │                        # points (ADR 0017, 0030)
-│   ├── heiko-ui-rune/       # the Rune interface shell: screens, plugins' views, desktop
-│   │                        # and phone rendering, headless screen runner
-│   ├── heiko-ui-state/      # toolkit-free UI state, view models, CRDTs, headless
-│   │                        # workspace, and phone remote state machine (ADR 0013, 0046)
-│   ├── heiko-ui-tree-rune/  # declarative plugin UI tree renderer on Rune
-│   ├── heiko-ui/            # the computer's side: the host that runs agents, the
-│   │                        # phone server, onboarding's sign-ins
-│   ├── evals/               # end-to-end agent evaluations (4 crates)
-│   └── plugins/             # Rust plugins: single crates with `default = ["host"]`, or
-│       │                    # interface + `-host` pairs where multiple crates share the UI
-│       │                    # half (ADR 0030) — 48 workspace packages total
-│       ├── heiko-agents/               # scheduled and background agents (`default = ["host"]`)
-│       ├── heiko-chatgpt/              # ChatGPT plan provider (`heiko.provider`)
-│       ├── heiko-codemode{,-host}/     # Luau scripts calling tools and the decider
-│       ├── heiko-decide/               # TypeSafe System One decider client and key store
-│       ├── heiko-direnv/               # agent commands in the repository's direnv environment
-│       ├── heiko-google/               # Google AI provider (`heiko.provider`)
-│       ├── heiko-luau-plugins{,-host}/ # Luau plugin runtime, Elm/coroutine host, packages
-│       ├── heiko-mcp/                  # MCP servers' tools (rmcp), the Servers page (`default = ["host"]`)
-│       ├── heiko-openrouter/           # OpenRouter provider (`heiko.provider`)
-│       ├── heiko-phones/               # phone pairing page and server controls
-│       ├── heiko-tools{,-host}/        # read, exec_command, write_stdin, edit, grep, bwrap sandbox
-│       └── heiko-vcs/                  # version control on jj-lib, landing queue, pushes (`default = ["host"]`)
-├── plugins/                 # built-in Luau plugins loaded at startup (ADR 0050, 0051, 0056)
-│   ├── heiko-ask/           # agent questions panel in the composer's place
-│   ├── heiko-compaction/    # emergency overflow + idle-cache compaction backstop
-│   ├── heiko-github/        # GitHub sign-in, repository listing, pull requests
-│   ├── heiko-issues/        # a project's issues, the runs on each, the moves runs propose
-│   ├── heiko-memory/        # SQLite-backed hierarchical chronological memory (OptMem)
-│   ├── heiko-notify/        # desktop notices while heiko is in the background
-│   ├── heiko-skills/        # loads instructions from `~/.agents/skills` + Tantivy search
-│   ├── heiko-std/           # shared Luau helper library
-│   ├── heiko-suggestions/   # composer next-run suggestions
-│   ├── heiko-titles/        # run title generation
-│   └── heiko-todo/          # per-chat working checklist above the composer
-└── docs/
-```
+A person has one personal workspace and can register named agents. Every
+session and local issue has one owner. A session may also have one checkout.
+Two agents can work on the same repository without sharing an issue tracker,
+a conversation or a working copy. Closing the conversation leaves the
+registration and its work intact.
 
-Dependency direction:
+| Object                   | Lifetime and source of truth                                                                                                                             |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Owner                    | `heiko-identity::OwnerId` identifies the personal workspace or an allocated agent. `heiko-agents::roster` resolves the current name, purpose and grants. |
+| Session                  | `SessionOrigin` records the owner and optional checkout. The host resolves that identity again when resuming a stored session.                           |
+| Repository               | The host lists repositories in `repositories.json`. A checkout supplies the working directory and VCS operations for that change.                        |
+| Local issue              | `heiko-issues` stores it under its owner. A handoff files work in the recipient's tracker. GitHub issues and PRs have separate identities.               |
+| Agent workspace          | The name in `workspaces/` points to `homes/<agent-id>/`. The host opens files by identity. A new agent can reuse a former name without inheriting files. |
+| Published program or app | The registry selects a tested, immutable Luau archive. Application data and the current view are committed together.                                     |
 
-- `heiko-agent` depends on `heiko-ai` and `heiko-store`, which has no
-  database driver: the agent loop and the plugins build while
-  `heiko-store-sqlite` compiles SQLite. `heiko-store-sqlite` without its
-  optional `plugin` feature depends only on `heiko-store`; with `plugin`
-  enabled it exposes `SqliteUi` and `SqliteHost` (plugin ID
-  `"heiko-sqlite"`), which fills the `heiko.store` slot for the host.
-- `heiko-testing` depends on `heiko-ai`.
-- `heiko-ui-kit-rune` depends on Rune and `heiko-ui-data`.
-- `heiko-terminal` depends on no heiko crate. `heiko-terminal-pty` adds the
-  PTY command runner (`heiko-tools-host` uses it to run commands under a
-  pseudo-terminal), while `heiko-ui-tree-rune` renders
-  styled terminal snapshots ([0010](decisions/0010-terminal-rendering.md),
-  [0038](decisions/0038-commands-run-in-the-background.md)).
-- `heiko-ui-state` holds toolkit-free workspace state, view models, CRDTs,
-  and the phone remote driver without depending on Rune or any concrete
-  plugin crate. `heiko-ui-rune` renders `heiko-ui-state` on Rune (for both
-  desktop and `heiko-phone`). `heiko-plugins` lists the built-in plugins' UI
-  halves without their host halves ([0030](decisions/0030-host-halves-are-crates.md)).
-- `heiko-ui` is the computer host (running agents, phone server, onboarding)
-  driving `heiko-ui-state` through the plugin registry without naming concrete
-  plugin crates.
-- `heiko`, the desktop binary, is the composition root: it wires `heiko-ui`,
-  `heiko-ui-rune`, and `heiko-plugins` with every plugin's host half
-  (`heiko-*-host` crates and `host` features, including Luau). `heiko-phone`
-  depends on `heiko-ui-rune` and `heiko-ui-state` without host halves.
-- Plugins, under `crates/plugins/`, depend on `heiko-agent` (and
-  `heiko-ai` for message types). Core crates never depend on a plugin
-  ([0006](decisions/0006-plugin-crates.md)). Each plugin brings its own
-  UI through `heiko-ui-plugin`, and has no headless form
-  ([0017](decisions/0017-plugins-bring-their-ui.md)). Its agent half
-  publishes records of one enum, and its state folds them (`Fold`), live
-  and from history alike.
+`heiko-ui/src/host/entering.rs` builds the session's capabilities from
+the owner and work request. A session without a checkout has a private
+working directory under `runs/`. Its ordinary file edits stay with the
+session. The [agent workspace](decisions/0091-agent-workspaces.md) holds
+the agent's durable programs, skills, brief and app sources. An agent
+can read a draft, save an edit and publish it across separate sessions.
 
-## Projects and repositories
+MCP server definitions come from [Heiko's settings](reference/mcp.md).
+The host grants a named agent only the selected servers. A checkout
+cannot add servers. An app view has no ambient access to the agent's
+tools. The person pressing a button and the host deciding which
+operation that button represents are separate steps.
 
-A **project** is what the sidebar's switcher selects
-([0075](decisions/0075-projects-an-inbox-issues-and-runs.md)). It has an
-id that a new name keeps, a name, and one or more **repositories**, the
-first its home. Every repository belongs to exactly one project.
+## Where changes belong
 
-- The host keeps them in `projects.json` (`host/config.rs`,
-  `ProjectList`): the projects, the repositories, which projects are
-  open, and the closed chats. Loading settles the list, so the rule
-  above holds whatever the file says.
-- A project is the scope of every plugin's data, settings copy, pages
-  and store (`points::AtProject`, `HostHalf::project_data`, one database
-  per plugin and project). The page parameter `project` carries its id.
-- A repository keeps what is its own: its checkout and trunk, which
-  mirrors the forge's default branch (ADR 0077). It has no main run
-  (ADR 0076). Cloning and updating work on one repository.
-- A run belongs to a project and records the repositories it works in,
-  its home first (`HostRecord { project, repos }`). The interface takes a
-  run's project from where its home repository is now, so a repository
-  that moves to another project takes its runs along.
-- A run has every repository of its project mounted in its workspace,
-  as `<run-ws>/<repo-name>/` (ADR 0076), and reaches each one's files
-  there. A sub-agent works in its caller's repository.
-- A fork lands on its parent in every repository it changed at once
-  (`Host::land_all_atomic`); one that would conflict lands in none. A
-  top-level run lands nowhere: it ships a pull request per repository
-  it changed (ADR 0077).
-- Each open project also maintains an always-on integrated workspace on
-  disk at `<data>/projects/<project-id>/workspace/<repo-name>/`
-  (`Head::Megamerge(ProjectId)`, [0078](decisions/0078-always-on-project-megamerge-workspace.md)),
-  merging all non-excluded active and in-review top-level runs above
-  read-only local `main` and surfacing conflicts, drive-by local edits
-  (_Move to run_ / _Start new run_), and the combined diff on the
-  top-level **Workspace** screen.
-- The catalog (`heiko-ui-state/src/catalog.rs`) carries the projects
-  and the repositories to every interface, the phone's too. A removed
-  project or repository stays in it, marked hidden: its runs leave the
-  sidebar and search, and History still names them.
-- One of heiko's own repositories (an agent's, the plugins repository)
-  is a project of that one repository, which the switcher leaves out.
-- The jj working copy heiko keeps of a repository is its **checkout**
-  (`heiko_vcs::Checkout`).
+| Layer                                             | Responsibility                                                                                                                                                 |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `heiko`                                           | Compose the desktop host, Rune client, built-in plugins and phone bridge.                                                                                      |
+| `heiko-ui`                                        | Resolve owners and repositories, prepare sessions, route messages, enforce scope and publish host updates.                                                     |
+| `heiko-agent`, `heiko-ai`                         | Run the agent loop, stream provider responses, call tools and account for limits. `heiko-store` describes the storage API. `heiko-store-sqlite` implements it. |
+| `heiko-ui-plugin`                                 | Shared typed contracts for host services, tools, extension points and client surfaces.                                                                         |
+| `heiko-ui-state`, `heiko-ui-rune`                 | Reduce events into toolkit-independent state, then render the desktop or phone client with Rune. `heiko-ui-client-luau` hosts the client in `client/default/`. |
+| `heiko-phone`, `heiko-remote`                     | Pair the Android client and mirror the computer's catalog and runs. The computer executes app code and commits changes.                                        |
+| `crates/plugins/heiko-agents`                     | Register agents, deliver messages and work, schedule events, test and activate programs, and serve owned apps.                                                 |
+| `crates/plugins/heiko-codemode`                   | Let models compose available tools in Luau and call bounded recursive inference. A helper does not acquire a writable checkout.                                |
+| `crates/plugins/heiko-luau-plugins`, `heiko-luau` | Load regular plugins, compile authored modules, run Luau in a sandbox and provide the SDK.                                                                     |
+| `plugins/`                                        | Shipped Luau capabilities, including local issues, memory, skills and named-agent authoring tools. `built-in.toml` lists the enabled packages and defaults.    |
+
+The desktop binary wires each plugin's host half to its interface.
+`heiko-plugins` supplies the UI registry on desktop and phone. The
+phone can render the interface without importing the desktop's host
+implementations. See [plugin boundaries](decisions/0030-host-halves-are-crates.md)
+and [client surfaces](decisions/0089-plugins-own-their-client-surfaces.md).
 
 ## Data flow for one turn
 
@@ -195,13 +88,13 @@ Agent::start(input, &store)
     `docs/reference/openai-websocket.md`, "Connection pool").
 - **Nothing blocks outside `spawn_blocking`**
   ([0028](decisions/0028-async-all-the-way-blocking-only-in-spawn-blocking.md)).
-  The Rune UI thread only draws and sends requests; the host answers on its
+  The host answers UI requests on its
   tokio runtime and pushes what changed. jj-lib runs in
   `spawn_blocking`, one job at a time per workspace or repository,
   under an async lock.
-- **Each run is a tokio task.** A run owns:
-  - a `CancellationToken`;
-  - a bounded event channel;
+- **Each run is a Tokio task.** Its resources include
+  - a `CancellationToken`,
+  - a bounded event channel and
   - a steering queue.
 - **Tools run in parallel within a batch** (`join_all`).
   - Tool futures are not dropped to cancel them. Each tool receives the
@@ -209,13 +102,13 @@ Agent::start(input, &store)
   - Only provider streams are dropped inside `select!`.
 - **Plugins and event subscribers are awaited in order.** A slow
   subscriber applies backpressure to its run and to no other run.
-- **MCP servers belong to the host, not to a run.** heiko-mcp keeps
+- **The host manages MCP connections.** heiko-mcp keeps
   them on the host, where every run that reaches a server shares its
-  connection; they close when the host goes
+  connection. They close when the host goes
   ([mcp.md](reference/mcp.md)).
-- **Store access:**
-  - all writes go through one writer connection;
-  - reads use a read-only pool;
+- **Store access**
+  - all writes go through one writer connection,
+  - reads use a read-only pool and
   - each turn costs one write transaction.
 
 ## I/O boundary
