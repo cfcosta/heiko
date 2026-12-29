@@ -16,7 +16,7 @@ use heiko_ui_plugin::{
     luau::LuauPackages,
 };
 
-use super::{modules, optional};
+use super::{app_ids, modules, optional};
 use crate::registry::{
     Package,
     PollSource,
@@ -71,18 +71,14 @@ impl Source {
         let program = files(&root).context(Program::ROOT.entry)?;
         let mut apps = BTreeMap::new();
         if let Some(dir) = optional(root.child("apps"))? {
-            for (name, is_dir) in dir.entries()? {
-                if !is_dir || name.starts_with('.') {
-                    continue;
-                }
-                ensure!(
-                    apps.len() < MAX_APPS,
-                    "Use at most {MAX_APPS} apps per agent"
-                );
-                let id = AppId::try_from(name.clone())
-                    .map_err(anyhow::Error::msg)
-                    .with_context(|| format!("apps/{name}"))?;
-                let files = files(&dir.child(&name)?)
+            let ids = app_ids(&dir)?;
+            ensure!(
+                ids.len() <= MAX_APPS,
+                "Use at most {MAX_APPS} apps per agent"
+            );
+            for id in ids {
+                let name = id.as_str();
+                let files = files(&dir.child(name)?)
                     .with_context(|| format!("apps/{name}"))?;
                 apps.insert(id, files);
             }

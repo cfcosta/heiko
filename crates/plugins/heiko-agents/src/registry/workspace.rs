@@ -11,7 +11,7 @@ use std::{
 };
 
 use anyhow::{Context, ensure};
-use heiko_ai::files::confined::Dir;
+use heiko_ai::files::confined::{Dir, EntryKind};
 use heiko_ui_plugin::agents::{
     AgentId,
     apps::AppId,
@@ -112,6 +112,26 @@ fn open_home(path: &Path) -> anyhow::Result<Dir> {
     Ok(homes.child(id)?)
 }
 
+/// Keep discovery consistent for the CLI and the agent. A broken
+/// app directory must not turn a whole workspace check into a success.
+fn app_ids(apps: &Dir) -> anyhow::Result<Vec<AppId>> {
+    let mut ids = Vec::new();
+    for (name, kind) in apps.scan()? {
+        if name.starts_with('.') || kind == EntryKind::File {
+            continue;
+        }
+        ensure!(
+            kind == EntryKind::Directory,
+            "apps/{name} must be a folder without links"
+        );
+        let id = AppId::try_from(name.clone())
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("apps/{name}"))?;
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
 /// Desktop tests and the editable draft read exactly the same bounded files.
 fn modules<E: Entry>(dir: &Dir) -> anyhow::Result<Modules> {
     let mut files = Modules::new();
@@ -141,15 +161,24 @@ fn modules<E: Entry>(dir: &Dir) -> anyhow::Result<Modules> {
             dir
         } else {
             let Some(opened) =
-                optional(dir.child(prefix.trim_end_matches('/')))?
+                optional(dir.child(prefix.trim_end_matches('/')))
+                    .with_context(|| format!("Cannot open {prefix}"))?
             else {
                 continue;
             };
             child = opened;
             &child
         };
-        for (name, is_dir) in folder.entries()? {
-            if !is_dir && name.ends_with(".luau") {
+        for (name, kind) in folder.scan()? {
+            ensure!(
+                prefix.is_empty() || kind != EntryKind::Directory,
+                "Unexpected folder {prefix}{name}/. Put Luau files directly in {prefix}"
+            );
+            if name.ends_with(".luau") {
+                ensure!(
+                    kind == EntryKind::File,
+                    "{prefix}{name} must be a regular file without links"
+                );
                 take(folder, prefix, &name)?;
             }
         }
@@ -345,13 +374,7 @@ impl Registry {
         match command {
             Workspace::List => {
                 tokio::task::spawn_blocking(move || {
-                    let apps = open_home(&path)?
-                        .child("apps")?
-                        .entries()?
-                        .into_iter()
-                        .filter(|(_, is_directory)| *is_directory)
-                        .filter_map(|(name, _)| AppId::try_from(name).ok())
-                        .collect::<Vec<_>>();
+                    let apps = app_ids(&open_home(&path)?.child("apps")?)?;
                     Ok(json!({"apps":apps}))
                 })
                 .await?

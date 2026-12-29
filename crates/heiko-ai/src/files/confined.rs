@@ -20,6 +20,14 @@ use rustix::{
 #[derive(Debug)]
 pub struct Dir(OwnedFd);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    Directory,
+    File,
+    /// Links, multiply linked files and other non-regular entries.
+    Other,
+}
+
 fn component(name: &str) -> io::Result<&str> {
     if matches!(name, "" | "." | "..") || name.contains(['/', '\0']) {
         return Err(io::Error::new(
@@ -141,6 +149,23 @@ impl Dir {
 
     /// UTF-8 files and directories, each paired with whether it is a directory.
     pub fn entries(&self) -> io::Result<Vec<(String, bool)>> {
+        self.scan_with(|kind| match kind {
+            EntryKind::Directory => Some(true),
+            EntryKind::File => Some(false),
+            EntryKind::Other => None,
+        })
+    }
+
+    /// Include UTF-8 entries that cannot be opened so callers can diagnose them.
+    /// As with `entries`, never follow a link or descend into a child.
+    pub fn scan(&self) -> io::Result<Vec<(String, EntryKind)>> {
+        self.scan_with(Some)
+    }
+
+    fn scan_with<T>(
+        &self,
+        classify: impl Fn(EntryKind) -> Option<T>,
+    ) -> io::Result<Vec<(String, T)>> {
         let mut entries = Vec::new();
         for entry in fs::Dir::read_from(&self.0)? {
             let entry = entry?;
@@ -156,10 +181,13 @@ impl Dir {
                     Err(Errno::NOENT) => continue,
                     Err(error) => return Err(error.into()),
                 };
-            let dir = match FileType::from_raw_mode(stat.st_mode) {
-                FileType::Directory => true,
-                FileType::RegularFile if stat.st_nlink == 1 => false,
-                _ => continue,
+            let kind = match FileType::from_raw_mode(stat.st_mode) {
+                FileType::Directory => EntryKind::Directory,
+                FileType::RegularFile if stat.st_nlink == 1 => EntryKind::File,
+                _ => EntryKind::Other,
+            };
+            let Some(value) = classify(kind) else {
+                continue;
             };
             if entries.len() == 10_000 {
                 return Err(io::Error::new(
@@ -167,9 +195,9 @@ impl Dir {
                     "too many directory entries",
                 ));
             }
-            entries.push((name.to_owned(), dir));
+            entries.push((name.to_owned(), value));
         }
-        entries.sort_unstable();
+        entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         Ok(entries)
     }
 }

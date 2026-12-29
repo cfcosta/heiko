@@ -47,6 +47,8 @@ fn run(path: &Path) -> Output {
 #[test]
 fn checks_the_whole_workspace_or_just_one_app() {
     let root = workspace();
+    fs::write(root.path().join("programs/notes.md"), "Draft").unwrap();
+    fs::create_dir(root.path().join("apps/customers/assets")).unwrap();
     let all = run(root.path());
     assert!(all.status.success(), "{all:?}");
     let report = String::from_utf8(all.stdout).unwrap();
@@ -58,6 +60,41 @@ fn checks_the_whole_workspace_or_just_one_app() {
     let report = String::from_utf8(app.stdout).unwrap();
     assert!(report.contains("app.luau"), "{report}");
     assert!(!report.contains("agent.luau"), "{report}");
+}
+
+#[test]
+fn reports_nested_sources_instead_of_skipping_them() {
+    for (folder, path) in [
+        ("", "tests/billing"),
+        ("", "programs/tasks"),
+        ("apps/customers", "tests/deals"),
+    ] {
+        let root = workspace();
+        let nested = root.path().join(folder).join(path);
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("missing.luau"), "error('must run')").unwrap();
+        expect_failure(root.path(), path);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_symbolic_and_hard_links_in_test_suites() {
+    let outside = tempdir().unwrap();
+    let source = outside.path().join("case.luau");
+    fs::write(
+        &source,
+        r#"require("heiko").test.case("passes", function() end)"#,
+    )
+    .unwrap();
+    let root = workspace();
+    std::os::unix::fs::symlink(&source, root.path().join("tests/linked.luau"))
+        .unwrap();
+    expect_failure(root.path(), "tests/linked.luau");
+
+    let app = root.path().join("apps/customers");
+    fs::hard_link(&source, app.join("tests/shared.luau")).unwrap();
+    expect_failure(&app, "tests/shared.luau");
 }
 
 fn expect_failure(path: &Path, detail: &str) {
@@ -109,4 +146,12 @@ return {
     expect_failure(root.path(), "An app needs 1 to 12 pages");
     fs::write(root.path().join("agent.luau"), "return {}").unwrap();
     expect_failure(root.path(), "Keep app.luau inside apps/");
+}
+
+#[test]
+fn never_silently_drops_a_linked_app() {
+    let root = workspace();
+    let apps = root.path().join("apps");
+    std::os::unix::fs::symlink("customers", apps.join("linked")).unwrap();
+    expect_failure(root.path(), "apps/linked");
 }
