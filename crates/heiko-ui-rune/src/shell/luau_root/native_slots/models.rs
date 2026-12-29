@@ -147,6 +147,7 @@ pub(crate) fn draw_oauth_signin_slot<
 
         let paste = text_input(edit_ref, text_style(Type::BODY))
             .key(config.paste_input_id)
+            .label(format!("{} sign-in callback URL", config.display_name))
             .color(t.text)
             .placeholder(config.paste_placeholder, t.dim)
             .w_full()

@@ -335,6 +335,7 @@ pub(crate) fn setup_repo_filter(s: &RuneShellState, t: &Theme) -> El {
         .child(
             text_input(&s.repo_filter.edit, text_style(Type::BODY))
                 .key("input-repo-filter")
+                .label("Filter your repositories")
                 .color(t.text)
                 .placeholder("Filter your repositories", t.dim)
                 .w_full()

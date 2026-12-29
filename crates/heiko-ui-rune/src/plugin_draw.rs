@@ -267,10 +267,7 @@ fn draw_plugin_tree(
     };
 
     let t = Theme::heiko();
-    let input_hook = |field: &str,
-                      editor: Editor,
-                      _label: &str|
-     -> Option<El> {
+    let input_hook = |field: &str, editor: Editor, label: &str| -> Option<El> {
         let secret = editor == Editor::Secret;
 
         let failed =
@@ -333,6 +330,7 @@ fn draw_plugin_tree(
         let may_edit = permits.clone();
         let mut ti = text_input(edit_ref, text_style(Type::BODY))
             .key(format!("plugin-input-{plugin}-{ui_key}"))
+            .label(label)
             .color(t.text)
             .w_full()
             .min_w(0.0)

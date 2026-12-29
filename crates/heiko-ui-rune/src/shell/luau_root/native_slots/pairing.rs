@@ -73,7 +73,7 @@ fn field_box(label: &str, input: El, t: &Theme) -> El {
                 .radius(radius::CONTROL)
                 .fill(t.bg)
                 .border(size::LINE, t.border_strong)
-                .child(input),
+                .child(input.label(label)),
         )
 }
 

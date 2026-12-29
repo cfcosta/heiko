@@ -66,7 +66,7 @@ pub(crate) struct OAuthExternalLink {
 pub(crate) struct OAuthProviderConfig {
     pub(crate) kind: OAuthProviderKind,
     pub(crate) plugin: &'static str,
-    display_name: &'static str,
+    pub(super) display_name: &'static str,
     pub(crate) signin_slot: &'static str,
     pub(crate) slot_dom_key: &'static str,
     pub(crate) paste_input_id: &'static str,
