@@ -47,9 +47,6 @@ use crate::{
     truncate::{self, MAX_BYTES, MAX_LINES},
 };
 
-/// The key of the terminal's details, in updates and in the result.
-pub const DETAILS_KEY: &str = "term";
-
 /// Raw bytes wait at most this long before they are sent.
 pub const COALESCE_WINDOW: Duration = Duration::from_millis(16);
 
@@ -545,14 +542,18 @@ async fn answer(
         "dropped_lines": text.dropped,
         "full_output_path": full_output_path,
     });
-    let details = json!({
-        DETAILS_KEY: {
-            "status": if running { "running" } else { "exited" },
-            "exitCode": exit.map(|exit| exit.code),
-            "elapsedMs": elapsed_ms,
-            "process": id,
-        }
-    });
+    let details = match exit {
+        Some(exit) => crate::details::CommandStatus::Exited {
+            process: Some(id),
+            elapsed_ms,
+            exit_code: exit.code,
+        },
+        None => crate::details::CommandStatus::Running {
+            process: id,
+            elapsed_ms,
+        },
+    }
+    .details();
     let output = ToolOutput {
         details: Some(details),
         structured: Some(structured),

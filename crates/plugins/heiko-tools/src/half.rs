@@ -261,19 +261,17 @@ impl HostHalf for ToolsHost {
     }
 }
 
-/// A background command's end, as the row of the call that started it
-/// reads it: its terminal's details as a finished call's
-/// (`crate::ui`, `exec::DETAILS_KEY`).
+/// A background command completes the same card that started it.
 #[cfg(unix)]
 fn later_end(ended: &Ended) -> heiko_ui_plugin::LaterEnd {
     heiko_ui_plugin::LaterEnd {
         call: ended.call.clone(),
-        details: serde_json::json!({ crate::exec::DETAILS_KEY: {
-            "status": "exited",
-            "exitCode": ended.code,
-            "elapsedMs": ended.elapsed_ms,
-            "process": ended.process,
-        }}),
+        details: crate::details::CommandStatus::Exited {
+            process: Some(ended.process),
+            elapsed_ms: ended.elapsed_ms,
+            exit_code: ended.code,
+        }
+        .details(),
     }
 }
 

@@ -5,6 +5,8 @@
 
 use std::collections::BTreeSet;
 
+use crate::details::CommandStatus;
+
 use heiko_agent::tool::RunId;
 use heiko_ui_data::{format::size as format_bytes, theme::ToolKind};
 use heiko_ui_plugin::{
@@ -392,8 +394,6 @@ struct ExecCommandArgs {
     cmd: Option<String>,
     #[serde(default, deserialize_with = "lossy::opt_u64")]
     process_id: Option<u64>,
-    #[serde(default, deserialize_with = "lossy::bool_or_false")]
-    notify: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -448,61 +448,6 @@ enum CommandKind {
     WriteStdin,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TermStatus {
-    Running,
-    Exited,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct TermDetails {
-    status: Option<TermStatus>,
-    exit_code: Option<i64>,
-    process: Option<u64>,
-    elapsed_ms: Option<u64>,
-}
-
-impl TermDetails {
-    fn parse(term: &Value) -> Result<Self, &'static str> {
-        let Some(obj) = term.as_object() else {
-            return Err("Command terminal details are malformed");
-        };
-        let status = match obj.get("status") {
-            None => None,
-            Some(v) => match v.as_str() {
-                Some("running") => Some(TermStatus::Running),
-                Some("exited") => Some(TermStatus::Exited),
-                Some(_) => return Err("Command terminal status is unknown"),
-                None => return Err("Command terminal status is malformed"),
-            },
-        };
-        let exit_code = match obj.get("exitCode") {
-            None | Some(Value::Null) => None,
-            Some(v) => {
-                Some(v.as_i64().ok_or("Command exit code is malformed")?)
-            }
-        };
-        let process = match obj.get("process") {
-            None | Some(Value::Null) => None,
-            Some(v) => {
-                Some(v.as_u64().ok_or("Command process id is malformed")?)
-            }
-        };
-        let elapsed_ms = match obj.get("elapsedMs") {
-            None | Some(Value::Null) => None,
-            Some(v) => Some(
-                v.as_u64().ok_or("Command elapsed duration is malformed")?,
-            ),
-        };
-        Ok(Self {
-            status,
-            exit_code,
-            process,
-            elapsed_ms,
-        })
-    }
-}
-
 #[derive(Debug, Default)]
 struct ReadDetails {
     offset: Option<usize>,
@@ -540,10 +485,9 @@ struct ParsedCommand {
     kind: CommandKind,
     subject: Option<String>,
     process_id: Option<u64>,
-    notify: bool,
     has_later: bool,
-    result_term: Option<TermDetails>,
-    ended_term: Option<TermDetails>,
+    status: Option<CommandStatus>,
+    ended: bool,
     result_text: Option<String>,
     output_lines: Vec<String>,
 }
@@ -592,23 +536,20 @@ enum ParsedCall {
     },
 }
 
-#[derive(Default, Deserialize)]
-struct TermProcessField {
-    #[serde(default, deserialize_with = "lossy::opt_u64")]
-    process: Option<u64>,
-}
-
-#[derive(Default, Deserialize)]
-struct TermEnvelopeProcess {
-    #[serde(default)]
-    term: Option<TermProcessField>,
-}
-
-fn best_effort_term_process(details: Option<&Value>) -> Option<u64> {
-    details
-        .and_then(|d| TermEnvelopeProcess::deserialize(d).ok())
-        .and_then(|env| env.term)
-        .and_then(|t| t.process)
+fn command_status(data: &CallData) -> Result<Option<CommandStatus>, &'static str> {
+    if let Some(details) = data.later.as_ref().and_then(Later::ended) {
+        return match CommandStatus::parse(details)? {
+            end @ CommandStatus::Exited { .. } => Ok(Some(end)),
+            CommandStatus::Running { .. } => {
+                Err("Background command did not report an exit")
+            }
+        };
+    }
+    data.result
+        .as_ref()
+        .and_then(|result| result.details.as_ref())
+        .map(CommandStatus::parse)
+        .transpose()
 }
 
 impl ParsedCall {
@@ -629,10 +570,10 @@ impl ParsedCall {
     }
 
     fn parse_command(kind: CommandKind, data: &CallData) -> Self {
-        let (subject, arg_pid, notify) = match kind {
+        let (subject, arg_pid) = match kind {
             CommandKind::ExecCommand => {
                 let args: ExecCommandArgs = parse_args(&data.args);
-                (args.cmd, args.process_id, args.notify)
+                (args.cmd, args.process_id)
             }
             CommandKind::WriteStdin => {
                 let args: WriteStdinArgs = parse_args(&data.args);
@@ -649,84 +590,22 @@ impl ParsedCall {
                         }
                     });
                 let pid = args.process_id.as_ref().and_then(Number::as_u64);
-                (subject, pid, false)
+                (subject, pid)
             }
         };
 
-        let result_details =
-            data.result.as_ref().and_then(|r| r.details.as_ref());
-        let ended_details = data.later.as_ref().and_then(Later::ended);
-        let fallback_pid = best_effort_term_process(result_details)
-            .or_else(|| best_effort_term_process(ended_details))
-            .or(arg_pid);
-
-        let ended_term = if let Some(later_details) = ended_details {
-            let Some(raw_term) = later_details.get("term") else {
-                return Self::Unavailable {
-                    subject,
-                    process_id: fallback_pid,
-                    reason: "Background command end details are missing",
-                };
-            };
-            match TermDetails::parse(raw_term) {
-                Ok(term) => Some(term),
-                Err(reason) => {
-                    return Self::Unavailable {
-                        subject,
-                        process_id: fallback_pid,
-                        reason,
-                    };
-                }
-            }
-        } else {
-            None
+        let status = match command_status(data) {
+            Ok(status) => status,
+            Err(reason) => return Self::Unavailable { subject, process_id: arg_pid, reason },
         };
-
-        let result_term = match data.result.as_ref() {
-            Some(result) if !result.error => match result.details.as_ref() {
-                None => None,
-                Some(details) if !details.is_object() => {
-                    return Self::Unavailable {
-                        subject,
-                        process_id: fallback_pid,
-                        reason: "Command details are malformed",
-                    };
-                }
-                Some(details) => match details.get("term") {
-                    None => None,
-                    Some(raw_term) => match TermDetails::parse(raw_term) {
-                        Ok(term) => Some(term),
-                        Err(reason) => {
-                            return Self::Unavailable {
-                                subject,
-                                process_id: fallback_pid,
-                                reason,
-                            };
-                        }
-                    },
-                },
-            },
-            Some(result) => result
-                .details
-                .as_ref()
-                .and_then(|d| d.get("term"))
-                .and_then(|t| TermDetails::parse(t).ok()),
-            None => None,
-        };
-
-        let process_id = result_term
-            .and_then(|t| t.process)
-            .or_else(|| ended_term.and_then(|t| t.process))
-            .or(arg_pid);
-
+        let process_id = status.and_then(CommandStatus::process).or(arg_pid);
         Self::Ready(ParsedTool::Command(ParsedCommand {
             kind,
             subject,
             process_id,
-            notify,
             has_later: data.later.is_some(),
-            result_term,
-            ended_term,
+            status,
+            ended: data.later.as_ref().and_then(Later::ended).is_some(),
             result_text: data.result.as_ref().map(|r| r.text.clone()),
             output_lines: fallback_output_lines(data),
         }))
@@ -1015,12 +894,12 @@ impl ParsedCommand {
             ..Step::default()
         };
 
-        if let Some(TermDetails {
-            status: Some(TermStatus::Exited),
-            exit_code: Some(code),
-            elapsed_ms,
-            ..
-        }) = self.ended_term
+        if self.ended
+            && let Some(CommandStatus::Exited {
+                exit_code: code,
+                elapsed_ms,
+                ..
+            }) = self.status
         {
             let failed = (code != 0).then(|| format!("exit {code}"));
             let tone = if failed.is_some() {
@@ -1028,73 +907,71 @@ impl ParsedCommand {
             } else {
                 TreeTone::Good
             };
-            let mut receipt =
-                vec![Receipt::stamp(format!("exit {code}"), tone)];
-            if let Some(ms) = elapsed_ms {
-                receipt.push(Receipt::measure(took(ms)));
-            }
+            let mut receipt = vec![Receipt::stamp(format!("exit {code}"), tone)];
+            receipt.push(Receipt::measure(took(elapsed_ms)));
             return Step {
                 receipt,
                 failed,
                 ..base
             };
         }
-
-        let status = self.result_term.and_then(|t| t.status);
+    
         let mut lines = self.output_lines;
-
-        if self.result_text.is_none() || status == Some(TermStatus::Running) {
+    
+        if self.result_text.is_none()
+            || matches!(self.status, Some(CommandStatus::Running { .. }))
+        {
             let mut receipt = Vec::new();
-            match self.kind {
-                CommandKind::WriteStdin => {
-                    if let Some(res_text) = self.result_text.as_deref() {
-                        let out = res_text
-                            .split_once("\n\n[process")
-                            .map_or(res_text, |(o, _)| o);
-                        let n = match out {
-                            "(no new output)" | "(no output)" => 0,
-                            o => o.lines().count(),
-                        };
-                        receipt.push(Receipt::count(n, "new line"));
-                    }
+            if self.kind == CommandKind::WriteStdin {
+                if let Some(res) = self.result_text.as_deref() {
+                    let out = res
+                        .split_once("\n\n[process")
+                        .map_or(res, |(o, _)| o);
+                    let n = match out {
+                        "(no new output)" | "(no output)" => 0,
+                        o => o.lines().count(),
+                    };
+                    receipt.push(Receipt::count(n, "new line"));
                 }
-                CommandKind::ExecCommand => {
-                    if status == Some(TermStatus::Running)
-                        && let Some(pid) =
-                            self.result_term.and_then(|t| t.process)
-                    {
-                        receipt
-                            .push(Receipt::measure(format!("process {pid}")));
-                    }
-                }
+            } else if let Some(CommandStatus::Running { process: pid, .. }) = self.status
+            {
+                receipt.push(Receipt::measure(format!("process {pid}")));
             }
             return Step {
                 receipt,
                 body: (!lines.is_empty()).then(|| Body::output(lines)),
                 going: self.kind == CommandKind::ExecCommand
-                    && self.result_text.is_some()
                     && !self.has_later
-                    && (self.notify || status == Some(TermStatus::Running)),
+                    && matches!(self.status, Some(CommandStatus::Running { .. })),
                 ..base
             };
         }
-
-        while lines.last().is_some_and(|l| {
-            l.trim().is_empty()
-                || l.starts_with("Command exited with code ")
-                || (l.starts_with("[process ") && l.contains(" exited "))
-        }) {
+    
+        let code = match self.status {
+            Some(CommandStatus::Exited { exit_code, .. }) => Some(exit_code),
+            _ => None,
+        };
+        // Only remove the footer the host actually appended. Program output
+        // resembling a status message is never evidence that a command failed.
+        let footer = match self.status {
+            Some(CommandStatus::Exited {
+                exit_code: 0,
+                process: Some(id),
+                ..
+            }) if self.kind == CommandKind::WriteStdin => {
+                Some(format!("[process {id} exited with code 0]"))
+            }
+            Some(CommandStatus::Exited { exit_code, .. }) if exit_code != 0 => {
+                Some(format!("Command exited with code {exit_code}"))
+            }
+            _ => None,
+        };
+        if footer.is_some() && lines.last() == footer.as_ref() {
             lines.pop();
+            if lines.last().is_some_and(String::is_empty) {
+                lines.pop();
+            }
         }
-
-        let code = self.result_term.and_then(|t| t.exit_code).or_else(|| {
-            self.result_text.as_deref()?.lines().rev().find_map(|l| {
-                l.strip_prefix("Command exited with code ")?
-                    .trim()
-                    .parse()
-                    .ok()
-            })
-        });
         let failed = code.filter(|c| *c != 0).map(|c| format!("exit {c}"));
         let receipt = match &failed {
             Some(f) => vec![Receipt::stamp(f.clone(), TreeTone::Bad)],
@@ -1104,10 +981,10 @@ impl ParsedCommand {
         if let Some(c) = code {
             foot.push(format!("exit {c}"));
         }
-        if let Some(ms) = self.result_term.and_then(|t| t.elapsed_ms) {
+        if let Some(CommandStatus::Exited { elapsed_ms: ms, .. }) = self.status {
             foot.push(format!("{:.1} s", ms as f64 / 1000.0));
         }
-
+    
         Step {
             receipt,
             body: (!lines.is_empty()).then(|| Body::Output {
@@ -1537,7 +1414,6 @@ mod tests {
     use heiko_ui_plugin::{
         CallResult,
         OwnerId,
-        PluginValue,
         client_surface::{
             OperationId,
             SurfaceConnection,
@@ -1607,11 +1483,8 @@ mod tests {
             self.steps.get(call_id).cloned()
         }
 
-        fn active_owner_data(
-            &self,
-            _plugin: &str,
-        ) -> (OwnerId, Option<PluginValue>) {
-            (OwnerId::Personal, None)
+        fn active_owner(&self) -> OwnerId {
+            OwnerId::Personal
         }
 
         fn active_runs(&self, _plugin: &str) -> Vec<SurfaceRunSummary> {
@@ -1792,7 +1665,10 @@ mod tests {
         assert_eq!(cards_json[0]["family"], "command");
         assert_eq!(cards_json[0]["subject"], "cargo test");
         assert_eq!(cards_json[0]["process_id"], 77);
-        assert_eq!(cards_json[0]["lines"].as_array().unwrap().len(), 2);
+        // A successful foreground command has no host-supplied footer.
+        // Preserve even program output that looks like an exit message.
+        assert_eq!(cards_json[0]["lines"].as_array().unwrap().len(), 3);
+        assert_eq!(cards_json[0]["lines"][2]["text"], "Command exited with code 0");
         assert_eq!(cards_json[0]["foot"], json!(["exit 0", "1.5 s"]));
         assert_eq!(cards_json[0]["copy_allowed"], true);
         assert!(cards_json[0].get("unavailable_reason").is_none());
@@ -1839,7 +1715,7 @@ mod tests {
             json!({"cmd": "sleep 5", "notify": true}),
             ok_result(
                 "started",
-                Some(json!({"term": {"status": "running", "process": 9}})),
+                Some(json!({"term": {"status": "running", "process": 9, "elapsedMs": 1}})),
             ),
         );
         std::sync::Arc::make_mut(&mut bg_ended.data).later =
@@ -1847,6 +1723,7 @@ mod tests {
                 "term": {
                     "status": "exited",
                     "exitCode": 2,
+                    "process": 9,
                     "elapsedMs": 12_000
                 }
             })));
@@ -1857,7 +1734,7 @@ mod tests {
             json!({"cmd": "tail -f log", "notify": true}),
             ok_result(
                 "line 1",
-                Some(json!({"term": {"status": "running", "process": 12}})),
+                Some(json!({"term": {"status": "running", "process": 12, "elapsedMs": 1}})),
             ),
         );
 
@@ -1867,7 +1744,7 @@ mod tests {
             json!({"process_id": 12, "chars": "hi\n"}),
             ok_result(
                 "a\nb\n\n[process 12 still running]",
-                Some(json!({"term": {"status": "running", "process": 12}})),
+                Some(json!({"term": {"status": "running", "process": 12, "elapsedMs": 1}})),
             ),
         );
 
@@ -1956,8 +1833,9 @@ mod tests {
         let cards_json = output.view["cards"].as_array().unwrap();
 
         let expected = [
-            ("Background command end details are missing", Some(55)),
-            ("Command terminal status is unknown", Some(88)),
+            ("Command details are missing", Some(55)),
+            // A malformed terminal payload cannot supply a trusted process ID.
+            ("Command details are malformed", None),
             ("Unsupported file read payload kind", None),
             ("File read line metadata is malformed", None),
             ("Directory listing details are missing", None),
@@ -1989,7 +1867,7 @@ mod tests {
             json!({"cmd": "seq 70"}),
             ok_result(
                 &many_lines,
-                Some(json!({"term": {"status": "exited", "exitCode": 0}})),
+                Some(json!({"term": {"status": "exited", "exitCode": 0, "elapsedMs": 15}})),
             ),
         );
         let tree_card = make_card(

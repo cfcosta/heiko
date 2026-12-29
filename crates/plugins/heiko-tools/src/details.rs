@@ -1,5 +1,4 @@
-//! What `ls` puts in its result's details: the listing its card draws,
-//! with or without the host half.
+//! Typed command and listing details shared by the host and client.
 
 use serde::{Deserialize, Serialize};
 
@@ -50,5 +49,65 @@ pub enum EntryKind {
 impl EntryKind {
     pub fn is_dir(self) -> bool {
         matches!(self, Self::Dir | Self::SymlinkDir)
+    }
+}
+
+/// Only a finished process can have an exit code. A synchronously
+/// finished command may have no process handle to display.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "status",
+    rename_all = "lowercase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum CommandStatus {
+    Running {
+        process: i32,
+        elapsed_ms: u64,
+    },
+    Exited {
+        process: Option<i32>,
+        elapsed_ms: u64,
+        exit_code: i32,
+    },
+}
+
+impl CommandStatus {
+    pub fn process(self) -> Option<u64> {
+        let id = match self {
+            Self::Running { process, .. } => process,
+            Self::Exited { process, .. } => process?,
+        };
+        id.try_into().ok()
+    }
+
+    pub fn parse(details: &serde_json::Value) -> Result<Self, &'static str> {
+        let term = details.get("term").ok_or("Command details are missing")?;
+        Self::deserialize(term).map_err(|_| "Command details are malformed")
+    }
+
+    #[cfg(all(feature = "host", unix))]
+    pub fn details(self) -> serde_json::Value {
+        serde_json::json!({ "term": self })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::CommandStatus;
+
+    #[test]
+    fn a_running_command_cannot_have_an_exit_code() {
+        for term in [
+            json!({"status":"running", "process":1, "elapsedMs":0, "exitCode":0}),
+            json!({"status":"running", "elapsedMs":0}),
+            json!({"status":"exited", "process":1, "elapsedMs":0}),
+            json!({"status":"exited", "exitCode":"0", "elapsedMs":0}),
+        ] {
+            assert!(CommandStatus::parse(&json!({"term":term})).is_err());
+        }
     }
 }
