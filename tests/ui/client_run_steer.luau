@@ -136,7 +136,9 @@ t.screen(
 
 		-- Switch to run-b and steer it.
 		click_button(app, "Beta")
+		click_button(app, "Conversations")
 		click_button(app, "Beta live")
+		app:assert_route('Run(RunId("run-b"))')
 		local say_b = send_steer(app, "run-b", "steer beta")
 
 		-- Reversed completions: beta succeeds, alpha fails; alpha failure must not leak onto beta.

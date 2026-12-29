@@ -52,13 +52,24 @@ local function click_button_with_context(app, label, context_prefix, min_x)
 	error("missing button " .. label .. " with context " .. context_prefix)
 end
 
+local function select_docbert(app, phone)
+	if phone then
+		ui.click_button(app, "Search")
+		app:type("docbert")
+		click_search_result(app, "docbert")
+	else
+		ui.click_button(app, "docbert")
+	end
+	t.equal(app:active_owner(), fixtures.scope("docbert"))
+end
+
 local function enter(app, phone, via)
 	if phone then
 		if via == "active" then app:resize(390, 1200) else app:phone() end
 	else
 		app:desktop()
 	end
-	local screens = { sidebar = "inbox", search = "new-run", recent = "new-run" }
+	local screens = { sidebar = "inbox", history = "inbox", search = "new-run", recent = "new-run" }
 	app:open(screens[via] or via)
 	local min_x = (not phone) and 244 or nil
 	if via == "search" then
@@ -73,38 +84,29 @@ local function enter(app, phone, via)
 			ui.click_button(app, "More")
 		else
 			ui.click_button(app, "docbert")
+			ui.click_button(app, "Conversations")
 		end
 		ui.click_button(app, "main")
 	elseif via == "history" then
-		-- History is owner-scoped in the Luau root; switch to docbert first.
-		if phone then
-			ui.click_button(app, "Search")
-			app:type("docbert")
-			click_search_result(app, "docbert")
-			app:open("history")
-		else
-			ui.click_button(app, "docbert")
-			ui.click_button(app, "History")
-		end
+		select_docbert(app, phone)
+		ui.click_button(app, "More")
+		if phone then ui.click_button(app, "More options") end
+		ui.click_button(app, "History")
+		app:assert_route("History")
 		click_list_item(app, "docbert-main", "main")
 	elseif via == "active" then
 		click_button_with_context(app, "main", "docbert", min_x)
 	else
 		-- Recent runs are scoped to the selected workspace. Both docbert
 		-- and homelab have a run titled "main".
-		if phone then
-			ui.click_button(app, "Search")
-			app:type("docbert")
-			click_search_result(app, "docbert")
-		else
-			ui.click_button(app, "docbert")
-		end
+		select_docbert(app, phone)
 		ui.click_button(app, "New run")
 		app:assert_route("NewRun")
 		t.equal(ui.has_text(app, "Recent runs", min_x), true, "New run lists recent runs")
 		ui.click_button(app, "main", min_x)
 	end
 	app:assert_route('Run(RunId("docbert-main"))')
+	if not phone then ui.click_button(app, "More") end
 	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
 end

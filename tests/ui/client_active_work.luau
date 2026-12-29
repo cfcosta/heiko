@@ -122,6 +122,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_route('Run(RunId("beta-idle"))')
 
 			-- Navigating to NewRun inherits the opened run's owner (beta).
+			if mode == "desktop" then click_button(app, "More") end
 			click_button(app, "New run")
 			app:assert_route("NewRun")
 			ui.click(app, "composer-input")

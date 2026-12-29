@@ -109,6 +109,7 @@ t.screen("client_history renders empty state when scoped owner has no runs", fun
 	t.equal(app:active_owner(), fixtures.scope("gamma"))
 	app:take_events()
 
+	click_button(app, "More")
 	click_button(app, "History")
 	require_client_root(app, "History")
 	t.equal(has_text(app, "No runs yet.", 244), true, "empty state copy renders")
