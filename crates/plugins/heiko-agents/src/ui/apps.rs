@@ -11,6 +11,7 @@ use heiko_ui_plugin::{
     NavEntry,
     PluginValue,
     client_surface::{
+        ActionResult,
         ClientActionHost,
         ClientSurface,
         ClientSurfaceExt,
@@ -19,7 +20,6 @@ use heiko_ui_plugin::{
         InputKind,
         InputSlot,
         OperationId,
-        PluginActionFinished,
         SurfaceRoute,
         canonical_digest as digest,
         plugin_input_key,
@@ -315,6 +315,11 @@ impl<'a> Open<'a> {
         match self.session.state() {
             State::Ready { .. } => (),
             State::Rejected { message } => view["error"] = json!(message),
+            State::Unconfirmed {} => {
+                view["error"] = json!(
+                    heiko_ui_plugin::client_surface::submission::UNCONFIRMED
+                )
+            }
             State::Confirming { .. } => view["confirm"] = json!(true),
             State::Sending { .. } | State::Exporting { .. } => {
                 view["pending"] = json!(true)
@@ -505,10 +510,10 @@ impl ClientSurface for AppSurface {
             match host.save_document(document) {
                 Ok(()) => host.save_local_ui(NAME, &local.to_string(), &key),
                 Err(reason) => {
-                    let error = PluginActionFinished {
-                        plugin: NAME.into(),
+                    let error = ActionResult {
+                        plugin: NAME,
                         request: local,
-                        error: Some(reason.into()),
+                        outcome: heiko_ui_plugin::client_surface::submission::Resolution::Rejected(reason),
                     };
                     session.handle_with_context(
                         &Event::Finished(&error),
@@ -523,7 +528,7 @@ impl ClientSurface for AppSurface {
 
     fn on_plugin_action_finished(
         &self,
-        event: &PluginActionFinished,
+        event: &ActionResult<'_>,
         host: &mut dyn ClientActionHost,
     ) {
         if event.plugin != NAME {

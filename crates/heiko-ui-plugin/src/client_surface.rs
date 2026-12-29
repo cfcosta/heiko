@@ -18,7 +18,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 mod repositories;
+pub mod submission;
 pub use repositories::AgentRepository;
+pub use submission::ActionResult;
 
 pub use crate::view_types::{ToolCard, ToolState};
 use crate::{OwnerId, PluginValue, step::Step};
@@ -507,7 +509,7 @@ pub trait ClientSurface: Send + Sync {
     /// Invoked when an asynchronous host plugin action finishes.
     fn on_plugin_action_finished(
         &self,
-        event: &PluginActionFinished,
+        event: &ActionResult<'_>,
         host: &mut dyn ClientActionHost,
     ) {
         let _ = (event, host);

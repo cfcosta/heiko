@@ -6,7 +6,6 @@
 
 mod apps;
 pub mod client_surface;
-mod submission;
 mod team;
 
 use heiko_agent::tool::RunId;

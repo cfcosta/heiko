@@ -48,7 +48,7 @@ use crate::{
         display_capped as display,
         plugin_helpers as ph,
     },
-    state::submission::Status,
+    state::submission::Save,
 };
 
 // ---------------------------------------------------------------------------
@@ -308,12 +308,14 @@ fn capture_agents_notices_workspace(
                 agent: agent.id,
                 notice_id: notice.id,
             };
-            let delivery = match state.notice_saves.status(&target) {
-                None => NoticeDelivery::Ready,
-                Some(Status::Pending { .. }) => NoticeDelivery::Pending,
-                Some(Status::Failed(reason)) => NoticeDelivery::Failed {
-                    error: display(reason, 240),
-                },
+            let delivery = match state.notice_saves.get(&target) {
+                Some(save) if save.pending() => NoticeDelivery::Pending,
+                Some(save) if let Some(error) = save.error() => {
+                    NoticeDelivery::Failed {
+                        error: display(error, 240),
+                    }
+                }
+                _ => NoticeDelivery::Ready,
             };
             let text = || notice.text.as_str().to_owned();
             let body = match &notice.kind {

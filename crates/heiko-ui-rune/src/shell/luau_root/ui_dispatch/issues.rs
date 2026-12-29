@@ -288,14 +288,8 @@ impl TriageByIssue {
 
     pub(crate) fn feedback(&self, key: &TriageKey) -> Option<IssueFeedback> {
         let (tone, message) = match self.saves.get(key) {
-            Some(submission::Save {
-                draft,
-                status: submission::Status::Pending { .. },
-            }) => ("info", format!("{}…", draft.label)),
-            Some(submission::Save {
-                status: submission::Status::Failed(message),
-                ..
-            }) => ("bad", message.clone()),
+            Some(save) if save.pending() => ("info", format!("{}…", save.draft.label)),
+            Some(save) => ("bad", display(save.error()?, 240)),
             None => ("good", format!("{} applied.", self.applied.get(key)?)),
         };
         Some(IssueFeedback { tone, message })
@@ -303,11 +297,11 @@ impl TriageByIssue {
 
     fn finish(
         &mut self,
-        receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
+        receipt: &heiko_ui_plugin::client_surface::ActionResult<'_>,
     ) -> Option<(TriageKey, TriageDraft)> {
         let (key, draft) = self
             .saves
-            .finish_with_error(receipt, |message| display(message, 240))?;
+            .finish(receipt)?;
         self.applied.insert(key.clone(), draft.label.clone());
         Some((key, draft))
     }
@@ -439,7 +433,7 @@ fn apply_triage_proposal(
 
 pub(crate) fn finish_issue_triage(
     state: &mut RuneShellState,
-    receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
+    receipt: &heiko_ui_plugin::client_surface::ActionResult<'_>,
 ) {
     let Some(((plugin, target), draft)) = state.triage.finish(receipt) else {
         return;
@@ -459,7 +453,7 @@ pub(crate) fn finish_issue_triage(
 #[cfg(test)]
 mod triage_tests {
     use heiko_ui_client::operation::OperationId;
-    use heiko_ui_plugin::{OwnerId, client_surface::PluginActionFinished};
+    use heiko_ui_plugin::OwnerId;
 
     use super::*;
 
@@ -470,15 +464,16 @@ mod triage_tests {
         }
     }
 
-    fn receipt(
-        plugin: &str,
+    fn receipt<'a>(
+        plugin: &'a str,
         request: OperationId,
-        error: Option<&str>,
-    ) -> PluginActionFinished {
-        PluginActionFinished {
-            plugin: plugin.to_owned(),
+        error: Option<&'a str>,
+    ) -> heiko_ui_plugin::client_surface::ActionResult<'a> {
+        use heiko_ui_plugin::client_surface::submission::Resolution;
+        heiko_ui_plugin::client_surface::ActionResult {
+            plugin,
             request,
-            error: error.map(str::to_owned),
+            outcome: error.map_or(Resolution::Applied, Resolution::Rejected),
         }
     }
 
@@ -489,7 +484,7 @@ mod triage_tests {
         let req1 = OperationId::new();
         tracker.record(
             key.clone(),
-            submission::Save::pending_with(
+            submission::Save::started(
                 "linear",
                 req1,
                 TriageDraft {
@@ -507,7 +502,7 @@ mod triage_tests {
         let req2 = OperationId::new();
         tracker.record(
             key.clone(),
-            submission::Save::pending_with(
+            submission::Save::started(
                 "linear",
                 req2,
                 TriageDraft {
@@ -534,7 +529,7 @@ mod triage_tests {
         let req3 = OperationId::new();
         tracker.record(
             key.clone(),
-            submission::Save::pending_with(
+            submission::Save::started(
                 "linear",
                 req3,
                 TriageDraft {

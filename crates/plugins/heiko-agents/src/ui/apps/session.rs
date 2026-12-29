@@ -2,9 +2,10 @@
 //! A reply may arrive after the person has moved to a different app.
 
 use heiko_ui_plugin::client_surface::{
+    ActionResult,
     OperationId,
-    PluginActionFinished,
     SaveDocument,
+    submission::Resolution,
 };
 use serde::{Deserialize, Serialize};
 use statig::{
@@ -42,7 +43,7 @@ pub(super) enum Event<'a> {
     AskToRestore(Edition),
     Cancel,
     Restore(AgentId, Target),
-    Finished(&'a PluginActionFinished),
+    Finished(&'a ActionResult<'a>),
 }
 
 #[derive(Default)]
@@ -75,6 +76,11 @@ impl Panel {
     #[state(superstate = "editing")]
     fn rejected(message: &mut String) -> Outcome<State> {
         let _ = message;
+        Super
+    }
+
+    #[state(superstate = "editing")]
+    fn unconfirmed() -> Outcome<State> {
         Super
     }
 
@@ -169,9 +175,10 @@ impl Panel {
                 Transition(State::sending(local, vec![]))
             }
             Event::Finished(done) if done.request == *request => {
-                let error = done.error.clone().unwrap_or_else(|| {
-                    "The export did not arrive. Try again.".into()
-                });
+                let error =
+                    done.error().map(String::from).unwrap_or_else(|| {
+                        "The export did not arrive. Try again.".into()
+                    });
                 Transition(State::rejected(error))
             }
             _ => Handled,
@@ -186,15 +193,18 @@ impl Panel {
         context: &mut Effect,
     ) -> Outcome<State> {
         match event {
-            Event::Finished(done) if done.request == *request => match &done
-                .error
-            {
-                Some(message) => Transition(State::rejected(message.clone())),
-                None => {
-                    *context = Effect::Clear(std::mem::take(drafts));
-                    Transition(State::ready())
+            Event::Finished(done) if done.request == *request => {
+                match done.outcome {
+                    Resolution::Unconfirmed => Transition(State::unconfirmed()),
+                    Resolution::Rejected(message) => {
+                        Transition(State::rejected(message.into()))
+                    }
+                    Resolution::Applied => {
+                        *context = Effect::Clear(std::mem::take(drafts));
+                        Transition(State::ready())
+                    }
                 }
-            },
+            }
             _ => Handled,
         }
     }

@@ -19,7 +19,7 @@ use super::{
 use crate::{
     RuneShellState,
     plugins::plugin_input_key,
-    state::submission::{PendingSaves, Save, Status},
+    state::submission::{PendingSaves, Save},
 };
 
 pub(super) const TITLE: &str = "issue-edit-title";
@@ -85,12 +85,14 @@ impl Editor {
             Some(save) if save.pending() && save.draft.id == self.draft.id => {
                 Submit::Saving
             }
-            Some(Save {
-                draft,
-                status: Status::Failed(message),
-            }) if draft == &self.draft => Submit::Failed {
-                message: display_capped(message, 240),
-            },
+            Some(save)
+                if save.draft == self.draft
+                    && let Some(message) = save.error() =>
+            {
+                Submit::Failed {
+                    message: display_capped(message, 240),
+                }
+            }
             _ if self.draft.title.trim().is_empty() => Submit::MissingTitle,
             _ => Submit::Ready,
         };
@@ -206,7 +208,7 @@ pub(super) fn cancel(state: &mut RuneShellState, id: OperationId) {
 
 pub(crate) fn finish(
     state: &mut RuneShellState,
-    receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
+    receipt: &heiko_ui_plugin::client_surface::ActionResult<'_>,
 ) {
     if let Some((form, draft)) = state.issue_edits.finish(receipt) {
         close(state, &form, &draft);

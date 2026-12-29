@@ -653,15 +653,7 @@ impl RuneShellState {
                 }
             }
             HostUpdate::PluginActionFinished(receipt) => {
-                self.key_saves.finish(receipt);
-                self.finish_composer_save(receipt);
-                issue_editor::finish(self, receipt);
-                crate::shell::finish_issue_triage(self, receipt);
-                crate::plugins::finish_plugin_save(self, receipt);
-                heiko_ui_state::plugins::registry()
-                    .notify_plugin_action_finished(receipt, self);
-                agents::finish_notice_action(self, receipt);
-                agents::finish_wake_action(self, receipt);
+                self.complete_action(&receipt.into());
             }
             HostUpdate::PluginFetched { plugin, key, reply }
                 if crate::shell::accepts_scoped_plugin_fetch(
@@ -1983,9 +1975,24 @@ impl RuneShellState {
         self.composer_saves.insert(key, save);
     }
 
+    pub fn complete_action(
+        &mut self,
+        receipt: &heiko_ui_plugin::client_surface::ActionResult<'_>,
+    ) {
+        self.key_saves.finish(receipt);
+        self.finish_composer_save(receipt);
+        issue_editor::finish(self, receipt);
+        crate::shell::finish_issue_triage(self, receipt);
+        crate::plugins::finish_plugin_save(self, receipt);
+        heiko_ui_state::plugins::registry()
+            .notify_plugin_action_finished(receipt, self);
+        agents::finish_notice_action(self, receipt);
+        agents::finish_wake_action(self, receipt);
+    }
+
     fn finish_composer_save(
         &mut self,
-        receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
+        receipt: &heiko_ui_plugin::client_surface::ActionResult<'_>,
     ) {
         if let Some((key, draft)) = self.composer_saves.finish(receipt) {
             self.update_workspace(|ws| {

@@ -8,6 +8,7 @@ use heiko_ui_plugin::{
     PluginValue,
     agents::Delivery,
     client_surface::{
+        ActionResult,
         ClientActionHost,
         ClientSurface,
         ClientSurfaceExt,
@@ -15,15 +16,14 @@ use heiko_ui_plugin::{
         ClientSurfaceOutput,
         InputKind,
         InputSlot,
-        PluginActionFinished,
         SurfaceRoute,
         canonical_digest as digest,
         plugin_input_key,
+        submission::{Reply, Submission},
     },
 };
 use serde_json::{Value, json};
 
-use super::submission::{Phase, Reply};
 use crate::{
     Act,
     Agent,
@@ -36,7 +36,7 @@ use crate::{
 
 const TEAM: &str = "agent_team";
 const HANDOFFS: &str = "agent_handoffs";
-type Drafts = BTreeMap<AgentId, Phase>;
+type Drafts = BTreeMap<AgentId, Submission>;
 
 const APP: &str =
     "Build me an app for tracking projects, deadlines and next steps.";
@@ -208,10 +208,12 @@ impl ClientSurface for TeamSurface {
         if let Some(recent) = recent {
             view["recent"] = json!(recent);
         }
-        match drafts.get(&agent.id) {
-            Some(Phase::Submitting { .. }) => view["pending"] = json!(true),
-            Some(Phase::Rejected(error)) => view["error"] = json!(error),
-            _ => (),
+        if let Some(save) = drafts.get(&agent.id) {
+            if save.pending() {
+                view["pending"] = json!(true);
+            } else if let Some(error) = save.error() {
+                view["error"] = json!(error);
+            }
         }
         view["revision"] = json!(digest(&view));
         let slot = InputSlot {
@@ -271,7 +273,7 @@ impl ClientSurface for TeamSurface {
 
     fn on_plugin_action_finished(
         &self,
-        event: &PluginActionFinished,
+        event: &ActionResult<'_>,
         host: &mut dyn ClientActionHost,
     ) {
         if event.plugin != NAME {
@@ -283,7 +285,7 @@ impl ClientSurface for TeamSurface {
             match phase.finish(event, || host.plugin_input_text(&key)) {
                 Reply::Unrelated => continue,
                 Reply::Keep => (),
-                Reply::Clear(()) => {
+                Reply::Clear(_) => {
                     host.remove_plugin_input(&key);
                     drafts.remove(&agent);
                 }
@@ -300,7 +302,7 @@ fn send_message(agent: AgentId, host: &mut dyn ClientActionHost) {
     let act = ChatMessage::try_from(raw.as_str())
         .map(|text| Act::Say { agent, text })
         .map_err(String::from);
-    let request = drafts.entry(agent).or_default().begin(act, &raw);
+    let request = drafts.entry(agent).or_default().begin(NAME, act, &raw);
     host.save_local_ui(NAME, TEAM, &drafts);
     if let Some((id, act)) = request {
         host.emit_plugin_act_with_request(NAME, json!(act), Some(id));

@@ -16,7 +16,7 @@ use heiko_ui_client::bridge::state::agents::{
 };
 use heiko_ui_plugin::{
     agents::{Agent, AgentId, NAME as AGENTS_PLUGIN, NoticeKind, ScheduleId},
-    client_surface::{OperationId, PluginActionFinished},
+    client_surface::{ActionResult, OperationId},
 };
 use serde_json::json;
 
@@ -24,7 +24,7 @@ use super::DispatchCx;
 use crate::{
     RuneShellState,
     shell::luau_root::{plugin_helpers as ph, ui_state::agents as st},
-    state::submission::{PendingSaves, Status},
+    state::submission::PendingSaves,
 };
 
 const AGENTS_NEW_PAGE: &str = "new-agent";
@@ -286,7 +286,7 @@ type Target = (AgentId, ScheduleId);
 #[derive(Clone, Default)]
 pub(crate) struct Cancellations {
     confirming: Option<Target>,
-    saves: PendingSaves<Target>,
+    saves: PendingSaves<Target, OperationId>,
 }
 
 impl Cancellations {
@@ -315,7 +315,7 @@ impl Cancellations {
         self.confirming = None;
         let request = OperationId::new();
         self.saves
-            .insert_pending(target, AGENTS_PLUGIN, request, ());
+            .insert_pending(target, AGENTS_PLUGIN, request, request);
         Some(request)
     }
 
@@ -323,20 +323,18 @@ impl Cancellations {
         if self.confirming.as_ref() == Some(target) {
             return Some(Cancellation::Confirming);
         }
-        match self.saves.status(target)? {
-            Status::Pending { request, .. } => {
-                Some(Cancellation::Pending { request: *request })
-            }
-            Status::Failed(error) => Some(Cancellation::Failed {
-                error: error.clone(),
-            }),
+        let save = self.saves.get(target)?;
+        if save.pending() {
+            Some(Cancellation::Pending { request: save.draft })
+        } else {
+            Some(Cancellation::Failed {
+                error: crate::shell::luau_root::display_capped(save.error()?, 240),
+            })
         }
     }
 
-    pub(crate) fn finish(&mut self, receipt: &PluginActionFinished) {
-        self.saves.finish_with_error(receipt, |message| {
-            crate::shell::luau_root::display_capped(message, 240)
-        });
+    pub(crate) fn finish(&mut self, receipt: &ActionResult<'_>) {
+        self.saves.finish(receipt);
     }
 }
 
@@ -354,7 +352,7 @@ fn live_schedule(state: &RuneShellState, (agent, schedule): Target) -> bool {
 
 pub(crate) fn finish_notice_action(
     state: &mut RuneShellState,
-    receipt: &PluginActionFinished,
+    receipt: &ActionResult<'_>,
 ) {
     if let Some((target, Some(submitted))) = state.notice_saves.finish(receipt)
     {
@@ -371,7 +369,7 @@ pub(crate) fn finish_notice_action(
 
 pub(crate) fn finish_wake_action(
     state: &mut RuneShellState,
-    receipt: &PluginActionFinished,
+    receipt: &ActionResult<'_>,
 ) {
     state.cancellations.finish(receipt);
 }
@@ -384,15 +382,16 @@ mod cancellation_tests {
         (AgentId::allocate(), ScheduleId::allocate())
     }
 
-    fn receipt(
-        plugin: &str,
+    fn receipt<'a>(
+        plugin: &'a str,
         request: OperationId,
-        error: Option<&str>,
-    ) -> PluginActionFinished {
-        PluginActionFinished {
-            plugin: plugin.to_owned(),
+        error: Option<&'a str>,
+    ) -> heiko_ui_plugin::client_surface::ActionResult<'a> {
+        use heiko_ui_plugin::client_surface::submission::Resolution;
+        heiko_ui_plugin::client_surface::ActionResult {
+            plugin,
             request,
-            error: error.map(str::to_owned),
+            outcome: error.map_or(Resolution::Applied, Resolution::Rejected),
         }
     }
 

@@ -456,14 +456,14 @@ fn set_local_ui(
 
 pub(crate) fn finish_plugin_save(
     state: &mut RuneShellState,
-    receipt: &heiko_ui_plugin::client_surface::PluginActionFinished,
+    receipt: &heiko_ui_plugin::client_surface::ActionResult<'_>,
 ) {
     let Some(((plugin, editor), save)) =
         state.plugin_saves.take_matching(receipt)
     else {
         return;
     };
-    let error = receipt.error.as_deref();
+    let error = receipt.error();
     let status = (!save.abandoned)
         .then_some(error)
         .flatten()

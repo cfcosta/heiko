@@ -940,7 +940,7 @@ fn draw_composer(
 
     if is_new
         && let Some(save) = s.composer_save()
-        && let crate::state::submission::Status::Failed(error) = &save.status
+        && let Some(error) = save.error()
     {
         let mut recovery = row()
             .center_y()

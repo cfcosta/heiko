@@ -555,7 +555,7 @@ impl Registry {
     /// Broadcasts a completed host plugin action to all registered client surfaces.
     pub fn notify_plugin_action_finished(
         &self,
-        event: &crate::client_surface::PluginActionFinished,
+        event: &crate::client_surface::ActionResult<'_>,
         host: &mut dyn crate::client_surface::ClientActionHost,
     ) {
         for surface in self.client_surfaces() {

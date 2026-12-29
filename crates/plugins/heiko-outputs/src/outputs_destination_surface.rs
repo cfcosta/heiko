@@ -10,13 +10,13 @@ use heiko_ui_client::operation::OperationId;
 use heiko_ui_plugin::{
     OwnerId,
     client_surface::{
+        ActionResult,
         ClientActionHost,
         ClientSurface,
         ClientSurfaceExt,
         ClientSurfaceHost,
         ClientSurfaceOutput,
         MAX_ERROR_BYTES,
-        PluginActionFinished,
         bool_field,
         display_capped,
         non_empty_str,
@@ -434,14 +434,14 @@ impl ClientSurface for OutputsDestinationSurface {
 
     fn on_plugin_action_finished(
         &self,
-        event: &PluginActionFinished,
+        event: &ActionResult<'_>,
         host: &mut dyn ClientActionHost,
     ) {
         if event.plugin != LUAU_HOST {
             return;
         }
         let mut tracker = read_tracker(host);
-        if tracker.finish(event.request, event.error.as_deref()) {
+        if tracker.finish(event.request, event.error()) {
             write_tracker(host, &tracker);
         }
     }

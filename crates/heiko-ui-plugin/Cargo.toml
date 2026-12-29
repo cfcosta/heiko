@@ -14,6 +14,7 @@ async-trait.workspace = true
 futures-util.workspace = true
 minicbor.workspace = true
 serde.workspace = true
+statig = { workspace = true, features = ["serde"] }
 serde_json.workspace = true
 uuid.workspace = true
 heiko-agent = { workspace = true, features = ["serde"] }

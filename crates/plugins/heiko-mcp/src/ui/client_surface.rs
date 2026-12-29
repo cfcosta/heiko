@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_plugin::client_surface::{
+    ActionResult,
     ClientActionHost,
     ClientSurface,
     ClientSurfaceExt,
@@ -12,7 +13,6 @@ use heiko_ui_plugin::client_surface::{
     InputKind,
     InputSlot,
     OperationId,
-    PluginActionFinished,
     SurfaceRoute,
     ToolCard,
     canonical_digest as digest,
@@ -601,7 +601,7 @@ impl ClientSurface for McpEditorSurface {
 
     fn on_plugin_action_finished(
         &self,
-        event: &PluginActionFinished,
+        event: &ActionResult<'_>,
         host: &mut dyn ClientActionHost,
     ) {
         if event.plugin != MCP_PLUGIN {
@@ -617,7 +617,7 @@ impl ClientSurface for McpEditorSurface {
         if request != event.request || window != host.connection().replica_id {
             return;
         }
-        let next = match &event.error {
+        let next = match event.error() {
             Some(message) => {
                 let data =
                     host.plugin_data::<Servers>(MCP_PLUGIN).unwrap_or_default();

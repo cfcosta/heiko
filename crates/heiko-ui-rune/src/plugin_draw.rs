@@ -287,20 +287,19 @@ fn draw_plugin_tree(
                         match target {
                             heiko_ui_plugin::credentials::Target::Plugin(
                                 key,
-                            ) if key.field() == field => Some(&save.status),
+                            ) if key.field() == field => Some(save),
                             _ => None,
                         }
                     });
-                use crate::state::submission::Status;
                 match status {
-                    Some(Status::Pending { .. }) => {
+                    Some(save) if save.pending() => {
                         return Some(
                             text("Saving key…")
                                 .font(text_style(Type::CAPTION))
                                 .color(t.text),
                         );
                     }
-                    Some(Status::Failed(message)) => Some(message),
+                    Some(save) => save.error(),
                     None => None,
                 }
             } else {
@@ -379,9 +378,7 @@ fn draw_plugin_tree(
         }
         Some(match failed {
             Some(message) => col().child(ti).child(
-                text(message.clone())
-                    .font(text_style(Type::CAPTION))
-                    .color(t.red),
+                text(message).font(text_style(Type::CAPTION)).color(t.red),
             ),
             None => ti,
         })

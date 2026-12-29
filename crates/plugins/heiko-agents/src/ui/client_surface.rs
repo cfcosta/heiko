@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use heiko_ui_plugin::client_surface::{
+    ActionResult,
     AgentRepository,
     ClientActionHost,
     ClientSurface,
@@ -12,24 +13,17 @@ use heiko_ui_plugin::client_surface::{
     InputKind,
     InputSlot,
     OperationId,
-    PluginActionFinished,
     SurfaceRoute,
     canonical_digest as digest,
     display_capped as display,
     plugin_input_key,
     str_field,
+    submission::{Reply, Submission},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{
-    Form,
-    NAME_INPUT,
-    NEW,
-    OVERVIEW,
-    PURPOSE_INPUT,
-    submission::{Phase, Reply},
-};
+use super::{Form, NAME_INPUT, NEW, OVERVIEW, PURPOSE_INPUT};
 use crate::{Act, AgentId, NAME, Overview, ReasoningEffort, Setting, Settings};
 
 const CAPS: [u64; 5] = [250_000, 500_000, 1_000_000, 2_000_000, 5_000_000];
@@ -63,7 +57,7 @@ struct Registration {
     settings: Settings,
     servers: BTreeSet<String>,
     options_open: bool,
-    phase: Phase<Option<AgentId>>,
+    phase: Submission<AgentId>,
 }
 
 fn input(field: &str) -> String {
@@ -102,7 +96,9 @@ impl Registration {
             settings: self.settings.clone(),
             servers: self.servers.clone(),
         };
-        let request = self.phase.begin(form.act(), (&form.name, &form.purpose));
+        let request =
+            self.phase
+                .begin(NAME, form.act(), (&form.name, &form.purpose));
         self.update(host);
         if let Some((id, act)) = request {
             host.emit_plugin_act_with_request(NAME, json!(act), Some(id));
@@ -334,10 +330,10 @@ impl ClientSurface for AgentSettingsSurface {
         }
         if let Target::New(form) = page.target {
             let mut creation = json!({});
-            if matches!(form.phase, Phase::Submitting { .. }) {
+            if form.phase.pending() {
                 creation["pending"] = json!(true);
             } else {
-                if let Phase::Rejected(error) = form.phase {
+                if let Some(error) = form.phase.error() {
                     creation["error"] = json!(error);
                 }
                 creation["options_open"] = json!(form.options_open);
@@ -393,7 +389,7 @@ impl ClientSurface for AgentSettingsSurface {
             return true;
         };
         if let Target::New(form) = &page.target
-            && matches!(form.phase, Phase::Submitting { .. })
+            && form.phase.pending()
         {
             return true;
         }
@@ -441,29 +437,20 @@ impl ClientSurface for AgentSettingsSurface {
             return false;
         }
         let mut form: Registration = host.local_ui(NAME, CREATE);
-        let Phase::Submitting {
-            request: pending,
-            receipt,
-            ..
-        } = &mut form.phase
-        else {
+        // Only the creation receipt identifies the new agent.
+        let Ok(id) = serde_json::from_value(reply["id"].clone()) else {
             return false;
         };
-        if *pending != request {
+        if !form.phase.receive(plugin, request, id) {
             return false;
         }
-        // Names can change or be reused. Only the creation receipt
-        // identifies the workspace to open after success.
-        if receipt.is_none() {
-            *receipt = serde_json::from_value(reply["id"].clone()).ok();
-            form.update(host);
-        }
+        form.update(host);
         true
     }
 
     fn on_plugin_action_finished(
         &self,
-        event: &PluginActionFinished,
+        event: &ActionResult<'_>,
         host: &mut dyn ClientActionHost,
     ) {
         if event.plugin != NAME {

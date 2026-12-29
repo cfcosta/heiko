@@ -4291,6 +4291,7 @@ dependencies = [
  "minicbor",
  "serde",
  "serde_json",
+ "statig",
  "tempfile",
  "tokio",
  "tokio-util",

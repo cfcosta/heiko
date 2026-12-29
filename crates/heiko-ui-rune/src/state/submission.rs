@@ -4,7 +4,13 @@
 use std::{collections::HashMap, hash::Hash};
 
 use heiko_ui_client::operation::OperationId;
-use heiko_ui_plugin::{OwnerId, client_surface::PluginActionFinished};
+use heiko_ui_plugin::{
+    OwnerId,
+    client_surface::{
+        ActionResult,
+        submission::{Reply, Submission},
+    },
+};
 use heiko_ui_state::{plugins::Origin, route::OWNER_PARAM};
 use serde_json::Value;
 
@@ -13,21 +19,10 @@ use crate::{
     plugins::{self, ActionRefusal},
 };
 
-const DEFAULT_SEND_ERROR: &str = "The issue save request was not sent.";
-
 #[derive(Clone)]
 pub(crate) struct Save<T> {
     pub draft: T,
-    pub status: Status,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Status {
-    Pending {
-        plugin: &'static str,
-        request: OperationId,
-    },
-    Failed(String),
+    status: Submission,
 }
 
 pub(crate) fn dispatch(
@@ -52,14 +47,17 @@ pub(crate) fn dispatch(
 }
 
 impl<T> Save<T> {
-    pub fn pending_with(
-        plugin: &'static str,
-        request: OperationId,
-        draft: T,
-    ) -> Self {
+    pub fn started(plugin: &str, request: OperationId, draft: T) -> Self {
         Self {
             draft,
-            status: Status::Pending { plugin, request },
+            status: Submission::started(plugin, request),
+        }
+    }
+
+    pub fn failed(error: &str, draft: T) -> Self {
+        Self {
+            draft,
+            status: Submission::failed(error),
         }
     }
 
@@ -78,7 +76,7 @@ impl<T> Save<T> {
             action,
             args,
             draft,
-            DEFAULT_SEND_ERROR,
+            "The issue save request was not sent.",
         )
     }
 
@@ -91,26 +89,22 @@ impl<T> Save<T> {
         draft: T,
         send_error: &str,
     ) -> Self {
-        let status = match dispatch(state, owner, plugin, action, args) {
-            Ok(request) => Status::Pending { plugin, request },
-            Err(_) => Status::Failed(send_error.to_owned()),
-        };
-        Self { draft, status }
+        match dispatch(state, owner, plugin, action, args) {
+            Ok(request) => Self::started(plugin, request, draft),
+            Err(_) => {
+                Self::failed(send_error, draft)
+            }
+        }
     }
-
     pub fn pending(&self) -> bool {
-        matches!(self.status, Status::Pending { .. })
+        self.status.pending()
+    }
+    pub fn error(&self) -> Option<&str> {
+        self.status.error()
     }
 
-    fn matches_receipt(&self, receipt: &PluginActionFinished) -> bool {
-        matches!(
-            self.status,
-            Status::Pending { plugin, request }
-                if plugin == receipt.plugin && request == receipt.request
-        )
-    }
 }
-
+ 
 /// Keyed tracker for in-flight and failed plugin-action submissions matched by
 /// `(plugin, OperationId)` receipts.
 #[derive(Clone)]
@@ -139,7 +133,7 @@ impl<K: Eq + Hash, T> PendingSaves<K, T> {
         draft: T,
     ) {
         self.entries
-            .insert(key, Save::pending_with(plugin, request, draft));
+            .insert(key, Save::started(plugin, request, draft));
     }
 
     pub fn get(&self, key: &K) -> Option<&Save<T>> {
@@ -152,10 +146,6 @@ impl<K: Eq + Hash, T> PendingSaves<K, T> {
 
     pub fn get_mut(&mut self, key: &K) -> Option<&mut Save<T>> {
         self.entries.get_mut(key)
-    }
-
-    pub fn status(&self, key: &K) -> Option<&Status> {
-        self.entries.get(key).map(|save| &save.status)
     }
 
     pub fn is_pending(&self, key: &K) -> bool {
@@ -181,47 +171,19 @@ impl<K: Eq + Hash, T> PendingSaves<K, T> {
         self.entries.keys()
     }
 
-    /// Matches a receipt against pending entries. On success, removes the entry
-    /// and returns `(key, draft)`. On error, transitions the entry to
-    /// [`Status::Failed`] in place and returns `None`.
-    pub fn finish(&mut self, receipt: &PluginActionFinished) -> Option<(K, T)> {
-        self.finish_with_error(receipt, str::to_owned)
+    /// Failed and unconfirmed submissions retain their original draft.
+    pub fn finish(&mut self, receipt: &ActionResult<'_>) -> Option<(K, T)> {
+        self.take_if(receipt, |reply| matches!(reply, Reply::Clear(_)))
     }
 
-    /// Like [`Self::finish`], formatting any receipt error through
-    /// `format_error` before storing it in [`Status::Failed`].
-    pub fn finish_with_error(
-        &mut self,
-        receipt: &PluginActionFinished,
-        format_error: impl FnOnce(&str) -> String,
-    ) -> Option<(K, T)> {
-        let mut format_error = Some(format_error);
-        self.entries
-            .extract_if(|_, save| {
-                if !save.matches_receipt(receipt) {
-                    return false;
-                }
-                if let Some(message) = &receipt.error {
-                    let formatted = format_error
-                        .take()
-                        .map_or_else(|| message.clone(), |f| f(message));
-                    save.status = Status::Failed(formatted);
-                    return false;
-                }
-                true
-            })
-            .next()
-            .map(|(key, save)| (key, save.draft))
+    /// Editors projecting failure separately consume all matching results.
+    pub fn take_matching(&mut self, receipt: &ActionResult<'_>) -> Option<(K, T)> {
+        self.take_if(receipt, |reply| !matches!(reply, Reply::Unrelated))
     }
 
-    /// Removes and returns the matching pending entry regardless of whether the
-    /// receipt succeeded or failed (for callers that project failure elsewhere).
-    pub fn take_matching(
-        &mut self,
-        receipt: &PluginActionFinished,
-    ) -> Option<(K, T)> {
+    fn take_if(&mut self, receipt: &ActionResult<'_>, take: impl Fn(Reply<()>) -> bool) -> Option<(K,T)> {
         self.entries
-            .extract_if(|_, save| save.matches_receipt(receipt))
+            .extract_if(|_, save| take(save.status.finish(receipt, || ())))
             .next()
             .map(|(key, save)| (key, save.draft))
     }
@@ -231,15 +193,16 @@ impl<K: Eq + Hash, T> PendingSaves<K, T> {
 mod tests {
     use super::*;
 
-    fn receipt(
-        plugin: &str,
+    fn receipt<'a>(
+        plugin: &'a str,
         request: OperationId,
-        error: Option<&str>,
-    ) -> PluginActionFinished {
-        PluginActionFinished {
-            plugin: plugin.to_owned(),
+        error: Option<&'a str>,
+    ) -> heiko_ui_plugin::client_surface::ActionResult<'a> {
+        use heiko_ui_plugin::client_surface::submission::Resolution;
+        heiko_ui_plugin::client_surface::ActionResult {
+            plugin,
             request,
-            error: error.map(str::to_owned),
+            outcome: error.map_or(Resolution::Applied, Resolution::Rejected),
         }
     }
 
@@ -271,16 +234,13 @@ mod tests {
 
         // Matching failure transitions to Failed and preserves the draft.
         assert_eq!(
-            saves.finish_with_error(
-                &receipt("beta", req_b, Some("boom")),
-                |m| { format!("err:{m}") }
-            ),
+            saves.finish(&receipt("beta", req_b, Some("boom"))),
             None
         );
         assert!(!saves.is_pending(&"b"));
         let failed = saves.get(&"b").expect("failed save kept");
         assert_eq!(failed.draft, "draft-b");
-        assert_eq!(failed.status, Status::Failed("err:boom".to_owned()));
+        assert_eq!(failed.error(), Some("boom"));
 
         // Delayed receipt for an already-failed entry does not re-match.
         assert_eq!(saves.finish(&receipt("beta", req_b, None)), None);

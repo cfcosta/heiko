@@ -19,10 +19,7 @@ use heiko_ui_plugin::{
 use heiko_ui_state::WorkspaceEvent;
 use rune::{El, TextEdit, col, edit_access, row, text, text_input};
 
-use crate::{
-    RuneShellState,
-    state::submission::{PendingSaves, Status},
-};
+use crate::{RuneShellState, state::submission::{Save, PendingSaves}};
 
 pub(crate) type Saves = PendingSaves<Target>;
 
@@ -56,9 +53,9 @@ pub(super) enum Progress {
 }
 
 pub(super) fn progress(state: &RuneShellState, target: &Target) -> Progress {
-    match state.key_saves.status(target) {
-        Some(Status::Pending { .. }) => Progress::Pending,
-        Some(Status::Failed(_)) => Progress::Failed,
+    match state.key_saves.get(target) {
+        Some(save) if save.pending() => Progress::Pending,
+        Some(_) => Progress::Failed,
         None => Progress::Ready,
     }
 }
@@ -66,8 +63,8 @@ pub(super) fn progress(state: &RuneShellState, target: &Target) -> Progress {
 pub(super) fn submit(state: &mut RuneShellState, change: Edit) {
     let target = change.target();
     let request = OperationId::new();
-    let plugin = target.plugin();
-    state.key_saves.insert_pending(target, plugin, request, ());
+    let save = Save::started(target.plugin(), request, ());
+    state.key_saves.insert(target, save);
     state
         .pending_workspace_events
         .push(WorkspaceEvent::EditKey { change, request });
@@ -95,13 +92,9 @@ pub(crate) fn submit_plugin(
     match KeyValue::parse(&raw) {
         Ok(value) => submit(state, Edit::Plugin { key, value }),
         Err(error) => {
-            state.key_saves.insert(
-                target,
-                crate::state::submission::Save {
-                    draft: (),
-                    status: Status::Failed(error.to_string()),
-                },
-            );
+            state
+                .key_saves
+                .insert(target, Save::failed(&error.to_string(), ()));
         }
     }
 }

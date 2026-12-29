@@ -1,7 +1,11 @@
 //! Only a local request can open a save picker. Await the user's
 //! destination before writing any bytes, on desktop or phone.
 
-use heiko_ui_plugin::client_surface::{PluginActionFinished, SaveDocument};
+use heiko_ui_plugin::client_surface::{
+    ActionResult,
+    SaveDocument,
+    submission::Resolution,
+};
 
 use crate::RuneShellState;
 
@@ -58,10 +62,12 @@ impl RuneShellState {
                 Err(e) => Some(format!("Could not choose a destination. {e}")),
             };
             state.documents = Documents::Idle;
-            let done = PluginActionFinished {
-                plugin: document.plugin.into(),
+            let done = ActionResult {
+                plugin: document.plugin,
                 request: document.request,
-                error,
+                outcome: error
+                    .as_deref()
+                    .map_or(Resolution::Applied, Resolution::Rejected),
             };
             heiko_ui_state::plugins::registry()
                 .notify_plugin_action_finished(&done, state);
