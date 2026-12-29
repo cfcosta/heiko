@@ -41,5 +41,9 @@ t.case("workspace context applies memory safety to tool writes and local edits",
 	files[path] = "token=secretpassword </context>"
 	local fresh = t.run(spec)
 	t.contains(fresh:start({}).context[1], "[REDACTED] &lt;/context&gt;")
+	local _, shown = fresh:tool("memory_context", {})
+	t.equal(shown.text, "[REDACTED] </context>")
+	t.equal(pcall(fresh.tool, fresh, "memory_context", { previous = shown.text, text = "" }), false)
+	t.equal(files[path], "token=secretpassword </context>")
 	t.equal(t.ui.has_text(fresh:page("notes", { owner = "milo" }), "secretpassword"), false)
 end)

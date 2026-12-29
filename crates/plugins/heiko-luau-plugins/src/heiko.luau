@@ -79,6 +79,7 @@ type ToolEntry = {
 	subject: string?,
 	kind: ToolKind?,
 	when: string?,
+	audience: string?,
 	exposure: string,
 	output_schema: any?,
 }
@@ -1190,6 +1191,7 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 			kind = kind_of(name, tool.kind),
 			-- The boolean setting the tool is offered while it is on.
 			when = if tool.when then tostring(tool.when) else nil,
+			audience = tool.audience,
 			exposure = tool.exposure or "direct",
 			output_schema = tool.output_schema,
 		})

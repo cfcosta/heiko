@@ -400,6 +400,7 @@ local plugin = heiko.plugin({
 	},
 	tools = {
 		memory_context = {
+			audience = "agent",
 			kind = "change",
 			description = "Read a named agent's private memory/context.md with {}. To replace the facts loaded at each new session, pass previous (the exact text you read) and text (up to 4096 UTF-8 bytes, empty to clear). Keep unrelated facts. Use memory_note for chronological findings.",
 			parameters = {

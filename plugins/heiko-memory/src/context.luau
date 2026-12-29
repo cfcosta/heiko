@@ -25,15 +25,15 @@ end
 
 function M.call(args: { [string]: any }, _env: any): (string, { [string]: any })
 	local file = assert(path(), "Only a named agent has workspace context.")
-	local current = read(file)
 	if args.text == nil and args.previous == nil then
+		local current = read(file)
 		return if current == "" then "No workspace context yet." else current, { text = current }
 	end
 	if type(args.text) ~= "string" or type(args.previous) ~= "string" then
 		error("Supply previous and text together to replace workspace context.", 0)
 	end
-	if args.previous ~= current then
-		error("Workspace context changed. Read it again and reconcile your edit.", 0)
+	if args.previous ~= heiko.await(files.read(file)) then
+		error("Workspace context changed or contains redacted text. Check memory/context.md before replacing it.", 0)
 	end
 	local why = safety.refusal(args.text)
 	if why then error(why, 0) end

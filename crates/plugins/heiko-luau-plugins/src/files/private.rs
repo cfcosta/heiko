@@ -1,7 +1,11 @@
 //! Only the named owner's built-in tools receive these virtual paths.
 //! They never enter the general host path resolver or its canonical roots.
 
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::PathBuf,
+    sync::{Arc, Mutex, OnceLock},
+};
 
 use heiko_ai::files::confined::Dir;
 use serde_json::{Value, json};
@@ -12,11 +16,14 @@ use crate::{Declaration, SKILLS, names};
 const MEMORY: &str = "agent-memory";
 const CONTEXT_LIMIT: u64 = 4096;
 
-#[derive(Clone, Copy)]
+// Each tool invocation receives a fresh mount. Its read captures the raw
+// contents so sanitizing a displayed value never weakens the comparison.
+#[derive(Clone)]
 enum Access {
     LoadSkills,
     SaveSkill,
-    Context { write: bool },
+    ReadContext,
+    EditContext(Arc<OnceLock<String>>),
 }
 
 #[derive(Clone)]
@@ -37,9 +44,10 @@ impl Files {
         let access = match declaration.name.as_str() {
             names::SKILLS if run => Access::LoadSkills,
             names::AGENTS_TOOLS if run && writes(SKILLS) => Access::SaveSkill,
-            names::MEMORY => Access::Context {
-                write: run && writes(MEMORY),
-            },
+            names::MEMORY if run && writes(MEMORY) => {
+                Access::EditContext(Arc::default())
+            }
+            names::MEMORY => Access::ReadContext,
             _ => return self,
         };
         let mount = Mount { home, access };
@@ -50,13 +58,24 @@ impl Files {
     }
 }
 
+fn read_context(dir: &Dir) -> io::Result<String> {
+    match dir.read("context.md", CONTEXT_LIMIT) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Ok(String::new())
+        }
+        result => result,
+    }
+}
+
 impl Mount {
     pub(super) fn root(&self) -> (&'static str, &'static str) {
         match self.access {
             Access::LoadSkills | Access::SaveSkill => {
                 (SKILLS, "/home/agent/skills")
             }
-            Access::Context { .. } => (MEMORY, "/home/agent/memory"),
+            Access::ReadContext | Access::EditContext(_) => {
+                (MEMORY, "/home/agent/memory")
+            }
         }
     }
 
@@ -105,21 +124,41 @@ impl Mount {
             dir.write(file, text)?;
             Ok(Value::Null)
         };
-        match (self.access, op, path) {
-            (Access::Context { .. }, "files_read", "context.md") => {
-                match home
-                    .child("memory")
-                    .and_then(|dir| dir.read(path, CONTEXT_LIMIT))
-                {
-                    Ok(text) => Ok(Value::String(text)),
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                        Ok(Value::String(String::new()))
+        match (&self.access, op, path) {
+            (
+                Access::ReadContext | Access::EditContext(_),
+                "files_read",
+                "context.md",
+            ) => {
+                let text = match home.child("memory") {
+                    Ok(dir) => read_context(&dir)?,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                        String::new()
                     }
-                    Err(e) => Err(e),
+                    Err(error) => return Err(error),
+                };
+                if let Access::EditContext(snapshot) = &self.access {
+                    let _ = snapshot.set(text.clone());
                 }
+                Ok(Value::String(text))
             }
-            (Access::Context { write: true }, "files_write", "context.md") => {
-                save(home.ensure_child("memory")?, path, CONTEXT_LIMIT)
+            (Access::EditContext(snapshot), "files_write", "context.md") => {
+                // Serialize only the final comparison and atomic replacement.
+                // No lock is held while Luau runs or waits for a model.
+                static WRITER: Mutex<()> = Mutex::new(());
+                let previous = snapshot.get().ok_or_else(|| {
+                    io::Error::other(
+                        "Read workspace context before replacing it",
+                    )
+                })?;
+                let _writer = WRITER.lock().expect("not poisoned");
+                let dir = home.ensure_child("memory")?;
+                if read_context(&dir)? != *previous {
+                    return Err(io::Error::other(
+                        "Workspace context changed. Read it again and reconcile your edit.",
+                    ));
+                }
+                save(dir, path, CONTEXT_LIMIT)
             }
             (Access::SaveSkill, "files_write", _)
                 if let Some(name) = path.strip_suffix("/SKILL.md") =>
@@ -214,6 +253,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn context_writes_preserve_competing_saves_and_local_edits() {
+        let mut memory = Declaration::named(names::MEMORY);
+        memory.uses.files.push(MEMORY.into());
+        memory.uses.writes.push(MEMORY.into());
+        let home = tempfile::tempdir().unwrap();
+        let mount = || {
+            Files::new(&memory.uses.files, None, None)
+                .writing(&memory.uses.writes)
+                .with_agent_home(&memory, home.path().to_owned(), true)
+        };
+        let path = "/home/agent/memory/context.md";
+        let first = mount();
+        let second = mount();
+        let a = json!({"path": path, "text": "first"});
+        let b = json!({"path": path, "text": "second"});
+        for run in [&first, &second] {
+            assert_eq!(run.call("files_read", &a).await.unwrap().value, "");
+        }
+        let (one, two) = tokio::join!(
+            first.call("files_write", &a),
+            second.call("files_write", &b)
+        );
+        assert_ne!(one.is_ok(), two.is_ok());
+        let next = mount();
+        assert_eq!(
+            next.call("files_read", &a).await.unwrap().value,
+            if one.is_ok() { "first" } else { "second" }
+        );
+        let dir = Dir::open(home.path()).unwrap().child("memory").unwrap();
+        dir.write("context.md", "local edit").unwrap();
+        assert!(next.call("files_write", &a).await.is_err());
+        assert_eq!(
+            dir.read("context.md", CONTEXT_LIMIT).unwrap(),
+            "local edit"
+        );
+    }
+
+    #[tokio::test]
     async fn context_is_read_only_on_pages_and_bounded_in_runs() {
         let mut memory = Declaration::named(names::MEMORY);
         memory.uses.files.push(MEMORY.into());
@@ -230,10 +307,12 @@ mod tests {
             json!({"path":"/home/agent/memory/context.md","text":"remember"});
         assert_eq!(page.call("files_read", &args).await.unwrap().value, "");
         assert!(page.call("files_write", &args).await.is_err());
-        run.call("files_write", &args).await.unwrap();
+        assert!(run.call("files_write", &args).await.is_err());
+        run.call("files_read", &args).await.unwrap();
         let mut oversized = args.clone();
         oversized["text"] = json!("x".repeat(4097));
         assert!(run.call("files_write", &oversized).await.is_err());
+        run.call("files_write", &args).await.unwrap();
         assert_eq!(
             page.call("files_read", &args).await.unwrap().value,
             "remember"

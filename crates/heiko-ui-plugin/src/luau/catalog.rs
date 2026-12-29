@@ -202,7 +202,10 @@ pub struct ToolSpec {
     /// it only then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub when: Option<String>,
-    /// One audience for each tool, shared with the agent loop.
+    /// Which sessions can see this tool within the plugin's audience.
+    #[serde(default, skip_serializing_if = "Audience::is_all")]
+    pub audience: Audience,
+    /// How the model accesses the tool, directly or through Codemode.
     #[serde(default)]
     pub exposure: heiko_agent::tool::Exposure,
     /// Codemode gets the typed value when the author declares a result.
@@ -211,11 +214,13 @@ pub struct ToolSpec {
 }
 
 impl ToolSpec {
-    /// Whether a run on `settings` offers it.
-    pub fn offered(&self, settings: &Value) -> bool {
-        self.when
-            .as_ref()
-            .is_none_or(|key| settings[key.as_str()] == Value::Bool(true))
+    /// Check both when listing tools and when resolving a live call.
+    pub fn offered(&self, settings: &Value, agent: bool) -> bool {
+        self.audience.includes(agent)
+            && self
+                .when
+                .as_ref()
+                .is_none_or(|key| settings[key.as_str()] == Value::Bool(true))
     }
 }
 

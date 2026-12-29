@@ -50,6 +50,39 @@ use crate::common::{
     write_plugin_folder,
 };
 
+#[test]
+fn memory_context_is_only_offered_to_named_agents() {
+    use heiko_agent::plugin::Plugin;
+    use heiko_luau_plugins::{built_in, names::MEMORY};
+    use heiko_ui_plugin::agents::{Actor, AgentId, SessionOwner};
+
+    let loaded =
+        block_on_io(load(MEMORY, built_in::files(MEMORY).unwrap())).unwrap();
+    let named = SessionOwner::Agent {
+        actor: Actor::direct(AgentId::allocate()),
+        name: "milo".to_owned().try_into().unwrap(),
+        purpose: "Track customers".to_owned().try_into().unwrap(),
+    };
+    for (owner, has_context) in [(SessionOwner::Personal, false), (named, true)]
+    {
+        let plugins = LuauPlugins::new(
+            vec![Active {
+                loaded: loaded.clone(),
+                settings: loaded.declaration.default_settings(),
+            }],
+            &heiko_ui_plugin::RunCtx::new(owner, "m"),
+            Default::default(),
+        );
+        for tools in [plugins.tools(), plugins.tool_source().unwrap().tools()] {
+            assert!(tools.iter().any(|tool| tool.name() == "memory_note"));
+            assert_eq!(
+                tools.iter().any(|tool| tool.name() == "memory_context"),
+                has_context
+            );
+        }
+    }
+}
+
 const EVERY_DAY: &str = r#"
 local heiko = require("heiko")
 local ui = heiko.ui

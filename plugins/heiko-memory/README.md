@@ -25,8 +25,11 @@ the same search field. The file stays out of the log and search index.
 
 Call `memory_context({})` to read the current text. To replace it, pass
 `previous` with the text you read and `text` with the full replacement.
-An empty replacement clears the file. The personal workspace and shared
-notes have no access to this file.
+An empty replacement clears the file. Heiko checks the saved text again
+before replacing the file. If it changed, read it again and reconcile
+your edit. If the display hides a secret or unsafe text, remove that
+content in the local file first. The personal workspace and shared notes
+have no access to this file.
 
 ## How notes reach the next run
 

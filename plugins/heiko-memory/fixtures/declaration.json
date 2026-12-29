@@ -52,6 +52,7 @@
       },
       "step": false,
       "kind": "change",
+      "audience": "agent",
       "exposure": "direct",
       "output_schema": {
         "type": "object",

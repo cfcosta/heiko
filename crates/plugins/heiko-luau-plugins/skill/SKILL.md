@@ -529,7 +529,9 @@ so far, to count steps without reading it.
   `receipt({ key = ... })` to read its delivery status.
   Declare `audience = "agent"` to load tools and hooks only for named
   agents, or `audience = "interactive"` for personal sessions. The
-  default is `"all"`. `env.owner.name` holds the current display name.
+  default is `"all"`. A tool can narrow that audience further. For
+  example, a shared plugin can put `audience = "agent"` on one tool
+  that needs a named workspace. `env.owner.name` holds the current display name.
 - `heiko.cmd.ask` and `heiko.cmd.answer`: typed Elm commands for tool forms
   and action answers.
 - `heiko.cmd.interface(action, args)`: typed Elm command asking the UI to
