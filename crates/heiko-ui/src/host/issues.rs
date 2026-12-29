@@ -115,14 +115,11 @@ pub(super) struct OpeningIssue {
 
 impl OpeningIssue {
     fn ready(&self) -> anyhow::Result<&str> {
-        let head = &self.head;
         anyhow::ensure!(
-            head.column == "ready"
-                && head.waits_on.is_empty()
-                && head.runs.is_empty(),
+            self.head.can_start_change(),
             "Choose a ready, unblocked issue with no work session"
         );
-        Ok(&head.title)
+        Ok(&self.head.title)
     }
 }
 

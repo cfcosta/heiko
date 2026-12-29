@@ -25,7 +25,7 @@ use crate::{
     shell::luau_root::{
         MAX_LABEL_BYTES,
         display_capped as capped,
-        tracker::{ready_to_start, tracker},
+        tracker::tracker,
     },
     state::SteeringDelivery,
 };
@@ -81,7 +81,7 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
         .map(|(_, book)| {
             book.issues
                 .iter()
-                .filter(|issue| ready_to_start(issue))
+                .filter(|issue| issue.can_start_change())
                 .take(MAX_READY_ISSUES)
                 .map(|issue| NewRunReadyIssueRow {
                     id: issue.id.clone(),

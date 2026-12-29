@@ -273,15 +273,77 @@ fn a_board_action_cannot_jump_to_another_owners_matching_issue() {
         if label == "Start a run" {
             click_label(&mut runner, "Set up run");
             assert_eq!(runner.state().route(), Route::NewRun);
-            assert_eq!(
-                runner.state().composer_text(),
-                "Work on Honor Retry-After"
+            assert_eq!(runner.state().composer_text(), "");
+            assert!(
+                runner
+                    .state()
+                    .with_workspace(|ws| ws.new_run_issue() == Some("is-1"))
             );
         } else {
             click_label(&mut runner, label);
             assert_eq!(runner.state().route(), Route::issue("is-1"));
         }
     }
+}
+
+#[test]
+fn an_empty_agent_prompt_follows_the_live_issue_selection() {
+    let peer = heiko_ui_plugin::agents::AgentId::allocate().scope();
+    let mut state = state(DESKTOP.0);
+    let long_id = "is-12345678901234567890123456789012345678901234567890";
+    let mut issues = book();
+    issues["issues"]
+        .as_array_mut()
+        .unwrap()
+        .push(issue_fixture(long_id, "Document retry limits"));
+    let catalog = |issues: &Value| {
+        let mut catalog =
+            make_catalog(&[("personal", "heiko"), (&peer.to_string(), "peer")]);
+        catalog.plugin_data.insert(
+            PLUGIN.into(),
+            PluginValue::from_json(json!({(peer.to_string()):issues})),
+        );
+        HostUpdate::Catalog(Box::new(catalog))
+    };
+    state.apply_host_update(&catalog(&issues), 2);
+    state.select_owner(peer);
+    let mut runner = RuneScreenRunner::new(state, DESKTOP);
+    open(&mut runner, "is-1");
+    click_label(&mut runner, "Set up run");
+    click_label(&mut runner, "Document retry limits");
+    assert_eq!(runner.state().route(), Route::issue(long_id));
+    click_label(&mut runner, "Set up run");
+    assert_eq!(runner.state().composer_text(), "");
+
+    let pick = |runner: &mut RuneScreenRunner, id: &str| {
+        runner.click("composer-issue-picker").unwrap();
+        runner.click(&format!("pick-issue-{id}")).unwrap();
+    };
+    let no_launch = |runner: &mut RuneScreenRunner| {
+        runner.click("composer-submit").unwrap();
+        assert!(!runner.state_mut().take_workspace_events().iter().any(
+            |event| matches!(
+                event,
+                WorkspaceEvent::Command(HostCommand::NewRun { .. })
+            )
+        ));
+    };
+    pick(&mut runner, "none");
+    no_launch(&mut runner);
+    pick(&mut runner, long_id);
+    issues["issues"][1]["column"] = json!("done");
+    runner.state_mut().apply_host_update(&catalog(&issues), 3);
+    no_launch(&mut runner);
+    runner.state_mut().apply_host_update(&catalog(&book()), 4);
+    no_launch(&mut runner);
+    pick(&mut runner, "is-1");
+    runner.click("composer-submit").unwrap();
+    let sent = runner.state_mut().take_workspace_events();
+    assert!(sent.iter().any(|event| matches!(event,
+        WorkspaceEvent::Command(HostCommand::NewRun {
+            owner, issue: Some(id), prompt, ..
+        }) if *owner == peer && id == "is-1" && prompt == "Work on Honor Retry-After"
+    )), "{sent:?}");
 }
 
 #[test]

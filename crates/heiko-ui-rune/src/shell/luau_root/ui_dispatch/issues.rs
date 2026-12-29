@@ -20,14 +20,7 @@ use super::super::{
     display_capped as display,
     issue_editor,
     plugin_helpers::plugin_input_text,
-    tracker::{
-        linked_runs,
-        moves,
-        proposals,
-        ready_to_start,
-        reason_key,
-        tracker,
-    },
+    tracker::{linked_runs, moves, proposals, reason_key, tracker},
 };
 use crate::{RuneShellState, state::submission};
 
@@ -76,7 +69,7 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
         IssuesDispatchEvent::IssuesBoardStartRun { target } => {
             if matches!(state.route(), Route::Issues { .. })
                 && let Some(issue) = resolve_listed_issue(state, &target)
-                && ready_to_start(&issue)
+                && issue.can_start_change()
             {
                 launch_issue_run(state, target, issue);
             }
@@ -100,7 +93,7 @@ pub(super) fn apply(state: &mut RuneShellState, event: IssuesDispatchEvent) {
         }
         IssuesDispatchEvent::IssueDetailStartRun { target } => {
             if let Some((_, _, issue)) = resolve_live_issue(state, &target)
-                && (target.owner.agent().is_none() || ready_to_start(&issue))
+                && (target.owner.agent().is_none() || issue.can_start_change())
             {
                 launch_issue_run(state, target, issue);
             }
@@ -201,26 +194,20 @@ fn launch_issue_run(
     }) {
         return;
     }
-    let title = if issue.title.is_empty() {
-        target.id.clone()
-    } else {
-        issue.title
-    };
     if target.owner.agent().is_some() {
-        // Load this owner's New run draft before deciding whether it needs a prompt.
         state.navigate_workspace(Route::NewRun);
         state.update_workspace(|ws| {
             ws.select_new_run_checkout(None);
             ws.select_new_run_issue(Some(target.id));
             ((), Vec::new())
         });
-        if state.composer_text().is_empty()
-            && !state.has_active_composer_images()
-        {
-            state.set_composer_text(format!("Work on {title}"));
-        }
         return;
     }
+    let title = if issue.title.is_empty() {
+        target.id.clone()
+    } else {
+        issue.title
+    };
     let model = state.active_model_choice();
     state.update_workspace(|ws| ((), ws.launch_issue(target.id, title, model)));
 }

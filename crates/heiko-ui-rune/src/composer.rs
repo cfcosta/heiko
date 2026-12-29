@@ -27,7 +27,7 @@ use crate::{
     format::content_width,
     machines::ComposerPopover,
     plugins::{contributions_by, drawn_point},
-    shell::luau_root::ScreenScope,
+    shell::luau_root::{ScreenScope, tracker::issue_prompt},
     state::{RuneShellState, ShellAction, ShellLayout},
 };
 
@@ -689,7 +689,14 @@ fn draw_composer(
         }
     }
 
-    let field = draw_composer_field(s, is_new, placeholder, t, editor);
+    let default = if is_new { issue_prompt(s) } else { None };
+    let field = draw_composer_field(
+        s,
+        is_new,
+        default.as_deref().unwrap_or(placeholder),
+        t,
+        editor,
+    );
     let draft_attachments = s.draft_media.attachments_for(&editor.draft);
     let input_area = if draft_attachments.is_empty() {
         field

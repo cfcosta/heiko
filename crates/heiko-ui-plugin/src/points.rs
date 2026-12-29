@@ -580,6 +580,16 @@ pub struct IssueHead {
     pub triage: Vec<MoveAnswer>,
 }
 
+impl IssueHead {
+    /// Starting from the Inbox and offering setup on a client use the same
+    /// condition. The host checks the owner's current tracker at admission.
+    pub fn can_start_change(&self) -> bool {
+        self.column == "ready"
+            && self.waits_on.is_empty()
+            && self.runs.is_empty()
+    }
+}
+
 /// The forge identity stays attached to one review, including when a
 /// merge left local work that still needs a follow-up.
 #[derive(
