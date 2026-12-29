@@ -255,6 +255,9 @@ impl Page {
 pub struct App {
     pub target: Target,
     pub view: View,
+    /// Identifies the installed code across updates to the app's data.
+    /// Drafts belong to this installation, even if the same program is restored.
+    pub installation: Edition,
     pub can_revert: bool,
 }
 

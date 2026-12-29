@@ -34,6 +34,7 @@ pub fn stub_agent(name: &str) -> Agent {
         sandbox: None,
         notices: Vec::new(),
         scheduled: Vec::new(),
+        apps: Vec::new(),
     }
 }
 

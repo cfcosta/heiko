@@ -889,6 +889,7 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
             sandbox: None,
             notices: Vec::new(),
             scheduled: Vec::new(),
+            apps: Vec::new(),
         }],
         models: ["gpt-6.2-sol", "gpt-6.1-mini", "gpt-5.4", "gpt-5.4-mini"]
             .into_iter()

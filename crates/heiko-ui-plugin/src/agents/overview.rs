@@ -221,6 +221,9 @@ pub struct Agent {
     /// first.
     #[serde(default)]
     pub scheduled: Vec<Scheduled>,
+    /// Published views for the person. Source and private data stay with the owner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<super::apps::App>,
 }
 
 /// The agents as the host last read them.

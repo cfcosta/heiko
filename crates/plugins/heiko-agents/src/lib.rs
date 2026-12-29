@@ -45,6 +45,7 @@ pub use heiko_ui_plugin::{
         TriggerKind,
         Version,
         When,
+        apps,
         default_model,
         default_model_in,
     },
@@ -171,6 +172,14 @@ pub enum Act {
         agent: AgentId,
         name: AgentName,
     },
+    SubmitApp {
+        agent: AgentId,
+        submit: apps::Submit,
+    },
+    RevertApp {
+        agent: AgentId,
+        target: apps::Target,
+    },
     Install {
         agent: AgentId,
         files: std::collections::BTreeMap<String, String>,
@@ -236,6 +245,8 @@ impl Act {
             Self::Chat { agent }
             | Self::Configure { agent, .. }
             | Self::Rename { agent, .. }
+            | Self::SubmitApp { agent, .. }
+            | Self::RevertApp { agent, .. }
             | Self::Install { agent, .. }
             | Self::AllowMore { agent, .. }
             | Self::Pause { agent }

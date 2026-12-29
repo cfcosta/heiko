@@ -831,7 +831,14 @@ impl Agents {
                     .is_some_and(|chat| conversations.running(chat))
             });
             let allowance = kept.allowance(since, settings.daily_cap);
+            let (apps, apps_error) = match self.0.registry.apps(name).await {
+                Ok(apps) => (apps, None),
+                Err(error) => {
+                    (Vec::new(), Some(format!("Cannot load apps: {error}")))
+                }
+            };
             let error = inbox_error
+                .or(apps_error)
                 .or(usage_error)
                 .or_else(|| read.error().map(str::to_owned));
             let status = match error {
@@ -892,6 +899,7 @@ impl Agents {
                 .collect();
             secrets.extend(stored.into_iter().map(|name| (name, true)));
             agents.push(Agent {
+                apps,
                 chat: kept.chat.clone(),
                 secrets,
                 sandbox: self.sandbox_problem(),
@@ -996,6 +1004,14 @@ impl Agents {
             }
             Act::Rename { agent, name } => {
                 self.0.roster.rename(agent, name).await?
+            }
+            Act::SubmitApp { agent, submit } => {
+                self.0.registry.submit_app(agent, submit).await?;
+                return Ok(None);
+            }
+            Act::RevertApp { agent, target } => {
+                self.0.registry.revert_app(agent, target).await?;
+                return Ok(None);
             }
             Act::Install { agent, files } => {
                 let version = self.0.registry.install(agent, files).await?;

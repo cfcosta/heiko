@@ -48,6 +48,7 @@ pub(super) struct Installed {
     code: Revision,
     previous: Option<Revision>,
     edition: Edition,
+    installation: Edition,
     data: Data,
     view: View,
 }
@@ -77,6 +78,7 @@ impl Installed {
                 version: self.edition,
             },
             view: self.view.clone(),
+            installation: self.installation,
             can_revert: self.previous.is_some(),
         }
     }
@@ -185,14 +187,27 @@ impl Registry {
         request: heiko_ui_plugin::agents::apps::Command,
     ) -> anyhow::Result<Value> {
         use heiko_ui_plugin::agents::apps::Command;
-        let response=match request {
-            Command::List{}=>return Ok(Value::Array(self.apps(owner).await?.into_iter().map(|app|json!({
-                "target":app.target,"title":app.view.title(),"can_revert":app.can_revert
-            })).collect())),
-            Command::Read{app}=>return self.read_app(owner,&app).await,
-            Command::Publish(publish)=>self.publish_app(owner,publish).await?,
-            Command::Press(submit)=>self.submit_app(owner,submit).await?,
-            Command::Revert(target)=>self.revert_app(owner,target).await?,
+        let response = match request {
+            Command::List {} => {
+                let apps = self.apps(owner).await?;
+                return Ok(Value::Array(
+                    apps.into_iter()
+                        .map(|app| {
+                            json!({
+                                "target": app.target,
+                                "title": app.view.title(),
+                                "can_revert": app.can_revert,
+                            })
+                        })
+                        .collect(),
+                ));
+            }
+            Command::Read { app } => return self.read_app(owner, &app).await,
+            Command::Publish(publish) => {
+                self.publish_app(owner, publish).await?
+            }
+            Command::Press(submit) => self.submit_app(owner, submit).await?,
+            Command::Revert(target) => self.revert_app(owner, target).await?,
         };
         Ok(json!(response))
     }
@@ -310,6 +325,7 @@ impl Registry {
                 code: revision,
                 previous,
                 edition: Edition::fresh(),
+                installation: Edition::fresh(),
                 data,
                 view,
             },
@@ -330,7 +346,11 @@ impl Registry {
             .await
             .map_err(rejected)?;
         let code = package.stage.as_ref();
-        let next=run(code,r#"return require("app").update(input.data, input.action, input.args, input.fields)"#,input).await?;
+        let next = run(
+            code,
+            r#"return require("app").update(input.data, input.action, input.args, input.fields)"#,
+            input,
+        ).await?;
         old.data = Data::try_from(next).map_err(anyhow::Error::msg)?;
         old.view = render(code, &old.data).await?;
         old.edition = Edition::fresh();

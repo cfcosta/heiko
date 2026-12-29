@@ -2333,4 +2333,27 @@ fn an_agent_builds_an_app_from_the_guide_and_uses_it_in_another_session() {
     assert_eq!(read["data"]["notes"], json!(["call Jo"]));
     assert_eq!(read["app"], saved);
     assert_eq!(read["files"], example["files"]);
+
+    // A person can continue from the version published by the agent.
+    let agent = f.agent();
+    let [app] = agent.apps.as_slice() else {
+        panic!("Expected exactly one app")
+    };
+    assert_eq!(json!(app), saved);
+    let submit = Act::SubmitApp {
+        agent: agent.id,
+        submit: heiko_agents::apps::Submit {
+            target: app.target.clone(),
+            page: 1.try_into().unwrap(),
+            button: 1.try_into().unwrap(),
+            fields: BTreeMap::from([("note".into(), "bring lunch".into())]),
+        },
+    };
+    block_on_io(f.agents.act(submit.clone())).unwrap();
+    assert!(block_on_io(f.agents.act(submit)).is_err());
+    let latest = &f.agent().apps[0];
+    assert_ne!(latest.target, app.target);
+    assert_eq!(latest.installation, app.installation);
+    let read = run("app_read", json!({"app":"notes"}));
+    assert_eq!(read["data"]["notes"], json!(["call Jo", "bring lunch"]));
 }
