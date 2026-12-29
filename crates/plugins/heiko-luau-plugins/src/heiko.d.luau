@@ -364,6 +364,47 @@ type CmdSearch = {
 	query: (text: string, opts: SearchQueryOpts?) -> Command,
 }
 
+type AgentRequest = { sender: string, key: string }
+type AgentBrief = { title: string, description: string?, criteria: { string }? }
+type AgentFiles = { [string]: string }
+type AppTarget = { app: string, version: string }
+
+-- A draft stamp binds the files to the activation they were edited against.
+-- Installed app controls instead address a specific rendered version.
+type WorkspaceCommand =
+	{ op: "list" }
+	| { op: "read", app: string? }
+	| { op: "save", revision: { stamp: string, app: string? }, files: AgentFiles }
+
+type ProgramCommand =
+	{ op: "read" }
+	| { op: "test" | "publish", stamp: string }
+	| { op: "revert", version: string }
+
+type AppCommand =
+	{ op: "list" }
+	| { op: "read", app: string }
+	| { op: "checkout", request: AgentRequest }
+	| { op: "propose", request: AgentRequest, files: AgentFiles, summary: string }
+	| { op: "review", key: string }
+	| { op: "test" | "publish", app: string, stamp: string }
+	| { op: "press", target: AppTarget, page: number, button: number, fields: { [string]: string }? }
+	| ({ op: "revert" } & AppTarget)
+
+type PullAction =
+	{ kind: "prepare" }
+	| { kind: "open", proposal: string }
+	| { kind: "merge", number: number, head_sha: string }
+
+type Weekday = "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun"
+type TimerAction = "wake" | "notify"
+type SchedulePlan =
+	{ name: string, note: string, action: TimerAction?, at: string, days: { Weekday } }
+	| { name: string, note: string, action: TimerAction?, at: string }
+	| { name: string, note: string, action: TimerAction?, on: string }
+	| { name: string, note: string, action: TimerAction?, every: string }
+	| { name: string, note: string, action: TimerAction?, ["in"]: string }
+
 export type HeikoCmd = {
 	store: CmdStore,
 	app_store: CmdStore,
@@ -420,15 +461,20 @@ export type HeikoCmd = {
 		notify: (args: { text: string }) -> Command,
 		ask: (args: { question: string, choices: { string }? }) -> Command,
 		waiting: (args: {}) -> Command,
+		peers: (args: {}) -> Command,
 		repositories: (args: {}) -> Command,
 		request_repository: (args: { repo: string }) -> Command,
+		github: (args: { repo: string, kind: "issue" | "pull", number: number }) -> Command,
+		pull: (args: { repo: string, issue: string, action: PullAction }) -> Command,
 		change: (args: { issue: string, repository: string }) -> Command,
 		send: (args: { to: string, text: string }) -> Command,
-		handoff: (args: { to: string, key: string, brief: { title: string, description: string?, criteria: { string }? } }) -> Command,
+		handoff: (args: { to: string, key: string, brief: AgentBrief, app: AppTarget? }) -> Command,
 		receipt: (args: { key: string }) -> Command,
-		app: (args: { [string]: any }) -> Command,
-        program: (args: { [string]: any }) -> Command,
-		schedule: (args: { plan: { [string]: any } }) -> Command,
+		reply: (args: { request: AgentRequest, summary: string }) -> Command,
+		app: (args: AppCommand) -> Command,
+		program: (args: ProgramCommand) -> Command,
+		workspace: (args: WorkspaceCommand) -> Command,
+		schedule: (args: { plan: SchedulePlan }) -> Command,
 		scheduled: (args: {}) -> Command,
 		unschedule: (args: { name: string }) -> Command,
 	},
