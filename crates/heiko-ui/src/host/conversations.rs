@@ -7,7 +7,13 @@ use heiko_ui_plugin::{
     Waking,
     agents::{
         AgentId,
-        work::{Repository as AgentRepository, StartChange},
+        work::{
+            Checkout as Watched,
+            CheckoutResult,
+            CheckoutStatus,
+            Repository as AgentRepository,
+            StartChange,
+        },
     },
     registry::HostFuture,
 };
@@ -118,6 +124,51 @@ impl HostConversations {
 }
 
 impl Conversations for HostConversations {
+    fn checkout_status<'a>(
+        &'a self,
+        agent: AgentId,
+        work: &'a Watched,
+    ) -> HostFuture<'a, anyhow::Result<CheckoutStatus>> {
+        Box::pin(async move {
+            // An agent saves the watch before the checkout's first input.
+            // A failed or interrupted start drops the issue admission guard.
+            let opening = self
+                .run_table
+                .lock()
+                .expect("not poisoned")
+                .opening(agent.scope(), &work.issue);
+            if opening || self.running(&work.run.0) {
+                return Ok(CheckoutStatus::Running);
+            }
+            let receipt = super::issues::issue_request(agent, &work.issue);
+            let Some(row) = self.store.launched(receipt).await? else {
+                return Ok(CheckoutStatus::Absent);
+            };
+            // An abandoned attempt can have a newer successful retry.
+            if row.id != work.run.0.as_ref() {
+                return Ok(CheckoutStatus::Absent);
+            }
+            anyhow::ensure!(
+                row.origin
+                    .as_ref()
+                    .is_some_and(|origin| origin.owner == agent.scope()
+                        && origin.checkout.as_ref() == Some(&work.repository)),
+                "Checkout result belongs to a different owner or repository"
+            );
+            let result = match row.completion {
+                None => return Ok(CheckoutStatus::Running),
+                Some(Completion::Done { text }) => CheckoutResult::Completed {
+                    summary: text.chars().take(1200).collect(),
+                },
+                Some(Completion::Failed { .. }) => CheckoutResult::Failed,
+                Some(Completion::Cancelled { .. }) => CheckoutResult::Cancelled,
+                Some(Completion::Interrupted {}) => CheckoutResult::Interrupted,
+                Some(Completion::Limit { .. }) => CheckoutResult::Limit,
+            };
+            Ok(CheckoutStatus::Finished(result))
+        })
+    }
+
     fn running(&self, run: &str) -> bool {
         self.run_table
             .lock()

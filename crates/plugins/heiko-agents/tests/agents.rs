@@ -24,7 +24,11 @@ use heiko_testing::block_on_io;
 use heiko_ui_plugin::{
     Conversations,
     Turn,
-    agents::{Actor, Identity},
+    agents::{
+        Actor,
+        Identity,
+        work::{Checkout, CheckoutResult, CheckoutStatus},
+    },
     registry::HostFuture,
 };
 use serde_json::{Value, json};
@@ -74,6 +78,7 @@ struct Conversation {
     /// The agent's chat cannot be had, as when its repository is gone.
     no_chat: AtomicBool,
     primary: std::sync::OnceLock<heiko_agents::AgentId>,
+    checkouts: Mutex<VecDeque<(Checkout, anyhow::Result<CheckoutStatus>)>>,
     turns: Mutex<Vec<Turn>>,
     messages: Mutex<
         Vec<(heiko_ui_plugin::OwnerId, heiko_agent::tool::RunId, String)>,
@@ -81,6 +86,22 @@ struct Conversation {
 }
 
 impl Conversations for Conversation {
+    fn checkout_status<'a>(
+        &'a self,
+        agent: heiko_agents::AgentId,
+        work: &'a Checkout,
+    ) -> HostFuture<'a, anyhow::Result<CheckoutStatus>> {
+        assert_eq!(self.primary.get(), Some(&agent));
+        let (expected, status) = self
+            .checkouts
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected checkout watch");
+        assert_eq!(work, &expected);
+        Box::pin(async move { status })
+    }
+
     fn steer(
         &self,
         owner: heiko_ui_plugin::OwnerId,
@@ -686,6 +707,82 @@ fn a_stored_receipt_can_clear_the_inbox_while_turns_are_blocked() {
     }
 }
 
+fn checkout(run: &str) -> Checkout {
+    Checkout {
+        run: heiko_agent::tool::RunId(run.into()),
+        issue: format!("is-{run}").try_into().unwrap(),
+        repository: heiko_ui_plugin::RepoId("repo-a".into()),
+    }
+}
+
+#[test]
+fn checkout_results_survive_restart_and_reach_the_inbox_once_after_resume() {
+    use heiko_ui_plugin::agents::AgentsControl;
+
+    let mut f = Fixture::with(COMMAND_ONLY);
+    let agent = f.id();
+    let control = f.agents.downgrade();
+    let a = checkout("a");
+    let b = checkout("b");
+    let missing = checkout("missing");
+    for work in [&a, &a, &b, &missing] {
+        block_on_io(control.admit_change(agent, work.clone())).unwrap();
+    }
+    let mut conflict = a.clone();
+    conflict.repository = heiko_ui_plugin::RepoId("repo-b".into());
+    assert!(block_on_io(control.admit_change(agent, conflict)).is_err());
+
+    f.host.conversation.checkouts.lock().unwrap().extend([
+        (a.clone(), Ok(CheckoutStatus::Running)),
+        (b.clone(), Err(anyhow::anyhow!("temporarily unavailable"))),
+        (missing, Ok(CheckoutStatus::Absent)),
+        (
+            a,
+            Ok(CheckoutStatus::Finished(CheckoutResult::Completed {
+                summary: "Added report".into(),
+            })),
+        ),
+        (b, Ok(CheckoutStatus::Finished(CheckoutResult::Limit))),
+    ]);
+    f.tick();
+    assert_eq!(f.agent().queued, 0);
+    block_on_io(f.agents.act(Act::Pause { agent })).unwrap();
+    f.agents = f.restarted();
+    f.tick();
+    assert_eq!(f.agent().queued, 2);
+    assert!(f.host.conversation.checkouts.lock().unwrap().is_empty());
+    f.agents = f.restarted();
+    f.clock.advance(30);
+    f.tick();
+    assert!(f.turns().is_empty());
+    assert_eq!(f.agent().status, Status::Paused);
+
+    block_on_io(f.agents.act(Act::Resume { agent })).unwrap();
+    f.tick();
+    f.agents = f.restarted();
+    f.clock.advance(30);
+    f.tick();
+    assert_eq!(f.agent().queued, 0);
+    let turns = f.turns();
+    assert_eq!(turns.len(), 1);
+    let message = Message::parse(&turns[0].input.text).unwrap();
+    assert_eq!(message.events.len(), 2);
+    for (event, (run, result)) in message.events.iter().zip([
+        ("a", json!({"status":"completed","summary":"Added report"})),
+        ("b", json!({"status":"limit"})),
+    ]) {
+        assert_eq!(event.trigger, "change");
+        assert_eq!(event.kind, "change");
+        assert_eq!(event.id, format!("change:{run}"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&event.data).unwrap(),
+            json!({
+                "run":run, "issue":format!("is-{run}"), "repository":"repo-a", "result":result,
+            })
+        );
+    }
+}
+
 #[test]
 fn change_admission_checks_saved_pause_and_fresh_usage_against_the_local_cap() {
     use heiko_ui_plugin::agents::AgentsControl;
@@ -699,8 +796,8 @@ fn change_admission_checks_saved_pause_and_fresh_usage_against_the_local_cap() {
     block_on_io(f.agents.act(Act::Pause { agent })).unwrap();
     f.agents = f.restarted();
     let control = f.agents.downgrade();
-    let admit = || block_on_io(control.admit_change(agent));
-    assert!(admit().is_err());
+    let admit = |run| block_on_io(control.admit_change(agent, checkout(run)));
+    assert!(admit("paused").is_err());
     assert_eq!(f.agent().status, Status::Paused);
 
     block_on_io(f.agents.act(Act::Resume { agent })).unwrap();
@@ -708,16 +805,16 @@ fn change_admission_checks_saved_pause_and_fresh_usage_against_the_local_cap() {
         f.host.charges.lock().unwrap().push((MONDAY_EIGHT, tokens));
     };
     charge(249_999);
-    admit().unwrap();
+    admit("first").unwrap();
     // The meter changes before the next tick refreshes the display.
     charge(1);
-    assert!(admit().is_err());
+    assert!(admit("at-limit").is_err());
     assert_eq!(f.agent().status, Status::AtCap);
 
     block_on_io(f.agents.act(f.allow_more())).unwrap();
-    admit().unwrap();
+    admit("second").unwrap();
     charge(250_000);
-    assert!(admit().is_err());
+    assert!(admit("extended-limit").is_err());
 }
 
 #[test]

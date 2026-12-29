@@ -511,6 +511,18 @@ pub trait Conversations: Send + Sync {
         Box::pin(async { anyhow::bail!("Checkout work is unavailable") })
     }
 
+    /// Read only the session bound to a durable Inbox change request.
+    fn checkout_status<'a>(
+        &'a self,
+        _agent: crate::agents::AgentId,
+        _work: &'a crate::agents::work::Checkout,
+    ) -> crate::registry::HostFuture<
+        'a,
+        anyhow::Result<crate::agents::work::CheckoutStatus>,
+    > {
+        Box::pin(async { anyhow::bail!("Checkout results are unavailable") })
+    }
+
     /// A plugin starts work in its own tracker. Repository acquisition
     /// requires a separate, explicit choice by the owner.
     fn start(

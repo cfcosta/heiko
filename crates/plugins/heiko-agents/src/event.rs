@@ -41,6 +41,8 @@ pub enum Kind {
     Answer,
     /// What it scheduled for itself from its conversation came due.
     Scheduled,
+    /// A checkout started from this Inbox reached a terminal state.
+    Change,
 }
 
 impl Kind {
@@ -55,6 +57,7 @@ impl Kind {
             Kind::Version => "version",
             Kind::Answer => "answer",
             Kind::Scheduled => "scheduled",
+            Kind::Change => "change",
         }
     }
 }

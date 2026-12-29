@@ -144,6 +144,16 @@ impl RunTable {
         gate
     }
 
+    pub(super) fn opening(
+        &self,
+        owner: super::OwnerId,
+        issue: &super::IssueId,
+    ) -> bool {
+        self.openings
+            .get(&(owner, issue.clone()))
+            .is_some_and(|gate| gate.strong_count() > 0)
+    }
+
     pub(super) fn get(&self, run: &RunId) -> Option<&RunEntry> {
         self.entries.get(run)
     }

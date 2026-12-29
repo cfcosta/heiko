@@ -20,7 +20,7 @@ use crate::{
 impl LuauPlugins {
     /// The tools of the versions active now.
     pub(super) fn tools_now(&self) -> Vec<Arc<dyn AgentTool>> {
-        let agent = self.0.chat.owner.actor().is_some();
+        let owner = &self.0.chat.owner;
         self.0
             .active()
             .iter()
@@ -30,7 +30,7 @@ impl LuauPlugins {
                     .declaration
                     .tools
                     .iter()
-                    .filter(|spec| spec.offered(&active.settings, agent))
+                    .filter(|spec| spec.offered(&active.settings, owner))
                     .map(|spec| {
                         Arc::new(LuauTool {
                             plugins: self.clone(),
@@ -98,10 +98,7 @@ impl AgentTool for LuauTool {
         let Some(active) = inner.plugin(&self.plugin).filter(|active| {
             active.loaded.declaration.tools.iter().any(|spec| {
                 spec.name == self.spec.name
-                    && spec.offered(
-                        &active.settings,
-                        inner.chat.owner.actor().is_some(),
-                    )
+                    && spec.offered(&active.settings, &inner.chat.owner)
             })
         }) else {
             return Err(format!(

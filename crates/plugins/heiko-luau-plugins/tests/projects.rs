@@ -513,9 +513,9 @@ return heiko.plugin({
 #[test]
 fn a_run_sees_its_owner_and_optional_checkout() {
     let home = tempfile::tempdir().unwrap();
-    use heiko_ui_plugin::agents::{Actor, SessionOwner};
+    use heiko_ui_plugin::agents::{AgentSession, SessionOwner};
     let owner = SessionOwner::Agent {
-        actor: Actor::direct(
+        session: AgentSession::Direct(
             ALPHA.strip_prefix("agent-").unwrap().parse().unwrap(),
         ),
         name: "acme".to_owned().try_into().unwrap(),

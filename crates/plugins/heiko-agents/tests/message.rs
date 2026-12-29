@@ -1,7 +1,7 @@
 use heiko_agents::event::Kind;
 use heiko_ui_plugin::agents::Hop;
 
-pub const KINDS: [Kind; 9] = [
+pub const KINDS: [Kind; 10] = [
     Kind::Schedule,
     Kind::Command,
     Kind::Poll,
@@ -11,6 +11,7 @@ pub const KINDS: [Kind; 9] = [
     Kind::Version,
     Kind::Answer,
     Kind::Scheduled,
+    Kind::Change,
 ];
 
 /// Read the text sent to the model independently of the host renderer.

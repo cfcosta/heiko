@@ -260,11 +260,6 @@ impl Host {
             return Ok(Opened::Existing(run));
         }
         let title = assignment.ready()?.to_owned();
-        control.admit_change(agent).await?;
-        anyhow::ensure!(
-            self.is_running(&inbox),
-            "Inbox closed before work could start"
-        );
         let model = self.conversation_choice(owner, None)?;
         let repo = self
             .catalog_state()
@@ -276,13 +271,28 @@ impl Host {
                 anyhow::anyhow!("Choose a repository granted in Agent settings")
             })?;
         let target = entering::Target::agent(self.identity(agent)?, Some(repo));
+        let issue = assignment.id.clone();
+        let opening = target.reserve(Some(assignment));
+        let watch = heiko_ui_plugin::agents::work::Checkout {
+            run: opening.session.id().clone(),
+            issue,
+            repository: repository.clone(),
+        };
+        control.admit_change(agent, watch).await?;
+        anyhow::ensure!(
+            self.is_running(&inbox)
+                && self
+                    .catalog_state()
+                    .list
+                    .repo_by_id(&repository)
+                    .is_some_and(|repo| repo.allows(agent)),
+            "Inbox or repository access changed before work could start"
+        );
         let mut prompt = Prompt::heiko(
             "Work on the local issue assigned to this checkout. Call issue_show with no id to read the request and acceptance criteria. Make and verify the change here, commit with the VCS tools, then report the result on the issue. Leave publication for review.",
         );
         prompt.request = Some(request);
-        let view = self
-            .start_session(prompt, &model, target, Some(assignment))
-            .await?;
+        let view = self.start_session(prompt, &model, opening).await?;
         Ok(Opened::Started(Box::new(view), title))
     }
 
@@ -339,7 +349,10 @@ impl Host {
 /// One receipt per owner and local issue, independent of display names
 /// and of the session that requested the work. UUIDv8 separates these
 /// structured keys from the UI's random request IDs.
-fn issue_request(agent: AgentId, issue: &IssueId) -> heiko_store::RequestId {
+pub(super) fn issue_request(
+    agent: AgentId,
+    issue: &IssueId,
+) -> heiko_store::RequestId {
     let label = format!("heiko/agent-change/{agent}/{}", issue.as_str());
     let hash = heiko_crdt::canonical::blake3_hash(label.as_bytes());
     uuid::Builder::from_custom_bytes(

@@ -20,6 +20,35 @@ pub struct StartChange {
     pub repository: RepoId,
 }
 
+/// A host-issued work session, watched until its first terminal outcome.
+/// This record is private to the agent who requested the checkout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checkout {
+    pub run: heiko_agent::tool::RunId,
+    pub issue: IssueId,
+    pub repository: RepoId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckoutStatus {
+    /// The first write is in flight or the checkout is still working.
+    Running,
+    /// The attempted start never committed, or the session was removed.
+    Absent,
+    Finished(CheckoutResult),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum CheckoutResult {
+    Completed { summary: String },
+    Failed,
+    Cancelled,
+    Interrupted,
+    Limit,
+}
+
 /// A client may act on one repository as it appeared in Agent settings.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RepositoryChoice {

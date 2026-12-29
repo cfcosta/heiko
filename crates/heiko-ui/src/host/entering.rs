@@ -15,7 +15,28 @@ pub(super) struct Target {
 
 enum Work {
     Direct(Option<Listed>),
-    Inbox(heiko_ui_plugin::host::RequestId),
+    Inbox(Option<heiko_ui_plugin::host::RequestId>),
+}
+
+/// Reserve the run identity before granting work. A failed admission opens
+/// neither a workspace nor a session in the store.
+pub(super) struct Reserved {
+    pub(super) target: Target,
+    pub(super) session: NewSession,
+    pub(super) assignment: Option<super::issues::OpeningIssue>,
+}
+
+impl Target {
+    pub(super) fn reserve(
+        self,
+        assignment: Option<super::issues::OpeningIssue>,
+    ) -> Reserved {
+        Reserved {
+            session: NewSession::owned(self.origin()),
+            target: self,
+            assignment,
+        }
+    }
 }
 
 pub(super) struct Built {
@@ -78,19 +99,20 @@ impl Target {
 
     pub(super) fn inbox(
         profile: Identity,
-        via: Option<heiko_ui_plugin::agents::Hop>,
-        request: heiko_ui_plugin::host::RequestId,
+        delivery: Option<&heiko_ui_plugin::Turn>,
     ) -> Self {
         Self {
             owner: SessionOwner::Agent {
-                actor: heiko_ui_plugin::agents::Actor {
-                    id: profile.id,
-                    via,
-                },
+                session: heiko_ui_plugin::agents::AgentSession::Inbox(
+                    heiko_ui_plugin::agents::Actor {
+                        id: profile.id,
+                        via: delivery.and_then(|turn| turn.actor.via),
+                    },
+                ),
                 name: profile.name,
                 purpose: profile.purpose,
             },
-            work: Work::Inbox(request),
+            work: Work::Inbox(delivery.map(|turn| turn.request)),
         }
     }
 
@@ -107,8 +129,10 @@ impl Target {
     ) -> heiko_ui_plugin::HostEntry {
         use heiko_ui_plugin::HostEntry;
         match self.work {
-            Work::Direct(_) => HostEntry::Activated(plan),
-            Work::Inbox(request) => HostEntry::Delivered { request, plan },
+            Work::Direct(_) | Work::Inbox(None) => HostEntry::Activated(plan),
+            Work::Inbox(Some(request)) => {
+                HostEntry::Delivered { request, plan }
+            }
         }
     }
 

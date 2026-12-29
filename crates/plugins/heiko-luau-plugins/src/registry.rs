@@ -1481,9 +1481,6 @@ impl Registry {
             error: None,
             interface: None,
         };
-        let agent = session.as_ref().is_some_and(|s| {
-            matches!(s.owner, heiko_ui_plugin::OwnerId::Agent(_))
-        });
         let loaded = {
             let state = self.0.state.read().expect("not poisoned");
             state
@@ -1491,7 +1488,10 @@ impl Registry {
                 .active()
                 .find(|active| {
                     let declared = &active.loaded.declaration;
-                    declared.name == plugin && declared.audience.includes(agent)
+                    declared.name == plugin
+                        && declared.audience.workspace(
+                            owner.unwrap_or(heiko_ui_plugin::OwnerId::Personal),
+                        )
                 })
                 .map(|active| active.loaded.clone())
         };

@@ -51,34 +51,49 @@ use crate::common::{
 };
 
 #[test]
-fn memory_context_is_only_offered_to_named_agents() {
+fn inbox_audience_limits_both_static_and_live_tool_discovery() {
     use heiko_agent::plugin::Plugin;
-    use heiko_luau_plugins::{built_in, names::MEMORY};
-    use heiko_ui_plugin::agents::{Actor, AgentId, SessionOwner};
+    use heiko_luau_plugins::{
+        built_in,
+        names::{AGENTS_TOOLS, MEMORY},
+    };
+    use heiko_ui_plugin::agents::{Actor, AgentId, AgentSession, SessionOwner};
 
-    let loaded =
-        block_on_io(load(MEMORY, built_in::files(MEMORY).unwrap())).unwrap();
-    let named = SessionOwner::Agent {
-        actor: Actor::direct(AgentId::allocate()),
+    let loaded = [MEMORY, AGENTS_TOOLS].map(|name| {
+        block_on_io(load(name, built_in::files(name).unwrap())).unwrap()
+    });
+    let id = AgentId::allocate();
+    let named = |session| SessionOwner::Agent {
+        session,
         name: "milo".to_owned().try_into().unwrap(),
         purpose: "Track customers".to_owned().try_into().unwrap(),
     };
-    for (owner, has_context) in [(SessionOwner::Personal, false), (named, true)]
-    {
+    for (owner, context, checkout) in [
+        (SessionOwner::Personal, false, false),
+        (named(AgentSession::Direct(id)), true, false),
+        (named(AgentSession::Inbox(Actor::direct(id))), true, true),
+    ] {
+        let active = loaded
+            .iter()
+            .filter(|p| p.declaration.audience.includes(&owner))
+            .map(|p| Active {
+                loaded: p.clone(),
+                settings: p.declaration.default_settings(),
+            })
+            .collect();
         let plugins = LuauPlugins::new(
-            vec![Active {
-                loaded: loaded.clone(),
-                settings: loaded.declaration.default_settings(),
-            }],
+            active,
             &heiko_ui_plugin::RunCtx::new(owner, "m"),
             Default::default(),
         );
         for tools in [plugins.tools(), plugins.tool_source().unwrap().tools()] {
-            assert!(tools.iter().any(|tool| tool.name() == "memory_note"));
-            assert_eq!(
-                tools.iter().any(|tool| tool.name() == "memory_context"),
-                has_context
-            );
+            let offers =
+                |name: &str| tools.iter().any(|tool| tool.name() == name);
+            assert!(offers("memory_note"));
+            assert_eq!(offers("memory_context"), context);
+            assert_eq!(offers("agent_peers"), context);
+            assert_eq!(offers("agent_repositories"), checkout);
+            assert_eq!(offers("agent_change"), checkout);
         }
     }
 }

@@ -99,7 +99,7 @@ impl heiko_ui_plugin::luau::LuauPackages for LuauPackageRuntime {
 struct RunVersions {
     registry: crate::registry::Registry,
     settings: LuauSettings,
-    agent: bool,
+    owner: heiko_ui_plugin::agents::SessionOwner,
 }
 
 #[async_trait::async_trait]
@@ -110,7 +110,7 @@ impl crate::agent::Versions for RunVersions {
             .await
             .into_iter()
             .filter(|active| {
-                active.loaded.declaration.audience.includes(self.agent)
+                active.loaded.declaration.audience.includes(&self.owner)
             })
             .map(|mut active| {
                 let name = &active.loaded.declaration.name;
@@ -161,7 +161,7 @@ impl HostHalf for LuauPluginsHost {
         let versions = RunVersions {
             registry: host.clone(),
             settings: settings.clone(),
-            agent: run.owner.actor().is_some(),
+            owner: run.owner.clone(),
         };
         let mut folders = host.folders(checkout);
         folders.workspace = workspace;

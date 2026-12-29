@@ -25,7 +25,13 @@ use heiko_ui_plugin::{
     ScopedHostCx,
     Turn,
     Waking,
-    agents::{AgentId, Directory, Identity, authored::Edition},
+    agents::{
+        AgentId,
+        Directory,
+        Identity,
+        authored::Edition,
+        work::{Checkout, CheckoutStatus},
+    },
 };
 use serde_json::{Value, json};
 use tokio::{sync::Mutex, task::JoinSet};
@@ -383,6 +389,7 @@ impl Agents {
             self.start_polls(name, live, due).await;
         }
         changed |= self.dispatch_work(name, now).await?;
+        changed |= self.collect_changes(name, now).await?;
         let queued = self.0.store.read(name, |kept| kept.queued() != 0).await?;
         let since = clock::midnight(self.0.clock.as_ref(), now);
         let old = self.usage(name, since);
@@ -438,7 +445,11 @@ impl Agents {
             .cloned()
     }
 
-    pub(crate) async fn admit_change(&self, id: AgentId) -> anyhow::Result<()> {
+    pub(crate) async fn admit_change(
+        &self,
+        id: AgentId,
+        work: Checkout,
+    ) -> anyhow::Result<()> {
         let now = self.0.clock.now();
         let since = clock::midnight(self.0.clock.as_ref(), now);
         let used = self
@@ -446,19 +457,89 @@ impl Agents {
             .await
             .count
             .map_err(anyhow::Error::msg)?;
-        let settings = self.0.roster.settings(id).context("Unknown agent")?;
         self.0
             .store
-            .read(id, |kept| {
+            .transact(id, |kept| {
+                let settings =
+                    self.0.roster.settings(id).context("Unknown agent")?;
                 anyhow::ensure!(!kept.paused(), "This agent is paused");
                 let allowance = kept.allowance(since, settings.daily_cap);
                 anyhow::ensure!(
                     used < allowance.limit(),
                     "This agent has reached today's limit"
                 );
+                if let Some(old) =
+                    kept.checkouts.iter().find(|c| c.run == work.run)
+                {
+                    anyhow::ensure!(
+                        old == &work,
+                        "Checkout assignment changed"
+                    );
+                } else {
+                    kept.checkouts.push(work);
+                }
                 Ok(())
             })
-            .await?
+            .await
+    }
+
+    /// Observe without holding the Inbox lock. Retire a watch and queue
+    /// its result together, even if delivery is paused or waiting to retry.
+    async fn collect_changes(
+        &self,
+        agent: AgentId,
+        now: i64,
+    ) -> anyhow::Result<bool> {
+        let snapshot = self.0.store.snapshot(agent).await?;
+        if snapshot.checkouts.is_empty() {
+            return Ok(false);
+        }
+        let Some(chats) = self.0.env.conversations() else {
+            return Ok(false);
+        };
+        let mut ended = Vec::new();
+        for work in &snapshot.checkouts {
+            match chats.checkout_status(agent, work).await {
+                Ok(CheckoutStatus::Running) => {}
+                Ok(CheckoutStatus::Absent) => ended.push((work, None)),
+                Ok(CheckoutStatus::Finished(result)) => {
+                    ended.push((work, Some(result)))
+                }
+                Err(error) => {
+                    eprintln!("{NAME}: {agent}: checkout status: {error:#}")
+                }
+            }
+        }
+        if ended.is_empty() {
+            return Ok(false);
+        }
+        self.0
+            .store
+            .commit(agent, |kept| {
+                for (work, result) in ended {
+                    let Some(index) =
+                        kept.checkouts.iter().position(|c| c == work)
+                    else {
+                        continue;
+                    };
+                    kept.checkouts.remove(index);
+                    if let Some(result) = result {
+                        kept.enqueue(Event {
+                            trigger: "change".into(),
+                            kind: Kind::Change,
+                            id: format!("change:{}", work.run.0),
+                            at: now,
+                            data: json!({
+                                "run": work.run, "issue": work.issue,
+                                "repository": work.repository, "result": result,
+                            }),
+                        });
+                    }
+                }
+                Ok(())
+            })
+            .await
+            .map(|(_, changed)| changed)
     }
 
     /// Cached totals are for display. Dispatch needs a fresh count.

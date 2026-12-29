@@ -20,7 +20,7 @@ use std::{
 use anyhow::Context;
 use heiko_ui_plugin::{
     Waking,
-    agents::{AgentId, authored::Edition},
+    agents::{AgentId, authored::Edition, work::Checkout},
     host::RequestId,
 };
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,9 @@ pub struct Kept {
     pub waiting: Vec<Event>,
     /// Until acknowledged, a delivery always targets the original chat.
     offered: Option<Box<Offer>>,
+    /// Each checkout waits here until its outcome joins the Inbox.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) checkouts: Vec<Checkout>,
     pub(crate) transfers: crate::agents::outbox::Transfers,
     pub(crate) cursors: crate::registry::Cursors,
     /// When each trigger last fired, by trigger.

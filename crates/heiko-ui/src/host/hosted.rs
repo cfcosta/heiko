@@ -556,12 +556,17 @@ impl Registered {
             ),
         };
         let mut parts = vec![identity.as_str()];
-        if self.checkout.is_some() {
+        if self.owner.is_inbox() {
+            parts.push("This is your Inbox. Ordinary file edits are private to this session.");
+        } else if self.checkout.is_some() {
             parts.push("You are working in the user's repository.");
             parts.extend(self.hosted.iter().filter_map(|(hosted, _)| {
                 hosted.plugin.checkout_instructions()
             }));
         } else {
+            if self.owner.actor().is_some() {
+                parts.push("This is a direct chat.");
+            }
             parts.push("Ordinary file edits are private to this session.");
         }
         if !external {

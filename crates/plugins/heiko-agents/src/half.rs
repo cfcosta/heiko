@@ -131,11 +131,12 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
     fn admit_change(
         &self,
         agent: crate::AgentId,
+        work: heiko_ui_plugin::agents::work::Checkout,
     ) -> heiko_ui_plugin::registry::HostFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
             self.upgrade()
                 .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?
-                .admit_change(agent)
+                .admit_change(agent, work)
                 .await
         })
     }

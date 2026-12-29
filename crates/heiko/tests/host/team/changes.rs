@@ -1,6 +1,11 @@
 //! Inbox work enters an independent, issue-linked checkout.
 use heiko_ai::message::Message;
-use heiko_ui_plugin::agents::work::RepositoryGrant;
+use heiko_ui_plugin::agents::work::{
+    Checkout,
+    CheckoutResult,
+    CheckoutStatus,
+    RepositoryGrant,
+};
 
 use super::*;
 
@@ -39,7 +44,7 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
         // The Inbox and the new checkout can finish in either order.
         .turn(|t| t.text("done"))
         .turn(|t| t.text("done"));
-    let (milo, inbox, change, issue) = {
+    let (milo, inbox, work) = {
         let (host, events) = reopen(data.path(), model.clone());
         let host = host
             .with_repository(REPO, jj_repo(fresh_checkout()))
@@ -81,7 +86,12 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
         channels.closed.cancel();
         drop(channels);
         host.detach();
-        (milo, inbox, change.id.clone(), issue.id)
+        let work = Checkout {
+            run: change.id.clone(),
+            issue: issue.id.try_into().unwrap(),
+            repository: repo.id.clone(),
+        };
+        (milo, inbox, work)
     };
     model.assert_exhausted();
     let model = ScriptedModel::new()
@@ -89,7 +99,7 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
             local repo = tools.agent_repositories({{}}).repositories[1]
             local started = tools.agent_change({{issue = "{}", repository = repo.id}})
             return "recovered " .. started.run
-        "#, issue.as_str())})))
+        "#, work.issue.as_str())})))
         .turn(|t|t.text("recovered"))
         .turn(|t|t.tool_call("codemode", json!({"code": r#"
             local assigned = tools.issue_show({}).issue
@@ -101,7 +111,30 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
         .turn(|t|t.tool_call("codemode", crate::common::vcs_commit("docs: write report")))
         .turn(|t|t.text("committed"));
     let (host, events) = reopen(data.path(), model.clone());
+    let other = register(&host, "atlas");
     let (host, channels) = host.drive(events);
+    let chats = host.conversations();
+    let status = |agent, watch: &Checkout| {
+        host.block_on(chats.checkout_status(agent, watch))
+    };
+    let completed = |summary: &str| {
+        CheckoutStatus::Finished(CheckoutResult::Completed {
+            summary: summary.to_owned(),
+        })
+    };
+    assert_eq!(status(milo, &work).unwrap(), completed("done"));
+    assert_eq!(status(other, &work).unwrap(), CheckoutStatus::Absent);
+    // A stale watch with a different run ID cannot collect the retry's result.
+    let stale = Checkout {
+        run: inbox.clone(),
+        ..work.clone()
+    };
+    assert_eq!(status(milo, &stale).unwrap(), CheckoutStatus::Absent);
+    let mut wrong_repo = work.clone();
+    wrong_repo.repository.0.push_str("-other");
+    assert!(status(milo, &wrong_repo).is_err());
+    assert!(model.requests().is_empty());
+    let change = work.run.clone();
     say(&host, milo, "Resume the report");
     wait_until_done(&host, &inbox);
     assert_tools_succeeded(&model, &format!("recovered {}", change.0));
@@ -114,12 +147,25 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
     .unwrap();
     wait_until_done(&host, &change);
     assert_tools_succeeded(&model, "Build report");
+    assert_eq!(status(milo, &work).unwrap(), completed("committed"));
     let dir = host.block_on(host.workspace(&change)).unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.join("report.txt")).unwrap(),
         "x\n"
     );
     model.assert_exhausted();
+    // Hold a new turn open until the host has reported its active state.
+    let _pending = model
+        .turn(|t| t.delay(std::time::Duration::from_secs(30)).text("late"));
+    host.block_on(host.resume(&change, "Check again", &ModelChoice::default()))
+        .unwrap();
+    assert_eq!(status(milo, &work).unwrap(), CheckoutStatus::Running);
+    host.cancel(&change);
+    wait_until_done(&host, &change);
+    assert_eq!(
+        status(milo, &work).unwrap(),
+        CheckoutStatus::Finished(CheckoutResult::Cancelled),
+    );
     channels.closed.cancel();
     drop(channels);
     host.detach();

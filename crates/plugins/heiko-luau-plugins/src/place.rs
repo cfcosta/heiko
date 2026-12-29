@@ -53,6 +53,7 @@ pub struct Session {
 #[serde(untagged)]
 pub enum Activity {
     Turn {
+        inbox: bool,
         model: String,
         external: bool,
         turn: u32,
@@ -105,7 +106,9 @@ impl Chat {
     pub(crate) fn place(&self) -> Place {
         match &self.owner {
             SessionOwner::Personal => Place::Workspace(OwnerId::Personal),
-            SessionOwner::Agent { actor, .. } => Place::Agent(*actor),
+            SessionOwner::Agent { session, .. } => {
+                Place::Agent(session.actor())
+            }
         }
     }
 
@@ -124,6 +127,7 @@ impl Chat {
                 id: id.clone(),
                 checkout: self.checkout.clone(),
                 activity: Activity::Turn {
+                    inbox: self.owner.is_inbox(),
                     model: self.model.clone(),
                     turn,
                     external: self.external,

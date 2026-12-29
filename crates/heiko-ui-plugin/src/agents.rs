@@ -24,6 +24,23 @@ use serde_json::Value;
 
 use crate::{AgentName, registry::HostFuture};
 
+/// Only a registered Inbox can receive an event from another agent or
+/// request a checkout. Direct chats and checkouts have no delivery hop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentSession {
+    Direct(AgentId),
+    Inbox(Actor),
+}
+
+impl AgentSession {
+    pub fn actor(self) -> Actor {
+        match self {
+            Self::Direct(id) => Actor::direct(id),
+            Self::Inbox(actor) => actor,
+        }
+    }
+}
+
 /// The host resolves a roster entry before constructing a session. Every
 /// built-in sees the same principal, even when its services are filtered.
 /// Grants such as MCP connections are issued separately.
@@ -31,7 +48,7 @@ use crate::{AgentName, registry::HostFuture};
 pub enum SessionOwner {
     Personal,
     Agent {
-        actor: Actor,
+        session: AgentSession,
         name: AgentName,
         purpose: Purpose,
     },
@@ -41,7 +58,7 @@ impl SessionOwner {
     pub fn id(&self) -> crate::OwnerId {
         match self {
             Self::Personal => crate::OwnerId::Personal,
-            Self::Agent { actor, .. } => actor.id.scope(),
+            Self::Agent { session, .. } => session.actor().id.scope(),
         }
     }
 
@@ -51,10 +68,20 @@ impl SessionOwner {
             Self::Agent { name, .. } => name.as_str(),
         }
     }
+    pub fn is_inbox(&self) -> bool {
+        matches!(
+            self,
+            Self::Agent {
+                session: AgentSession::Inbox(_),
+                ..
+            }
+        )
+    }
+
     pub fn actor(&self) -> Option<Actor> {
         match self {
             Self::Personal => None,
-            Self::Agent { actor, .. } => Some(*actor),
+            Self::Agent { session, .. } => Some(session.actor()),
         }
     }
 }
@@ -62,7 +89,7 @@ impl SessionOwner {
 impl From<Identity> for SessionOwner {
     fn from(profile: Identity) -> Self {
         Self::Agent {
-            actor: Actor::direct(profile.id),
+            session: AgentSession::Direct(profile.id),
             name: profile.name,
             purpose: profile.purpose,
         }
@@ -138,6 +165,7 @@ pub trait AgentsControl: Send + Sync {
     fn admit_change(
         &self,
         _agent: AgentId,
+        _work: work::Checkout,
     ) -> HostFuture<'_, anyhow::Result<()>> {
         Box::pin(async { anyhow::bail!("Checkout work is unavailable") })
     }

@@ -215,8 +215,12 @@ pub struct ToolSpec {
 
 impl ToolSpec {
     /// Check both when listing tools and when resolving a live call.
-    pub fn offered(&self, settings: &Value, agent: bool) -> bool {
-        self.audience.includes(agent)
+    pub fn offered(
+        &self,
+        settings: &Value,
+        owner: &crate::agents::SessionOwner,
+    ) -> bool {
+        self.audience.includes(owner)
             && self
                 .when
                 .as_ref()
@@ -494,14 +498,21 @@ pub enum Audience {
     All,
     Interactive,
     Agent,
+    Inbox,
 }
 
 impl Audience {
-    pub fn includes(self, agent: bool) -> bool {
+    pub fn includes(self, owner: &crate::agents::SessionOwner) -> bool {
+        self.workspace(owner.id()) || self == Self::Inbox && owner.is_inbox()
+    }
+
+    /// A page action has a workspace owner, never an Inbox turn.
+    pub fn workspace(self, owner: crate::OwnerId) -> bool {
         match self {
             Self::All => true,
-            Self::Interactive => !agent,
-            Self::Agent => agent,
+            Self::Interactive => owner == crate::OwnerId::Personal,
+            Self::Agent => matches!(owner, crate::OwnerId::Agent(_)),
+            Self::Inbox => false,
         }
     }
 

@@ -38,9 +38,10 @@ return heiko.plugin({
 	start = function(_, _, env)
 		local work = if heiko.values.opt(env.run.checkout)
 			then "Work in this checkout. Read your assigned issue with tools.issue_show({}) and report results on it."
-			else "Only your Inbox can start a requested code change. Reuse a ready issue with no runs or file one with issue_create. "
+			elseif env.run.inbox then "For a requested code change reuse a ready issue with no runs or file one with issue_create. "
 				.. "Never use issue_open in the Inbox. Match the requested repository in agent_repositories before calling agent_change. "
-				.. "In a direct chat, ask the person to send the request to your Inbox."
+				.. "When a change event arrives, read the issue, check its result and report back to the person or requesting teammate."
+			else "For a new code change, ask the person to send the request to your Inbox."
 		return heiko.start({ instructions = [[
 Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-agents for triggers, delegation and repository work.
 - Find draft app IDs with tools.workspace_list({}).apps. Read copied apps with tools.workspace_read({app=id}) and your program with tools.workspace_read({}).
@@ -171,6 +172,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 		},
 
 		agent_repositories = {
+			audience = "inbox",
 			kind = "look",
 			description = "Inbox only. List repositories the person granted you. Use the returned ID with agent_change.",
 			parameters = author.empty,
@@ -189,6 +191,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 		},
 
 		agent_change = {
+			audience = "inbox",
 			kind = "change",
 			description = "Inbox only. Start one checkout for a ready, unblocked local issue with no runs. File new work with issue_create. "
 				.. "Retry the same issue and repository to recover its run ID. No shell or push. Follow results with issue_show.",

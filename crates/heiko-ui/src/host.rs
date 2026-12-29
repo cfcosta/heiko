@@ -1029,7 +1029,7 @@ impl Host {
             Some(issue) => Some(self.open_issue(*owner, issue).await?),
             None => None,
         };
-        self.start_session(prompt.into(), choice, target, assignment)
+        self.start_session(prompt.into(), choice, target.reserve(assignment))
             .await
     }
 
@@ -1048,10 +1048,16 @@ impl Host {
 
     /// Reopen the exact resources recorded for this session. A missing
     /// checkout must never turn a checkout session into a directory.
-    fn reopen(
+    async fn reopen(
         &self,
+        run: &RunId,
         origin: &SessionOrigin,
     ) -> anyhow::Result<entering::Target> {
+        if let Some(id) = origin.inbox()
+            && self.agent_control()?.inbox(id).await?.as_ref() == Some(run)
+        {
+            return Ok(entering::Target::inbox(self.identity(id)?, None));
+        }
         let checkout = origin
             .checkout
             .as_ref()
@@ -1087,13 +1093,16 @@ impl Host {
         &self,
         prompt: Prompt,
         choice: &ModelChoice,
-        target: entering::Target,
-        assignment: Option<issues::OpeningIssue>,
+        opening: entering::Reserved,
     ) -> anyhow::Result<RunView> {
+        let entering::Reserved {
+            target,
+            session,
+            assignment,
+        } = opening;
         let issue = assignment.as_ref().map(|claim| claim.id.clone());
         uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
         let choice = &self.models().fit(choice.clone());
-        let session = NewSession::owned(target.origin());
         let built = self
             .agent_for_run(choice, &target, session.id(), issue)
             .await?;
@@ -1132,13 +1141,11 @@ impl Host {
         uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
         let claim = self.claim_open(run).await?;
         let record = HostRecord::load(&self.store, &run.0).await?;
-        let target = self.reopen(&record.origin)?;
+        let target = self.reopen(run, &record.origin).await?;
         // Full chat and paired clients may send a personal composer choice.
         // Only the agent's saved Inbox follows its current settings.
         let assigned;
-        let choice = if let Some(id) = record.origin.inbox()
-            && self.agent_control()?.inbox(id).await?.as_ref() == Some(run)
-        {
+        let choice = if target.owner.is_inbox() {
             assigned =
                 self.conversation_choice(record.origin.owner, Some(run))?;
             &assigned
@@ -1168,7 +1175,7 @@ impl Host {
         turn: heiko_ui_plugin::Turn,
     ) -> anyhow::Result<heiko_ui_plugin::Waking> {
         use heiko_ui_plugin::Waking;
-        let run = RunId(turn.run.into());
+        let run = RunId(turn.run.as_str().into());
         self.settle(&run).await;
         let Some(claim) = self.try_claim(&run) else {
             return Ok(Waking::Busy);
@@ -1183,11 +1190,8 @@ impl Host {
         if stored_ending(&row)?.is_some() {
             return Ok(Waking::Gone);
         }
-        let target = entering::Target::inbox(
-            self.identity(turn.actor.id)?,
-            turn.actor.via,
-            turn.request,
-        );
+        let target =
+            entering::Target::inbox(self.identity(turn.actor.id)?, Some(&turn));
         let choice = ModelChoice::new(turn.model, Effort::Exact(turn.effort));
         self.activate(
             claim,
