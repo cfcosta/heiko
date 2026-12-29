@@ -1,0 +1,48 @@
+---
+name: heiko-apps
+description: Build an interactive app for a named Heiko agent, add a view or action, edit its records, or restore an earlier version. Use when someone wants a tool they can keep using inside the agent’s workspace.
+---
+
+# Build an app for your workspace
+
+Start with the task the person wants to do again. Use their words for the page, fields, and actions. For a single reminder, use a schedule. For work that belongs to a teammate, send a local issue. An app is useful when the person needs to revisit records and interact with them.
+
+## Look before publishing
+
+Call `tools.app_list({})` in Codemode. If an app already covers the task, call `tools.app_read({app = id})`. Keep the existing data and write a test for the requested change. The returned `files` map contains the whole program and tests.
+
+For a new app, call `tools.app_guide({})`. It gives the current interface, limits, and a tested example. Adapt its files in memory before publishing. This is how to install the example when the person actually wants a notebook.
+
+```luau
+local starter = tools.app_guide({}).example
+local installed = tools.app_publish(starter)
+return { title = installed.view.title, pages = #installed.view.pages }
+```
+
+An app needs no repository. Its short lowercase id stays fixed. The title in its view becomes a link in the agent’s workspace.
+
+## Write the program
+
+The host starts fresh Luau for every call. Keep records in the returned data. All pages see the same records.
+
+- `init(ctx)` returns the initial data once. Use `array({})` for an empty list. Start with the person’s records or an empty workspace.
+- `view(data, ctx)` returns a title and pages. Each page has a title and a body built with `require("heiko").ui`. Put `daily = true` on the view when the result depends on `ctx.today`, the local date in YYYY-MM-DD format.
+- `update(data, action, args, fields, ctx)` handles one button. Return the new data. Give records stable ids. Parse edits into a complete record before replacing the old one. Use `error("Enter a valid date", 0)` for a problem the person can fix.
+
+Use `ui.input(id, { initial = value })` for an editable record. Untouched fields retain that value. Edit buffers stay in the window until a successful action. Use `keep = true` only for a draft that should survive a successful action.
+
+Keep secrets and private fields out of views and button arguments. An app has no ambient access to tools, accounts, files, or network services. Perform outside work as the agent using granted tools.
+
+## Test and release
+
+Place tests in `tests/<name>.luau`. Require the app with `require("app")` and use `require("heiko").test`. Exercise a real change and an invalid edit. Include an existing record when testing a replacement.
+
+Publish the complete file set. For an edit, pass `base = current.app.target.version`. A failure leaves the current program and records in place. If someone edited a record in the meantime, read the latest version and reapply your change.
+
+`tools.app_press` takes the current target and one-based page and button numbers. Count buttons in reading order, including table cells. Use the returned target for the next press. A press changes real records. Use the package tests for experiments.
+
+Restore the previous program with `tools.app_revert(current.app.target)`. It must still render the current records. Tell the person what changed and where to use it.
+
+## Worked example
+
+The `examples/customers` folder contains a complete customer list, sales pipeline, and daily follow-ups. The Codemode script in `try/customers.luau` exercises the same actions a person can press. It expects a fresh workspace and a `source` table holding the app id and file map.

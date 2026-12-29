@@ -1577,6 +1577,30 @@ fn the_agent_or_the_person_cancels_what_it_scheduled() {
 /// Calls the agent `greet`'s Luau tool `name` (`plugins/heiko-agents-tools`)
 /// against `f.agents` through a real `Agent` loop and the `cmd.agents.*` bridge.
 fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
+    call_as(f, "greet", name, args).map(|output| output.text_content())
+}
+
+fn script<T: serde::de::DeserializeOwned>(
+    f: &Fixture,
+    owner: &str,
+    code: &str,
+) -> T {
+    use heiko_ai::message::InputBlock;
+    let output = call_as(f, owner, "codemode", json!({"code":code})).unwrap();
+    // Codemode emits a timing header followed by the script's return value.
+    let [_, InputBlock::Text(item)] = output.content.as_slice() else {
+        panic!("Expected one result, got {}", output.text_content())
+    };
+    serde_json::from_str(&item.text)
+        .unwrap_or_else(|e| panic!("{e}: {}", output.text_content()))
+}
+
+fn call_as(
+    f: &Fixture,
+    owner: &str,
+    name: &str,
+    args: Value,
+) -> Result<Arc<heiko_agent::tool::ToolOutput>, String> {
     use futures_util::StreamExt;
     use heiko_agent::{agent::Agent, event::RunEvent};
     use heiko_luau_plugins::{
@@ -1611,7 +1635,7 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
     let plugin = LuauPlugins::new(
         vec![active],
         &heiko_ui_plugin::RunCtx::new(
-            f.agents.identity("greet").unwrap().into(),
+            f.agents.identity(owner).unwrap().into(),
             "test",
         ),
         heiko_luau_plugins::agent::Bindings {
@@ -1626,7 +1650,10 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
     let model = ScriptedModel::new()
         .turn(move |t| t.tool_call(&tool_name, args))
         .turn(|t| t.text("done"));
-    let agent = Agent::new(model).plugin(plugin);
+    let mut agent = Agent::new(model).plugin(plugin);
+    if name == "codemode" {
+        agent = agent.plugin(heiko_codemode::Codemode::default());
+    }
     block_on_io(async move {
         let store = heiko_store_sqlite::memory().await.unwrap();
         let mut run = agent.start("run", &store);
@@ -1635,13 +1662,16 @@ fn call(f: &Fixture, name: &str, args: Value) -> Result<String, String> {
             let mut events = run.events();
             while let Some(event) = events.next().await {
                 if let RunEvent::ToolEnd {
-                    output, is_error, ..
+                    parent: None,
+                    output,
+                    is_error,
+                    ..
                 } = event
                 {
                     result = Some(if is_error {
                         Err(output.text_content())
                     } else {
-                        Ok(output.text_content())
+                        Ok(output)
                     });
                 }
             }
@@ -2393,4 +2423,72 @@ return {
     assert_ne!(first.target, next.target);
     assert_eq!(first.installation, next.installation);
     assert!(f.turns().is_empty());
+}
+
+#[test]
+fn codemode_can_publish_edit_and_restore_a_working_app_from_its_guide() {
+    let f = Fixture::with(QUIET);
+    let script = r#"
+local example = tools.app_guide({}).example
+assert(#tools.app_list({}) == 0)
+local app = tools.app_publish(example)
+local saved = tools.app_press({target=app.target, page=1, button=1, fields={note="Call Ana"}})
+local live = tools.app_read({app=app.target.app})
+assert(live.data.notes[1] == "Call Ana")
+local files = live.files
+files["src/app.luau"] = files["src/app.luau"]:gsub("Notes", "Calls")
+local edited = tools.app_publish({app=example.app, base=saved.target.version, files=files})
+assert(edited.view.title == "Calls")
+local restored = tools.app_revert(edited.target)
+return {title=restored.view.title, count=#tools.app_read({app=example.app}).data.notes}
+"#;
+    let result: Value = self::script(&f, "greet", script);
+    assert_eq!(result, json!({"title":"Notes","count":1}));
+}
+
+#[test]
+fn a_new_agent_can_build_and_use_every_example_from_the_apps_skill() {
+    use heiko_luau_plugins::packages;
+    let root = packages::find()
+        .unwrap()
+        .join("heiko-skills/skills/heiko-apps");
+    let examples = std::fs::read_dir(root.join(packages::EXAMPLES)).unwrap();
+    let mut count = 0;
+    for entry in examples {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        let package = packages::example_from(&root, &name).unwrap();
+        let files: BTreeMap<_, _> = package.files.into_iter().collect();
+        let workflow = std::fs::read_to_string(
+            root.join("try").join(format!("{name}.luau")),
+        )
+        .unwrap();
+        let source = json!({"app":name,"files":files}).to_string();
+        let code = format!(
+            "local source = json.decode({})\n{workflow}",
+            json!(source)
+        );
+        let f = Fixture::with(QUIET);
+        let agent = block_on_io(f.agents.roster().create(
+            "author".to_owned().try_into().unwrap(),
+            "Organize my work".to_owned().try_into().unwrap(),
+            [].into(),
+            Settings::default(),
+        ))
+        .unwrap();
+        let target: heiko_agents::apps::Target =
+            script(&f, agent.name.as_str(), &code);
+        let after = block_on_io(f.restarted().overview());
+        let author = after.owner(agent.id.scope()).unwrap();
+        assert_eq!(author.apps.len(), 1);
+        assert_eq!(author.apps[0].target, target);
+        assert!(
+            after
+                .agents
+                .iter()
+                .filter(|a| a.id != agent.id)
+                .all(|a| a.apps.is_empty())
+        );
+        count += 1;
+    }
+    assert_ne!(count, 0);
 }

@@ -1,0 +1,60 @@
+local t = require("heiko").test
+local app = require("app")
+local contacts = require("contacts")
+
+local today = { today = "2026-10-12" }
+local fields = { company = "Orbit", contact = "Lea", note = "Send the proposal", date = today.today, value = "18400.50" }
+
+local function add(data, values)
+	app.update(data, "new", {}, {})
+	return app.update(data, "save", {}, values)
+end
+
+t.case("one deal moves across three views without copying a customer", function()
+	local data = add(app.init(), fields)
+	local rows, stages, due, open = contacts.query(data, today.today)
+	t.equal(#rows, 1)
+	t.equal(stages.Lead.total, 1840050)
+	t.equal(contacts.money(open), "$18,400.50")
+	t.equal(due[1].company, "Orbit")
+	app.update(data, "move", { id = 1, stage = "Won" }, {})
+	app.update(data, "done", { id = 1 }, {})
+	local all, board, later, remaining = contacts.query(data, today.today)
+	t.equal(all[1].stage, "Won")
+	t.equal(#board.Won.entries, 1)
+	t.equal(remaining, 0)
+	t.equal(#later, 0)
+end)
+
+t.case("dates are inclusive and invalid edits never replace the old record", function()
+	local data = add(app.init(), fields)
+	local _, _, earlier = contacts.query(data, "2026-10-11")
+	t.equal(#earlier, 0)
+	app.update(data, "edit", { id = 1, page = "Customers" }, {})
+	for key, value in { date = "2026-02-29", value = "-100", company = "   " } do
+		local invalid = table.clone(fields)
+		invalid[key] = value
+		t.equal(pcall(app.update, data, "save", {}, invalid), false)
+	end
+	t.equal(data.records[1].date, today.today)
+	t.equal(data.records[1].value, 1840050)
+end)
+
+t.case("search and removal address stable ids across pages", function()
+	local data = app.init()
+	for i = 1, 20 do
+		local values = table.clone(fields)
+		values.company = "Customer " .. i
+		add(data, values)
+	end
+	app.update(data, "find", {}, { query = "customer 12" })
+	local rows = contacts.query(data, today.today)
+	t.equal(#rows, 1)
+	app.update(data, "edit", { page = "Customers", id = rows[1].id }, {})
+	app.update(data, "confirm", {}, {})
+	app.update(data, "remove", {}, {})
+	t.equal(#data.records, 19)
+	t.equal(contacts.find(data, 13).company, "Customer 13")
+	local view = app.view(data, today)
+	t.equal(#view.pages, 3)
+end)

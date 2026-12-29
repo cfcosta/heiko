@@ -3299,6 +3299,7 @@ dependencies = [
  "heiko-ai",
  "heiko-artifacts",
  "heiko-clock",
+ "heiko-codemode",
  "heiko-luau-plugins",
  "heiko-net",
  "heiko-store-sqlite",
