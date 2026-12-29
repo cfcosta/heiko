@@ -38,6 +38,13 @@ const TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 /// so its base64 joins the next range's whole.
 const RANGE: u32 = 65_535;
 
+/// A saved procedure changes the workspace picker as soon as it is written.
+#[derive(Clone, Copy)]
+pub enum Change {
+    PrivateSkill,
+    Other,
+}
+
 /// What a plugin's tools reach of the files: its folders, and its blobs
 /// in the run's repository.
 pub struct Files {
@@ -57,7 +64,7 @@ pub struct Files {
     #[cfg(unix)]
     private: Option<private::Mount>,
     /// Notified when a plugin mutates files under `uses.writes`.
-    changed: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    changed: Option<std::sync::Arc<dyn Fn(Change) + Send + Sync>>,
 }
 
 /// Shared host inputs for constructing a plugin's [`Files`] capability from
@@ -70,7 +77,7 @@ pub struct Folders {
     pub home: Option<PathBuf>,
     pub data: Option<PathBuf>,
     pub repository: Option<PathBuf>,
-    pub changed: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    pub changed: Option<std::sync::Arc<dyn Fn(Change) + Send + Sync>>,
 }
 
 impl Files {
@@ -140,15 +147,15 @@ impl Files {
     /// creation succeeds so host caches (`owner_data`, `app_views`) stay fresh.
     pub fn with_changed(
         mut self,
-        changed: std::sync::Arc<dyn Fn() + Send + Sync>,
+        changed: std::sync::Arc<dyn Fn(Change) + Send + Sync>,
     ) -> Self {
         self.changed = Some(changed);
         self
     }
 
-    fn note_changed(&self) {
+    fn note_changed(&self, change: Change) {
         if let Some(changed) = &self.changed {
-            changed();
+            changed(change);
         }
     }
 
@@ -229,7 +236,11 @@ impl Files {
         {
             let value = mount.call(name, relative, args).await?;
             if name == "files_write" {
-                self.note_changed();
+                self.note_changed(if mount.root().0 == crate::SKILLS {
+                    Change::PrivateSkill
+                } else {
+                    Change::Other
+                });
             }
             return Ok(ToolReply::success(value));
         }
@@ -252,13 +263,13 @@ impl Files {
                     .ok_or("`files_write` needs its `text`, a string")?;
                 let path = self.writable(input).await?;
                 write(input, &path, text).await?;
-                self.note_changed();
+                self.note_changed(Change::Other);
                 return Ok(ToolReply::success(Value::Null));
             }
             "files_remove" => {
                 let path = self.writable(input).await?;
                 remove(input, &path).await?;
-                self.note_changed();
+                self.note_changed(Change::Other);
                 return Ok(ToolReply::success(Value::Null));
             }
             "files_rename" => {
@@ -268,7 +279,7 @@ impl Files {
                 let from = self.writable(input).await?;
                 let target = self.writable(to).await?;
                 rename(input, &from, &target).await?;
-                self.note_changed();
+                self.note_changed(Change::Other);
                 return Ok(ToolReply::success(Value::Null));
             }
             // A kept blob, out to a file of its own: at `path`, or beside
@@ -281,7 +292,7 @@ impl Files {
                     .ok_or("this hook keeps no blobs: it is in no workspace")?;
                 let path = self.writable(input).await?;
                 let saved = save(input, dir, &args["blob"], &path).await?;
-                self.note_changed();
+                self.note_changed(Change::Other);
                 return Ok(ToolReply::success(json!(
                     saved.display().to_string()
                 )));
@@ -291,7 +302,7 @@ impl Files {
                 tokio::fs::create_dir_all(&path)
                     .await
                     .map_err(|error| format!("Cannot make {input}: {error}"))?;
-                self.note_changed();
+                self.note_changed(Change::Other);
                 return Ok(ToolReply::success(Value::Null));
             }
             _ => {}

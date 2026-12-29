@@ -467,11 +467,16 @@ impl Registry {
 
     /// Callback that invalidates cached `owner_data` and `app_views` whenever a
     /// plugin mutates files under `uses.writes`.
-    pub fn files_changed(&self) -> Arc<dyn Fn() + Send + Sync> {
+    pub fn files_changed(
+        &self,
+    ) -> Arc<dyn Fn(crate::files::Change) + Send + Sync> {
         let weak = Arc::downgrade(&self.0);
-        Arc::new(move || {
+        Arc::new(move |change| {
             if let Some(shared) = weak.upgrade() {
                 shared.state.write().expect("not poisoned").invalidate();
+                if matches!(change, crate::files::Change::PrivateSkill) {
+                    (shared.refresh)();
+                }
             }
         })
     }
@@ -2111,6 +2116,54 @@ mod tests {
         assert!(registry.slot(&id, "other").now_or_never().is_some());
         drop(target);
         assert!(starting.now_or_never().is_some());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn only_a_successful_private_skill_save_requests_a_catalog_refresh() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use heiko_ui_plugin::agents::AgentId;
+        use serde_json::json;
+
+        let home = tempfile::tempdir().unwrap();
+        let pushes = Arc::new(AtomicUsize::new(0));
+        let count = pushes.clone();
+        let registry = Registry::at(
+            home.path().join("plugins"),
+            home.path().join("disabled.json"),
+            move || {
+                count.fetch_add(1, Ordering::SeqCst);
+            },
+            Default::default(),
+        );
+        let owner = AgentId::allocate().scope();
+        let writer = |name, root: &str| {
+            let mut declaration = crate::Declaration::named(name);
+            declaration.uses.files.push(root.into());
+            declaration.uses.writes.push(root.into());
+            registry
+                .files_for(&declaration, Some(owner))
+                .unwrap()
+                .with_agent_home(&declaration, home.path().to_owned(), true)
+        };
+        let notes = writer(crate::names::MEMORY, "agent-memory");
+        let context =
+            json!({"path":"/home/agent/memory/context.md","text":"note"});
+        notes.call("files_read", &context).await.unwrap();
+        notes.call("files_write", &context).await.unwrap();
+        let skills = writer(crate::names::AGENTS_TOOLS, crate::SKILLS);
+        let invalid =
+            json!({"path":"/home/agent/skills/x/other.md","text":"invalid"});
+        assert!(skills.call("files_write", &invalid).await.is_err());
+        assert_eq!(pushes.load(Ordering::SeqCst), 0);
+
+        let cached = registry.owner_data(owner).await;
+        let skill =
+            json!({"path":"/home/agent/skills/x/SKILL.md","text":"procedure"});
+        skills.call("files_write", &skill).await.unwrap();
+        assert_eq!(pushes.load(Ordering::SeqCst), 1);
+        assert!(!Arc::ptr_eq(&cached, &registry.owner_data(owner).await));
     }
 
     #[tokio::test]

@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_client::bridge::PluginDetailsCommand as C;
 use heiko_ui_plugin::{
-    ENTRY,
     SCOPE,
     Scope,
     luau::{
@@ -21,7 +20,7 @@ use crate::{
     shell::luau_root::{
         plugin_helpers as ph,
         ui_state::{
-            nav::MANAGER_PAGE,
+            nav::{MANAGER_PAGE, package_params},
             plugin_details::{self as pd, Selection},
         },
     },
@@ -38,8 +37,7 @@ pub(super) fn apply(cx: &mut DispatchCx<'_>, command: C) {
                 let entries = catalog.packages();
                 let entry =
                     entries.iter().find(|e| pd::entry_id(catalog, e) == id)?;
-                let mut params =
-                    BTreeMap::from([(ENTRY.to_owned(), entry.name.clone())]);
+                let mut params = package_params(entry, ws.owner);
                 if entries
                     .iter()
                     .filter(|e| e.name == entry.name)

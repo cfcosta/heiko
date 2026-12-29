@@ -800,7 +800,7 @@ fn capture_phone_navigation(
     }
 }
 
-use heiko_ui_plugin::luau::catalog::{Entry, EntryState};
+use heiko_ui_plugin::luau::catalog::{Entry, EntryState, PackageSource};
 use heiko_ui_state::catalog::Catalog;
 
 pub(in crate::shell::luau_root) struct DirectoryPackage<'a> {
@@ -835,8 +835,28 @@ impl DirectoryPackage<'_> {
     }
 }
 
+/// Built-ins with both a personal app page and an owner library must
+/// open the same page from Plugins as from the workspace's sidebar.
+pub(in crate::shell::luau_root) fn package_params(
+    entry: &Entry,
+    owner: OwnerId,
+) -> BTreeMap<String, String> {
+    let mut params = BTreeMap::from([(ENTRY.to_owned(), entry.name.clone())]);
+    if owner.agent().is_some()
+        && entry.source() == PackageSource::BuiltIn
+        && let Some(declared) = entry.declaration()
+        && declared.hooks.page
+        && let Some(nav) = &declared.owner_nav
+    {
+        params.insert("owner".into(), owner.to_string());
+        params.insert("page".into(), nav.page.clone());
+    }
+    params
+}
+
 fn directory_packages(
     catalog: &Catalog,
+    owner: OwnerId,
 ) -> impl Iterator<Item = DirectoryPackage<'_>> {
     let packages = catalog.packages();
     let built_in = catalog
@@ -858,7 +878,7 @@ fn directory_packages(
                     params: Default::default(),
                 }),
         });
-    built_in.chain(packages.iter().map(|entry| DirectoryPackage {
+    built_in.chain(packages.iter().map(move |entry| DirectoryPackage {
         name: &entry.name,
         summary: &entry.description,
         group: None,
@@ -871,7 +891,7 @@ fn directory_packages(
         route: Some(Route::Plugin {
             plugin: MANAGER.to_owned(),
             page: MANAGER_PAGE.to_owned(),
-            params: BTreeMap::from([(ENTRY.to_owned(), entry.name.clone())]),
+            params: package_params(entry, owner),
         }),
     }))
 }
@@ -886,7 +906,8 @@ pub(in crate::shell::luau_root) fn directory_target<T>(
         return None;
     }
     let catalog = &workspace.synced.catalog;
-    let package = directory_packages(catalog).find(|p| p.id() == id)?;
+    let package =
+        directory_packages(catalog, workspace.owner).find(|p| p.id() == id)?;
     if package.revision(id, catalog) != revision {
         return None;
     }
@@ -970,7 +991,8 @@ fn capture_plugin_directory(
             );
         };
 
-    let packages: Vec<_> = directory_packages(catalog).collect();
+    let packages: Vec<_> =
+        directory_packages(catalog, workspace.owner).collect();
     let show_groups = packages.iter().any(|p| p.group.is_some())
         || packages.iter().any(|p| p.entry.is_some())
             && packages.iter().any(|p| p.entry.is_none());
@@ -1112,6 +1134,43 @@ mod tests {
         );
         state.select_owner(OwnerId::Personal);
         state
+    }
+
+    #[test]
+    fn skills_directory_follows_the_workspace_and_leaves_forks_alone() {
+        use heiko_ui_plugin::luau::catalog::{Declaration, Nav, PluginOrigin};
+        let mut declaration = Declaration::named("heiko-skills");
+        declaration.hooks.page = true;
+        declaration.owner_nav = Some(Nav {
+            label: "Skills".into(),
+            icon: "skill".into(),
+            page: "library".into(),
+        });
+        let package = |overridden| Entry {
+            name: declaration.name.clone(),
+            description: String::new(),
+            version: String::new(),
+            state: EntryState::Active {
+                declaration: declaration.clone().into(),
+                app: None,
+                origin: PluginOrigin::BuiltIn {
+                    setup: None,
+                    overridden,
+                },
+            },
+            tests: vec![],
+        };
+        let agent = heiko_ui_plugin::agents::AgentId::allocate().scope();
+        let personal =
+            BTreeMap::from([(ENTRY.to_owned(), "heiko-skills".to_owned())]);
+        assert_eq!(
+            package_params(&package(false), OwnerId::Personal),
+            personal
+        );
+        assert_eq!(package_params(&package(true), agent), personal);
+        let library = package_params(&package(false), agent);
+        assert_eq!(library["owner"], agent.to_string());
+        assert_eq!(library["page"], "library");
     }
 
     #[test]
