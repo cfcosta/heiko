@@ -46,6 +46,22 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Only events produced by a declared rule update its last-run time.
+    pub(crate) fn records_trigger(self) -> bool {
+        match self {
+            Self::Schedule
+            | Self::Command
+            | Self::Poll
+            | Self::Stream
+            | Self::Mcp
+            | Self::Message(_) => true,
+            Self::Version
+            | Self::Answer
+            | Self::Scheduled
+            | Self::Change(_) => false,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Kind::Schedule => "schedule",

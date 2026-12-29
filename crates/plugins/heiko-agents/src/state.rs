@@ -437,7 +437,10 @@ pub(crate) enum Ready {
 impl Kept {
     pub(crate) fn enqueue(&mut self, event: Event) {
         let duplicate = |other: &Event| {
-            other.trigger == event.trigger && other.id == event.id
+            std::mem::discriminant(&other.kind)
+                == std::mem::discriminant(&event.kind)
+                && other.trigger == event.trigger
+                && other.id == event.id
         };
         if self
             .waiting
@@ -447,7 +450,9 @@ impl Kept {
         {
             return;
         }
-        self.fired.insert(event.trigger.clone(), event.at);
+        if event.kind.records_trigger() {
+            self.fired.insert(event.trigger.clone(), event.at);
+        }
         self.waiting.push(event);
     }
 
@@ -519,6 +524,24 @@ impl Kept {
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_checkout_result_cannot_consume_an_identically_named_poll() {
+        use crate::event::Kind;
+        let mut kept = Kept::default();
+        let event = |kind, at| Event {
+            trigger: "change".into(),
+            kind,
+            id: "change:run-1".into(),
+            at,
+            data: serde_json::Value::Null,
+        };
+        kept.enqueue(event(Kind::Poll, 20));
+        kept.enqueue(event(Kind::Change(None), 21));
+        kept.enqueue(event(Kind::Change(None), 22));
+        assert_eq!(kept.queued(), 2);
+        assert_eq!(kept.fired["change"], 20);
+    }
 
     #[test]
     fn failed_stream_flush_can_be_retried_without_another_frame() {
