@@ -553,29 +553,15 @@ leaves; output is neither lost nor repeated across calls; `tty` input
 and `^C` reach the process; a process without `tty` refuses input; a
 cancelled call leaves the process running with its output for the
 next call; dropping the processes kills them; the store keeps at most 64;
-the raw bytes stream in `details.term`; output over the limit is cut to
+the card streams cleaned text; output over the limit is cut to
 its last lines. With a launcher, its words and variables reach the
 command, a held command starts once answered, and a cancel ends the wait.
-`heiko-terminal` tests an interactive command's input.
 
-### `heiko-terminal`
+### heiko-terminal-pty
 
-| Property                                                                                                                 | Oracle     |
-| ------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| Plain output with `\r\n` line ends, chunked anywhere, reads back from `Terminal::text` as itself with `\n` line ends     | Round trip |
-| With recording on, all the recorded text then `text` is the whole plain output, whatever the chunking and the scrollback | Round trip |
-
-Example tests cover `\r` redraws, SGR colors and wide characters in the
-snapshot, the scrollback cap, VT replay, the alternate screen and
-resizing. The PTY runner's tests run real processes: stdout and stderr
-are a terminal and stdin is not, the size and environment, the
-controlling terminal, prompts that read stdin or `/dev/tty` end at
-once, every byte arrives in order, the exit status, killing the process
-group, and late output from a grandchild.
-
-Every string in the error table of [`tools.md`](tools.md#error-strings)
-has an example test. Tests that rely on `chmod` skip themselves when
-running as root, because root ignores file modes.
+Real programs cover terminal setup, prompt EOF, byte ordering, interactive
+input, process group cancellation, exit status and trailing output from
+grandchildren. The tools tests cover text cleaning and truncation.
 
 ### `heiko-ui-plugin`
 

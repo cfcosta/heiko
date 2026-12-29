@@ -267,8 +267,6 @@ fn rotation_jitter() -> RunView {
                 pass(0.012, "heiko-ai ws::proto::pool::tests::deadline_is_jittered")
             ),
             0,
-            1,
-            None,
         ),
     );
     s.test_stats("j4", 52, 52);
@@ -1064,26 +1062,13 @@ impl Script {
         self.finish_tool(millis, id, output, true);
     }
 
-    fn term_chunk(
-        &mut self,
-        millis: u64,
-        id: &str,
-        seq: u64,
-        ansi: &str,
-        so_far: &str,
-    ) {
+    fn term_chunk(&mut self, millis: u64, id: &str, so_far: &str) {
         self.event(
             millis,
             RunEvent::ToolUpdate {
                 run: self.run.clone(),
                 call_id: id.into(),
-                partial: Arc::new(ToolOutput {
-                    details: Some(json!({ "term": {
-                        "seq": seq,
-                        "bytes": base64_of(&crlf(ansi)),
-                    }})),
-                    ..ToolOutput::text(plain(so_far))
-                }),
+                partial: Arc::new(ToolOutput::text(plain(so_far))),
                 parent: None,
             },
         );
@@ -1144,10 +1129,6 @@ impl Script {
     }
 }
 
-fn crlf(text: &str) -> Vec<u8> {
-    text.replace('\n', "\r\n").into_bytes()
-}
-
 fn base64_of(bytes: &[u8]) -> String {
     use base64::Engine as _;
     base64::engine::general_purpose::STANDARD.encode(bytes)
@@ -1170,13 +1151,7 @@ fn plain(ansi: &str) -> String {
     out
 }
 
-fn term_output(
-    ansi: &str,
-    code: i32,
-    chunks: u64,
-    seen: Option<String>,
-) -> ToolOutput {
-    let bytes = crlf(ansi);
+fn term_output(ansi: &str, code: i32) -> ToolOutput {
     let text = plain(ansi);
     let text = if code == 0 {
         text
@@ -1185,11 +1160,9 @@ fn term_output(
     };
     ToolOutput {
         details: Some(json!({ "term": {
-            "cols": 120, "rows": 40, "status": "exited", "exitCode": code,
-            "chunks": chunks, "outputBytes": bytes.len(), "replay": "stream",
-            "bytes": base64_of(&bytes),
+            "status": "exited", "exitCode": code,
         }})),
-        ..ToolOutput::text(seen.unwrap_or(text))
+        ..ToolOutput::text(text)
     }
 }
 
@@ -1198,7 +1171,6 @@ const RED: &str = "\x1b[1;31m";
 const YELLOW: &str = "\x1b[1;33m";
 const BLUE: &str = "\x1b[1;34m";
 const MAGENTA: &str = "\x1b[1;35m";
-const CYAN: &str = "\x1b[1;36m";
 const GRAY: &str = "\x1b[90m";
 const RESET: &str = "\x1b[0m";
 
@@ -1885,7 +1857,7 @@ pub fn script() -> Vec<Step> {
         900,
         "c5t",
         "cargo nextest run -p heiko-ai",
-        term_output(&failing_tests(), 100, 4, None),
+        term_output(&failing_tests(), 100),
     );
     s.exec(
         600,
@@ -1907,7 +1879,7 @@ pub fn script() -> Vec<Step> {
         800,
         "c7",
         "cargo nextest run --workspace",
-        term_output(&workspace_tests(), 0, 310, None),
+        term_output(&workspace_tests(), 0),
     );
     s.read(300, "c8", "crates/heiko-ai/src/client.rs", lines(610));
     s.read(
@@ -1952,34 +1924,24 @@ pub fn script() -> Vec<Step> {
          {GREEN}    Starting{RESET} 14 tests across 1 binary (198 tests skipped)\n",
         compiling("heiko-ai", "crates/heiko-ai")
     );
-    let mut raw = format!(
-        "{CYAN}    Building{RESET} [=========================>   ] 11/12: heiko-ai(test)\r\x1b[K{log}"
-    );
-    s.term_chunk(400, "c11", 0, &raw.clone(), &log.clone());
-    for (seq, test) in [
+    s.term_chunk(400, "c11", &log);
+    for test in [
         "retry::tests::honors_seconds",
         "retry::tests::honors_http_date",
         "retry::tests::caps_at_max_delay",
         "retry::tests::ignores_malformed_header",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ] {
         let line = pass(0.01, &format!("heiko-ai {test}"));
         log.push_str(&line);
-        raw.push_str(&line);
-        let so_far = log.clone();
-        s.term_chunk(500, "c11", seq as u64 + 1, &line, &so_far);
+        s.term_chunk(500, "c11", &log);
     }
     let summary = format!(
         "{GRAY}────────────{RESET}\n\
          {MAGENTA}     Summary{RESET} [   3.104s] 14 tests run: 14 {GREEN}passed{RESET}, 198 {YELLOW}skipped{RESET}\n"
     );
     log.push_str(&summary);
-    raw.push_str(&summary);
-    let so_far = log.clone();
-    s.term_chunk(300, "c11", 5, &summary, &so_far);
-    s.end_tool(300, "c11", term_output(&raw, 0, 6, Some(plain(&log))));
+    s.term_chunk(300, "c11", &log);
+    s.end_tool(300, "c11", term_output(&log, 0));
     s.test_stats("c11", 14, 14);
     s.tool(200, LOG_CALL, "vcs_log", json!({}), change_log());
     s.tool(
@@ -2077,10 +2039,9 @@ pub fn background_script() -> Vec<Step> {
             json!({ "cmd": cmd, "notify": true, "yield_time_ms": 10_000 }),
             ToolOutput {
                 details: Some(json!({ "term": {
-                    "cols": 120, "rows": 40, "status": "running",
-                    "exitCode": null, "elapsedMs": 10_000,
-                    "process": process, "chunks": 0, "outputBytes": 0,
-                    "replay": "stream", "bytes": "",
+                    "status": "running",
+                    "elapsedMs": 10_000,
+                    "process": process,
                 }})),
                 ..ToolOutput::text(format!(
                     "evaluating derivation…\n\nprocess {process} is still \
@@ -2200,9 +2161,12 @@ mod tests {
         assert!(
             matches!(view.items.last(), Some(Item::Anchor { plugin, .. }) if plugin == heiko_luau_plugins::NAME)
         );
-        assert!(view.tool("c7").is_some_and(|card| {
-            heiko_tools::ui::term::TermOutput::of(&card.data, true).is_some()
-        }));
+        assert!(
+            view.tool("c7").is_some_and(|card| matches!(
+                card.state,
+                ToolState::Done { .. }
+            ))
+        );
         let anchored: Vec<&str> = view.items[1..2]
             .iter()
             .filter_map(|item| match item {

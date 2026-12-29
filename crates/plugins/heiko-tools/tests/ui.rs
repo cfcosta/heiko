@@ -11,13 +11,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use heiko_agent::tool::RunId;
 use heiko_tools::{
     artifact_grant::ArtifactRecord,
-    ui::{
-        NAME,
-        ReadView,
-        State,
-        term::TermOutput,
-        tool_artifacts_surface::ToolArtifactsSurface,
-    },
+    ui::{NAME, ReadView, State, tool_artifacts_surface::ToolArtifactsSurface},
 };
 use heiko_ui_plugin::{
     CallData,
@@ -201,23 +195,4 @@ fn a_read_without_text_has_no_lines() {
     assert_eq!(of(json!({}), true), None);
     // An older result, without the counts, reads as the whole file.
     assert_eq!(of(json!({}), false).unwrap().label(), "1 line");
-}
-
-/// A command's terminal is its chunks joined in order while it runs, and
-/// none before it wrote anything.
-#[test]
-fn a_running_terminal_is_its_chunks_in_order() {
-    let chunk = |seq: u64, text: &str| {
-        use base64::Engine as _;
-        json!({"term": {
-            "seq": seq,
-            "bytes": base64::engine::general_purpose::STANDARD.encode(text),
-        }})
-    };
-    let mut data = CallData::default();
-    assert_eq!(TermOutput::of(&data, false), None);
-    data.updates = vec![chunk(0, "a"), chunk(2, "c"), chunk(1, "b")];
-    let term = TermOutput::of(&data, false).expect("a terminal");
-    assert_eq!(term.bytes.as_slice(), b"ab");
-    assert_eq!(term.end, None);
 }

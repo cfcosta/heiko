@@ -13,28 +13,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-use heiko_terminal::Size;
-use heiko_terminal_pty::{Command, Event, Finished, Replay};
+use heiko_terminal_pty::Command;
 
-/// What a run produced: every event's payload, in order.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Collected {
     output: Vec<u8>,
-    outputs: usize,
-    text: String,
-    screens: Vec<String>,
-    finished: Option<Finished>,
+    status: std::process::ExitStatus,
 }
 
 impl Collected {
-    /// All the plain text: the recorded rows, then the rest.
     fn all_text(&self) -> String {
-        let finished = self.finished.as_ref().expect("the run finished");
-        format!("{}{}", self.text, finished.text)
+        String::from_utf8(self.output.clone())
+            .unwrap()
+            .replace("\r\n", "\n")
     }
 
     fn code(&self) -> Option<i32> {
-        self.finished.as_ref()?.status?.code()
+        self.status.code()
     }
 }
 
@@ -43,22 +38,14 @@ fn sh(script: &str) -> Command {
 }
 
 async fn collect(command: Command) -> Collected {
-    let mut run = command.spawn().unwrap();
-    let mut collected = Collected::default();
-    while let Some(event) = run.next().await {
-        match event {
-            Event::Output(bytes) => {
-                collected.outputs += 1;
-                collected.output.extend_from_slice(&bytes);
-            }
-            Event::Text(text) => collected.text.push_str(&text),
-            Event::Screen(text) => collected.screens.push(text),
-            Event::Exit(finished) => {
-                collected.finished = Some(finished.unwrap());
-            }
-        }
-    }
-    collected
+    let mut output = Vec::new();
+    let status = command
+        .spawn()
+        .unwrap()
+        .stream(|chunk| output.extend_from_slice(chunk))
+        .await
+        .unwrap();
+    Collected { output, status }
 }
 
 fn process_alive(pid: i32) -> bool {
@@ -94,8 +81,6 @@ async fn the_terminal_has_a_fixed_size_and_environment() {
     ))
     .await;
     assert_eq!(run.all_text(), "40 120\nxterm-256color cat cat cat -FRX\n");
-    let finished = run.finished.unwrap();
-    assert_eq!(finished.size, Size::TOOL);
 }
 
 /// A launcher runs first, with the program and its arguments after its
@@ -127,38 +112,13 @@ async fn a_prompt_does_not_wait() {
     assert_eq!(run.all_text(), "stdin 1\ntty 1\n");
 }
 
-/// Every byte arrives once, in order, and the recorded text plus the
-/// rest is the whole output, however far it scrolled.
+/// A large write reaches the consumer exactly once and in order.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_byte_arrives_in_order_and_the_text_is_whole() {
     let run = collect(sh("seq 1 30000")).await;
     let expected: String = (1..=30_000).map(|i| format!("{i}\n")).collect();
     assert_eq!(run.output, expected.replace('\n', "\r\n").into_bytes());
     assert_eq!(run.all_text(), expected);
-    assert!(!run.text.is_empty(), "scrolled rows are sent as they go");
-    let finished = run.finished.unwrap();
-    assert_eq!(finished.output_bytes, run.output.len() as u64);
-    assert_eq!(finished.replay, Replay::Stream(run.output.clone()));
-}
-
-/// Past the replay cap, the replay is the final screen as VT sequences.
-#[tokio::test(flavor = "multi_thread")]
-async fn past_the_cap_the_replay_is_a_snapshot() {
-    let run = collect(sh("seq 1 3000").replay_cap(1000)).await;
-    let finished = run.finished.as_ref().unwrap();
-    let Replay::Snapshot(vt) = &finished.replay else {
-        panic!("expected a snapshot, got {:?}", finished.replay);
-    };
-    let mut terminal =
-        heiko_terminal::Terminal::new(heiko_terminal::Options::default())
-            .unwrap();
-    terminal.write(vt).unwrap();
-    let text = terminal.text().unwrap();
-    assert!(
-        text.ends_with("2999\n3000\n"),
-        "{:?}",
-        &text[text.len().saturating_sub(40)..]
-    );
 }
 
 /// The exit status is reported, and a signal shows as one.
@@ -167,7 +127,7 @@ async fn the_exit_status_is_reported() {
     assert_eq!(collect(sh("echo x; exit 3")).await.code(), Some(3));
     let killed = collect(sh("kill -KILL $$")).await;
     use std::os::unix::process::ExitStatusExt;
-    let status = killed.finished.unwrap().status.unwrap();
+    let status = killed.status;
     assert_eq!(status.signal(), Some(9));
 }
 
@@ -177,7 +137,7 @@ async fn the_exit_status_is_reported() {
 async fn killing_the_run_kills_the_group() {
     let dir = tempfile::tempdir().unwrap();
     let pidfile = dir.path().join("pid");
-    let mut run = sh(&format!(
+    let run = sh(&format!(
         "echo before; sleep 20 & echo $! > {}; wait",
         pidfile.display()
     ))
@@ -202,19 +162,14 @@ async fn killing_the_run_kills_the_group() {
         }
         killer.kill();
     });
-    let mut text = String::new();
-    let mut finished = None;
-    while let Some(event) = run.next().await {
-        match event {
-            Event::Text(t) => text.push_str(&t),
-            Event::Exit(f) => finished = Some(f.unwrap()),
-            _ => {}
-        }
-    }
+    let mut output = Vec::new();
+    let status = run
+        .stream(|bytes| output.extend_from_slice(bytes))
+        .await
+        .unwrap();
+    assert!(!status.success());
     assert!(started.elapsed() < Duration::from_secs(5));
-    let finished = finished.unwrap();
-    text.push_str(&finished.text);
-    assert_eq!(text, "before\n");
+    assert_eq!(output, b"before\r\n");
     let pid: i32 = std::fs::read_to_string(&pidfile)
         .unwrap()
         .trim()
@@ -231,23 +186,11 @@ async fn late_output_from_a_grandchild_is_read() {
     assert_eq!(run.all_text(), "early\nlate\n");
 }
 
-/// Screens arrive while a slow command runs, with what it printed.
-#[tokio::test(flavor = "multi_thread")]
-async fn screens_show_progress() {
-    let run = collect(sh("echo one; sleep 0.3; echo two")).await;
-    assert!(
-        run.screens.iter().any(|screen| screen == "one\n"),
-        "{:?}",
-        run.screens
-    );
-    assert_eq!(run.all_text(), "one\ntwo\n");
-}
-
 /// An interactive program reads what is written to its input, and a
 /// control character reaches it as the terminal's signal.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_interactive_program_reads_its_input() {
-    let mut run =
+    let run =
         // The trap is set before the echo the test answers with ^C.
         sh("trap 'echo int; exit 3' INT; read line; echo got:$line; \
                       while :; do sleep 0.05; done")
@@ -257,30 +200,29 @@ async fn an_interactive_program_reads_its_input() {
     let input = run.input().expect("interactive");
     input.write(b"hello\n").await.unwrap();
     let mut seen = String::new();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let mut finished = None;
-    let mut interrupted = false;
-    while finished.is_none() {
-        assert!(Instant::now() < deadline, "{seen:?}");
-        let event =
-            tokio::time::timeout(Duration::from_millis(500), run.next());
-        match event.await {
-            Ok(Some(Event::Output(bytes))) => {
-                seen.push_str(&String::from_utf8_lossy(&bytes));
-                if seen.contains("got:hello") && !interrupted {
-                    interrupted = true;
-                    input.write(b"\x03").await.unwrap();
-                }
-            }
-            Ok(Some(Event::Exit(end))) => finished = Some(end.unwrap()),
-            Ok(Some(_)) => {}
-            Ok(None) => break,
-            Err(_) => {}
+    let (got_line, wait_for_line) = tokio::sync::oneshot::channel();
+    let mut ready = Some(got_line);
+    let stream = run.stream(|bytes| {
+        seen.push_str(&String::from_utf8_lossy(bytes));
+        if seen.contains("got:hello")
+            && let Some(signal) = ready.take()
+        {
+            signal.send(()).unwrap();
         }
-    }
-    let finished = finished.expect("it ended");
-    assert_eq!(finished.status.unwrap().code(), Some(3), "{seen:?}");
+    });
+    let interrupt = async {
+        wait_for_line.await.unwrap();
+        input.write(b"\x03").await.unwrap();
+    };
+    let (status, ()) = tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(stream, interrupt)
+    })
+    .await
+    .expect("program timed out");
+    assert_eq!(status.unwrap().code(), Some(3), "{seen:?}");
     assert!(seen.contains("int"), "{seen:?}");
     // A command that is not interactive has no input to write to.
-    assert!(sh("true").spawn().unwrap().input().is_none());
+    let done = sh("true").spawn().unwrap();
+    assert!(done.input().is_none());
+    assert!(done.stream(|_| {}).await.unwrap().success());
 }

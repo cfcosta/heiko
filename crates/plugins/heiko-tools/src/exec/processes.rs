@@ -23,8 +23,7 @@ use std::{
     time::Instant,
 };
 
-use heiko_terminal::Size;
-use heiko_terminal_pty::{Command, Event, Input, Killer};
+use heiko_terminal_pty::{Command, Input, Killer};
 use tokio::sync::watch;
 
 use super::clean::{Cleaner, Taken};
@@ -34,10 +33,6 @@ pub const MAX_PROCESSES: usize = 64;
 
 /// How many of the most recently used are never pruned.
 const PROTECTED: usize = 8;
-
-/// The most raw output kept for the terminal view of one call, in bytes:
-/// the newest.
-pub const MAX_RAW: usize = 4 << 20;
 
 /// How a process ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,13 +52,7 @@ pub struct Shared {
 #[derive(Debug)]
 struct State {
     cleaner: Cleaner,
-    /// The raw bytes not handed to a call yet.
-    raw: Vec<u8>,
-    /// Raw bytes lost to [`MAX_RAW`].
-    raw_lost: bool,
     exit: Option<Exit>,
-    /// Every byte it wrote, counted.
-    output_bytes: u64,
     last_used: Instant,
 }
 
@@ -71,10 +60,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             cleaner: Cleaner::default(),
-            raw: Vec::new(),
-            raw_lost: false,
             exit: None,
-            output_bytes: 0,
             last_used: Instant::now(),
         }
     }
@@ -94,11 +80,7 @@ impl Shared {
 #[derive(Debug, Default)]
 pub struct Read {
     pub text: Taken,
-    /// The raw output since the last read.
-    pub raw: Vec<u8>,
-    pub raw_lost: bool,
     pub exit: Option<Exit>,
-    pub output_bytes: u64,
 }
 
 /// One process, as the store holds it. Dropping it kills the process
@@ -106,7 +88,6 @@ pub struct Read {
 pub struct Process {
     pub id: i32,
     pub command: String,
-    pub size: Size,
     pub started: Instant,
     pub confined: bool,
     shared: Arc<Shared>,
@@ -224,9 +205,7 @@ impl Process {
     /// single state lock.
     pub fn try_read(&self) -> Option<Read> {
         let mut state = self.shared.state();
-        let ready = state.exit.is_some()
-            || !state.raw.is_empty()
-            || state.cleaner.has_unread();
+        let ready = state.exit.is_some() || state.cleaner.has_unread();
         ready.then(|| Self::take_read(&mut state))
     }
 
@@ -234,28 +213,20 @@ impl Process {
         state.last_used = Instant::now();
         Read {
             text: state.cleaner.take(),
-            raw: std::mem::take(&mut state.raw),
-            raw_lost: std::mem::take(&mut state.raw_lost),
             exit: state.exit,
-            output_bytes: state.output_bytes,
         }
     }
 
     /// Whether anything unread waits, or the process ended.
     pub fn ready(&self) -> bool {
         let state = self.shared.state();
-        state.exit.is_some()
-            || !state.raw.is_empty()
-            || state.cleaner.has_unread()
+        state.exit.is_some() || state.cleaner.has_unread()
     }
 
     /// Gives back what a call read but could not report, so the next one
     /// does.
     pub fn unread(&self, read: Read) {
         let mut state = self.shared.state();
-        let mut raw = read.raw;
-        raw.append(&mut state.raw);
-        state.raw = raw;
         state.cleaner.give_back(read.text.text);
     }
 }
@@ -398,8 +369,7 @@ impl Processes {
         text: String,
         confined: bool,
     ) -> std::io::Result<Arc<Process>> {
-        let size = Size::TOOL;
-        let mut run = command.size(size).spawn()?;
+        let run = command.spawn()?;
         let shared = Arc::new(Shared {
             state: Mutex::default(),
             changed: watch::Sender::new(0),
@@ -407,7 +377,6 @@ impl Processes {
         let process = Arc::new(Process {
             id: self.0.next.fetch_add(1, Ordering::SeqCst) + 1,
             command: text,
-            size,
             started: Instant::now(),
             confined,
             shared: shared.clone(),
@@ -417,36 +386,15 @@ impl Processes {
             turn: tokio::sync::Mutex::new(()),
         });
         tokio::spawn(async move {
-            while let Some(event) = run.next().await {
-                match event {
-                    Event::Output(bytes) => {
-                        let mut state = shared.state();
-                        state.cleaner.feed(&bytes);
-                        state.output_bytes += bytes.len() as u64;
-                        state.raw.extend_from_slice(&bytes);
-                        if state.raw.len() > MAX_RAW {
-                            let cut = state.raw.len() - MAX_RAW;
-                            state.raw.drain(..cut);
-                            state.raw_lost = true;
-                        }
-                    }
-                    Event::Exit(end) => {
-                        let code = end
-                            .ok()
-                            .and_then(|finished| finished.status)
-                            .map_or(1, super::exit_code_of);
-                        shared.state().exit = Some(Exit { code });
-                    }
-                    Event::Text(_) | Event::Screen(_) => continue,
-                }
-                shared.touch();
-            }
-            // The stream ended without an exit: the process is gone.
-            let mut state = shared.state();
-            if state.exit.is_none() {
-                state.exit = Some(Exit { code: 1 });
-            }
-            drop(state);
+            let status = run
+                .stream(|bytes| {
+                    shared.state().cleaner.feed(bytes);
+                    shared.touch();
+                })
+                .await;
+            shared.state().exit = Some(Exit {
+                code: status.map_or(1, super::exit_code_of),
+            });
             shared.touch();
         });
         let pruned = {

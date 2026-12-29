@@ -21,7 +21,6 @@
   jdk21,
   androidRust,
   androidSdk,
-  ghosttyVendor,
   cargoLock,
   makeRustPlatform,
 }:
@@ -52,11 +51,8 @@ let
 
     inherit cargoLock;
 
-    nativeBuildInputs = [ ghosttyVendor.zig ];
-
     # The sqlx query metadata is committed; no database at build time.
     SQLX_OFFLINE = "true";
-    inherit (ghosttyVendor) GHOSTTY_SOURCE_DIR GHOSTTY_ZIG_SYSTEM_DIR;
 
     # What cargo-ndk sets: the NDK's clang for the target's C and C++
     # (cc-rs reads the target's own variables before CC and CXX, so the

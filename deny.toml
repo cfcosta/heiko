@@ -263,8 +263,6 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = [
   # gpui on Android (heiko-phone).
   "https://github.com/longbridge/gpui-mobile",
-  # libghostty-vt 1.0 bindings until published on crates.io (heiko-terminal).
-  "https://github.com/uzaaft/libghostty-rs",
 ]
 
 [sources.allow-org]

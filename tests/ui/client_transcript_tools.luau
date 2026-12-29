@@ -66,15 +66,9 @@ local function seed_background_run(app)
 			entry.call,
 			"evaluating derivation…\n\nprocess " .. tostring(entry.process) .. " is still running",
 			{
-				cols = 120,
-				rows = 40,
 				status = "running",
 				elapsedMs = 10000,
 				process = entry.process,
-				chunks = 0,
-				outputBytes = 0,
-				replay = "stream",
-				bytes = "",
 			},
 			false
 		)
@@ -126,16 +120,10 @@ t.screen("client_transcript_tools completes second duplicate-named tool first, p
 
 	-- Complete the SECOND call first while the first stays running.
 	end_exec(app, "run-dup", "call-second", "second-call-output-marker", {
-		cols = 120,
-		rows = 40,
 		status = "exited",
 		exitCode = 0,
 		elapsedMs = 4000,
 		process = 2,
-		chunks = 1,
-		outputBytes = 25,
-		replay = "stream",
-		bytes = "second-call-output-marker",
 	}, false)
 
 	local mark_first = find_by_id(app, "mark-call-first")

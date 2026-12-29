@@ -16,20 +16,6 @@
 //!   reads, as it arrives;
 //! - [`processes`] keeps the processes and what they wrote between
 //!   calls.
-//!
-//! The raw bytes go to callers in `details.term`, for a terminal view:
-//! each update carries a chunk (`{"term": {"seq": 0, "bytes":
-//! "<base64>"}}`, `seq` counting the call's chunks from 0), and the
-//! result's details hold what the call saw:
-//!
-//! ```json
-//! {"term": {"cols": 120, "rows": 40, "status": "running",
-//!           "exitCode": null, "elapsedMs": 4400, "process": 3,
-//!           "chunks": 3,
-//!           "outputBytes": 5120, "replay": "stream",
-//!           "bytes": "<base64>"}}
-//! ```
-//!
 //! `status` is `running` or `exited`; `exitCode` is the exit code (128
 //! + N for signal N) once it exited; `elapsedMs` how long the process
 //! has run, until this call saw it.
@@ -44,7 +30,6 @@ use std::{
 };
 
 use async_trait::async_trait;
-use base64::Engine as _;
 use heiko_agent::{
     error::ToolError,
     launch::{Launch, Launcher},
@@ -56,7 +41,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub use self::processes::{Exit, Processes};
-use self::processes::{MAX_RAW, Process, Read};
+use self::processes::{Process, Read};
 use crate::{
     path::Root,
     truncate::{self, MAX_BYTES, MAX_LINES},
@@ -429,18 +414,13 @@ async fn report(
     tokio::pin!(deadline);
 
     let mut seen = Read::default();
-    let mut seq = 0u64;
     let mut cancelled = false;
     loop {
         if let Some(read) = process.try_read() {
-            let fresh_raw = read.raw.clone();
+            let fresh = read.text.any;
             seen.merge(read);
-            if !fresh_raw.is_empty() {
-                ctx.updates.send(ToolOutput {
-                    details: Some(chunk_details(seq, &fresh_raw)),
-                    ..ToolOutput::text(seen.text.text.clone())
-                });
-                seq += 1;
+            if fresh {
+                ctx.updates.send(ToolOutput::text(seen.text.text.clone()));
             }
             if seen.exit.is_some() {
                 break;
@@ -479,7 +459,7 @@ async fn report(
         process.take_end();
         processes.remove(process.id);
     }
-    answer(processes, process, seen, seq, polled).await
+    answer(processes, process, seen, polled).await
 }
 
 /// The result of a call: the output cut to the model's limits, and how
@@ -488,16 +468,9 @@ async fn answer(
     processes: &Processes,
     process: &Process,
     seen: Read,
-    chunks: u64,
     polled: bool,
 ) -> Result<ToolOutput, ToolError> {
-    let Read {
-        text,
-        raw,
-        raw_lost,
-        exit,
-        output_bytes,
-    } = seen;
+    let Read { text, exit } = seen;
     let cut = truncate::truncate_tail(&text.text, MAX_LINES, MAX_BYTES);
     let full_output_path = if cut.truncated() && !process.confined {
         processes
@@ -574,17 +547,10 @@ async fn answer(
     });
     let details = json!({
         DETAILS_KEY: {
-            "cols": process.size.cols,
-            "rows": process.size.rows,
             "status": if running { "running" } else { "exited" },
             "exitCode": exit.map(|exit| exit.code),
             "elapsedMs": elapsed_ms,
             "process": id,
-            "chunks": chunks,
-            "outputBytes": output_bytes,
-            "replay": "stream",
-            "lost": raw_lost,
-            "bytes": base64::engine::general_purpose::STANDARD.encode(&raw),
         }
     });
     let output = ToolOutput {
@@ -601,34 +567,9 @@ async fn answer(
 impl Read {
     /// Adds what a later read found.
     fn merge(&mut self, later: Read) {
-        let Read {
-            text,
-            mut raw,
-            raw_lost,
-            exit,
-            output_bytes,
-        } = later;
-        self.text.merge(text);
-        self.raw.append(&mut raw);
-        if self.raw.len() > MAX_RAW {
-            let cut = self.raw.len() - MAX_RAW;
-            self.raw.drain(..cut);
-            self.raw_lost = true;
-        }
-        self.raw_lost |= raw_lost;
-        self.exit = exit.or(self.exit);
-        self.output_bytes = output_bytes;
+        self.text.merge(later.text);
+        self.exit = later.exit.or(self.exit);
     }
-}
-
-/// An update's details: chunk `seq` of the raw output.
-pub fn chunk_details(seq: u64, bytes: &[u8]) -> Value {
-    json!({
-        DETAILS_KEY: {
-            "seq": seq,
-            "bytes": base64::engine::general_purpose::STANDARD.encode(bytes),
-        }
-    })
 }
 
 fn output_schema() -> Value {

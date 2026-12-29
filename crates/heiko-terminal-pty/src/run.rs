@@ -7,14 +7,6 @@
 //! puts stdin on the terminal too, and [`Run::input`] writes to it. It
 //! leads its own session and process group with the terminal as its
 //! controlling terminal.
-//!
-//! Three pieces run a command:
-//!
-//! - a task reads the terminal's master side and waits for the process;
-//! - a thread owns a recording [`Terminal`] (it is not `Send`), feeds it
-//!   every chunk, and sends the [`Event`]s;
-//! - the caller reads the events from [`Run::next`], and kills the
-//!   process group with a [`Killer`] on a timeout or a cancel.
 
 use std::{
     ffi::OsString,
@@ -22,23 +14,17 @@ use std::{
     os::fd::{BorrowedFd, OwnedFd},
     path::PathBuf,
     process::{ExitStatus, Stdio},
-    sync::{Arc, mpsc as std_mpsc},
-    time::{Duration, Instant},
+    sync::Arc,
+    time::Duration,
 };
 
-use heiko_terminal::{Options, Size, Terminal};
 use rustix::{
     fs::{Mode, OFlags},
     process::{Pid, Signal},
     pty::OpenptFlags,
     termios::Winsize,
 };
-use tokio::{
-    io::{Interest, unix::AsyncFd},
-    sync::mpsc,
-};
-
-use crate::stream::{Capture, Preview};
+use tokio::io::{Interest, unix::AsyncFd};
 
 /// Opens a PTY master fd with `O_RDWR | O_NOCTTY` and ensures `FD_CLOEXEC` is
 /// set. `OpenptFlags::CLOEXEC` is only exposed by `rustix` on Linux, FreeBSD,
@@ -78,13 +64,6 @@ fn open_pty_master() -> io::Result<OwnedFd> {
 /// otherwise lose what it writes last.
 pub const DEFAULT_IDLE: Duration = Duration::from_millis(100);
 
-/// How often, at most, [`Event::Screen`] is sent while output arrives.
-pub const DEFAULT_PREVIEW_INTERVAL: Duration = Duration::from_millis(100);
-
-/// How much raw output [`Replay::Stream`] keeps. Past it, the replay is
-/// a [`Replay::Snapshot`] of the end state instead.
-pub const DEFAULT_REPLAY_CAP: usize = 4 << 20;
-
 /// The environment every run gets, before [`Command::env`]: a terminal
 /// type every system knows, and pagers that never wait for a key.
 const ENV: [(&str, &str); 5] = [
@@ -97,61 +76,6 @@ const ENV: [(&str, &str); 5] = [
 
 /// How many bytes one read of the terminal takes, at most.
 const READ_BUFFER: usize = 8192;
-
-/// What a [`Run`] reports, in order.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    /// Bytes the program wrote, exactly, escape sequences included. The
-    /// terminal turns each `\n` into `\r\n`. Every byte is sent once,
-    /// in order.
-    Output(Vec<u8>),
-    /// Plain text of rows that scrolled off the screen since the last
-    /// `Text`: final, since a program cannot change them any more. All
-    /// the `Text` in order, then [`Finished::text`], is the whole
-    /// output as plain text ([`Terminal::text`]).
-    Text(String),
-    /// The plain text of the rows still on screen (and any scrolled
-    /// ones not yet sent as `Text`), to show progress. Sent after output
-    /// arrives, at most once per preview interval, and it may still
-    /// change.
-    Screen(String),
-    /// The run ended; always the last event.
-    Exit(Result<Finished, String>),
-}
-
-/// How a run ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Finished {
-    /// The process's status; `None` if it could not be waited for.
-    pub status: Option<ExitStatus>,
-    /// The plain text not already sent as [`Event::Text`].
-    pub text: String,
-    /// What rebuilds the final screen when written to a new terminal of
-    /// `size`.
-    pub replay: Replay,
-    /// Every byte the program wrote, counted.
-    pub output_bytes: u64,
-    pub size: Size,
-}
-
-/// What rebuilds a run's terminal.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Replay {
-    /// All the raw output, when it fit the replay cap.
-    Stream(Vec<u8>),
-    /// The final state as VT sequences ([`Terminal::vt`]): the screen
-    /// and the scrollback the terminal kept, when the raw output was
-    /// larger than the cap.
-    Snapshot(Vec<u8>),
-}
-
-impl Replay {
-    pub fn bytes(&self) -> &[u8] {
-        match self {
-            Replay::Stream(bytes) | Replay::Snapshot(bytes) => bytes,
-        }
-    }
-}
 
 /// Kills a run's process group. Cloneable and `Send`, so a timeout or a
 /// cancel can use it from anywhere.
@@ -177,9 +101,7 @@ pub struct Command {
     launcher: Vec<OsString>,
     cwd: Option<PathBuf>,
     env: Vec<(OsString, OsString)>,
-    size: Size,
     idle: Duration,
-    replay_cap: usize,
     interactive: bool,
 }
 
@@ -191,9 +113,7 @@ impl Command {
             launcher: Vec::new(),
             cwd: None,
             env: Vec::new(),
-            size: Size::TOOL,
             idle: DEFAULT_IDLE,
-            replay_cap: DEFAULT_REPLAY_CAP,
             interactive: false,
         }
     }
@@ -231,22 +151,10 @@ impl Command {
         self
     }
 
-    /// The terminal's size; [`Size::TOOL`] by default.
-    pub fn size(mut self, size: Size) -> Self {
-        self.size = size;
-        self
-    }
-
     /// How long output must stop, after the process exits, before the
     /// run ends; [`DEFAULT_IDLE`] by default.
     pub fn idle(mut self, idle: Duration) -> Self {
         self.idle = idle;
-        self
-    }
-
-    /// How much raw output to keep for [`Replay::Stream`].
-    pub fn replay_cap(mut self, cap: usize) -> Self {
-        self.replay_cap = cap;
         self
     }
 
@@ -276,8 +184,8 @@ impl Command {
         rustix::termios::tcsetwinsize(
             &slave,
             Winsize {
-                ws_row: self.size.rows,
-                ws_col: self.size.cols,
+                ws_row: 40,
+                ws_col: 120,
                 ws_xpixel: 0,
                 ws_ypixel: 0,
             },
@@ -388,31 +296,12 @@ impl Command {
         }
         .map_err(io::Error::from)?;
 
-        const TERMINAL_QUEUE: usize = 256;
-        let (to_terminal, from_reader) = std_mpsc::sync_channel(TERMINAL_QUEUE);
-        let (events, receiver) = mpsc::unbounded_channel();
-        let options = Options {
-            size: self.size,
-            record: true,
-            ..Options::default()
-        };
-        let replay_cap = self.replay_cap;
-        std::thread::Builder::new()
-            .name("heiko-terminal".into())
-            .spawn(move || {
-                feed(
-                    options,
-                    DEFAULT_PREVIEW_INTERVAL,
-                    replay_cap,
-                    from_reader,
-                    events,
-                )
-            })?;
-        tokio::spawn(read(master, child, self.idle, to_terminal));
         kill_guard.0 = None;
 
         Ok(Run {
-            events: receiver,
+            master,
+            child,
+            idle: self.idle,
             killer: Killer { pgid },
             input,
             pid,
@@ -423,7 +312,9 @@ impl Command {
 /// A running command.
 #[derive(Debug)]
 pub struct Run {
-    events: mpsc::UnboundedReceiver<Event>,
+    master: AsyncFd<OwnedFd>,
+    child: tokio::process::Child,
+    idle: Duration,
     killer: Killer,
     input: Option<Input>,
     pid: u32,
@@ -472,217 +363,49 @@ impl Run {
         self.input.clone()
     }
 
-    /// The next event; `None` after [`Event::Exit`].
-    pub async fn next(&mut self) -> Option<Event> {
-        self.events.recv().await
-    }
-}
-
-/// What the reader hands the terminal thread.
-enum Feed {
-    Output(Vec<u8>),
-    Exited(Option<ExitStatus>),
-}
-
-async fn send_feed(tx: &std_mpsc::SyncSender<Feed>, mut msg: Feed) -> bool {
-    loop {
-        match tx.try_send(msg) {
-            Ok(()) => return true,
-            Err(std_mpsc::TrySendError::Full(returned)) => {
-                msg = returned;
-                tokio::time::sleep(Duration::from_millis(1)).await;
+    /// Consume the process once. Every byte is delivered before the exit
+    /// status, including trailing writes from a grandchild after its parent
+    /// exits. Holding the slave open without writing cannot hang a run.
+    pub async fn stream(
+        mut self,
+        mut output: impl FnMut(&[u8]),
+    ) -> io::Result<ExitStatus> {
+        let mut buffer = vec![0; READ_BUFFER];
+        let status = loop {
+            tokio::select! {
+                status = self.child.wait() => break status?,
+                size = read(&self.master, &mut buffer) => match size? {
+                    0 => return self.child.wait().await,
+                    n => output(&buffer[..n]),
+                },
             }
-            Err(std_mpsc::TrySendError::Disconnected(_)) => return false,
+        };
+        while let Ok(size) =
+            tokio::time::timeout(self.idle, read(&self.master, &mut buffer))
+                .await
+        {
+            match size? {
+                0 => break,
+                n => output(&buffer[..n]),
+            }
         }
+        Ok(status)
     }
 }
 
-/// Reads the terminal until end of file after the process exits, or
-/// until it has been idle for `idle` once the process has exited, then
-/// hands the status over. Closing the master when it returns hangs up
-/// the session: what is left of it gets `SIGHUP`.
 async fn read(
-    master: AsyncFd<OwnedFd>,
-    mut child: tokio::process::Child,
-    idle: Duration,
-    to_terminal: std_mpsc::SyncSender<Feed>,
-) {
-    let mut buffer = vec![0u8; READ_BUFFER];
-    let mut status = None;
-    let mut exited = false;
-    let mut eof = false;
-    let sleep = tokio::time::sleep(idle);
-    tokio::pin!(sleep);
-
-    let read_now = |buffer: &mut [u8]| -> io::Result<usize> {
-        rustix::io::read(master.get_ref(), buffer).map_err(io::Error::from)
-    };
-
-    loop {
-        if eof && exited {
-            break;
-        }
-        tokio::select! {
-            biased;
-            ready = master.readable(), if !eof => {
-                let Ok(mut guard) = ready else {
-                    eof = true;
-                    continue;
-                };
-                match guard.try_io(|fd| {
-                    rustix::io::read(fd.get_ref(), &mut buffer).map_err(io::Error::from)
-                }) {
-                    // Linux reports a hung-up terminal as EIO.
-                    Ok(Ok(0) | Err(_)) => eof = true,
-                    Ok(Ok(n)) => {
-                        if !send_feed(
-                            &to_terminal,
-                            Feed::Output(buffer[..n].to_vec()),
-                        )
-                        .await
-                        {
-                            return;
-                        }
-                        if exited {
-                            sleep.as_mut().reset(tokio::time::Instant::now() + idle);
-                        }
-                    }
-                    Err(_would_block) => {}
-                }
+    master: &AsyncFd<OwnedFd>,
+    buffer: &mut [u8],
+) -> io::Result<usize> {
+    master
+        .async_io(Interest::READABLE, |fd| {
+            match rustix::io::read(fd, &mut *buffer) {
+                // Linux reports a hung-up terminal as EIO.
+                Err(rustix::io::Errno::IO) => Ok(0),
+                result => result.map_err(io::Error::from),
             }
-            waited = child.wait(), if !exited => {
-                status = waited.ok();
-                exited = true;
-                sleep.as_mut().reset(tokio::time::Instant::now() + idle);
-            }
-            () = &mut sleep, if exited && !eof => {
-                // Whatever is already buffered still counts.
-                loop {
-                    match read_now(&mut buffer) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            if !send_feed(
-                                &to_terminal,
-                                Feed::Output(buffer[..n].to_vec()),
-                            )
-                            .await
-                            {
-                                return;
-                            }
-                        }
-                    }
-                }
-                break;
-            }
-        }
-    }
-    let _ = send_feed(&to_terminal, Feed::Exited(status)).await;
-}
-
-/// The terminal thread: feeds every chunk to a recording [`Terminal`]
-/// and sends the events, in order.
-fn feed(
-    options: Options,
-    preview_interval: Duration,
-    replay_cap: usize,
-    from_reader: std_mpsc::Receiver<Feed>,
-    events: mpsc::UnboundedSender<Event>,
-) {
-    let mut terminal = match Terminal::new(options) {
-        Ok(terminal) => terminal,
-        Err(error) => {
-            // Output is still streamed; only the text is missing.
-            while let Ok(feed) = from_reader.recv() {
-                match feed {
-                    Feed::Output(bytes) => {
-                        let _ = events.send(Event::Output(bytes));
-                    }
-                    Feed::Exited(_) => break,
-                }
-            }
-            let _ = events.send(Event::Exit(Err(error.to_string())));
-            return;
-        }
-    };
-    let mut capture = Capture::new(replay_cap);
-    let mut output_bytes = 0u64;
-    let mut preview = Preview::new(preview_interval);
-    let mut failure: Option<String> = None;
-
-    loop {
-        let next = match preview.wait(Instant::now()) {
-            Some(wait) => match from_reader.recv_timeout(wait) {
-                Ok(feed) => Some(feed),
-                Err(std_mpsc::RecvTimeoutError::Timeout) => None,
-                Err(std_mpsc::RecvTimeoutError::Disconnected) => {
-                    Some(Feed::Exited(None))
-                }
-            },
-            None => Some(from_reader.recv().unwrap_or(Feed::Exited(None))),
-        };
-
-        let show = match next {
-            Some(Feed::Output(bytes)) => {
-                output_bytes += bytes.len() as u64;
-                capture.push(&bytes);
-                if failure.is_none()
-                    && let Err(error) = terminal.write(&bytes)
-                {
-                    failure = Some(error.to_string());
-                }
-                if events.send(Event::Output(bytes)).is_err() {
-                    return;
-                }
-                let recorded = terminal.take_recorded();
-                if !recorded.is_empty()
-                    && events.send(Event::Text(recorded)).is_err()
-                {
-                    return;
-                }
-                preview.output(Instant::now())
-            }
-            Some(Feed::Exited(status)) => {
-                let finished = match failure {
-                    Some(error) => Err(error),
-                    None => finish(
-                        &terminal,
-                        status,
-                        capture.into_raw(),
-                        output_bytes,
-                    ),
-                };
-                let _ = events.send(Event::Exit(finished));
-                return;
-            }
-            None => preview.waited(Instant::now()),
-        };
-
-        if show && let Ok(text) = terminal.text() {
-            let _ = events.send(Event::Screen(text));
-        }
-    }
-}
-
-fn finish(
-    terminal: &Terminal,
-    status: Option<ExitStatus>,
-    raw: Option<Vec<u8>>,
-    output_bytes: u64,
-) -> Result<Finished, String> {
-    let text = terminal.text().map_err(|error| error.to_string())?;
-    let replay = match raw {
-        Some(raw) => Replay::Stream(raw),
-        None => {
-            Replay::Snapshot(terminal.vt().map_err(|error| error.to_string())?)
-        }
-    };
-    Ok(Finished {
-        status,
-        text,
-        replay,
-        output_bytes,
-        size: terminal.size(),
-    })
+        })
+        .await
 }
 
 #[cfg(test)]

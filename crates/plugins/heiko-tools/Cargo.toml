@@ -20,7 +20,6 @@ host = [
   "dep:heiko-messages",
   "dep:heiko-net",
   "dep:heiko-store",
-  "dep:heiko-terminal",
   "dep:heiko-terminal-pty",
   "dep:ignore",
   "dep:image",
@@ -59,7 +58,6 @@ schemars = { workspace = true, optional = true }
 similar = { workspace = true, optional = true }
 heiko-messages = { workspace = true, optional = true }
 heiko-net = { workspace = true, optional = true }
-heiko-terminal = { workspace = true, optional = true }
 heiko-terminal-pty = { workspace = true, optional = true }
 heiko-store = { workspace = true, optional = true }
 thiserror = { workspace = true, optional = true }

@@ -418,11 +418,9 @@ async fn the_store_keeps_a_limited_number_of_processes() {
     t.processes.terminate_all();
 }
 
-/// The raw bytes stream in the updates' details, and the result's hold
-/// what the call saw.
+/// The person and the model receive the same cleaned text.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_terminal_streams_in_the_details() {
-    use base64::Engine as _;
+async fn streams_clean_text_and_keeps_only_process_metadata() {
     let t = tools();
     let (ctx, _cancel, mut updates) = ctx_with_updates();
     let output = t
@@ -430,25 +428,17 @@ async fn the_terminal_streams_in_the_details() {
         .call(json!({ "cmd": "printf '\\033[31mred\\033[0m\\n'" }), ctx)
         .await
         .unwrap();
-    let mut streamed = Vec::new();
+    let mut streamed = None;
     while let Ok((_, update)) = updates.try_recv() {
-        let term = &update.details.as_ref().unwrap()["term"];
-        streamed.extend(
-            base64::engine::general_purpose::STANDARD
-                .decode(term["bytes"].as_str().unwrap())
-                .unwrap(),
-        );
+        assert!(update.details.is_none());
+        streamed = Some(text_of(&update).to_owned());
     }
-    let streamed = String::from_utf8(streamed).unwrap();
-    assert_eq!(streamed, "\u{1b}[31mred\u{1b}[0m\r\n");
+    assert_eq!(streamed.as_deref(), Some("red"));
     let term = &output.details.as_ref().unwrap()["term"];
     assert_eq!(term["status"], "exited");
     assert_eq!(term["exitCode"], 0);
-    assert_eq!(term["replay"], "stream");
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(term["bytes"].as_str().unwrap())
-        .unwrap();
-    assert_eq!(String::from_utf8(bytes).unwrap(), streamed);
+    assert!(term.get("bytes").is_none());
+    assert!(term.get("replay").is_none());
     assert_eq!(text_of(&output), "red");
 }
 
@@ -684,62 +674,6 @@ async fn write_stdin_reports_clean_exit_explicitly() {
         "expected explicit exit footer, got: {text:?}"
     );
     assert_eq!(polled.structured.unwrap()["running"], json!(false));
-}
-
-/// Command output is the longest in-order run of chunks: updates that
-/// carry the output's chunks, through `chunk_details`, in any order and
-/// any number of times, draw the chunks from the first up to the first
-/// one that never came after its predecessor, in order; a chunk that
-/// came already, or came too early, changes nothing. The model folds
-/// the deliveries with the next chunk it waits for. Deliveries mostly
-/// run forward, with repeats and skips, so the prefix is long.
-#[hegel::test(test_cases = 500)]
-fn command_output_is_the_longest_in_order_run_of_chunks(tc: hegel::TestCase) {
-    use hegel::generators as gs;
-    use heiko_tools::{exec::chunk_details, ui::term::TermOutput};
-
-    let chunks: Vec<Vec<u8>> = tc.draw(
-        gs::vecs(gs::vecs(gs::integers::<u8>()).max_size(4))
-            .min_size(1)
-            .max_size(6),
-    );
-    let mut deliveries: Vec<usize> = Vec::new();
-    let mut at = 0usize;
-    for _ in 0..tc.draw(gs::integers::<usize>().max_value(12)) {
-        match tc.draw(gs::integers::<u8>().max_value(5)) {
-            0 => at = at.saturating_sub(1),
-            1 => at += 2,
-            2 => {}
-            _ => at += 1,
-        }
-        at = at.min(chunks.len() - 1);
-        deliveries.push(at);
-    }
-
-    let mut expected = Vec::new();
-    let mut next = 0;
-    for &seq in &deliveries {
-        if seq == next {
-            expected.extend_from_slice(&chunks[seq]);
-            next += 1;
-        }
-    }
-    let data = heiko_ui_plugin::CallData {
-        updates: deliveries
-            .iter()
-            .map(|&seq| chunk_details(seq as u64, &chunks[seq]))
-            .collect(),
-        ..Default::default()
-    };
-    let output = TermOutput::of(&data, false);
-    assert_eq!(
-        output.as_ref().map(|output| output.bytes.as_slice()),
-        (next > 0).then_some(expected.as_slice()),
-        "{deliveries:?}"
-    );
-    if let Some(output) = output {
-        assert_eq!(output.next_seq, next as u64);
-    }
 }
 
 #[hegel::test(test_cases = 300)]

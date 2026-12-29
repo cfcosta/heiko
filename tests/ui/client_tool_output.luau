@@ -87,15 +87,9 @@ t.screen("client_tool_output_background_commands_parity_desktop_and_phone", func
 			"evaluating derivation…\n\nprocess " .. tostring(entry.process) .. " is still running",
 			{
 				term = {
-					cols = 120,
-					rows = 40,
 					status = "running",
 					elapsedMs = 10000,
 					process = entry.process,
-					chunks = 0,
-					outputBytes = 0,
-					replay = "stream",
-					bytes = "",
 				},
 			},
 			false

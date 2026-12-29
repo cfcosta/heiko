@@ -1,7 +1,6 @@
 [workspace]
 # The app, core crates, then plugins (docs/decisions/0006-plugin-crates.md),
-# then evaluations that run agents end to end. `crates/heiko-terminal`
-# stands alone: it depends on no other heiko crate.
+# then evaluations that run agents end to end.
 members = ["crates/heiko", "crates/heiko-*", "crates/plugins/*"]
 resolver = "3"
 
@@ -69,17 +68,6 @@ libc = "0.2.189"
 # Codemode's sandbox: Luau, run from tokio, with JSON values
 # (docs/decisions/0018-codemode-and-mcp.md).
 mlua = { version = "0.12.2", features = ["luau", "send", "serde"] }
-# The terminal emulator behind heiko-terminal
-# (docs/decisions/0010-terminal-rendering.md). The -sys crate finds the
-# library through pkg-config (the flake's `libghostty-vt`), never git or
-# Zig. The bindings come from their repository until a crates.io release
-# covers libghostty-vt 1.0; their revision pins a Ghostty commit
-# (GHOSTTY_COMMIT in libghostty-vt-sys's build.rs), and flake.nix's
-# `ghostty` input must be at that commit: move the two together.
-libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "483ea3d5247b214060da58ef6037a95f30ae89fb", default-features = false }
-libghostty-vt-sys = { git = "https://github.com/uzaaft/libghostty-rs", rev = "483ea3d5247b214060da58ef6037a95f30ae89fb", default-features = false, features = [
-  "pkg-config",
-] }
 image = { version = "0.25.10", default-features = false, features = [
   "bmp",
   "gif",
@@ -193,7 +181,6 @@ heiko-net = { path = "crates/heiko-net", version = "0.1.0" }
 heiko-artifacts = { path = "crates/heiko-artifacts", version = "0.1.0" }
 heiko-store = { path = "crates/heiko-store", version = "0.1.0" }
 heiko-store-sqlite = { path = "crates/heiko-store-sqlite", version = "0.1.0" }
-heiko-terminal = { path = "crates/heiko-terminal", version = "0.1.0" }
 heiko-terminal-pty = { path = "crates/heiko-terminal-pty", version = "0.1.0" }
 heiko-testing = { path = "crates/heiko-testing", version = "0.1.0" }
 heiko-tools = { path = "crates/plugins/heiko-tools", version = "0.1.0" }

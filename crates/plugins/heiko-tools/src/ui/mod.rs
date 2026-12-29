@@ -12,7 +12,6 @@
 
 pub mod decode;
 pub mod listing;
-pub mod term;
 pub mod tool_artifacts_surface;
 pub mod tool_output_surface;
 

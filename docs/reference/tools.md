@@ -165,42 +165,9 @@ done when the call returns keeps running, and a second tool reads it.
   lines going first, and a note says how many.
 - **`structured`** (for codemode): `{ process_id, running, exit_code,
   elapsed_ms, output, truncated, dropped_lines, full_output_path }`.
-- **Progress:** each burst of output is sent as a `ToolUpdate`, the raw
-  bytes in its details:
-
-  ```json
-  { "term": { "seq": 0, "bytes": "<base64>" } }
-  ```
-
-  `seq` counts the call's chunks from 0. The chunks, decoded and joined,
-  are every byte the call read, escape sequences included.
-
-- **Result details**, on success and on failure:
-
-  ```json
-  {
-    "term": {
-      "cols": 120,
-      "rows": 40,
-      "status": "running",
-      "exitCode": null,
-      "elapsedMs": 4400,
-      "process": 3,
-      "chunks": 12,
-      "outputBytes": 5120,
-      "replay": "stream",
-      "lost": false,
-      "bytes": "<base64>"
-    }
-  }
-  ```
-
-  `status` is `running` or `exited`; `exitCode` is the exit code once
-  it exited; `elapsedMs` is how long the process has run, until this
-  call saw it. `bytes` is the raw output this call read, the newest 4 MiB
-  of it (`lost` says some was dropped), and `outputBytes` counts all the
-  process wrote so far. heiko-ui reads which lines started in red from
-  it ([terminal.md](terminal.md), "In heiko-ui: the command card").
+- **Progress** streams cleaned command text as the process writes.
+- **Result details** contain the process ID, elapsed milliseconds, status
+  and exit code when available. See [command streaming](terminal.md).
 
 ### Processes
 

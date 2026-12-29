@@ -12,14 +12,6 @@
       url = "github:cfcosta/rust-dev-tools.nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # libghostty-vt, the terminal emulator behind heiko-tools' `terminal`
-    # feature (docs/decisions/0010-terminal-rendering.md). Pinned at the
-    # Ghostty commit that the `libghostty-vt-sys` revision in Cargo.toml
-    # builds against (GHOSTTY_COMMIT in its build.rs). The two must move
-    # together: a bindings bump that pins a new commit needs this input
-    # bumped in the same change. Its own nixpkgs and Zig are kept, so its
-    # Zig build matches what Ghostty tests.
-    ghostty.url = "github:ghostty-org/ghostty/108cacb17ed8990840cd14abfce43d8ed8503ca1";
     # The jj CLI the tests compare heiko-vcs with: it must be the
     # version of the jj-lib in Cargo.lock (0.47.0), so the two move
     # together. A nixos-unstable revision whose jujutsu is that version;
@@ -29,7 +21,6 @@
 
   outputs =
     {
-      ghostty,
       nixpkgs,
       nixpkgs-jj,
       rust-dev-tools,
@@ -165,26 +156,10 @@
                 ]
               );
 
-              # Found through pkg-config by `libghostty-vt-sys`'s
-              # `pkg-config` feature, so cargo never runs git or Zig. Its
-              # `dev` output holds the static library and the `.pc` files.
-              libghostty-vt = ghostty.packages.${system}.libghostty-vt;
-
-              # Nix builds libghostty-vt for the host only. For the phone,
-              # `libghostty-vt-sys` builds it itself from the same Ghostty
-              # source, with the Zig and the Zig packages Ghostty pins, so
-              # the build never fetches.
-              ghosttyVendor = {
-                GHOSTTY_SOURCE_DIR = "${ghostty}";
-                GHOSTTY_ZIG_SYSTEM_DIR = "${libghostty-vt.deps}";
-                zig = ghostty.inputs.zig.packages.${system}."0.17.0";
-              };
-
               # Shared by every Rust package: the git dependencies' hashes.
               cargoLock = {
                 lockFile = ./Cargo.lock;
                 outputHashes = {
-                  "libghostty-vt-0.2.1" = "sha256-e5YkGJxvKF6kNaFlRC9M1VCftcKrk3YgnirkW/EXlCQ=";
                   "rune-0.0.1" = "sha256-bH5q5gi6SRBGoITko26pBdmshDGFo4ZpXSftdDn66Oo=";
                 };
               };
@@ -291,13 +266,6 @@
                         ln -sfn ${clientSource} "$NIX_BUILD_TOP/ws/client/default/src"
                       '';
                     };
-                    # Its build script finds the flake's libghostty-vt through
-                    # pkg-config; without both it falls back to cloning Ghostty,
-                    # which the sandbox cannot.
-                    libghostty-vt-sys = _: {
-                      nativeBuildInputs = [ pkgs.pkg-config ];
-                      buildInputs = [ libghostty-vt ];
-                    };
                   };
 
                 nativeBuildInputs = [
@@ -308,7 +276,7 @@
                   pkgs.copyDesktopItems
                   pkgs.librsvg
                 ];
-                buildInputs = guiLibs ++ [ libghostty-vt ];
+                buildInputs = guiLibs;
 
                 # The Linux menu entry. It and the icon are named for the
                 # window's app id, `heiko-ui`, so the desktop matches the
@@ -428,7 +396,7 @@
               # The phone's packages: `nix build .#heiko-phone-apk`. Only on
               # x86_64-linux, the one host the NDK ships prebuilt for.
               phone = pkgs.callPackage ./nix/heiko-phone.nix {
-                inherit androidRust androidSdk ghosttyVendor;
+                inherit androidRust androidSdk;
                 inherit cargoLock;
               };
 
@@ -478,9 +446,7 @@
                 androidRust
                 androidSdk
                 formatter
-                ghosttyVendor
                 guiLibs
-                libghostty-vt
                 phone
                 pkgs
                 rust
@@ -572,9 +538,7 @@
           pkgs,
           rust,
           formatter,
-          ghosttyVendor,
           guiLibs,
-          libghostty-vt,
           system,
           ...
         }:
@@ -597,7 +561,6 @@
                 cargo-ndk
                 gradle_9
                 jdk21
-                ghosttyVendor.zig
                 python3
               ];
 
@@ -608,7 +571,6 @@
               ANDROID_NDK_HOME = "${sdk}/ndk/29.0.14206865";
               ANDROID_NDK_ROOT = "${sdk}/ndk/29.0.14206865";
               JAVA_HOME = pkgs.jdk21.home;
-              inherit (ghosttyVendor) GHOSTTY_SOURCE_DIR GHOSTTY_ZIG_SYSTEM_DIR;
               # Gradle's own aapt2 comes from Maven, dynamically linked
               # against a filesystem NixOS does not have; the SDK's is
               # patched for Nix.
@@ -653,8 +615,7 @@
                 # An agent's commands run in `bwrap` (ADR 0037); its tests
                 # run real ones.
                 ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.bubblewrap
-                ++ guiLibs
-                ++ [ libghostty-vt ];
+                ++ guiLibs;
 
               nativeBuildInputs = [ pkgs.pkg-config ];
 
