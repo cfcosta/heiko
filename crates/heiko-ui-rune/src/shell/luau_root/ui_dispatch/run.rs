@@ -145,11 +145,7 @@ fn apply_new_run_launch(
     op: LaunchOp,
 ) {
     if !state.with_workspace(|ws| {
-        ws.route() == &Route::NewRun
-            && ws
-                .launches
-                .get(request)
-                .is_some_and(|launch| launch.ask.owner == ws.owner)
+        ws.route() == &Route::NewRun && ws.launches.get(request).is_some()
     }) {
         return;
     }

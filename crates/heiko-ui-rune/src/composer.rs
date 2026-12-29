@@ -30,7 +30,7 @@ use crate::{
     format::content_width,
     machines::ComposerPopover,
     plugins::{contributions_by, drawn_point},
-    shell::luau_root::{ScreenScope, tracker::issue_prompt},
+    shell::luau_root::ScreenScope,
     state::{RuneShellState, ShellAction, ShellLayout},
 };
 
@@ -75,7 +75,7 @@ impl Slot {
     ) -> Option<Self> {
         state.with_workspace(|ws| {
             let placement = match ws.composer_target()? {
-                ComposerTarget::NewRun(_) => Placement::NewRun,
+                ComposerTarget::NewRun => Placement::NewRun,
                 ComposerTarget::Reply(run)
                     if matches!(ws.route(), Route::Run(_)) =>
                 {
@@ -712,14 +712,7 @@ fn draw_composer(
         }
     }
 
-    let default = if is_new { issue_prompt(s) } else { None };
-    let field = draw_composer_field(
-        s,
-        is_new,
-        default.as_deref().unwrap_or(placeholder),
-        t,
-        editor,
-    );
+    let field = draw_composer_field(s, is_new, placeholder, t, editor);
     let draft_attachments = s.draft_media.attachments_for(&editor.draft);
     let input_area = if draft_attachments.is_empty() {
         field

@@ -50,7 +50,7 @@ fn restoring_a_read_preview_after_its_sibling_does_not_send_the_draft() {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Target {
     Run(String),
-    New(String),
+    New,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,14 +104,13 @@ fn drain(
                 });
             }
             WorkspaceEvent::Command(HostCommand::NewRun {
-                owner,
                 prompt,
                 model,
                 request,
                 ..
             }) => {
                 let submission = Submission {
-                    target: Target::New(owner.to_string()),
+                    target: Target::New,
                     prompt,
                     model: model.model,
                 };
@@ -266,7 +265,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
                     {
                         Some(Target::Run(RUNS[owner][slot].into()))
                     }
-                    Surface::NewRun => Some(Target::New(OWNERS[owner].into())),
+                    Surface::NewRun => Some(Target::New),
                     _ => None,
                 };
                 let prompt = format!("/plan  revisit café {i}");
@@ -275,7 +274,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
                 if let Some(target) = target {
                     clears.push(match &target {
                         Target::Run(id) => format!("draft.run.{id}"),
-                        Target::New(owner) => format!("draft.new.{owner}"),
+                        Target::New => "draft.new.personal".into(),
                     });
                     submissions.push(Submission {
                         target,

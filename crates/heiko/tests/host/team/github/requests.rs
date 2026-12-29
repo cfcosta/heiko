@@ -190,18 +190,6 @@ fn declining_a_repository_request_does_not_clone_or_grant_access() {
     assert_eq!(event["status"], "declined");
     assert!(event.get("repository").is_none());
     assert!(inbox.decide(notice, Allow).is_err());
-    let host = &inbox.host;
-    let model = inbox.model.clone()
-        .turn(|t| t.tool_call("codemode", json!({"code": r#"
-            assert(not pcall(tools.agent_request_repository, {repo="acme/widgets"}))
-            return "Inbox only"
-        "#})))
-        .turn(|t| t.text("Ask in the Inbox"));
-    let choice = ModelChoice::default();
-    let start = host.start_as("Try again", &choice, inbox.milo, None, None);
-    let direct = host.block_on(start).unwrap();
-    wait_until_done(host, &direct.id);
-    assert_tools_succeeded(&model, "Inbox only");
     assert!(inbox.repo().is_none());
     let github = home.data.path().join("repos/github");
     assert!(!github.join(REPO_NAME).exists());

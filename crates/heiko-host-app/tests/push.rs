@@ -121,41 +121,17 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     let web_checkout = common::checkout(&host, &web_repo.name);
     let api_main_0 = api_checkout.blocking().trunk().unwrap();
     let web_main_0 = web_checkout.blocking().trunk().unwrap();
-    let agent = host
-        .block_on(host.plugin_act(
-            heiko_agents::NAME,
-            serde_json::json!({
-                "act":"create", "name":"api", "purpose":"Implement API issues"
-            }),
-        ))
-        .unwrap()
-        .unwrap();
-    let owner = serde_json::from_value(agent["id"].clone()).unwrap();
     let run = host
-        .block_on(host.start_as(
+        .block_on(host.start(
             "Ship API auth",
             &ModelChoice::default(),
-            owner,
-            Some(&api_repo.id),
-            None,
+            &api_repo.name,
         ))
         .unwrap();
-    assert_eq!(run.owner, owner.scope());
     finish_run(&host, &mut events, &run.id);
 
     let issue_before =
         host.block_on(host.issue_head_of(&run.id)).unwrap().unwrap();
-    // A change acquired by an agent contributes to the agent's
-    // tracker. A personal session in the same clone cannot claim it.
-    assert!(
-        host.block_on(host.start_on(
-            "not mine",
-            &ModelChoice::default(),
-            &api_repo.name,
-            Some(issue_before.id.clone().try_into().unwrap())
-        ))
-        .is_err()
-    );
     assert_eq!(issue_before.column, "in_progress");
     assert_eq!(issue_before.github_issues.len(), 1);
     assert_eq!(issue_before.github_issues[0].number, 19);
@@ -164,7 +140,6 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     let api = host.block_on(host.prepare_review(&run.id)).unwrap();
     let draft = api.proposal().unwrap();
     assert_eq!(draft.repo.as_str(), "cfcosta/api");
-    assert!(!draft.keep_pushing, "named sessions require a fresh review");
     assert!(
         draft.body.contains("Closes cfcosta/api#19"),
         "{}",

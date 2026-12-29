@@ -21,6 +21,7 @@ sqlx.workspace = true
 heiko-store.workspace = true
 
 [dev-dependencies]
+heiko-identity.workspace = true
 heiko-messages.workspace = true
 hegeltest.workspace = true
 heiko-testing.workspace = true

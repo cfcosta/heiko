@@ -326,20 +326,8 @@ impl Host {
         self.checkout_by_id(&id)
     }
 
-    /// A person can select a listed checkout for one session. Only the
-    /// personal workspace can author plugins in the managed source checkout.
-    pub(super) fn acquire(
-        &self,
-        owner: OwnerId,
-        id: &RepoId,
-    ) -> anyhow::Result<Listed> {
-        let cat = self.catalog_state();
-        match owner {
-            OwnerId::Personal => {
-                cat.list.repo_by_id(id).filter(|r| r.registered())
-            }
-            OwnerId::Agent(_) => cat.list.manageable(id),
-        }
+    pub(super) fn acquire(&self, id: &RepoId) -> anyhow::Result<Listed> {
+        self.catalog_state().list.repo_by_id(id).filter(|r| r.registered())
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("This repository is no longer available. Choose another checkout."))
     }

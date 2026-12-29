@@ -100,7 +100,7 @@ local function render(
 		table.insert(action_items, kit.caption("Starting…", "info"))
 	elseif detail.can_launch then
 		local launch_label = if detail.target.owner ~= "personal"
-			then "Set up run"
+			then "Ask agent"
 			elseif detail.launch_state == "failed" then "Retry start"
 			else "Start run"
 		table.insert(

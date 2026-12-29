@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::agents::{
+    Actor,
     Hop,
     Identity,
     SessionOwner,
@@ -12,31 +13,56 @@ use heiko_ui_plugin::agents::{
 
 use super::*;
 
-/// Who owns the session is independent of where its files live.
-pub(super) struct Target {
-    pub(super) owner: SessionOwner,
-    work: Work,
+/// Only a change can open an agent checkout. An Inbox always runs in its
+/// own directory, and a personal request cannot supply an agent identity.
+pub(super) enum Target {
+    Personal(Option<Listed>),
+    Inbox {
+        profile: Identity,
+        via: Option<Hop>,
+        request: Option<heiko_ui_plugin::host::RequestId>,
+    },
+    Change {
+        profile: Identity,
+        via: Option<Hop>,
+        repo: Listed,
+        admission: Admission,
+    },
 }
 
-enum Work {
-    Direct(Option<Listed>),
-    FromInbox {
+pub(super) enum Admission {
+    Starting {
         inbox: RunId,
-        repo: Listed,
         grant: RepositoryGrantId,
     },
-    Inbox(Option<heiko_ui_plugin::host::RequestId>),
+    Resuming,
 }
 
 /// Reserve the run identity before granting work. A failed admission opens
 /// neither a workspace nor a session in the store.
 pub(super) struct Reserved {
-    pub(super) target: Target,
-    pub(super) session: NewSession,
-    pub(super) assignment: Option<super::issues::OpeningIssue>,
+    target: Target,
+    session: NewSession,
+    assignment: Option<super::issues::OpeningIssue>,
 }
 
 impl Reserved {
+    pub(super) fn personal(
+        repo: Option<Listed>,
+        assignment: Option<super::issues::OpeningIssue>,
+    ) -> Self {
+        let checkout = repo.as_ref().map(|listed| listed.id.clone());
+        Self {
+            session: NewSession::owned(SessionOrigin::Personal { checkout }),
+            target: Target::Personal(repo),
+            assignment,
+        }
+    }
+
+    pub(super) fn id(&self) -> &RunId {
+        self.session.id()
+    }
+
     pub(super) fn from_inbox(
         host: &Host,
         profile: Identity,
@@ -58,6 +84,58 @@ impl Reserved {
             target,
             assignment: Some(assignment),
         })
+    }
+}
+
+impl Host {
+    pub(super) async fn start_session(
+        &self,
+        prompt: Prompt,
+        choice: &ModelChoice,
+        opening: Reserved,
+    ) -> anyhow::Result<RunView> {
+        let Reserved {
+            target,
+            session,
+            assignment,
+        } = opening;
+        let issue = assignment.as_ref().map(|claim| claim.id.clone());
+        uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
+        let choice = &self.models().fit(choice.clone());
+        let built = self
+            .agent_for_run(choice, &target, session.id(), issue)
+            .await?;
+        let running = target.admitted(self, || {
+            session.start(&built.agent, prompt.clone(), &self.store)
+        })?;
+        {
+            let mut rt = self.run_table();
+            rt.entry(&running.id()).unshown = Some(Vec::new());
+            self.unshown_count
+                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
+        }
+        let (id, started) = self.track(running, &built, choice, None);
+        if let Err(error) = started.stored().await {
+            self.take_unshown(&id);
+            return Err(error);
+        }
+        if let Err(error) = built.tracking.notify(&id).await {
+            // The input is durable. The first turn or its replay can repair the projection.
+            eprintln!(
+                "{}'s tracker could not record its assignment: {error}",
+                id.0
+            );
+        }
+        let mut view = built.view(id, &prompt);
+        if let Some(issue) = assignment {
+            view.title = issue.title();
+            if let Err(error) =
+                self.store.set_title(&view.id.0, &view.title).await
+            {
+                eprintln!("Cannot save issue title for {}: {error}", view.id.0);
+            }
+        }
+        Ok(view)
     }
 }
 
@@ -98,20 +176,32 @@ pub(super) struct Resources {
 }
 
 impl Target {
-    pub(super) fn direct(
-        host: &Host,
-        owner: OwnerId,
-        checkout: Option<Listed>,
-        via: Option<Hop>,
-    ) -> anyhow::Result<Self> {
-        let owner = match owner {
-            OwnerId::Personal => SessionOwner::Personal,
-            OwnerId::Agent(id) => SessionOwner::work(host.identity(id)?, via),
-        };
-        Ok(Self {
-            owner,
-            work: Work::Direct(checkout),
-        })
+    pub(super) fn owner(&self) -> SessionOwner {
+        match self {
+            Self::Personal(_) => SessionOwner::Personal,
+            Self::Inbox { profile, via, .. } => SessionOwner::Agent {
+                session: heiko_ui_plugin::agents::AgentSession::Inbox(Actor {
+                    id: profile.id,
+                    via: *via,
+                }),
+                name: profile.name.clone(),
+                purpose: profile.purpose.clone(),
+            },
+            Self::Change { profile, via, .. } => {
+                SessionOwner::work(profile.clone(), *via)
+            }
+        }
+    }
+
+    fn actor(&self) -> Option<Actor> {
+        match self {
+            Self::Personal(_) => None,
+            Self::Change { profile, via, .. }
+            | Self::Inbox { profile, via, .. } => Some(Actor {
+                id: profile.id,
+                via: *via,
+            }),
+        }
     }
 
     /// Only an autonomous launch depends on the issuing Inbox and grant.
@@ -138,12 +228,14 @@ impl Target {
         let origin = SessionOrigin::Checkout {
             agent: profile.id,
             checkout: repo.id.clone(),
-            delegation: Some(Delegation { issue, grant }),
+            delegation: Delegation { issue, grant },
         };
         Ok((
-            Self {
-                owner: SessionOwner::work(profile, via),
-                work: Work::FromInbox { inbox, repo, grant },
+            Self::Change {
+                profile,
+                via,
+                repo,
+                admission: Admission::Starting { inbox, grant },
             },
             origin,
         ))
@@ -156,7 +248,13 @@ impl Target {
         host: &Host,
         begin: impl FnOnce() -> T,
     ) -> anyhow::Result<T> {
-        let Work::FromInbox { inbox, repo, grant } = &self.work else {
+        let Self::Change {
+            profile,
+            repo,
+            admission: Admission::Starting { inbox, grant },
+            ..
+        } = self
+        else {
             return Ok(begin());
         };
         anyhow::ensure!(
@@ -164,9 +262,10 @@ impl Target {
             "The issuing Inbox is no longer active"
         );
         let catalog = host.catalog_state();
-        let current = self.owner.actor().and_then(|actor| {
-            catalog.list.repo_by_id(&repo.id)?.checkout_grant(actor.id)
-        });
+        let current = catalog
+            .list
+            .repo_by_id(&repo.id)
+            .and_then(|listed| listed.checkout_grant(profile.id));
         anyhow::ensure!(
             current == Some(*grant),
             "Repository access changed before work could start"
@@ -174,42 +273,30 @@ impl Target {
         Ok(begin())
     }
 
-    pub(super) fn delegated(&self) -> bool {
-        matches!(self.work, Work::FromInbox { .. })
-    }
-
-    pub(super) fn inbox(
-        profile: Identity,
-        via: Option<Hop>,
-        request: Option<heiko_ui_plugin::host::RequestId>,
-    ) -> Self {
-        Self {
-            owner: SessionOwner::Agent {
-                session: heiko_ui_plugin::agents::AgentSession::Inbox(
-                    heiko_ui_plugin::agents::Actor {
-                        id: profile.id,
-                        via,
-                    },
-                ),
-                name: profile.name,
-                purpose: profile.purpose,
-            },
-            work: Work::Inbox(request),
-        }
-    }
-
-    pub(super) fn delivery(&self) -> Option<heiko_ui_plugin::host::RequestId> {
-        match self.work {
-            Work::Inbox(request) => request,
+    pub(super) fn delivery(
+        &self,
+    ) -> Option<(Actor, heiko_ui_plugin::host::RequestId)> {
+        match self {
+            Self::Inbox {
+                profile,
+                via,
+                request: Some(request),
+            } => Some((
+                Actor {
+                    id: profile.id,
+                    via: *via,
+                },
+                *request,
+            )),
             _ => None,
         }
     }
 
     pub(super) fn checkout(&self) -> Option<&Listed> {
-        match &self.work {
-            Work::Direct(repo) => repo.as_ref(),
-            Work::FromInbox { repo, .. } => Some(repo),
-            Work::Inbox(_) => None,
+        match self {
+            Self::Personal(repo) => repo.as_ref(),
+            Self::Change { repo, .. } => Some(repo),
+            Self::Inbox { .. } => None,
         }
     }
 
@@ -218,9 +305,9 @@ impl Target {
         plan: SessionPlan,
     ) -> heiko_ui_plugin::HostEntry {
         use heiko_ui_plugin::HostEntry;
-        let via = self.owner.actor().and_then(|actor| actor.via);
+        let via = self.actor().and_then(|actor| actor.via);
         match self.delivery() {
-            Some(request) => HostEntry::Delivered { request, plan, via },
+            Some((_, request)) => HostEntry::Delivered { request, plan, via },
             _ => match via {
                 Some(via) => HostEntry::Peer { plan, via },
                 None => HostEntry::Activated(plan),
@@ -230,7 +317,7 @@ impl Target {
 
     fn services(&self, host: &Host) -> anyhow::Result<Services> {
         let services = Services::default();
-        let Some(actor) = self.owner.actor() else {
+        let Some(actor) = self.actor() else {
             return Ok(services);
         };
         let id = actor.id;
@@ -262,7 +349,7 @@ impl Target {
         let repository = host.repository(repo).await?;
         let workspace = repository.run_workspace(name)?;
         host.attach_keep_push_commit_hook(run.clone(), &workspace.turns);
-        if let SessionOwner::Personal = self.owner {
+        if let Self::Personal(_) = self {
             let commands = match host.launcher_of(repo).await {
                 Some(launcher) => RunCommands::Through(
                     host.repo_launcher(repo, repository.as_ref(), launcher)
@@ -360,12 +447,8 @@ mod tests {
             );
 
             grant(false);
-            let direct = Target {
-                owner: SessionOwner::work(profile.clone(), None),
-                work: Work::Direct(Some(
-                    host.checkout_by_id(&repo.id).unwrap(),
-                )),
-            };
+            let direct =
+                Target::Personal(Some(host.checkout_by_id(&repo.id).unwrap()));
             direct.admitted(&host, || ()).unwrap();
         });
     }

@@ -918,8 +918,10 @@ impl Host {
             window,
         };
         let tag = RunTag {
-            // An Inbox launch already commits its issue with the origin.
-            issue: issue.clone().filter(|_| !target.delegated()),
+            // An agent's change already commits its issue with the origin.
+            issue: issue
+                .clone()
+                .filter(|_| matches!(target, entering::Target::Personal(_))),
             activation: target.activation(plan.clone()),
             tracking: tracking.clone(),
         };
@@ -945,62 +947,25 @@ impl Host {
         self.start_on(prompt, choice, repo, None).await
     }
 
-    /// Acquire at most one checkout for an agent. This never changes the
-    /// owner of a session, an existing chat or the repository itself.
-    pub async fn start_as(
+    /// A request from the person belongs to their private workspace.
+    pub async fn start_personal(
         &self,
         prompt: impl Into<Prompt>,
         choice: &ModelChoice,
-        id: heiko_ui_plugin::agents::AgentId,
-        checkout: Option<&RepoId>,
+        checkout: Option<RepoId>,
         issue: Option<IssueId>,
     ) -> anyhow::Result<RunView> {
-        self.start_scoped(prompt, choice, &OwnerId::Agent(id), checkout, issue)
-            .await
-    }
-
-    pub async fn start_scoped(
-        &self,
-        prompt: impl Into<Prompt>,
-        choice: &ModelChoice,
-        owner: &OwnerId,
-        checkout: Option<&RepoId>,
-        issue: Option<IssueId>,
-    ) -> anyhow::Result<RunView> {
-        self.start_direct(
-            prompt.into(),
-            choice,
-            SessionOrigin::direct(*owner, checkout.cloned()),
-            issue,
-        )
-        .await
-    }
-
-    async fn start_direct(
-        &self,
-        prompt: Prompt,
-        choice: &ModelChoice,
-        origin: SessionOrigin,
-        issue: Option<IssueId>,
-    ) -> anyhow::Result<RunView> {
-        let owner = origin.owner();
-        let checkout = origin
-            .checkout()
-            .map(|id| self.acquire(owner, id))
-            .transpose()?;
-        let target = entering::Target::direct(self, owner, checkout, None)?;
+        let repo = checkout.as_ref().map(|id| self.acquire(id)).transpose()?;
         let assignment = match issue {
-            Some(issue) => Some(self.open_issue(owner, issue).await?),
+            Some(issue) => {
+                Some(self.open_issue(OwnerId::Personal, issue).await?)
+            }
             None => None,
         };
         self.start_session(
-            prompt,
+            prompt.into(),
             choice,
-            entering::Reserved {
-                session: NewSession::owned(origin),
-                target,
-                assignment,
-            },
+            entering::Reserved::personal(repo, assignment),
         )
         .await
     }
@@ -1013,18 +978,35 @@ impl Host {
         origin: &SessionOrigin,
         via: Option<heiko_ui_plugin::agents::Hop>,
     ) -> anyhow::Result<entering::Target> {
-        if let Some(id) = origin.inbox() {
-            anyhow::ensure!(
-                self.agent_control()?.inbox(id).await?.as_ref() == Some(run),
-                "This Inbox is no longer active"
-            );
-            return Ok(entering::Target::inbox(self.identity(id)?, via, None));
-        }
-        let checkout = origin
-            .checkout()
-            .map(|id| self.checkout_by_id(id))
-            .transpose()?;
-        entering::Target::direct(self, origin.owner(), checkout, via)
+        use entering::Target;
+        Ok(match origin {
+            SessionOrigin::Personal { checkout } => Target::Personal(
+                checkout
+                    .as_ref()
+                    .map(|id| self.checkout_by_id(id))
+                    .transpose()?,
+            ),
+            SessionOrigin::Inbox { agent } => {
+                anyhow::ensure!(
+                    self.agent_control()?.inbox(*agent).await?.as_ref()
+                        == Some(run),
+                    "This Inbox is no longer active"
+                );
+                Target::Inbox {
+                    profile: self.identity(*agent)?,
+                    via,
+                    request: None,
+                }
+            }
+            SessionOrigin::Checkout {
+                agent, checkout, ..
+            } => Target::Change {
+                profile: self.identity(*agent)?,
+                via,
+                repo: self.checkout_by_id(checkout)?,
+                admission: entering::Admission::Resuming,
+            },
+        })
     }
 
     /// Acquire a checkout only for the repository requested.
@@ -1040,64 +1022,8 @@ impl Host {
             .listed(repo)
             .filter(|listed| listed.registered())
             .ok_or_else(|| anyhow::anyhow!("No repository {repo}"))?;
-        self.start_scoped(
-            prompt,
-            choice,
-            &OwnerId::Personal,
-            Some(&repo.id),
-            issue,
-        )
-        .await
-    }
-
-    async fn start_session(
-        &self,
-        prompt: Prompt,
-        choice: &ModelChoice,
-        opening: entering::Reserved,
-    ) -> anyhow::Result<RunView> {
-        let entering::Reserved {
-            target,
-            session,
-            assignment,
-        } = opening;
-        let issue = assignment.as_ref().map(|claim| claim.id.clone());
-        uploads::keep_uploads(&self.uploads_dir(), &prompt.images).await;
-        let choice = &self.models().fit(choice.clone());
-        let built = self
-            .agent_for_run(choice, &target, session.id(), issue)
-            .await?;
-        let running = target.admitted(self, || {
-            session.start(&built.agent, prompt.clone(), &self.store)
-        })?;
-        {
-            let mut rt = self.run_table();
-            rt.entry(&running.id()).unshown = Some(Vec::new());
-            self.unshown_count
-                .store(rt.unshown_len(), std::sync::atomic::Ordering::Release);
-        }
-        let (id, started) = self.track(running, &built, choice, None);
-        if let Err(error) = started.stored().await {
-            self.take_unshown(&id);
-            return Err(error);
-        }
-        if let Err(error) = built.tracking.notify(&id).await {
-            // The input is durable. The first turn or its replay can repair the projection.
-            eprintln!(
-                "{}'s tracker could not record its assignment: {error}",
-                id.0
-            );
-        }
-        let mut view = built.view(id, &prompt);
-        if let Some(issue) = assignment {
-            view.title = issue.title();
-            if let Err(error) =
-                self.store.set_title(&view.id.0, &view.title).await
-            {
-                eprintln!("Cannot save issue title for {}: {error}", view.id.0);
-            }
-        }
-        Ok(view)
+        self.start_personal(prompt, choice, Some(repo.id), issue)
+            .await
     }
 
     /// Goes on with `run`, a finished chat, on `prompt`: the same run,
@@ -1121,9 +1047,9 @@ impl Host {
         };
         let target = self.reopen(run, &record.origin, via).await?;
         // Full chat and paired clients may send a personal composer choice.
-        // Only the agent's saved Inbox follows its current settings.
+        // All agent work follows the model selected in the agent settings.
         let assigned;
-        let choice = if target.owner.is_inbox() {
+        let choice = if record.origin.owner().agent().is_some() {
             assigned =
                 self.conversation_choice(record.origin.owner(), Some(run))?;
             &assigned
@@ -1172,11 +1098,11 @@ impl Host {
         {
             return Ok(Waking::Gone);
         }
-        let target = entering::Target::inbox(
-            self.identity(turn.actor.id)?,
-            turn.actor.via,
-            Some(turn.request),
-        );
+        let target = entering::Target::Inbox {
+            profile: self.identity(turn.actor.id)?,
+            via: turn.actor.via,
+            request: Some(turn.request),
+        };
         let choice = ModelChoice::new(turn.model, Effort::Exact(turn.effort));
         self.activate(
             claim,
@@ -1197,29 +1123,22 @@ impl Host {
         choice: &ModelChoice,
     ) -> anyhow::Result<heiko_ui_plugin::Waking> {
         let run = &claim.run;
-        if target.checkout().is_some()
-            && let OwnerId::Agent(id) = target.owner.id()
-        {
+        if let entering::Target::Change { profile, .. } = &target {
             self.agent_control()?
-                .before_checkout_resume(id, run)
+                .before_checkout_resume(profile.id, run)
                 .await?;
         }
         self.stop_compacting(run).await;
         let choice = &self.models().fit(choice.clone());
         let built = self.agent_for_run(choice, &target, run, issue).await?;
         let input = Input::from(&prompt);
-        if let Some(request) = target.delivery() {
-            let actor = target
-                .owner
-                .actor()
-                .ok_or_else(|| anyhow::anyhow!("Inbox owner missing"))?;
-            if !self
+        if let Some((actor, request)) = target.delivery()
+            && !self
                 .agent_control()?
                 .admit_inbox(actor, &run.0, request)
                 .await?
-            {
-                return Ok(heiko_ui_plugin::Waking::Busy);
-            }
+        {
+            return Ok(heiko_ui_plugin::Waking::Busy);
         }
         let resumed = built.agent.resume(run).start(prompt, &self.store);
         let (_, started) = self.track(resumed, &built, choice, Some(input));

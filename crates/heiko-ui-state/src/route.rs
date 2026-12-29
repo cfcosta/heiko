@@ -293,6 +293,7 @@ impl Route {
     /// plugin's page of a workspace.
     pub fn owner(&self) -> Option<&str> {
         match self {
+            Self::NewRun => Some("personal"),
             Self::Plugin { params, .. } => {
                 params.get(OWNER_PARAM).map(String::as_str)
             }

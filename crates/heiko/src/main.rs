@@ -464,7 +464,6 @@ impl RichDemoBridge {
                 WorkspaceEvent::Command(HostCommand::NewRun {
                     prompt,
                     model,
-                    owner,
                     checkout,
                     issue,
                     request,
@@ -482,7 +481,6 @@ impl RichDemoBridge {
                         &model.model,
                     )
                     .started("just now");
-                    view.owner = owner;
                     view.checkout = checkout;
                     view.issue = issue;
                     view.push_user(&prompt);
@@ -1732,10 +1730,10 @@ mod tests {
             matches!(
                 effects.as_slice(),
                 [
-                    WorkspaceEvent::Command(HostCommand::NewRun { owner, checkout: None, model, prompt, .. }),
+                    WorkspaceEvent::Command(HostCommand::NewRun { checkout: None, model, prompt, .. }),
                     WorkspaceEvent::Command(HostCommand::Cancel { run }),
-                ] if owner == &OwnerId::Personal
-                    && model.model == "claude-sonnet-4"
+                ] if model.model == "claude-sonnet-4"
+
                     && prompt == "start from heiko"
                     && run.0.as_ref() == "run-1"
             ),

@@ -144,36 +144,20 @@ pub enum SessionOrigin {
     Inbox {
         agent: AgentId,
     },
-    Chat {
-        agent: AgentId,
-    },
     Checkout {
         agent: AgentId,
         checkout: RepoId,
-        delegation: Option<Delegation>,
+        delegation: Delegation,
     },
 }
 
 impl SessionOrigin {
-    /// A person's explicit launch never grants Inbox privileges.
-    pub fn direct(owner: OwnerId, checkout: Option<RepoId>) -> Self {
-        match (owner, checkout) {
-            (OwnerId::Personal, checkout) => Self::Personal { checkout },
-            (OwnerId::Agent(agent), None) => Self::Chat { agent },
-            (OwnerId::Agent(agent), Some(checkout)) => Self::Checkout {
-                agent,
-                checkout,
-                delegation: None,
-            },
-        }
-    }
-
     pub fn owner(&self) -> OwnerId {
         match self {
             Self::Personal { .. } => OwnerId::Personal,
-            Self::Inbox { agent }
-            | Self::Chat { agent }
-            | Self::Checkout { agent, .. } => agent.scope(),
+            Self::Inbox { agent } | Self::Checkout { agent, .. } => {
+                agent.scope()
+            }
         }
     }
 
@@ -181,7 +165,7 @@ impl SessionOrigin {
         match self {
             Self::Personal { checkout } => checkout.as_ref(),
             Self::Checkout { checkout, .. } => Some(checkout),
-            Self::Inbox { .. } | Self::Chat { .. } => None,
+            Self::Inbox { .. } => None,
         }
     }
 
@@ -194,7 +178,7 @@ impl SessionOrigin {
 
     pub fn delegation(&self) -> Option<&Delegation> {
         match self {
-            Self::Checkout { delegation, .. } => delegation.as_ref(),
+            Self::Checkout { delegation, .. } => Some(delegation),
             _ => None,
         }
     }
@@ -208,7 +192,7 @@ impl SessionOrigin {
             Self::Checkout {
                 agent,
                 checkout,
-                delegation: Some(work),
+                delegation: work,
             } if *agent == owner && work.issue == *issue => {
                 Some((checkout, work.grant))
             }

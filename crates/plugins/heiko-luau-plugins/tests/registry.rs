@@ -2070,7 +2070,7 @@ return heiko.plugin {
     }));
     assert!(done.error.unwrap().1.contains("not active"));
     assert!(done.state.get("n").is_none());
-    let origin = heiko_ui_plugin::SessionOrigin::Chat {
+    let origin = heiko_ui_plugin::SessionOrigin::Inbox {
         agent: heiko_ui_plugin::agents::AgentId::allocate(),
     };
     let target = block_on_io(registry.target(

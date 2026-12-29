@@ -533,10 +533,9 @@ fn a_personal_chat_continues_without_a_repository() {
     let (host, mut events) = host(llm.clone());
     let owner = heiko_ui_plugin::OwnerId::Personal;
     let view = host
-        .block_on(host.start_scoped(
+        .block_on(host.start_personal(
             "hello",
             &ModelChoice::default(),
-            &owner,
             None,
             None,
         ))
@@ -1904,13 +1903,6 @@ fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
     assert_eq!(catalog.owners().count(), 2);
     assert_eq!(catalog.repo(REPO).unwrap().id, repo);
     let issue_id = || Some(issue.id.clone().try_into().unwrap());
-    let error = host
-        .block_on(host.start_as("read", &choice, id, Some(&repo), issue_id()))
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("not an issue of this tracker"),
-        "{error}"
-    );
     assert_eq!(llm.requests().len(), 2);
     let next = host
         .block_on(host.start_on("resume checklist", &choice, REPO, issue_id()))
@@ -1923,92 +1915,6 @@ fn a_shared_checkout_keeps_my_tracker_private_after_agent_rename_and_restart() {
             .id,
         issue.id
     );
-    llm.assert_exhausted();
-}
-
-#[test]
-fn a_change_keeps_the_named_owner_and_private_files_after_restart() {
-    let data = tempfile::tempdir().unwrap();
-    let checkout = fresh_checkout();
-    let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("write", write_x("work.txt")))
-        .turn(|t| t.text("started"))
-        .turn(|t| t.text("peer"))
-        .turn(|t| t.text("resumed"));
-    let open = || reopen(data.path(), llm.clone());
-    let choice = ModelChoice::default();
-    let (owner, repo, change, dir) = {
-        let (host, mut events) = open();
-        let host = host.with_repository(REPO, jj_repo(checkout)).unwrap();
-        let owner = register(&host, "dev");
-        let peer = register(&host, "review");
-        let repo = host.block_on(host.catalog()).repo(REPO).unwrap().id.clone();
-        let first = host
-            .block_on(host.start_as("edit", &choice, owner, Some(&repo), None))
-            .unwrap();
-        finish_run(&host, &mut events, &first.id);
-        assert_eq!(first.owner, owner.scope());
-        assert_eq!(first.checkout.as_ref(), Some(&repo));
-        let dir = host.block_on(host.workspace(&first.id)).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dir.join("work.txt")).unwrap(),
-            "x\n"
-        );
-        std::fs::write(dir.join("draft"), "unfinished").unwrap();
-        let other = host
-            .block_on(host.start_as("review", &choice, peer, Some(&repo), None))
-            .unwrap();
-        finish_run(&host, &mut events, &other.id);
-        let their = host.block_on(host.workspace(&other.id)).unwrap();
-        assert_ne!(dir, their);
-        assert!(!their.join("draft").exists());
-        assert!(!their.join("work.txt").exists());
-        assert_eq!(other.owner, peer.scope());
-        host.block_on(host.remove_repo(REPO)).unwrap();
-        assert!(
-            host.block_on(host.start_as(
-                "new",
-                &choice,
-                owner,
-                Some(&repo),
-                None
-            ))
-            .is_err()
-        );
-        (owner, repo, first.id, dir)
-    };
-    let (host, mut events) = open();
-    let history = host.block_on(host.history()).unwrap();
-    let prior = history.iter().find(|view| view.id == change).unwrap();
-    assert_eq!(prior.owner, owner.scope());
-    assert_eq!(prior.checkout.as_ref(), Some(&repo));
-    host.block_on(host.resume(&change, "continue", &choice))
-        .unwrap();
-    finish_run(&host, &mut events, &change);
-    let restored = host.block_on(host.workspace(&change)).unwrap();
-    assert_eq!(restored, dir);
-    assert_eq!(
-        std::fs::read_to_string(dir.join("draft")).unwrap(),
-        "unfinished"
-    );
-    assert!(
-        host.block_on(host.start_as(
-            "another",
-            &choice,
-            owner,
-            Some(&repo),
-            None
-        ))
-        .is_err()
-    );
-    let requests = llm.requests();
-    let resumed = requests.last().unwrap();
-    assert!(instructions_of(resumed).contains("Your name is dev."));
-    let tools =
-        format!("{:?} {:?}", resumed.settings.tools, resumed.transcript);
-    assert!(tools.contains("vcs_commit"));
-    assert!(!tools.contains("exec_command"));
-    assert!(!tools.contains("write_stdin"));
     llm.assert_exhausted();
 }
 
@@ -2032,18 +1938,15 @@ fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
     let model = ScriptedModel::new()
         .turn(|t| t.text("first reply"))
         .turn(|t| t.text("second reply"));
-    let (host, mut events) = host(model.clone());
+    let (host, events) = host(model.clone());
     let id = register(&host, "triage");
     assert!(host.block_on(host.history()).unwrap().is_empty());
     let first = host.block_on(host.catalog());
     assert!(first.repo("triage").is_none());
     assert_eq!(first.owner(id.scope()).unwrap().name, "triage");
     assert!(model.requests().is_empty());
-    let choice = ModelChoice::default();
-    let view = host
-        .block_on(host.start_as("hello", &choice, id, None, None))
-        .unwrap();
-    finish_run(&host, &mut events, &view.id);
+    let (host, channels) = host.drive(events);
+    let view = team::first_message(&host, id, "hello");
     assert_eq!(view.owner, id.scope());
     assert!(view.checkout.is_none());
     host.block_on(host.plugin_act(
@@ -2053,9 +1956,11 @@ fn a_registered_agent_keeps_its_sessions_when_its_name_changes() {
     .unwrap();
     let other = register(&host, "triage");
     assert_ne!(id, other);
-    host.block_on(host.resume(&view.id, "again", &choice))
-        .unwrap();
-    finish_run(&host, &mut events, &view.id);
+    team::say(&host, id, "again");
+    wait_until_done(&host, &view.id);
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
     let history = host.block_on(host.history()).unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].owner, id.scope());
@@ -2122,16 +2027,17 @@ fn only_an_agent_s_runs_have_http() {
     let runtime = runtime();
     let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
     let agent = Agent::new(llm).name("coder").tool(ProbeHttp(came.clone()));
-    let (host, mut events) =
+    let (host, events) =
         host_of(runtime, store, agent, &tempfile::tempdir().unwrap().keep());
     let id = register(&host, REPO);
     let choice = ModelChoice::default();
-    let run = host
-        .block_on(host.start_as("probe", &choice, id, None, None))
-        .unwrap();
-    finish_run(&host, &mut events, &run.id);
+    let (host, channels) = host.drive(events);
+    team::first_message(&host, id, "probe");
     let local = host.block_on(host.start("probe", &choice, REPO)).unwrap();
-    finish_run(&host, &mut events, &local.id);
+    wait_until_done(&host, &local.id);
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
     let came = came.lock().unwrap().clone();
     assert_eq!(came.len(), 2, "{came:?}");
     assert!(came[0].contains("could not connect"), "{came:?}");
@@ -2147,21 +2053,15 @@ fn agents_without_checkouts_have_no_shell_or_checkout_tools() {
     let llm = ScriptedModel::new()
         .turn(|t| t.text("done"))
         .turn(|t| t.text("done"));
-    let (host, mut events) = host(llm.clone());
+    let (host, events) = host(llm.clone());
     let id = register(&host, "triage");
-    let agents = host
-        .block_on(host.start_as(
-            "hello",
-            &ModelChoice::default(),
-            id,
-            None,
-            None,
-        ))
-        .unwrap()
-        .id;
-    finish_run(&host, &mut events, &agents);
+    let (host, channels) = host.drive(events);
+    team::first_message(&host, id, "hello");
     let theirs = top_level(&host, "hello");
-    finish_run(&host, &mut events, &theirs);
+    wait_until_done(&host, &theirs);
+    channels.closed.cancel();
+    drop(channels);
+    host.detach();
 
     let requests = llm.requests();
     assert_eq!(requests.len(), 2);
@@ -2699,10 +2599,9 @@ fn a_session_without_a_checkout_keeps_private_files_and_recursive_tools() {
         })
         .turn(|t| t.text("finished"));
     let (host, mut events) = host(llm.clone());
-    let owner = heiko_ui_plugin::OwnerId::Personal;
     let choice = ModelChoice::default();
     let view = host
-        .block_on(host.start_scoped("Take notes", &choice, &owner, None, None))
+        .block_on(host.start_personal("Take notes", &choice, None, None))
         .unwrap();
     finish_run(&host, &mut events, &view.id);
     let requests = llm.requests();
@@ -2745,12 +2644,10 @@ fn resuming_keeps_unsaved_files_and_broken_symlinks() {
         .turn(|t| t.text("ready"))
         .turn(|t| t.text("resumed"));
     let (host, mut events) = host(llm);
-    let owner = heiko_ui_plugin::OwnerId::Personal;
     let view = host
-        .block_on(host.start_scoped(
+        .block_on(host.start_personal(
             "capture",
             &ModelChoice::default(),
-            &owner,
             None,
             None,
         ))
@@ -2930,10 +2827,9 @@ fn an_inbox_delivery_survives_a_lost_reply_and_a_later_turn() {
         .unwrap();
         wait_until_done(&host, &run);
         let direct = host
-            .block_on(host.start_scoped(
+            .block_on(host.start_personal(
                 "Work separately",
                 &ModelChoice::default(),
-                &heiko_ui_plugin::OwnerId::Personal,
                 None,
                 None,
             ))
@@ -3108,20 +3004,17 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
         .turn(|t| t.tool_call("write", json!({"path":FILE,"content":"new"})))
         .turn(move |t| t.tool_call("codemode", publish()))
         .turn(|t| t.text("ready"));
-    let (owner, run) = {
+    let (other, run) = {
         let (host, mut events) = reopen(data.path(), llm.clone());
         let host = host
             .with_repository(REPO, jj_repo(fresh_checkout()))
             .unwrap();
         let agent = register(&host, "reporter");
-        let repo = host.block_on(host.catalog()).repo(REPO).unwrap().id.clone();
         let start = host
-            .block_on(host.start_as(
+            .block_on(host.start(
                 "hand over the report",
                 &ModelChoice::default(),
-                agent,
-                Some(&repo),
-                None,
+                REPO,
             ))
             .unwrap();
         finish_run(&host, &mut events, &start.id);
@@ -3134,8 +3027,8 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
             [OUTPUTS]["outputs"]
             .clone()
     };
-    let personal = OwnerId::Personal;
-    assert_eq!(outputs(personal), json!([]));
+    let owner = OwnerId::Personal;
+    assert_eq!(outputs(other), json!([]));
     let rows = outputs(owner);
     assert_eq!(rows[0]["path"], FILE, "{rows}");
     assert_eq!(rows[0]["version"], 2);
@@ -3150,7 +3043,7 @@ fn saving_an_output_after_restart_uses_its_owner_and_handed_version() {
             host.plugin_act(NAME, serde_json::to_value(action).unwrap()),
         )
     };
-    assert!(save(personal, 2).is_err());
+    assert!(save(other, 2).is_err());
     assert!(save(owner, 1).is_err());
     assert_eq!(std::fs::read_dir(&downloads).unwrap().count(), 1);
     save(owner, 2).unwrap();

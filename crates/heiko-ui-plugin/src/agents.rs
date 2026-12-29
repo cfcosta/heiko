@@ -27,6 +27,15 @@ use serde_json::Value;
 
 use crate::{AgentName, registry::HostFuture};
 
+/// The same private draft is visible on the team page and the agent's tracker.
+pub fn inbox_draft_key(agent: AgentId) -> String {
+    crate::client_surface::plugin_input_key(
+        NAME,
+        &format!("chat/{agent}"),
+        false,
+    )
+}
+
 /// Only a registered Inbox can receive an event from another agent or
 /// request a checkout. The checkout inherits the request’s peer depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

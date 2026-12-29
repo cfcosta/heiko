@@ -83,6 +83,21 @@ struct View {
     messages: Vec<(MessageId, Message)>,
     revision: Revision,
 }
+fn test_origin(owner: OwnerId, checkout: Option<RepoId>) -> SessionOrigin {
+    match (owner, checkout) {
+        (OwnerId::Personal, checkout) => SessionOrigin::Personal { checkout },
+        (OwnerId::Agent(agent), None) => SessionOrigin::Inbox { agent },
+        (OwnerId::Agent(agent), Some(checkout)) => SessionOrigin::Checkout {
+            agent,
+            checkout,
+            delegation: heiko_identity::Delegation {
+                issue: "task".to_owned().try_into().unwrap(),
+                grant: heiko_store::RequestId::fresh().into(),
+            },
+        },
+    }
+}
+
 fn owners() -> [OwnerId; 3] {
     [
         OwnerId::Personal,
@@ -513,7 +528,7 @@ impl StoreMachine {
             }))
             .unwrap();
         let origin = tc.draw(gs::optional(owner_index())).map(|index| {
-            SessionOrigin::direct(
+            test_origin(
                 owners()[index],
                 tc.draw(gs::booleans())
                     .then(|| RepoId(format!("repo-{letter}"))),
@@ -1189,21 +1204,15 @@ fn a_write_stamped_at_the_time_asked_from_counts() {
         let store = clocked(&clock).await;
         let [personal, ours, peer] = owners();
         for (run, origin) in [
-            (
-                "main",
-                SessionOrigin::direct(ours, Some(RepoId("lib".into()))),
-            ),
-            ("chat", SessionOrigin::direct(ours, None)),
+            ("main", test_origin(ours, Some(RepoId("lib".into())))),
+            ("chat", test_origin(ours, None)),
             (
                 "inbox",
                 SessionOrigin::Inbox {
                     agent: ours.agent().unwrap(),
                 },
             ),
-            (
-                "other",
-                SessionOrigin::direct(peer, Some(RepoId("lib".into()))),
-            ),
+            ("other", test_origin(peer, Some(RepoId("lib".into())))),
             ("me", SessionOrigin::Personal { checkout: None }),
         ] {
             store.create_run(&new_run(run)).await.unwrap();

@@ -4012,6 +4012,7 @@ dependencies = [
  "async-trait",
  "hegeltest",
  "heiko-agent",
+ "heiko-identity",
  "heiko-messages",
  "heiko-store",
  "heiko-testing",

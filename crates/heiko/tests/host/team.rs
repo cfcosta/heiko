@@ -15,7 +15,23 @@ use super::{
     wait_until_done,
 };
 
-fn say(host: &Host, agent: AgentId, text: &str) {
+pub(super) fn first_message(
+    host: &Host,
+    agent: AgentId,
+    text: &str,
+) -> heiko_ui_state::view::RunView {
+    say(host, agent, text);
+    let view = host
+        .block_on(host.history())
+        .unwrap()
+        .into_iter()
+        .find(|view| view.owner == agent.scope())
+        .unwrap();
+    wait_until_done(host, &view.id);
+    view
+}
+
+pub(super) fn say(host: &Host, agent: AgentId, text: &str) {
     let message = json!({"act":"for","agent":agent,"operation":{"say":text}});
     host.block_on(host.plugin_act(NAME, message)).unwrap();
 }

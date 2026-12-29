@@ -87,16 +87,13 @@ pub enum HostCommand {
         #[n(1)]
         class_a: Option<ClassAEdit>,
     },
-    /// Start a run under its chosen owner with an optional checkout
-    /// (ADR 0076).
-    #[n(1)]
+    /// A new personal session. An agent can only receive work through its Inbox.
+    #[n(23)]
     NewRun {
         #[n(0)]
         prompt: String,
         #[n(1)]
         model: ModelChoice,
-        #[n(2)]
-        owner: heiko_ui_plugin::OwnerId,
         /// Images that go with the prompt.
         #[n(3)]
         images: Vec<heiko_ai::message::ImageContent>,

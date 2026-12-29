@@ -382,6 +382,7 @@ mod tests {
                 search: false,
                 transcript: false,
                 chats: false,
+                owner_stores: false,
                 agents: false,
                 files: Vec::new(),
                 writes: Vec::new(),

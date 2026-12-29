@@ -499,12 +499,11 @@ pub fn apply_plugin_request(
             class_a: None,
         })
     };
-    let new_run_event = |prompt, model, owner, checkout| {
+    let new_run_event = |prompt, model, checkout| {
         WorkspaceEvent::Command(HostCommand::NewRun {
             checkout,
             prompt,
             model,
-            owner,
             images: Vec::new(),
             issue: None,
             request: heiko_ui_state::RequestId::fresh(),
@@ -591,8 +590,10 @@ pub fn apply_plugin_request(
                     {
                         say_event(run, text, model)
                     }
-                    Some(_) => return ((), Vec::new()),
-                    None => new_run_event(text, model, ws.owner, None),
+                    None if ws.owner == heiko_ui_plugin::OwnerId::Personal => {
+                        new_run_event(text, model, None)
+                    }
+                    _ => return ((), Vec::new()),
                 };
                 ((), vec![ev])
             });
@@ -604,9 +605,8 @@ pub fn apply_plugin_request(
                 {
                     return ((), Vec::new());
                 }
-                let owner = ws.owner;
                 let model = ws.synced.catalog.models.composer_choice();
-                ((), vec![new_run_event(text, model, owner, Some(checkout))])
+                ((), vec![new_run_event(text, model, Some(checkout))])
             });
         }
         Request::Composer(text) => state.put_plugin_composer_text(text),
@@ -1001,14 +1001,14 @@ mod tests {
         apply_plugin_request(&mut state, manager, author(&source));
         let events = state.take_workspace_events();
         assert!(
-            matches!(events.as_slice(), [WorkspaceEvent::Command(HostCommand::NewRun{owner, checkout:Some(id),..})]
-            if *owner==heiko_ui_plugin::OwnerId::Personal && *id==source.id),
+            matches!(events.as_slice(), [WorkspaceEvent::Command(HostCommand::NewRun{ checkout:Some(id),..})]
+            if *id==source.id),
             "{events:?}"
         );
     }
 
     #[hegel::test(test_cases = 16)]
-    fn plugin_composer_keeps_owner_drafts_and_submits_the_slash_command(
+    fn plugin_composer_preserves_personal_text_while_replying_in_a_chat(
         tc: hegel::TestCase,
     ) {
         use hegel::generators as gs;
@@ -1025,10 +1025,10 @@ mod tests {
         let existing_draft = tc.draw(gs::booleans());
         let other_owner = tc.draw(gs::booleans());
         let compact = tc.draw(gs::booleans());
-        let (owner, other) = if other_owner {
-            ("agent-0199b283-f06a-722b-8c75-476700ee0004", "personal")
+        let owner = if other_owner {
+            "agent-0199b283-f06a-722b-8c75-476700ee0004"
         } else {
-            ("personal", "agent-0199b283-f06a-722b-8c75-476700ee0004")
+            "personal"
         };
         let viewport = if compact {
             (390.0, 844.0)
@@ -1051,14 +1051,11 @@ mod tests {
             }),
             1,
         );
-        for (id, text) in [
-            (other, "Unrelated draft"),
-            (owner, if existing_draft { "Existing draft" } else { "" }),
-        ] {
-            state.select_owner(id.parse().unwrap());
-            state.navigate_workspace(Route::NewRun);
-            state.set_composer_text(text);
+        state.navigate_workspace(Route::NewRun);
+        if existing_draft {
+            state.set_composer_text("Existing draft");
         }
+        state.select_owner(owner.parse().unwrap());
         let plugin_route = Route::Plugin {
             plugin: heiko_ui_plugin::luau::catalog::MANAGER.into(),
             page: "yours".into(),
@@ -1101,7 +1098,7 @@ end }
             apply_plugin_request(
                 state,
                 heiko_ui_plugin::luau::catalog::MANAGER,
-                Request::Composer("/plugin ".to_owned()),
+                Request::Composer("Summarize ".to_owned()),
             );
             assert!(state.take_workspace_events().iter().all(
                 |event| matches!(
@@ -1118,14 +1115,17 @@ end }
         } else {
             ""
         };
-        let expected = format!("/plugin {existing}");
+        let expected = format!("Summarize {existing}");
         let destination = if in_chat {
             Route::run_id("test-chat")
         } else {
             Route::NewRun
         };
         assert_eq!(runner.state().route(), destination);
-        assert_eq!(runner.state().active_owner().to_string(), owner);
+        assert_eq!(
+            runner.state().active_owner().to_string(),
+            if in_chat { owner } else { "personal" }
+        );
         assert_eq!(runner.state().composer_text(), expected);
         if !in_chat {
             runner.state_mut().navigate_workspace(plugin_route);
@@ -1170,31 +1170,23 @@ end }
             }
             [
                 WorkspaceEvent::Command(HostCommand::NewRun {
-                    owner: target,
                     prompt: text,
                     ..
                 }),
             ] if !in_chat => {
-                assert_eq!(target.to_string(), owner);
                 assert_eq!(text, &prompt);
             }
             _ => panic!("unexpected plugin composer submission {submitted:?}"),
         }
-        for (id, text) in [
-            (
-                owner,
-                if in_chat && existing_draft {
-                    "Existing draft"
-                } else {
-                    ""
-                },
-            ),
-            (other, "Unrelated draft"),
-        ] {
-            runner.state_mut().select_owner(id.parse().unwrap());
-            runner.state_mut().navigate_workspace(Route::NewRun);
-            assert_eq!(runner.state().composer_text(), text);
-        }
+        runner.state_mut().navigate_workspace(Route::NewRun);
+        assert_eq!(
+            runner.state().composer_text(),
+            if in_chat && existing_draft {
+                "Existing draft"
+            } else {
+                ""
+            }
+        );
     }
 
     #[test]

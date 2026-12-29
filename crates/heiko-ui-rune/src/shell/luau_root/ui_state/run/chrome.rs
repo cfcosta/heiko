@@ -50,7 +50,8 @@ fn capture_new_run(state: &RuneShellState) -> Option<NewRunState> {
         let owner = workspace.owner;
         let launches: Vec<NewRunLaunchRow> = workspace
             .launches
-            .of_owner(&owner)
+            .all()
+            .iter()
             .take(MAX_LAUNCHES)
             .map(|launch| {
                 let status = match &launch.state {

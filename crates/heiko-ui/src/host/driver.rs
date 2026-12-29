@@ -1099,39 +1099,23 @@ mod tests {
     }
 
     #[test]
-    fn manual_agent_launches_exclude_the_plugin_checkout() {
+    fn personal_launch_requires_a_registered_checkout() {
         use crate::host::config::RepoSource;
         let (_dir, host) = test_host();
-        let add = |name: &str, source| {
-            host.catalog_state()
-                .list
-                .register(Path::new(name), source)
-                .unwrap()
-                .id
-        };
-        let plugins = add("plugins", RepoSource::Plugins);
-        let ordinary = add("ordinary", RepoSource::Existing);
-        let agent =
-            OwnerId::Agent(heiko_ui_plugin::agents::AgentId::allocate());
-        assert!(host.acquire(agent, &plugins).is_err());
-        assert!(host.acquire(OwnerId::Personal, &plugins).is_ok());
-        assert!(host.acquire(agent, &ordinary).is_ok());
-        let registration = host
-            .acquire(agent, &ordinary)
-            .unwrap()
-            .registration()
-            .unwrap();
-        host.catalog_state()
+        let repo = host
+            .catalog_state()
             .list
-            .hide(&ordinary, registration)
-            .unwrap();
-        assert!(host.acquire(agent, &ordinary).is_err());
+            .register(Path::new("ordinary"), RepoSource::Existing)
+            .unwrap()
+            .id;
+        let registration = host.acquire(&repo).unwrap().registration().unwrap();
+        host.catalog_state().list.hide(&repo, registration).unwrap();
+        assert!(host.acquire(&repo).is_err());
     }
 
     fn interface_launch(request: heiko_ui_state::RequestId) -> WorkspaceEvent {
         WorkspaceEvent::Command(HostCommand::NewRun {
             request,
-            owner: OwnerId::Personal,
             checkout: None,
             prompt: "start a chat".into(),
             images: Vec::new(),

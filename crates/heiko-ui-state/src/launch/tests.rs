@@ -87,8 +87,7 @@ struct Asked {
     opens: Option<RequestId>,
     /// The requests the host could not start, not sent again since.
     failed: HashSet<RequestId>,
-    /// Workspace → the issue its New run starts on (issue #103).
-    issues: BTreeMap<OwnerId, String>,
+    issue: Option<String>,
     /// Request → the issue it was launched on.
     launched_on: BTreeMap<RequestId, Option<String>>,
 }
@@ -168,9 +167,9 @@ impl LaunchModel {
         let request = launch(ws, "do the work", now);
         assert!(self.issued.insert(request), "request reused");
         let launch = ws.launches.get(request).expect("kept until answered");
-        assert_eq!(launch.ask.owner, owner);
+        assert_eq!(owner, OwnerId::Personal);
         assert_eq!(launch.ask.prompt, "do the work");
-        let issue = self.asked[n].issues.remove(&owner);
+        let issue = self.asked[n].issue.take();
         assert_eq!(
             launch.ask.issue(),
             issue.as_deref(),
@@ -286,7 +285,7 @@ impl LaunchModel {
         if ws.route() == &Route::NewRun
             && ws.owner == *owner
             && ws.fields.composer.text().is_empty()
-            && !self.asked[n].issues.contains_key(owner)
+            && self.asked[n].issue.is_none()
         {
             self.asked[n].opens = Some(request);
         }
@@ -327,10 +326,8 @@ impl LaunchModel {
         let (launch, _) = ws.edit_launch(request, now + 1).expect("edits");
         assert_eq!(launch.request, request);
         let on = self.asked[n].launched_on.remove(&request).flatten();
-        let picked = self.asked[n].issues.get(&owner).cloned().or(on);
-        if let Some(issue) = &picked {
-            self.asked[n].issues.insert(owner, issue.clone());
-        }
+        let picked = self.asked[n].issue.clone().or(on);
+        self.asked[n].issue = picked.clone();
         assert_eq!(ws.new_run_issue(), picked.as_deref(), "a newer pick wins");
         let want = if newer.is_empty() {
             "do the work".to_owned()
@@ -349,19 +346,11 @@ impl LaunchModel {
         let issue =
             tc.draw(gs::sampled_from(vec![None, Some("is-1"), Some("is-2")]));
         let ws = &mut self.interfaces[n];
-        let owner = ws.owner;
-        if self.asked[n].issues.get(&owner).map(String::as_str) != issue {
+        if self.asked[n].issue.as_deref() != issue {
             self.asked[n].opens = None;
         }
         ws.select_new_run_issue(issue.map(str::to_owned));
-        match issue {
-            Some(issue) => {
-                self.asked[n].issues.insert(owner, issue.to_owned());
-            }
-            None => {
-                self.asked[n].issues.remove(&owner);
-            }
-        }
+        self.asked[n].issue = issue.map(str::to_owned);
     }
 
     #[rule]
@@ -412,10 +401,9 @@ impl LaunchModel {
             let pending: Vec<_> = asked.pending.keys().copied().collect();
             kept.sort_unstable();
             assert_eq!(kept, pending);
-            let owner = ws.owner;
             assert_eq!(
                 ws.new_run_issue(),
-                asked.issues.get(&owner).map(String::as_str),
+                asked.issue.as_deref(),
                 "the shown pick is the active workspace's own"
             );
             for launch in ws.launches.all() {
@@ -451,7 +439,6 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_owner() {
     let events = start(&mut ws);
     let [
         WorkspaceEvent::Command(HostCommand::NewRun {
-            owner,
             issue: Some(id),
             request,
             ..
@@ -460,7 +447,6 @@ fn issue_launch_waits_retries_and_matches_the_originating_issue_and_owner() {
     else {
         panic!("expected one correlated launch: {events:?}")
     };
-    assert_eq!(*owner, OwnerId::Personal);
     assert_eq!(id, "is-14cd");
     assert!(start(&mut ws).is_empty());
     ws.apply(&started_run("other", OwnerId::Personal, None), 12);

@@ -159,7 +159,7 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
 }
 
 #[test]
-fn a_known_repository_id_grants_nothing_to_an_inbox_or_direct_chat() {
+fn a_known_repository_id_grants_nothing_to_an_inbox() {
     let home = tempfile::tempdir().unwrap();
     let model = ScriptedModel::new();
     let (host, events) = reopen(home.path(), model.clone());
@@ -169,12 +169,6 @@ fn a_known_repository_id_grants_nothing_to_an_inbox_or_direct_chat() {
     let milo = register(&host, "milo");
     let catalog = host.block_on(host.catalog());
     let repo = catalog.repo(REPO).unwrap();
-    let selected = repo.agent_access.as_ref().unwrap().change(
-        &repo.id,
-        milo,
-        RepositoryPermission::Checkout,
-        true,
-    );
     let model = model
         .turn(|t| t.tool_call("codemode", json!({"code":format!(r#"
             assert(#tools.agent_repositories({{}}).repositories == 0)
@@ -182,33 +176,14 @@ fn a_known_repository_id_grants_nothing_to_an_inbox_or_direct_chat() {
             assert(not pcall(tools.agent_change, {{issue=issue.id,repository="{}"}}))
             return "needs a grant"
         "#,repo.id)})))
-        .turn(|t| t.text("No access"))
-        .turn(|t| t.tool_call("codemode", json!({"code":format!(r#"
-            assert(not pcall(tools.agent_repositories, {{}}))
-            local issue = tools.issue_ready({{}}).ready[1]
-            assert(not pcall(tools.agent_change, {{issue=issue.id,repository="{}"}}))
-            return "needs the Inbox"
-        "#,repo.id)})))
-        .turn(|t| t.text("Direct chat"));
+        .turn(|t|t.text("No access"));
     let (host, channels) = host.drive(events);
     say(&host, milo, "Which repositories can you use?");
     let inbox = host.block_on(host.history()).unwrap().remove(0).id;
     wait_until_done(&host, &inbox);
     assert_tools_succeeded(&model, "needs a grant");
-    host.block_on(host.set_agent_repository(selected)).unwrap();
-    let direct = host
-        .block_on(host.start_as(
-            "Look around",
-            &ModelChoice::default(),
-            milo,
-            None,
-            None,
-        ))
-        .unwrap();
-    wait_until_done(&host, &direct.id);
-    assert_tools_succeeded(&model, "needs the Inbox");
     let history = host.block_on(host.history()).unwrap();
-    assert_eq!(history.len(), 2);
+    assert_eq!(history.len(), 1);
     assert!(history.iter().all(|row| row.checkout.is_none()));
     model.assert_exhausted();
     channels.closed.cancel();

@@ -5,8 +5,6 @@ use heiko_agent::tool::RunId;
 use heiko_ai::message::{Message, UserContent, UserMessage};
 use heiko_store::{Append, Entry, NewRun, RequestId, TurnUsage};
 use heiko_ui_plugin::{
-    HOST_RECORD,
-    HostEntry,
     SessionOrigin,
     agents::work::{Request, Tracker, Update},
 };
@@ -86,14 +84,13 @@ fn interrupted_work_is_attached_once_even_if_recovery_was_interrupted() {
             serde_json::from_value(json!({"title":"Build report"})).unwrap();
         let issue =
             host.block_on(tracker.file(milo, &request, &brief)).unwrap();
-        let origin = SessionOrigin::direct(
-            milo.scope(),
-            Some(host.repo(REPO).unwrap().id),
-        );
-        let assigned = Entry::Plugin {
-            plugin: HOST_RECORD.into(),
-            body: serde_json::to_string(&HostEntry::Assigned { issue })
-                .unwrap(),
+        let origin = SessionOrigin::Checkout {
+            agent: milo,
+            checkout: host.repo(REPO).unwrap().id,
+            delegation: heiko_ui_plugin::agents::work::Delegation {
+                issue,
+                grant: RequestId::fresh().into(),
+            },
         };
         let input = Entry::Message(Message::User(UserMessage::heiko(
             UserContent::Text("Work on the report".into()),
@@ -115,7 +112,7 @@ fn interrupted_work_is_attached_once_even_if_recovery_was_interrupted() {
                         request: receipt,
                         origin: &origin,
                     },
-                    &[input, assigned],
+                    &[input],
                     TurnUsage::default(),
                     &[],
                 )

@@ -137,16 +137,16 @@ fn a_reply_after_switching_owners_does_not_steal_focus() {
             ),
         )
     });
-    a.state_mut().navigate_workspace(Route::NewRun);
+    a.state_mut().navigate_workspace(Route::inbox());
     a.invalidate();
     a.settle();
     assert!(
         !has_live_text(&a, "prompt A"),
-        "heiko's launch is not shown on docbert's New run"
+        "a pending personal request cannot appear in an agent inbox"
     );
     a.state_mut()
         .apply_host_update(&started("run-a", Some(&ra)), 10);
-    assert_eq!(route(&a), Route::NewRun);
+    assert_eq!(route(&a), Route::inbox());
 }
 
 fn failed(request: &RequestId) -> HostUpdate {
@@ -241,7 +241,7 @@ fn issue_label(runner: &RuneScreenRunner) -> Option<String> {
 }
 
 #[test]
-fn an_issue_picked_for_one_owner_is_not_sent_from_another() {
+fn new_run_returns_to_the_personal_issue() {
     let mut a = client(1);
     a.state_mut()
         .apply(heiko_ui_rune::ShellAction::SelectIssue(Some(
@@ -262,23 +262,7 @@ fn an_issue_picked_for_one_owner_is_not_sent_from_another() {
     });
     a.state_mut().navigate_workspace(Route::NewRun);
     a.settle();
-    assert_eq!(issue_label(&a).as_deref(), Some("no issue"));
-    a.set_composer("docbert work");
-    a.click("composer-submit").expect("submit");
-    let events = a.state_mut().take_workspace_events();
-    assert!(
-        events.iter().any(|e| matches!(
-            e,
-            WorkspaceEvent::Command(HostCommand::NewRun { owner, issue: None, .. })
-                if owner.to_string() == "agent-0199b283-f06a-722b-8c75-476700ee1001"
-        )),
-        "{events:?}"
-    );
-
-    a.state_mut()
-        .update_workspace(|ws| ((), ws.select_owner(OwnerId::Personal)));
-    a.state_mut().navigate_workspace(Route::NewRun);
-    a.settle();
+    assert_eq!(a.state().active_owner(), OwnerId::Personal);
     assert_eq!(issue_label(&a).as_deref(), Some("is-14cd"));
 }
 
@@ -377,7 +361,7 @@ fn a_checkout_is_explicit_on_desktop_and_phone_and_used_only_once() {
 
 #[test]
 fn an_unavailable_checkout_requires_an_explicit_replacement_before_launch() {
-    let owner = "agent-0199b283-f06a-722b-8c75-476700ee1001";
+    let owner = "personal";
     for (size, replacement) in
         [(DESKTOP, Some("org/heiko")), ((390.0, 844.0), None)]
     {
@@ -418,8 +402,8 @@ fn an_unavailable_checkout_requires_an_explicit_replacement_before_launch() {
         let sent = runner.state_mut().take_workspace_events();
         assert!(sent.iter().any(|event| matches!(
             event,
-            WorkspaceEvent::Command(HostCommand::NewRun {owner: target, prompt, checkout, ..})
-                if target.to_string() == owner && prompt == "Review private code"
+            WorkspaceEvent::Command(HostCommand::NewRun {prompt, checkout, ..})
+                if prompt == "Review private code"
                     && checkout.as_ref().map(|id| id.0.as_str()) == replacement
         )), "{sent:?}");
     }

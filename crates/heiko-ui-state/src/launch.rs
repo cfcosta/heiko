@@ -15,7 +15,7 @@
 //! as it was, or taken back into the composer to edit.
 
 use heiko_ai::message::ImageContent;
-use heiko_ui_plugin::{OwnerId, RepoId};
+use heiko_ui_plugin::RepoId;
 
 use crate::{
     RequestId,
@@ -50,7 +50,6 @@ pub enum Source {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaunchAsk {
-    pub owner: OwnerId,
     pub checkout: Option<RepoId>,
     pub prompt: String,
     pub model: ModelChoice,
@@ -78,7 +77,6 @@ impl Launch {
         WorkspaceEvent::Command(HostCommand::NewRun {
             prompt: self.ask.prompt.clone(),
             model: self.ask.model.clone(),
-            owner: self.ask.owner,
             checkout: self.ask.checkout.clone(),
             images: self.ask.images().to_vec(),
             issue: self.ask.issue().map(str::to_owned),
@@ -165,14 +163,6 @@ impl Launches {
     /// Every launch, oldest first.
     pub fn all(&self) -> &[Launch] {
         &self.list
-    }
-
-    /// The launches into `owner`, oldest first.
-    pub fn of_owner<'a>(
-        &'a self,
-        owner: &'a OwnerId,
-    ) -> impl Iterator<Item = &'a Launch> + 'a {
-        self.list.iter().filter(move |l| &l.ask.owner == owner)
     }
 
     pub fn is_empty(&self) -> bool {

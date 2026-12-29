@@ -51,7 +51,6 @@ use crate::{
         issue_editor,
         oauth_adapter,
         secret_slot,
-        tracker::issue_prompt,
         ui_dispatch::issues,
         ui_state::review::can_start_review,
     },
@@ -1300,7 +1299,7 @@ impl RuneShellState {
                     self.composer_popover = ComposerPopover::Checkout;
                     return;
                 }
-                let mut prompt = self.composer.text.trim().to_owned();
+                let prompt = self.composer.text.trim().to_owned();
                 if self.submit_command(&prompt) {
                     return;
                 }
@@ -1314,10 +1313,7 @@ impl RuneShellState {
                     return;
                 };
                 if prompt.is_empty() && !self.has_active_composer_images() {
-                    let Some(default) = issue_prompt(self) else {
-                        return;
-                    };
-                    prompt = default;
+                    return;
                 }
                 self.clear_composer_draft_in_workspace();
                 let attached_images = self.draft_media.take(&draft_key);

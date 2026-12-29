@@ -232,7 +232,7 @@ impl Host {
         )?;
         let watch = heiko_ui_plugin::agents::work::Checkout {
             via: actor.via,
-            run: opening.session.id().clone(),
+            run: opening.id().clone(),
             issue,
             repository,
         };

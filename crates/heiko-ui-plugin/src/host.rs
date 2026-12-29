@@ -367,10 +367,7 @@ impl HostRecord {
         let mut plan = None;
         let mut via = None;
         let mut received = std::collections::HashSet::new();
-        let assigned = IssueLink::default();
-        if let Some(work) = origin.delegation() {
-            assigned.attach(work.issue.clone()).ok()?;
-        }
+        let mut assignment = origin.delegation().map(|work| work.issue.clone());
         for entry in entries {
             let (next, depth) = match entry.ok()? {
                 HostEntry::Activated(plan) => (plan, None),
@@ -386,10 +383,14 @@ impl HostRecord {
                     (plan, via)
                 }
                 HostEntry::Assigned { issue } => {
-                    if origin.inbox().is_some() {
+                    // Only a personal session can acquire an issue after it starts.
+                    // A change's assignment is part of its origin.
+                    if !matches!(origin, SessionOrigin::Personal { .. })
+                        || assignment.as_ref().is_some_and(|id| id != &issue)
+                    {
                         return None;
                     }
-                    assigned.attach(issue).ok()?;
+                    assignment = Some(issue);
                     continue;
                 }
             };
@@ -401,7 +402,7 @@ impl HostRecord {
             plan,
             via,
             received,
-            issue: assigned.assignment().cloned(),
+            issue: assignment,
         })
     }
 }

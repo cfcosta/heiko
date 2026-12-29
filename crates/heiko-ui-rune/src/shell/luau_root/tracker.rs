@@ -7,7 +7,6 @@ use heiko_ui_plugin::{
     OwnerId,
     points::{self, IssueBook, IssueHead, MoveAnswer, ProposedMove},
 };
-use heiko_ui_state::route::Route;
 
 use super::canonical_digest;
 use crate::{RuneShellState, plugins::contributions_by};
@@ -39,28 +38,6 @@ pub(super) fn proposals<'a>(
             offer,
         ))
     })
-}
-
-/// Preview and submit the live selection without writing a generated
-/// title into a draft shared by every new run for this owner.
-pub(crate) fn issue_prompt(state: &RuneShellState) -> Option<String> {
-    if !state.composer_text().is_empty() || state.has_active_composer_images() {
-        return None;
-    }
-    let (owner, id) = state.with_workspace(|ws| {
-        if ws.route() != &Route::NewRun || ws.owner.agent().is_none() {
-            return None;
-        }
-        Some((ws.owner, ws.new_run_issue()?.to_owned()))
-    })?;
-    let (_, book) = tracker(state, owner)?;
-    let issue = book.issue(&id).filter(|issue| issue.can_start_change())?;
-    let title = if issue.title.is_empty() {
-        &id
-    } else {
-        &issue.title
-    };
-    Some(format!("Work on {title}"))
 }
 
 pub(super) fn linked_runs(

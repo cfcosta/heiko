@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use heiko_agent::tool::RunId;
 use heiko_ui_plugin::{
     PluginValue,
-    agents::Delivery,
+    agents::{Delivery, inbox_draft_key as field},
     client_surface::{
         ActionResult,
         ClientActionHost,
@@ -18,7 +18,6 @@ use heiko_ui_plugin::{
         InputSlot,
         SurfaceRoute,
         canonical_digest as digest,
-        plugin_input_key,
         submission::{Reply, Submission},
     },
 };
@@ -54,10 +53,6 @@ fn suggest(agent: AgentId, host: &mut dyn ClientActionHost, text: &str) {
     if can_suggest(host, agent) {
         host.set_plugin_input(field(agent), text.into(), false);
     }
-}
-
-fn field(agent: AgentId) -> String {
-    plugin_input_key(NAME, &format!("chat/{agent}"), false)
 }
 
 fn selected<'a>(

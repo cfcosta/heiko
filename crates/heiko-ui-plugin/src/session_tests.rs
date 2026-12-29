@@ -19,6 +19,38 @@ fn replay(origin: SessionOrigin, entries: &[HostEntry]) -> Option<HostRecord> {
     HostRecord::of(origin, bodies.iter().map(String::as_str))
 }
 
+fn change(agent: crate::agents::AgentId) -> SessionOrigin {
+    SessionOrigin::Checkout {
+        agent,
+        checkout: RepoId("change".into()),
+        delegation: crate::agents::work::Delegation {
+            issue: "task".to_owned().try_into().unwrap(),
+            grant: crate::host::RequestId::fresh().into(),
+        },
+    }
+}
+
+#[test]
+fn an_agent_session_must_be_an_inbox_or_an_assigned_change() {
+    let agent = crate::agents::AgentId::allocate();
+    let checkout = RepoId("change".into());
+    for invalid in [
+        serde_json::json!({"kind":"chat", "agent": agent}),
+        serde_json::json!({"kind":"checkout", "agent": agent, "checkout": checkout}),
+        serde_json::json!({"kind":"checkout", "agent": agent, "checkout": checkout, "delegation": null}),
+    ] {
+        assert!(serde_json::from_value::<SessionOrigin>(invalid).is_err());
+    }
+    let valid = change(agent);
+    assert_eq!(
+        serde_json::from_value::<SessionOrigin>(
+            serde_json::to_value(&valid).unwrap()
+        )
+        .unwrap(),
+        valid
+    );
+}
+
 fn plan(model: &str) -> SessionPlan {
     SessionPlan {
         choice: crate::choice::ModelChoice::new(
@@ -34,7 +66,6 @@ fn plan(model: &str) -> SessionPlan {
 #[test]
 fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
     let agent = crate::agents::AgentId::allocate();
-    let owner = agent.scope();
     let request = crate::host::RequestId::fresh();
     let delivered = HostEntry::Delivered {
         request,
@@ -64,11 +95,7 @@ fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
         None
     );
 
-    for other in [
-        SessionOrigin::Personal { checkout: None },
-        SessionOrigin::Chat { agent },
-        SessionOrigin::direct(owner, Some(RepoId("change".into()))),
-    ] {
+    for other in [SessionOrigin::Personal { checkout: None }, change(agent)] {
         assert!(
             replay(other.clone(), &[])
                 .unwrap()
@@ -80,9 +107,7 @@ fn a_receipt_activates_exactly_one_turn_of_an_inbox() {
 }
 
 #[test]
-fn a_peer_checkout_keeps_its_depth_through_assignment() {
-    let origin =
-        |owner| SessionOrigin::direct(owner, Some(RepoId("change".into())));
+fn peer_depth_is_kept_and_checkout_assignments_cannot_be_replayed() {
     let via = Hop::try_from(Hop::LIMIT).unwrap();
     let entries = [
         HostEntry::Peer {
@@ -94,11 +119,12 @@ fn a_peer_checkout_keeps_its_depth_through_assignment() {
         },
     ];
     let agent = crate::agents::AgentId::allocate();
+    assert_eq!(replay(change(agent), &entries[..1]).unwrap().via, Some(via));
+    assert!(replay(change(agent), &entries).is_none());
     assert_eq!(
-        replay(origin(agent.scope()), &entries).unwrap().via,
-        Some(via)
+        replay(SessionOrigin::Personal { checkout: None }, &entries),
+        None
     );
-    assert_eq!(replay(origin(OwnerId::Personal), &entries), None);
 }
 
 #[test]
@@ -110,7 +136,7 @@ fn the_delegated_issue_and_grant_survive_later_direct_turns() {
     let origin = SessionOrigin::Checkout {
         agent,
         checkout: checkout.clone(),
-        delegation: Some(crate::agents::work::Delegation { issue, grant }),
+        delegation: crate::agents::work::Delegation { issue, grant },
     };
     let later = HostEntry::Activated(plan("later"));
     let record = replay(origin.clone(), &[later]).unwrap();
@@ -121,8 +147,10 @@ fn the_delegated_issue_and_grant_survive_later_direct_turns() {
         Some((&checkout, grant))
     );
     assert_eq!(
-        SessionOrigin::direct(agent.scope(), Some(checkout))
-            .delegated_checkout(agent, &issue),
+        SessionOrigin::Personal {
+            checkout: Some(checkout)
+        }
+        .delegated_checkout(agent, &issue),
         None
     );
     assert!(

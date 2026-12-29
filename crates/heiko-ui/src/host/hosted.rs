@@ -413,7 +413,7 @@ impl Host {
 
     /// Resolve the session's plugins and settings once.
     pub(super) fn registered(&self, target: &entering::Target) -> Registered {
-        let owner = target.owner.clone();
+        let owner = target.owner();
         let checkout = target.checkout().map(|slot| self.repo_ctx(slot));
         let hosted: Vec<(Hosted, PluginValue)> = {
             let settings = self.settings.lock().expect("not poisoned");

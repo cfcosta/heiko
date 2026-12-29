@@ -45,14 +45,14 @@ use crate::{
 /// A composer may have a saved draft before it has a submission target.
 #[derive(Clone, Copy)]
 pub enum ComposerTarget<'a> {
-    NewRun(OwnerId),
+    NewRun,
     Reply(&'a RunView),
 }
 
 impl<'a> ComposerTarget<'a> {
     pub fn run(self) -> Option<&'a RunView> {
         match self {
-            Self::NewRun(_) => None,
+            Self::NewRun => None,
             Self::Reply(run) => Some(run),
         }
     }
@@ -280,8 +280,8 @@ pub struct HeadlessWorkspace {
     pub launches: Launches,
     /// The New Run request that may still take the composer to its reply.
     composer_launch_to_open: Option<crate::RequestId>,
-    /// Each new draft has an independent, explicit change target.
-    new_work: BTreeMap<OwnerId, NewWork>,
+    /// The personal composer is the only source of a new checkout.
+    new_work: Option<NewWork>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -316,7 +316,7 @@ impl HeadlessWorkspace {
             inbox_history_loaded: false,
             launches: Launches::default(),
             composer_launch_to_open: None,
-            new_work: BTreeMap::new(),
+            new_work: None,
         };
         workspace.composer_draft_key_loaded = workspace.composer_draft_key();
         workspace
@@ -662,8 +662,8 @@ impl HeadlessWorkspace {
     /// Resolve text, image and slash-command submissions through one selection.
     pub fn composer_target(&self) -> Option<ComposerTarget<'_>> {
         if matches!(self.route(), Route::NewRun) {
-            self.synced.catalog.owner(self.owner)?;
-            return Some(ComposerTarget::NewRun(self.owner));
+            self.synced.catalog.owner(OwnerId::Personal)?;
+            return Some(ComposerTarget::NewRun);
         }
         self.composer_run()
             .filter(|run| run.ending.is_none())
@@ -768,13 +768,11 @@ impl HeadlessWorkspace {
         model: crate::models::ModelChoice,
         now: u64,
     ) -> Vec<WorkspaceEvent> {
-        let owner = self.owner;
         let NewWork { issue, checkout } =
-            self.new_work.remove(&owner).unwrap_or_default();
+            self.new_work.take().unwrap_or_default();
         let mut events: Vec<WorkspaceEvent> =
             self.clear_composer_draft(now).into_iter().collect();
         let ask = LaunchAsk {
-            owner,
             checkout,
             prompt,
             model,
@@ -789,10 +787,11 @@ impl HeadlessWorkspace {
     /// The launch from the active workspace's issue detail, if awaiting an answer
     /// or available to retry. Composer launches have their own intent.
     pub fn issue_launch(&self, issue: &str) -> Option<&Launch> {
-        let owner = self.owner;
+        if self.owner != OwnerId::Personal {
+            return None;
+        }
         self.launches.all().iter().find(|launch| {
-            launch.ask.owner == owner
-                && matches!(&launch.ask.source,Source::Issue(id) if id==issue)
+            matches!(&launch.ask.source,Source::Issue(id) if id==issue)
         })
     }
 
@@ -804,11 +803,13 @@ impl HeadlessWorkspace {
         prompt: String,
         model: crate::models::ModelChoice,
     ) -> Vec<WorkspaceEvent> {
+        if self.owner != OwnerId::Personal {
+            return Vec::new();
+        }
         if let Some(launch) = self.issue_launch(&issue) {
             return self.retry_launch(launch.request);
         }
         let ask = LaunchAsk {
-            owner: self.owner,
             checkout: None,
             prompt,
             model,
@@ -817,22 +818,17 @@ impl HeadlessWorkspace {
         vec![self.launches.submit(ask).1]
     }
 
-    fn new_work(&self) -> Option<&NewWork> {
-        self.new_work.get(&self.owner)
-    }
-
     pub fn new_run_issue(&self) -> Option<&str> {
-        self.new_work()?.issue.as_deref()
+        self.new_work.as_ref()?.issue.as_deref()
     }
 
     pub fn new_run_checkout(&self) -> Option<&RepoId> {
-        self.new_work()?.checkout.as_ref()
+        self.new_work.as_ref()?.checkout.as_ref()
     }
 
     fn edit_target(&mut self) -> &mut NewWork {
         self.keep_composing();
-        let owner = self.owner;
-        self.new_work.entry(owner).or_default()
+        self.new_work.get_or_insert_default()
     }
 
     pub fn select_new_run_checkout(&mut self, checkout: Option<RepoId>) {
@@ -859,16 +855,13 @@ impl HeadlessWorkspace {
     ) -> Vec<WorkspaceEvent> {
         let can_open = self.route == Route::NewRun
             && self.fields.composer.text().is_empty()
-            && self.new_work().is_none_or(|work| {
+            && self.new_work.as_ref().is_none_or(|work| {
                 work.issue.is_none() && work.checkout.is_none()
             });
         let Some(launch) = self.launches.retry(request) else {
             return Vec::new();
         };
-        if can_open
-            && matches!(launch.ask.source, Source::Composer { .. })
-            && self.owner == launch.ask.owner
-        {
+        if can_open && matches!(launch.ask.source, Source::Composer { .. }) {
             self.composer_launch_to_open = Some(request);
         }
         vec![launch.event()]
@@ -885,8 +878,7 @@ impl HeadlessWorkspace {
         now: u64,
     ) -> Option<(Launch, Option<WorkspaceEvent>)> {
         // Only into the composer of the launch's own New run screen.
-        let owner = &self.launches.get(request)?.ask.owner;
-        if !matches!(self.route, Route::NewRun) || &self.owner != owner {
+        if !matches!(self.route, Route::NewRun) {
             return None;
         }
         let launch = self.launches.take_failed(request)?;
@@ -901,13 +893,10 @@ impl HeadlessWorkspace {
         self.fields.composer.set_text(text);
         let event = self.composer_changed(now);
         // An explicit return to "No checkout" is a choice too.
-        let target =
-            self.new_work
-                .entry(launch.ask.owner)
-                .or_insert_with(|| NewWork {
-                    issue: None,
-                    checkout: launch.ask.checkout.clone(),
-                });
+        let target = self.new_work.get_or_insert_with(|| NewWork {
+            issue: None,
+            checkout: launch.ask.checkout.clone(),
+        });
         if target.issue.is_none() {
             target.issue = launch.ask.issue().map(str::to_owned);
         }
@@ -932,7 +921,7 @@ impl HeadlessWorkspace {
             (Route::Issue { issue }, Source::Issue(id)) => issue == id,
             _ => false,
         };
-        same_screen && self.owner == launch.ask.owner
+        same_screen && self.owner == OwnerId::Personal
     }
 
     /// Applies a run's event streamed on the computer that runs it.
@@ -1441,14 +1430,14 @@ impl HeadlessWorkspace {
     ///
     /// - `Route::Run(run)` and `Route::Inbox` (for its previewed run) share
     ///   `draft.run.<run>`.
-    /// - `Route::NewRun` uses `draft.new.<owner>`.
+    /// - `Route::NewRun` uses `draft.new.personal`.
     /// - `Route::Issue { issue }` uses `draft.issue.<owner>.<issue>`.
     pub fn composer_draft_key(&self) -> Option<String> {
         match &self.route {
             Route::Run(_) | Route::Inbox { .. } => self
                 .composer_run()
                 .map(|run| format!("draft.run.{}", run.id)),
-            Route::NewRun => Some(format!("draft.new.{}", self.owner)),
+            Route::NewRun => Some("draft.new.personal".into()),
             Route::Issue { issue } => {
                 Some(format!("draft.issue.{}.{issue}", self.owner))
             }

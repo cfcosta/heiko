@@ -35,16 +35,11 @@ pub(crate) fn driven(
     (host, channels, owner)
 }
 
-fn new_run(
-    owner: &OwnerId,
-    request: RequestId,
-    issue: Option<&str>,
-) -> WorkspaceEvent {
+fn new_run(request: RequestId, issue: Option<&str>) -> WorkspaceEvent {
     WorkspaceEvent::Command(HostCommand::NewRun {
         checkout: None,
         prompt: "do the work".into(),
         model: ModelChoice::default(),
-        owner: *owner,
         images: Vec::new(),
         issue: issue.map(str::to_owned),
         request,
@@ -98,13 +93,12 @@ fn reply(
 
 #[test]
 fn same_request_recovers_one_run_while_identical_prompts_can_start_new_runs() {
-    let (host, mut ui, owner) = driven(4);
+    let (host, mut ui, _) = driven(4);
     let id = RequestId::fresh();
-    let first = reply(&host, &mut ui, new_run(&owner, id, None)).unwrap();
-    let repeated = reply(&host, &mut ui, new_run(&owner, id, None)).unwrap();
+    let first = reply(&host, &mut ui, new_run(id, None)).unwrap();
+    let repeated = reply(&host, &mut ui, new_run(id, None)).unwrap();
     let second =
-        reply(&host, &mut ui, new_run(&owner, RequestId::fresh(), None))
-            .unwrap();
+        reply(&host, &mut ui, new_run(RequestId::fresh(), None)).unwrap();
     assert_eq!(first.id, repeated.id);
     assert_ne!(first.id, second.id);
     assert_eq!(host.block_on(host.history()).unwrap().len(), 2);
@@ -116,10 +110,9 @@ fn same_request_recovers_one_run_while_identical_prompts_can_start_new_runs() {
 fn a_rejected_launch_is_answered_by_request_and_can_be_retried() {
     let (host, mut ui, owner) = driven(2);
     let id = RequestId::fresh();
-    let nowhere = heiko_ui_plugin::agents::AgentId::allocate().scope();
-    assert!(reply(&host, &mut ui, new_run(&nowhere, id, None)).is_err());
+    assert!(reply(&host, &mut ui, new_run(id, Some("missing"))).is_err());
     assert!(host.block_on(host.history()).unwrap().is_empty());
-    let view = reply(&host, &mut ui, new_run(&owner, id, None)).unwrap();
+    let view = reply(&host, &mut ui, new_run(id, None)).unwrap();
     assert_eq!(view.owner, owner);
     host.cancel_all();
     host.detach();
@@ -127,8 +120,8 @@ fn a_rejected_launch_is_answered_by_request_and_can_be_retried() {
 
 #[test]
 fn another_owners_issue_cannot_start_a_run() {
-    let (host, mut ui, owner) = driven(1);
-    let event = new_run(&owner, RequestId::fresh(), Some("is-elsewhere"));
+    let (host, mut ui, _) = driven(1);
+    let event = new_run(RequestId::fresh(), Some("is-elsewhere"));
     let error = reply(&host, &mut ui, event).unwrap_err();
     assert!(error.contains("is-elsewhere"), "{error}");
     assert!(host.block_on(host.history()).unwrap().is_empty());
@@ -151,7 +144,7 @@ fn accepted_launch_is_recovered_from_the_initial_input_after_restart() {
         host.drive(events)
     };
     let request = RequestId::fresh();
-    let event = || new_run(&OwnerId::Personal, request, None);
+    let event = || new_run(request, None);
     let first = {
         let (host, mut ui) =
             boot(ScriptedModel::new().turn(|turn| turn.text("one answer")));
@@ -169,7 +162,6 @@ fn accepted_launch_is_recovered_from_the_initial_input_after_restart() {
         recovered.id, first,
         "delivery after reconnect must recover the original session"
     );
-    let other = heiko_ui_plugin::agents::AgentId::allocate().scope();
     let mut checkout = event();
     let WorkspaceEvent::Command(HostCommand::NewRun { checkout: repo, .. }) =
         &mut checkout
@@ -177,10 +169,8 @@ fn accepted_launch_is_recovered_from_the_initial_input_after_restart() {
         unreachable!()
     };
     *repo = Some(heiko_ui_plugin::RepoId("org/unlisted".into()));
-    for foreign in [new_run(&other, request, None), checkout] {
-        let error = reply(&host, &mut ui, foreign).unwrap_err();
-        assert!(error.contains("different workspace or checkout"), "{error}");
-    }
+    let error = reply(&host, &mut ui, checkout).unwrap_err();
+    assert!(error.contains("different workspace or checkout"), "{error}");
     let history = host.block_on(host.history()).unwrap();
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].id, first);

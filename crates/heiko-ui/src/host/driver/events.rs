@@ -54,11 +54,14 @@ impl<'a> EventCtx<'a> {
     fn launch(
         &mut self,
         request: RequestId,
-        origin: SessionOrigin,
+        checkout: Option<RepoId>,
         mut prompt: Prompt,
         model: ModelChoice,
         issue: Option<String>,
     ) {
+        let origin = SessionOrigin::Personal {
+            checkout: checkout.clone(),
+        };
         // Interface launches use RequestId::fresh (UUIDv4). A phone must
         // never claim or replay a host-generated issue receipt (UUIDv8).
         if uuid::Uuid::from(request).get_version()
@@ -95,8 +98,9 @@ impl<'a> EventCtx<'a> {
                     .transpose()
                     .map_err(anyhow::Error::msg)?;
                 prompt.request = Some(request);
-                let view =
-                    host.start_direct(prompt, &model, origin, issue).await?;
+                let view = host
+                    .start_personal(prompt, &model, checkout, issue)
+                    .await?;
                 Ok((view, Launch::Started))
             },
             move |(view, launch), out| {
@@ -439,14 +443,13 @@ fn handle_command(
             checkout,
             prompt,
             model,
-            owner,
             images,
             issue,
             request,
         } => {
             ctx.launch(
                 request,
-                SessionOrigin::direct(owner, checkout),
+                checkout,
                 Prompt::new(prompt).images(images),
                 model,
                 issue,

@@ -179,7 +179,7 @@ t.screen("client_issue_detail rejects removed issue, owner switch with same id, 
 	app:assert_text("beta title 42")
 	t.equal(has_text(app, "alpha title 42"), false, "owner switch with same issue id shows target local issue")
 
-	assert(find_button(app, "Set up run", 244) ~= nil, "the current owner can set up a run")
+	assert(find_button(app, "Ask agent", 244) ~= nil, "the current agent can be asked about this issue")
 	-- Removing the open issue hides setup and still allows Back.
 	app:host_update(make_issues_catalog({
 		make_issue_owner("alpha", { make_issue("42", "alpha") }),
@@ -187,7 +187,7 @@ t.screen("client_issue_detail rejects removed issue, owner switch with same id, 
 	}))
 	require_client_root(app, 'Issue { issue: "42" }')
 	app:assert_text("This issue is no longer available in this workspace.")
-	assert(find_button(app, "Set up run") == nil, "removed issue cannot launch a run")
+	assert(find_button(app, "Ask agent") == nil, "removed issue cannot be sent")
 	assert(find_button(app, "← Issues") ~= nil, "removed issue still allows returning to Issues")
 end)
 
