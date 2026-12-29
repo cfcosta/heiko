@@ -49,8 +49,23 @@ pub fn default_data_dir() -> Option<PathBuf> {
 #[derive(
     Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
 )]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct AccountId(String);
+
+impl TryFrom<String> for AccountId {
+    type Error = &'static str;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        if id.is_empty()
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return Err("invalid account identifier");
+        }
+        Ok(Self(id))
+    }
+}
 
 impl AccountId {
     /// Derives a collision-resistant filename-safe id from an OAuth `client_id`
@@ -81,15 +96,9 @@ impl AccountId {
         Self(hex_digest_prefix(seed, 12))
     }
 
-    /// Parses an id from user input or disk; rejects path separators, dots,
-    /// whitespace, and empty strings.
+    /// Accept surrounding whitespace in a text field or active-account file.
     pub fn parse(text: &str) -> Option<Self> {
-        let text = text.trim();
-        (!text.is_empty()
-            && text
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
-        .then(|| Self(text.to_owned()))
+        text.trim().to_owned().try_into().ok()
     }
 
     pub fn as_str(&self) -> &str {
@@ -344,23 +353,11 @@ impl<R: SavedAccount + Serialize> DirAccountStore<R> {
     }
 }
 
-impl<R: DeserializeOwned> DirAccountStore<R> {
-    /// Synchronously loads one record by `id`, or `None` if missing.
+impl<R: SavedAccount + DeserializeOwned> DirAccountStore<R> {
+    /// Load the account named by `id`, or `None` if absent.
     pub fn load(&self, id: &AccountId) -> Result<Option<R>, DirStoreError> {
         let path = self.account_path(id);
-        let Some(bytes) =
-            ignore_not_found(fs::read(&path)).map_err(|error| {
-                DirStoreError::Io {
-                    path: path.clone(),
-                    error,
-                }
-            })?
-        else {
-            return Ok(None);
-        };
-        serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|error| DirStoreError::Corrupt { path, error })
+        Self::decode(id, fs::read(&path), path)
     }
 
     /// Async counterpart to [`Self::load`].
@@ -369,16 +366,31 @@ impl<R: DeserializeOwned> DirAccountStore<R> {
         id: &AccountId,
     ) -> Result<Option<R>, DirStoreError> {
         let path = self.account_path(id);
-        let Some(bytes) = ignore_not_found(tokio::fs::read(&path).await)
-            .map_err(|error| DirStoreError::Io {
+        Self::decode(id, tokio::fs::read(&path).await, path)
+    }
+
+    fn decode(
+        id: &AccountId,
+        read: io::Result<Vec<u8>>,
+        path: PathBuf,
+    ) -> Result<Option<R>, DirStoreError> {
+        let Some(bytes) =
+            ignore_not_found(read).map_err(|error| DirStoreError::Io {
                 path: path.clone(),
                 error,
             })?
         else {
             return Ok(None);
         };
-        serde_json::from_slice(&bytes)
-            .map(Some)
+        serde_json::from_slice::<R>(&bytes)
+            .and_then(|record| {
+                if record.id() != *id {
+                    return Err(serde::de::Error::custom(
+                        "account does not match its filename",
+                    ));
+                }
+                Ok(Some(record))
+            })
             .map_err(|error| DirStoreError::Corrupt { path, error })
     }
 
@@ -645,6 +657,52 @@ pub async fn backup_corrupt_async(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_account_ids_must_be_canonical_filename_components() {
+        for invalid in [
+            "", " user", "user/", ".", "..", "me\\you", "a.b", "a b", "user\n",
+        ] {
+            let wire = serde_json::json!(invalid);
+            assert!(serde_json::from_value::<AccountId>(wire).is_err());
+        }
+        let valid = AccountId::parse("  Client_0-1\n").unwrap();
+        assert_eq!(serde_json::to_string(&valid).unwrap(), r#""Client_0-1""#);
+    }
+
+    #[tokio::test]
+    async fn a_record_cannot_be_loaded_under_another_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let store =
+            DirAccountStore::<crate::openrouter::AccountRecord>::open_async(
+                dir.path(),
+            )
+            .await
+            .unwrap();
+        let expected = AccountId::from_seed("expected");
+        let record = crate::openrouter::AccountRecord {
+            id: AccountId::from_seed("different"),
+            label: "other".into(),
+            api_key: "test".into(),
+            user_id: None,
+        };
+        store.save(&record).await.unwrap();
+        assert_eq!(store.load(&record.id).unwrap().as_ref(), Some(&record));
+        tokio::fs::rename(
+            store.account_path(&record.id),
+            store.account_path(&expected),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            store.load(&expected),
+            Err(DirStoreError::Corrupt { .. })
+        ));
+        assert!(matches!(
+            store.load_async(&expected).await,
+            Err(DirStoreError::Corrupt { .. })
+        ));
+    }
 
     #[test]
     fn backup_corrupt_renames_unreadable_file_aside() {
