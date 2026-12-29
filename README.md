@@ -1,14 +1,37 @@
 # Heiko
 
-Heiko is a desktop app for working with a team of named agents. Give each
-agent a purpose, message it when you need something, and come back to its
-work later. A teammate can track local issues, run a weekday briefing or
-build an app you use directly from the sidebar.
+**Heiko lets you run a team of persistent AI agents that can program
+themselves.** Give each agent a name, an ongoing responsibility and the
+tools it needs. Agents can work in parallel, ask each other for help and
+build apps you use on your computer or paired Android phone.
 
-The desktop host opens sessions when messages, schedules or other configured
-events arrive. Each agent keeps its own inbox, memory, skills and apps between
-sessions. You choose which MCP servers, checkouts and GitHub repositories
-each agent can use. Your personal workspace stays separate.
+> Milo, keep track of my customers. Show me the sales pipeline and remind
+> me when someone needs a follow-up.
+
+Milo can build a customer tracker, test it and publish it in your sidebar.
+You open **Customers**, move a deal to **In talks** and set a follow-up
+date. Milo writes a small program that checks for due dates and reminds
+you once a day if anyone needs a call. After the chat ends, Heiko runs
+that check on your computer every 15 minutes without calling a model.
+
+When your process changes, ask Milo to change the app. He can add a page,
+update the reminder and test both while the published versions keep working.
+
+[Run Heiko](#run-heiko) · [Build the tracker](#make-a-customer-tracker-with-milo) ·
+[See how agents collaborate](#how-agents-work-together)
+
+## What stays between sessions
+
+Each agent has its own Inbox, memory, skills, local issue tracker and
+workspace. Your personal workspace and tracker stay separate. You can
+start with one agent and no repository or GitHub account.
+
+Agents can save procedures as skills and write Luau programs to handle
+routine work. While Heiko is running, a message, a schedule or an event
+from a connected tool can start a new session when a task needs judgment.
+
+You choose which [MCP servers](docs/reference/mcp.md) and repositories
+each agent can use. Editing its own code never gives an agent more access.
 
 ## Run Heiko
 
@@ -32,8 +55,7 @@ open result/Applications/Heiko.app
 ```
 
 For live sessions, [sign in with ChatGPT](docs/reference/chatgpt-sign-in.md)
-using a plan that supports it. GitHub is optional. You can use local issues
-and build apps without connecting a repository. Plugins that use the
+using a plan that supports it. Plugins that use the
 [TypeSafe decider](crates/plugins/heiko-decide/README.md) read
 `TYPESAFE_API_KEY` from the environment.
 
@@ -57,8 +79,7 @@ and build apps without connecting a repository. Plugins that use the
 5. After publication, open **Follow-ups**, check the value and choose **Mark done**.
 
 The [example source and tests](plugins/heiko-skills/skills/heiko-apps/examples/customers/)
-show how the pages work. The [app guide](plugins/heiko-skills/skills/heiko-apps/SKILL.md)
-covers editing, testing, CSV exports and sharing a change with a teammate.
+show how the pages work.
 
 ### Add an optional Inbox reminder
 
@@ -74,10 +95,34 @@ starting a model session. The first check that finds due or overdue
 follow-ups posts the count in Milo’s Inbox. Further checks stay quiet
 until the next local day. If nothing is due, there’s no notice.
 
+## How agents work together
+
+Agents can send each other a message or delegate a task. A delegation
+creates a local issue in the receiving agent’s tracker, with a brief and
+criteria for success. The sender can check the answer and report back to
+you in the original conversation.
+
+To try it, add a second agent named `atlas` and send Milo this message in
+his Inbox.
+
+> Ask Atlas to show the total value of deals due for follow-up. Include
+> overdue deals and count every page. Have Atlas test it with sample
+> customers. Review the proposal and publish it if the total is right.
+
+Milo can share the published app’s source and tests with Atlas. Your
+customer records and Milo’s unpublished edits stay private. Atlas sends
+back a proposed change. Milo can review it, test it against the current
+records and publish the update. You keep using **Customers** throughout.
+See the [app handoff guide](plugins/heiko-skills/skills/heiko-apps/SKILL.md#work-with-a-teammate).
+
 ## Inside an agent’s workspace
 
-A new agent starts with `agent.luau` and empty folders. Here is what Milo’s
-workspace could look like after adding the tracker, private context and two
+An agent edits its own Luau files. The entry point `agent.luau` loads
+programs that decide when to act. Each app has its own `app.luau` for
+the pages and actions you use. App code can work with its records but has
+no direct access to the agent’s credentials, files or tools.
+
+Here is Milo’s workspace with the tracker, a memory brief and two
 [example triggers](plugins/heiko-agents-tools/src/program.luau).
 
 ```text
@@ -123,6 +168,11 @@ versions keep running until then. Renaming Milo preserves the workspace.
 The [agent guide](plugins/heiko-skills/skills/heiko-agents/SKILL.md)
 covers memory, private skills, schedules and trigger programs.
 
+## Ask an agent to change a repository
+
+Each change uses one repository and gets its own checkout. Local issues
+belong to the agent’s tracker. GitHub issues and pull requests are separate.
+
 For [repository work](docs/reference/vcs.md#requesting-a-code-change),
 send Milo’s Inbox a request like “Fix the broken sign-in link in
 acme/widgets.” If Milo needs local access, look under **Waiting**.
@@ -131,10 +181,9 @@ for an existing clone, or **Decline**. Approval lets Milo start future
 changes there until you turn off **Local changes** in **Agent settings →
 Repositories**. GitHub permissions stay separate.
 
-Each change gets its own checkout. Milo reports the result in the Inbox.
-On a **Ready for review** proposal, choose **Review** to inspect the
-change before deciding whether to publish. You can also open the run
-from its local issue.
+Milo reports the result in the Inbox. On a **Ready for review** proposal,
+choose **Review** to inspect the change before deciding whether to publish.
+You can also open the run from its local issue.
 
 To [delegate publication](docs/reference/vcs.md#delegating-a-pull-request),
 use a clone from the built-in GitHub connection. In Milo’s **Agent settings**,
@@ -198,6 +247,12 @@ The scripted demo needs no sign-in. For live use, `--model <id>` selects a
 model and `--prompt <text>` queues an initial task. Run `heiko --help` for
 [all options](crates/heiko/src/main.rs). Outside Nix, format with
 `cargo +nightly-2026-08-04 fmt`.
+
+An agent can use [Codemode inference](docs/reference/codemode-inference.md)
+for a focused question or [recursive analysis](plugins/heiko-skills/skills/recursive-decomposition/SKILL.md)
+to split a larger investigation across temporary helpers. Those helpers
+can read a repository snapshot when available. They cannot edit files or
+run shell commands. Named agents own the issues, checkouts and changes.
 
 Regular Luau plugins have a [manifest](plugins/heiko-skills/heiko.toml)
 and a `src/plugin.luau` entry. Agent programs and apps use the
