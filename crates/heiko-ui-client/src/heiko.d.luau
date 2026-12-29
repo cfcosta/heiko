@@ -4,6 +4,35 @@
 export type Action = { __heiko_action: "native" } | { [string]: any }
 export type Piece = { piece: string, [string]: any }
 export type Child = Piece | string
+type Children = { read [number]: Child }
+
+export type Overlay = {
+	id: string,
+	anchor: string,
+	alternate_anchor: string?,
+	label: string,
+	kind: "popover" | "sheet" | "drawer",
+	content: Piece,
+}
+
+export type SearchPalette = {
+	header: Piece,
+	results: Piece,
+	selected: string?,
+	previous: string?,
+	next: string?,
+}
+
+export type WindowLayout = {
+	piece: "window",
+	body: Piece,
+	overlays: { Overlay },
+	search: SearchPalette?,
+}
+
+export type RunControls =
+	{ kind: "idle" | "live" | "cancelling" | "offline" }
+	| { kind: "ended", reason: string }
 
 export type Tone = "neutral" | "good" | "warn" | "bad" | "info"
 
@@ -63,7 +92,7 @@ export type VirtualRow = {
 
 export type VirtualListPage = {
 	revision: string,
-	rows: { any },
+	rows: { VirtualRow },
 }
 
 export type VirtualListSpec = {
@@ -298,21 +327,21 @@ export type HeikoUi = {
 		body: any,
 		editors: { any }?,
 	}) -> { [string]: any },
-	root: (spec: { id: string, render: (window: Window, nav: Navigation, bindings: any, children: RootChildren) -> Piece, shortcuts: any? }) -> { [string]: any },
+	root: (spec: { id: string, render: (window: Window, nav: Navigation, bindings: any, children: RootChildren) -> Piece | WindowLayout, shortcuts: any? }) -> { [string]: any },
 	text: (text: any) -> Piece,
 	badge: (text: any, hot: boolean?) -> Piece,
-	stack: (children: { Child }?) -> Piece,
-	row: (children: { Child }?) -> Piece,
+	stack: (children: Children?) -> Piece,
+	row: (children: Children?) -> Piece,
 	dependency_layout: (
 		members: { string },
 		predecessors: (id: string) -> { string },
 		complete: (id: string) -> boolean
 	) -> GraphLayout,
-	window: (body: Piece, overlays: { any }, search: any?) -> Piece,
+	window: (body: Piece, overlays: { Overlay }, search: SearchPalette?) -> WindowLayout,
 	with_header: (header: Child, content: Child) -> Piece,
 	with_footer: (content: Child, footer: Child) -> Piece,
 	split: (rail: Child, content: Child, width: number?, side: ("left" | "right")?) -> Piece,
-	overlay: (spec: { [string]: any }) -> { [string]: any },
+	overlay: (spec: Overlay) -> Overlay,
 	style: (content: Piece, style: Style) -> Piece,
 	prose: (markdown: any, key: string?) -> Piece,
 	code: (text: any, lang: string?, key: string?) -> Piece,

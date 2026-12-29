@@ -259,12 +259,10 @@ end
 local function register_slot(slot_name: string, spec: SlotItemSpec)
 	local slot = require_non_empty_string(slot_name, "slot_name", "register_slot")
 	require_spec_table(spec, "register_slot")
-	local bucket = slot_registries[slot]
-	if bucket == nil then
-		bucket = make_registry(compare_ordered :: (SlotItemEntry, SlotItemEntry) -> boolean)
-		slot_registries[slot] = bucket
+	if not slot_registries[slot] then
+		slot_registries[slot] = make_registry(compare_ordered :: (SlotItemEntry, SlotItemEntry) -> boolean)
 	end
-	bucket.put({
+	slot_registries[slot].put({
 		id = require_non_empty_string(spec.id, "id", "register_slot"),
 		order = normalize_order(spec.order),
 		plugin = non_empty_string(spec.plugin),
