@@ -1025,8 +1025,7 @@ impl RuneShellState {
     pub fn composer_speeds(&self) -> impl Iterator<Item = Speed> {
         let offered: Vec<Speed> = self.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
-            let active = catalog.models.composer_choice().model;
-            let option = catalog.models.options.iter().find(|o| o.id == active);
+            let option = catalog.models.composer_option();
             Speed::ALL
                 .into_iter()
                 .filter(|speed| {

@@ -294,22 +294,24 @@ impl Models {
         self.fit_speed(choice.fitted(&efforts))
     }
 
-    /// Fall back to a live option without losing the saved preference.
+    /// Keep the saved preference across sign-outs, but prefer an available
+    /// model for the next turn. The first available option wins ties.
+    pub fn composer_option(&self) -> Option<&ModelOption> {
+        self.choices()
+            .min_by_key(|option| option.id != self.settings.composer.model)
+    }
+
     pub fn composer_choice(&self) -> ModelChoice {
         let saved = self.settings.composer.clone();
-        if self.find(&saved.model).is_some() {
-            return self.fit_speed(saved);
-        }
-        match self.options.first() {
-            Some(first) => self.fit_speed(
-                ModelChoice {
-                    model: first.id.clone(),
-                    ..saved
-                }
-                .fitted(&first.efforts),
-            ),
-            None => self.fit_speed(saved),
-        }
+        let choice = match self.composer_option() {
+            Some(option) => ModelChoice {
+                model: option.id.clone(),
+                ..saved
+            }
+            .fitted(&option.efforts),
+            None => saved,
+        };
+        self.fit_speed(choice)
     }
 
     /// The models the picker shows for `filter`, hidden ones left out,
@@ -617,11 +619,14 @@ mod tests {
             ..Models::default()
         };
         assert_eq!(models.choices().collect::<Vec<_>>(), [&active]);
+        assert_eq!(models.composer_option(), Some(&active));
         models.access.providers[0].signed_in = false;
         assert!(models.choices().next().is_none());
+        assert!(models.composer_option().is_none());
         models.access.providers[0].signed_in = true;
         models.options.push(option(&active.id));
         assert!(!models.admits_default("chatgpt", &active.id));
         assert!(models.choices().next().is_none());
+        assert!(models.composer_option().is_none());
     }
 }

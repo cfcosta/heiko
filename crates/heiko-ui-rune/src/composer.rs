@@ -35,18 +35,11 @@ use crate::{
 };
 
 fn composer_model_name(s: &RuneShellState) -> String {
-    // This is the model for the next turn, not the model of the last reply.
     s.with_workspace(|ws| {
-        let catalog = &ws.synced.catalog;
-        let active = catalog.models.composer_choice().model;
-        catalog
-            .models
-            .options
-            .iter()
-            .find(|m| m.id == active)
-            .or_else(|| catalog.models.options.first())
-            .map(|m| m.id.clone())
-            .unwrap_or_else(|| "gpt-6.2-sol".to_owned())
+        ws.synced.catalog.models.composer_option().map_or_else(
+            || "Choose model".to_owned(),
+            |option| option.id.clone(),
+        )
     })
 }
 
@@ -542,11 +535,10 @@ fn draw_composer(
     if assigned.is_none() && s.composer_popover == ComposerPopover::Model {
         let models: Vec<(String, String, bool)> = s.with_workspace(|ws| {
             let catalog = &ws.synced.catalog;
-            let active_model = catalog.models.composer_choice().model;
+            let active_model = catalog.models.composer_option();
             catalog
                 .models
-                .options
-                .iter()
+                .choices()
                 .map(|option| {
                     let provider =
                         catalog.models.provider_label_for(&option.id);
@@ -555,7 +547,7 @@ fn draw_composer(
                     } else {
                         provider.to_owned()
                     };
-                    (option.id.clone(), provider, option.id == active_model)
+                    (option.id.clone(), provider, Some(option) == active_model)
                 })
                 .collect()
         });

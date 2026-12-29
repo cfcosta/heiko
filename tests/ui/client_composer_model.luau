@@ -173,3 +173,35 @@ t.screen("client_composer_model_catalog_refresh_and_stale_event_rejected", funct
 	t.equal(last_default_model(app:take_events()), nil)
 	app:assert_layout_clean()
 end)
+
+t.screen("composer ignores offline and ambiguous models during selection and launch", function(app)
+	app:desktop()
+	app:seed_catalog({
+		signed_in = true,
+		default_model = "offline",
+		providers = {
+			{ id = "Alpha", label = "Alpha", signed_in = false },
+			{ id = "Beta", label = "Beta", signed_in = true },
+		},
+		models = {
+			{ id = "offline", provider = "Alpha", speeds = { "fast" } },
+			{ id = "shared", provider = "Alpha" },
+			{ id = "shared", provider = "Beta" },
+			{ id = "ready", provider = "Beta" },
+		},
+		owners = fixtures.owners({ { id = "personal", name = "Personal" } }),
+	})
+	app:open("client-new-run")
+	t.equal(element_text(app, "composer-model-picker"), "ready")
+	absent(app, "composer-speed-picker")
+	app:click("composer-model-picker")
+	app:assert_visible("pick-model-ready")
+	absent(app, "pick-model-offline")
+	absent(app, "pick-model-shared")
+	app:click("composer-model-picker")
+	app:click("composer-input")
+	app:type("Review the issue")
+	app:take_events()
+	app:click("composer-submit")
+	t.equal(single_new_run(app:take_events()).model.model, "ready")
+end)
