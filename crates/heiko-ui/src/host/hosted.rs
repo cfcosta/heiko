@@ -193,6 +193,12 @@ impl Host {
                     let _turn = saving.0.lock().await;
                     let mut next =
                         settings.lock().expect("not poisoned").clone();
+                    let edit = edit(
+                        next.plugins
+                            .defaults
+                            .get(&plugin)
+                            .map(PluginValue::json),
+                    )?;
                     next.plugins.apply(&plugin, edit.clone());
                     write_settings(&path, &next).await?;
                     // Other model choices can change during I/O. Publish only this edit.

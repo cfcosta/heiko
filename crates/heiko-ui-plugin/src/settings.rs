@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{OwnerId, PluginValue};
@@ -155,10 +155,14 @@ impl PluginSettings {
 }
 
 type ReadSettings = Arc<dyn Fn(&str, Scope) -> Option<Value> + Send + Sync>;
+/// The writer resolves each edit against the latest application defaults
+/// while it owns the same lock used for ordinary saves.
+type Edit =
+    Box<dyn FnOnce(Option<&Value>) -> anyhow::Result<SettingsEdit> + Send>;
 type SaveSettings = Arc<
     dyn Fn(
             &str,
-            SettingsEdit,
+            Edit,
         ) -> crate::registry::HostFuture<'static, anyhow::Result<()>>
         + Send
         + Sync,
@@ -175,7 +179,7 @@ impl SavedSettings {
         read: impl Fn(&str, Scope) -> Option<Value> + Send + Sync + 'static,
         save: impl Fn(
             &str,
-            SettingsEdit,
+            Edit,
         )
             -> crate::registry::HostFuture<'static, anyhow::Result<()>>
         + Send
@@ -195,8 +199,12 @@ impl SavedSettings {
                 read.lock().expect("not poisoned").read(plugin, scope)
             },
             move |plugin, edit| {
-                saved.lock().expect("not poisoned").apply(plugin, edit);
-                Box::pin(std::future::ready(Ok(())))
+                let mut saved = saved.lock().expect("not poisoned");
+                let result =
+                    edit(saved.defaults.get(plugin).map(PluginValue::json));
+                Box::pin(std::future::ready(
+                    result.map(|edit| saved.apply(plugin, edit)),
+                ))
             },
         )
     }
@@ -213,7 +221,27 @@ impl SavedSettings {
         plugin: &str,
         edit: SettingsEdit,
     ) -> anyhow::Result<()> {
-        (self.save)(plugin, edit).await
+        (self.save)(plugin, Box::new(move |_| Ok(edit))).await
+    }
+
+    /// Change only the requested fields, preserving edits from other windows.
+    pub async fn update_defaults<T: DeserializeOwned + Default + Serialize>(
+        &self,
+        plugin: &str,
+        change: impl FnOnce(&mut T) + Send + 'static,
+    ) -> anyhow::Result<()> {
+        (self.save)(
+            plugin,
+            Box::new(move |current| {
+                let mut settings = current
+                    .map(T::deserialize)
+                    .transpose()?
+                    .unwrap_or_default();
+                change(&mut settings);
+                Ok(SettingsEdit::Defaults(serde_json::to_value(settings)?))
+            }),
+        )
+        .await
     }
 }
 
