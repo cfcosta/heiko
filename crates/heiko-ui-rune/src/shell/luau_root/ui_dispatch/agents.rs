@@ -55,11 +55,8 @@ pub(super) fn apply(
         }
         C::AgentsOverviewOpenSettings { id } => {
             if state.with_workspace(|ws| overview_agent(ws, id).is_some()) {
-                cx.nav_plugin(
-                    AGENTS_PLUGIN,
-                    "settings",
-                    BTreeMap::from([("agent".to_owned(), id.to_string())]),
-                );
+                let link = heiko_ui_plugin::agents::settings_link(id);
+                cx.nav_plugin(AGENTS_PLUGIN, link.page, link.params);
             }
         }
         C::AgentsOverviewNewAgent => {

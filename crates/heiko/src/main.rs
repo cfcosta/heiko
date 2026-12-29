@@ -2112,10 +2112,11 @@ mod tests {
         );
         let mut state = build_live_state(&Args::default(), Some(catalog), true);
         install_default_root(&mut state);
+        let link = heiko_ui_plugin::agents::settings_link(agent);
         state.navigate_workspace(Route::Plugin {
             plugin: heiko_agents::NAME.into(),
-            page: "settings".into(),
-            params: [("agent".to_owned(), agent.to_string())].into(),
+            page: link.page,
+            params: link.params,
         });
         let (tx, rx) = std_mpsc::channel();
         state.set_agent_folder_resolver(Arc::new(move |id| {

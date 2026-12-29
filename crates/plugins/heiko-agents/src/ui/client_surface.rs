@@ -138,12 +138,11 @@ impl Page {
             return None;
         }
         let data = host.plugin_data::<Overview>(NAME).unwrap_or_default();
-        let (target, title, stored) = match params.get("agent") {
-            Some(id) => {
-                let id = AgentId::try_from(id.clone()).ok()?;
-                let agent = data.agents.iter().find(|a| a.id == id)?;
+        let (target, title, stored) = match params.get("owner") {
+            Some(owner) => {
+                let agent = data.owner(owner.parse().ok()?)?;
                 (
-                    Target::Agent(id),
+                    Target::Agent(agent.id),
                     agent.name.clone(),
                     agent.settings.clone(),
                 )

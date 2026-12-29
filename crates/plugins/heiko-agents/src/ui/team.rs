@@ -243,11 +243,8 @@ impl ClientSurface for TeamSurface {
                 |agent, host| suggest(agent, host, ROUTINE)
             }
             "agent_workspace_settings" => |agent, host| {
-                host.navigate_plugin(
-                    NAME,
-                    "settings",
-                    BTreeMap::from([("agent".into(), agent.to_string())]),
-                );
+                let link = heiko_ui_plugin::agents::settings_link(agent);
+                host.navigate_plugin(NAME, &link.page, link.params);
             },
             "agent_show_handoffs" => {
                 |agent, host| host.save_local_ui(NAME, HANDOFFS, &agent)

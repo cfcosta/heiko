@@ -145,8 +145,8 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:click(open_btn.id)
 			app:assert_route('Run(RunId("run-triage-2"))')
 
-			-- Return to Agents overview, reorder catalog, and open the same agent’s preferences.
-			app:open("agents")
+			-- Return to the overview as beta, reorder the catalog and open alpha’s settings.
+			app:open("page:heiko-agents/agents")
 			publish(app, seed_owners(), {
 				agent_entry(
 					"triage-bot-beta",
@@ -168,11 +168,13 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:take_events()
 			app:assert_layout_clean()
 
-			local settings = find_row_button(app, "triage-bot-beta", "Settings", min_x)
-			assert(settings ~= nil, "expected Settings button for triage-bot-beta")
+			t.equal(app:active_owner(), fixtures.scope("triage-bot-beta"))
+			local settings = find_row_button(app, "triage-bot-alpha", "Settings", min_x)
+			assert(settings ~= nil, "expected Settings button for triage-bot-alpha")
 			app:assert_hittable(settings.id)
 			app:click(settings.id)
-			t.equal(has_text(app, "triage-bot-beta", min_x), true)
+			t.equal(app:active_owner(), fixtures.scope("triage-bot-alpha"))
+			t.equal(has_text(app, "triage-bot-alpha", min_x), true)
 			t.equal(has_text(app, "✓ low", min_x), true)
 			ui.click_button(app, "high", min_x)
 			local writes = ui.events(app, "PluginAct")
@@ -181,10 +183,13 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				writes[1].action,
 				{
 					act = "configure",
-					agent = fixtures.actor("triage-bot-beta"),
+					agent = fixtures.actor("triage-bot-alpha"),
 					change = { field = "effort", value = "high" },
 				}
 			)
+			app:click("Inbox")
+			app:assert_route("Inbox { done: false, item: None }")
+			t.equal(app:active_owner(), fixtures.scope("triage-bot-alpha"))
 		end
 	)
 end

@@ -12,6 +12,11 @@ use crate::luau::TestResult;
 /// The host plugin's name, for both its halves.
 pub const NAME: &str = "heiko-agents";
 
+/// The settings target is also the workspace selected by navigation.
+pub fn settings_link(agent: AgentId) -> crate::Link {
+    crate::Link::page("settings").param("owner", agent.scope().to_string())
+}
+
 /// The model a new agent starts on: the plan's newest `luna`, its small
 /// and cheap family, or the plan's first model when it has none.
 pub fn default_model() -> String {

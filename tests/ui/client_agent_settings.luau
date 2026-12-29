@@ -26,6 +26,7 @@ local function make_catalog(models, default_model, global_settings, person)
 		} },
 	}
 	if person ~= nil then
+		catalog.owners = fixtures.owners({ { id = fixtures.scope("alpha"), name = "alpha" } })
 		catalog.plugin_data["heiko-agents"].agents = {
 			{
 				id = fixtures.actor("alpha"),
@@ -144,8 +145,8 @@ t.screen("client_agent_settings edits one agent and ignores stale failure for an
 	}
 
 	app:open("client-inbox")
-	app:open("page:heiko-agents/settings?agent=" .. fixtures.actor("alpha"))
 	app:host_update(make_catalog(models, "gpt-6-luna", global_settings, person))
+	app:open("page:heiko-agents/settings?owner=" .. fixtures.scope("alpha"))
 	app:take_events()
 	require_client_root(app)
 	app:assert_layout_clean()
