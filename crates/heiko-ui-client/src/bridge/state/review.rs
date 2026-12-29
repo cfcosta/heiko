@@ -39,6 +39,8 @@ pub struct ChangeCard {
     pub base: Option<String>,
     pub title: String,
     pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_pushing: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

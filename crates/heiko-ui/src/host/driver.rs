@@ -1022,8 +1022,10 @@ impl Host {
                     if let RunEvent::RunEnd { .. } = &event {
                         host_ref.catalog_changed();
                     }
+                    // vcs_new and vcs_undo can move the head without a commit
+                    // hook. Refresh the review even when pushes are manual.
                     if let RunEvent::TurnEnd { run, .. } = &event
-                        && host_ref.keeps_pushing(run)
+                        && host_ref.has_review(run)
                     {
                         host_ref.notify_keep_push(run);
                     }

@@ -12,7 +12,7 @@ local function stage_tone(stage_key: string): "neutral" | "good" | "warn" | "bad
 		return "bad"
 	elseif stage_key == "outdated" or stage_key == "follow_up" then
 		return "warn"
-	elseif stage_key == "writing" or stage_key == "opening" or stage_key == "merging" then
+	elseif stage_key == "writing" or stage_key == "opening" or stage_key == "merging" or stage_key == "updating" then
 		return "info"
 	end
 	return "neutral"
@@ -32,6 +32,8 @@ local function stage_heading(view: any): string
 		return "Local bookmark"
 	elseif key == "ready" or key == "merging" then
 		return "Merge pull request"
+	elseif key == "in_review" or key == "updating" then
+		return "Pull request"
 	elseif key == "draft" or key == "outdated" or key == "opening" or key == "publishing" then
 		return "Open a pull request"
 	end
@@ -208,13 +210,19 @@ local function render(
 				table.insert(main_items, ui.prose(change.body))
 			end
 		end
+		if change.keep_pushing ~= nil then
+			local mode = if change.keep_pushing
+				then "Later commits push automatically to this pull request."
+				else "Later commits stay local until you push."
+			table.insert(main_items, kit.caption(mode))
+		end
 	end
 
 	local rail_items: { heiko.Piece } = {}
 
 	if #view.commits > 0 then
 		local commit_items: { heiko.Piece } = {
-			kit.caption(string.format("Commits · %d", #view.commits)),
+			kit.caption(string.format("Original commits · %d", #view.commits)),
 		}
 		for _, commit in view.commits do
 			local stat = string.format("+%d -%d", commit.added, commit.removed)
@@ -248,9 +256,10 @@ local function render(
 	local action_items: { heiko.Piece } = {}
 
 	for _, action in view.actions do
-		local secondary = action.key == "review-draft-write" and #view.actions > 1
+		local preference = action.key == "ship-auto-push"
+		local secondary = preference or (action.key == "review-draft-write" and #view.actions > 1)
 		table.insert(
-			action_items,
+			if preference then main_items else action_items,
 			ui.style(
 				ui.button(
 					action.label,

@@ -161,11 +161,13 @@ impl PackagedRootHealth {
 pub(crate) struct PrInput {
     pub title: TextEdit,
     pub body: TextEdit,
+    pub keep_pushing: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ShipRequest {
     Writing,
     Opening,
+    Updating { id: DraftId, revision: String },
     Merging,
     Failed(String),
 }
@@ -1796,6 +1798,13 @@ impl RuneShellState {
                         review.as_ref(),
                         ChangeReview::Pull(_) | ChangeReview::Bookmarked(_)
                     ),
+                    Some(ShipRequest::Updating { id, revision }) => {
+                        review.pull().is_none_or(|p| {
+                            p.proposal.id != *id
+                                || p.revision == *revision
+                                || !matches!(p.state, PrState::Open { .. })
+                        })
+                    }
                     Some(ShipRequest::Merging) => {
                         review.pull().is_some_and(|p| {
                             !matches!(p.state, PrState::Open { .. })

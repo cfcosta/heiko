@@ -439,6 +439,98 @@ fn commit_file(m: &mut PrShippingMachine, file: &str, content: &str) {
     m.resume(&run, "commit");
 }
 
+fn manual_update(m: &PrShippingMachine) -> Publish {
+    let host = m.host();
+    let revision = host.block_on(host.revision(&m.run)).unwrap().unwrap();
+    host.review(&m.run).unwrap().update(&revision).unwrap()
+}
+
+#[test]
+fn manual_update_requires_the_reviewed_draft_head_and_revision() {
+    let mut m = PrShippingMachine::new();
+    let run = m.run.clone();
+    commit_file(&mut m, "one.txt", "one\n");
+    let pull = m.prepare_and_ship(&run, false, false);
+    let branch = &pull.proposal.branch;
+    let original = ChangeReview::Pull(pull.clone());
+    assert!(original.update(&pull.revision).is_none());
+
+    commit_file(&mut m, "two.txt", "two\n");
+    let stale = manual_update(&m);
+    commit_file(&mut m, "three.txt", "three\n");
+    let host = m.host();
+    assert!(host.block_on(host.publish(&run, stale)).is_err());
+    let mut wrong_draft = manual_update(&m);
+    let Publish::Update { id, .. } = &mut wrong_draft else {
+        unreachable!()
+    };
+    *id = heiko_ui_state::pull_request::DraftId::fresh();
+    assert!(host.block_on(host.publish(&run, wrong_draft)).is_err());
+    assert_eq!(bare_branch(&m.upstream, branch), pull.head);
+
+    let stale = manual_update(&m);
+    let external =
+        push_external_commit(&m.upstream, branch, "review.txt", "review\n");
+    assert!(host.block_on(host.publish(&run, stale.clone())).is_err());
+    m.refresh(&run);
+    assert!(host.block_on(host.publish(&run, stale)).is_err());
+    assert_eq!(bare_branch(&m.upstream, branch), external);
+
+    let updated = host
+        .block_on(host.publish(&run, manual_update(&m)))
+        .unwrap();
+    let after = updated.pull().unwrap();
+    assert_eq!(after.head, bare_branch(&m.upstream, branch));
+    for path in ["two.txt", "three.txt", "review.txt"] {
+        assert!(bare_has(&m.upstream, &after.head, path));
+    }
+    assert!(!after.ready_to_merge());
+    assert!(!host.keeps_pushing(&run));
+}
+
+#[test]
+fn failed_manual_update_cannot_push_later_edits_after_restart() {
+    let mut m = PrShippingMachine::new();
+    let run = m.run.clone();
+    commit_file(&mut m, "one.txt", "one\n");
+    let pull = m.prepare_and_ship(&run, true, false);
+    let branch = &pull.proposal.branch;
+    commit_file(&mut m, "two.txt", "two\n");
+    let request = manual_update(&m);
+
+    // The fake forge still reports the correct head, but Git refuses
+    // delivery after the host checkpoints the prepared push.
+    git(&m.upstream, &["config", "receive.hideRefs", "refs/heads/"]);
+    assert!(
+        m.host()
+            .block_on(m.host().publish(&run, request.clone()))
+            .is_err()
+    );
+    git(&m.upstream, &["config", "--unset", "receive.hideRefs"]);
+    let (_, restored) = m.restart_and_restore().pop().unwrap();
+    assert!(restored.pull().unwrap().needs_attention().is_some());
+    assert!(
+        !m.host()
+            .block_on(m.host().push_later_commits(&run))
+            .unwrap()
+    );
+    commit_file(&mut m, "three.txt", "three\n");
+    let host = m.host();
+    assert!(!host.block_on(host.push_later_commits(&run)).unwrap());
+    assert!(host.block_on(host.publish(&run, request)).is_err());
+    assert_eq!(bare_branch(&m.upstream, branch), pull.head);
+
+    let updated = host
+        .block_on(host.publish(&run, manual_update(&m)))
+        .unwrap();
+    assert!(bare_has(
+        &m.upstream,
+        &updated.pull().unwrap().head,
+        "three.txt"
+    ));
+    assert!(!host.keeps_pushing(&run));
+}
+
 fn push_external_commit(
     bare: &Path,
     branch: &str,
@@ -1070,6 +1162,60 @@ fn issue_29_draft_blocks_merge_before_any_forge_call() {
     let before = m.forge.asked().len();
     assert!(m.try_merge(&run).is_err());
     assert_eq!(m.forge.asked().len(), before);
+}
+
+#[test]
+fn manual_review_tracks_vcs_new_without_pushing() {
+    use heiko_ui::host::HostOut;
+    use heiko_ui_state::update::HostUpdate;
+
+    let mut m = PrShippingMachine::new();
+    let run = m.run.clone();
+    commit_file(&mut m, "one.txt", "one\n");
+    let pull = m.prepare_and_ship(&run, false, false);
+    m.restart_and_restore();
+    let (host, mut channels) = m.host.take().unwrap().drive(m.events);
+    let mut await_revision = |expected: &str| {
+        host.block_on(async {
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while let Some((event, _guard)) =
+                    channels.updates_rx.recv().await
+                {
+                    if let HostOut::Update(HostUpdate::Revision {
+                        run: id,
+                        revision: Some(head),
+                    }) = event
+                        && id == run
+                        && head == expected
+                    {
+                        return;
+                    }
+                }
+                panic!("driver closed before the revision arrived");
+            })
+            .await
+            .expect("review should receive the current local revision");
+        });
+    };
+    // Consume the startup refresh before advancing the head.
+    await_revision(&pull.revision);
+    let _ = m.llm.clone()
+        .turn(|t| t.tool_call("write", serde_json::json!({
+            "path": "two.txt", "content": "two\n"
+        })))
+        .turn(|t| t.tool_call("codemode", serde_json::json!({
+            "code": "tools.vcs_describe({message='Add two'})\nreturn tools.vcs_new({})"
+        })))
+        .turn(|t| t.text("Ready for review."));
+    host.block_on(host.resume(&run, "add two", &ModelChoice::default()))
+        .unwrap();
+    wait_until_done(&host, &run);
+    let head = host.block_on(host.revision(&run)).unwrap().unwrap();
+    assert_ne!(head, pull.revision);
+    await_revision(&head);
+    assert_eq!(bare_branch(&m.upstream, &pull.proposal.branch), pull.head);
+    channels.closed.cancel();
+    host.detach();
 }
 
 /// Issue #33: Keep-pushing triggers on post-`RunEnd` `commit_pending` commits

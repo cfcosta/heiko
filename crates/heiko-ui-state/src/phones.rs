@@ -116,6 +116,10 @@ impl HostCommand {
                         Some(run.clone()),
                     ),
                     Publish::Reconcile(_) => on("Resume publication", run),
+                    Publish::Update { revision, .. } => on(
+                        &format!("Update pull request to {}", quoted(revision)),
+                        run,
+                    ),
                 }
             }
             Self::PluginAct { plugin, .. } => {

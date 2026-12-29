@@ -231,6 +231,16 @@ impl Publication {
         }
     }
 
+    pub fn update_target(&self) -> Option<(&Tracked, Option<&Published>)> {
+        match self {
+            Self::Tracked(pull) if pull.live() => Some((pull, None)),
+            Self::Updating { previous, next } if previous.live() => {
+                Some((previous, Some(next)))
+            }
+            _ => None,
+        }
+    }
+
     pub fn tracked(&self) -> Option<&Tracked> {
         match self {
             Self::Tracked(pr)

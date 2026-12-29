@@ -288,15 +288,15 @@ impl Host {
         self.publication(run).map(|state| state.view())
     }
 
+    pub(super) fn has_review(&self, run: &RunId) -> bool {
+        self.publication(run).is_some()
+    }
+
     pub fn keeps_pushing(&self, run: &RunId) -> bool {
         self.publication(run)
-            .is_some_and(|state| match state.as_ref() {
-                Publication::Tracked(p)
-                | Publication::Updating { previous: p, .. } => {
-                    p.proposal.keep_pushing && p.live()
-                }
-                _ => false,
-            })
+            .as_deref()
+            .and_then(Publication::update_target)
+            .is_some_and(|(pull, _)| pull.proposal.keep_pushing)
     }
 
     pub(super) fn open_pr_count(&self, slot: &Listed) -> u32 {
@@ -422,7 +422,8 @@ impl Host {
                 summary: composed.summary,
                 tests: composed.tests,
                 draft: composed.draft,
-                keep_pushing: composed.keep_pushing,
+                keep_pushing: view.owner == OwnerId::Personal
+                    && composed.keep_pushing,
                 commits,
             })
         } else {
@@ -458,6 +459,20 @@ impl Host {
             anyhow::anyhow!("No review was prepared for {run}")
         })?;
         let (plan, edits) = match (current.as_ref(), request) {
+            (state, Publish::Update { id, head, revision }) => {
+                let (pull, pending) =
+                    state.update_target().ok_or_else(|| {
+                        anyhow::anyhow!("No open pull request to update")
+                    })?;
+                anyhow::ensure!(
+                    pull.proposal.id == id && pull.head() == head,
+                    "The reviewed pull request changed. Refresh before updating."
+                );
+                return self
+                    .push_update(run, pull, pending, Some(&revision))
+                    .await?
+                    .ok_or_else(|| anyhow::anyhow!("No new commits to push"));
+            }
             (Publication::Pushing(job), Publish::Reconcile(id))
                 if id == job.proposal.id =>
             {
@@ -605,29 +620,64 @@ impl Host {
         let lock = self.shipping_lock(run);
         let _guard = lock.lock().await;
         let state = self.publication(run);
-        let (mut pull, pending) = match state.as_deref() {
-            Some(Publication::Tracked(p))
-                if p.live() && p.proposal.keep_pushing =>
-            {
-                (p.clone(), None)
-            }
-            Some(Publication::Updating { previous, next }) => {
-                (previous.clone(), Some(next.clone()))
-            }
-            _ => return Ok(false),
+        let Some((pull, pending)) = state
+            .as_deref()
+            .and_then(Publication::update_target)
+            .filter(|(pull, _)| pull.proposal.keep_pushing)
+        else {
+            return Ok(false);
         };
+        Ok(self.push_update(run, pull, pending, None).await?.is_some())
+    }
+
+    /// The caller holds the shipping lock. A manual update also holds the
+    /// session claim and must match the exact revision the person reviewed.
+    async fn push_update(
+        &self,
+        run: &RunId,
+        pull: &Tracked,
+        pending: Option<&Published>,
+        reviewed: Option<&str>,
+    ) -> anyhow::Result<Option<ChangeReview>> {
         let vcs = self.source_for(run, &pull.proposal.repo).await?;
+        if let Some(revision) = reviewed {
+            anyhow::ensure!(
+                !revision.is_empty()
+                    && revision != pull.published.source.tip
+                    && vcs.run_head(run).await?.as_deref() == Some(revision)
+                    && !vcs.has_local_edits(run).await?,
+                "The local change differs from the reviewed revision."
+            );
+            let status = self.status(pull).await?;
+            anyhow::ensure!(
+                matches!(status.state, PullState::Open | PullState::Draft)
+                    && status.head_sha == pull.head(),
+                "The pull request changed. Refresh before updating."
+            );
+        }
+        // A retry uses the checkpointed object. Only a fresh review of a
+        // different revision can supersede it on the same remote head.
+        let pending = pending.filter(|next| {
+            reviewed.is_none_or(|revision| revision == next.source.tip)
+        });
+        let mut pull = pull.clone();
         let target = if let Some(target) = pending {
-            target
+            target.clone()
         } else {
             match self.prepare_update(run, vcs.as_ref(), &pull).await {
                 Ok(None) => {
                     if pull.push_error.take().is_some() {
                         self.report(run, Publication::Tracked(pull)).await?;
                     }
-                    return Ok(false);
+                    return Ok(None);
                 }
                 Ok(Some(target)) => {
+                    anyhow::ensure!(
+                        reviewed.is_none_or(
+                            |revision| revision == target.source.tip
+                        ),
+                        "The local revision changed during replay."
+                    );
                     self.checkpoint(
                         run,
                         Publication::Updating {
@@ -663,9 +713,9 @@ impl Host {
             return Err(error);
         }
         pull.advance(target);
-        self.report(run, Publication::Tracked(pull)).await?;
+        let view = self.report(run, Publication::Tracked(pull)).await?;
         self.run_table().entry(run).pr_watch_wake.notify_one();
-        Ok(true)
+        Ok(Some(view))
     }
 
     async fn status(&self, pull: &Tracked) -> anyhow::Result<PullStatus> {

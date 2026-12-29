@@ -207,6 +207,16 @@ pub enum Publish {
     Open(#[n(0)] Submission),
     #[n(2)]
     Reconcile(#[n(0)] DraftId),
+    /// Add exactly the reviewed local changes to this remote head.
+    #[n(3)]
+    Update {
+        #[n(0)]
+        id: DraftId,
+        #[n(1)]
+        head: String,
+        #[n(2)]
+        revision: String,
+    },
 }
 
 /// Only editable fields can come back from the client.
@@ -300,6 +310,22 @@ impl ChangeReview {
             Self::Draft(p) | Self::Publishing(p) => &p.label,
             Self::Pull(p) => &p.proposal.label,
         }
+    }
+
+    pub fn update(&self, revision: &str) -> Option<Publish> {
+        let pull = self.pull()?;
+        if !matches!(pull.state, PrState::Open { .. })
+            || revision.is_empty()
+            || revision == pull.revision
+            || pull.head.is_empty()
+        {
+            return None;
+        }
+        Some(Publish::Update {
+            id: pull.proposal.id,
+            head: pull.head.clone(),
+            revision: revision.to_owned(),
+        })
     }
 
     pub fn publish(&self) -> Option<Publish> {

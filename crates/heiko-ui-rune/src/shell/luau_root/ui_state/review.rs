@@ -30,7 +30,7 @@ use serde_json::{Map, Value};
 use super::insert_view;
 use crate::{
     shell::luau_root::{canonical_digest as digest, display_capped as display},
-    state::{RuneShellState, ShipRequest},
+    state::{PrInput, RuneShellState, ShipRequest},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -41,6 +41,7 @@ enum Stage {
     Draft,
     Outdated,
     Opening,
+    Updating,
     InReview,
     Ready,
     Merging,
@@ -61,6 +62,7 @@ impl Stage {
             Self::Draft => ("Draft", "draft", 1),
             Self::Outdated => ("Draft out of date", "outdated", 0),
             Self::Opening => ("Opening", "opening", 1),
+            Self::Updating => ("Pushing update", "updating", 2),
             Self::InReview => ("In review", "in_review", 2),
             Self::Ready => ("Ready to merge", "ready", 3),
             Self::Merging => ("Merging", "merging", 3),
@@ -127,6 +129,7 @@ fn stage(
     match request {
         Some(ShipRequest::Writing) => return Stage::Writing,
         Some(ShipRequest::Opening) => return Stage::Opening,
+        Some(ShipRequest::Updating { .. }) => return Stage::Updating,
         Some(ShipRequest::Merging) => return Stage::Merging,
         Some(ShipRequest::Failed(_)) | None => {}
     }
@@ -169,6 +172,7 @@ struct Screen<'a> {
 #[derive(serde::Serialize)]
 enum Action {
     Prepare,
+    SetAutomaticPush(bool),
     Publish(Publish),
     Merge(MergeTarget),
 }
@@ -184,8 +188,19 @@ impl Action {
                     _ => "Prepare review",
                 },
             ),
+            Self::SetAutomaticPush(enabled) => (
+                "ship-auto-push",
+                if *enabled {
+                    "Turn on auto-push"
+                } else {
+                    "Turn off auto-push"
+                },
+            ),
             Self::Publish(Publish::Open(_)) => {
                 ("ship-open", "Open pull request")
+            }
+            Self::Publish(Publish::Update { .. }) => {
+                ("ship-update", "Push update")
             }
             Self::Publish(Publish::Reconcile(_)) => {
                 ("ship-retry", "Resume submission")
@@ -208,24 +223,52 @@ impl Action {
         }
     }
 
-    fn event(self, run: RunId) -> (ShipRequest, WorkspaceEvent) {
-        match self {
+    fn apply(self, state: &mut RuneShellState, run: RunId) {
+        let (request, command) = match self {
+            Self::SetAutomaticPush(enabled) => {
+                if let Some((key, original)) = editable(state) {
+                    state
+                        .pr_inputs
+                        .entry(key)
+                        .or_insert(original)
+                        .keep_pushing = enabled;
+                }
+                return;
+            }
             Self::Prepare => (
                 ShipRequest::Writing,
-                WorkspaceEvent::Command(HostCommand::PrepareReview { run }),
+                HostCommand::PrepareReview { run: run.clone() },
             ),
-            Self::Publish(request) => (
-                ShipRequest::Opening,
-                WorkspaceEvent::Command(HostCommand::Publish { run, request }),
-            ),
+            Self::Publish(request) => {
+                let pending = match &request {
+                    Publish::Update { id, revision, .. } => {
+                        ShipRequest::Updating {
+                            id: *id,
+                            revision: revision.clone(),
+                        }
+                    }
+                    _ => ShipRequest::Opening,
+                };
+                (
+                    pending,
+                    HostCommand::Publish {
+                        run: run.clone(),
+                        request,
+                    },
+                )
+            }
             Self::Merge(target) => (
                 ShipRequest::Merging,
-                WorkspaceEvent::Command(HostCommand::MergePullRequest {
-                    run,
+                HostCommand::MergePullRequest {
+                    run: run.clone(),
                     target,
-                }),
+                },
             ),
-        }
+        };
+        state.ship_requests.insert(run, request);
+        state
+            .pending_workspace_events
+            .push(WorkspaceEvent::Command(command));
     }
 }
 
@@ -296,11 +339,25 @@ impl<'a> Screen<'a> {
                         {
                             submission.title.clone_from(&input.title.text);
                             submission.body.clone_from(&input.body.text);
+                            submission.keep_pushing = input.keep_pushing;
                         }
+                        actions.push(Action::SetAutomaticPush(
+                            !submission.keep_pushing,
+                        ));
                         if submission.title.trim().is_empty() {
                             return actions;
                         }
                     }
+                    actions.push(Action::Publish(request));
+                }
+            }
+            Stage::InReview => {
+                if let Some(request) = self
+                    .run
+                    .revision
+                    .as_deref()
+                    .and_then(|rev| self.review?.update(rev))
+                {
                     actions.push(Action::Publish(request));
                 }
             }
@@ -343,6 +400,12 @@ impl<'a> Screen<'a> {
                 base,
                 title: edit.map_or(title, |input| &input.title.text).clone(),
                 body: edit.map_or(body, |input| &input.body.text).clone(),
+                keep_pushing: match self.stage {
+                    Stage::Closed | Stage::Merged | Stage::FollowUp => None,
+                    _ => r.proposal().map(|p| {
+                        edit.map_or(p.keep_pushing, |input| input.keep_pushing)
+                    }),
+                },
             }
         });
         let mut blockers = Vec::new();
@@ -396,8 +459,16 @@ impl<'a> Screen<'a> {
                 on,
                 Some(&p.head),
             ));
-            if self.run.revision.as_deref() != Some(&p.revision) {
-                blockers.push("The pull request does not carry the current local revision.".to_owned());
+            if self.stage != Stage::Updating {
+                match self.run.revision.as_deref() {
+                    Some(revision) if revision != p.revision => {
+                        blockers.push(format!(
+                            "Local revision {revision} has not been pushed."
+                        ))
+                    }
+                    None => blockers.push("Local revision unknown.".to_owned()),
+                    _ => {}
+                }
             }
             if let Some(attention) = p.needs_attention() {
                 blockers.push(display(&attention, 320));
@@ -471,7 +542,7 @@ pub(super) fn insert(map: &mut Map<String, Value>, state: &RuneShellState) {
 
 pub(in crate::shell::luau_root) fn editable(
     state: &RuneShellState,
-) -> Option<((RunId, DraftId), String, String)> {
+) -> Option<((RunId, DraftId), PrInput)> {
     state.with_workspace(|ws| {
         let screen = Screen::current(ws, state)?;
         if !screen.editable() {
@@ -480,8 +551,11 @@ pub(in crate::shell::luau_root) fn editable(
         let p = screen.review?.proposal()?;
         Some((
             (screen.run.id.clone(), p.id),
-            p.title.clone(),
-            p.body.clone(),
+            PrInput {
+                title: rune::TextEdit::new(p.title.clone()),
+                body: rune::TextEdit::new(p.body.clone()),
+                keep_pushing: p.keep_pushing,
+            },
         ))
     })
 }
@@ -513,8 +587,6 @@ pub(in crate::shell::luau_root) fn submit(
         Some((screen.run.id.clone(), action))
     });
     if let Some((id, action)) = choice {
-        let (request, event) = action.event(id.clone());
-        state.ship_requests.insert(id, request);
-        state.pending_workspace_events.push(event);
+        action.apply(state, id);
     }
 }

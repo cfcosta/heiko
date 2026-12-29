@@ -164,6 +164,7 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     let api = host.block_on(host.prepare_review(&run.id)).unwrap();
     let draft = api.proposal().unwrap();
     assert_eq!(draft.repo.as_str(), "cfcosta/api");
+    assert!(!draft.keep_pushing, "named sessions require a fresh review");
     assert!(
         draft.body.contains("Closes cfcosta/api#19"),
         "{}",
@@ -190,6 +191,7 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     let web_review = host.block_on(host.prepare_review(&web.id)).unwrap();
     let web_draft = web_review.proposal().unwrap();
     assert_eq!(web_draft.repo.as_str(), "cfcosta/web");
+    assert!(web_draft.keep_pushing, "personal keeps the draft default");
     let Some(Publish::Open(mut edits)) = web_review.publish() else {
         panic!("expected draft")
     };
