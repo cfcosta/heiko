@@ -118,9 +118,14 @@ where
     #[state(superstate = "editable")]
     fn unconfirmed(
         attempt: &mut Attempt<R>,
+        message: &mut String,
         event: &Event<'_, R>,
         context: &mut Reply<R>,
     ) -> Outcome<State<R>> {
+        if let Event::Invalid(error) = event {
+            *message = format!("{UNCONFIRMED} {error}");
+            return Handled;
+        }
         attempt
             .settle(event, context)
             .unwrap_or(statig::Outcome::Super)
@@ -176,7 +181,9 @@ impl<R: Clone + 'static> Attempt<R> {
                     Resolution::Rejected(reason) => {
                         State::rejected(reason.into())
                     }
-                    Resolution::Unconfirmed => State::unconfirmed(self.clone()),
+                    Resolution::Unconfirmed => {
+                        State::unconfirmed(self.clone(), UNCONFIRMED.into())
+                    }
                 }))
             }
             _ => None,
@@ -193,7 +200,7 @@ impl<R: Clone + 'static> Submission<R> {
 
     fn attempt(&self) -> Option<&Attempt<R>> {
         match self.0.state() {
-            State::Sending { attempt } | State::Unconfirmed { attempt } => {
+            State::Sending { attempt } | State::Unconfirmed { attempt, .. } => {
                 Some(attempt)
             }
             _ => None,
@@ -219,8 +226,8 @@ impl<R: Clone + 'static> Submission<R> {
 
     pub fn error(&self) -> Option<&str> {
         match self.0.state() {
-            State::Rejected { message } => Some(message),
-            State::Unconfirmed { .. } => Some(UNCONFIRMED),
+            State::Rejected { message }
+            | State::Unconfirmed { message, .. } => Some(message),
             _ => None,
         }
     }
@@ -354,6 +361,15 @@ mod tests {
             serde_json::from_value(serde_json::to_value(phase).unwrap())
                 .unwrap();
         assert!(!phase.pending());
+        // A local parse failure sends nothing and cannot replace the old receipt.
+        assert!(
+            phase
+                .begin::<()>("team", Err("Name required".into()), "")
+                .is_none()
+        );
+        assert_eq!(phase.request(), Some(request));
+        assert!(phase.error().unwrap().contains("Name required"));
+        assert!(phase.error().unwrap().contains(UNCONFIRMED));
         assert!(phase.receive("team", request, 12));
         let success = ActionResult {
             outcome: Resolution::Applied,
