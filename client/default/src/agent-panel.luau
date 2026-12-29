@@ -2,7 +2,6 @@
 
 local heiko = require("@heiko")
 local kit = require("./ui-kit")
-local inspector = require("./inspector")
 local overview = require("./agents-overview")
 local ui = heiko.ui
 
@@ -36,6 +35,16 @@ local function events_count_label(count: number): string
 	return string.format("%d events", count)
 end
 
+local function drawer_anchor(window: heiko.Window): string?
+	local state = window.state
+	local panel: Panel? = state.agent_panel
+	local inspector: { placement: string }? = state.inspector
+	if panel and panel.waits > 0 and inspector and inspector.placement == "drawer" then
+		return "agent-panel-open-details"
+	end
+	return nil
+end
+
 local function render_banner(data: Panel, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
 	local compact = window.viewport.width < 720
 	local meta = string.format("%s · %s effort", data.model, data.effort)
@@ -44,14 +53,14 @@ local function render_banner(data: Panel, window: heiko.Window, _nav: heiko.Navi
 	end
 
 	local controls: { heiko.Piece } = {}
-	local anchor = inspector.agent_anchor(window)
+	local anchor = drawer_anchor(window)
 	if anchor then
 		table.insert(
 			controls,
 			ui.style(
 				ui.button(
 					string.format("%d for you", data.waits),
-					{ kind = "open_overlay", id = inspector.DRAWER },
+					{ kind = "open_overlay", id = kit.INSPECTOR_DRAWER },
 					anchor
 				),
 				{ tone = "info" }
@@ -222,5 +231,6 @@ end
 return table.freeze({
 	render_banner = render_banner,
 	render_inspector = render_inspector,
+	drawer_anchor = drawer_anchor,
 	render_event_card = render_event_card,
 })

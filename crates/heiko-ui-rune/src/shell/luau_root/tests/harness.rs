@@ -31,7 +31,7 @@ fn default_root_src_dir() -> PathBuf {
 }
 
 /// Loads every `.luau` module in `client/default/src/` keyed by file stem.
-fn default_root_modules() -> BTreeMap<String, String> {
+pub(super) fn default_root_modules() -> BTreeMap<String, String> {
     let src_dir = default_root_src_dir();
     let mut modules = BTreeMap::new();
     for entry in std::fs::read_dir(&src_dir)

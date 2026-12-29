@@ -62,3 +62,44 @@ return ui.root {
     runner.click(&go_back_id).unwrap();
     assert_eq!(runner.state().route(), initial_route);
 }
+
+#[test]
+fn default_client_preserves_account_order_and_plugin_availability() {
+    use serde_json::json;
+    let root = Root::load(
+        Program::v1(
+            PackageId::new("default"),
+            super::harness::default_root_modules(),
+        ),
+        "client".into(),
+    )
+    .unwrap();
+    let render = |state| {
+        let frame = root
+            .render(&json!({"state": state, "viewport": {"width": 390}}))
+            .unwrap();
+        serde_json::to_string(frame.plan.root()).unwrap()
+    };
+    let account = json!({
+        "placement": "models", "phase": "idle", "summary": "Signed out",
+        "accounts": [], "can_sign_in": true
+    });
+    let mut state = json!({
+        "model_accounts": {"has_accounts": false, "selectors":[]},
+        "google_account": account, "openrouter_account": account, "chatgpt_account": account
+    });
+    let plan = render(state.clone());
+    let chat = plan.find("Continue with ChatGPT").unwrap();
+    let router = plan.find("Sign in with OpenRouter").unwrap();
+    let google = plan.find("Sign in with Google").unwrap();
+    assert!(chat < router && router < google);
+
+    state["enabled_plugins"] = json!(["heiko-google", "heiko-chatgpt"]);
+    state["chatgpt_account"]["placement"] = json!("setup");
+    let plan = render(state);
+    assert!(plan.contains("Sign in with Google"));
+    assert!(!plan.contains("OpenRouter") && !plan.contains("ChatGPT"));
+
+    let plan = render(json!({"enabled_plugins": [], "agent_settings": {}}));
+    assert!(plan.contains("This page is unavailable."));
+}

@@ -796,7 +796,15 @@ local function select_control(opts: SelectOptions): heiko.Piece
 	return header_row
 end
 
+-- An absent catalog leaves built-ins available during startup.
+local function enabled(window: heiko.Window, plugin: string): boolean
+	local plugins: { string }? = window.state.enabled_plugins
+	return plugins == nil or table.find(plugins, plugin) ~= nil
+end
+
 return table.freeze({
+	INSPECTOR_DRAWER = "inspector-drawer",
+	enabled = enabled,
 	non_empty = non_empty,
 	dispatch = dispatch,
 	change_kind_letter = change_kind_letter,

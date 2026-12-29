@@ -4,7 +4,7 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-type Search = { query: string, selected: string?, rows: { { id: string, label: string, detail: string } } }
+export type Search = { query: string, selected: string?, rows: { { id: string, label: string, detail: string } } }
 
 local function render(view: Search, navigation: heiko.Navigation): heiko.SearchPalette
 	local index: number? = nil

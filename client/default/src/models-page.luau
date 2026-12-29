@@ -4,7 +4,7 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 local selector_ui = require("./model-selector")
-local registry = require("./ui-registry")
+local accounts = require("./accounts")
 local KEY = "models-page"
 
 local function model_row(model: heiko.ModelsPageRow): heiko.Piece
@@ -44,15 +44,9 @@ local function append_selectors(cards: { heiko.Piece }, selectors: { heiko.Model
 	table.insert(cards, kit.card({ kit.stack(items, "small") }))
 end
 
---- The cards of the accounts: what `models.accounts` and `models.providers`
---- draw, then the plugins' own panels when there are any (`native`).
 local function account_cards(window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren, native: boolean): { heiko.Piece }
 	local cards: { heiko.Piece } = {}
-	local slot_ctx = { navigation = nav, children = children }
-	for _, piece in registry.slot("models.accounts", window, slot_ctx) do
-		table.insert(cards, kit.card({ piece }))
-	end
-	for _, piece in registry.slot("models.providers", window, slot_ctx) do
+	for _, piece in accounts.models(window, nav, children) do
 		table.insert(cards, kit.card({ piece }))
 	end
 	if native then

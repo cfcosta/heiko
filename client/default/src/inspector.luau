@@ -2,10 +2,10 @@
 
 local heiko = require("@heiko")
 local ui = heiko.ui
-local registry = require("./ui-registry")
 local kit = require("./ui-kit")
 
-local DRAWER = "inspector-drawer"
+local agent_panel = require("./agent-panel")
+local DRAWER = kit.INSPECTOR_DRAWER
 local CONTEXT_WINDOW_TOKENS = 272000
 local METER_TICKS = 24
 local LABEL_COL_WIDTH = 88
@@ -201,22 +201,6 @@ local function render_panel(
 		return kit.caption("Details")
 	end
 
-	local registered_tabs = registry.inspector_tabs(window)
-	local merged_tabs: { { id: string, title: string } } = {}
-	local seen_tabs: { [string]: boolean } = { details = true }
-	for _, tab in insp.tabs do
-		if not seen_tabs[tab.id] then
-			seen_tabs[tab.id] = true
-			table.insert(merged_tabs, { id = tab.id, title = tab.title })
-		end
-	end
-	for _, tab in registered_tabs do
-		if not seen_tabs[tab.id] then
-			seen_tabs[tab.id] = true
-			table.insert(merged_tabs, { id = tab.id, title = tab.title })
-		end
-	end
-
 	local header: heiko.Piece? = nil
 	if insp.placement == "drawer" then
 		local drawer_row = ui.style(
@@ -229,7 +213,7 @@ local function render_panel(
 			}),
 			{ justify = "between", align = "center", spacing = "small" }
 		)
-		if #merged_tabs > 0 then
+		if #insp.tabs > 0 then
 			local tab_buttons: { heiko.Piece } = {
 				ui.style(
 					ui.button(
@@ -240,7 +224,7 @@ local function render_panel(
 					{ selected = insp.selected == "details", accessible_name = "Details", variant = "tab" }
 				),
 			}
-			for _, tab in merged_tabs do
+			for _, tab in insp.tabs do
 				table.insert(
 					tab_buttons,
 					ui.style(
@@ -263,7 +247,7 @@ local function render_panel(
 		else
 			header = drawer_row
 		end
-	elseif #merged_tabs > 0 then
+	elseif #insp.tabs > 0 then
 		local tab_buttons: { heiko.Piece } = {
 			ui.style(
 				ui.button(
@@ -274,7 +258,7 @@ local function render_panel(
 				{ selected = insp.selected == "details", accessible_name = "Details", variant = "tab" }
 			),
 		}
-		for _, tab in merged_tabs do
+		for _, tab in insp.tabs do
 			table.insert(
 				tab_buttons,
 				ui.style(
@@ -293,42 +277,29 @@ local function render_panel(
 	local body: heiko.Piece
 	if insp.selected == "details" then
 		body = detail_body(insp, window, nav)
-		local slot_ctx = { navigation = nav, children = children }
-		for _, header_piece in registry.slot("inspector.details", window, slot_ctx) do
-			body = ui.with_header(header_piece, body)
+		local state = window.state
+		if state.agent_panel and kit.enabled(window, "heiko-agents") then
+			local panel = agent_panel.render_inspector(state.agent_panel, window, nav, children, {
+				notices = if state.agents_notices then require("./agents-notices").render(state.agents_notices, window, nav, children) else nil,
+				wakes = if state.agent_wakes and state.agent_wakes.placement == "inspector_preview"
+					then require("./agent-wakes").render(state.agent_wakes, window, nav) else nil,
+				keys = if state.agent_keys and state.agent_keys.placement == "inspector_preview"
+					then require("./agent-keys").render(state.agent_keys, window, nav, children) else nil,
+			})
+			body = ui.with_header(panel, body)
+		end
+		local artifacts = state.tool_artifacts
+		if artifacts and (#artifacts.artifacts > 0 or artifacts.grant_error ~= nil) and kit.enabled(window, "heiko-tools") then
+			body = ui.with_header(require("./tool-artifacts").render_inspector(artifacts, nav, children), body)
 		end
 	else
-		local tab_piece: heiko.Piece? = nil
-		local slot_ctx = { navigation = nav, children = children }
-		for _, tab in registered_tabs do
-			if tab.id == insp.selected then
-				tab_piece = tab.render(window, slot_ctx)
-				break
-			end
-		end
-		if tab_piece ~= nil then
-			body = tab_piece
-		elseif insp.has_panel_body then
-			body = children["native/inspector-panel"]
-				or kit.caption("Panel unavailable.")
-		else
-			body = kit.caption("Panel unavailable.")
-		end
+		body = (if insp.has_panel_body then children["native/inspector-panel"] else nil) or kit.caption("Panel unavailable.")
 	end
 
 	if header ~= nil then
 		return ui.with_header(header, body)
 	end
 	return body
-end
-
-local function agent_anchor(window: any): string?
-	local state = window.state
-	local panel = state.agent_panel
-	if panel and panel.waits > 0 and state.inspector and state.inspector.placement == "drawer" then
-		return "agent-panel-open-details"
-	end
-	return nil
 end
 
 local function render_drawer(
@@ -341,7 +312,7 @@ local function render_drawer(
 	return ui.overlay({
 		id = DRAWER,
 		anchor = anchor,
-		alternate_anchor = agent_anchor(window),
+		alternate_anchor = agent_panel.drawer_anchor(window),
 		label = "Run details",
 		kind = "drawer",
 		content = render_panel(insp, window, nav, children),
@@ -361,7 +332,6 @@ end
 
 return table.freeze({
 	DRAWER = DRAWER,
-	agent_anchor = agent_anchor,
 	render_panel = render_panel,
 	render_drawer = render_drawer,
 	render_toggle = render_toggle,

@@ -3,7 +3,6 @@
 local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
-local registry = require("./ui-registry")
 
 type Row = {
 	id: string, label: string, selected: boolean, detail: string?,
@@ -97,66 +96,25 @@ local function rows(sidebar: View, viewport: heiko.VirtualViewport?, key: string
 	return list
 end
 
-local function nav_item_route(item: registry.NavItemEntry): (string, string)
-	local pkg, page = string.match(item.route, "^([^/]+)/(.+)$")
-	if pkg ~= nil and page ~= nil then
-		return pkg, page
-	end
-	return item.plugin or "default", item.route
-end
-
-local function nav_item_selected(item: registry.NavItemEntry, window: heiko.Window, pkg: string, page: string): boolean
-	local state = window.state
-	local nav_route: any = if state ~= nil then state.route else nil
-	if type(nav_route) == "table" and nav_route.route == "plugin" and type(nav_route.address) == "table" then
-		local addr = nav_route.address
-		if addr.package == pkg and addr.page == page then
-			return true
-		end
-		if addr.page == item.route or (type(addr.package) == "string" and type(addr.page) == "string" and (addr.package .. "/" .. addr.page) == item.route) then
-			return true
-		end
-	end
-	if type(state) == "table" and type(state.route) == "string" and state.route == item.route then
-		return true
+local function has_link(sidebar: View, label: string): boolean
+	for _, entry in sidebar.rows do
+		if entry.kind.kind == "link" and entry.label == label then return true end
 	end
 	return false
 end
 
-local function nav_item_piece(item: registry.NavItemEntry, window: heiko.Window, _navigation: heiko.Navigation): heiko.Piece
-	local pkg, page = nav_item_route(item)
-	local style: heiko.Style = {
-		selected = nav_item_selected(item, window, pkg, page),
-		grow = true,
-	}
-	if item.icon ~= nil then
-		style.icon = item.icon
-	end
-	local action = {
-		kind = "navigate_route",
-		route = {
-			route = "plugin",
-			address = { package = pkg, page = page, params = {} },
-		},
-	}
-	return ui.style(ui.row({ ui.style(ui.button(item.label, action, "nav-" .. item.id), style) }), { spacing = "small", align = "center" })
-end
-
-local function render(sidebar: View, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, window: heiko.Window?): heiko.Piece
+local function render(sidebar: View, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, window: heiko.Window): heiko.Piece
 	local pieces: {heiko.Piece} = {}
 	local brand = children["native/sidebar-brand"]
 	if brand then
 		table.insert(pieces, brand)
 	end
 	table.insert(pieces, virtual_rows(sidebar, viewport, "desktop-sidebar"))
-	if window ~= nil then
-		for _, item in registry.nav_items(window) do
-			table.insert(pieces, nav_item_piece(item, window, navigation))
-		end
-		local slot_ctx = { sidebar = sidebar, navigation = navigation, children = children }
-		for _, entry in registry.slot("sidebar.entries", window, slot_ctx) do
-			table.insert(pieces, entry)
-		end
+	local mcp = window.state.mcp_contributions
+	if not window.state.agent_team and mcp and mcp.sidebar and kit.enabled(window, "heiko-mcp")
+		and not has_link(sidebar, mcp.sidebar.label) then
+		local entry = require("./mcp-contributions").render_sidebar(mcp, navigation)
+		if entry then table.insert(pieces, entry) end
 	end
 	local footer = footer_piece(sidebar)
 	if footer then

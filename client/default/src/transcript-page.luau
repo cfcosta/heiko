@@ -21,7 +21,7 @@ type Item = agent_panel.EventCard | Notice
 	| { kind: "anchor", plugin: string, key: string }
 	| { kind: "other", label: string }
 type Row = { id: string, selected: boolean, item: Item }
-type Page = { run: string, revision: string, count: number, start: number, follow_tail: boolean, rows: { Row } }
+export type Page = { run: string, revision: string, count: number, start: number, follow_tail: boolean, rows: { Row } }
 type TextRow = {
 	id: string,
 	kind: Notice | { kind: "user", text: string, mount_slot: string? } | { kind: "assistant", rich_slot: string }

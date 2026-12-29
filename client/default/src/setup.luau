@@ -4,7 +4,7 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local repositories = require("./setup-repos")
 local ready = require("./setup-ready")
-local registry = require("./ui-registry")
+local accounts = require("./accounts")
 local kit = require("./ui-kit")
 
 type Step = { kind: "welcome" | "repos" | "ready" } | { kind: "plugin", package: string, step: string }
@@ -176,24 +176,7 @@ local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigat
 			end
 		end
 	end
-	local provider_body: heiko.Piece? = nil
-	local slot_ctx = { navigation = nav, children = children }
-	for _, item in registry.slot_items("setup.provider", window) do
-		local piece = item.render(window, slot_ctx)
-		if piece ~= nil then
-			provider_body = piece
-			break
-		end
-	end
-	if provider_body == nil then
-		for _, item in registry.slot_items("setup.providers", window) do
-			local piece = item.render(window, slot_ctx)
-			if piece ~= nil then
-				provider_body = piece
-				break
-			end
-		end
-	end
+	local provider_body = accounts.setup(window, nav, children)
 	local slot = kit.non_empty(setup_view.slot)
 	if provider_body == nil and slot then
 		provider_body = children[slot]
