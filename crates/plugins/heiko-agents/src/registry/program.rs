@@ -22,7 +22,6 @@ use super::{
     Passed,
     PollSource,
     Program,
-    Registry,
     Revision,
     Rule,
     workspace::{Activation, Input},
@@ -87,35 +86,22 @@ enum Change {
     Remove(Revision),
 }
 
-impl Change {
-    async fn sync(
-        self,
-        registry: &Registry,
-        owner: AgentId,
-        before: Option<Revision>,
-    ) -> anyhow::Result<()> {
-        match self {
-            Self::Install(_, source, _) => {
-                source.commit(registry, before).await
-            }
-            Self::Remove(previous) => {
-                registry.restore_starter(owner, previous).await
-            }
-        }
-    }
-}
-
-struct Edit {
-    registry: Registry,
+/// Every stage keeps the same author, host services and starting history.
+struct Edit<'a> {
+    agents: &'a Agents,
     profile: Identity,
     before: History,
 }
 
-/// The only input to commit. The tested live code can never be submitted
-/// with another agent's preflight or another starting history.
-struct Publication {
-    edit: Edit,
-    change: Change,
+struct Publication<'a, Stage> {
+    edit: Edit<'a>,
+    stage: Stage,
+}
+
+struct Tested {
+    package: Package<Passed<Declared>>,
+    source: Activation<AgentEntry>,
+    observed: Vec<Target>,
 }
 
 impl Passed<Declared> {
@@ -152,30 +138,44 @@ impl Passed<Declared> {
     }
 }
 
-impl Edit {
-    async fn begin(registry: &Registry, id: AgentId) -> anyhow::Result<Self> {
-        let profile = registry.0.roster.lookup(id).context("Unknown agent")?;
-        let before = registry.0.store.read(id, |kept| kept.definition).await?;
-        Ok(Self {
-            registry: registry.clone(),
-            profile,
-            before,
-        })
+impl Publication<'_, Tested> {
+    fn report(&self) -> Value {
+        let stage = &self.stage.package.stage;
+        let triggers: Vec<_> =
+            stage.declared.triggers.iter().map(|t| &t.name).collect();
+        json!({"tests":stage.tests,"triggers":triggers})
+    }
+
+    async fn publish(self) -> anyhow::Result<History> {
+        let Tested {
+            package,
+            source,
+            observed,
+        } = self.stage;
+        package.save(self.edit.agents.registry()).await?;
+        Publication {
+            edit: self.edit,
+            stage: Change::Install(
+                package.agent(Edition::fresh()),
+                source,
+                observed,
+            ),
+        }
+        .commit()
+        .await
     }
 }
 
-impl Publication {
+impl Publication<'_, Change> {
     /// Finish a started commit even when the author closes the chat.
     async fn commit(self) -> anyhow::Result<History> {
-        let Self {
-            edit:
-                Edit {
-                    registry,
-                    profile,
-                    before,
-                },
-            change,
-        } = self;
+        let Edit {
+            agents,
+            profile,
+            before,
+        } = self.edit;
+        let change = self.stage;
+        let registry = agents.registry().clone();
         let id = profile.id;
         let slot = registry.0.store.slot(id);
         slot.publish(async move {
@@ -196,6 +196,14 @@ impl Publication {
                 current.servers == profile.servers,
                 "Agent connections changed during testing"
             );
+            let sync = async |change: Change| match change {
+                Change::Install(_, source, _) => {
+                    source.commit(&registry, before.current()).await
+                }
+                Change::Remove(previous) => {
+                    registry.restore_starter(id, previous).await
+                }
+            };
             // A repeat of the active revision keeps watcher cursors, draft
             // bases and undo history. A missing runtime still needs repair.
             if let Change::Install(candidate, ..) = &change
@@ -203,7 +211,7 @@ impl Publication {
                 && Some(active.edition) == before.active()
                 && active.revision == candidate.revision
             {
-                change.sync(&registry, id, before.current()).await?;
+                sync(change).await?;
                 return Ok(before);
             }
             let ((history, program), _) = registry
@@ -247,10 +255,7 @@ impl Publication {
                         }
                     };
                     kept.definition = history;
-                    Ok((
-                        (history, program),
-                        change.sync(&registry, id, before.current()),
-                    ))
+                    Ok(((history, program), sync(change)))
                 })
                 .await?;
             registry.show(id, program);
@@ -260,55 +265,33 @@ impl Publication {
     }
 }
 
-impl Edit {
-    fn source(&self, input: Input) -> Activation<AgentEntry> {
-        Activation {
-            owner: self.profile.id,
-            key: (),
-            base: self.before.version(),
-            input,
-        }
-    }
-
-    async fn publish(
-        self,
-        agents: &Agents,
-        input: Input,
-    ) -> anyhow::Result<History> {
-        self.installation(agents, input).await?.commit().await
-    }
-
-    async fn installation(
-        self,
-        agents: &Agents,
-        input: Input,
-    ) -> anyhow::Result<Publication> {
-        let source = self.source(input);
-        let (package, observed) = self.prepare(agents, &source).await?;
-        package.save(&self.registry).await?;
-        let change =
-            Change::Install(package.agent(Edition::fresh()), source, observed);
-        Ok(Publication { edit: self, change })
+impl<'a> Edit<'a> {
+    async fn begin(agents: &'a Agents, id: AgentId) -> anyhow::Result<Self> {
+        let registry = agents.registry();
+        let profile = registry.0.roster.lookup(id).context("Unknown agent")?;
+        let before = registry.0.store.read(id, |kept| kept.definition).await?;
+        Ok(Self {
+            agents,
+            profile,
+            before,
+        })
     }
 
     async fn files(&self) -> anyhow::Result<Value> {
+        let registry = self.agents.registry();
         let history = self.before;
         let mut view = history.summary();
         view["files"] = if let Some(code) = history.current() {
-            json!(
-                Package::<super::Source>::open(&self.registry, code)
-                    .await?
-                    .stage
-            )
+            json!(Package::<super::Source>::open(registry, code).await?.stage)
         } else {
             json!({(crate::ENTRY):crate::roster::STARTER})
         };
         view["servers"] = json!(self.profile.servers);
         let id = self.profile.id;
-        let kept = self.registry.0.store.snapshot(id).await?;
+        let kept = registry.0.store.snapshot(id).await?;
         kept.definition.expect(history.version())?;
         let mut polls = std::collections::BTreeMap::new();
-        if let Some(live) = self.registry.live(id)
+        if let Some(live) = registry.live(id)
             && Some(live.edition) == self.before.active()
         {
             for trigger in &live.declared.triggers {
@@ -326,14 +309,19 @@ impl Edit {
 
     /// The host checks the grants again on each actual read.
     async fn prepare(
-        &self,
-        agents: &Agents,
-        source: &Activation<AgentEntry>,
-    ) -> anyhow::Result<(Package<Passed<Declared>>, Vec<Target>)> {
-        let package = self
-            .registry
+        self,
+        input: Input,
+    ) -> anyhow::Result<Publication<'a, Tested>> {
+        let registry = self.agents.registry();
+        let source = Activation::<AgentEntry> {
+            owner: self.profile.id,
+            key: (),
+            base: self.before.version(),
+            input,
+        };
+        let package = registry
             .sandbox()?
-            .program(source.package(&self.registry).await?)
+            .program(source.package(registry).await?)
             .await?;
         let mut github = Vec::new();
         for trigger in &package.stage.declared.triggers {
@@ -364,9 +352,16 @@ impl Edit {
                 trigger.name
             );
         }
+        let observed = package
+            .stage
+            .probe_apps(|app| registry.observe_app(self.profile.id, app))
+            .await?;
         if !github.is_empty() {
-            let granted =
-                agents.github_host()?.github_access(self.profile.id).await?;
+            let granted = self
+                .agents
+                .github_host()?
+                .github_access(self.profile.id)
+                .await?;
             for repo in github {
                 ensure!(
                     granted.contains(repo),
@@ -374,18 +369,17 @@ impl Edit {
                 );
             }
         }
-        let observed = package
-            .stage
-            .probe_apps(|app| self.registry.observe_app(self.profile.id, app))
-            .await?;
-        Ok((package, observed))
+        Ok(Publication {
+            edit: self,
+            stage: Tested {
+                package,
+                source,
+                observed,
+            },
+        })
     }
 
-    async fn revert(
-        self,
-        agents: &Agents,
-        version: Edition,
-    ) -> anyhow::Result<History> {
+    async fn revert(self, version: Edition) -> anyhow::Result<History> {
         let history = self.before;
         history.expect(Some(version))?;
         match history {
@@ -395,12 +389,12 @@ impl Edit {
                 ..
             }
             | History::Removed { previous: code, .. } => {
-                self.publish(agents, Input::Archive(code)).await
+                self.prepare(Input::Archive(code)).await?.publish().await
             }
             History::Installed { code, .. } => {
                 Publication {
                     edit: self,
-                    change: Change::Remove(code),
+                    stage: Change::Remove(code),
                 }
                 .commit()
                 .await
@@ -415,23 +409,18 @@ impl Agents {
         id: AgentId,
         command: Command,
     ) -> anyhow::Result<Value> {
-        let edit = Edit::begin(self.registry(), id).await?;
+        let edit = Edit::begin(self, id).await?;
         match command {
             Command::Read {} => edit.files().await,
             Command::Test { stamp } => {
-                let (package, _) = edit
-                    .prepare(self, &edit.source(Input::Draft(stamp)))
-                    .await?;
-                let stage = package.stage;
-                let triggers: Vec<_> =
-                    stage.declared.triggers.iter().map(|t| &t.name).collect();
-                Ok(json!({"tests":stage.tests,"triggers":triggers}))
+                Ok(edit.prepare(Input::Draft(stamp)).await?.report())
             }
             Command::Publish { stamp } => {
-                Ok(edit.publish(self, Input::Draft(stamp)).await?.summary())
+                let tested = edit.prepare(Input::Draft(stamp)).await?;
+                Ok(tested.publish().await?.summary())
             }
             Command::Revert { version } => {
-                Ok(edit.revert(self, version).await?.summary())
+                Ok(edit.revert(version).await?.summary())
             }
         }
     }
@@ -462,10 +451,10 @@ fn program_publication_rejects_records_changed_after_probing()
         let read: Workspace = serde_json::from_value(json!({"op":"read"}))?;
         let mut draft = registry.workspace_command(owner, read).await?;
         let stamp = serde_json::from_value(draft["revision"]["stamp"].take())?;
-        let edit = Edit::begin(registry, owner).await?;
-        let install = edit.installation(&agents, Input::Draft(stamp)).await?;
+        let edit = Edit::begin(&agents, owner).await?;
+        let tested = edit.prepare(Input::Draft(stamp)).await?;
         increment(registry, owner, target).await?;
-        let error = install.commit().await.unwrap_err();
+        let error = tested.publish().await.unwrap_err();
         assert!(error.to_string().contains("counter"), "{error:#}");
         assert!(registry.live(owner).is_none());
         assert_eq!(
