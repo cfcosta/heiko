@@ -727,11 +727,7 @@ impl ModuleEntry {
     pub fn from_definition(definition: &Definition) -> Self {
         Self {
             source: definition.source().to_owned(),
-            chunk_name: format!(
-                "=module:{}@{}",
-                definition.name(),
-                definition.version()
-            ),
+            chunk_name: definition.chunk_name(),
             version: Some(definition.version().to_owned()),
             bytecode: None,
         }

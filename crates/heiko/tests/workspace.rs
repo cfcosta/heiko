@@ -97,14 +97,12 @@ fn refuses_symbolic_and_hard_links_in_test_suites() {
     expect_failure(&app, "tests/shared.luau");
 }
 
-fn expect_failure(path: &Path, detail: &str) {
+fn expect_failure(path: &Path, detail: &str) -> String {
     let output = run(path);
     assert!(!output.status.success(), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains(detail)
-            || String::from_utf8_lossy(&output.stderr).contains(detail),
-        "{output:?}"
-    );
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains(detail), "{error}");
+    error
 }
 
 #[test]
@@ -175,8 +173,13 @@ return {
     assert!(app.status.success(), "{app:?}");
     // The app and the program's fixture tests both work independently.
     // The program expects data.records and this app exports data.contacts.
-    expect_failure(
+    let error = expect_failure(
         root.path(),
         "Trigger 'followup' could not read app 'customers'",
     );
+    assert!(
+        error.contains("programs/follow-up-reminder.luau:"),
+        "{error}"
+    );
+    assert!(!error.contains("codemode:1:"), "{error}");
 }

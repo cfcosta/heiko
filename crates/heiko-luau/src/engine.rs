@@ -1425,19 +1425,22 @@ pub fn error_text(error: &mlua::Error) -> String {
 }
 
 fn with_line(message: String, traceback: &str) -> String {
-    let prefix = format!("{CHUNK}:");
-    if message.starts_with(&prefix) {
+    fn position(frame: &str) -> Option<(&str, u32)> {
+        let (source, rest) = frame.trim_start().split_once(':')?;
+        if source != CHUNK && !source.ends_with(".luau") {
+            return None;
+        }
+        let (row, _) = rest.split_once(':')?;
+        Some((source, row.parse().ok()?))
+    }
+
+    // Keep the actual module position when an SDK call caused the
+    // traceback to include the generated caller as well.
+    if position(&message).is_some() {
         return message;
     }
-    let line = traceback.lines().find_map(|line| {
-        let rest = line.trim().strip_prefix(&prefix)?;
-        let digits: String =
-            rest.chars().take_while(char::is_ascii_digit).collect();
-        (!digits.is_empty() && rest[digits.len()..].starts_with(':'))
-            .then_some(digits)
-    });
-    match line {
-        Some(line) => format!("{CHUNK}:{line}: {message}"),
+    match traceback.lines().find_map(position) {
+        Some((source, line)) => format!("{source}:{line}: {message}"),
         None => message,
     }
 }
@@ -2782,8 +2785,6 @@ fn build_registered_module_thread(
     environment
         .set("require", dependency_require)
         .map_err(|e| e.to_string())?;
-    let chunk_name =
-        format!("=module:{}@{}", definition.name(), definition.version());
     let bytecode = crate::bytecode::compile_module(
         definition.version(),
         definition.source(),
@@ -2792,7 +2793,7 @@ fn build_registered_module_thread(
         lua,
         definition.source(),
         bytecode.as_deref(),
-        &chunk_name,
+        &definition.chunk_name(),
         Some(environment),
     )
     .map_err(|error| error_text(&error))?;
@@ -3021,6 +3022,15 @@ mod tests {
         assert_eq!(
             with_line("codemode:1: boom".into(), traceback),
             "codemode:1: boom"
+        );
+        let placed = "programs/check.luau:7: boom";
+        assert_eq!(with_line(placed.into(), traceback), placed);
+        assert_eq!(
+            with_line(
+                "boom".into(),
+                "\tapp.luau:12: in view\n\tcodemode:1: in chunk"
+            ),
+            "app.luau:12: boom"
         );
         assert_eq!(with_line("boom".into(), ""), "boom");
     }

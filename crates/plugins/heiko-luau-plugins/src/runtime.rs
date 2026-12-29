@@ -463,7 +463,7 @@ impl Files {
                     .map_err(|error| format!("{}: {error}", lib_path(name)))?;
             versions.insert(name.clone(), lib.version().to_owned());
             plugin_deps.insert(name.clone(), lib.version().to_owned());
-            modules.insert(name.clone(), lib);
+            modules.insert(name.clone(), lib.in_package(self.root));
         }
         let root = Definition::new(
             module.into(),
@@ -472,7 +472,7 @@ impl Files {
             plugin_deps,
         )
         .map_err(|error| format!("{file}: {error}"))?;
-        modules.insert(module.into(), root);
+        modules.insert(module.into(), root.in_package(self.root));
         // The test harness, which only tests load.
         let harness_hegel = Definition::new(
             "heiko_test_hegel".into(),
