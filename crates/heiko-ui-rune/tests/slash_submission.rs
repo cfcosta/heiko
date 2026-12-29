@@ -13,6 +13,7 @@ use heiko_ui_state::{
 
 const OWNERS: [&str; 2] =
     ["personal", "agent-0199b283-f06a-722b-8c75-476700ee0004"];
+const PERSONAL: usize = 0;
 const RUNS: [[&str; 2]; 2] = [["a", "b"], ["c", "d"]];
 
 fn seed(shell: &mut RuneShellState, owner: usize) {
@@ -180,6 +181,16 @@ fn a_read_preview_does_not_redirect_a_submission_to_the_next_unread_session() {
     );
 }
 
+#[test]
+fn preview_after_new_run_uses_the_personal_inbox() {
+    check_submissions([
+        Step::SwitchOwner,
+        Step::Open(Surface::NewRun),
+        Step::Open(Surface::Preview(0)),
+        Step::Submit,
+    ]);
+}
+
 #[hegel::test(test_cases = 250)]
 fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     use Step::*;
@@ -200,6 +211,11 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
         ]))
         .max_size(48),
     );
+    check_submissions(steps);
+}
+
+fn check_submissions(steps: impl IntoIterator<Item = Step>) {
+    use Step::*;
     let mut shell = RuneShellState::new_workspace(1440.0);
     let mut catalog = Catalog {
         owners: Some(OwnerCatalog::new(
@@ -212,7 +228,7 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
     shell.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
     seed(&mut shell, 0);
     seed(&mut shell, 1);
-    let mut owner = 0;
+    let mut owner = PERSONAL;
     shell.select_owner(OWNERS[owner].parse().unwrap());
     let mut surface = Surface::Preview(0);
     let mut present = [true; 2];
@@ -312,11 +328,15 @@ fn slash_submission_target_matches_the_submit_time_state_machine(tc: TestCase) {
                 }
             }
         }
-        if let Surface::Run(slot) = surface
-            && present[owner]
-        {
-            unread[owner][slot] = false;
+        match surface {
+            Surface::NewRun => owner = PERSONAL,
+            Surface::Run(slot) if present[owner] => unread[owner][slot] = false,
+            Surface::Run(_) | Surface::Preview(_) => {}
         }
+        assert_eq!(
+            shell.with_workspace(|ws| ws.owner),
+            OWNERS[owner].parse::<OwnerId>().unwrap()
+        );
     }
     drain(&mut shell, &mut submissions, &mut clears);
 }
