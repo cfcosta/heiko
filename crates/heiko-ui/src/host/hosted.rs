@@ -101,8 +101,8 @@ impl Host {
     /// The person's model as plugins' host halves ask it outside any run
     /// (ADR 0044): the plan's client while an account is signed in.
     ///
-    /// It holds the slots weakly: what fills them, such as heiko-titles'
-    /// titler, keeps a [`HostCx`] with this model, and a strong hold
+    /// Slot implementations may retain a [`HostCx`] with this model.
+    /// A strong reference back to the slots
     /// would keep the slots, the store and its connections' threads
     /// alive past the host.
     fn plugin_model(&self) -> heiko_ui_plugin::Model {
@@ -503,10 +503,6 @@ impl Host {
         plugin: &str,
         edit: SettingsEdit,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(
-            plugin != heiko_ui_plugin::title::LUAU_TITLE_POLICY,
-            "Use the Plugins directory to select an approved title policy"
-        );
         self.saved_settings().save(plugin, edit).await
     }
 }

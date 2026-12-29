@@ -12,4 +12,3 @@ pub const NOTIFY: &str = "heiko-notify";
 pub const OUTPUTS: &str = "heiko-outputs";
 pub const PR_DRAFT: &str = "heiko-pr-draft";
 pub const SKILLS: &str = "heiko-skills";
-pub const TITLES: &str = "heiko-titles";

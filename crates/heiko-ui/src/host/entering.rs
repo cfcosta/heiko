@@ -74,7 +74,7 @@ impl Built {
     pub(super) fn view(self, id: RunId, prompt: &Prompt) -> RunView {
         let mut view = RunView::new(
             id,
-            crate::titles::placeholder(&prompt.text),
+            crate::titles::from_text(&prompt.text),
             "coder",
             &self.plan.choice.model,
         )

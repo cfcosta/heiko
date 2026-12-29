@@ -985,7 +985,7 @@ mod tests {
 
         let steps = tc.draw(gs::integers::<usize>().min_value(6).max_value(22));
         for step in 0..steps {
-            let op = tc.draw(gs::integers::<u8>().max_value(13));
+            let op = tc.draw(gs::integers::<u8>().max_value(12));
             match op {
                 // Add an independent completed chat.
                 0 => {
@@ -1211,27 +1211,13 @@ mod tests {
                 }
 
                 10 => {
-                    let target = others
-                        .last()
-                        .cloned()
-                        .unwrap_or_else(|| main_id.clone());
-                    h.apply_update(
-                        "titled",
-                        HostUpdate::Titled {
-                            run: target,
-                            title: format!("Renamed {step}"),
-                        },
-                    );
-                }
-
-                11 => {
                     h.apply_update(
                         "query result",
                         HostUpdate::QueryResult(Err(format!("err-{step}"))),
                     );
                 }
-                // 12: ClassADelta setting closed / model defaults.
-                12 => {
+                // 11: ClassADelta setting closed / model defaults.
+                11 => {
                     let mut delta = ClassAState::new();
                     let stamp = remote_hlc.tick(
                         heiko_crdt::WallNanos::from_nanos(50_000 + step as u64),

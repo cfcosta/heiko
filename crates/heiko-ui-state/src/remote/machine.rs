@@ -210,7 +210,6 @@ pub fn persists_replica(update: &HostUpdate) -> bool {
         | HostUpdate::Pictures { .. }
         | HostUpdate::PluginRecord { .. }
         | HostUpdate::PluginFolded { .. }
-        | HostUpdate::Titled { .. }
         | HostUpdate::Repo(_)
         | HostUpdate::Snapshot(_)
         | HostUpdate::Ui(_)

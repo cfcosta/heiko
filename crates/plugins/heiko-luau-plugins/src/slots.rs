@@ -13,7 +13,6 @@ use heiko_ui_plugin::{
     model::InferenceOverride,
     notify::{Notice, Notify},
     pr_draft::{PrDraft, PrDraftInput, PrDraftOutput},
-    title::Title,
 };
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -314,7 +313,6 @@ pub(crate) fn effort_for(
 fn hook_label(hook: &Hook) -> std::borrow::Cow<'_, str> {
     match hook {
         Hook::PrDraft => std::borrow::Cow::Borrowed("pr_draft"),
-        Hook::Title => std::borrow::Cow::Borrowed("title"),
         Hook::Notify => std::borrow::Cow::Borrowed("notify"),
         Hook::Forge(name) => std::borrow::Cow::Borrowed(name.as_str()),
         other => std::borrow::Cow::Owned(other.path().join(".")),
@@ -384,19 +382,6 @@ async fn call_slot<T: serde::de::DeserializeOwned>(
     decode_slot_reply(&active.loaded.declaration.name, hook, value)
 }
 
-fn normalize_title(raw: Option<String>) -> Option<String> {
-    let trimmed = raw?.trim().to_owned();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(
-        trimmed
-            .chars()
-            .take(heiko_ui_plugin::title::MAX_CHARS)
-            .collect(),
-    )
-}
-
 /// `heiko.pr-draft` from the active plugin that fills it (ADR 0070): fails
 /// closed if no active plugin fills the slot.
 pub struct LuauPrDraft(pub Registry);
@@ -414,32 +399,6 @@ impl PrDraft for LuauPrDraft {
             )?;
             let body = serde_json::to_value(&input)?;
             call_slot(&self.0, &active, &Hook::PrDraft, body, None).await
-        })
-    }
-}
-
-/// `heiko.title` from the active plugin that fills it.
-pub struct LuauTitle(pub Registry);
-
-impl Title for LuauTitle {
-    fn write<'a>(
-        &'a self,
-        task: &'a str,
-        run_model: &'a str,
-    ) -> heiko_ui_plugin::title::Written<'a> {
-        Box::pin(async move {
-            let Some(active) = self.0.title_filler()? else {
-                return Ok(None);
-            };
-            let raw: Option<String> = call_slot(
-                &self.0,
-                &active,
-                &Hook::Title,
-                json!({ "task": task, "model": run_model }),
-                Some(run_model),
-            )
-            .await?;
-            Ok(normalize_title(raw))
         })
     }
 }
@@ -924,14 +883,12 @@ mod tests {
                 "title": "Unify slots",
                 "body": "Body",
                 "summary": "Summary",
-                "tests": null,
                 "draft": false,
-                "keep_pushing": true,
             }),
         )
         .unwrap();
         assert_eq!(draft.title, "Unify slots");
-        assert!(draft.keep_pushing);
+        assert!(!draft.draft);
 
         let err = decode_slot_reply::<PrDraftOutput>(
             "heiko-pr-draft",
@@ -943,16 +900,6 @@ mod tests {
         assert!(err.contains("heiko-pr-draft"), "{err}");
         assert!(err.contains("`pr_draft`"), "{err}");
 
-        let err = decode_slot_reply::<Option<String>>(
-            "titles",
-            &Hook::Title,
-            json!(42),
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(err.contains("titles"), "{err}");
-        assert!(err.contains("`title`"), "{err}");
-
         let err = decode_slot_reply::<bool>(
             "github",
             &Hook::Forge("can_push".into()),
@@ -962,21 +909,6 @@ mod tests {
         .to_string();
         assert!(err.contains("github"), "{err}");
         assert!(err.contains("`can_push`"), "{err}");
-    }
-
-    #[test]
-    fn normalize_title_trims_drops_blank_and_caps_length() {
-        assert_eq!(normalize_title(None), None);
-        assert_eq!(normalize_title(Some("   \t\n ".into())), None);
-        assert_eq!(
-            normalize_title(Some("  Fix login  ".into())).as_deref(),
-            Some("Fix login")
-        );
-        let long = "x".repeat(heiko_ui_plugin::title::MAX_CHARS + 20);
-        assert_eq!(
-            normalize_title(Some(long)).unwrap().chars().count(),
-            heiko_ui_plugin::title::MAX_CHARS
-        );
     }
 
     #[tokio::test]
@@ -990,12 +922,6 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(pr_err.contains("heiko.pr-draft"), "{pr_err}");
-
-        let title = LuauTitle(registry.clone())
-            .write("fix login", "m")
-            .await
-            .unwrap();
-        assert_eq!(title, None);
 
         assert!(forge_source(&registry)().is_none());
     }

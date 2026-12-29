@@ -259,7 +259,6 @@ fn steps_in(decl: &Declaration) -> Vec<String> {
         (h.turn_end, "as a turn ends"),
         (h.on_event, "on run events"),
         (h.run_end, "as a run ends"),
-        (h.title, "naming chats"),
         (h.notify, "sending notifications"),
         (h.pr_draft, "drafting pull requests"),
         (h.owner_data, "loading workspace data"),

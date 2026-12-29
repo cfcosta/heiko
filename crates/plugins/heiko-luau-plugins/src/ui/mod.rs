@@ -47,7 +47,6 @@ use chrome::{
     owner_nav_entries,
     setup_steps,
 };
-pub use commands::read_command;
 use commands::{command_popover, commands, run_command, start_plugin_chat};
 #[cfg(test)]
 use embed::LUAU;
@@ -83,10 +82,6 @@ impl UiPlugin for LuauPluginsUi {
 
     fn name(&self) -> &'static str {
         NAME
-    }
-
-    fn read_prompt(&self, prompt: &str) -> Option<String> {
-        read_command(prompt)
     }
 
     /// What an action left.

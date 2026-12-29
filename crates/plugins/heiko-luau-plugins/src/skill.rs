@@ -14,12 +14,11 @@ const TEMPLATE: &str = include_str!("../skill/SKILL.md");
 
 /// The worked plugins, by their folders under `plugins/examples` (ADR 0051).
 /// They are read as the skill is, so editing one compiles nothing.
-pub const EXAMPLES: [&str; 7] = [
+pub const EXAMPLES: [&str; 6] = [
     "no-friday-deploys",
     "word-count",
     "say-the-tests",
     "forget-old-calls",
-    "short-titles",
     "todo-page",
     "ship-gate",
 ];

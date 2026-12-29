@@ -411,7 +411,6 @@ fn luau_built_ins(
     let overview = Overview {
         commit: None,
         source: None,
-        title_policy: None,
         plugins,
         error: None,
     };

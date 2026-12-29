@@ -166,11 +166,6 @@ pub enum PluginDirectoryItem {
         candidate: String,
         preferred: bool,
     },
-    TitleChoice {
-        package: String,
-        preferred: bool,
-    },
-    TitleReset,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

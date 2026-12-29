@@ -58,7 +58,6 @@ pub mod step;
 pub mod store;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
-pub mod title;
 pub mod tree;
 pub use settings::{PluginSettings, SavedSettings, Scope, SettingsEdit};
 pub mod ui_state;
@@ -547,12 +546,6 @@ pub trait UiPlugin: Sized + Send + Sync + 'static {
     /// something new (a summary).
     fn rewrites_keep_transcript(&self) -> bool {
         false
-    }
-
-    /// What a run on `prompt` is about, when the plugin reads it as its
-    /// own command: for the run's title.
-    fn read_prompt(&self, _prompt: &str) -> Option<String> {
-        None
     }
 
     /// What it declares of itself, in one place: the plugins it comes

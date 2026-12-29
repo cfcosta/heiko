@@ -504,9 +504,9 @@ change (heiko-decide gives `heiko.decide` only while a key is saved);
 `HostHalf::fill_early`, from the half alone, and read with
 `hosted::early_fills`; the rest by `HostHalf::fill`. Examples include
 `heiko.vcs` (heiko-vcs), `heiko.store` (heiko-sqlite) and
-`heiko.provider` (heiko-chatgpt). The Luau host fills `heiko.forge`,
-`heiko.notify` and `heiko.title` for heiko-github, heiko-notify and
-heiko-titles respectively. A plugin's setup step may come first
+`heiko.provider` (heiko-chatgpt). The Luau host fills `heiko.forge` and
+`heiko.notify` for heiko-github and heiko-notify respectively.
+A plugin's setup step may come first
 (`SetupAt::Model`), be `required`, and say how its link to a service
 stands (`SetupView::link`), which the handshake above it draws.
 

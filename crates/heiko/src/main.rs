@@ -474,7 +474,7 @@ impl RichDemoBridge {
                         format!("demo-new-{}", self.next_run).into(),
                     );
                     self.next_run += 1;
-                    let title = heiko_ui_state::titles::placeholder(&prompt);
+                    let title = heiko_ui_state::titles::from_text(&prompt);
                     let mut view = heiko_ui_state::view::RunView::new(
                         id,
                         title,

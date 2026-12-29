@@ -1088,7 +1088,16 @@ impl Host {
                 id.0
             );
         }
-        Ok(built.view(id, &prompt))
+        let mut view = built.view(id, &prompt);
+        if let Some(issue) = assignment {
+            view.title = issue.title();
+            if let Err(error) =
+                self.store.set_title(&view.id.0, &view.title).await
+            {
+                eprintln!("Cannot save issue title for {}: {error}", view.id.0);
+            }
+        }
+        Ok(view)
     }
 
     /// Goes on with `run`, a finished chat, on `prompt`: the same run,
@@ -1227,7 +1236,7 @@ impl Host {
         match written {
             Some(title) => Ok(title),
             None => {
-                Ok(crate::titles::placeholder(&self.stored_prompt(run).await?))
+                Ok(crate::titles::from_text(&self.stored_prompt(run).await?))
             }
         }
     }

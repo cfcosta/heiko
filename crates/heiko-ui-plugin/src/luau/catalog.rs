@@ -28,8 +28,7 @@ pub struct Uses {
     /// The secrets those requests may name, kept for the plugin alone.
     #[serde(default)]
     pub secrets: Vec<heiko_identity::SecretName>,
-    /// The model `infer` asks in hooks outside any run; `title` asks the
-    /// run's own when it names none.
+    /// The model `infer` asks in hooks outside any run.
     #[serde(default)]
     pub model: Option<String>,
     /// A store of its own in each workspace (`ctx.store`).
@@ -250,9 +249,6 @@ pub struct Hooks {
     pub turn_end: bool,
     #[serde(default)]
     pub on_event: bool,
-    /// `title`: a run's title, for `heiko.title`.
-    #[serde(default)]
-    pub title: bool,
     /// `notify`: where heiko's notices go, for `heiko.notify`.
     #[serde(default)]
     pub notify: bool,
@@ -317,8 +313,7 @@ pub const EVENTS: [&str; 12] = [
 ];
 
 /// The slots a Luau plugin may fill (ADR 0045), as `fills` names them.
-pub const SLOTS: [&str; 4] = [
-    crate::title::TITLE.name(),
+pub const SLOTS: [&str; 3] = [
     crate::notify::NOTIFY.name(),
     crate::forge::FORGE.name(),
     crate::pr_draft::PR_DRAFT.name(),
@@ -807,9 +802,6 @@ pub struct Overview {
     /// The editable plugin source, when available.
     #[serde(default)]
     pub source: Option<crate::RepoId>,
-    /// The host's active Luau title policies, independently of plugin enablement.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title_policy: Option<crate::title::TitlePolicy>,
 }
 
 impl Overview {

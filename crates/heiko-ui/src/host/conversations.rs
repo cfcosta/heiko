@@ -95,7 +95,7 @@ pub(super) enum Opening {
 
 pub(super) enum Opened {
     Existing(RunId),
-    Started(Box<RunView>, String),
+    Started(Box<RunView>),
 }
 
 impl Opening {
@@ -105,14 +105,14 @@ impl Opening {
                 let model = host.conversation_choice(owner, None)?;
                 let view = host
                     .start_scoped(
-                        Prompt::heiko(text.clone()),
+                        Prompt::heiko(text),
                         &model,
                         &owner,
                         None,
                         issue,
                     )
                     .await?;
-                Ok(Opened::Started(Box::new(view), text))
+                Ok(Opened::Started(Box::new(view)))
             }
             Self::Change {
                 actor,

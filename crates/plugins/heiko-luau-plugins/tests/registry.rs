@@ -409,198 +409,6 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
     }
 }
 
-const TITLES: &str = r#"
-local heiko = require("heiko")
-return heiko.plugin {
-  fills = { "heiko.title" },
-  title = function(run, model, env)
-    return "Asked: " .. run.task
-  end,
-}
-"#;
-
-#[test]
-fn a_plugin_title_is_bounded_by_the_slot() {
-    use heiko_luau_plugins::slots::LuauTitle;
-    use heiko_ui_plugin::title::Title;
-    let home = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path());
-    let title = LuauTitle(registry.clone());
-    let (v1, trunk) = checkout(home.path(), 1, TITLES, None);
-    block_on_io(registry.reload(&v1, &trunk));
-    assert_eq!(standing(&registry), Standing::Active);
-    assert_eq!(
-        block_on_io(title.write("fix it", "m")).unwrap().as_deref(),
-        Some("Asked: fix it")
-    );
-    let long = "x".repeat(100);
-    let written = block_on_io(title.write(&long, "m")).unwrap().unwrap();
-    assert_eq!(written.chars().count(), heiko_ui_plugin::title::MAX_CHARS);
-}
-
-const TITLE_CHOICES: [&str; 2] = ["alpha", "beta"];
-
-fn title_package(name: &str, revision: &str) -> String {
-    format!(
-        r#"
-local h = require("heiko")
-return h.plugin {{
-    fills = {{ "heiko.title" }},
-    title = function(run) return "{name}{revision}: " .. run.task end,
-}}
-"#
-    )
-}
-
-fn title_checkout(
-    root: &std::path::Path,
-    alpha: String,
-    beta: String,
-) -> (JjRepository, String) {
-    let files = TITLE_CHOICES
-        .into_iter()
-        .zip([alpha, beta])
-        .flat_map(|(name, source)| {
-            [
-                (
-                    format!("{name}/heiko.toml"),
-                    Manifest::text(name, "Title policy."),
-                ),
-                (format!("{name}/src/plugin.luau"), source),
-            ]
-        })
-        .collect::<Vec<_>>();
-    init_checkout(root, &files)
-}
-
-fn check_title_policy(
-    registry: &Registry,
-    expected_active: &[(&str, &str)],
-    preferred: Option<&str>,
-) {
-    use heiko_luau_plugins::{
-        registry::UnavailableTitlePolicy,
-        slots::LuauTitle,
-    };
-    use heiko_ui_plugin::title::Title;
-
-    let policy = registry.title_policy();
-    let candidates = expected_active
-        .iter()
-        .map(|(name, _)| *name)
-        .collect::<Vec<_>>();
-    assert_eq!(policy.candidates, candidates);
-    assert_eq!(policy.preferred.as_deref(), preferred);
-    let selected = if let Some(name) = preferred {
-        expected_active
-            .iter()
-            .find(|(candidate, _)| *candidate == name)
-    } else {
-        expected_active.first()
-    };
-    assert_eq!(policy.effective.as_deref(), selected.map(|(name, _)| *name));
-    let result = block_on_io(LuauTitle(registry.clone()).write("task", "m"));
-    match (selected, preferred) {
-        (Some((_, identifier)), _) => assert_eq!(
-            result.unwrap().as_deref(),
-            Some(format!("{identifier}: task").as_str())
-        ),
-        (None, Some(package)) => {
-            let error = result.unwrap_err();
-            assert_eq!(
-                error
-                    .downcast_ref::<UnavailableTitlePolicy>()
-                    .unwrap()
-                    .package,
-                package
-            );
-        }
-        (None, None) => assert_eq!(result.unwrap(), None),
-    }
-}
-
-#[test]
-fn title_policy_choice_keeps_both_packages_active() {
-    let home = tempfile::tempdir().unwrap();
-    let (repo, trunk) = title_checkout(
-        &home.path().join("versions"),
-        title_package("alpha", ""),
-        title_package("beta", ""),
-    );
-    let registry = open_registry(home.path());
-    block_on_io(registry.reload(&repo, &trunk));
-    let all = [("alpha", "alpha"), ("beta", "beta")];
-    check_title_policy(&registry, &all, None);
-    for preferred in [Some("beta"), Some("alpha"), None] {
-        registry.set_title_policy(preferred.map(str::to_owned));
-        check_title_policy(&registry, &all, preferred);
-    }
-    registry.set_title_policy(Some("beta".into()));
-    block_on_io(registry.reload(&repo, &trunk));
-    check_title_policy(&registry, &all, Some("beta"));
-}
-
-#[hegel::test(test_cases = 24)]
-fn title_policy_choice_models_failure_and_reload(tc: hegel::TestCase) {
-    use hegel::generators as gs;
-
-    let home = tempfile::tempdir().unwrap();
-    let versions = |tag: &str| {
-        title_checkout(
-            &home.path().join(tag),
-            title_package("alpha", ""),
-            title_package("beta", ""),
-        )
-    };
-    let (repo, trunk) = versions("original");
-    let registry = open_registry(home.path());
-    block_on_io(registry.reload(&repo, &trunk));
-
-    let preference = tc.draw(gs::sampled_from(
-        &[None, Some("alpha"), Some("beta"), Some("missing")][..],
-    ));
-    registry.set_title_policy(preference.map(str::to_owned));
-    let all = [("alpha", "alpha"), ("beta", "beta")];
-    check_title_policy(&registry, &all, preference);
-
-    let disabled = tc.draw(gs::sampled_from(&TITLE_CHOICES[..]));
-    block_on_io(registry.set_enabled(disabled, false)).unwrap();
-    let remaining: Vec<_> = all
-        .into_iter()
-        .filter(|(name, _)| *name != disabled)
-        .collect();
-    check_title_policy(&registry, &remaining, preference);
-    block_on_io(registry.set_enabled(disabled, true)).unwrap();
-    check_title_policy(&registry, &all, preference);
-
-    let (broken, bad) = title_checkout(
-        &home.path().join("broken"),
-        if disabled == "alpha" {
-            BROKEN.to_owned()
-        } else {
-            title_package("alpha", "")
-        },
-        if disabled == "beta" {
-            BROKEN.to_owned()
-        } else {
-            title_package("beta", "")
-        },
-    );
-    block_on_io(registry.reload(&broken, &bad));
-    check_title_policy(&registry, &remaining, preference);
-    let (fixed, fresh) = title_checkout(
-        &home.path().join("repaired"),
-        title_package("alpha", " v2"),
-        title_package("beta", " v2"),
-    );
-    block_on_io(registry.reload(&fixed, &fresh));
-    check_title_policy(
-        &registry,
-        &[("alpha", "alpha v2"), ("beta", "beta v2")],
-        preference,
-    );
-}
-
 /// A plugin fills only the slots a Luau plugin may, and only with what
 /// each needs.
 #[test]
@@ -617,9 +425,9 @@ fn a_plugin_fills_only_what_it_may() {
     );
     assert!(vcs.contains("`heiko.vcs`"), "{vcs}");
     let no_hook = refused(
-        r#"return require("heiko").plugin { fills = { "heiko.title" } }"#,
+        r#"return require("heiko").plugin { fills = { "heiko.notify" } }"#,
     );
-    assert!(no_hook.contains("a `title` hook"), "{no_hook}");
+    assert!(no_hook.contains("a `notify` hook"), "{no_hook}");
 }
 
 /// A plugin that fills `heiko.notify` sends each notice where it reaches:
@@ -861,50 +669,6 @@ fn a_plugin_fills_the_forge_slot() {
     };
     let error = block_on_io(forge.open_pull(pull)).unwrap_err().to_string();
     assert!(error.contains("`open_pull`"), "{error}");
-}
-
-const ASKS_THE_MODEL: &str = r#"
-local heiko = require("heiko")
-return heiko.plugin { uses = { infer = true },
-  fills = { "heiko.title" },
-  title = function(run, model, env)
-    local ok, answer = pcall(heiko.await, heiko.cmd.infer({ task = "A title for this task", context = run.task }))
-    if ok then return answer end
-  end,
-}
-"#;
-
-/// A hook outside any run asks the person's model with `infer`: the
-/// title hook, with the run's own model, as a run's `infer` answers.
-#[test]
-fn a_title_hook_asks_the_persons_model() {
-    use heiko_luau_plugins::slots::LuauTitle;
-    use heiko_ui_plugin::title::Title;
-    let home = tempfile::tempdir().unwrap();
-    let llm = heiko_testing::scripted::ScriptedModel::new()
-        .turn(|t| t.text("Fix the login"));
-    let store = block_on_io(heiko_store_sqlite::memory()).unwrap();
-    let reached = llm.clone();
-    let model = heiko_ui_plugin::Model::new(
-        move || Some(std::sync::Arc::new(reached.clone()) as _),
-        store,
-    );
-    let registry = open_with(
-        home.path(),
-        Setup {
-            model: Some(model),
-            ..Default::default()
-        },
-    );
-    let (v1, trunk) = checkout(home.path(), 1, ASKS_THE_MODEL, None);
-    block_on_io(registry.reload(&v1, &trunk));
-    let title =
-        block_on_io(LuauTitle(registry).write("fix the login bug", "m-run"))
-            .unwrap();
-    assert_eq!(title.as_deref(), Some("Fix the login"));
-    let requests = llm.requests();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].settings.model, "m-run");
 }
 
 const COUNTS: &str = r#"
@@ -2367,9 +2131,7 @@ return heiko.plugin {
       title = "PR: " .. input.run_title,
       body = input.answer,
       summary = "1 file",
-      tests = "cargo nextest",
       draft = true,
-      keep_pushing = false,
     }
   end,
 }
@@ -2378,7 +2140,7 @@ return heiko.plugin {
     block_on_io(registry.reload(&repo, &trunk));
     let out = block_on_io(slot.draft(sample_input())).unwrap();
     assert_eq!(out.title, "PR: Refactor slots");
-    assert_eq!(out.tests.as_deref(), Some("cargo nextest"));
+    assert_eq!(out.summary, "1 file");
     assert!(out.draft);
 
     let invalid = r#"
@@ -2413,48 +2175,6 @@ return heiko.plugin {
         .unwrap_err()
         .to_string();
     assert!(err.contains("draft exploded"), "{err}");
-}
-
-#[test]
-fn title_slot_rejects_invalid_reply_types_and_allows_nil_or_blank() {
-    use heiko_luau_plugins::slots::LuauTitle;
-    use heiko_ui_plugin::title::Title;
-
-    let home = tempfile::tempdir().unwrap();
-    let registry = open_registry(home.path());
-    let slot = LuauTitle(registry.clone());
-
-    let source = r#"
-local heiko = require("heiko")
-return heiko.plugin {
-  fills = { "heiko.title" },
-  title = function(run)
-    if run.task == "nil" then return nil end
-    if run.task == "blank" then return "   " end
-    if run.task == "bad" then return { wrong = true } end
-    if run.task == "boom" then error("title failed") end
-    return "  Valid title  "
-  end,
-}
-"#;
-    let (repo, trunk) = checkout(home.path(), 1, source, None);
-    block_on_io(registry.reload(&repo, &trunk));
-
-    assert_eq!(block_on_io(slot.write("nil", "m")).unwrap(), None);
-    assert_eq!(block_on_io(slot.write("blank", "m")).unwrap(), None);
-    assert_eq!(
-        block_on_io(slot.write("ok", "m")).unwrap().as_deref(),
-        Some("Valid title")
-    );
-
-    let invalid = block_on_io(slot.write("bad", "m")).unwrap_err().to_string();
-    assert!(invalid.contains("`title`"), "{invalid}");
-    assert!(invalid.contains("invalid reply"), "{invalid}");
-
-    let boom = block_on_io(slot.write("boom", "m"))
-        .unwrap_err()
-        .to_string();
-    assert!(boom.contains("title failed"), "{boom}");
 }
 
 #[test]

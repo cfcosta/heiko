@@ -39,15 +39,6 @@ pub fn install_if_unset(build: impl FnOnce() -> Registry) {
     let _ = INSTALLED.get_or_init(build);
 }
 
-/// What a run on `prompt` is about, as the first plugin that reads it as
-/// its own command says: `/goal the tests pass` is about the tests
-/// passing.
-pub fn read_prompt(prompt: &str) -> Option<String> {
-    registry()
-        .plugins()
-        .find_map(|plugin| plugin.read_prompt(prompt))
-}
-
 /// The plugins a phone knows from the computer's catalog, having none of
 /// its own (ADR 0046): each one's name, and whether its rewrites keep the
 /// transcript.
@@ -243,20 +234,6 @@ pub(crate) mod test_fixtures {
 
         fn name(&self) -> &'static str {
             FAKE_VIEW
-        }
-
-        fn read_prompt(&self, prompt: &str) -> Option<String> {
-            let rest = prompt.strip_prefix("/goal")?.trim();
-            let rest = if let Some(after) = rest.strip_prefix("--continuations")
-            {
-                after
-                    .trim_start()
-                    .split_once(char::is_whitespace)
-                    .map_or("", |(_, tail)| tail.trim())
-            } else {
-                rest
-            };
-            (!rest.is_empty()).then(|| rest.to_owned())
         }
 
         fn declaration(&self) -> Declaration {

@@ -91,7 +91,7 @@ fn check_fails_loudly_on_a_broken_folder() {
         &source().join("heiko-compaction"),
         &dir.join("heiko-compaction"),
     );
-    copy(&source().join("heiko-titles"), &dir.join("not-listed"));
+    copy(&source().join("heiko-notify"), &dir.join("not-listed"));
     let output = check(&dir);
     assert_eq!(output.status.code(), Some(1), "{}", text(&output));
     assert!(
@@ -257,7 +257,7 @@ fn a_new_package_passes_and_installs() {
         home.path().join("data/heiko/v2/luau-plugins")
     );
     let theirs =
-        run(&["install", source().join("heiko-titles").to_str().unwrap()]);
+        run(&["install", source().join("heiko-notify").to_str().unwrap()]);
     assert_eq!(theirs.status.code(), Some(1), "{}", text(&theirs));
     assert!(
         text(&theirs).contains("one of heiko's own"),

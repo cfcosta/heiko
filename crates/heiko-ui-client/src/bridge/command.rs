@@ -310,10 +310,6 @@ pub enum NavCommand {
         slot: String,
         candidate: String,
     },
-    PluginDirectoryChooseTitlePolicy {
-        package: String,
-    },
-    PluginDirectoryResetTitlePolicy,
 }
 
 /// Run, transcript and inspector commands.

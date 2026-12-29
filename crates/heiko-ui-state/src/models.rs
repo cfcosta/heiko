@@ -538,7 +538,7 @@ mod tests {
         let app = InferenceTarget::App;
         let id = |name: &str| InferenceId::try_from(name.to_owned()).unwrap();
         let memory = InferenceTarget::Plugin(id("heiko-memory"));
-        let titles = InferenceTarget::Plugin(id("heiko-titles"));
+        let compaction = InferenceTarget::Plugin(id("heiko-compaction"));
         let pinned = |name: &str| Some(InferenceOverride::Model(id(name)));
         let off = Some(InferenceOverride::Off);
 
@@ -550,18 +550,18 @@ mod tests {
             Some(InferenceOverride::Off)
         );
         assert_eq!(
-            settings.resolve_plugin_model("heiko-titles"),
+            settings.resolve_plugin_model("heiko-compaction"),
             pinned("gpt-5.4-mini")
         );
 
         settings.set_inference(&app, off);
-        settings.set_inference(&titles, pinned("gemini-2.5-flash"));
+        settings.set_inference(&compaction, pinned("gemini-2.5-flash"));
         assert_eq!(
-            settings.resolve_plugin_model("heiko-titles"),
+            settings.resolve_plugin_model("heiko-compaction"),
             pinned("gemini-2.5-flash")
         );
         assert_eq!(
-            settings.resolve_plugin_model("heiko-compaction"),
+            settings.resolve_plugin_model("heiko-notify"),
             Some(InferenceOverride::Off)
         );
 
@@ -569,15 +569,15 @@ mod tests {
             settings.pinned_models().collect::<Vec<_>>(),
             ["gemini-2.5-flash"]
         );
-        settings.set_inference(&titles, None);
+        settings.set_inference(&compaction, None);
         assert!(settings.pinned_models().next().is_none());
-        assert_eq!(settings.inference_override(&titles), None);
+        assert_eq!(settings.inference_override(&compaction), None);
         assert_eq!(
-            settings.resolve_plugin_model("heiko-titles"),
+            settings.resolve_plugin_model("heiko-compaction"),
             Some(InferenceOverride::Off)
         );
         settings.set_inference(&app, None);
-        assert_eq!(settings.resolve_plugin_model("heiko-titles"), None);
+        assert_eq!(settings.resolve_plugin_model("heiko-compaction"), None);
         assert_eq!(
             settings.resolve_plugin_model("heiko-memory"),
             Some(InferenceOverride::Off)

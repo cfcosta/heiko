@@ -1050,13 +1050,7 @@ fn push_directory_role_rows(
     rows: &mut DirectoryRows,
 ) {
     let roles = plugin_roles(workspace);
-    let title_policy = workspace
-        .synced
-        .catalog
-        .luau()
-        .and_then(|o| o.title_policy.as_ref())
-        .filter(|p| !p.candidates.is_empty() || p.preferred.is_some());
-    if !roles.is_empty() || title_policy.is_some() {
+    if !roles.is_empty() {
         rows.heading("Roles");
     }
     for role in roles {
@@ -1075,33 +1069,6 @@ fn push_directory_role_rows(
                     candidate,
                     preferred,
                 },
-            );
-        }
-    }
-    if let Some(policy) = title_policy {
-        rows.heading("Luau title policy");
-        if policy.effective.is_none() {
-            rows.push(
-                "title-policy-unavailable".into(),
-                PluginDirectoryItem::Message {
-                    text: "Preferred title policy is unavailable.".to_owned(),
-                },
-            );
-        }
-        for package in &policy.candidates {
-            let preferred = policy.effective.as_ref() == Some(package);
-            rows.push(
-                digest(("title-policy", &package)),
-                PluginDirectoryItem::TitleChoice {
-                    package: package.clone(),
-                    preferred,
-                },
-            );
-        }
-        if policy.preferred.is_some() {
-            rows.push(
-                "title-policy-reset".into(),
-                PluginDirectoryItem::TitleReset,
             );
         }
     }

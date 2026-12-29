@@ -67,20 +67,6 @@ pub(crate) mod test_plugins {
             "heiko-luau-plugins"
         }
 
-        fn read_prompt(&self, prompt: &str) -> Option<String> {
-            let rest = prompt.strip_prefix("/goal")?.trim();
-            let rest = if let Some(after) = rest.strip_prefix("--continuations")
-            {
-                after
-                    .trim_start()
-                    .split_once(char::is_whitespace)
-                    .map_or("", |(_, tail)| tail.trim())
-            } else {
-                rest
-            };
-            (!rest.is_empty()).then(|| rest.to_owned())
-        }
-
         fn declaration(&self) -> Declaration {
             Declaration::new()
         }

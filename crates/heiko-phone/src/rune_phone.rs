@@ -1465,9 +1465,10 @@ mod tests {
         let root = ClassBMerkle::from_synced(&host)
             .root_digest(&host.crdt, &DotContext::new());
         let outs = [
-            RemoteOut::Host(HostUpdate::Titled {
+            RemoteOut::Host(HostUpdate::Reasoned {
                 run: heiko_agent::tool::RunId("missing".into()),
-                title: "ignored".into(),
+                secs: 1,
+                answered: true,
             }),
             RemoteOut::RootHeartbeat {
                 generation: 3,
@@ -2534,8 +2535,8 @@ mod tests {
         }
     }
 
-    /// Regression for #66: after a snapshot, applying streamed text, a title
-    /// update, and a terminal `RunEnd` event using ONLY the live delta feed
+    /// Regression for #66: after a snapshot, applying streamed text
+    /// and a terminal `RunEnd` event using only the live delta feed
     /// (`RemoteMachine` -> `PhoneRuneState`), flushing persistence, and
     /// restarting the real phone offline must retain the current transcript,
     /// title, and terminal run status.
@@ -2611,16 +2612,12 @@ mod tests {
             phone.apply_remote_out(out);
         }
 
-        // 2. Live delta feed only: streamed text, title update, terminal RunEnd.
+        // 2. Live delta feed only: streamed text and terminal RunEnd.
         let deltas = [
             HostUpdate::Event(RunEvent::TextDelta {
                 run: run_id.clone(),
                 delta: "streamed offline answer".into(),
             }),
-            HostUpdate::Titled {
-                run: run_id.clone(),
-                title: "Streamed Title".into(),
-            },
             HostUpdate::Event(RunEvent::RunEnd {
                 run: run_id.clone(),
                 stop: StopReason::Stop,
@@ -2653,7 +2650,7 @@ mod tests {
                 .iter()
                 .find(|r| r.id == run_id)
                 .expect("streamed run must exist after offline restart");
-            assert_eq!(run.title, "Streamed Title");
+            assert_eq!(run.title, "Initial Title");
             assert!(
                 !run.status.is_live(),
                 "terminal status must be persisted, got {:?}",

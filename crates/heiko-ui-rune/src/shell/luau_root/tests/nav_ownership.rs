@@ -624,7 +624,7 @@ mod plugin_manager {
     fn built_in_changes_require_the_selected_package_and_current_source() {
         use heiko_ui_state::{HostCommand, workspace::WorkspaceEvent};
         for overridden in [false, true] {
-            let name = "heiko-titles";
+            let name = "heiko-notify";
             let mut state = workspace(1280.);
             manager(
                 &mut state,

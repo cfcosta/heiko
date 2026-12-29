@@ -98,7 +98,7 @@ impl HostHalf for ResumerHost {
     }
 }
 
-/// The app's plugins, the Luau ones among them (heiko-titles and the
+/// The app's plugins, the Luau ones among them (heiko-github and the
 /// compaction chain are Luau, ADR 0050), and the one above: a process
 /// has one registry.
 fn install() {
@@ -238,53 +238,6 @@ fn a_host_half_asks_the_model_and_the_plugin_pays() {
         .block_on(host.plugin_act(NAME, serde_json::Value::Null))
         .unwrap();
     assert_eq!(given, Some(serde_json::json!(false)));
-}
-
-/// What fills `heiko.title` writes a run's title with the person's model,
-/// holding the reply to its schema and cleaning it up, and books the
-/// request to heiko-titles: Luau now (ADR 0050), filled through
-/// heiko-luau-plugins.
-#[test]
-fn titles_are_written_with_the_persons_model_and_booked_to_heiko_titles() {
-    use heiko_ai::{client::OpenAi, ws::proto::pool::Limits};
-    use heiko_testing::fake_openai::{FakeOpenAi, LocalConnector, Reply};
-
-    let fake = FakeOpenAi::new(vec![Reply::text(
-        "resp_1",
-        r#"{"title":"Fix the retry loop."}"#,
-    )]);
-    let address = fake.listen();
-    let runtime = runtime();
-    let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
-    let client = {
-        let _guard = runtime.enter();
-        OpenAi::with_connector(LocalConnector(address), Limits::default())
-    };
-    let agent = Agent::new(client.clone()).name("coder");
-    let (host, _events) = host_in(&own_dir(), runtime, store.clone(), agent);
-    let host = host
-        .with_provider(std::sync::Arc::new(heiko_chatgpt::Over::new(client)));
-
-    let titler = host
-        .slots()
-        .lock()
-        .unwrap()
-        .get(&heiko_ui_plugin::title::TITLE)
-        .expect("heiko-titles fills heiko.title");
-    let title = host
-        .block_on(titler.write("the retry loop gives up too soon", "gpt-6-sol"))
-        .unwrap();
-    assert_eq!(title.as_deref(), Some("Fix the retry loop"));
-    let received = fake.received();
-    assert_eq!(received.len(), 1);
-    let schema = &received[0].body["text"]["format"]["schema"];
-    assert_eq!(schema["required"], serde_json::json!(["title"]));
-    assert_eq!(schema["properties"]["title"]["maxLength"], 36);
-
-    let booked = host
-        .block_on(store.query("SELECT plugin FROM plugin_usage", 10))
-        .unwrap();
-    assert_eq!(booked.rows, [[heiko_luau_plugins::names::TITLES]]);
 }
 
 /// The host's store is opened by what fills `heiko.store`, heiko-sqlite, at

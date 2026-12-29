@@ -426,7 +426,6 @@ mod tests {
             before_stop: true,
             turn_end: true,
             on_event: true,
-            title: true,
             notify: true,
             pr_draft: true,
             owner_data: true,

@@ -76,7 +76,7 @@ pub(super) async fn stored_view(
                 _ => None,
             })
             .unwrap_or_default();
-        crate::titles::placeholder(&prompt)
+        crate::titles::from_text(&prompt)
     });
     let mut view = RunView::from_timeline(
         RunId(record.id.clone().into()),

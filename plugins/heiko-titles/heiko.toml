@@ -1,4 +1,0 @@
-name = "heiko-titles"
-version = "0.1.0"
-description = "Automatically generates a short title for each new chat."
-entry = "src/plugin.luau"

@@ -107,12 +107,16 @@ pub(super) struct OpeningIssue {
 }
 
 impl OpeningIssue {
-    fn ready(&self) -> anyhow::Result<&str> {
+    pub(super) fn title(&self) -> String {
+        crate::titles::from_text(&self.head.title)
+    }
+
+    fn ready(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.head.can_start_change(),
             "Choose a ready, unblocked issue with no work session"
         );
-        Ok(&self.head.title)
+        Ok(())
     }
 }
 
@@ -215,7 +219,7 @@ impl Host {
             }
             return Ok(Opened::Existing(run));
         }
-        let title = assignment.ready()?.to_owned();
+        assignment.ready()?;
         let model = self.conversation_choice(owner, None)?;
         let issue = assignment.id.clone();
         let opening = entering::Reserved::from_inbox(
@@ -238,7 +242,7 @@ impl Host {
         );
         prompt.request = Some(request);
         let view = self.start_session(prompt, &model, opening).await?;
-        Ok(Opened::Started(Box::new(view), title))
+        Ok(Opened::Started(Box::new(view)))
     }
 
     /// A change never inherits its repository's issue tracker.

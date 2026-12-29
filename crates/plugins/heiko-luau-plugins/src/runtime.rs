@@ -613,8 +613,6 @@ pub enum Hook {
     /// One of the run's events it names in `events`, as
     /// `{ kind, turn, ... }`.
     OnEvent,
-    /// A run's title, for `heiko.title`, with `{ task, model }`.
-    Title,
     /// One of heiko's notices, for `heiko.notify`, with `{ title, body }`.
     Notify,
     /// Composes a pull request draft, for `heiko.pr-draft`.
@@ -681,7 +679,6 @@ impl Hook {
             Self::BeforeStop => &["before_stop"],
             Self::TurnEnd => &["turn_end"],
             Self::OnEvent => &["on_event"],
-            Self::Title => &["title"],
             Self::Notify => &["notify"],
             Self::PrDraft => &["pr_draft"],
             Self::OwnerData => &["owner_data"],
@@ -725,7 +722,6 @@ impl Hook {
             | Self::AppModels
             | Self::ListCommands
             | Self::Page(_)
-            | Self::Title
             | Self::PrDraft
             | Self::BeforeTool
             | Self::AfterToolResult
@@ -792,7 +788,6 @@ impl Hook {
             Self::BeforeStop => declaration.hooks.before_stop,
             Self::TurnEnd => declaration.hooks.turn_end,
             Self::OnEvent => declaration.hooks.on_event,
-            Self::Title => declaration.hooks.title,
             Self::Notify => declaration.hooks.notify,
             Self::PrDraft => declaration.hooks.pr_draft,
             Self::Job(name) => {
@@ -1150,9 +1145,6 @@ pub async fn load(folder: &str, files: Files) -> Result<Loaded, String> {
     }
     for slot in &declaration.fills {
         let missing = match slot.as_str() {
-            s if s == heiko_ui_plugin::title::TITLE.name() => {
-                (!declaration.hooks.title).then_some("a `title` hook")
-            }
             s if s == heiko_ui_plugin::pr_draft::PR_DRAFT.name() => {
                 (!declaration.hooks.pr_draft).then_some("a `pr_draft` hook")
             }

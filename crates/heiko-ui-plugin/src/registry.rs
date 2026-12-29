@@ -115,9 +115,6 @@ pub trait ErasedPlugin: Send + Sync {
     fn reads(&self) -> &[String] {
         &self.declaration().reach.reads
     }
-    /// What a run on `prompt` is about, when the plugin reads it as its
-    /// own: `/goal the tests pass` is about the tests passing.
-    fn read_prompt(&self, prompt: &str) -> Option<String>;
     fn rewrites_keep_transcript(&self) -> bool;
     /// Plugin-owned client surfaces registered on this plugin's manifest (ADR 0089).
     fn client_surfaces(
@@ -337,10 +334,6 @@ impl<P: UiPlugin> ErasedPlugin for Typed<P> {
 
     fn declaration(&self) -> &crate::Declaration {
         &self.declaration
-    }
-
-    fn read_prompt(&self, prompt: &str) -> Option<String> {
-        self.plugin.read_prompt(prompt)
     }
 
     fn rewrites_keep_transcript(&self) -> bool {

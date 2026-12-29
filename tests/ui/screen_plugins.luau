@@ -22,7 +22,7 @@ local function choice_button(app, name)
 	return ui.find_button(app, name)
 end
 
-local function publish_roles(app, names, title_policy)
+local function publish_roles(app, names)
 	local empty = json.decode("[]")
 	app:host_update(fixtures.catalog({
 		plugins = {
@@ -31,17 +31,6 @@ local function publish_roles(app, names, title_policy)
 			{ name = alternate, description = "Provider", ui = true },
 		},
 		slots = {{ name = provider_slot, candidates = if #names == 0 then empty else names }},
-		plugin_data = if title_policy then {
-			["heiko-luau-plugins"] = {
-				plugins = {
-					{ name = "alpha", description = "Title policy", version = "1", state = fixtures.active_package("alpha"), tests = empty },
-
-					{ name = "beta", description = "Title policy", version = "1", state = fixtures.active_package("beta"), tests = empty },
-
-				},
-				title_policy = title_policy,
-			},
-		} else nil,
 	}))
 end
 
@@ -116,76 +105,6 @@ t.screen_property("plugin_role_choices follow the ordered membership model", fun
 	publish_roles(app, next_order)
 	assert_roles(app, next_order, if pick and table.find(next_order, pick) then pick else next_order[1])
 end, { cases = 24 })
-
-for _, mode in ipairs({ "desktop", "phone" }) do
-	t.screen("title_policy_picker " .. mode .. " commits only host-confirmed choices", function(app)
-		app:resize(if mode == "desktop" then 1440 else 390, 1400)
-		app:open("plugins")
-		local function publish(candidates, effective, preferred)
-			publish_roles(app, { chatgpt, openrouter }, {
-				candidates = candidates, effective = effective, preferred = preferred,
-			})
-		end
-		local function title_choice_button(name)
-			local disable_alpha = ui.find_button(app, "Disable alpha")
-			local cutoff_y = if disable_alpha ~= nil then disable_alpha.y else math.huge
-			for _, el in ipairs(app:elements()) do
-				if el.kind == "button"
-					and el.y < cutoff_y
-					and (el.text == name or el.text == name .. ", preferred")
-				then
-					return el
-				end
-			end
-			return nil
-		end
-		local function select(label, choice)
-			app:take_events()
-			local btn = if label == "Reset to default"
-				then ui.find_button(app, label)
-				else title_choice_button(label)
-			assert(btn ~= nil, "missing button " .. label)
-			app:assert_hittable(btn.id)
-			app:click(btn.id)
-			local events = app:take_events()
-			t.equal(#events, 1)
-			t.equal(events[1].PluginAct.plugin, "heiko-luau-plugins")
-			t.equal(events[1].PluginAct.action, { act = "set_title_policy", choice = choice })
-		end
-		local function preferred(name)
-			local title_btn = assert(title_choice_button(name), "missing title policy button " .. name)
-			t.equal(title_btn.text, name .. ", preferred")
-			local role_btn = assert(choice_button(app, chatgpt), "missing chatgpt role button")
-			t.equal(role_btn.text, chatgpt .. ", preferred")
-			app:assert_layout_clean()
-		end
-
-		publish({ "alpha", "beta" }, "alpha", nil)
-		preferred("alpha")
-		select("beta", { kind = "select", package = "beta" })
-		preferred("alpha")
-		publish({ "beta", "alpha" }, "beta", "beta")
-		preferred("beta")
-		publish({ "alpha", "beta" }, "beta", "beta")
-		app:open("repositories")
-		app:open("plugins")
-		preferred("beta")
-		select("Reset to default", { kind = "reset" })
-		preferred("beta")
-		publish({ "alpha", "beta" }, "alpha", nil)
-		preferred("alpha")
-
-		publish({ "alpha" }, "alpha", nil)
-		t.equal(title_choice_button("beta"), nil)
-		publish({ "alpha", "beta" }, "alpha", nil)
-		select("beta", { kind = "select", package = "beta" })
-		-- A rejected save leaves host state as it was.
-		publish({ "alpha", "beta" }, "alpha", nil)
-		preferred("alpha")
-		t.equal(ui.find_button(app, "Disable alpha") ~= nil, true)
-		t.equal(ui.find_button(app, "Disable beta") ~= nil, true)
-	end)
-end
 
 t.screen("requesting a package change keeps the confirmed build visible and its page accessible", function(app)
 	app:desktop()

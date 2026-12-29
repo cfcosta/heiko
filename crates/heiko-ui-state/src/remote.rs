@@ -774,12 +774,14 @@ mod tests {
 
         // Seq 12: valid numbered update arriving right after must be ignored
         // and must NOT advance the cursor to 12.
-        let valid_n2 =
-            heiko_remote::Payload::encode(&crate::update::HostUpdate::Titled {
+        let valid_n2 = heiko_remote::Payload::encode(
+            &crate::update::HostUpdate::Reasoned {
                 run: heiko_agent::tool::RunId("r1".into()),
-                title: "after gap".into(),
-            })
-            .unwrap();
+                secs: 1,
+                answered: true,
+            },
+        )
+        .unwrap();
         let step_n2 = machine.handle(MachineEvent::SessionDown {
             from: session,
             cursor: Some(heiko_remote::FeedCursor { feed, seq: 12 }),
@@ -865,11 +867,12 @@ mod tests {
             let cursor = heiko_remote::FeedCursor { feed, seq };
             let body = if is_valid {
                 heiko_remote::Payload::encode(
-                    &crate::update::HostUpdate::Titled {
+                    &crate::update::HostUpdate::Reasoned {
                         run: heiko_agent::tool::RunId(
                             format!("r-{seq}").into(),
                         ),
-                        title: format!("t-{seq}"),
+                        secs: seq,
+                        answered: true,
                     },
                 )
                 .unwrap()
@@ -897,11 +900,11 @@ mod tests {
     }
 
     /// Regression for #66: live incremental run changes (`HostUpdate::Event`
-    /// streaming text + terminal `Done`, and `HostUpdate::Titled`) must emit
+    /// streaming text + terminal `Done`) must emit
     /// `RemoteOut::PersistReplica` so an offline restart retains current
     /// transcript and terminal state.
     #[test]
-    fn incremental_run_events_and_titles_request_replica_persistence() {
+    fn incremental_run_events_request_replica_persistence() {
         let feed = replica(12);
         let mut machine = connected_machine(1);
         let session = From::Session(machine.session_gen());
@@ -914,10 +917,6 @@ mod tests {
                     delta: "hello streamed".into(),
                 },
             ),
-            crate::update::HostUpdate::Titled {
-                run: run_id.clone(),
-                title: "Streamed Title".into(),
-            },
             crate::update::HostUpdate::Event(
                 heiko_agent::event::RunEvent::RunEnd {
                     run: run_id,
@@ -973,7 +972,7 @@ mod tests {
         let updates_count =
             tc.draw(gs::integers::<usize>().min_value(1).max_value(10));
         for i in 0..updates_count {
-            let update = match tc.draw(gs::integers::<u8>().max_value(7)) {
+            let update = match tc.draw(gs::integers::<u8>().max_value(5)) {
                 0 => crate::update::HostUpdate::Event(RunEvent::TextDelta {
                     run: run_id.clone(),
                     delta: format!("tok-{i}"),
@@ -983,25 +982,17 @@ mod tests {
                     stop: StopReason::Stop,
                     cost: 0.01,
                 }),
-                2 => crate::update::HostUpdate::Titled {
-                    run: run_id.clone(),
-                    title: format!("Title {i}"),
-                },
-                3 => crate::update::HostUpdate::Reasoned {
+                2 => crate::update::HostUpdate::Reasoned {
                     run: run_id.clone(),
                     secs: i as u64 + 1,
                     answered: true,
                 },
-                4 => crate::update::HostUpdate::Steered {
+                3 => crate::update::HostUpdate::Steered {
                     run: run_id.clone(),
                     text: format!("steer-{i}"),
                     request: crate::RequestId::fresh(),
                 },
-                5 => crate::update::HostUpdate::Titled {
-                    run: run_id.clone(),
-                    title: format!("chat-{i}"),
-                },
-                6 => crate::update::HostUpdate::Alert {
+                4 => crate::update::HostUpdate::Alert {
                     title: "info".into(),
                     message: "ephemeral".into(),
                 },

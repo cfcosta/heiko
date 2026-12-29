@@ -63,55 +63,6 @@ pub(super) fn commands(
     commands
 }
 
-/// What a prompt that is a plugin's command is about, for the run's
-/// title: `/name args` reads as its `args`, its leading `--flag value`
-/// pairs dropped, and one quoted string as what it says. Only its first
-/// line counts, and a name is a command's: lower case letters, digits,
-/// `-` and `_`, a letter first.
-pub fn read_command(prompt: &str) -> Option<String> {
-    let line = prompt.lines().next()?.trim();
-    let rest = line.strip_prefix('/')?;
-    let (name, mut rest) = rest.split_once(char::is_whitespace)?;
-    let named = name.chars().next().is_some_and(|c| c.is_ascii_lowercase())
-        && name.chars().all(|c| {
-            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_'
-        });
-    if !named {
-        return None;
-    }
-    rest = rest.trim_start();
-    while rest.starts_with("--") {
-        let mut words = rest.splitn(3, char::is_whitespace);
-        words.next();
-        words.next();
-        rest = words.next().unwrap_or_default().trim_start();
-    }
-    let said = unquote(rest).unwrap_or_else(|| {
-        rest.split_whitespace().collect::<Vec<_>>().join(" ")
-    });
-    (!said.trim().is_empty()).then_some(said)
-}
-
-/// What a quoted string says, when `text` is exactly one: `"`, then
-/// characters with `\"`, `\\`, `\n` and `\r` escaped, then `"`.
-fn unquote(text: &str) -> Option<String> {
-    let mut chars = text.strip_prefix('"')?.chars();
-    let mut out = String::new();
-    loop {
-        match chars.next()? {
-            '"' => return chars.as_str().is_empty().then_some(out),
-            '\\' => out.push(match chars.next()? {
-                '"' => '"',
-                '\\' => '\\',
-                'n' => '\n',
-                'r' => '\r',
-                _ => return None,
-            }),
-            c => out.push(c),
-        }
-    }
-}
-
 /// The active plugin whose command `command` is, and the command.
 pub(super) fn command_of<'a>(
     overview: &'a Overview,

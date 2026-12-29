@@ -772,17 +772,13 @@ pub fn models() -> heiko_ui_state::models::Models {
             }],
         },
 
-        infer_plugins: [
-            (n::TITLES, "Titles"),
-            (n::MEMORY, "Memory"),
-            (n::COMPACTION, "Compaction"),
-        ]
-        .into_iter()
-        .map(|(id, title)| InferPlugin {
-            id: id.into(),
-            title: title.into(),
-        })
-        .collect(),
+        infer_plugins: [(n::MEMORY, "Memory"), (n::COMPACTION, "Compaction")]
+            .into_iter()
+            .map(|(id, title)| InferPlugin {
+                id: id.into(),
+                title: title.into(),
+            })
+            .collect(),
     }
 }
 

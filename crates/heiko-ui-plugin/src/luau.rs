@@ -66,10 +66,6 @@ pub trait OwnerViews: Send + Sync {
 pub enum Act {
     /// Enables or disables `plugin` (built-in or user plugin, ADR 0066).
     SetEnabled { plugin: String, enabled: bool },
-    /// Changes the host's preference among already approved title policies.
-    SetTitlePolicy {
-        choice: crate::title::TitlePolicyChoice,
-    },
     /// Copies the shipped built-in `plugin` into the plugins repository so the
     /// person can customize and override it (ADR 0066).
     ForkBuiltIn { plugin: String },

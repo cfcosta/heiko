@@ -1,22 +1,7 @@
-//! A run's title until one is written: the first line of what it is
-//! about. Writing one is the `heiko.title` slot's (ADR 0045; heiko-titles
-//! fills it), from [`task`].
+//! Stable conversation names from the first nonempty line of an issue or request.
+const MAX_CHARS: usize = 36;
 
-pub use heiko_ui_plugin::title::MAX_CHARS;
-
-/// What a run on `prompt` is about: the goal's words for a `/goal`,
-/// the prompt itself otherwise.
-pub fn task(prompt: &str) -> String {
-    crate::plugins::read_prompt(prompt).unwrap_or_else(|| prompt.to_owned())
-}
-
-/// What a run shows until its title is written: the first line of
-/// what it is about, cut at [`MAX_CHARS`] with an ellipsis.
-pub fn placeholder(prompt: &str) -> String {
-    format_placeholder(&task(prompt))
-}
-
-fn format_placeholder(task: &str) -> String {
+pub fn from_text(task: &str) -> String {
     let line = task
         .lines()
         .map(str::trim)
@@ -39,13 +24,17 @@ fn format_placeholder(task: &str) -> String {
 mod tests {
     use super::*;
 
-    /// A goal's run is titled and asked about by its condition, not the
-    /// command.
     #[test]
-    fn a_goal_is_titled_by_its_condition() {
-        crate::plugins::test_fixtures::install();
-        let goal = "/goal --continuations 3 all tests pass";
-        assert_eq!(task(goal), "all tests pass");
-        assert_eq!(placeholder(goal), "all tests pass");
+    fn first_nonempty_line_is_normalized_and_cut_at_character_boundaries() {
+        assert_eq!(from_text(" \n "), "Untitled");
+        assert_eq!(
+            from_text("\n  fix  the  build \n details"),
+            "fix the build"
+        );
+        assert_eq!(from_text(&"界".repeat(36)), "界".repeat(36));
+        assert_eq!(
+            from_text(&"界".repeat(37)),
+            format!("{}…", "界".repeat(35))
+        );
     }
 }

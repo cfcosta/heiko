@@ -302,11 +302,6 @@ impl HostHalf for LuauPluginsHost {
         fills: &mut heiko_ui_plugin::slots::Fills,
     ) {
         fills.fill(
-            &heiko_ui_plugin::title::TITLE,
-            std::sync::Arc::new(crate::slots::LuauTitle(host.clone()))
-                as std::sync::Arc<dyn heiko_ui_plugin::title::Title>,
-        );
-        fills.fill(
             &heiko_ui_plugin::forge::FORGE,
             crate::slots::forge_source(host),
         );
@@ -384,7 +379,6 @@ impl HostHalf for LuauPluginsHost {
 
     async fn data(&self, host: &Self::Host, cx: &ScopedHostCx) -> Overview {
         let mut overview = host.app_overview().await;
-        overview.title_policy = Some(host.title_policy());
         overview.source = cx
             .repos
             .iter()
@@ -443,9 +437,6 @@ impl HostHalf for LuauPluginsHost {
         match action {
             Act::SetEnabled { plugin, enabled } => {
                 host.set_enabled(&plugin, enabled).await?;
-            }
-            Act::SetTitlePolicy { choice } => {
-                host.save_title_policy(choice).await?;
             }
             Act::ForkBuiltIn { plugin } => {
                 host.fork_built_in(&plugin).await?;

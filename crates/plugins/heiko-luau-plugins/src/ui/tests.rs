@@ -969,32 +969,6 @@ fn a_views_messages_draw_the_persons_messages() {
     assert!(format!("{drawn:?}").contains("the goal"), "{drawn:?}");
 }
 
-/// A command's prompt reads as what follows it, its flags dropped
-/// and a quoted string unquoted; anything else is not one.
-#[test]
-fn a_command_prompt_reads_as_what_it_is_about() {
-    for (prompt, about) in [
-        ("/goal the tests pass", Some("the tests pass")),
-        (
-            "/goal --continuations 3 --budget 500k the   tests pass",
-            Some("the tests pass"),
-        ),
-        ("/goal \"clear\"", Some("clear")),
-        ("/goal \"two\\nlines\"", Some("two\nlines")),
-        (
-            "/goal the tests pass\n\nThis is your goal.",
-            Some("the tests pass"),
-        ),
-        ("/goal", None),
-        ("/goal --budget 2", None),
-        ("/etc/hosts is broken", None),
-        ("/Goal the tests pass", None),
-        ("fix the tests", None),
-    ] {
-        assert_eq!(read_command(prompt).as_deref(), about, "{prompt}");
-    }
-}
-
 /// A view's `calls` draw on that call's card, beside its title and
 /// under it, every plugin's together; another call's card has none.
 #[test]

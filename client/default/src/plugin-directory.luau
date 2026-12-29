@@ -15,8 +15,6 @@ type Item = Package
 	| { kind: "heading", label: string }
 	| { kind: "message", text: string }
 	| { kind: "role_choice", slot: string, candidate: string, preferred: boolean }
-	| { kind: "title_choice", package: string, preferred: boolean }
-	| { kind: "title_reset" }
 
 type Entry = { id: string, item: Item }
 type Directory = {
@@ -120,25 +118,14 @@ local function row(id: string, item: Item, desktop_rail: boolean): heiko.Piece
 		return kit.caption(item.text)
 	elseif item.kind == "package" then
 		return if desktop_rail then rail_package(id, item) else compact_card(id, item)
-	elseif item.kind == "role_choice" then
+	else
 		return choice(
 			item.candidate,
 			item.preferred,
 			kit.dispatch({ kind = "plugin_directory_choose_role", slot = item.slot, candidate = item.candidate }),
 			"choose-role"
 		)
-	elseif item.kind == "title_choice" then
-		return choice(
-			item.package,
-			item.preferred,
-			kit.dispatch({ kind = "plugin_directory_choose_title_policy", package = item.package }),
-			"choose-title"
-		)
 	end
-	return ui.style(
-		ui.button("Reset to default", kit.dispatch({ kind = "plugin_directory_reset_title_policy" }), "reset-title"),
-		{variant = "ghost"}
-	)
 end
 
 local function find_selected_package(directory: Directory): (string?, Package?)

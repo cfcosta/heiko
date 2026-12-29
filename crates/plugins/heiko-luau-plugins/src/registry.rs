@@ -31,10 +31,7 @@ pub use crate::{
     repository::{ROOT, first_files},
 };
 
-mod title_policy;
 mod tracker;
-
-pub use title_policy::{TitlePolicy, UnavailableTitlePolicy};
 
 /// How often trunk is read for a change.
 const POLL: Duration = Duration::from_secs(2);
@@ -75,7 +72,6 @@ struct Shared {
         std::collections::HashMap<RunPlugin, Arc<tokio::sync::Mutex<Live>>>,
     >,
     state: Arc<RwLock<State>>,
-    title_policy: RwLock<Option<String>>,
     setup: Setup,
     refresh: Arc<dyn Fn() + Send + Sync>,
     /// Each plugin's store in each workspace.
@@ -403,7 +399,6 @@ impl Registry {
             reloading: Default::default(),
             slots: Default::default(),
             state,
-            title_policy: Default::default(),
             stores: Arc::new(stores),
             searches: Arc::new(searches),
             blobs,

@@ -81,7 +81,7 @@ return heiko.plugin {
   run_published = function(input, model, env) end,   -- publication update for the tracker
   commands = { name = { description, args, icon, popover, run = function(text, model, env) end } },
   jobs = { name = { every = 3600, label = "...", run = function(_, model, env) end } },
-  fills = { "heiko.title" },  -- the slots it fills
+  fills = { "heiko.notify" },  -- the slots it fills
   title = function(run, model, env) end,
   notify = function(notice, model, env) end,
 }
@@ -218,9 +218,6 @@ heiko outside that time, with a limit of its own.
 - A plugin may fill seven of heiko's slots, named in `fills`. Filling one
   is new reach, and heiko-luau-plugins must be the slot's pick on the
   Plugins screen; the first active plugin by name that fills it does.
-  - `heiko.title`: `title` writes a run's title from its `task` (at most
-    36 characters; `nil` leaves the prompt's first line). It runs
-    at app scope with an empty `model`. There is no `env.run`.
   - `heiko.notify`: `notify` gets each notice heiko would show while its
     window is not in front. `heiko.give(cmd.notice{ title, body })` shows
     it on the desktop, and a click opens its chat; or the plugin sends
@@ -467,7 +464,7 @@ are what the cache holds.
 `uses.model` names a model, or a family (`"luna"`): the plan's newest
 of it, else the model the hook would ask without one. In a run, from
 any run hook, it asks that model, else the run's, booked to the run. In
-a hook outside any run (`title`, `notify`, the forge's) it asks the
+a hook outside any run (`notify`, the forge's) it asks the
 model `uses.model` names, or for `title` the run's own when it names
 none, booked to the plugin.
 
@@ -1417,10 +1414,6 @@ end)
 ### A context rewrite: `rewrite_context`
 
 {{forget-old-calls}}
-
-### A slot filler: `heiko.title`
-
-{{short-titles}}
 
 ### A page with actions: `view.page` and `nav`
 

@@ -2,7 +2,6 @@
 plugins = [
   "heiko-agents-file",
   "heiko-issues",
-  "heiko-titles",
   "heiko-ask",
   "heiko-outputs",
   "heiko-skills",

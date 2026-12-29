@@ -4,7 +4,7 @@
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::NavCommand as NavDispatch;
-use heiko_ui_plugin::{luau::Act, points, title::TitlePolicyChoice};
+use heiko_ui_plugin::{luau::Act, points};
 use heiko_ui_state::{
     pairing::PairStep,
     route::{Route, Tab as WorkspaceTab},
@@ -175,12 +175,6 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
                 });
             }
         }
-        NavDispatch::PluginDirectoryChooseTitlePolicy { package } => {
-            apply_title_policy(state, Some(&package));
-        }
-        NavDispatch::PluginDirectoryResetTitlePolicy => {
-            apply_title_policy(state, None);
-        }
     }
 }
 
@@ -253,30 +247,5 @@ fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
         state.apply(ShellAction::Navigate(Route::run_id(run)));
     } else {
         state.apply(ShellAction::SelectInboxItem(row.item));
-    }
-}
-
-fn apply_title_policy(state: &mut RuneShellState, package: Option<&str>) {
-    let effect = state.with_workspace(|ws| {
-        if !matches!(ws.route(), Route::Plugins) {
-            return None;
-        }
-        let policy = ws.synced.catalog.luau()?.title_policy.as_ref()?;
-        let choice = match package {
-            Some(pkg)
-                if policy.preferred.as_deref() != Some(pkg)
-                    && policy.candidates.iter().any(|c| c == pkg) =>
-            {
-                TitlePolicyChoice::Select {
-                    package: pkg.to_owned(),
-                }
-            }
-            None if policy.preferred.is_some() => TitlePolicyChoice::Reset,
-            _ => return None,
-        };
-        Some(choice)
-    });
-    if let Some(choice) = effect {
-        super::manage(state, Act::SetTitlePolicy { choice });
     }
 }

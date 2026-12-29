@@ -5,7 +5,7 @@ use heiko_ui_state::{RequestId, class_a::ClassAState, setup::ImportOutcome};
 
 enum Launch {
     Recovered,
-    Started { prompt: String },
+    Started,
 }
 
 enum Import {
@@ -95,12 +95,9 @@ impl<'a> EventCtx<'a> {
                     .transpose()
                     .map_err(anyhow::Error::msg)?;
                 prompt.request = Some(request);
-                let started = Launch::Started {
-                    prompt: prompt.text.clone(),
-                };
                 let view =
                     host.start_direct(prompt, &model, origin, issue).await?;
-                Ok((view, started))
+                Ok((view, Launch::Started))
             },
             move |(view, launch), out| {
                 let run = view.id.clone();
@@ -111,9 +108,8 @@ impl<'a> EventCtx<'a> {
                 for commit in commits {
                     commit.confirm();
                 }
-                if let Launch::Started { prompt } = launch {
+                if let Launch::Started = launch {
                     flush_unshown(&started, &run, out);
-                    title_in_background(&started, &run, &prompt, out);
                 }
             },
             move |error, out| {

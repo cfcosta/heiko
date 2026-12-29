@@ -340,56 +340,6 @@ fn deliver(host: &Arc<Host>, run: RunId, say: Say, out: &OutTx) {
     });
 }
 
-/// Has what fills the `heiko.title` slot write `run`'s title from
-/// `prompt`, keeps it in the store and shows it.
-pub(super) fn title_in_background(
-    host: &Arc<Host>,
-    run: &RunId,
-    prompt: &str,
-    out: &OutTx,
-) {
-    let titler = host
-        .slots
-        .lock()
-        .expect("not poisoned")
-        .get(&heiko_ui_plugin::title::TITLE);
-    let Some(titler) = titler else {
-        return;
-    };
-    let model = host.choice_of(run).model;
-    let job = {
-        let (run, task) = (run.clone(), crate::titles::task(prompt));
-        host.spawn(async move |writer| {
-            let Some(title) = titler.write(&task, &model).await? else {
-                return anyhow::Ok(None);
-            };
-            writer.store.set_title(&run.0, &title).await?;
-            anyhow::Ok(Some(title))
-        })
-    };
-    let run = run.clone();
-    let out = out.clone();
-    host.runtime.spawn(async move {
-        let title = match job.await {
-            Ok(Ok(Some(title))) => title,
-            Ok(Ok(None)) => return,
-            Ok(Err(error)) => {
-                return eprintln!(
-                    "heiko-ui: cannot title run {}: {error:#}",
-                    run.0
-                );
-            }
-            Err(error) => {
-                return eprintln!(
-                    "heiko-ui: cannot title run {}: {error}",
-                    run.0
-                );
-            }
-        };
-        send_update(&out, HostUpdate::Titled { run, title });
-    });
-}
-
 /// A background result belongs to its tool card, independently of whether
 /// it also needs to reach the model.
 fn wake(
@@ -560,19 +510,18 @@ fn start_for_plugin(
     out: &OutTx,
 ) {
     use conversations::Opened;
-    let (titler, failed) = (host.clone(), done.clone());
+    let (live, failed) = (host.clone(), done.clone());
     spawn_host_job(
         host,
         out,
         async move |host| opening.start(&host).await,
         move |opened, out| match opened {
             Opened::Existing(id) => done.send(Ok(id)),
-            Opened::Started(view, title) => {
+            Opened::Started(view) => {
                 let run = view.id.clone();
                 send_update(out, HostUpdate::Run(view));
-                flush_unshown(&titler, &run, out);
-                done.send(Ok(run.clone()));
-                title_in_background(&titler, &run, &title, out);
+                flush_unshown(&live, &run, out);
+                done.send(Ok(run));
             }
         },
         move |error, _| failed.send(Err(anyhow::anyhow!(error))),

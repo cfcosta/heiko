@@ -268,14 +268,6 @@ pub enum HostUpdate {
         #[n(2)]
         reply: Result<Box<heiko_ui_plugin::tree::Node>, String>,
     },
-    /// A model wrote a run's title.
-    #[n(40)]
-    Titled {
-        #[n(0)]
-        run: RunId,
-        #[n(1)]
-        title: String,
-    },
     /// One checkout has been registered or made visible again.
     #[n(41)]
     Repo(#[n(0)] Box<Repo>),
@@ -395,7 +387,6 @@ impl HostUpdate {
             Self::PluginReply { .. } => "plugin reply",
             Self::PluginActionFinished(_) => "plugin action finished",
             Self::PluginFetched { .. } => "plugin fetched",
-            Self::Titled { .. } => "titled",
             Self::Repo(_) => "repo",
             Self::RepositoryFinished { .. } => "repository operation finished",
             Self::Setup(..) => "setup",

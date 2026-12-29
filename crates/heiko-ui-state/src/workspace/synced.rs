@@ -157,12 +157,6 @@ impl Synced {
         true
     }
 
-    fn retitle(&mut self, run: &RunId, title: &str) {
-        if let Some(view) = self.runs.iter_mut().find(|view| &view.id == run) {
-            view.title = title.to_owned();
-        }
-    }
-
     fn set_review(&mut self, run: &RunId, review: ChangeReview) {
         if let Some(ending) = review.ending()
             && let Some(view) =
@@ -272,9 +266,6 @@ impl Synced {
                 {
                     view.apply_fold_effects(plugin, state.clone(), effects);
                 }
-            }
-            HostUpdate::Titled { run, title } => {
-                self.retitle(run, title);
             }
             HostUpdate::Repo(repo) => self.add_repo(repo),
             HostUpdate::Snapshot(synced) => {
