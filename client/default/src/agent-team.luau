@@ -99,6 +99,10 @@ local function composer(view: View, children: heiko.RootChildren): heiko.Piece
     return kit.stack(items, "small")
 end
 
+local function settings(view: View): heiko.Piece
+    return kit.button("Agent settings", { kind = "agent_workspace_settings", token = view.token }, "team-settings", "ghost")
+end
+
 local function first_request(view: View, children: heiko.RootChildren): heiko.Piece
     local function example(label: string, kind: string): heiko.Piece
         return ui.style(ui.button(label, { kind = kind, token = view.token }, kind),
@@ -123,7 +127,7 @@ local function first_request(view: View, children: heiko.RootChildren): heiko.Pi
             kit.caption("Apps appear in this workspace. You can track assigned work in Issues."),
             kit.row({
                 kit.button("View issues", { kind = "phone_tab", tab = "issues" }, "team-issues", "ghost"),
-                kit.button("Agent settings", { kind = "agent_workspace_settings", token = view.token }, "team-settings", "ghost"),
+                settings(view),
             }, "small"),
         }, "small"),
     })
@@ -205,21 +209,27 @@ local function wrap(
             { variant = "secondary", badge = tostring(#orders) })
     end
     local tools: { heiko.Piece } = {}
+    if inbox then table.insert(tools, settings(view)) end
     if view.apps and busy_inbox(window, children) then
         table.insert(tools, app_picker(view, overlays))
     end
     if handoffs then table.insert(tools, handoffs) end
     if size == 0 then
         local chat = kit.button("Chat with " .. view.name, open, "team-open-chat", "secondary")
-        local bar = if #tools == 0 then chat elseif #tools == 1 then kit.between({ chat, tools[1] }, "small", "center")
-            else kit.stack({ chat, kit.row(tools, "small") }, "small")
+        table.insert(tools, 1, chat)
+        local bar = if #tools == 1 then chat elseif #tools == 2 then kit.between(tools, "small", "center")
+            else kit.stack(kit.chunk_rows(tools, 2), "small")
         return ui.with_header(bar, content)
     end
     local header = kit.between({
         kit.heading("Chat with " .. view.name),
         kit.button("Full chat", open, "team-open-chat", "ghost"),
     }, "small", "center")
-    if #tools > 0 then header = kit.stack({ header, kit.row(tools, "small") }, "small") end
+    if #tools > 0 then
+        local rows = kit.chunk_rows(tools, 2)
+        table.insert(rows, 1, header)
+        header = kit.stack(rows, "small")
+    end
     local lines: { heiko.Piece } = {}
     local recent = view.recent
     if recent and #recent.messages > 0 then

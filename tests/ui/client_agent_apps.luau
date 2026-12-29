@@ -86,6 +86,19 @@ local function send(app, button)
 end
 
 for _, mode in { "desktop", "phone" } do
+	t.screen("client_agent_apps " .. mode .. " opens agent settings after the first request", function(app)
+		app:desktop()
+		app:open("client-inbox")
+		publish(app, "Address book", nil, "milo-chat")
+		app:click("Milo")
+		if mode == "phone" then app:phone() end
+		ui.click_button(app, "Inbox")
+		app:assert_layout_clean()
+		ui.click_button(app, "Agent settings")
+		t.equal(app:active_owner(), f.scope("beta"))
+		app:assert_text("Most it may use a day")
+	end)
+
 	t.screen("client_agent_apps " .. mode .. " keeps unsent notes with the right record", function(app)
 		local function edit(record)
 			publish(app, "Address book", nil, nil, nil, nil, record)

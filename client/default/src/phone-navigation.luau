@@ -47,17 +47,17 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 	if run_chrome ~= nil and run_chrome.kind == "ready" then
 		local review = run_chrome.review
 		if review ~= nil then
-			local push_style: heiko.Style = { variant = "primary" }
+			local review_style: heiko.Style = { variant = "primary" }
 			if review.unpushed ~= nil and review.unpushed > 0 then
-				push_style.badge = tostring(review.unpushed)
+				review_style.badge = tostring(review.unpushed)
 			elseif type(review.stage) == "string" and #review.stage > 0 then
-				push_style.badge = review.stage
+				review_style.badge = review.stage
 			end
 			table.insert(
 				secondary,
 				ui.style(
-					ui.button("Push", { kind = "run_header_open_review" }, "run-review-ship"),
-					push_style
+					ui.button("Review", { kind = "run_header_open_review" }, "run-review-ship"),
+					review_style
 				)
 			)
 		end
