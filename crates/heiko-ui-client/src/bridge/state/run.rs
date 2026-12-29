@@ -65,7 +65,6 @@ pub enum RunControls {
 pub struct RunChromeReady<'a> {
     pub run: String,
     pub owner: String,
-    pub branch: Option<String>,
     pub title: String,
     pub control: RunControls,
     pub pending: Vec<PendingSteerRow>,
@@ -274,7 +273,6 @@ mod tests {
         let state = RunChromeState::Ready(Box::new(RunChromeReady {
             run: "r1".into(),
             owner: "heiko".into(),
-            branch: Some("main".into()),
             title: "Fix lints".into(),
             control: RunControls::Idle,
             pending: Vec::new(),
@@ -288,7 +286,6 @@ mod tests {
                 "kind": "ready",
                 "run": "r1",
                 "owner": "heiko",
-                "branch": "main",
                 "title": "Fix lints",
                 "control": { "kind": "idle" },
                 "pending": [],

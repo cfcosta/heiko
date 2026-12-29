@@ -133,22 +133,18 @@ pub struct PhonesManagementState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct RepositoryRunSummary {
-    pub title: String,
-    pub status: &'static str,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RepositoryStatus {
+    Ready,
+    Pending { message: &'static str },
+    Failed { message: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RepositoryRow {
     pub id: String,
     pub name: String,
-    pub branch: String,
-    pub open_prs: u32,
-    pub runs: Vec<RepositoryRunSummary>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pending: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
+    pub status: RepositoryStatus,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

@@ -51,10 +51,7 @@ fn test_run(id: &str, owner: &str, repo: &str, replies: usize) -> RunView {
 
 fn sample_catalog() -> Catalog {
     let mut catalog = Catalog {
-        repos: vec![
-            Repo::new("org/alpha", "/tmp/alpha"),
-            Repo::new("org/beta", "/tmp/beta"),
-        ],
+        repos: vec![Repo::new("org/alpha"), Repo::new("org/beta")],
         owners: Some(OwnerCatalog::new([
             (OwnerId::Personal, "Alpha"),
             (

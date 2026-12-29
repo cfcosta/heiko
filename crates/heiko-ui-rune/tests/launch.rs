@@ -29,7 +29,7 @@ pub(crate) fn catalog() -> Catalog {
     Catalog {
         repos: ["heiko", "docbert"]
             .iter()
-            .map(|p| Repo::new(format!("org/{p}"), format!("/tmp/{p}")))
+            .map(|p| Repo::new(format!("org/{p}")))
             .collect(),
         owners: Some(OwnerCatalog::new([
             (heiko_ui_plugin::OwnerId::Personal, "heiko"),
@@ -373,7 +373,7 @@ fn an_unavailable_checkout_requires_an_explicit_replacement_before_launch() {
         runner.click("pick-checkout-org/docbert").unwrap();
         runner.set_composer("Review private code");
         if replacement.is_some() {
-            next.repos[1].hidden = true;
+            next.repos[1].agent_access = None;
         } else {
             next.repos.clear();
         }

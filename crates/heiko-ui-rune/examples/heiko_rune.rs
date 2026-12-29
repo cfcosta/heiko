@@ -25,14 +25,10 @@ use rune::AppSpec;
 
 fn init_sample() -> RuneShellState {
     let repos = vec![
-        Repo {
-            trunk: Some("main".into()),
-            open_prs: 3,
-            ..Repo::new("heiko-agent", "/sample/heiko-agent")
-        },
-        Repo::new("heiko-plugins", "/sample/heiko-plugins"),
-        Repo::new("docs", "/sample/docs"),
-        Repo::new("home", "/sample/home"),
+        Repo::new("heiko-agent"),
+        Repo::new("bookshop"),
+        Repo::new("docs"),
+        Repo::new("home"),
     ];
     let catalog = Catalog {
         owners: Some(OwnerCatalog::new([

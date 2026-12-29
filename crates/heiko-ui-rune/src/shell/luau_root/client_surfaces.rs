@@ -270,15 +270,15 @@ impl ClientSurfaceHost for RuneShellState {
         self.with_workspace(|ws| {
             ws.synced
                 .catalog
-                .listed()
-                .filter_map(|repo| {
-                    Some(AgentRepository::new(
+                .registrations()
+                .map(|(repo, access)| {
+                    AgentRepository::new(
                         agent,
                         &repo.id,
                         &repo.name,
-                        repo.agent_access.as_ref()?,
+                        access,
                         repo.origin.as_ref().and_then(|origin| origin.github()),
-                    ))
+                    )
                 })
                 .collect()
         })

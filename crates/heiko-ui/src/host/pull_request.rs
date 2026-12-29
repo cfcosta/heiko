@@ -305,21 +305,6 @@ impl Host {
         self.publication(run).is_some()
     }
 
-    pub(super) fn open_pr_count(&self, slot: &Listed) -> u32 {
-        let Some(repo) = slot.source.forge() else {
-            return 0;
-        };
-        self.run_table()
-            .iter()
-            .filter_map(|(_, entry)| entry.publication.as_deref()?.tracked())
-            .filter(|pull| {
-                pull.proposal.label == slot.name
-                    && &pull.proposal.repo == repo
-                    && pull.live()
-            })
-            .count() as u32
-    }
-
     pub async fn prepare_review(
         &self,
         run: &RunId,

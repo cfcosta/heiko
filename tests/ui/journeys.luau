@@ -66,7 +66,7 @@ function ScriptedHost:step()
 			local failed = self.fail_first_clone
 			self.fail_first_clone = false
 			if not failed then
-				table.insert(self.repos, { name = req.name, branch = "main" })
+				table.insert(self.repos, { name = req.name })
 				self:push_catalog()
 			end
 			require("checkout").complete(self.app, req.request, if failed then "Failed" else "Added")
@@ -181,7 +181,7 @@ t.screen("desktop chat journey creates, switches, steers, and cancels runs", fun
 			{ id = "personal", name = "acme-app" },
 			{ id = fixtures.scope("docbert"), name = "docs" },
 		},
-		repos = { { name = "acme/api", branch = "main" }, { name = "acme/docs", branch = "main" } },
+		repos = { { name = "acme/api" }, { name = "acme/docs" } },
 	})
 	host:push_catalog()
 
@@ -293,7 +293,7 @@ t.screen("phone chat journey creates, switches, steers, and cancels runs", funct
 		owners = {
 			{ id = "personal", name = "mobile-ws" },
 		},
-		repos = { { name = "acme/mobile", branch = "main" } },
+		repos = { { name = "acme/mobile" } },
 	})
 	host:push_catalog()
 

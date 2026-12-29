@@ -234,16 +234,7 @@ fn capture_history(
             let subtitle = match &run.checkout {
                 None => run.model.clone(),
                 Some(id) => {
-                    let repository = catalog.checkout_name(id);
-                    match catalog
-                        .repo_by_id(id)
-                        .and_then(|repo| repo.trunk.as_deref())
-                    {
-                        Some(branch) => {
-                            format!("{repository} · {branch} · {}", run.model)
-                        }
-                        None => format!("{repository} · {}", run.model),
-                    }
+                    format!("{} · {}", catalog.checkout_name(id), run.model)
                 }
             };
             HistoryRow {

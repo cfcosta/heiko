@@ -48,10 +48,6 @@ fn write(path: &str, text: &str) -> serde_json::Value {
 }
 
 /// The repository as the sidebar lists it.
-fn listed(host: &Host, name: &str) -> heiko_ui_state::catalog::Repo {
-    host.block_on(host.catalog()).repo(name).unwrap().clone()
-}
-
 /// Two independent checkouts can have open changes at the same time.
 /// Finishing one leaves the other PR and its branch untouched.
 #[test]
@@ -178,8 +174,9 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     assert_eq!(pulls.len(), 2);
     assert!(pulls[0].body.contains("Closes cfcosta/api#19"));
     assert!(!pulls[1].body.contains("cfcosta/api"));
-    assert_eq!(listed(&host, &api_repo.name).open_prs, 1);
-    assert_eq!(listed(&host, &web_repo.name).open_prs, 1);
+    let web_review = host.review(&web.id).unwrap();
+    assert_eq!(web_review.label(), &web_repo.name);
+    assert_eq!(host.review(&run.id).unwrap().label(), &api_repo.name);
     let issue_in_review =
         host.block_on(host.issue_head_of(&run.id)).unwrap().unwrap();
     assert_eq!(issue_in_review.column, "in_review");
@@ -215,8 +212,7 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
         host.block_on(host.ending_of(&run.id)).unwrap(),
         Some(Ending::Merged)
     );
-    assert_eq!(listed(&host, &api_repo.name).open_prs, 0);
-    assert_eq!(listed(&host, &web_repo.name).open_prs, 1);
+    assert_eq!(host.review(&web.id).unwrap(), web_review);
     assert_eq!(host.block_on(host.ending_of(&web.id)).unwrap(), None);
     assert_eq!(bare_branch(&web_bare, &web_draft.branch), web_head);
     assert_eq!(web_checkout.blocking().trunk().unwrap(), web_main_0);

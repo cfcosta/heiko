@@ -2,10 +2,11 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
+use heiko_ui_client::bridge::state::setup::RepositoryStatus;
 use heiko_ui_plugin::{RepoId, agents::work::RepositoryRegistration};
 use heiko_ui_state::{
     RequestId,
-    catalog::{Catalog, Repo},
+    catalog::Catalog,
     route::Route,
     setup::ImportOutcome,
     workspace::{HostCommand, RepoAction, RepoOperation, WorkspaceEvent},
@@ -136,12 +137,11 @@ pub(crate) fn finish(
 }
 
 /// A queued click must still refer to the listing the person saw.
-pub(crate) fn row_key(repo: &Repo) -> String {
-    crate::shell::luau_root::canonical_digest((&repo.id, registration(repo)))
-}
-
-fn registration(repo: &Repo) -> Option<RepositoryRegistration> {
-    repo.agent_access.as_ref().map(|access| access.registration)
+pub(crate) fn row_key(
+    id: &RepoId,
+    registration: RepositoryRegistration,
+) -> String {
+    crate::shell::luau_root::canonical_digest((id, registration))
 }
 
 #[derive(Clone, Default)]
@@ -158,7 +158,9 @@ enum Operation {
 impl RepositoryOperations {
     pub(crate) fn reconcile(&mut self, catalog: &Catalog) {
         self.rows.retain(|id, _| {
-            catalog.listed().any(|repo| registration(repo) == Some(*id))
+            catalog
+                .registrations()
+                .any(|(_, access)| access.registration == *id)
         });
     }
 
@@ -197,25 +199,30 @@ impl RepositoryOperations {
         WorkspaceEvent::Command(HostCommand::Repository { scope })
     }
 
-    pub(crate) fn pending(
+    pub(crate) fn status(
         &self,
         catalog: &Catalog,
-        repo: &Repo,
-    ) -> Option<&'static str> {
-        let action = match self.rows.get(&registration(repo)?) {
-            Some(Operation::Pending(op)) => op.action,
-            _ => *catalog.maintenance.get(&repo.id)?,
-        };
-        Some(match action {
-            RepoAction::Update => "Updating…",
-            RepoAction::Remove => "Removing…",
-        })
-    }
-
-    pub(crate) fn error(&self, repo: &Repo) -> Option<String> {
-        match self.rows.get(&registration(repo)?) {
-            Some(Operation::Failed(error)) => Some(error.clone()),
-            _ => None,
+        repo: &RepoId,
+        registration: RepositoryRegistration,
+    ) -> RepositoryStatus {
+        use RepositoryStatus::*;
+        let action =
+            match (self.rows.get(&registration), catalog.maintenance.get(repo))
+            {
+                (Some(Operation::Pending(op)), _) => op.action,
+                (_, Some(action)) => *action,
+                (Some(Operation::Failed(error)), None) => {
+                    return Failed {
+                        message: error.clone(),
+                    };
+                }
+                (None, None) => return Ready,
+            };
+        Pending {
+            message: match action {
+                RepoAction::Update => "Updating…",
+                RepoAction::Remove => "Removing…",
+            },
         }
     }
 }

@@ -39,16 +39,9 @@ pub fn workspace() -> HeadlessWorkspace {
 }
 
 fn catalog() -> Catalog {
-    let heiko = Repo {
-        trunk: Some("rune-shell".into()),
-        open_prs: 4,
-        ..Repo::new("heiko", "/sample/heiko")
-    };
-    let plugins = Repo::new("heiko-plugins", "/sample/heiko-plugins");
-    let docs = Repo {
-        trunk: Some("main".into()),
-        ..Repo::new("docs", "/sample/docs")
-    };
+    let heiko = Repo::new("heiko");
+    let plugins = Repo::new("bookshop");
+    let docs = Repo::new("docs");
     Catalog {
         person: "you".into(),
         owners: Some(OwnerCatalog::new([

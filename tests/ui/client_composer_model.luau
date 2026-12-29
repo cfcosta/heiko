@@ -46,7 +46,7 @@ local function seed_models(app, default_model, models)
 		owners = fixtures.owners({
 			{ id = "personal", name = "Alpha" },
 		}),
-		repos = { { name = "acme/api", branch = "main" } },
+		repos = { { name = "acme/api" } },
 	})
 end
 

@@ -114,11 +114,6 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState<'_>> {
             .owner(run.owner)
             .map(|o| o.name.clone())
             .unwrap_or_default();
-        let branch = run
-            .checkout
-            .as_ref()
-            .and_then(|id| catalog.repo_by_id(id))
-            .and_then(|repo| repo.trunk.clone());
         let pr = workspace.synced.reviews.get(&run.id);
         let review = crate::shell::luau_root::ui_state::review::review_chrome(
             run,
@@ -165,7 +160,6 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState<'_>> {
             run: run.id.0.to_string(),
             owner,
             title: capped(&run.title, MAX_TITLE_BYTES),
-            branch,
             control: state.run_controls(run),
             pending,
             review,

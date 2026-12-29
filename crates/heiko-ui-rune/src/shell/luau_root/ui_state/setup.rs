@@ -5,7 +5,6 @@ use heiko_ui_client::bridge::state::setup::{
     RepositoryAddState,
     RepositoryRow,
     RepositoryRowsState,
-    RepositoryRunSummary,
     SettingsPanelState,
     SetupClonePhase,
     SetupCloneRow,
@@ -20,10 +19,8 @@ use heiko_ui_client::bridge::state::setup::{
 use heiko_ui_data::format::counted;
 use heiko_ui_plugin::{ENTRY, points::SetupAt};
 use heiko_ui_state::{
-    catalog::Repo,
     pairing::{PairStep, Progress as PairProgress},
     route::Route,
-    run_display::RunDisplay,
     setup::{CloneState, ReposState, SetupPage, SetupStep},
     workspace::headless::HeadlessWorkspace,
 };
@@ -251,49 +248,33 @@ fn capture_repository_rows(
     }
     let catalog = &workspace.synced.catalog;
     let operations = &state.repository_operations;
-    let repos = catalog.listed().collect::<Vec<_>>();
-    let active = state
-        .repo_row_menu
-        .as_ref()
-        .and_then(|id| repos.iter().find(|repo| &repo.id == id).copied());
-    let build_row = |repo: &Repo| RepositoryRow {
-        id: repository_add::row_key(repo),
-        name: capped(&repo.name, 120),
-        branch: capped(repo.trunk.as_deref().unwrap_or("main"), 120),
-        open_prs: repo.open_prs,
-        runs: repo_runs(workspace, repo),
-        pending: operations.pending(catalog, repo).map(str::to_owned),
-        error: operations.error(repo),
-    };
-    let rows = repos.iter().map(|repo| build_row(repo)).collect::<Vec<_>>();
+    let mut selected = None;
+    let rows = catalog
+        .registrations()
+        .map(|(repo, access)| {
+            let row = RepositoryRow {
+                id: repository_add::row_key(&repo.id, access.registration),
+                name: capped(&repo.name, 120),
+                status: operations.status(
+                    catalog,
+                    &repo.id,
+                    access.registration,
+                ),
+            };
+            if state.repo_row_menu.as_ref() == Some(&repo.id) {
+                selected = Some(row.clone());
+            }
+            row
+        })
+        .collect::<Vec<_>>();
     let revision = digest(rows.iter().map(|row| &row.id).collect::<Vec<_>>());
     Some(RepositoryRowsState {
         revision,
         count: rows.len(),
         start: 0,
         rows,
-        selected: active.map(build_row),
+        selected,
     })
-}
-
-fn repo_runs(
-    workspace: &HeadlessWorkspace,
-    repo: &Repo,
-) -> Vec<RepositoryRunSummary> {
-    workspace
-        .synced
-        .runs
-        .iter()
-        .filter(|run| {
-            !workspace.synced.is_closed(&run.id)
-                && run.ending.is_none()
-                && run.checkout.as_ref() == Some(&repo.id)
-        })
-        .map(|run| RepositoryRunSummary {
-            title: capped(&run.title, 80),
-            status: RunDisplay::of(run).word(),
-        })
-        .collect()
 }
 
 fn capture_repository_add(

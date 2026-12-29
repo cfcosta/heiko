@@ -1,6 +1,9 @@
 //! Direct Luau dispatch handlers for Setup, Pairing, and Repositories screens.
 
-use heiko_ui_client::bridge::SetupCommand as SetupDispatchEvent;
+use heiko_ui_client::bridge::{
+    SetupCommand as SetupDispatchEvent,
+    state::setup::RepositoryStatus,
+};
 use heiko_ui_state::{
     pairing::{PairRequest, PairStep, PairingUpdate, Progress as PairProgress},
     route::Route,
@@ -230,16 +233,25 @@ fn apply_repo_row(
             return None;
         }
         let catalog = &workspace.synced.catalog;
-        let repo = catalog
-            .listed()
-            .find(|r| repository_add::row_key(r) == repository)?;
+        let (repo, access) =
+            catalog.registrations().find(|(repo, access)| {
+                repository_add::row_key(&repo.id, access.registration)
+                    == repository
+            })?;
         if action.is_some()
             && (state.repo_row_menu.as_ref() != Some(&repo.id)
-                || state.repository_operations.pending(catalog, repo).is_some())
+                || matches!(
+                    state.repository_operations.status(
+                        catalog,
+                        &repo.id,
+                        access.registration
+                    ),
+                    RepositoryStatus::Pending { .. }
+                ))
         {
             return None;
         }
-        Some((repo.id.clone(), repo.agent_access.as_ref()?.registration))
+        Some((repo.id.clone(), access.registration))
     }) else {
         return;
     };

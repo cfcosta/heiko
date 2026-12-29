@@ -9,7 +9,7 @@ local click_button, find_by_id, find_button, has_text = ui.click_button, ui.find
 local function setup_catalog(app)
 	app:seed_catalog({
 		owners = fixtures.owners({ { id = "personal", name = "Alpha" } }),
-		repos = { { id = "repo-1", name = "demo-repo", branch = "main" } },
+		repos = { { id = "repo-1", name = "demo-repo" } },
 	})
 end
 

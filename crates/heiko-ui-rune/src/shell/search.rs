@@ -373,8 +373,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
                 }
             }
             for repo in ws.synced.catalog.listed() {
-                let branch = repo.trunk.as_deref().unwrap_or("main");
-                if matches(&repo.name) || matches(branch) {
+                if matches(&repo.name) {
                     push_result(
                         repo.name.clone(),
                         "repo",

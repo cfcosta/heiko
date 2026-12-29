@@ -663,11 +663,8 @@ pub fn start(ws: &mut HeadlessWorkspace) -> Arc<DemoHost> {
 
 pub fn catalog() -> Catalog {
     use heiko_ui_state::catalog::OwnerCatalog;
-    let repo = |name: &str, prs: u32, trunk: Option<&str>| {
-        let mut r = Repo::new(name, format!("~/Code/cfcosta/{name}"));
-        r.agent_access = Some(Default::default());
-        r.open_prs = prs;
-        r.trunk = trunk.map(str::to_owned);
+    let repo = |name: &str| {
+        let mut r = Repo::new(name);
         r.origin = Some(heiko_ui_plugin::forge::CloneSource {
             forge: "github".to_owned().try_into().unwrap(),
             remote: format!("cfcosta/{name}").parse().unwrap(),
@@ -692,10 +689,10 @@ pub fn catalog() -> Catalog {
         ])),
         person: "cfcosta".into(),
         repos: vec![
-            repo("heiko-agent", 2, Some("main")),
-            repo("bookshop", 1, Some("main")),
-            repo("docbert", 1, Some("main")),
-            repo("homelab.nix", 0, None),
+            repo("heiko-agent"),
+            repo("bookshop"),
+            repo("docbert"),
+            repo("homelab.nix"),
         ],
         store: StoreInfo {
             path: "runs.db".into(),

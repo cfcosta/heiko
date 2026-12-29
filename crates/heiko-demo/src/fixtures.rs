@@ -28,7 +28,6 @@ pub struct CatalogSeed {
 struct Checkout {
     id: Option<String>,
     name: String,
-    branch: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -87,11 +86,10 @@ impl From<CatalogSeed> for Catalog {
                 ModelChoice::new(id, Effort::default());
         }
         for checkout in seed.repos {
-            let mut repo = Repo::new(checkout.name, "");
+            let mut repo = Repo::new(checkout.name);
             if let Some(id) = checkout.id {
                 repo.id = RepoId(id);
             }
-            repo.trunk = checkout.branch;
             catalog.repos.push(repo);
         }
         catalog

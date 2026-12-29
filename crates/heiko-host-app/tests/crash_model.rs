@@ -979,7 +979,6 @@ type Listing = BTreeMap<heiko_ui_plugin::RepoId, Listed>;
 #[derive(Debug, PartialEq, Eq)]
 struct Listed {
     name: String,
-    path: String,
     hidden: bool,
 }
 
@@ -988,8 +987,7 @@ fn listing(catalog: &heiko_ui_state::catalog::Catalog) -> Listing {
     for repo in &catalog.repos {
         let entry = Listed {
             name: repo.name.clone(),
-            path: repo.path.clone(),
-            hidden: repo.hidden,
+            hidden: repo.agent_access.is_none(),
         };
         assert!(
             result.insert(repo.id.clone(), entry).is_none(),
@@ -1167,9 +1165,8 @@ impl Machine {
         let host = &life.host;
         let catalog = host.block_on(host.catalog());
         let others: Vec<String> = catalog
-            .repos
-            .iter()
-            .filter(|repo| !repo.hidden && repo.name != REPO)
+            .listed()
+            .filter(|repo| repo.name != REPO)
             .map(|repo| repo.name.clone())
             .collect();
         if others.is_empty() {

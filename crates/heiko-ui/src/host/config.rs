@@ -193,11 +193,8 @@ impl Listed {
         Repo {
             id: self.id.clone(),
             name: self.name.clone(),
-            path: self.path.display().to_string(),
             origin: self.source.origin().cloned(),
-            hidden: !self.registered(),
             agent_access: self.registration.clone(),
-            ..Repo::default()
         }
     }
 }

@@ -58,7 +58,6 @@ t.screen("repositories screen expands a row and targets update and removal by ID
 	local repo_name = first_repo.text
 
 	ui.click(app, first_repo.id)
-	app:assert_text("Branch:")
 	t.equal(ui.find_button(app, "Update") ~= nil, true, "Update button is visible")
 	t.equal(ui.find_button(app, "Remove") ~= nil, true, "Remove button is visible")
 	app:assert_layout_clean()
@@ -84,7 +83,7 @@ t.screen("repositories screen expands a row and targets update and removal by ID
 	app:assert_layout_clean()
 end)
 
-t.screen("Repositories shows branch and row actions", function(app)
+t.screen("Repositories shows registered checkouts and row actions", function(app)
 	app:desktop()
 	app:open("repositories")
 	app:assert_layout_clean()
@@ -104,7 +103,8 @@ t.screen("repositories screen expands row details and Add a repository enters se
 	t.equal(first_repo ~= nil, true, "repositories screen lists repo rows")
 
 	ui.click(app, first_repo.id)
-	app:assert_text("Branch:")
+	app:assert_hittable("Update")
+	app:assert_hittable("Remove")
 	app:assert_layout_clean()
 
 	ui.click_button(app, "Add a repository")
@@ -143,7 +143,11 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 		local retry = checkout.requests(app, {"team/lib"})["team/lib"]
 		t.equal(retry == request, false)
 		app:host_update({ Repo = {
-			id = "repo-123", name = "lib", path = "/mock/lib",
+			id = "repo-123", name = "lib", agent_access = {
+				registration = "32847871-aa92-43fa-84e6-2ff3eca73f24",
+				version = "42847871-aa92-43fa-84e6-2ff3eca73f24",
+				grants = {},
+			},
 		} })
 		checkout.complete(app, retry, "Added")
 		app:assert_route("Repositories")
@@ -162,8 +166,8 @@ t.screen("canceling the repository picker without a forge session returns to Rep
 	app:assert_route("Repositories")
 end)
 
-local source = { id = "source-id", name = "source-repo", branch = "trunk" }
-local other = { id = "other-id", name = "other-repo", branch = "dev" }
+local source = { id = "source-id", name = "source-repo" }
+local other = { id = "other-id", name = "other-repo" }
 
 local function publish(app, reorder)
 	app:seed_catalog({
@@ -214,9 +218,9 @@ for _, layout in ipairs({"desktop", "phone"}) do
 		t.equal(app:root().owner.package, "heiko-default-root")
 		app:assert_hittable("Add a repository")
 		click(app, "source-repo")
-		app:assert_text("Branch: trunk")
+		app:assert_hittable("Update")
 		publish(app, true)
-		app:assert_text("Branch: trunk")
+		app:assert_hittable("Update")
 		click(app, "Update")
 		local update = command(app, "Update", "source-id")
 		app:assert_text("Updating…")
@@ -269,7 +273,6 @@ t.screen("client_repository_rows search opens the offscreen selected repository"
 	app:assert_route("Repositories")
 	app:assert_hittable("unique-repository-55")
 	app:assert_hittable("Update")
-	app:assert_text("Branch: main")
 	repos[55] = nil
 	app:seed_catalog({ owners = fixtures.owners({ { id = "personal" } }), repos = repos })
 	ui.assert_not_hittable(app, "Update")

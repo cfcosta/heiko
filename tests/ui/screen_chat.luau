@@ -87,7 +87,7 @@ t.screen("run transcript renders markdown headings, bold, code, lists, and table
 			{ id = "gpt-6.2-sol", name = "GPT-6.2 Sol", provider = "ChatGPT", context = 272000 },
 		},
 		owners = fixtures.owners({ { id = "personal", name = "Personal" } }),
-		repos = { { id = "repo-1", name = "demo-repo", branch = "main" } },
+		repos = { { id = "repo-1", name = "demo-repo" } },
 	})
 	app:seed_run({
 		id = "run-md",

@@ -17,9 +17,9 @@ local state = {
 		agents = { [DOCS] = { name = "Docs", data = {} } },
 	},
 	repos = {
-		{ name = "acme/api", branch = "main" },
-		{ name = "acme/web", branch = "main" },
-		{ name = "acme/docs", branch = "main" },
+		{ name = "acme/api" },
+		{ name = "acme/web" },
+		{ name = "acme/docs" },
 	},
 	available_repos = {
 		{ name = "acme/api", description = "Core HTTP API", branch = "main", selected = false },
@@ -91,7 +91,7 @@ function M.on_event(demo, ev)
 		})
 	elseif type(ev) == "table" and ev.CloneRepo ~= nil then
 		local req = ev.CloneRepo
-		table.insert(state.repos, { name = req.name, branch = "main" })
+		table.insert(state.repos, { name = req.name })
 		push_catalog(demo)
 		demo.host_update({Setup = {CloneFinished = {request = req.request, result = "Added"}}})
 	elseif type(ev) == "table" and ev.SetDefaultModel ~= nil then

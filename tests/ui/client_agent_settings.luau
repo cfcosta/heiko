@@ -142,7 +142,6 @@ t.screen("client_agent_settings grants and revokes one agent's repository access
 			{
 				id = "repo-1",
 				name = "acme/api",
-				path = "/work/api",
 				agent_access = {
 					registration = "32847871-aa92-43fa-84e6-2ff3eca73f24",
 					version = version,
@@ -195,7 +194,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				{
 					id = "repo-1",
 					name = "api",
-					path = "/work/api",
 					origin = { forge = forge_id or "github", remote = "acme/api" },
 					agent_access = {
 						registration = "32847871-aa92-43fa-84e6-2ff3eca73f24",
@@ -206,7 +204,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			}
 			if another then
 				table.insert(update.Catalog.repos, {
-					id = "repo-2", name = "api-2", path = "/work/api-2",
+					id = "repo-2", name = "api-2",
 					origin = { forge = "github", remote = "other/api" },
 					agent_access = {
 						registration = "d885741d-dae9-495f-9f26-46923e1e923c",

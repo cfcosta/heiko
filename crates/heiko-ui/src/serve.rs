@@ -926,8 +926,8 @@ mod tests {
 
         let mut h = ParityHarness::new();
 
-        let r0 = Repo::new("api", "/repos/api");
-        let r1 = Repo::new("web", "/repos/web");
+        let r0 = Repo::new("api");
+        let r1 = Repo::new("web");
         let catalog = Catalog {
             repos: vec![r0.clone(), r1.clone()],
             owners: Some(OwnerCatalog::new([(
@@ -1166,10 +1166,7 @@ mod tests {
                     }
                 }
                 8 => {
-                    let r_new = Repo::new(
-                        format!("extra-{step}"),
-                        format!("/repos/extra-{step}"),
-                    );
+                    let r_new = Repo::new(format!("extra-{step}"));
                     h.apply_update(
                         "re-list repo",
                         HostUpdate::Repo(Box::new(r_new)),

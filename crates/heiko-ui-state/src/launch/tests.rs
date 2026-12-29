@@ -32,7 +32,7 @@ fn catalog() -> Catalog {
     Catalog {
         repos: owners()
             .iter()
-            .map(|p| Repo::new(format!("org/{p}"), format!("/tmp/{p}")))
+            .map(|p| Repo::new(format!("org/{p}")))
             .collect(),
         owners: Some(OwnerCatalog::new(owners().map(|p| (p, p.to_string())))),
         ..Catalog::default()

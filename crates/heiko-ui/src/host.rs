@@ -787,27 +787,16 @@ impl Host {
             rewrites_keep_transcript: false,
             accent: None,
         }];
-        let (checkouts, list, maintenance) = {
-            let cat = self.catalog_state();
-            (
-                cat.checkouts.clone(),
-                cat.list.clone(),
-                cat.maintenance.clone(),
-            )
+        let (repos, maintenance) = {
+            let catalog = self.catalog_state();
+            let repos = catalog
+                .list
+                .entries()
+                .iter()
+                .map(|entry| entry.describe())
+                .collect();
+            (repos, catalog.maintenance.clone())
         };
-        let mut repos = Vec::with_capacity(list.entries().len());
-        for listed in list.entries() {
-            let mut repo = listed.describe();
-            if listed.registered() {
-                if let Some(repository) =
-                    checkouts.get(&listed.id).and_then(|cell| cell.get())
-                {
-                    repo.trunk = repository.trunk_name().await.ok();
-                }
-                repo.open_prs = self.open_pr_count(listed);
-            }
-            repos.push(repo);
-        }
         let cx = self.host_cx();
         let stored =
             self.settings.lock().expect("not poisoned").plugins.clone();

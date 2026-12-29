@@ -1626,9 +1626,7 @@ mod inbox_scope_tests {
             ])),
             repos: vec![Repo {
                 id: RepoId("repo-heiko".into()),
-                name: "heiko".into(),
-                trunk: Some("main".into()),
-                ..Repo::default()
+                ..Repo::new("heiko")
             }],
             ..Catalog::default()
         }

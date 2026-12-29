@@ -283,13 +283,9 @@ impl PrShippingMachine {
             self.checkout().blocking().trunk().unwrap(),
             self.original_main
         );
-        assert_eq!(
-            host.block_on(host.catalog())
-                .repo(self.name)
-                .unwrap()
-                .open_prs,
-            1
-        );
+        let review = host.review(&self.run).unwrap();
+        assert_eq!(review.label(), self.name);
+        assert!(matches!(review.pull().unwrap().state, PrState::Open { .. }));
         assert_eq!(self.forge.pulls().len(), 1);
     }
 }
@@ -331,9 +327,8 @@ fn publication_stays_with_the_original_forge_across_switches_and_restarts() {
     m.check_open();
     m.select_forge(&other);
     let host = m.host();
-    let catalog = host.block_on(host.catalog());
-    assert_eq!(catalog.repo(&second.name).unwrap().open_prs, 0);
-    assert_eq!(catalog.repo(m.name).unwrap().open_prs, 1);
+    assert_ne!(second.name, tracked.label());
+    assert_eq!(host.review(&run).unwrap(), tracked);
     assert!(host.block_on(host.refresh_review(&run)).is_err());
     assert!(m.try_merge(&run).is_err());
     commit_file(&mut m, "two.txt", "two\n");
@@ -1199,10 +1194,7 @@ fn issue_28_rejected_merge_can_resume_after_restart() {
         host.block_on(host.ending_of(&run)).unwrap(),
         Some(Ending::Merged)
     );
-    assert_eq!(
-        host.block_on(host.catalog()).repo("api").unwrap().open_prs,
-        0
-    );
+    assert_eq!(host.review(&run).unwrap().ending(), Some(Ending::Merged));
     assert_eq!(
         common::checkout(host, "api").blocking().trunk().unwrap(),
         git(&m.upstream, &["rev-parse", "refs/heads/main"])

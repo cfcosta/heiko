@@ -220,7 +220,7 @@ pub fn make_owner_catalog(
     let owner = owner_id.parse().unwrap();
     let mut catalog = Catalog::default();
     for repo_name in repos {
-        let repo = Repo::new(*repo_name, "");
+        let repo = Repo::new(*repo_name);
         catalog.repos.push(repo);
     }
     catalog.owners = Some(OwnerCatalog::new([(owner, owner_name)]));

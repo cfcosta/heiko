@@ -33,13 +33,6 @@ local function publish(app)
 				},
 			},
 		},
-		repos = {
-			{
-				id = "bookshop",
-				name = "bookshop",
-				path = "/home/alice/secret/bookshop",
-			},
-		},
 	}))
 end
 

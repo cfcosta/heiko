@@ -261,7 +261,7 @@ t.screen("composer speed follows the model catalog and is independent of effort"
 		owners = fixtures.owners({
 			{ id = "personal", name = "acme" },
 		}),
-		repos = { { name = "acme/api", branch = "main" } },
+		repos = { { name = "acme/api" } },
 	})
 	app:host_update({ History = json.decode("[]") })
 	app:open("client-inbox")
@@ -366,7 +366,7 @@ t.screen("creating a run from NewRun auto-navigates to the created run on HostUp
 		owners = fixtures.owners({
 			{ id = "personal", name = "acme" },
 		}),
-		repos = { { name = "acme/api", branch = "main" } },
+		repos = { { name = "acme/api" } },
 	})
 	app:host_update({ History = json.decode("[]") })
 	app:open("client-inbox")

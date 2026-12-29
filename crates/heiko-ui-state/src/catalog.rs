@@ -106,7 +106,18 @@ impl Catalog {
 
     /// Checkouts available for ordinary changes.
     pub fn listed(&self) -> impl Iterator<Item = &Repo> {
-        self.repos.iter().filter(|repo| !repo.hidden)
+        self.registrations().map(|(repo, _)| repo)
+    }
+
+    /// A removed checkout still has a name in history, but no grant authority.
+    pub fn registrations(
+        &self,
+    ) -> impl Iterator<
+        Item = (&Repo, &heiko_ui_plugin::agents::work::RepositoryAccess),
+    > {
+        self.repos
+            .iter()
+            .filter_map(|repo| Some((repo, repo.agent_access.as_ref()?)))
     }
 
     /// Whether `name` is one of the person's repositories.
@@ -178,60 +189,41 @@ pub struct SlotInfo {
     pub candidates: Vec<String>,
 }
 
-/// A repository runs work in: its path and trunk are its own;
-/// everything else is its workspace's.
+/// The identity of a checkout in the replicated catalog. Filesystem paths stay on the host.
 #[derive(
     Debug,
     Clone,
     PartialEq,
-    Default,
     Serialize,
     Deserialize,
     minicbor::Encode,
     minicbor::Decode,
 )]
+#[serde(deny_unknown_fields)]
 pub struct Repo {
     /// Its own id, which a move or a new name keeps.
     #[n(0)]
-    #[serde(default)]
     pub id: RepoId,
     /// What the sidebar calls it; unique in the catalog.
     #[n(2)]
     pub name: String,
-    /// Where its clone is.
-    #[n(3)]
-    pub path: String,
     /// The forge and repository that supplied this clone.
-    #[n(4)]
-    #[serde(default)]
+    #[n(3)]
     pub origin: Option<heiko_ui_plugin::forge::CloneSource>,
-    /// A hidden checkout remains available to existing sessions.
-    #[n(5)]
-    #[serde(default)]
-    pub hidden: bool,
-    /// Trunk's branch, which `origin/<trunk>` names on the forge.
-    #[n(6)]
-    #[serde(default)]
-    pub trunk: Option<String>,
-    /// Number of open pull requests tracked across runs in this repository
-    /// (ADR 0077).
-    #[n(7)]
-    #[serde(default)]
-    pub open_prs: u32,
-    /// Only repositories available for new work offer grant choices.
-    #[n(8)]
+    /// Absence means the checkout was removed and can only be used by existing work.
+    #[n(4)]
     pub agent_access: Option<heiko_ui_plugin::agents::work::RepositoryAccess>,
 }
 
 impl Repo {
     /// A repository fixture keyed by its name.
-    pub fn new(name: impl Into<String>, path: impl Into<String>) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         let name = name.into();
         Self {
             id: RepoId(name.clone()),
             name,
-            path: path.into(),
-            ..Self::default()
+            agent_access: Some(Default::default()),
+            origin: None,
         }
     }
 
