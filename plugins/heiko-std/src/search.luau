@@ -77,7 +77,7 @@ local search = make_handle(heiko.cmd.search, nil)
 search.app = make_handle(heiko.cmd.app_search, nil)
 heiko.search = search
 
--- Jobs with `uses.search` and `uses.chats` can select an owner's index.
+-- Jobs with `uses.search` and `uses.owner_stores` can select an owner's index.
 function search.of(owner)
 	return make_handle(heiko.cmd.searches(owner), nil)
 end

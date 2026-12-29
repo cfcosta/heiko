@@ -975,12 +975,12 @@ function test.run(spec)
 	local function job_only(fake)
 		return function(args, site)
 			if site ~= "job" then
-				error("only a job reaches every owner and wakes chats", 0)
+				error("only a job reaches every owner", 0)
 			end
 			return fake(args)
 		end
 	end
-	if uses.chats then
+	if uses.owner_stores then
 		if uses.store then
 			fakes.owner_stores = job_only(function()
 				local names = {}
@@ -997,6 +997,8 @@ function test.run(spec)
 				return search_id(store_of(args), args.owner)
 			end, job_only)
 		end
+	end
+	if uses.chats then
 		fakes.chat_steer = function(args, site)
 			if not has_owner(site) then error("steering a session requires an owner", 0) end
 			table.insert(chats_asked, { kind = "steer", run = args.run, text = args.text })

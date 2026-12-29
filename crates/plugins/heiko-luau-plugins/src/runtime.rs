@@ -819,7 +819,7 @@ impl Hook {
     }
 }
 
-/// Jobs with `uses.chats` can address owners. Access to their
+/// Jobs with `uses.owner_stores` can address owners. Access to their
 /// per-owner databases and indexes also requires `uses.store` or `uses.search`.
 #[derive(Clone)]
 pub struct JobRef {
@@ -1956,7 +1956,7 @@ mod tests {
             ..Declaration::default()
         };
         declaration.uses.store = true;
-        declaration.uses.chats = true;
+        declaration.uses.owner_stores = true;
         Executor {
             declaration: Arc::new(declaration),
             reach: Arc::new(EmptyReach),
@@ -2007,7 +2007,9 @@ mod tests {
             assert!(error.contains(&format!("uses.{field}")), "{op}: {error}");
         }
         Arc::make_mut(&mut exec.declaration).uses.store = true;
-        Arc::make_mut(&mut exec.declaration).uses.chats = false;
+        let uses = &mut Arc::make_mut(&mut exec.declaration).uses;
+        uses.owner_stores = false;
+        uses.chats = true;
         let error = exec
             .give(&[
                 cmd("store_put", json!({"key":"local","value":1})),
@@ -2018,7 +2020,7 @@ mod tests {
             ])
             .await
             .unwrap_err();
-        assert!(error.contains("uses.chats"), "{error}");
+        assert!(error.contains("uses.owner_stores"), "{error}");
         assert!(stores.owners_of("p").await.is_empty());
         assert!(!home.path().join("p/personal.db").exists());
         assert!(own.session().await.get("local").await.unwrap().is_none());

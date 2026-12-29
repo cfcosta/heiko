@@ -10,7 +10,7 @@ return heiko.plugin({
 	uses = {
 		store = true,
 		search = true,
-		chats = true,
+		owner_stores = true,
 		decide = true,
 		infer = true,
 		files = { "workspace", { "data/heiko-std", write = true } },

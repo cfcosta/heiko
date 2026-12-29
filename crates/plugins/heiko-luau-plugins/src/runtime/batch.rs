@@ -50,9 +50,15 @@ impl<'a> Plan<'a> {
             .ok_or_else(|| Executor::denied(&call.op, None))?;
         let denied = || Executor::denied(&call.op, Some(op));
         let job = || {
-            host.job.as_ref().filter(|_| uses.chats).ok_or_else(|| {
-                format!("`{}` needs a job with `uses.chats`", call.op)
-            })
+            host.job
+                .as_ref()
+                .filter(|_| uses.owner_stores)
+                .ok_or_else(|| {
+                    format!(
+                        "`{}` needs a job with `uses.owner_stores`",
+                        call.op
+                    )
+                })
         };
         let action = match op {
             CommandOp::Store(_, _) | CommandOp::StoreOwners if !uses.store => {

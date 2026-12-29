@@ -120,7 +120,7 @@ cmd.store = make_store_cmds("store")
 cmd.app_store = make_store_cmds("app_store")
 
 -- The plugin's store for `owner`, in a job of
--- a plugin with uses.chats and uses.store.
+-- a plugin with uses.owner_stores and uses.store.
 function cmd.stores(owner)
 	return make_store_cmds("owner_store", { owner = owner })
 end
@@ -208,7 +208,7 @@ cmd.search = make_search_cmds("search")
 cmd.app_search = make_search_cmds("app_search")
 
 -- The plugin's search index for `owner`, in a job of
--- a plugin with uses.chats and uses.search.
+-- a plugin with uses.owner_stores and uses.search.
 function cmd.searches(owner)
 	return make_search_cmds("owner_search", { owner = owner })
 end

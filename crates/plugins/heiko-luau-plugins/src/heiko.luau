@@ -1233,6 +1233,7 @@ function heiko._describe(plugin: { [string]: any }): { [string]: any }
 			search = uses.search == true,
 			transcript = uses.transcript == true,
 			chats = uses.chats == true,
+			owner_stores = uses.owner_stores == true,
 			agents = uses.agents == true,
 			files = files,
 			writes = writes,

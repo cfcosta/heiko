@@ -12,6 +12,7 @@
     "search": true,
     "transcript": true,
     "chats": false,
+    "owner_stores": true,
     "files": ["agent-memory"],
     "writes": ["agent-memory"]
   },

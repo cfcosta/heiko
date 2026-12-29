@@ -51,7 +51,7 @@ local ui = heiko.ui
 return heiko.plugin {
   uses = { tools = { "exec_command" }, decide = false, infer = false,
            network = { "ntfy.sh" }, secrets = { "ntfy" },
-           transcript = false, archive = false, chats = false,
+           transcript = false, chats = false, owner_stores = false,
            files = { "workspace" } },
   settings = { schema = { ... }, default = { ... }, view = function(settings, model, env) end },
   tools = { name = { description, parameters, kind, subject, call, step } },
@@ -82,7 +82,6 @@ return heiko.plugin {
   commands = { name = { description, args, icon, popover, run = function(text, model, env) end } },
   jobs = { name = { every = 3600, label = "...", run = function(_, model, env) end } },
   fills = { "heiko.notify" },  -- the slots it fills
-  title = function(run, model, env) end,
   notify = function(notice, model, env) end,
 }
 ```
@@ -386,7 +385,7 @@ The commands, in `heiko.cmd`:
 | `cmd.time.format(at)` (`cmd.time["local"]`), `parse(text)`, `duration(text)`                                                   | the host's local time: formats `at` (Unix seconds) as `YYYY-MM-DD HH:MM`, parses one back, and parses `90m`, `2h` or `3d`; `nil` when invalid; awaited                                                                              |
 | `cmd.secrets.has(name)`; `cmd.secrets.forget(name)`                                                                            | whether a secret is set, awaited; emptying it, given (below)                                                                                                                                                                        |
 | `cmd.notice{ title, body }`                                                                                                    | in `notify`: a notice on the desktop, whose click opens its chat; given                                                                                                                                                             |
-| `cmd.owners()`, `cmd.stores(owner)`, `cmd.searches(owner)`                                                                     | Jobs with `uses.chats` also need `uses.store` for owner stores or `uses.search` for indexes.                                                                                                                                        |
+| `cmd.owners()`, `cmd.stores(owner)`, `cmd.searches(owner)`                                                                     | Jobs with `uses.owner_stores` also need `uses.store` for owner stores or `uses.search` for indexes.                                                                                                                                        |
 | `cmd.chats.steer` | With `uses.chats`, steer a session owned by the current workspace. |
 | `cmd.agents.*`                                                                                                                 | with `uses.agents`: autonomous-agent control (`notify`, `ask`, `waiting`, `send`, `handoff`, `receipt`, `schedule`, `scheduled`, `unschedule`) for the current agent; awaited                                                       |
 | `cmd.allow{ title, text? }`                                                                                                    | in a tool's `call`: asks the person Allow/Deny, awaiting `{ allowed, reason }`                                                                                                                                                      |
@@ -587,11 +586,11 @@ What most plugins need and should not write again. It is part of
 | `heiko.store.commit({ expect, put, delete })`                                                         | awaited atomic compare-and-swap commit (`json.null` expects an absent key)                                                                                             |
 | `heiko.store.transact(fn, opts)`                                                                      | optimistic CAS retry loop over pure store mutations (`tx.{get, list, put, delete, bump}` with read-your-writes and deep-copied `expect`)                               |
 | `heiko.store.bump(key?, by?)`                                                                         | atomically increments `key` (default `"rev"`, by `1`) via CAS and returns the new value                                                                                |
-| `heiko.store.of(owner)`, `owners()`                                                                   | store helpers for `owner` in a job, and awaited list of `{ id, name }` owners (`uses.chats`)                                                                           |
+| `heiko.store.of(owner)`, `owners()`                                                                   | store helpers for `owner` in a job, and awaited list of `{ id, name }` owners (`uses.owner_stores`)                                                                           |
 | `heiko.search.upsert(id, fields, opts?)`, `delete(id, opts?)`, `clear(opts?)`, `reindex(docs, opts?)` | with `uses.search`: Tantivy full-text BM25 index writes, given and committed together at step end (`opts = { namespace? }`)                                            |
 | `heiko.search.query(text, opts?)`                                                                     | with `uses.search`: awaited BM25 full-text query returning `{ { id, score, snippet? }, ... }` (`opts = { limit?, fields?, namespace?, filter? }`)                      |
 | `heiko.search.query_at(revision, build, text, opts?)`                                                 | Search an immutable snapshot. Change the integer revision with the data. On a cache miss, `build()` supplies `{ { id, fields }, ... }`.                                |
-| `heiko.search.namespace(name)`, `app`, `of(owner)`                                                    | scoped namespace handle, app-wide index, and workspace index in a job (`uses.chats`)                                                                                   |
+| `heiko.search.namespace(name)`, `app`, `of(owner)`                                                    | scoped namespace handle, app-wide index, and workspace index in a job (`uses.owner_stores`)                                                                                   |
 | `heiko.files.*`                                                                                       | with `uses.files`: awaited wrappers for `read`, `list`, `image`, `frontmatter`, `roots`, `remote`, `write`, `remove`, `rename`, `mkdir`                                |
 | `heiko.files.normalize_remote(url)`                                                                   | pure canonicalization of a Git remote URL or path (`github.com/o/n`, `[::1]/o/n`, `/srv/r`) matching `remote`                                                          |
 | `heiko.http.request(request)`                                                                         | with `uses.network`: awaited HTTP request returning `(response, nil)` or `(nil, error)`; never raises                                                                  |
@@ -818,10 +817,10 @@ model across invocations. Intervals below one minute run in the background.
 Longer jobs appear in the jobs list. Jobs run at app scope, with access to
 the plugin's declared HTTP hosts and, with `uses.model`, inference.
 
-A job with `uses.chats` can address owner-scoped stores. With
+A job with `uses.owner_stores` can address owner-scoped stores. With
 `uses.store` as well, `heiko.await(cmd.owners())` lists owners whose stores
 the plugin has created and `cmd.stores(owner)` selects one. A job with
-`uses.chats` and `uses.search` can use `cmd.searches(owner)`.
+`uses.owner_stores` and `uses.search` can use `cmd.searches(owner)`.
 
 A plugin with `nav`, `{ label, icon? }`, has an entry in the sidebar that
 opens its page; `icon` names one of the interface's icons.
@@ -1209,8 +1208,7 @@ end)
 - `run:owner_data()`, `run:recover(input)`, `run:started{ run, issue }`
   and `run:published(input)` receive the owner without a session.
   `run.stores` includes this workspace's `run.store`. Inspect
-  `run.chats` for `{ kind = "start", owner, text, issue? }` and
-  `{ kind = "steer", run, text }`.
+  `run.chats` for `{ kind = "steer", run, text }`.
 - `run:at(iso)` moves the run's clock, `env.now`.
 - `run.notices` is each notice `cmd.notice` showed, in order.
 - `run.files` is `files` as the plugin left them, what it wrote too;

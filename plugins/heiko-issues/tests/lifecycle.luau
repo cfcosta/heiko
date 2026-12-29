@@ -58,12 +58,6 @@ local function run_of(w, id)
 		id = id or "person",
 		store = w.store,
 		now = iso(w.clock),
-		chats = {
-			start = function()
-				w.chats += 1
-				return { run = "chat-" .. w.chats }
-			end,
-		},
 	})
 end
 
@@ -341,28 +335,14 @@ rules.create = {
 	end,
 }
 
--- A run starts on an issue: by the person's press on its card, which
--- asks heiko for the run, or told by heiko alone.
+-- The host starts work and reports the assignment to the tracker.
 rules.start_on = {
 	weight = 4,
 	run = function(w, draw)
 		tick(w, draw)
 		local id = an_issue(w, draw)
-		local run
-		if shown(w, id) ~= "done" and draw(g.booleans()) then
-			local r = run_of(w)
-			local before = kept(w)
-			r:action("start", { issue = id })
-			t.equal(#r.chats, 1, "the press asks for one run")
-			t.equal(r.chats[1].issue, id)
-			-- Asking for the run moves nothing: heiko tells of it next.
-			before.store.rev = w.store.rev
-			t.equal(kept(w), before, "asking for a run changes no issue")
-			run = "chat-" .. w.chats
-		else
-			w.chats += 1
-			run = "run-" .. w.chats
-		end
+		w.chats += 1
+		local run = "run-" .. w.chats
 		t.equal(run_of(w):started({ run = run, issue = id, text = "Work on it." }), id)
 		join(w, run, id)
 	end,

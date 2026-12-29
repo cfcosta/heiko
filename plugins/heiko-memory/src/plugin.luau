@@ -391,6 +391,7 @@ local plugin = heiko.plugin({
 		files = { { "agent-memory", write = true } },
 		store = true,
 		search = true,
+		owner_stores = true,
 		infer = true,
 		model = "luna",
 		transcript = true,

@@ -39,7 +39,7 @@ local function seen(env)
   }
 end
 return heiko.plugin({
-  uses = { store = true, chats = true, files = { "repository/probe" } },
+  uses = { store = true, owner_stores = true, files = { "repository/probe" } },
   owner_nav = { label = "Probe", page = "seen", icon = "plug" },
   pages = { seen = function(params, model, env) return heiko.ui.text(tostring(params.owner)) end },
   owner_data = function(_, model, env) return seen(env) end,
@@ -550,7 +550,7 @@ const FAKED: &str = r#"
 local heiko = require("heiko")
 local cmd = heiko.cmd
 return heiko.plugin({
-  uses = { store = true, chats = true, files = { "repository/probe" } },
+  uses = { store = true, owner_stores = true, files = { "repository/probe" } },
   tools = {
     write_other = {
       description = "Try to write through a job's handle from a session.",

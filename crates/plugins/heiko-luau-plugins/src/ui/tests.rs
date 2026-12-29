@@ -1495,7 +1495,7 @@ fn reveal_blocks_symlinks_outside_root_and_reaches_lists_all_uses() {
     for expected in [
         "api.example.com",
         "token",
-        "waking chats",
+        "steering conversations",
         "store",
         "workspace",
         "conversation",

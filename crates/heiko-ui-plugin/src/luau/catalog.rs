@@ -40,9 +40,12 @@ pub struct Uses {
     /// The run's conversation, read whole (`ctx.transcript()`).
     #[serde(default)]
     pub transcript: bool,
-    /// May start or steer its owner's chats and address per-owner job stores.
+    /// May steer an existing session within the current owner.
     #[serde(default)]
     pub chats: bool,
+    /// Jobs may select another owner's store or index for this plugin.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner_stores: bool,
     /// Reaches autonomous-agent runtime control (`cmd.agents.*`, ADR 0071).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub agents: bool,
@@ -163,7 +166,10 @@ impl Uses {
                 }),
         );
         if self.chats {
-            reaches.push("waking chats".into());
+            reaches.push("steering conversations".into());
+        }
+        if self.owner_stores {
+            reaches.push("using this plugin's stores across workspaces".into());
         }
         if self.agents {
             reaches.push("reaching autonomous agents".into());

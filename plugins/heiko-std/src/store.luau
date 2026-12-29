@@ -188,7 +188,7 @@ local store = awaited(heiko.cmd.store)
 store.app = awaited(heiko.cmd.app_store)
 heiko.store = store
 
--- Jobs with `uses.store` and `uses.chats` can select an owner's store.
+-- Jobs with `uses.store` and `uses.owner_stores` can select an owner's store.
 function store.of(owner)
 	return awaited(heiko.cmd.stores(owner))
 end
