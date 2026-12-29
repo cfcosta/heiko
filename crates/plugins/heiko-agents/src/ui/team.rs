@@ -24,7 +24,15 @@ use heiko_ui_plugin::{
 use serde_json::{Value, json};
 
 use super::submission::{Phase, Reply};
-use crate::{Act, Agent, AgentId, ChatMessage, NAME, Overview};
+use crate::{
+    Act,
+    Agent,
+    AgentId,
+    ChatMessage,
+    NAME,
+    Overview,
+    apps::{App, Page},
+};
 
 const TEAM: &str = "agent_team";
 const HANDOFFS: &str = "agent_handoffs";
@@ -79,6 +87,56 @@ fn selected<'a>(
 
 pub(super) struct TeamSurface;
 
+// Never carry a page number across publications. A tab might have
+// moved, or another app might use the same name.
+fn tab_token(owner: AgentId, app: &App, page: &Page) -> String {
+    digest((owner, app.installation, &app.target, &page.title))
+}
+
+fn app_links(agent: &Agent) -> Vec<Value> {
+    agent
+        .apps
+        .iter()
+        .map(|app| {
+            let tabs = app
+                .view
+                .pages()
+                .iter()
+                .map(|page| {
+                    json!({
+                        "title": page.title,
+                        "token": tab_token(agent.id, app, page),
+                    })
+                })
+                .collect::<Vec<_>>();
+            json!({"title": app.view.title(), "tabs": tabs})
+        })
+        .collect()
+}
+
+fn open_tab(host: &mut dyn ClientActionHost, token: &str) {
+    if !matches!(host.route(), SurfaceRoute::Inbox) {
+        return;
+    }
+    let Some(catalog) = host.catalog_plugin_data(NAME) else {
+        return;
+    };
+    let Some(agent) = selected(host, &catalog) else {
+        return;
+    };
+    for app in &agent.apps {
+        if let Some(page) = app
+            .view
+            .pages()
+            .iter()
+            .find(|page| tab_token(agent.id, app, page) == token)
+        {
+            super::apps::open_tab(host, agent, app, page);
+            return;
+        }
+    }
+}
+
 /// A pending request belongs to the sender until the recipient's
 /// tracker acknowledges it. Resolve names by identity even after a rename.
 fn handoffs(overview: &Overview, agent: AgentId) -> Vec<Value> {
@@ -127,6 +185,10 @@ impl ClientSurface for TeamSurface {
             "name": agent.name, "purpose":agent.purpose, "token":digest(agent.id),
         });
         let orders = handoffs(catalog.get::<Overview>(), agent.id);
+        if matches!(host.route(), SurfaceRoute::Inbox) && !agent.apps.is_empty()
+        {
+            view["apps"] = Value::Array(app_links(agent));
+        }
         if matches!(host.route(), SurfaceRoute::Inbox)
             && agent.chat.is_none()
             && agent.apps.is_empty()
@@ -172,6 +234,12 @@ impl ClientSurface for TeamSurface {
         payload: &Value,
         host: &mut dyn ClientActionHost,
     ) -> bool {
+        if kind == "agent_open_tab" {
+            if let Some(token) = payload["token"].as_str() {
+                open_tab(host, token);
+            }
+            return true;
+        }
         let action: fn(AgentId, &mut dyn ClientActionHost) = match kind {
             "agent_suggest_app" => |agent, host| suggest(agent, host, APP),
             "agent_suggest_routine" => {

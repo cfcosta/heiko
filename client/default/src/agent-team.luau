@@ -8,6 +8,8 @@ type Chat = {
     messages: { { from: "person" | "assistant", text: string } },
     running: boolean,
 }
+type Tab = { title: string, token: string }
+type App = { title: string, tabs: { Tab } }
 type Handoff = {
     title: string,
     incoming: boolean,
@@ -25,6 +27,7 @@ type View = {
     show_handoffs: boolean?,
     first_request: boolean?,
     can_suggest: boolean?,
+    apps: { App }?,
 }
 
 local function width(window: heiko.Window): number
@@ -124,6 +127,35 @@ local function first_request(view: View, children: heiko.RootChildren): heiko.Pi
     return ui.style(welcome, { spacing = "large", max_width = 640 })
 end
 
+local function apps(view: View, compact: boolean): heiko.Piece?
+    if not view.apps then return nil end
+    local cards = { kit.heading(view.name .. "’s apps") }
+    for _, app in view.apps do
+        local function link(tab: Tab, first: boolean): heiko.Piece
+            local name = "Open " .. app.title
+            if #app.tabs > 1 then name ..= " · " .. tab.title end
+            return ui.style(ui.button(
+                if first then name else tab.title,
+                { kind = "agent_open_tab", token = tab.token },
+                "team-tab-" .. tab.token
+            ), {
+                variant = if first then "secondary" else "ghost",
+                accessible_name = name,
+            })
+        end
+        local items = { link(app.tabs[1], true) }
+        local tabs: { heiko.Piece } = {}
+        for index, tab in app.tabs do
+            if index > 1 then table.insert(tabs, link(tab, false)) end
+        end
+        for _, row in kit.chunk_rows(tabs, if compact then 2 else 3, "small") do
+            table.insert(items, row)
+        end
+        table.insert(cards, kit.card(items, "small"))
+    end
+    return ui.style(ui.stack(cards), { max_width = 560, spacing = "normal" })
+end
+
 local function wrap(view: View, content: heiko.Piece, window: heiko.Window, children: heiko.RootChildren): heiko.Piece
     local inbox = window.state.inbox_list
     if view.first_request and inbox and inbox.waiting == 0 and inbox.done == 0 and not inbox.showing_done
@@ -174,4 +206,4 @@ local function wrap(view: View, content: heiko.Piece, window: heiko.Window, chil
     return ui.split(panel, content, size, "right")
 end
 
-return table.freeze({ wrap = wrap, width = width })
+return table.freeze({ wrap = wrap, width = width, apps = apps })

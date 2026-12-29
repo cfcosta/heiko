@@ -45,6 +45,25 @@ fn link(agent: &Agent, app: &App) -> Link {
         .param("app", app.target.app.as_str())
 }
 
+fn window_key(agent: &Agent, app: &App) -> String {
+    digest((agent.id, &app.target.app, app.installation))
+}
+
+/// Inbox shortcuts and in-app tabs share one selection. A shortcut must
+/// never replace the session holding a pending submission or export.
+pub(super) fn open_tab(
+    host: &mut dyn ClientActionHost,
+    agent: &Agent,
+    app: &App,
+    page: &Page,
+) {
+    let key = window_key(agent, app);
+    let mut session: Session = host.local_ui(NAME, &key);
+    session.handle_with_context(&Event::Select(&page.title), &mut Effect::None);
+    host.save_local_ui(NAME, &key, &session);
+    host.navigate_plugin(NAME, PAGE, link(agent, app).params);
+}
+
 pub(super) fn entries(agent: &Agent) -> Vec<NavEntry> {
     agent
         .apps
@@ -98,7 +117,7 @@ impl<'a> Open<'a> {
         let agent = catalog.get::<Overview>().owner(owner)?;
         let id = params.get("app")?;
         let app = agent.apps.iter().find(|a| a.target.app.as_str() == id)?;
-        let key = digest((owner, id, app.installation));
+        let key = window_key(agent, app);
         let session: Session = host.local_ui(NAME, &key);
         let pages = app.view.pages();
         let selected = pages

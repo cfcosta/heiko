@@ -6,7 +6,7 @@ local ui = require("ui")
 
 local version = "0199b283-f06a-722b-8c75-476700ee0200"
 local target = { app = "book", version = version }
-local function publish(app, title, installation, chat, body)
+local function publish(app, title, installation, chat, body, extra_page)
 	local agent = {
 		id = f.actor("beta"),
 		name = "Milo",
@@ -51,6 +51,11 @@ local function publish(app, title, installation, chat, body)
 			},
 		},
 	}
+	if not title then
+		agent.apps = f.empty
+	elseif extra_page then
+		table.insert(agent.apps[1].view.pages, extra_page)
+	end
 	app:host_update(f.catalog({
 		owners = f.owners({
             {id=f.scope("beta"),name=agent.name},
@@ -76,6 +81,41 @@ local function send(app, button)
 end
 
 for _, mode in { "desktop", "phone" } do
+	t.screen("client_agent_apps " .. mode .. " Inbox opens a published app and its added tab", function(app)
+		app:desktop()
+		app:open("client-inbox")
+		publish(app, nil)
+		app:click("Milo")
+		app[mode](app)
+		app:take_events()
+		app:click("team-message")
+		app:type("Build an address book")
+		local sent = send(app, "Send")
+		t.equal(sent.action, { act = "say", agent = f.actor("beta"), text = "Build an address book" })
+		finish(app, sent)
+		ui.assert_button_absent(app, "Open Address book · Contacts")
+		publish(app, "Address book", nil, "milo-chat")
+		ui.assert_default_root(app)
+		app:assert_layout_clean()
+		ui.click_button(app, "Open Address book · Contacts")
+		app:assert_text("Orbit")
+		ui.click_button(app, "Inbox")
+		ui.click_button(app, "Done")
+		ui.assert_button_absent(app, "Open Address book · Contacts")
+		ui.click_button(app, "Waiting")
+		local previous = assert(ui.button_id(app, "Open Address book · New contact"))
+		publish(app, "Address book", "0199b283-f06a-722b-8c75-476700ee0220", "milo-chat", nil, {
+			title = "Pipeline", body = { piece = "heading", text = "Active deals" },
+		})
+		ui.assert_not_hittable(app, previous, "previous installation shortcut was retired")
+		ui.click_button(app, "Open Address book · Pipeline")
+		app:assert_text("Active deals")
+		t.equal(app:active_owner(), f.scope("beta"))
+		ui.click_button(app, "Contacts")
+		app:assert_text("Orbit")
+		t.equal(ui.pick(app:take_events(), "PluginAct"), {})
+	end)
+
 	t.screen("client_agent_apps " .. mode .. " keeps record details together and dispatches in view order", function(app)
 		app:desktop()
 		app:open("client-inbox")

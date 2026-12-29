@@ -5,6 +5,7 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 local direnv_contributions = require("./direnv-contributions")
 local agents_notices = require("./agents-notices")
+local team = require("./agent-team")
 
 local function render_preview(
 	preview: heiko.InboxPreview,
@@ -174,12 +175,20 @@ local function render(inbox_view: heiko.InboxList, window: heiko.Window, nav: he
 	if #inbox_view.rows > 0 and plugins then
 		body = ui.with_footer(body, plugins)
 	end
+	-- Keep waiting items, notices and selected previews in place. Use
+	-- the free pane for direct links to the agent’s published work.
+	local apps = if show_pending and not preview_view and state.agent_team
+		then team.apps(state.agent_team, compact or window.viewport.width < 1280)
+		else nil
+	if apps and #inbox_view.rows == 0 and not top_banners and not plugins then
+		return ui.with_header(header, apps)
+	end
 	local list = ui.with_header(header, body)
 	if compact then
 		return list
 	end
 	local preview = if preview_view then render_preview(preview_view, false, window.viewport.width < 960, children) else nil
-	return ui.split(list, preview or ui.text(if #inbox_view.rows > 0 then "Select an item to preview." else ""), if window.viewport.width >= 1100 then 320 else 256)
+	return ui.split(list, preview or apps or ui.text(if #inbox_view.rows > 0 then "Select an item to preview." else ""), if window.viewport.width >= 1100 then 320 else 256)
 end
 
 return table.freeze({render = render})
