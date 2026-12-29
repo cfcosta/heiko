@@ -7,6 +7,7 @@ local kit = require("./ui-kit")
 type Piece = { piece: "stack" | "row" | "card", children: { Piece } }
 	| { piece: "heading" | "text" | "mono", text: string }
 	| { piece: "badge", text: string, hot: boolean }
+	| { piece: "table", head: { string }, rows: { { Piece } } }
 	| { piece: "input", id: string }
 	| { piece: "button", label: string, kind: "primary" | "plain" | "ghost" }
 
@@ -45,6 +46,24 @@ local function render(
 			return kit.mono(node.text)
 		elseif node.piece == "badge" then
 			return ui.badge(node.text, node.hot)
+		elseif node.piece == "table" then
+			local cards: { heiko.Piece } = {}
+			local rows: { { string | heiko.Piece } } = {}
+			local narrow = compact or window.viewport.width - 300 < 125 * #node.head
+			for _, cells in node.rows do
+				local row: { string | heiko.Piece } = {}
+				local fields: { heiko.Piece } = {}
+				for column, cell in cells do
+					local piece = draw(cell)
+					if narrow then
+						table.insert(fields, kit.between({ kit.caption(node.head[column]), piece }, "small", "center"))
+					else
+						table.insert(row, piece)
+					end
+				end
+				if narrow then table.insert(cards, kit.card(fields, "small")) else table.insert(rows, row) end
+			end
+			return if narrow then kit.stack(cards, "small") else kit.table(node.head, rows)
 		elseif node.piece == "input" then
 			return assert(children["native/app-field-" .. node.id])
 		elseif node.piece == "button" then
@@ -58,7 +77,11 @@ local function render(
 		end
 		local pieces: { heiko.Piece } = {}
 		for _, child in node.children do
-			table.insert(pieces, draw(child))
+			local item = draw(child)
+			if node.piece == "row" and not compact and (child.piece == "stack" or child.piece == "card") then
+				item = ui.style(item, { grow = true })
+			end
+			table.insert(pieces, item)
 		end
 		if node.piece == "card" then
 			return kit.card(pieces, "small")

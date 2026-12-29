@@ -25,7 +25,14 @@ local function publish(app, title, installation)
 				view = {
 					title = title,
 					pages = {
-						{ title = "Contacts", body = { piece = "text", text = "No customers yet" } },
+						{ title = "Contacts", body = {
+							piece = "table",
+							head = { "Company", "Contact", "Details" },
+							rows = {
+								{ {piece="text",text="Orbit"}, {piece="text",text="Ana"}, {piece="button",label="Open Orbit",action="edit",args={id=4}} },
+								{ {piece="text",text="Layers"}, {piece="text",text="Leo"}, {piece="button",label="Open Layers",action="edit",args={id=7}} },
+							},
+						} },
 						{ title = "New contact", body = {
 							piece = "card",
 							children = {
@@ -74,8 +81,13 @@ for _, mode in { "desktop", "phone" } do
 		end
 		app:click("Address book")
 		ui.assert_default_root(app)
-		t.equal(ui.has_text(app, "No customers yet"), true)
+		t.equal(ui.has_text(app, "Orbit"), true)
 		app:assert_layout_clean()
+		app:take_events()
+		local row = send(app, "Open Layers")
+		t.equal(row.action.submit.button, 2)
+		t.equal(row.action.submit.page, 1)
+		finish(app, row)
 		app:click("New contact")
 		app:click("app-field-name")
 		app:key("ctrl+a")
@@ -107,7 +119,7 @@ for _, mode in { "desktop", "phone" } do
 		t.equal(restore.action, { act = "revert_app", agent = f.actor("beta"), target = target })
 		finish(app, restore)
 		publish(app, "People", "0199b283-f06a-722b-8c75-476700ee0220")
-		t.equal(ui.has_text(app, "No customers yet"), true)
+		t.equal(ui.has_text(app, "Orbit"), true)
 		app:click("New contact")
 		app:click("app-field-name")
 		app:key("ctrl+a")

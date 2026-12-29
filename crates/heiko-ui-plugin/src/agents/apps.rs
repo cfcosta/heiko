@@ -133,6 +133,10 @@ pub enum Piece {
     Card {
         children: Vec<Self>,
     },
+    Table {
+        head: Vec<Label>,
+        rows: Vec<Vec<Self>>,
+    },
     Text {
         text: String,
     },
@@ -218,6 +222,14 @@ impl TryFrom<Layout> for View {
                     return Err("App view is too large or nested too deeply");
                 }
                 remaining -= 1;
+                if let Piece::Table { head, rows } = piece
+                    && (!(1..=8).contains(&head.len())
+                        || rows.iter().any(|row| row.len() != head.len()))
+                {
+                    return Err(
+                        "Use 1 to 8 named columns with one cell per column",
+                    );
+                }
                 if let Piece::Input(Field { id, .. }) = piece {
                     if !inputs.insert(id.as_str()) {
                         return Err("Duplicate input on this page");
@@ -252,13 +264,17 @@ impl Page {
         let mut stack = vec![(1, &self.body)];
         std::iter::from_fn(move || {
             let (depth, node) = stack.pop()?;
-            if let Piece::Row { children }
-            | Piece::Stack { children }
-            | Piece::Card { children } = node
-            {
-                stack.extend(
-                    children.iter().rev().map(|piece| (depth + 1, piece)),
-                );
+            let child = |piece| (depth + 1, piece);
+            match node {
+                Piece::Row { children }
+                | Piece::Stack { children }
+                | Piece::Card { children } => {
+                    stack.extend(children.iter().rev().map(child))
+                }
+                Piece::Table { rows, .. } => {
+                    stack.extend(rows.iter().flatten().rev().map(child))
+                }
+                _ => (),
             }
             Some((depth, node))
         })
@@ -312,6 +328,12 @@ mod tests {
         assert_eq!(page.buttons().next(), Some(("save", &json!({"id":"a"}))));
         for bad in [
             layout(json!([field, field])),
+            layout(
+                json!([{"piece":"table","head":["Who","When"],"rows":[[save]]}]),
+            ),
+            layout(
+                json!([{"piece":"table","head":["Who"],"rows":[[field],[field]]}]),
+            ),
             layout(json!([{"piece":"input","id":"x","submit":"agents_pause"}])),
             layout(
                 json!([{"piece":"link","page":"settings","plugin":"outside"}]),
