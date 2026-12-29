@@ -23,7 +23,7 @@ use super::{
 };
 use crate::{
     RuneShellState,
-    state::{ResolvedInboxItem, WaitingInboxRun},
+    state::{PluginInbox, ResolvedInboxItem, WaitingInboxRun},
 };
 
 #[derive(PartialEq)]
@@ -53,7 +53,7 @@ pub(super) struct PluginRows {
     pub(super) scope: ScreenScope,
     pub(super) has_run_rows: bool,
     pub(super) compact: bool,
-    pub(super) plugin_rows: Vec<(&'static str, InboxItem)>,
+    pub(super) plugins: PluginInbox,
 }
 
 impl InboxPage {
@@ -91,10 +91,10 @@ impl InboxPage {
                 ))
             })?;
         let owner = scope.owner;
-        let plugins = state.plugin_inbox_items();
-        let resolved = state.done_inbox_entries_with(&plugins);
+        let plugins = state.plugin_inbox();
+        let resolved = state.done_inbox_entries_with(&plugins.items);
         let wait = state.waiting_inbox_runs();
-        let visible_plugins = plugins.len();
+        let visible_plugins = plugins.items.len();
 
         let target = if compact && item.is_none() {
             None
@@ -108,6 +108,7 @@ impl InboxPage {
         } else {
             match &item {
                 Some(InboxSelection::Notice { provider, id }) => plugins
+                    .items
                     .iter()
                     .find(|(by, i)| by == provider && &i.id == id)
                     .map(|(provider, item)| Target::Plugin {
@@ -191,7 +192,7 @@ impl InboxPage {
             scope: scope.clone(),
             compact,
             has_run_rows: !wait.is_empty(),
-            plugin_rows: plugins,
+            plugins,
         });
         let preview = target.map(|target| InboxPreview { scope, target });
         Some(Self {

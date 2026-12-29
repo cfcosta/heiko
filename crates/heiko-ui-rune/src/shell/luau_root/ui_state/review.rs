@@ -88,14 +88,15 @@ fn review_label(review: Review) -> &'static str {
     }
 }
 
+pub(crate) fn can_start_review(run: &RunView) -> bool {
+    run.checkout.is_some() && !run.status.is_live() && run.ending.is_none()
+}
+
 pub(in crate::shell::luau_root) fn offers_review(
     run: &RunView,
     review: Option<&ChangeReview>,
 ) -> bool {
-    review.is_some()
-        || (run.checkout.is_some()
-            && !run.status.is_live()
-            && run.ending.is_none())
+    review.is_some() || can_start_review(run)
 }
 
 pub(in crate::shell::luau_root) fn review_chrome(

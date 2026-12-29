@@ -55,6 +55,7 @@ use crate::{
         secret_slot,
         tracker::issue_prompt,
         ui_dispatch::{agents, issues},
+        ui_state::review::can_start_review,
     },
 };
 
@@ -171,6 +172,12 @@ pub(crate) enum ShipRequest {
     Updating { id: DraftId, revision: String },
     Merging,
     Failed(String),
+}
+
+#[derive(PartialEq)]
+pub(crate) struct PluginInbox {
+    pub items: Vec<(&'static str, heiko_ui_plugin::points::InboxItem)>,
+    pub reviews: HashSet<InboxSelection>,
 }
 
 #[derive(Default)]
@@ -1578,19 +1585,44 @@ impl RuneShellState {
     pub(crate) fn plugin_inbox_items(
         &self,
     ) -> Vec<(&'static str, heiko_ui_plugin::points::InboxItem)> {
+        self.plugin_inbox().items
+    }
+
+    pub(crate) fn plugin_inbox(&self) -> PluginInbox {
         let at = self.active_owner();
         use heiko_ui_plugin::points::{INBOX, ISSUES};
         let mut items = crate::plugins::contributions_by(self, INBOX, &at);
+        let mut reviews = HashSet::new();
         if let Some((plugin, book)) =
             crate::plugins::contributions_by(self, ISSUES, &at)
                 .into_iter()
                 .next()
         {
-            items.extend(
-                book.moves
-                    .into_iter()
-                    .map(|proposal| (plugin, proposal.into())),
-            );
+            self.with_workspace(|ws| {
+                for proposal in book.moves {
+                    // A chat can propose a move too. Only the issue's
+                    // own checkout can offer a shortcut to review.
+                    let run =
+                        proposal.run.as_ref().and_then(|id| ws.owned_run(id));
+                    let review = at.agent().is_some()
+                        && proposal.to == "in_review"
+                        && run.is_some_and(|run| {
+                            run.issue.as_ref() == Some(&proposal.issue)
+                                && can_start_review(run)
+                                && book.issues.iter().any(|head| {
+                                    head.id == proposal.issue
+                                        && head.runs.contains(&run.id)
+                                })
+                        });
+                    let item =
+                        heiko_ui_plugin::points::InboxItem::from(proposal);
+                    if review {
+                        reviews
+                            .insert(InboxSelection::notice(plugin, &item.id));
+                    }
+                    items.push((plugin, item));
+                }
+            });
         }
 
         // A provider and id must identify one answer. A collision retires
@@ -1602,7 +1634,7 @@ impl RuneShellState {
                 ambiguous.extend([index, previous]);
             }
         }
-        self.with_workspace(|ws| {
+        let items = self.with_workspace(|ws| {
             items
                 .into_iter()
                 .enumerate()
@@ -1621,7 +1653,8 @@ impl RuneShellState {
                     Some((provider, item))
                 })
                 .collect()
-        })
+        });
+        PluginInbox { items, reviews }
     }
 
     /// Records a resolved Inbox item (e.g. after clicking a plugin approval)

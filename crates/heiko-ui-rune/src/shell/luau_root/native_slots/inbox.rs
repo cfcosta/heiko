@@ -17,7 +17,10 @@ use heiko_ui_kit_rune::{
     },
 };
 use heiko_ui_plugin::points::InboxItem as PluginItem;
-use heiko_ui_state::view::{Item, ToolCard, ToolState};
+use heiko_ui_state::{
+    route::Route,
+    view::{Item, ToolCard, ToolState},
+};
 use rune::{El, ScrollSpec, col, el, row, text};
 
 use crate::{
@@ -25,7 +28,6 @@ use crate::{
     format::{format_retry_label, format_stop_notice},
     shell::luau_root::{
         ContentFrame,
-        ScreenScope,
         inbox::{
             InboxPreview,
             PluginRows,
@@ -56,8 +58,8 @@ impl PluginRows {
             .radius(radius::BOX)
             .clip_rounded(radius::BOX)
             .scroll(Default::default())
-            .children(self.plugin_rows.iter().map(|(owner, item)| {
-                inbox_plugin_row(owner, item, &self.scope, installation, theme)
+            .children(self.plugins.items.iter().map(|(owner, item)| {
+                inbox_plugin_row(owner, item, self, installation, theme)
             }));
         if self.has_run_rows {
             group = group.max_h(if self.compact { 192.0 } else { 260.0 });
@@ -122,30 +124,36 @@ impl InboxPreview {
 fn inbox_plugin_row(
     plugin: &'static str,
     pitem: &PluginItem,
-    scope: &ScreenScope,
+    rows: &PluginRows,
     installation: u64,
     t: &Theme,
 ) -> El {
     let key = format!("inbox-plugin-{plugin}-{}", pitem.id);
+    let scope = &rows.scope;
     let current = {
         let scope = scope.clone();
         let id = pitem.id.clone();
         let run = pitem.run.clone();
+        let issue = pitem.issue.clone();
         move |state: &RuneShellState| {
             if !scope.accepts(state, installation) {
                 return None;
             }
-            state
-                .plugin_inbox_items()
-                .into_iter()
-                .find_map(|(by, item)| {
-                    (by == plugin && item.id == id && item.run == run)
-                        .then_some(item)
-                })
+            let inbox = state.plugin_inbox();
+            let review =
+                inbox.reviews.contains(&InboxSelection::notice(plugin, &id));
+            inbox.items.into_iter().find_map(|(by, item)| {
+                (by == plugin
+                    && item.id == id
+                    && item.run == run
+                    && item.issue == issue)
+                    .then_some((item, review))
+            })
         }
     };
     let resolve = current.clone();
     let selected = InboxSelection::notice(plugin, &pitem.id);
+    let review = rows.plugins.reviews.contains(&selected);
     let label = pieces::btn(&pitem.title, BtnKind::Ghost, BtnSize::Small, t)
         .key(format!("inbox-plugin-preview-{plugin}-{}", pitem.id))
         .on_press(move |state: &mut RuneShellState| {
@@ -188,10 +196,24 @@ fn inbox_plugin_row(
                 .key(format!("inbox-plugin-act-{id}"))
                 .focusable(true)
                 .on_press(move |state: &mut RuneShellState| {
-                    if let Some(item) = resolve(state) {
+                    if let Some((item, _)) = resolve(state) {
                         apply_choice(state, plugin, &item, &id);
                     }
                 }),
+            );
+        }
+        if review {
+            btns = btns.child(
+                pieces::btn("Review", BtnKind::Secondary, BtnSize::Small, t)
+                    .key(format!("inbox-review-{plugin}-{}", pitem.id))
+                    .focusable(true)
+                    .on_press(move |state: &mut RuneShellState| {
+                        if let Some((item, true)) = current(state)
+                            && let Some(run) = item.run
+                        {
+                            state.navigate_workspace(Route::PullRequest(run));
+                        }
+                    }),
             );
         }
         card = card.child(btns);
