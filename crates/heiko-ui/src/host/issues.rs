@@ -223,11 +223,12 @@ impl Host {
     /// checkout. A different repository needs a separate local issue.
     pub(super) async fn issue_change(
         &self,
-        agent: AgentId,
+        actor: heiko_ui_plugin::agents::Actor,
         inbox: RunId,
         change: StartChange,
     ) -> anyhow::Result<conversations::Opened> {
         use conversations::Opened;
+        let agent = actor.id;
         let control = self.change_source(agent, &inbox).await?;
         let StartChange { issue, repository } = change;
         let owner = agent.scope();
@@ -270,10 +271,15 @@ impl Host {
             .ok_or_else(|| {
                 anyhow::anyhow!("Choose a repository granted in Agent settings")
             })?;
-        let target = entering::Target::agent(self.identity(agent)?, Some(repo));
+        let target = entering::Target::agent(
+            self.identity(agent)?,
+            Some(repo),
+            actor.via,
+        );
         let issue = assignment.id.clone();
         let opening = target.reserve(Some(assignment));
         let watch = heiko_ui_plugin::agents::work::Checkout {
+            via: actor.via,
             run: opening.session.id().clone(),
             issue,
             repository: repository.clone(),

@@ -709,6 +709,7 @@ fn a_stored_receipt_can_clear_the_inbox_while_turns_are_blocked() {
 
 fn checkout(run: &str) -> Checkout {
     Checkout {
+        via: None,
         run: heiko_agent::tool::RunId(run.into()),
         issue: format!("is-{run}").try_into().unwrap(),
         repository: heiko_ui_plugin::RepoId("repo-a".into()),
@@ -722,7 +723,9 @@ fn checkout_results_survive_restart_and_reach_the_inbox_once_after_resume() {
     let mut f = Fixture::with(COMMAND_ONLY);
     let agent = f.id();
     let control = f.agents.downgrade();
-    let a = checkout("a");
+    let mut a = checkout("a");
+    let hop = heiko_ui_plugin::agents::Hop::LIMIT.try_into().unwrap();
+    a.via = Some(hop);
     let b = checkout("b");
     let missing = checkout("missing");
     for work in [&a, &a, &b, &missing] {
@@ -765,6 +768,8 @@ fn checkout_results_survive_restart_and_reach_the_inbox_once_after_resume() {
     assert_eq!(f.agent().queued, 0);
     let turns = f.turns();
     assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].actor.via, Some(hop));
+    assert!(turns[0].actor.forward().is_err());
     let message = Message::parse(&turns[0].input.text).unwrap();
     assert_eq!(message.events.len(), 2);
     for (event, (run, result)) in message.events.iter().zip([

@@ -526,7 +526,7 @@ impl Agents {
                     if let Some(result) = result {
                         kept.enqueue(Event {
                             trigger: "change".into(),
-                            kind: Kind::Change,
+                            kind: Kind::Change(work.via),
                             id: format!("change:{}", work.run.0),
                             at: now,
                             data: json!({

@@ -87,6 +87,7 @@ fn an_inbox_can_start_exactly_one_change_for_a_ready_issue() {
         drop(channels);
         host.detach();
         let work = Checkout {
+            via: None,
             run: change.id.clone(),
             issue: issue.id.try_into().unwrap(),
             repository: repo.id.clone(),

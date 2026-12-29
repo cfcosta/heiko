@@ -25,18 +25,17 @@ use serde_json::Value;
 use crate::{AgentName, registry::HostFuture};
 
 /// Only a registered Inbox can receive an event from another agent or
-/// request a checkout. Direct chats and checkouts have no delivery hop.
+/// request a checkout. The checkout inherits the request’s peer depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AgentSession {
-    Direct(AgentId),
+    Work(Actor),
     Inbox(Actor),
 }
 
 impl AgentSession {
     pub fn actor(self) -> Actor {
         match self {
-            Self::Direct(id) => Actor::direct(id),
-            Self::Inbox(actor) => actor,
+            Self::Work(actor) | Self::Inbox(actor) => actor,
         }
     }
 }
@@ -55,6 +54,17 @@ pub enum SessionOwner {
 }
 
 impl SessionOwner {
+    pub fn work(profile: Identity, via: Option<Hop>) -> Self {
+        Self::Agent {
+            session: AgentSession::Work(Actor {
+                id: profile.id,
+                via,
+            }),
+            name: profile.name,
+            purpose: profile.purpose,
+        }
+    }
+
     pub fn id(&self) -> crate::OwnerId {
         match self {
             Self::Personal => crate::OwnerId::Personal,
@@ -88,11 +98,7 @@ impl SessionOwner {
 
 impl From<Identity> for SessionOwner {
     fn from(profile: Identity) -> Self {
-        Self::Agent {
-            session: AgentSession::Direct(profile.id),
-            name: profile.name,
-            purpose: profile.purpose,
-        }
+        Self::work(profile, None)
     }
 }
 

@@ -62,7 +62,7 @@ pub(super) enum Opening {
         issue: Option<IssueId>,
     },
     Change {
-        agent: AgentId,
+        actor: heiko_ui_plugin::agents::Actor,
         inbox: RunId,
         change: StartChange,
     },
@@ -90,10 +90,10 @@ impl Opening {
                 Ok(Opened::Started(Box::new(view), text))
             }
             Self::Change {
-                agent,
+                actor,
                 inbox,
                 change,
-            } => host.issue_change(agent, inbox, change).await,
+            } => host.issue_change(actor, inbox, change).await,
         }
     }
 }
@@ -244,13 +244,13 @@ impl Conversations for HostConversations {
 
     fn agent_change(
         &self,
-        agent: AgentId,
+        actor: heiko_ui_plugin::agents::Actor,
         inbox: RunId,
         change: StartChange,
     ) -> HostFuture<'_, anyhow::Result<RunId>> {
         self.ask(move |done| Ask::Start {
             opening: Opening::Change {
-                agent,
+                actor,
                 inbox,
                 change,
             },

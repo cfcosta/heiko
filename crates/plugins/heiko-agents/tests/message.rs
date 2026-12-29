@@ -11,7 +11,7 @@ pub const KINDS: [Kind; 10] = [
     Kind::Version,
     Kind::Answer,
     Kind::Scheduled,
-    Kind::Change,
+    Kind::Change(None),
 ];
 
 /// Read the text sent to the model independently of the host renderer.

@@ -83,9 +83,13 @@ impl Target {
         }
     }
 
-    pub(super) fn agent(profile: Identity, checkout: Option<Listed>) -> Self {
+    pub(super) fn agent(
+        profile: Identity,
+        checkout: Option<Listed>,
+        via: Option<heiko_ui_plugin::agents::Hop>,
+    ) -> Self {
         Self {
-            owner: profile.into(),
+            owner: SessionOwner::work(profile, via),
             work: Work::Direct(checkout),
         }
     }

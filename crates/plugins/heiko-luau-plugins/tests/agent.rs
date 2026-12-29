@@ -70,7 +70,7 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
     };
     for (owner, context, checkout) in [
         (SessionOwner::Personal, false, false),
-        (named(AgentSession::Direct(id)), true, false),
+        (named(AgentSession::Work(Actor::direct(id))), true, false),
         (named(AgentSession::Inbox(Actor::direct(id))), true, true),
     ] {
         let active = loaded

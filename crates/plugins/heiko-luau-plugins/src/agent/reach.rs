@@ -10,7 +10,7 @@ use heiko_agent::{
 use heiko_ai::message::{Message, Usage};
 use heiko_decide::Decider;
 use heiko_luau::{ToolCall as ScriptCall, ToolReply};
-use heiko_ui_plugin::{Conversations, agents::AgentId};
+use heiko_ui_plugin::{Conversations, agents::Actor};
 use serde_json::{Value, json};
 
 use super::{Dispatch, mailbox::Asks};
@@ -26,7 +26,7 @@ pub(super) struct ToolReach {
 }
 
 impl ToolReach {
-    fn inbox(&self) -> Result<(AgentId, &dyn Conversations), String> {
+    fn inbox(&self) -> Result<(Actor, &dyn Conversations), String> {
         let actor = self
             .run
             .place
@@ -38,7 +38,7 @@ impl ToolReach {
             .as_ref()
             .and_then(|dispatch| dispatch.chats.as_deref())
             .ok_or("Checkout work is unavailable")?;
-        Ok((actor.id, chats))
+        Ok((*actor, chats))
     }
 }
 
@@ -52,10 +52,10 @@ impl Reach for ToolReach {
         }
         match call.name.as_str() {
             "agents_repositories" => {
-                let (agent, chats) = self.inbox()?;
+                let (actor, chats) = self.inbox()?;
                 crate::agents_bridge::repositories(&call.args)?;
                 let repositories = chats
-                    .agent_repositories(agent, self.ctx.run.clone())
+                    .agent_repositories(actor.id, self.ctx.run.clone())
                     .await
                     .map_err(|error| format!("{error:#}"))?;
                 return Ok(ToolReply::success(
@@ -63,10 +63,10 @@ impl Reach for ToolReach {
                 ));
             }
             "agents_change" => {
-                let (agent, chats) = self.inbox()?;
+                let (actor, chats) = self.inbox()?;
                 let change = crate::agents_bridge::change(call.args)?;
                 let run = chats
-                    .agent_change(agent, self.ctx.run.clone(), change.clone())
+                    .agent_change(actor, self.ctx.run.clone(), change.clone())
                     .await
                     .map_err(|error| format!("{error:#}"))?;
                 return Ok(ToolReply::success(json!({

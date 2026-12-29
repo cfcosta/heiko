@@ -504,7 +504,7 @@ pub trait Conversations: Send + Sync {
 
     fn agent_change(
         &self,
-        _agent: crate::agents::AgentId,
+        _actor: crate::agents::Actor,
         _inbox: RunId,
         _change: crate::agents::work::StartChange,
     ) -> crate::registry::HostFuture<'_, anyhow::Result<RunId>> {

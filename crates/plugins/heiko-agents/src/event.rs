@@ -42,7 +42,7 @@ pub enum Kind {
     /// What it scheduled for itself from its conversation came due.
     Scheduled,
     /// A checkout started from this Inbox reached a terminal state.
-    Change,
+    Change(Option<Hop>),
 }
 
 impl Kind {
@@ -57,7 +57,7 @@ impl Kind {
             Kind::Version => "version",
             Kind::Answer => "answer",
             Kind::Scheduled => "scheduled",
-            Kind::Change => "change",
+            Kind::Change(_) => "change",
         }
     }
 }
@@ -127,6 +127,7 @@ impl Batch {
             .events()
             .filter_map(|event| match event.kind {
                 Kind::Message(hop) => Some(hop),
+                Kind::Change(via) => via,
                 _ => None,
             })
             .max();

@@ -25,6 +25,8 @@ pub struct StartChange {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Checkout {
+    /// Result delivery stays in the requesting turn's peer chain.
+    pub via: Option<super::Hop>,
     pub run: heiko_agent::tool::RunId,
     pub issue: IssueId,
     pub repository: RepoId,

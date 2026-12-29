@@ -513,11 +513,11 @@ return heiko.plugin({
 #[test]
 fn a_run_sees_its_owner_and_optional_checkout() {
     let home = tempfile::tempdir().unwrap();
-    use heiko_ui_plugin::agents::{AgentSession, SessionOwner};
+    use heiko_ui_plugin::agents::{Actor, AgentSession, SessionOwner};
     let owner = SessionOwner::Agent {
-        session: AgentSession::Direct(
+        session: AgentSession::Work(Actor::direct(
             ALPHA.strip_prefix("agent-").unwrap().parse().unwrap(),
-        ),
+        )),
         name: "acme".to_owned().try_into().unwrap(),
         purpose: "Document changes".to_owned().try_into().unwrap(),
     };

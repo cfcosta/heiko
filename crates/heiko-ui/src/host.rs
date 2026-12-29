@@ -1040,7 +1040,7 @@ impl Host {
     ) -> anyhow::Result<entering::Target> {
         Ok(match owner {
             OwnerId::Agent(id) => {
-                entering::Target::agent(self.identity(id)?, checkout)
+                entering::Target::agent(self.identity(id)?, checkout, None)
             }
             OwnerId::Personal => entering::Target::personal(checkout),
         })

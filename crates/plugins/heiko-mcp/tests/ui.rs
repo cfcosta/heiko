@@ -591,7 +591,9 @@ fn an_agent_session_needs_only_its_grants_to_discover_servers() {
     let agent = AgentId::allocate();
     let run = |servers| heiko_ui_plugin::RunCtx {
         owner: heiko_ui_plugin::agents::SessionOwner::Agent {
-            session: heiko_ui_plugin::agents::AgentSession::Direct(agent),
+            session: heiko_ui_plugin::agents::AgentSession::Work(
+                heiko_ui_plugin::agents::Actor::direct(agent),
+            ),
             name: "agent".to_owned().try_into().unwrap(),
             purpose: "Review".to_owned().try_into().unwrap(),
         },
