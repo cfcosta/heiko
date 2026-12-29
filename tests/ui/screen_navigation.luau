@@ -20,32 +20,6 @@ local function click_rail_button(app, label)
 	return btn
 end
 
-local function rail_run_buttons(app)
-	local skip = {
-		["Personal"] = true, ["docbert"] = true, ["homelab"] = true,
-		["New run"] = true, ["Inbox"] = true,
-		["Issues"] = true, ["Workspace"] = true, ["Repositories"] = true,
-		["Plugins"] = true, ["History"] = true, ["Phones"] = true,
-		["Models and accounts"] = true, ["Search"] = true, ["Active work"] = true,
-		["MCP servers"] = true, ["Agents"] = true, ["Memory"] = true,
-		["Constitution"] = true, ["Suggested"] = true, ["Decide"] = true,
-		["Direnv"] = true, ["heiko-agent (Off)"] = true,
-	}
-	local out = {}
-	for _, el in ipairs(app:elements()) do
-		if el.kind == "button"
-			and el.x < 244
-			and not skip[el.text]
-			and string.sub(el.text, 1, 14) ~= "Collapse runs "
-			and string.sub(el.text, 1, 12) ~= "Expand runs "
-			and string.sub(el.text, 1, 6) ~= "Inbox "
-		then
-			table.insert(out, el)
-		end
-	end
-	return out
-end
-
 t.screen("desktop sidebar navigates cleanly across every core route", function(app)
 	app:resize(1440, 1400)
 	app:open("inbox")
@@ -165,24 +139,6 @@ t.screen("phone navigation uses drawer, bottom tabs, and back button", function(
 	app:assert_layout_clean()
 end)
 
-t.screen("selecting runs on the sidebar navigates between runs", function(app)
-	app:resize(1440, 1400)
-	app:open("inbox")
-
-	local nav_runs = rail_run_buttons(app)
-	t.equal(#nav_runs >= 2, true, "sidebar lists at least two runs")
-
-	app:click(nav_runs[1].id)
-	local first_route = app:route()
-	t.equal(string.sub(first_route, 1, 10), 'Run(RunId(', "clicking first sidebar run navigates to it")
-	app:assert_layout_clean()
-
-	app:click(nav_runs[2].id)
-	local second_route = app:route()
-	t.equal(string.sub(second_route, 1, 10), 'Run(RunId(', "clicking second sidebar run switches to it")
-	t.equal(second_route ~= first_route, true, "clicking second sidebar run navigates to a different run")
-	app:assert_layout_clean()
-end)
 
 t.screen("sidebar renders Issues exactly once and Phones opens desktop heiko-phones page", function(app)
 	app:resize(1440, 1400)
@@ -203,7 +159,7 @@ t.screen("sidebar renders Issues exactly once and Phones opens desktop heiko-pho
 	app:assert_layout_clean()
 end)
 
-t.screen("independent runs have equal indentation in the sidebar", function(app)
+t.screen("independent sidebar runs open their own conversations", function(app)
 	app:fresh()
 	app:seed_catalog({
 		signed_in = true,
@@ -240,6 +196,11 @@ t.screen("independent runs have equal indentation in the sidebar", function(app)
 	local issue = rail_button(app, "Test local issue creation")
 	t.equal(orig ~= nil and issue ~= nil, true, "both independent runs render in sidebar")
 	t.equal(orig.x, issue.x, "unrelated runs in same owner share the same x (not nested as parent/child)")
+    for _, run in {{orig.text,"run-orig"},{issue.text,"run-issue"}} do
+        click_rail_button(app,run[1])
+        t.equal(app:route(),'Run(RunId("'..run[2]..'"))')
+        app:assert_layout_clean()
+    end
 end)
 
 t.screen("history rows navigate to the clicked run", function(app)

@@ -9,9 +9,10 @@ local function render(window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
 	local state = (window :: any).state
 	local list = assert(state and state.phone_list)
 	local runs = list.kind == "runs"
-	local title = kit.heading(if runs then "Runs" else "More")
+	local phone = state.phone_navigation ~= nil
+    local title = kit.heading(if runs then (if phone then "Runs" else "Conversations") else (if phone then "More" else "Tools and settings"))
 	if list.page.count == 0 then
-		return ui.stack({title, ui.text("No runs in this workspace")})
+		return ui.stack({title, ui.text(if runs then "No conversations yet" else "No tools available")})
 	end
 	local key = if runs then "phone-runs" else "phone-more"
 	return ui.with_header(title, sidebar.rows(list.page, window.virtual_lists[key], key, 48))

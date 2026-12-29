@@ -472,11 +472,7 @@
   "commands": [],
   "jobs": [],
   "pages": ["board"],
-  "owner_nav": {
-    "label": "Issues",
-    "page": "board",
-    "icon": "list"
-  },
+  "owner_nav": null,
   "picker_auto": null,
   "continues": null,
   "listed_commands": false

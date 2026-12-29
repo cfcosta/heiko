@@ -4,14 +4,10 @@
 
 use heiko_agent::tool::RunId;
 use heiko_ui_client::bridge::NavCommand as NavDispatch;
-use heiko_ui_plugin::{
-    luau::Act,
-    points::{self, AtApp},
-    title::TitlePolicyChoice,
-};
+use heiko_ui_plugin::{luau::Act, points, title::TitlePolicyChoice};
 use heiko_ui_state::{
     pairing::PairStep,
-    route::{IssuesView, Route, Tab as WorkspaceTab},
+    route::{Route, Tab as WorkspaceTab},
 };
 
 use crate::{
@@ -26,7 +22,7 @@ use crate::{
     shell::luau_root::{
         inbox::{InboxPage, InboxPreview},
         phone_layout,
-        ui_state::nav::{address_id, directory_target},
+        ui_state::nav::{SidebarTarget, destination, directory_target},
     },
 };
 
@@ -189,119 +185,32 @@ pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
     }
 }
 
-enum SidebarTarget {
-    Route(Route),
-    Search,
-    Owner(heiko_ui_plugin::OwnerId),
-}
-
-fn apply_sidebar(state: &mut RuneShellState, row_id: &str) {
-    let compact = phone_layout(state);
-    let owner = state.with_workspace(|ws| ws.owner);
-    let Some(target) = resolve_sidebar_target(state, owner, compact, row_id)
-    else {
+fn apply_sidebar(state: &mut RuneShellState, row: &str) {
+    let Some(target) = destination(state, row) else {
         return;
     };
     match target {
         SidebarTarget::Route(route) => {
-            state.apply(ShellAction::Navigate(route));
+            state.apply(ShellAction::Navigate(route))
         }
         SidebarTarget::Search => state.apply(ShellAction::OpenSearch),
         SidebarTarget::Owner(id) => {
-            state.select_owner(id);
+            if let Some((plugin, link)) =
+                contributions_by(state, points::OWNER_APPS, &id)
+                    .into_iter()
+                    .next()
+            {
+                let route = link_to_route(
+                    state,
+                    plugin,
+                    link.to.param("owner", id.to_string()),
+                );
+                state.apply(ShellAction::Navigate(route));
+            } else {
+                state.select_owner(id);
+            }
         }
     }
-}
-
-fn find_plugin_sidebar_target(
-    state: &RuneShellState,
-    prefix: &str,
-    skip_label: &str,
-    row_id: &str,
-    entries: Vec<(&'static str, heiko_ui_plugin::view::NavEntry)>,
-) -> Option<SidebarTarget> {
-    entries.into_iter().find_map(|(plugin, entry)| {
-        if entry.label.eq_ignore_ascii_case(skip_label) {
-            return None;
-        }
-        let target = link_to_route(state, plugin, entry.to);
-        let id = address_id(
-            prefix,
-            (plugin, heiko_ui_client::route::Route::from(&target)),
-        );
-        (id == row_id).then_some(SidebarTarget::Route(target))
-    })
-}
-
-fn resolve_sidebar_target(
-    state: &RuneShellState,
-    owner: heiko_ui_plugin::OwnerId,
-    compact: bool,
-    row_id: &str,
-) -> Option<SidebarTarget> {
-    if let Some(owner_id) = state.with_workspace(|ws| {
-        ws.synced
-            .catalog
-            .owners()
-            .find(|(id, _)| address_id("nav-owner", id) == row_id)
-            .map(|(id, _)| id)
-    }) {
-        return Some(SidebarTarget::Owner(owner_id));
-    }
-    match row_id {
-        "nav-new-run" => return Some(SidebarTarget::Route(Route::NewRun)),
-        "btn-search" => return Some(SidebarTarget::Search),
-        "nav-inbox" => return Some(SidebarTarget::Route(Route::inbox())),
-        "nav-active" => return Some(SidebarTarget::Route(Route::Active)),
-        "nav-plugins" => return Some(SidebarTarget::Route(Route::Plugins)),
-        "nav-history" => return Some(SidebarTarget::Route(Route::History)),
-        "nav-models" => return Some(SidebarTarget::Route(Route::Models)),
-        "nav-pairing" => {
-            return Some(SidebarTarget::Route(crate::shell::phones_route(
-                compact,
-            )));
-        }
-        _ => {}
-    }
-
-    match row_id {
-        "nav-repositories" => {
-            return Some(SidebarTarget::Route(Route::Repositories));
-        }
-        "nav-issues" => {
-            return Some(SidebarTarget::Route(Route::Issues {
-                view: IssuesView::Board,
-                column: None,
-                filters: Default::default(),
-            }));
-        }
-        _ => {}
-    }
-    if let Some(target) = state.with_workspace(|ws| {
-        let run = ws.synced.runs.iter().find(|r| {
-            r.owner == owner && address_id("nav-run", r.id.0.as_ref()) == row_id
-        })?;
-        Some(SidebarTarget::Route(Route::Run(run.id.clone())))
-    }) {
-        return Some(target);
-    }
-    if let Some(target) = find_plugin_sidebar_target(
-        state,
-        "nav-plugin",
-        "Issues",
-        row_id,
-        contributions_by(state, points::SIDEBAR_OWNER, &owner),
-    ) {
-        return Some(target);
-    }
-
-    find_plugin_sidebar_target(
-        state,
-        "nav-app",
-        "Phones",
-        row_id,
-        contributions_by(state, points::EVERYWHERE, &AtApp),
-    )
 }
 
 fn apply_phone_nav(state: &mut RuneShellState, action: &str) {

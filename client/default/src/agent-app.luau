@@ -35,7 +35,9 @@ local function render(
 	_nav: heiko.Navigation,
 	children: { [string]: heiko.Piece }
 ): heiko.Piece
-	local compact = window.viewport.width < 720
+	local width = window.viewport.width - team.width(window)
+    local phone = window.state.phone_navigation ~= nil
+    local compact = width - (if phone then 0 else 280) < 540
 	local locked = view.pending == true or view.confirm == true
 	local ordinal = 0
 	local function draw(node: Piece): heiko.Piece
@@ -50,7 +52,7 @@ local function render(
 		elseif node.piece == "table" then
 			local cards: { heiko.Piece } = {}
 			local rows: { { string | heiko.Piece } } = {}
-			local narrow = compact or window.viewport.width - 300 - team.width(window) < 110 * #node.head
+			local narrow = compact or width - (if phone then 40 else 300) < 110 * #node.head
 			for _, cells in node.rows do
 				local row: { string | heiko.Piece } = {}
 				local fields: { heiko.Piece } = {}
@@ -79,7 +81,9 @@ local function render(
 		local pieces: { heiko.Piece } = {}
 		for _, child in node.children do
 			local item = draw(child)
-			if node.piece == "row" and not compact and (child.piece == "stack" or child.piece == "card") then
+			if node.piece == "row" and not compact and (child.piece == "stack" or child.piece == "card" or child.piece == "input") then
+                -- Slots have native sizing. Grow a layout around them.
+                if child.piece == "input" then item=ui.stack({item}) end
 				item = ui.style(item, { grow = true })
 			end
 			table.insert(pieces, item)
@@ -92,15 +96,20 @@ local function render(
 		return kit.stack(pieces, if node.piece == "row" then "small" else "normal")
 	end
 
-	local heading: { heiko.Piece } = {
-		kit.page_header({
-			title = view.title,
-			title_text = "title",
-			breadcrumbs = { kit.caption(view.agent, "neutral") },
-			badges = if view.pending then { ui.badge("Saving…", false) } else nil,
-			error = view.error,
-		}),
-	}
+    local heading: { heiko.Piece } = {}
+    if phone then
+        local err = kit.error_banner(view.error)
+        if err then table.insert(heading, err) end
+        if view.pending then table.insert(heading, kit.caption("Saving…", "info")) end
+    else
+        table.insert(heading,kit.page_header({
+            title = view.title,
+            title_text = "title",
+            breadcrumbs = { kit.caption(view.agent, "neutral") },
+            badges = if view.pending then { ui.badge("Saving…", false) } else nil,
+            error = view.error,
+        }))
+    end
 	if #view.pages > 1 then
 		local tabs: { heiko.Piece } = {}
 		for index, label in view.pages do
@@ -129,7 +138,8 @@ local function render(
 	elseif view.can_restore and not view.pending then
 		table.insert(contents, kit.button("Restore previous version", action(view, { op = "ask_to_restore" }), "app-ask-restore", "ghost"))
 	end
-	return ui.with_header(kit.stack(heading, "normal"), kit.stack(contents, "large"))
+	local body=kit.stack(contents, "large")
+    return if #heading == 0 then body else ui.with_header(kit.stack(heading, "normal"), body)
 end
 
 return table.freeze({ render = render })

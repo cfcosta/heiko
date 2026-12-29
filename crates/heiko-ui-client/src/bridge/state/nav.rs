@@ -54,7 +54,8 @@ pub struct HistoryState {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SidebarRowKind {
     Heading,
-    Link,
+    Owner,
+    Link { icon: &'static str },
     Run { status: &'static str },
 }
 

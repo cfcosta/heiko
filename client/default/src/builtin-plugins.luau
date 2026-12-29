@@ -270,7 +270,7 @@ local function register_sidebar_slots()
 		plugin = "heiko-mcp",
 		render = function(window: heiko.Window, ctx: any): heiko.Piece?
 			local state: any = window.state
-			if state == nil or state.mcp_contributions == nil or state.mcp_contributions.sidebar == nil then
+			if state == nil or state.agent_team ~= nil or state.mcp_contributions == nil or state.mcp_contributions.sidebar == nil then
 				return nil
 			end
 			if ctx.sidebar ~= nil and sidebar_has_link(ctx.sidebar, state.mcp_contributions.sidebar.label) then

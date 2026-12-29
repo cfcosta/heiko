@@ -28,7 +28,7 @@ local function wrap(view: View, content: heiko.Piece, window: heiko.Window, chil
         return ui.with_header(kit.button("Chat with " .. view.name, open, "team-open-chat", "secondary"), content)
     end
     local header = kit.between({
-        kit.heading(view.name),
+        kit.heading("Chat with " .. view.name),
         kit.button("Full chat", open, "team-open-chat", "ghost"),
     }, "small", "center")
     local lines: { heiko.Piece } = {}

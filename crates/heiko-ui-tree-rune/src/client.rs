@@ -1618,32 +1618,11 @@ fn is_selected_node(node: &Node) -> bool {
 
 fn named_icon(name: &str) -> Option<Icon> {
     match name {
-        "plus" | "more" => Some(Icon::Plus),
-        "search" => Some(Icon::Search),
-        "runs" => Some(Icon::Runs),
+        "more" => Some(Icon::Plus),
         "inbox" => Some(Icon::Target),
         "issues" => Some(Icon::Text),
-        "back" => Some(Icon::Back),
-        "down" => Some(Icon::Down),
-        "chevron" => Some(Icon::Chevron),
-        "repo" => Some(Icon::Repo),
-        "plug" => Some(Icon::Plug),
-        "history" => Some(Icon::History),
-        "phone" => Some(Icon::Phone),
-        "question" | "ask" => Some(Icon::Question),
-        "failed" => Some(Icon::Failed),
-        "check" => Some(Icon::Check),
-        "spinner" => Some(Icon::Spinner),
-        "clock" => Some(Icon::Clock),
-        "fork" => Some(Icon::Fork),
-        "close" => Some(Icon::Close),
-        "settings" => Some(Icon::Settings),
-        "memory" => Some(Icon::Memory),
-        "skill" => Some(Icon::Skill),
-        "terminal" => Some(Icon::Terminal),
-        "chat" => Some(Icon::Chat),
-        "send" => Some(Icon::Send),
-        _ => None,
+        "ask" => Some(Icon::Question),
+        _ => Icon::named(name),
     }
 }
 

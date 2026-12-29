@@ -12,7 +12,7 @@ use heiko_ui_client::{
 };
 use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
 use heiko_ui_plugin::points::{self, AtApp};
-use heiko_ui_state::route::{IssuesView, Route};
+use heiko_ui_state::route::Route;
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, edit_access, text_input};
 
 use super::luau_root::Live;
@@ -286,9 +286,10 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
 
     let phones_target =
         SearchTarget::Route(super::phones_route(layout.is_phone()));
-    let mut routes: Vec<(&str, SearchTarget)> = vec![
+    let routes = [
         ("Inbox", SearchTarget::Route(Route::inbox())),
         ("New run", SearchTarget::Route(Route::NewRun)),
+        ("Issues", SearchTarget::Route(Route::board())),
         ("History", SearchTarget::Route(Route::History)),
         ("Models and accounts", SearchTarget::Route(Route::Models)),
         ("Plugins", SearchTarget::Route(Route::Plugins)),
@@ -297,18 +298,6 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         ("Phones", phones_target),
     ];
     let selected_owner = s.active_owner();
-    routes.insert(
-        2,
-        (
-            "Issues",
-            SearchTarget::Route(Route::Issues {
-                view: IssuesView::Board,
-                column: None,
-                filters: Default::default(),
-            }),
-        ),
-    );
-
     for (title, target) in routes {
         if matches(title) {
             push_result(title.to_owned(), "screen", target);
@@ -318,11 +307,10 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     // Plugin pages for the selected owner.
 
     for (plugin, entry) in
-        contributions_by(s, points::SIDEBAR_OWNER, &selected_owner)
+        contributions_by(s, points::OWNER_APPS, &selected_owner)
+            .into_iter()
+            .chain(contributions_by(s, points::SIDEBAR_OWNER, &selected_owner))
     {
-        if entry.label.eq_ignore_ascii_case("Issues") {
-            continue;
-        }
         if matches(&entry.label) || matches(plugin) {
             push_result(
                 entry.label.clone(),

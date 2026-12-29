@@ -38,18 +38,18 @@ use crate::{
 pub(super) const PAGE: &str = "app";
 const SURFACE: &str = "agent_app";
 
+fn link(agent: &Agent, app: &App) -> Link {
+    Link::page(PAGE)
+        .param("owner", agent.id.scope().to_string())
+        .param("app", app.target.app.as_str())
+}
+
 pub(super) fn entries(agent: &Agent) -> Vec<NavEntry> {
     agent
         .apps
         .iter()
         .map(|app| {
-            NavEntry::new(
-                app.view.title(),
-                Icon::Panel,
-                Link::page(PAGE)
-                    .param("owner", agent.id.scope().to_string())
-                    .param("app", app.target.app.as_str()),
-            )
+            NavEntry::new(app.view.title(), Icon::Panel, link(agent, app))
         })
         .collect()
 }

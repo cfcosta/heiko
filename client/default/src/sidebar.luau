@@ -5,6 +5,19 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 local registry = require("./ui-registry")
 
+local function initials(name: string): string
+	if type(name) ~= "string" or #name == 0 then
+		return "P"
+	end
+	local first = utf8.offset(name, 2)
+	local letter = if first then string.sub(name, 1, first - 1) else name
+	return string.upper(letter)
+end
+
+local function avatar(name:string,selected:boolean):string
+    return (if selected then "owner-filled:" else "owner:") .. initials(name)
+end
+
 local function row_piece(entry: heiko.SidebarRow, key_prefix: string?): heiko.Piece
 	local kind = entry.kind
 	if kind.kind == "heading" then
@@ -15,27 +28,22 @@ local function row_piece(entry: heiko.SidebarRow, key_prefix: string?): heiko.Pi
 		grow = true,
 	}
 	local trailing_detail: string? = if type(entry.detail) == "string" and #entry.detail > 0 then entry.detail else nil
-	if kind.kind == "run" then
+	if kind.kind == "owner" then
+        style.mark=avatar(entry.label,entry.selected)
+    elseif kind.kind == "run" then
 		style.mark = kind.status
 		trailing_detail = nil
-	elseif entry.label == "New run" then
-		style.icon = "plus"
-		if trailing_detail then
-			local keys = string.gsub(trailing_detail, "%+", " ")
-			style.kbd = string.lower(keys)
-			trailing_detail = nil
-		end
-	elseif entry.label == "Search" then
-		style.icon = "search"
-		if trailing_detail then
-			local keys = string.gsub(trailing_detail, "%+", " ")
-			style.kbd = string.lower(keys)
-			trailing_detail = nil
-		end
-	elseif entry.label == "Inbox" and trailing_detail then
-		style.badge = trailing_detail
-		trailing_detail = nil
-	end
+	else
+        style.icon = kind.icon
+        if trailing_detail and (entry.id == "nav-new-run" or entry.id == "btn-search") then
+            local keys = string.gsub(trailing_detail, "%+", " ")
+            style.kbd = string.lower(keys)
+            trailing_detail = nil
+        elseif trailing_detail and entry.id == "nav-inbox" then
+            style.badge = trailing_detail
+            trailing_detail = nil
+        end
+    end
 	local open_key = if key_prefix then key_prefix .. "-" .. entry.id else "open"
 	local open = ui.style(ui.button(entry.label, {kind = "sidebar_open", row = entry.id}, open_key), style)
 	local pieces: {heiko.Piece} = {open}
@@ -162,4 +170,4 @@ local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, 
 	return kit.stack(pieces, "none")
 end
 
-return table.freeze({render = render, rows = rows})
+return table.freeze({render = render, rows = rows, avatar=avatar})

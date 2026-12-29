@@ -2,7 +2,7 @@
 //! `active_work`, `history`, `sidebar`, `phone_drawer`, `phone_navigation`,
 //! `inbox_list`, `inbox_preview`, and `plugin_directory`.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_client::bridge::state::nav::{
     ActiveWorkLane,
@@ -19,9 +19,11 @@ use heiko_ui_client::bridge::state::nav::{
     SidebarRow,
     SidebarRowKind,
 };
+use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     ENTRY,
     Group,
+    OwnerId,
     points::{self, AtApp},
 };
 use heiko_ui_state::{
@@ -71,7 +73,9 @@ pub(super) fn populate(
     });
     insert_opt(map, "active_work", active_work);
     insert_opt(map, "history", history);
-    let sidebar = capture_sidebar(state, owner, compact, attention);
+    let nav = menu(state, owner, compact, attention);
+    insert_opt(map, "phone_list", nav.list(route));
+    let sidebar = nav.sidebar(compact);
     if compact {
         insert_view(map, "phone_drawer", sidebar);
         insert_view(
@@ -82,7 +86,6 @@ pub(super) fn populate(
     } else {
         insert_view(map, "sidebar", sidebar);
     }
-    insert_opt(map, "phone_list", capture_phone_list(state, route, owner));
     insert_opt(map, "plugin_directory", plugin_directory);
 }
 
@@ -264,240 +267,383 @@ fn capture_history(
     })
 }
 
-#[derive(Default)]
-struct SidebarBuilder {
-    rows: Vec<SidebarRow>,
-    footer_rows: Vec<SidebarRow>,
-    ids: HashSet<String>,
-    identity: Vec<String>,
+/// The desktop, drawer and lists publish the same typed destinations.
+pub(in crate::shell::luau_root) enum SidebarTarget {
+    Route(Route),
+    Search,
+    Owner(OwnerId),
 }
 
-impl SidebarBuilder {
-    fn push(&mut self, footer: bool, id: String, row: SidebarRow) {
-        if self.ids.insert(id.clone()) {
-            self.identity.push(id);
-            if footer {
-                self.footer_rows.push(row);
-            } else {
-                self.rows.push(row);
-            }
-        }
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Team,
+    Apps,
+    Main,
+    Activity,
+    Extra,
+    Sessions,
+    Footer,
+    Devices,
+}
 
-    fn heading(&mut self, id: &str, label: &str) {
-        self.push(
-            false,
-            id.to_owned(),
+struct Menu<'a> {
+    state: &'a RuneShellState,
+    owner: OwnerId,
+    route: Route,
+    items: Vec<(Section, SidebarRow)>,
+    actions: BTreeMap<String, SidebarTarget>,
+}
+
+impl Menu<'_> {
+    fn heading(&mut self, section: Section, id: &str, label: &str) {
+        self.items.push((
+            section,
             SidebarRow {
-                id: id.to_owned(),
-                label: label.to_owned(),
+                id: id.into(),
+                label: label.into(),
                 detail: None,
                 selected: false,
                 kind: SidebarRowKind::Heading,
             },
-        );
+        ));
     }
 
     fn link(
         &mut self,
-        footer: bool,
+        section: Section,
         id: &str,
         label: &str,
+        icon: Icon,
+        target: SidebarTarget,
         detail: Option<String>,
-        selected: bool,
     ) {
-        self.push(
-            footer,
-            id.to_owned(),
-            SidebarRow {
-                id: id.to_owned(),
-                label: label.to_owned(),
-                detail,
-                selected,
-                kind: SidebarRowKind::Link,
-            },
-        );
-    }
-
-    fn runs(
-        &mut self,
-        ws: &HeadlessWorkspace,
-        owner: heiko_ui_plugin::OwnerId,
-    ) {
-        for run in ws.synced.runs.iter().filter(|run| run.owner == owner) {
-            let run_id = run.id.0.as_ref();
-            let id = address_id("nav-run", run_id);
-            let row = SidebarRow {
-                id: id.clone(),
-                label: display(&run.title, 120),
-                detail: None,
-                selected: matches!(ws.route(), Route::Run(active) if active == &run.id),
-                kind: SidebarRowKind::Run {
-                    status: RunDisplay::of(run).word(),
+        let (kind, selected) = match &target {
+            SidebarTarget::Owner(id) => {
+                (SidebarRowKind::Owner, self.owner == *id)
+            }
+            SidebarTarget::Search => (
+                SidebarRowKind::Link { icon: icon.name() },
+                self.state.overlay.is_search(),
+            ),
+            SidebarTarget::Route(route) => {
+                let selected = match route {
+                    Route::Inbox { .. } => {
+                        matches!(self.route, Route::Inbox { .. })
+                    }
+                    Route::Issues { .. } => matches!(
+                        self.route,
+                        Route::Issues { .. } | Route::Issue { .. }
+                    ),
+                    Route::Pair(_) => matches!(self.route, Route::Pair(_)),
+                    _ => self.route == *route,
+                };
+                (SidebarRowKind::Link { icon: icon.name() }, selected)
+            }
+        };
+        if self.actions.insert(id.into(), target).is_none() {
+            self.items.push((
+                section,
+                SidebarRow {
+                    id: id.into(),
+                    label: display(label, 100),
+                    detail,
+                    selected,
+                    kind,
                 },
-            };
-            self.push(false, id, row);
+            ));
         }
     }
 
-    fn into_page(
-        self,
-        source: &str,
-        owner: heiko_ui_plugin::OwnerId,
-    ) -> SidebarPageState {
-        let count = self.rows.len();
-        SidebarPageState {
-            revision: digest((source, owner, self.identity)),
-            count,
-            start: 0,
-            rows: self.rows,
-            footer_rows: self.footer_rows,
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn plugin_links(
+    fn extensions(
         &mut self,
-        state: &RuneShellState,
-        footer: bool,
-        prefix: &str,
-        skip_label: Option<&str>,
-        max_label: Option<usize>,
-        route: &Route,
-        entries: Vec<(&'static str, heiko_ui_plugin::view::NavEntry)>,
+        section: Section,
+        entries: Vec<(&'static str, heiko_ui_plugin::NavEntry)>,
     ) {
         for (plugin, entry) in entries {
-            if skip_label.is_some_and(|s| entry.label.eq_ignore_ascii_case(s)) {
+            if plugin == heiko_ui_plugin::phones::NAME
+                && entry.to.page == heiko_ui_plugin::phones::PAGE
+            {
                 continue;
             }
-            let target = link_to_route(state, plugin, entry.to);
+            let target = link_to_route(self.state, plugin, entry.to);
             let id = address_id(
-                prefix,
-                (plugin, heiko_ui_client::route::Route::from(&target)),
+                "nav-page",
+                heiko_ui_client::route::Route::from(&target),
             );
-            let label = match max_label {
-                Some(limit) => display(&entry.label, limit),
-                None => entry.label,
-            };
-            self.link(footer, &id, &label, entry.detail, *route == target);
+            self.link(
+                section,
+                &id,
+                &entry.label,
+                entry.icon,
+                SidebarTarget::Route(target),
+                entry.detail,
+            );
         }
+    }
+
+    fn sidebar(mut self, compact: bool) -> SidebarPageState {
+        use Section::*;
+        if compact {
+            // Tabs are already at the bottom of the phone. Keep the
+            // current conversations near their workspace in the drawer.
+            self.items.sort_by_key(|(section, _)| {
+                !matches!(section, Team | Apps | Sessions)
+            });
+        }
+        let focused = !compact && self.owner.agent().is_some();
+        let (footer, rows) = self
+            .items
+            .into_iter()
+            .filter(|(s, _)| {
+                !focused || matches!(s, Team | Main | Activity | Apps)
+            })
+            .partition::<Vec<_>, _>(|(s, _)| matches!(s, Footer | Devices));
+        let rows_of = |v: Vec<(Section, SidebarRow)>| {
+            v.into_iter().map(|(_, r)| r).collect()
+        };
+        page(
+            if compact {
+                PHONE_DRAWER_KEY
+            } else {
+                SIDEBAR_KEY
+            },
+            self.owner,
+            rows_of(rows),
+            rows_of(footer),
+        )
+    }
+
+    fn list(
+        &self,
+        route: &heiko_ui_client::route::Route,
+    ) -> Option<PhoneListState> {
+        use Section::*;
+        use heiko_ui_client::route::Route as Screen;
+        let (kind, key, sections): (_, _, &[Section]) = match route {
+            Screen::Runs => ("runs", "phone-runs", &[Sessions]),
+            Screen::More if phone_layout(self.state) => {
+                ("more", "phone-more", &[Apps, Activity, Extra, Footer])
+            }
+            Screen::More => ("more", "phone-more", &[Extra, Footer, Devices]),
+            _ => return None,
+        };
+        let rows = self
+            .items
+            .iter()
+            .filter(|(s, r)| {
+                sections.contains(s) && self.actions.contains_key(&r.id)
+            })
+            .map(|(_, r)| r.clone())
+            .collect();
+        Some(PhoneListState {
+            kind,
+            page: page(key, self.owner, rows, vec![]),
+        })
     }
 }
 
-fn capture_sidebar(
+fn page(
+    key: &str,
+    owner: OwnerId,
+    rows: Vec<SidebarRow>,
+    footer_rows: Vec<SidebarRow>,
+) -> SidebarPageState {
+    let ids = rows
+        .iter()
+        .chain(&footer_rows)
+        .map(|r| &r.id)
+        .collect::<Vec<_>>();
+    SidebarPageState {
+        revision: digest((key, owner, ids)),
+        count: rows.len(),
+        start: 0,
+        rows,
+        footer_rows,
+    }
+}
+
+fn menu(
     state: &RuneShellState,
-    owner: heiko_ui_plugin::OwnerId,
+    owner: OwnerId,
     compact: bool,
     attention: usize,
-) -> SidebarPageState {
-    let mut sb = SidebarBuilder::default();
-    let (route, work, repo_count) = state.with_workspace(|ws| {
+) -> Menu<'_> {
+    use Section::*;
+    use SidebarTarget::Route as Go;
+    let mut m = Menu {
+        state,
+        owner,
+        route: state.with_workspace(|ws| ws.route().clone()),
+        items: Vec::new(),
+        actions: BTreeMap::new(),
+    };
+    m.heading(Team, "heading-team", "Team");
+    let (work, repos) = state.with_workspace(|ws| {
         for (id, entry) in ws.synced.catalog.owners() {
-            sb.link(
-                false,
-                &address_id("nav-owner", id),
+            let key = address_id("nav-owner", id);
+            m.link(
+                Team,
+                &key,
                 &entry.name,
+                Icon::Agent,
+                SidebarTarget::Owner(id),
                 None,
-                owner == id,
             );
         }
         let work = active_work_runs(ws);
-        let needs_you = work
+        let waiting = work
             .iter()
-            .filter(|row| row.lane == ActiveLane::NeedsYou)
+            .filter(|r| r.lane == ActiveLane::NeedsYou)
             .count();
         (
-            ws.route().clone(),
-            if needs_you > 0 { needs_you } else { work.len() },
+            if waiting == 0 { work.len() } else { waiting },
             ws.synced.catalog.listed().count(),
         )
     });
-    for (id, label, detail, selected) in [
-        (
-            "nav-new-run",
-            "New run",
-            Some("Ctrl+N".into()),
-            route == Route::NewRun,
-        ),
-        (
-            "btn-search",
-            "Search",
-            Some("Ctrl+K".into()),
-            state.overlay.is_search(),
-        ),
-        (
-            "nav-inbox",
-            "Inbox",
-            count_opt(attention),
-            matches!(route, Route::Inbox { .. }),
-        ),
-        (
-            "nav-active",
-            "Active work",
-            count_opt(work),
-            route == Route::Active,
-        ),
-    ] {
-        sb.link(false, id, label, detail, selected);
-    }
-    sb.heading("heading-runs", "Runs");
-
-    state.with_workspace(|ws| sb.runs(ws, owner));
-    sb.heading("heading-owner", "Workspace");
-    sb.link(
-        false,
-        "nav-repositories",
-        "Repositories",
-        count_opt(repo_count),
-        route == Route::Repositories,
+    m.extensions(Team, contributions_by(state, points::SIDEBAR, &AtApp));
+    m.heading(Main, "heading-owner", "Workspace");
+    m.extensions(Apps, contributions_by(state, points::OWNER_APPS, &owner));
+    m.link(
+        Main,
+        "nav-inbox",
+        "Inbox",
+        Icon::Target,
+        Go(Route::inbox()),
+        count_opt(attention),
     );
-    sb.link(
-        false,
+    m.link(
+        Main,
         "nav-issues",
         "Issues",
+        Icon::Text,
+        Go(Route::board()),
         None,
-        matches!(route, Route::Issues { .. } | Route::Issue { .. }),
     );
-    sb.plugin_links(
-        state,
-        false,
-        "nav-plugin",
-        Some("Issues"),
-        None,
-        &route,
+    m.link(
+        Activity,
+        "nav-active",
+        "Active work",
+        Icon::Runs,
+        Go(Route::Active),
+        count_opt(work),
+    );
+    m.link(
+        Main,
+        "btn-search",
+        "Search",
+        Icon::Search,
+        SidebarTarget::Search,
+        Some("Ctrl+K".into()),
+    );
+    if !compact && owner.agent().is_some() {
+        m.link(
+            Main,
+            "nav-conversations",
+            "Conversations",
+            Icon::Chat,
+            Go(Route::Runs),
+            None,
+        );
+        m.link(
+            Main,
+            "nav-more",
+            "More",
+            Icon::Settings,
+            Go(Route::More),
+            None,
+        );
+    }
+    m.link(
+        Extra,
+        "nav-new-run",
+        "New run",
+        Icon::Plus,
+        Go(Route::NewRun),
+        Some("Ctrl+N".into()),
+    );
+    m.link(
+        Extra,
+        "nav-repositories",
+        "Repositories",
+        Icon::Repo,
+        Go(Route::Repositories),
+        count_opt(repos),
+    );
+    m.extensions(
+        Extra,
         contributions_by(state, points::SIDEBAR_OWNER, &owner),
     );
-
-    let phones_selected = match crate::shell::phones_route(compact) {
-        Route::Pair(_) => matches!(route, Route::Pair(_)),
-        target => route == target,
-    };
-    for (id, label, selected) in [
-        ("nav-plugins", "Plugins", route == Route::Plugins),
-        ("nav-history", "History", route == Route::History),
-        ("nav-pairing", "Phones", phones_selected),
-        ("nav-models", "Models and accounts", route == Route::Models),
-    ] {
-        sb.link(true, id, label, None, selected);
-    }
-    sb.plugin_links(
-        state,
-        true,
-        "nav-app",
-        Some("Phones"),
+    m.link(
+        Footer,
+        "nav-plugins",
+        "Plugins",
+        Icon::Plug,
+        Go(Route::Plugins),
         None,
-        &route,
-        contributions_by(state, points::EVERYWHERE, &AtApp),
     );
+    m.link(
+        Footer,
+        "nav-history",
+        "History",
+        Icon::History,
+        Go(Route::History),
+        None,
+    );
+    m.link(
+        Devices,
+        "nav-pairing",
+        "Phones",
+        Icon::Phone,
+        Go(crate::shell::phones_route(compact)),
+        None,
+    );
+    m.link(
+        Footer,
+        "nav-models",
+        "Models and accounts",
+        Icon::Settings,
+        Go(Route::Models),
+        None,
+    );
+    m.extensions(Footer, contributions_by(state, points::EVERYWHERE, &AtApp));
+    state.with_workspace(|ws| {
+        for (index, run) in ws
+            .synced
+            .runs
+            .iter()
+            .filter(|r| r.owner == owner)
+            .enumerate()
+        {
+            if index == 0 {
+                m.heading(Sessions, "heading-runs", "Runs");
+            }
+            let id = address_id("nav-run", run.id.0.as_ref());
+            let route = Route::Run(run.id.clone());
+            m.items.push((
+                Sessions,
+                SidebarRow {
+                    id: id.clone(),
+                    label: display(&run.title, 120),
+                    detail: None,
+                    selected: m.route == route,
+                    kind: SidebarRowKind::Run {
+                        status: RunDisplay::of(run).word(),
+                    },
+                },
+            ));
+            m.actions.insert(id, Go(route));
+        }
+    });
+    m
+}
 
-    sb.into_page(
-        if compact {
-            PHONE_DRAWER_KEY
-        } else {
-            SIDEBAR_KEY
-        },
-        owner,
-    )
+pub(in crate::shell::luau_root) fn destination(
+    state: &RuneShellState,
+    row: &str,
+) -> Option<SidebarTarget> {
+    menu(state, state.active_owner(), phone_layout(state), 0)
+        .actions
+        .remove(row)
 }
 
 fn format_plugin_slug(raw: &str) -> String {
@@ -522,7 +668,12 @@ fn phone_plugin_title(
     ws_route: &Route,
 ) -> String {
     let mut nav_entries =
-        contributions_by(state, points::SIDEBAR_OWNER, &active_owner);
+        contributions_by(state, points::OWNER_APPS, &active_owner);
+    nav_entries.extend(contributions_by(
+        state,
+        points::SIDEBAR_OWNER,
+        &active_owner,
+    ));
     nav_entries.extend(contributions_by(state, points::EVERYWHERE, &AtApp));
 
     let mut fallback_label: Option<String> = None;
@@ -929,60 +1080,8 @@ fn count_opt(n: usize) -> Option<String> {
     (n > 0).then(|| n.to_string())
 }
 
-pub(in crate::shell::luau_root) fn address_id(
-    namespace: &str,
-    value: impl serde::Serialize,
-) -> String {
+fn address_id(namespace: &str, value: impl serde::Serialize) -> String {
     format!("{namespace}-{}", digest(value))
-}
-
-fn capture_phone_list(
-    state: &RuneShellState,
-    route: &heiko_ui_client::route::Route,
-    owner: heiko_ui_plugin::OwnerId,
-) -> Option<PhoneListState> {
-    let (kind, key) = match route {
-        heiko_ui_client::route::Route::Runs => ("runs", "phone-runs"),
-        heiko_ui_client::route::Route::More => ("more", "phone-more"),
-        _ => return None,
-    };
-    let mut sb = SidebarBuilder::default();
-    if kind == "runs" {
-        state.with_workspace(|ws| sb.runs(ws, owner));
-    } else {
-        let route = state.with_workspace(|ws| ws.route().clone());
-        for (id, label, target) in [
-            ("nav-active", "Active work", Route::Active),
-            ("nav-repositories", "Repositories", Route::Repositories),
-            ("nav-plugins", "Plugins", Route::Plugins),
-            ("nav-history", "History", Route::History),
-            ("nav-models", "Models and accounts", Route::Models),
-        ] {
-            sb.link(false, id, label, None, route == target);
-        }
-        sb.plugin_links(
-            state,
-            false,
-            "nav-plugin",
-            Some("Issues"),
-            Some(80),
-            &route,
-            contributions_by(state, points::SIDEBAR_OWNER, &owner),
-        );
-        sb.plugin_links(
-            state,
-            false,
-            "nav-plugin",
-            None,
-            Some(80),
-            &route,
-            contributions_by(state, points::EVERYWHERE, &AtApp),
-        );
-    }
-    Some(PhoneListState {
-        kind,
-        page: sb.into_page(key, owner),
-    })
 }
 
 #[cfg(test)]
@@ -1096,7 +1195,8 @@ mod tests {
         let mut state = phone_state();
         state.navigate_workspace(Route::More);
         let route = heiko_ui_client::route::Route::More;
-        let list = capture_phone_list(&state, &route, state.active_owner())
+        let list = menu(&state, state.active_owner(), true, 0)
+            .list(&route)
             .expect("phone more list");
         assert!(
             !list

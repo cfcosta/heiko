@@ -38,8 +38,8 @@ local function publish(app, title, installation, chat)
 							piece = "card",
 							children = {
 								{ piece = "input", id = "name", placeholder = "Full name", initial = "Customer" },
-								{ piece = "input", id = "team", placeholder = "Team", keep = true },
-								{ piece = "row", children = {
+                                { piece = "row", children = {
+                                    { piece = "input", id = "team", placeholder = "Team", keep = true },
 									{ piece = "button", label = "Preview", action = "preview" },
 									{ piece = "button", label = "Add contact", action = "save", args = { hidden = "local" }, kind = "primary" },
 								} },
@@ -51,8 +51,14 @@ local function publish(app, title, installation, chat)
 		},
 	}
 	app:host_update(f.catalog({
-		owners = f.owners({ { id = f.scope("beta"), name = agent.name } }),
-		plugin_data = { ["heiko-agents"] = { agents = { agent } } },
+		owners = f.owners({
+            {id=f.scope("beta"),name=agent.name},
+            {id=f.scope("gamma"),name="Atlas"},
+        }),
+        plugin_data = { ["heiko-agents"] = { agents = { agent, {
+            id=f.actor("gamma"), name="Atlas", purpose="Engineering", status={state="waiting"},
+            triggers=f.empty, versions=f.empty, used_today=0, grant={since=86400,tokens=0}, queued=0,
+        } } } },
 	}))
 end
 
@@ -75,12 +81,14 @@ for _, mode in { "desktop", "phone" } do
 		publish(app, "Address book")
 		t.equal(ui.has_text(app, "Address book"), false)
 		app:click("Milo")
-		t.equal(app:active_owner(), f.scope("beta"))
+        -- An agent with a published app opens right into the work.
+        t.equal(app:active_owner(), f.scope("beta"))
+        t.equal(ui.has_text(app,"Orbit"),true)
 		if mode == "phone" then
 			app:phone()
-			app:click("More")
-		end
-		app:click("Address book")
+            app:click("More")
+            app:click("Address book")
+        end
 		ui.assert_default_root(app)
 		t.equal(ui.has_text(app, "Orbit"), true)
 		app:assert_layout_clean()
@@ -138,7 +146,6 @@ t.screen("client_agent_apps talk to the owner without leaving the page",function
     chat.items = {{User="Build a customer tracker"},{Heiko="Private event"},{Text="The address book is ready."}}
     app:host_update({Run=chat})
     app:click("Milo")
-    app:click("Address book")
     ui.assert_default_root(app)
     t.equal(ui.has_text(app,"Build a customer tracker"),true)
     t.equal(ui.has_text(app,"The address book is ready."),true)
@@ -167,4 +174,39 @@ t.screen("client_agent_apps talk to the owner without leaving the page",function
     app:take_events()
     local full=send(app,"Chat with Milo")
     t.equal(full.action,{act="chat",agent=f.actor("beta")})
+end)
+
+t.screen("client_agent_apps owner changes separate messages and expose the right tools",function(app)
+    app:desktop()
+    app:open("client-inbox")
+    publish(app,"Issues")
+    app:click("Milo")
+    t.equal(ui.has_text(app,"Orbit"),true)
+    app:click("team-message")
+    app:type("Follow up with Orbit")
+    app:click("Atlas")
+    ui.assert_default_root(app)
+    t.equal(app:active_owner(),f.scope("gamma"))
+    t.equal(ui.has_text(app,"Engineering"),true)
+    t.equal(ui.has_text(app,"Orbit"),false)
+    app:click("team-message")
+    app:type("Check the build")
+    app:take_events()
+    local m=send(app,"Send")
+    t.equal(m.action,{act="say",agent=f.actor("gamma"),text="Check the build"})
+    app:click("Milo")
+    finish(app,m)
+    app:take_events()
+    local other=send(app,"Send")
+    t.equal(other.action,{act="say",agent=f.actor("beta"),text="Follow up with Orbit"})
+    finish(app,other)
+    t.equal(ui.has_text(app,"What wakes it"),false)
+    app:click("More")
+    ui.assert_default_root(app)
+    t.equal(ui.has_text(app,"What wakes it"),true)
+    app:click("Manage team")
+    ui.assert_default_root(app)
+    app:click("Add agent")
+    ui.assert_default_root(app)
+    app:assert_layout_clean()
 end)

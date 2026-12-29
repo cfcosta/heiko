@@ -952,7 +952,6 @@ return heiko.plugin({
 	tools = tools,
 	actions = actions,
 	pages = { board = views.board_page },
-	owner_nav = { label = "Issues", page = "board", icon = "list" },
 	owner_data = function(_, model, env)
 		local ok, all = pcall(issues.all, heiko.store)
 		if not ok then

@@ -6,15 +6,6 @@ local sidebar = require("./sidebar")
 local ui = heiko.ui
 local DRAWER = "phone-drawer"
 
-local function initials(name: string): string
-	if type(name) ~= "string" or #name == 0 then
-		return "P"
-	end
-	local first = utf8.offset(name, 2)
-	local letter = if first then string.sub(name, 1, first - 1) else name
-	return string.upper(letter)
-end
-
 local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.Piece, inspector_drawer: string?): (heiko.Piece, heiko.Overlay)
 	local state = window.state
 	local phone = assert(state.phone_navigation)
@@ -29,7 +20,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		})
 		else ui.style(ui.button(owner_name .. " ▾", kit.dispatch({ kind = "open_overlay", id = DRAWER }), "phone-menu"), {
 			accessible_name = "Menu",
-			mark = "owner-filled:" .. initials(owner_name),
+			mark = sidebar.avatar(owner_name,true),
 			variant = "ghost",
 		})
 	local actions = kit.row({

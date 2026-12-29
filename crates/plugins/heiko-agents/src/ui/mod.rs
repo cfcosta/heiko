@@ -153,7 +153,17 @@ impl UiPlugin for AgentsUi {
                     tone: tone(&agent.status),
                 })
             })
-            .contribute_many(points::SIDEBAR_OWNER, |&owner, view| {
+            .contribute(points::SIDEBAR, |_: &AtApp, _| {
+                Some(NavEntry::new("Add agent", Icon::Plus, Link::page(NEW)))
+            })
+            .contribute(points::EVERYWHERE, |_: &AtApp, _| {
+                Some(NavEntry::new(
+                    "Manage team",
+                    Icon::Agent,
+                    Link::page(OVERVIEW),
+                ))
+            })
+            .contribute_many(points::OWNER_APPS, |&owner, view| {
                 view.data
                     .owner(owner)
                     .map(apps::entries)

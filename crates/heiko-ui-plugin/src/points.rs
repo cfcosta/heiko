@@ -896,6 +896,8 @@ pub const SIDEBAR: Point<AtApp, NavEntry> = Point::new("heiko.sidebar");
 /// Entries of the sidebar's Everywhere, after History: Phones.
 pub const EVERYWHERE: Point<AtApp, NavEntry> =
     Point::new("heiko.sidebar.everywhere");
+/// Pages provided by an owner. Choosing the owner opens the first one.
+pub const OWNER_APPS: Point<OwnerId, NavEntry> = Point::new("heiko.owner.apps");
 /// Navigation entries for the selected owner.
 pub const SIDEBAR_OWNER: Point<OwnerId, NavEntry> =
     Point::new("heiko.sidebar.owner");
@@ -940,7 +942,7 @@ pub const SETUP: Point<AtSetup, SetupView> = Point::new("heiko.setup.step");
 pub const PANE: Point<AtRun, PaneView> = Point::new("heiko.run.pane");
 
 /// Every point `heiko-ui` declares.
-pub const ALL: [&str; 24] = [
+pub const ALL: [&str; 25] = [
     CARD.name,
     CARD_STAT.name,
     WAITING.name,
@@ -954,6 +956,7 @@ pub const ALL: [&str; 24] = [
     USER_MESSAGE.name,
     SIDEBAR.name,
     EVERYWHERE.name,
+    OWNER_APPS.name,
     SIDEBAR_OWNER.name,
     INBOX.name,
     MODELS.name,
