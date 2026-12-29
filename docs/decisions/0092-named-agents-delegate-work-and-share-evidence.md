@@ -1,12 +1,14 @@
 # 0092 · Named agents delegate work and share evidence
 
-- Proposed on 2026-12-29. The APIs and types below are a design for review.
+- Proposed on 2026-12-29. The [first delivery](#implemented-checkout-lifecycle)
+  covers a single lead and a checkout. Further stages remain proposals.
 - Extends [0091](0091-agent-workspaces.md) and
   [0089](0089-plugins-own-their-client-surfaces.md). Keeps the personal
   workspace, private trackers, named owners and one repository per change.
 - Applies to a single Heiko host and its paired clients.
 
-[Evidence](#evidence-and-limits) · [Execution](#the-execution-contract) ·
+[Implementation](#implemented-checkout-lifecycle) · [Evidence](#evidence-and-limits) ·
+[Execution](#the-execution-contract) ·
 [Board](#a-discussion-for-the-work) · [Recovery](#persistence-recovery-and-cost) ·
 [Refactors](#refactoring-plan) · [Rollout](#delivery-order) ·
 [Evaluation](#verification-and-evaluation)
@@ -52,6 +54,38 @@ Person ── request, correction, stop ──▶ Milo's Inbox ── outcome �
 Both return reports to Milo. Only a reviewed result can close the task
 successfully. Each session may make its own temporary inference calls.
 ```
+
+## Implemented checkout lifecycle
+
+The [first delivery](#delivery-order) works with Milo alone. He can
+take a request, delegate the edit to a separate checkout and answer a
+second message before the first worker finishes. The worker and the
+lead have separate model contexts. Both belong to Milo.
+
+| Step | Authority and durable result |
+| --- | --- |
+| `tools.agent_change` | The Inbox chooses a local issue and a granted repository. A launch retry returns the original run. A fresh launch freezes the brief, ordered outcomes and return Inbox before the worker starts. An issue without criteria uses its title as the sole outcome. |
+| `tools.agent_report` | Only the initial assigned worker can submit a blocker or a candidate. Each outcome needs a nonempty observation. The host reads the base and head from committed, conflict-free checkout history. |
+| Worker settles | The [attempt machine](../../crates/plugins/heiko-agents/src/agents/work/changes/machine.rs) holds a report provisionally. Only a candidate followed by a successful completion enters review. A missing report, blocker, interruption or failure needs attention. The original Inbox receives a change event. |
+| `tools.agent_change_status` | The issuing Inbox can inspect the frozen brief and progress. A current review includes the committed diff and a receipt. A manual follow-up supersedes an undecided candidate. |
+| `tools.agent_review_change` | The host rechecks the originating Inbox, live turn, original repository grant, active assignment, brief and committed range. Acceptance needs a finding for each outcome. Rejection needs a reason. A durable decision produces one note for the original Inbox. Only an identical decision can replay. |
+
+The [host](../../crates/heiko-ui/src/host/agent_work.rs) owns the
+checkout and [capability checks](../../crates/heiko-ui-plugin/src/agents/work/supervision.rs).
+The worker cannot supply a revision, choose a return chat or call the lead's
+tools. Both observations and findings are model-authored text. The host
+can check the revision and coverage. The lead must judge the evidence.
+An accepted review leaves tracker closure and forge permissions unchanged.
+The [bundled tools](../../plugins/heiko-agents-tools/src/plugin.luau)
+describe the actual wire format. The richer evidence types, independent
+checks, repair attempts, board and shared inference below remain proposals.
+
+The [restart scenario](../../crates/heiko/tests/host/team/changes.rs)
+uses scripted model responses, a real local repository, committed files
+and an actual host restart. It checks a concurrent request, a changed
+brief, a moved head, a replaced grant and duplicate decisions. The
+[storage tests](../../crates/plugins/heiko-agents/tests/agents/changes.rs)
+exercise the reducer and delivery effects through the host ports.
 
 ## Example · a cold-start regression
 
@@ -191,11 +225,11 @@ coalesces events, waits for a busy conversation, observes pauses and
 checks the daily allowance. [Issue admission](../../crates/heiko-ui/src/host/issues.rs)
 locks the owner and issue, looks up an existing launch before opening a
 checkout, and saves a watch before the first input. The
-[watch](../../crates/plugins/heiko-agents/src/agents/changes.rs) can
-recover the result after restart. This is already a useful one-executor
-implementation. Preserve those entry points while extracting their rules.
+[watch](../../crates/plugins/heiko-agents/src/agents/work/changes.rs) can
+recover the result after restart. Preserve these entry points when adding
+more executors.
 
-A [peer handoff](../../crates/plugins/heiko-agents/src/agents/outbox.rs)
+A [peer handoff](../../crates/plugins/heiko-agents/src/agents/work/handoffs.rs)
 has its own replay key and one answer. The recipient's
 [tracker](../../plugins/heiko-issues/src/plugin.luau) writes its issue and
 receipt together. Today, a peer message goes to that agent's Inbox. An
@@ -341,7 +375,8 @@ by calling an ordinary plugin with the same named identity.
 
 Current [checkout results](../../crates/heiko-ui-plugin/src/agents/work.rs)
 carry a summary on success. A session ending normally says nothing about
-whether the task passed. Add a small, typed return protocol.
+whether the task passed. Extend the first delivery's ordered observations
+to scoped references and host-issued checks as more executors arrive.
 
 ```text
 WorkReport = Candidate(Subject, Summary, EvidenceRefs)
@@ -654,11 +689,16 @@ The phone and writable agent workspace never open it.
 | [Session store](../reference/storage.md#session-lifetime) | Launch receipt, immutable origin, committed input, usage, transcript and run outcome |
 | Forge | Remote changes, checks, review and merge state |
 
-Move outgoing orders and checkout watches behind the work store when
-cutting over. Delete their previous writable copies together. Keep one
-key for looking up a handoff from either side. Derive the task page and
-activity counters from that authority. No dual writes for compatibility,
-old-file decoder or migration.
+The [work schema](../../crates/plugins/heiko-agents/src/agents/work/schema.sql)
+in `work/work.sqlite` holds checkout attempts and peer handoffs. A
+transaction commits each transition and its pending Inbox effect.
+A recipient's monotonically increasing sequence number and the Inbox's
+delivered prefix keep an effect from repeating even if the event has
+already been consumed or the note dismissed when acknowledgement fails.
+The [delivery adapter](../../crates/plugins/heiko-agents/src/agents/work.rs)
+drains up to 64 effects per pass. Only the store owns outgoing orders
+and checkout watches. There is no migration from development snapshots.
+The task and board tables are future work.
 
 Keep storage constraints close to their invariants. Use unique keys on
 the originating request, assignment within task, attempt generation,
@@ -778,7 +818,7 @@ registry or general-purpose shell in the model.
 
 ## Refactoring plan
 
-The baseline covers 14 Rust files at `ece4f6d467fe`. Count physical
+The original estimates below cover 14 Rust files at `ece4f6d467fe`. Count physical
 lines before the first inline `#[cfg(test)]` in each file, including
 comments and blanks. The estimates cover **net lines removed after
 replacing existing logic**. They exclude tests, new behavior, storage
@@ -802,59 +842,46 @@ links identify callers and contracts to update.
 
 ### A · Make handoff order observable and consistent
 
-In [outbox.rs](../../crates/plugins/heiko-agents/src/agents/outbox.rs),
-`Order.status` can be queued, retrying or filed independently of the
-optional answer in `Assignment`. `file` records the recipient's receipt
-and event before `dispatch_work` writes the sender's status. `send_answer`
-can already accept an answer in that interval. `Order::receipt` can
-therefore show an answer while `Transfers::handoffs` still shows waiting.
-This follows from source inspection. A deterministic test still needs to
-exercise that interleaving.
+The original `outbox.rs` exposed a race. The recipient could answer
+after filing and before the sender recorded that filing. The receipt
+could show an answer while the overview still said waiting.
 
-Replace the product of two states with `Pending(Retry)`,
-`Filed(IssueId, AwaitingAnswer)` and `Answered(IssueId, Answer)`.
-Parameterize that lifecycle by the accepted job. An issue takes a
-written reply. An app takes a proposal for its original shared revision.
-Dispatch over those two variants once when decoding a reply. Within
-each branch the wrong answer type cannot reach the transition.
-The tracker receipt permits the transition to
-`Filed`. Commit that transition and its recipient notification intent
-before an assignment can be answered. A late filing completion cannot
-overwrite an answer. Derive both views from this state. Remove the
-recipient's second writable set of request IDs at the store cutover.
+[Handoffs](../../crates/plugins/heiko-agents/src/agents/work/handoffs.rs)
+now have one phase per job type. Only `Filed` carries an issue and an
+optional answer. Issue replies and app proposals have distinct payloads.
+The tracker receipt, a conditional transition on the sending side and a
+durable notification intent make interrupted filing replayable. Both
+views derive from the same state. The [failure test](../../crates/plugins/heiko-agents/tests/talk.rs)
+aborts the work commit after filing, then loses an acknowledgement after
+delivery and changes the recipient's name.
 
 ### B · Make one session driver serve two targets
 
 [Issue admission](../../crates/heiko-ui/src/host/issues.rs),
 [resource selection](../../crates/heiko-ui/src/host/entering.rs),
 [conversation dispatch](../../crates/heiko-ui/src/host/conversations.rs)
-and [watch collection](../../crates/plugins/heiko-agents/src/agents/changes.rs)
+and [watch collection](../../crates/plugins/heiko-agents/src/agents/work/changes.rs)
 already contain the driver. Extract narrow `Launch` and `ObserveAttempt`
 ports around it. Keep `OpeningIssue`'s guard and the original
 `issue_request(agent, issue)` for changes. Resolve an existing receipt
 before applying the new-launch readiness check. Repair a missing tracker
 link on replay.
 
-Today [Tracker::lookup](../../crates/plugins/heiko-luau-plugins/src/registry/tracker.rs)
-calls `owner_data`, decodes the [entire issue book](../../crates/plugins/heiko-luau-plugins/src/issue_book.rs)
-and searches for the issue. Keep that view for clients. For admission,
-add a read-only [tracker hook](../../crates/plugins/heiko-luau-plugins/src/runtime.rs)
-returning a typed snapshot of the issue, active blockers, runs and brief.
-The [issue store](../../plugins/heiko-issues/src/issues.luau) already
-keys records by ID. Only the requested record and the direct links used
-by [graph.blockers](../../plugins/heiko-issues/src/graph.luau) are needed.
-Use the same readiness rules and test them against the UI projection.
-A read must neither invalidate views nor mark work started.
+[Tracker::work_issue](../../crates/plugins/heiko-luau-plugins/src/registry/tracker.rs)
+reads the requested issue and direct blocker records through a read-only
+[tracker hook](../../crates/plugins/heiko-luau-plugins/src/runtime.rs).
+The [issue store](../../plugins/heiko-issues/src/issues.luau) uses the
+same [dependency rules](../../plugins/heiko-issues/src/graph.luau) as
+the board. It returns `Ready`, `Assigned` or `Unavailable`. Only a
+consumed `ReadyIssue` can start a new autonomous change. A single active
+assignment is required at review. A previous launch can still be recovered
+after the issue has moved. The personal path keeps its optional issue.
 
-Move assignment data into the reserved variant that requires it. Replace
-the optional issue beside an independent target in `Reserved` with a
-consuming reservation per launch kind. An investigation gets an isolated
-directory and an attempt key. Track it under the assignment without
-calling `run_started` on the root issue. Withhold `IssueLink` as well.
-A read-only investigation must leave that issue eligible for its first
-change. A change requires the guarded issue and exact repository grant.
-Direct launches and Inbox deliveries keep their own constructors.
-Use one reducer for `collect_changes` and `before_resume`
+Next, give an investigation an isolated directory and an attempt key.
+Track it under the assignment without calling `run_started` on the root
+issue. Withhold `IssueLink` as well. A read-only investigation must
+leave that issue eligible for its first change.
+Preserve the shared reducer for `collect_changes` and `before_resume`
 so a resumed session cannot erase an uncollected outcome. An absent
 session requires reconciliation with the launch intent. It is never
 proof of success.
@@ -883,25 +910,14 @@ Do not add a second scheduler.
 ### D · Grant a tool only where it can run
 
 [The bridge](../../crates/plugins/heiko-luau-plugins/src/agents_bridge.rs)
-parses separate command vocabularies. [ToolReach](../../crates/plugins/heiko-luau-plugins/src/agent/reach.rs)
-also maintains a list of repository operation names.
-[Peer messaging](../../crates/plugins/heiko-agents/src/agents/talk.rs)
-serves private messages and notices. Keep these policies distinct.
-Parse once into a command for the available port. Remove the repeated
-operation list and hand-assembled command wrappers. Preserve the distinction
-between an object and a sequence, the existing Inbox-only forge operations
-and the different bounds for DMs and short messages.
-
-The [current audience filter](../../crates/heiko-ui-plugin/src/luau/catalog.rs)
-defines `Work` as any session outside an Inbox, including personal chats.
+parses a live request once. [ToolReach](../../crates/plugins/heiko-luau-plugins/src/agent/reach.rs)
+routes it using the host-issued session role. Ordinary message and
+notice commands retain [their own policy](../../crates/plugins/heiko-agents/src/agents/talk.rs).
+The [audience filter](../../crates/heiko-ui-plugin/src/luau/catalog.rs)
+now distinguishes the initial assigned worker, Inbox and manual follow-up.
 The [Luau runtime](../../crates/plugins/heiko-luau-plugins/src/place.rs)
-also reduces an agent session to its actor for ordinary commands.
-Neither proves an assignment. Extend tool selection and resolution
-with the issued capability and test both. Update the
-[bundled instructions and tools](../../plugins/heiko-agents-tools/src/plugin.luau)
-so a restricted executor sees its brief and report operations, and a
-lead sees delegation. Use one typed handoff projection in the receipt
-schema and [overview](../../crates/heiko-ui-plugin/src/agents/overview.rs).
+withholds ordinary agent command authority from that worker. Both
+static and live tool discovery apply the same restrictions.
 
 Keep [Luau helpers](../../crates/plugins/heiko-luau-plugins/src/heiko_actor.luau),
 [declarations](../../crates/plugins/heiko-luau-plugins/src/heiko.d.luau)

@@ -12,7 +12,7 @@ is the source of truth for both the application and the query checker.
    stays out of the session list.
 2. `Append::Open` commits a `SessionOrigin`, a unique launch request ID and
    the first batch together. Personal sessions can have one checkout.
-   An agent session is an Inbox, a direct chat or a checkout. Only the
+   An agent session is an Inbox or an assigned checkout. Only the
    Inbox accepts event deliveries. A checkout started by the Inbox keeps
    its local issue and original grant together. A retry after a restart can
    find the accepted session by request ID. A failed write leaves the ID
@@ -29,6 +29,22 @@ is the source of truth for both the application and the query checker.
 
 A session can have one publication. The host reads the saved publication
 when reconciling an interrupted push or pull request.
+
+## Delegated work
+
+The [agents plugin](../../crates/plugins/heiko-agents/src/agents/work.rs)
+keeps a private [work database](../../crates/plugins/heiko-agents/src/agents/work/schema.sql)
+at `work/work.sqlite` inside its data directory. It records the original
+Inbox, brief, worker report and decision for a checkout. The session
+store still owns the launch receipt, transcript and completion. Before
+another turn replaces that completion, the host preserves the worker’s
+first result in the work database.
+
+A transition that needs delivery writes its pending effect in the same
+transaction. Each Inbox saves the delivered sequence together with its
+events and notes. The host can retry after a lost acknowledgement
+without repeating an answer, even if the person dismissed it. See
+[ADR 0092](../decisions/0092-named-agents-delegate-work-and-share-evidence.md#implemented-checkout-lifecycle).
 
 ## History and costs
 

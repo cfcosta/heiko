@@ -17,9 +17,11 @@ Repository permissions start off for each agent. You can [approve a GitHub check
 on first use](#requesting-a-code-change) or open **Agent settings →
 Repositories** and turn on **Local changes** for a registered repository. The
 local name appears with the GitHub name so you can distinguish clones
-like `acme/api` and `other/api`. Revoking local access stops new changes.
-Existing sessions keep their checkout. Removing a registration clears
-its local, publication and merge permissions. [GitHub reads](#following-a-github-issue-or-pull-request)
+like `acme/api` and `other/api`. Choosing a checkout for one run leaves these
+grants unchanged. Existing sessions keep their checkout after revocation.
+A new grant cannot authorize a report, review or publication under the
+original grant. Removing a registration clears its local, publication and
+merge permissions. [GitHub reads](#following-a-github-issue-or-pull-request)
 are tied to the remote name and remain available until you revoke them.
 
 | Session                                              | Built-in coding tools for in-process models on Unix       |
@@ -49,8 +51,8 @@ request. Neither changes trunk directly.
 
 ## Requesting a code change
 
-Send the request to the agent's Inbox and name the repository. A direct
-chat cannot dispatch a change. The Inbox uses the agent's own local tracker.
+Send the request to the agent's Inbox and name the repository.
+The Inbox uses the agent's own local tracker.
 
 1. Find a ready, unblocked issue with no runs using `issue_ready` and
    `issue_show`, or file one with `issue_create` and read the `issue`
@@ -71,14 +73,19 @@ chat cannot dispatch a change. The Inbox uses the agent's own local tracker.
    the exact IDs. Retrying the same pair returns the same run. A second
    repository needs a separate issue.
 
-The checkout reads its assignment with `issue_show({})` and commits locally.
-The first result returns to the Inbox as a `change` event, even if the
-agent is paused until later. The agent can check `issue_show({id = issue.id})`
-for the latest state. GitHub permissions are separate.
+The checkout receives the original brief and can read the current issue
+with `issue_show({})`. It commits locally and calls `agent_report` with
+an observation for each outcome, or explains what blocked the work.
+Meanwhile the agent can answer other requests in the Inbox.
 
-For a one-time choice, open a ready issue and select **Set up run**.
-Choose a checkout and send the request. This leaves the agent’s ongoing
-repository access unchanged.
+When the worker finishes, a `change` event returns to the original
+Inbox, even after a restart or a pause in delivery. The lead reads
+`agent_change_status({issue = issue.id})` and checks the submitted
+revision’s diff against the brief. The lead can accept it with findings
+or reject it with a reason using `agent_review_change`. The decision
+leaves a note. Publishing a change requires a separate action.
+See the [agent guide](../../plugins/heiko-skills/skills/heiko-agents/SKILL.md)
+for the tool arguments and handling changed or interrupted work.
 
 Choose **Review** on the Inbox proposal for a completed change. This
 opens the review screen and leaves the proposal unanswered. You can
@@ -109,9 +116,9 @@ The agent can act without asking again.
 
 Both actions require the agent’s own local issue started with `agent_change`
 and the original **Local changes** grant. Revoking and restoring that grant
-leaves the older change under your control in **Review**. The same applies
-to work you started with **Set up run**. Stopping the turn or revoking a
-permission blocks the next write. A request already sent can still finish.
+leaves the older change under your control in **Review**. Stopping the
+turn or revoking a permission blocks the next write. A request already
+sent can still finish.
 
 If a PR opens and the reply gets lost, retry the same proposal. Heiko
 looks for its branch, target, commit and publication marker before
