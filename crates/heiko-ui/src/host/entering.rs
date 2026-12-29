@@ -195,12 +195,17 @@ impl Target {
     ) -> heiko_ui_plugin::HostEntry {
         use heiko_ui_plugin::HostEntry;
         let via = self.owner.actor().and_then(|actor| actor.via);
-        if let Work::Inbox(Some(request)) = self.work {
-            HostEntry::Delivered { request, plan, via }
-        } else if let Some(via) = via {
-            HostEntry::Peer { plan, via }
-        } else {
-            HostEntry::Activated(plan)
+        match self.work {
+            Work::FromInbox { grant, .. } => {
+                HostEntry::FromInbox { plan, via, grant }
+            }
+            Work::Inbox(Some(request)) => {
+                HostEntry::Delivered { request, plan, via }
+            }
+            Work::Direct(_) | Work::Inbox(None) => match via {
+                Some(via) => HostEntry::Peer { plan, via },
+                None => HostEntry::Activated(plan),
+            },
         }
     }
 

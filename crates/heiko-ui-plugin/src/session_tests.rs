@@ -98,6 +98,48 @@ fn a_peer_checkout_keeps_its_depth_through_assignment() {
 }
 
 #[test]
+fn only_the_first_activation_can_bind_an_inbox_checkout_grant() {
+    let agent = crate::agents::AgentId::allocate();
+    let start = |owner, checkout| SessionOrigin { owner, checkout };
+    let repo = RepoId("work".into());
+    let origin = start(agent.scope(), Some(repo.clone()));
+    let grant = serde_json::from_value(serde_json::json!(
+        crate::host::RequestId::fresh()
+    ))
+    .unwrap();
+    let launch = HostEntry::FromInbox {
+        plan: plan("first"),
+        via: Some(Hop::FIRST),
+        grant,
+    };
+    let assigned = HostEntry::Assigned {
+        issue: "task".to_owned().try_into().unwrap(),
+    };
+    let mut history = vec![assigned, launch.clone()];
+    let record = replay(origin.clone(), &history).unwrap();
+    assert_eq!(record.via, Some(Hop::FIRST));
+    assert_eq!(record.checkout_grant, Some(grant));
+
+    let direct = HostEntry::Activated(plan("later"));
+    history.push(direct.clone());
+    let record = replay(origin.clone(), &history).unwrap();
+    assert_eq!(record.checkout_grant, Some(grant));
+    assert_eq!(record.issue.unwrap().as_str(), "task");
+    assert_eq!(record.via, None);
+    assert_eq!(record.plan, Some(plan("later")));
+
+    for previous in [direct, launch.clone()] {
+        assert!(replay(origin.clone(), &[previous, launch.clone()]).is_none());
+    }
+    for invalid in [
+        start(OwnerId::Personal, Some(repo)),
+        start(agent.scope(), None),
+    ] {
+        assert!(replay(invalid, std::slice::from_ref(&launch)).is_none());
+    }
+}
+
+#[test]
 fn a_session_has_at_most_one_issue() {
     let bare = SessionOrigin {
         owner: OwnerId::Personal,
