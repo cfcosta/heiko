@@ -1613,45 +1613,6 @@ fn navigation_cannot_launch_a_chat_for_an_arbitrary_owner() {
     );
 }
 
-#[test]
-fn authoring_needs_a_source_checkout_and_no_owner() {
-    use std::{cell::RefCell, rc::Rc};
-
-    use heiko_ui_plugin::Request;
-    let overview = |id: Option<&str>| Overview {
-        source: id.map(|id| heiko_ui_plugin::RepoId(id.to_owned())),
-        ..Overview::default()
-    };
-    let asked: Rc<RefCell<Vec<Request>>> = Rc::default();
-    let start = |data| {
-        let sink = asked.clone();
-        heiko_ui_plugin::testing::with_view(
-            &LuauPluginsUi,
-            data,
-            Handle::new(
-                NAME,
-                Rc::new(move |_, request| sink.borrow_mut().push(request)),
-            ),
-            |view| commands::start_plugin_chat("a todo list", view),
-        );
-    };
-    start(overview(Some("p-own")));
-    assert_eq!(
-        asked.borrow().as_slice(),
-        [Request::AuthorPlugin {
-            checkout: heiko_ui_plugin::RepoId("p-own".into()),
-            text: format!("/{} a todo list", crate::SKILL),
-        }]
-    );
-    asked.borrow_mut().clear();
-    start(overview(None));
-    assert!(
-        matches!(asked.borrow().as_slice(), [Request::Note(_)]),
-        "{:?}",
-        asked.borrow()
-    );
-}
-
 /// A package's rewrite is named for the run, live as its record comes
 /// and stored from its details, each with its own name, and draws as a
 /// row under the package's name: what it says it did, and the context

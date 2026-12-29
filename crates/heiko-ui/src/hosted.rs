@@ -37,13 +37,6 @@ pub fn fills(hosted: &[Hosted]) -> Fills {
     fills
 }
 
-/// Only plugins that own a repository participate in initialization.
-pub fn managed_repos() -> impl Iterator<Item = heiko_ui_plugin::ManagedRepo> {
-    registry()
-        .plugins()
-        .filter_map(|plugin| plugin.managed_repo())
-}
-
 /// What each plugin can fill of the slots needed before any host state
 /// is made (`HostHalf::fill_early`), with each slot's declared order and
 /// the person's picks in `ui`.

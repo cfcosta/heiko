@@ -173,25 +173,3 @@ pub(super) fn run_command(
         view,
     );
 }
-
-/// `/plugin <what>`: a chat in the plugins repository, with the skill
-/// loaded and the person's words as its task.
-pub(super) fn start_plugin_chat(
-    args: &str,
-    view: &mut ViewCx<'_, LuauPluginsUi>,
-) {
-    if args.is_empty() {
-        view.handle.composer("/plugin ");
-        return;
-    }
-    // Its owner's id is given by the host, never made from its name.
-    let Some(checkout) = view.data.source.clone() else {
-        view.handle
-            .note("The plugins repository is not listed yet.");
-        return;
-    };
-    view.handle.request(heiko_ui_plugin::Request::AuthorPlugin {
-        checkout,
-        text: format!("/{} {args}", crate::SKILL),
-    });
-}

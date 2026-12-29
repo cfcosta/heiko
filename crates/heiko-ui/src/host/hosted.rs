@@ -276,12 +276,6 @@ impl Host {
         RepoCtx {
             id: slot.id.clone(),
             name: slot.name.clone(),
-            purpose: match slot.source {
-                config::RepoSource::Plugins => {
-                    heiko_ui_plugin::RepoPurpose::PluginSource
-                }
-                _ => heiko_ui_plugin::RepoPurpose::Code,
-            },
             checkout: dir.join("main"),
             dir,
         }

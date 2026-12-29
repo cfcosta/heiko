@@ -71,21 +71,6 @@ impl HostConfig {
         Credentials::default_dir().dir.join("interface.json")
     }
 
-    pub(super) fn managed_dir(
-        &self,
-        repo: heiko_ui_plugin::ManagedRepo,
-    ) -> PathBuf {
-        self.repos.parent().unwrap_or(&self.repos).join(repo.root)
-    }
-
-    pub(super) fn managed_repo(
-        &self,
-        path: &Path,
-    ) -> Option<heiko_ui_plugin::ManagedRepo> {
-        crate::hosted::managed_repos()
-            .find(|repo| self.managed_dir(*repo) == path)
-    }
-
     /// Where clones from the forge `id` (`Forge::id`) live, each a
     /// checkout of its own, under its full name, such as `<owner>/<name>`.
     pub fn forge_dir(&self, id: &heiko_ui_plugin::forge::ForgeId) -> PathBuf {
@@ -141,7 +126,6 @@ pub(super) enum RepoSource {
     Existing,
     Clone(CloneSource),
     Local,
-    Plugins,
 }
 
 impl RepoSource {
@@ -163,28 +147,20 @@ impl Listed {
     }
 
     pub(super) fn registration(&self) -> Option<RepositoryRegistration> {
-        self.access().map(|access| access.registration)
-    }
-
-    fn access(
-        &self,
-    ) -> Option<&heiko_ui_plugin::agents::work::RepositoryAccess> {
-        self.registration
-            .as_ref()
-            .filter(|_| self.source != RepoSource::Plugins)
+        self.registration.as_ref().map(|access| access.registration)
     }
 
     pub(super) fn checkout_grant(
         &self,
         agent: AgentId,
     ) -> Option<RepositoryGrantId> {
-        self.access()?.checkout_grant(agent)
+        self.registration.as_ref()?.checkout_grant(agent)
     }
 
     /// Only granted checkouts belong in a tool result. Forge operations
     /// require their own grant even when the checkout came from GitHub.
     pub(super) fn for_agent(&self, agent: AgentId) -> Option<AgentRepository> {
-        self.access()?.for_agent(
+        self.registration.as_ref()?.for_agent(
             agent,
             &self.id,
             &self.name,
@@ -209,7 +185,7 @@ impl Listed {
         }
         Some((
             self.source.origin()?.github()?,
-            self.access()?.grant(agent, permission)?,
+            self.registration.as_ref()?.grant(agent, permission)?,
         ))
     }
 
@@ -218,11 +194,9 @@ impl Listed {
             id: self.id.clone(),
             name: self.name.clone(),
             path: self.path.display().to_string(),
-            kind: (self.source == RepoSource::Plugins)
-                .then(|| "plugins".to_owned()),
             origin: self.source.origin().cloned(),
             hidden: !self.registered(),
-            agent_access: self.access().cloned(),
+            agent_access: self.registration.clone(),
             ..Repo::default()
         }
     }
@@ -277,7 +251,8 @@ impl Repositories {
             return Ok(CheckoutListing::Unlisted);
         };
         let access = entry
-            .access()
+            .registration
+            .as_ref()
             .filter(|_| entries.next().is_none())
             .ok_or_else(|| {
                 anyhow::anyhow!(
@@ -312,7 +287,8 @@ impl Repositories {
         self.github_checkouts(remote)
             .find(|entry| {
                 entry
-                    .access()
+                    .registration
+                    .as_ref()
                     .is_some_and(|access| access.approved(agent, notice))
             })?
             .for_agent(agent)
@@ -348,7 +324,7 @@ impl Repositories {
         self.0.iter().find(|repo| repo.id == *id)
     }
     pub(super) fn manageable(&self, id: &RepoId) -> Option<&Listed> {
-        self.repo_by_id(id).filter(|repo| repo.access().is_some())
+        self.repo_by_id(id).filter(|repo| repo.registered())
     }
 
     fn insert(&mut self, entry: Listed) -> anyhow::Result<()> {
@@ -438,7 +414,7 @@ impl Repositories {
     fn editable(&mut self, id: &RepoId) -> anyhow::Result<&mut Listed> {
         self.0
             .iter_mut()
-            .find(|repo| repo.id == *id && repo.source != RepoSource::Plugins)
+            .find(|repo| repo.id == *id)
             .ok_or_else(|| anyhow::anyhow!("Repository unavailable"))
     }
 
@@ -579,13 +555,17 @@ mod tests {
         let id = &view.id;
         let change = |list: &Repositories, permission, allow| {
             let repo = list.repo_by_id(id).unwrap();
-            let access = repo.access().unwrap();
+            let access = repo.registration.as_ref().unwrap();
             assert_ne!(access.grant(agent, permission).is_some(), allow);
             access.change(id, agent, permission, allow)
         };
         let grant_id = |list: &Repositories, permission| {
             let repo = list.repo_by_id(id).unwrap();
-            repo.access().unwrap().grant(agent, permission).unwrap()
+            repo.registration
+                .as_ref()
+                .unwrap()
+                .grant(agent, permission)
+                .unwrap()
         };
         let check = |list: &Repositories, granted: &[RepositoryPermission]| {
             let repo = list.repo_by_id(id).unwrap();
@@ -637,7 +617,12 @@ mod tests {
         let saved = serde_json::to_value(&list).unwrap();
         let restored: Repositories = serde_json::from_value(saved).unwrap();
         assert_eq!(restored, list);
-        let access = restored.repo_by_id(id).unwrap().access().unwrap();
+        let access = restored
+            .repo_by_id(id)
+            .unwrap()
+            .registration
+            .as_ref()
+            .unwrap();
         let wire = minicbor::to_vec(access).unwrap();
         assert_eq!(
             &minicbor::decode::<RepositoryAccess>(&wire).unwrap(),
@@ -671,7 +656,6 @@ mod tests {
                 remote: "acme/core".parse().unwrap(),
             }),
             RepoSource::Local,
-            RepoSource::Plugins,
         ] {
             let mut list = Repositories::default();
             let view = list.register(Path::new("core"), source).unwrap();
@@ -742,7 +726,7 @@ mod tests {
         });
         let first = list.register(path, source.clone()).unwrap();
         let saved = list.clone();
-        assert!(list.register(path, RepoSource::Plugins).is_err());
+        assert!(list.register(path, RepoSource::Local).is_err());
         let other = RepoSource::Clone(CloneSource {
             forge: ForgeId::try_from("another".to_owned()).unwrap(),
             remote: "me/source".parse().unwrap(),

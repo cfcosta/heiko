@@ -30,7 +30,6 @@ use crate::common::{
     open_registry,
     open_with,
     single_plugin_checkout,
-    write_plugin_folder,
 };
 
 const TOOL_ONLY: &str = r#"
@@ -276,76 +275,6 @@ return heiko.plugin { tools = { hello = { description = "Hello.", call = functio
         registry.settings_page("greet", serde_json::json!({ "loud": true })),
     );
     assert!(rejected.page.is_err());
-}
-
-/// Writes `greet` into a workspace `dir`: its plugin and, when given, a
-/// test file.
-fn write_greet(dir: &std::path::Path, plugin: &str, test: Option<&str>) {
-    write_plugin_folder(dir, "greet", described(plugin), plugin, test);
-}
-
-#[test]
-fn checkout_files_cannot_grant_themselves_tools() {
-    use heiko_luau_plugins::{LuauPluginsHost, LuauSettings, REPO};
-    use heiko_ui_plugin::{
-        HostHalf as _,
-        WorkspaceDir,
-        services::names,
-        testing::run_ctx,
-    };
-
-    let home = tempfile::tempdir().unwrap();
-    let workspace = tempfile::tempdir().unwrap();
-    write_greet(workspace.path(), TOOL_ONLY, Some(PASSING));
-    let registry = open_registry(home.path());
-    let mut run = run_ctx();
-    run.services = run.services.offer(
-        names::WORKSPACE_DIR,
-        WorkspaceDir(workspace.path().to_owned()),
-    );
-    use heiko_ui_plugin::RepoPurpose::{Code, PluginSource};
-    for (name, purpose, expected) in [
-        (REPO, PluginSource, vec!["plugin_test"]),
-        (REPO, Code, vec![]),
-        ("renamed", PluginSource, vec!["plugin_test"]),
-    ] {
-        let repo = run.checkout.as_mut().unwrap();
-        repo.name = name.into();
-        repo.purpose = purpose;
-        repo.checkout = home.path().join("plugins");
-        let plugins = block_on_io(LuauPluginsHost.agent_plugins(
-            &registry,
-            &run,
-            &LuauSettings::default(),
-        ))
-        .unwrap();
-        let tools = plugins
-            .iter()
-            .flat_map(|p| p.tools())
-            .map(|t| t.name().to_owned())
-            .collect::<Vec<_>>();
-        assert_eq!(tools, expected, "{name} as {purpose:?}");
-    }
-    use heiko_ui_plugin::agents::{AgentId, Identity};
-    let identity = Identity {
-        id: AgentId::allocate(),
-        name: String::from("alex").try_into().unwrap(),
-        purpose: String::from("write").try_into().unwrap(),
-        servers: Default::default(),
-    };
-    run.owner = identity.into();
-    let plugins = block_on_io(LuauPluginsHost.agent_plugins(
-        &registry,
-        &run,
-        &LuauSettings::default(),
-    ))
-    .unwrap();
-    assert!(
-        plugins
-            .iter()
-            .flat_map(|p| p.tools())
-            .all(|t| t.name() != "plugin_test")
-    );
 }
 
 /// A button's action runs on the state the run has, under the person's
@@ -1563,18 +1492,9 @@ impl OverrideRegistryMachine {
 #[hegel::state_machine]
 impl OverrideRegistryMachine {
     #[rule]
-    fn fork_built_in(&mut self, tc: hegel::TestCase) {
+    fn remove_override(&mut self, tc: hegel::TestCase) {
         let idx = Self::pick(&tc);
-        block_on_io(self.registry.fork_built_in(OVERRIDE_NAMES[idx])).unwrap();
-        self.model[idx].trunk =
-            Some(OverrideTrunkKind::Cap0(OVERRIDE_SHIPPED[idx]));
-    }
-
-    #[rule]
-    fn revert_built_in(&mut self, tc: hegel::TestCase) {
-        let idx = Self::pick(&tc);
-        block_on_io(self.registry.revert_built_in(OVERRIDE_NAMES[idx]))
-            .unwrap();
+        self.commit_trunk(idx, Vec::new(), "Remove override");
         self.model[idx].trunk = None;
     }
 

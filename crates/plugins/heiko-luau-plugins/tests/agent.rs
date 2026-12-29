@@ -23,7 +23,6 @@ use heiko_luau_plugins::{
     Record,
     agent::{Active, LuauPlugins, at},
     runtime::load,
-    testing::PluginTesting,
 };
 use heiko_testing::{block_on_io, scripted::ScriptedModel};
 use serde_json::{Value, json};
@@ -47,7 +46,6 @@ use crate::common::{
     run_with_events,
     tool_results,
     user_texts,
-    write_plugin_folder,
 };
 
 #[test]
@@ -355,57 +353,6 @@ return heiko.plugin { tools = {
         Record::Log { plugin, lines }
             if plugin == "picky" && lines == &["take: d is taken"]
     )));
-}
-
-#[test]
-fn a_run_tests_a_plugin_in_its_workspace() {
-    let dir = tempfile::tempdir().unwrap();
-    write_plugin_folder(
-        dir.path(),
-        "greet",
-        "Says hello.",
-        r#"
-local heiko = require("heiko")
-return heiko.plugin { tools = { hello = { description = "Hello.", call = function() return "hi" end } },
-}
-"#,
-        Some(
-            r#"
-local t = require("heiko").test
-t.case("says hi", function() t.equal(t.run{}:tool("hello"), "hi") end)
-t.case("says bye", function() t.equal(t.run{}:tool("hello"), "bye") end)
-"#,
-        ),
-    );
-    let llm = ScriptedModel::new()
-        .turn(|t| t.tool_call("plugin_test", json!({ "plugin": "greet" })))
-        .turn(|t| t.tool_call("plugin_test", json!({ "plugin": "../x" })))
-        .turn(|t| t.tool_call("plugin_test", json!({ "plugin": "missing" })))
-        .turn(|t| t.text("done"));
-    let store = memory_store();
-    let agent = Agent::new(llm.clone())
-        .plugin(PluginTesting::new(dir.path().to_owned()));
-    block_on_io(agent.run("test greet", &store)).unwrap();
-    let results = tool_results(&llm);
-    assert_eq!(results.len(), 3, "{results:?}");
-    let (tested, failed) = &results[0];
-    assert!(!failed);
-    assert!(
-        tested.starts_with("greet loads; 1 of 2 tests pass.\n- ")
-            && tested.contains(": says bye failed: "),
-        "{tested}"
-    );
-    assert_eq!(
-        results[1],
-        ("\"../x\" is not a plugin's folder".into(), true)
-    );
-    // A folder that is not there fails reading it, naming its path.
-    let (missing, failed) = &results[2];
-    let folder = dir.path().join("missing");
-    assert!(
-        *failed && missing.starts_with(&*folder.to_string_lossy()),
-        "{missing}"
-    );
 }
 
 const COUNTER_V1: &str = r#"

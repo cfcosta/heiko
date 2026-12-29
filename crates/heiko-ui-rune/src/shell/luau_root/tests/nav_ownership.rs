@@ -568,7 +568,6 @@ fn inbox_links_open_the_contributor_page_without_answering() {
 
 mod plugin_manager {
     use heiko_ui_plugin::{
-        OwnerId,
         PluginInfo,
         PluginValue,
         luau::catalog::{
@@ -581,14 +580,11 @@ mod plugin_manager {
             TestResult,
         },
     };
-    use heiko_ui_state::catalog::Repo;
     use serde_json::{Value, json};
 
     use super::{super::super::ui_dispatch::apply, *};
 
     fn manager(state: &mut RuneShellState, plugins: Vec<Entry>) -> Route {
-        let mut repo = Repo::new("plugins", "/plugins");
-        repo.kind = Some("plugins".into());
         state.update_workspace(|ws| {
             let catalog = &mut ws.synced.catalog;
             catalog.plugins.push(PluginInfo {
@@ -598,12 +594,10 @@ mod plugin_manager {
             catalog.plugin_data.insert(
                 MANAGER.into(),
                 PluginValue::typed(Overview {
-                    source: Some(repo.id.clone()),
                     plugins,
                     ..Default::default()
                 }),
             );
-            catalog.repos.push(repo);
             ((), vec![])
         });
         let route = Route::Plugin {
@@ -621,7 +615,7 @@ mod plugin_manager {
     }
 
     #[test]
-    fn built_in_changes_require_the_selected_package_and_current_source() {
+    fn changing_enablement_requires_the_selected_package_and_current_state() {
         use heiko_ui_state::{HostCommand, workspace::WorkspaceEvent};
         for overridden in [false, true] {
             let name = "heiko-notify";
@@ -646,67 +640,21 @@ mod plugin_manager {
                 }],
             );
             let id = page(&state)["packages"][0]["id"].take();
-            let (allowed, wrong) = if overridden {
-                ("revert_built_in", "fork_built_in")
-            } else {
-                ("fork_built_in", "revert_built_in")
-            };
-            let change = |action: &str, package: &Value| json!({"kind":format!("plugin_details_{action}"),"id":package});
-            apply(&mut state, change(allowed, &id));
+            let change = |enabled: bool, package: &Value| json!({"kind":"plugin_details_set_enabled","enabled":enabled,"id":package});
+            apply(&mut state, change(false, &id));
             assert!(state.take_workspace_events().is_empty());
             apply(
                 &mut state,
                 json!({"kind":"plugin_details_open_package","id":id}),
             );
             state.take_workspace_events();
-            apply(&mut state, change(wrong, &id));
-            apply(&mut state, change(allowed, &json!("unknown")));
-            apply(&mut state, change(allowed, &id));
+            apply(&mut state, change(true, &id));
+            apply(&mut state, change(false, &json!("unknown")));
+            apply(&mut state, change(false, &id));
             assert!(matches!(state.take_workspace_events().as_slice(),
                 [WorkspaceEvent::Command(HostCommand::PluginAct { plugin, action, .. })]
-                if plugin == MANAGER && action == &json!({"act":allowed,"plugin":name})));
+            if plugin == MANAGER && action == &json!({"act":"set_enabled","plugin":name,"enabled":false})));
         }
-    }
-
-    #[test]
-    fn plugin_chat_dispatch_requires_the_live_owner_and_source() {
-        let mut state = workspace(1280.);
-        let root = manager(&mut state, vec![]);
-        let foreign = "agent-0199b283-f06a-722b-8c75-476700ee1002"
-            .parse()
-            .unwrap();
-        for (id, owner, repo) in [
-            ("mine", OwnerId::Personal, "plugins"),
-            ("private", foreign, "plugins"),
-            ("unrelated", OwnerId::Personal, "other"),
-        ] {
-            let run = RunView::new(RunId(id.into()), id, "coder", "m")
-                .in_owner(owner, repo);
-            state.apply_host_update(&HostUpdate::Run(Box::new(run)), 0);
-        }
-        let chats = page(&state)["chats"].take();
-        assert_eq!(chats.as_array().unwrap().len(), 1);
-        assert_eq!(chats[0]["run_id"], "mine");
-        let open = |state: &mut RuneShellState, id: &str| {
-            apply(
-                state,
-                json!({"kind":"plugin_details_open_chat","run_id":id}),
-            );
-            state.with_workspace(|ws| ws.route().clone())
-        };
-        for id in ["private", "unrelated", "bogus"] {
-            assert_eq!(open(&mut state, id), root);
-        }
-        assert_eq!(open(&mut state, "mine"), Route::Run(RunId("mine".into())));
-        state.navigate_workspace(root.clone());
-        state.update_workspace(|ws| {
-            ws.synced.catalog.plugins.clear();
-            ((), vec![])
-        });
-        assert_eq!(page(&state)["chats"], json!([]));
-        assert_eq!(open(&mut state, "mine"), root);
-        apply(&mut state, json!({"kind":"plugin_details_write_plugin"}));
-        state.with_workspace(|ws| assert_eq!(&root, ws.route()));
     }
 
     #[test]

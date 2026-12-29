@@ -278,7 +278,6 @@ impl Fixture {
         let store = runtime.block_on(heiko_store_sqlite::memory()).unwrap();
         let repo = RepoCtx {
             id: heiko_ui_plugin::RepoId("repo".into()),
-            purpose: heiko_ui_plugin::RepoPurpose::Code,
             name: "r".into(),
             checkout: repo_dir.path().to_owned(),
             dir: repo_dir.path().join("heiko"),

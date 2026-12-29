@@ -76,8 +76,6 @@ pub mod slots;
 pub mod source_roles;
 #[cfg(feature = "host")]
 pub mod store;
-#[cfg(feature = "host")]
-pub mod testing;
 pub mod ui;
 
 use std::collections::BTreeMap;
@@ -90,12 +88,6 @@ pub use heiko_ui_plugin::luau::catalog::MANAGER as NAME;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 pub use ui::LuauPluginsUi;
-
-/// The name the host lists the plugins repository by.
-pub const REPO: &str = "heiko-plugins";
-
-/// Label for the plugin authoring repository.
-pub const KIND: &str = "plugins";
 
 /// The skill heiko ships for writing plugins.
 pub const SKILL: &str = "heiko-plugins";

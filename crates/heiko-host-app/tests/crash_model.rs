@@ -1169,9 +1169,7 @@ impl Machine {
         let others: Vec<String> = catalog
             .repos
             .iter()
-            .filter(|repo| {
-                !repo.hidden && repo.kind.is_none() && repo.name != REPO
-            })
+            .filter(|repo| !repo.hidden && repo.name != REPO)
             .map(|repo| repo.name.clone())
             .collect();
         if others.is_empty() {

@@ -180,7 +180,6 @@ pub struct PluginDirectoryState {
     pub count: usize,
     pub start: usize,
     pub rows: Vec<PluginDirectoryRow>,
-    pub can_write: bool,
     pub built_in_count: usize,
     pub user_count: usize,
     pub compact: bool,

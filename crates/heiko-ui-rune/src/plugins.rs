@@ -597,17 +597,6 @@ pub fn apply_plugin_request(
                 ((), vec![ev])
             });
         }
-        Request::AuthorPlugin { checkout, text } => {
-            state.update_workspace(|ws| {
-                if plugin != heiko_ui_plugin::luau::catalog::MANAGER
-                    || ws.synced.catalog.plugin_source() != Some(&checkout)
-                {
-                    return ((), Vec::new());
-                }
-                let model = ws.synced.catalog.models.composer_choice();
-                ((), vec![new_run_event(text, model, Some(checkout))])
-            });
-        }
         Request::Composer(text) => state.put_plugin_composer_text(text),
         Request::RunDetails => state.inspector_open = true,
         Request::OpenRun(run) => state.navigate_workspace(Route::Run(run)),
@@ -948,60 +937,6 @@ mod tests {
         assert!(
             matches!(events.as_slice(), [WorkspaceEvent::Command(HostCommand::PluginAct { plugin, action, .. })]
             if plugin == DERIVED_OWNER && action == &json!({"action":"run_check","args":{"target":"all"}})),
-            "{events:?}"
-        );
-    }
-
-    #[test]
-    fn plugin_authoring_uses_only_the_installed_source_and_current_tracker() {
-        use heiko_ui_state::{
-            catalog::{Catalog, OwnerCatalog, Repo},
-            update::HostUpdate,
-        };
-        let mut state = RuneShellState::new_workspace(1200.0);
-        let mut source = Repo::new("edited-name", "/plugins");
-        source.kind = Some("plugins".into());
-        let mut fake = Repo::new("heiko-plugins", "/other");
-        fake.kind = Some("plugins".into());
-        let manager = heiko_ui_plugin::luau::catalog::MANAGER;
-        state.apply_host_update(
-            &HostUpdate::catalog(Catalog {
-                owners: Some(OwnerCatalog::new([(
-                    heiko_ui_plugin::OwnerId::Personal,
-                    "Home",
-                )])),
-                plugins: vec![heiko_ui_plugin::PluginInfo {
-                    name: manager.into(),
-                    ..Default::default()
-                }],
-                plugin_data: std::collections::BTreeMap::from([(
-                    manager.to_owned(),
-                    heiko_ui_plugin::PluginValue::typed(
-                        heiko_ui_plugin::luau::catalog::Overview {
-                            source: Some(source.id.clone()),
-                            ..Default::default()
-                        },
-                    ),
-                )]),
-                repos: vec![fake.clone(), source.clone()],
-                ..Catalog::default()
-            }),
-            1,
-        );
-        state.select_owner(heiko_ui_plugin::OwnerId::Personal);
-        state.take_workspace_events();
-        let author = |repo: &Repo| Request::AuthorPlugin {
-            checkout: repo.id.clone(),
-            text: "test".into(),
-        };
-        apply_plugin_request(&mut state, manager, author(&fake));
-        apply_plugin_request(&mut state, "another", author(&source));
-        assert!(state.take_workspace_events().is_empty());
-        apply_plugin_request(&mut state, manager, author(&source));
-        let events = state.take_workspace_events();
-        assert!(
-            matches!(events.as_slice(), [WorkspaceEvent::Command(HostCommand::NewRun{ checkout:Some(id),..})]
-            if *id==source.id),
             "{events:?}"
         );
     }

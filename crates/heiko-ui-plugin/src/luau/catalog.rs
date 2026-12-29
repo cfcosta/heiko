@@ -805,9 +805,6 @@ pub struct Overview {
     pub plugins: Vec<Entry>,
     /// Why the repository could not be read, if it could not.
     pub error: Option<String>,
-    /// The editable plugin source, when available.
-    #[serde(default)]
-    pub source: Option<crate::RepoId>,
 }
 
 impl Overview {

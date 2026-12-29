@@ -20,7 +20,7 @@ type Entry = { id: string, item: Item }
 type Directory = {
 	revision: string, count: number, start: number,
 	rows: { Entry },
-	can_write: boolean, built_in_count: number, user_count: number,
+	built_in_count: number, user_count: number,
 }
 
 local function compact_card(id: string, entry: Package): heiko.Piece
@@ -159,26 +159,13 @@ local function rail_header(directory: Directory): heiko.Piece
 end
 
 local function right_pane_summary(directory: Directory): heiko.Piece
-	local write_btn: heiko.Piece? = if directory.can_write
-		then ui.style(ui.button("Write a plugin", kit.dispatch({ kind = "plugin_details_write_plugin" }), "write"), {variant = "secondary", icon = "plus"})
-		else nil
 	local selected_id, selected = find_selected_package(directory)
 	if selected_id == nil or selected == nil then
-		local empty_items: {heiko.Piece} = {
-			kit.caption("Select a plugin to view its settings."),
-		}
-		if write_btn ~= nil then
-			table.insert(empty_items, write_btn)
-		end
-		return kit.stack(empty_items, "normal")
+		return kit.caption("Select a plugin to view its settings.")
 	end
 
-	local title_items: {heiko.Piece} = {kit.title(selected.name)}
-	if write_btn ~= nil then
-		table.insert(title_items, write_btn)
-	end
 	local header_lines: {heiko.Piece} = {
-		ui.style(ui.row(title_items), {justify = "between", align = "center", spacing = "normal"}),
+		kit.title(selected.name),
 	}
 	local description = selected.description
 	if type(selected.status) == "string" and #selected.status > 0 then
@@ -269,12 +256,8 @@ local function render(
 		)
 	end
 
-	local heading: {heiko.Piece} = {kit.heading("Plugins")}
-	if dir.can_write then
-		table.insert(heading, ui.style(ui.button("Write a plugin", kit.dispatch({ kind = "plugin_details_write_plugin" }), "write"), {variant = "secondary", icon = "plus"}))
-	end
 	local content = ui.with_header(
-		ui.style(ui.row(heading), {justify = "between", align = "center", spacing = "normal"}),
+		kit.heading("Plugins"),
 		list
 	)
 	return if releases then ui.with_footer(content, releases) else content

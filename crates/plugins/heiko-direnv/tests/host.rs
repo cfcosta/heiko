@@ -50,7 +50,6 @@ impl Fixture {
         std::fs::create_dir_all(root.join("checkout")).unwrap();
         let repo = RepoCtx {
             id: heiko_ui_plugin::RepoId("r-a".into()),
-            purpose: heiko_ui_plugin::RepoPurpose::Code,
             name: "repo".into(),
             checkout: root.join("checkout"),
             dir: root,
@@ -882,14 +881,12 @@ fn granting_and_revoking_a_repository_stays_inside_its_checkout_prefix() {
 
     let app = RepoCtx {
         id: heiko_ui_plugin::RepoId("r-app".into()),
-        purpose: heiko_ui_plugin::RepoPurpose::Code,
         name: "app".into(),
         checkout: app_root.join("checkout"),
         dir: app_root,
     };
     let app_admin = RepoCtx {
         id: heiko_ui_plugin::RepoId("r-admin".into()),
-        purpose: heiko_ui_plugin::RepoPurpose::Code,
         name: "app-admin".into(),
         checkout: admin_root.join("checkout"),
         dir: admin_root,

@@ -161,42 +161,8 @@ local function overview_table_head(): heiko.Piece
 	)
 end
 
-local function render_chats(view: heiko.PluginOverview, compact: boolean): heiko.Piece
-	local heading = if #view.chats > 0 then string.format("Chats (%d)", #view.chats) else "Chats"
-	local items: { heiko.Piece } = {
-		kit.caption(heading),
-	}
-
-	if #view.chats == 0 then
-		table.insert(items, kit.caption("None yet."))
-	else
-		for _, chat in view.chats do
-			local open_btn = ui.style(
-				ui.button(
-					chat.title,
-					kit.dispatch({
-						kind = "plugin_details_open_chat",
-						run_id = chat.run_id,
-					}),
-					"plugin-chat-" .. chat.run_id
-				),
-				{ accessible_name = "Open " .. chat.title }
-			)
-			local state_text = if chat.live then "working" else "done"
-			local state_tone: "info" | "neutral" = if chat.live then "info" else "neutral"
-			local badge = ui.style(ui.text(state_text), { text = "caption", tone = state_tone })
-			local row = if compact
-				then kit.stack({ open_btn, badge }, "none")
-				else kit.row({ open_btn, badge }, "small")
-			table.insert(items, row)
-		end
-	end
-
-	return ui.style(ui.stack(items), { surface = "card", spacing = "small" })
-end
-
 local function render_overview(view: heiko.PluginOverview, compact: boolean): heiko.Piece
-	local meta_parts: { string } = { "heiko-plugins" }
+	local meta_parts: { string } = {}
 	if #view.packages > 0 then
 		table.insert(
 			meta_parts,
@@ -214,25 +180,10 @@ local function render_overview(view: heiko.PluginOverview, compact: boolean): he
 	end
 
 	local counts = kit.caption(table.concat(meta_parts, " · "))
-	local write = if view.write_disabled
-		then kit.caption(view.write_disabled, "warn")
-		else ui.style(
-			ui.button("Write a plugin", kit.dispatch({ kind = "plugin_details_write_plugin" }), "write-plugin"),
-			{ variant = "primary" }
-		)
-	local compact_lines = {
-		kit.heading("Your plugins"),
-		counts,
-		if view.write_disabled then write else ui.row({ write }),
-	}
-
 	local header = if compact
-		then kit.stack(compact_lines, "small")
+		then kit.stack({ kit.heading("Your plugins"), counts }, "small")
 		else ui.style(
-			ui.row({
-				kit.heading("Your plugins"),
-				ui.style(ui.row({ counts, write }), { spacing = "normal", align = "center" }),
-			}),
+			ui.row({ kit.heading("Your plugins"), counts }),
 			{ justify = "between", align = "center", spacing = "normal" }
 		)
 
@@ -252,7 +203,6 @@ local function render_overview(view: heiko.PluginOverview, compact: boolean): he
 		end
 		table.insert(body_items, kit.stack(rows, "small"))
 	end
-	table.insert(body_items, render_chats(view, compact))
 	return ui.with_header(header, kit.stack(body_items, "normal"))
 end
 
@@ -312,28 +262,6 @@ local function render_detail(
 			{ variant = "secondary" }
 		),
 	}
-	if pkg.source == "built_in" then
-		table.insert(
-			controls,
-			ui.style(
-				ui.button("Fork built-in", { kind = "plugin_details_fork_built_in", id = pkg.id }, "fork-built-in"),
-				{ variant = "secondary" }
-			)
-		)
-	elseif pkg.source == "override" then
-		table.insert(
-			controls,
-			ui.style(
-				ui.button(
-					"Revert to built-in",
-					{ kind = "plugin_details_revert_built_in", id = pkg.id },
-					"revert-built-in"
-				),
-				{ variant = "secondary" }
-			)
-		)
-	end
-
 	local controls_bar = if compact
 		then kit.stack(controls, "small")
 		else ui.style(ui.row(controls), { spacing = "small", align = "center" })

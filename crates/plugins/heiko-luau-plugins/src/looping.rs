@@ -293,7 +293,6 @@ pub async fn run(files: &Files, spec: &Value) -> Result<Value, String> {
                 Some(heiko_ui_plugin::RepoCtx {
                     id: heiko_ui_plugin::RepoId(checkout.name.to_string()),
                     name: checkout.name.to_string(),
-                    purpose: heiko_ui_plugin::RepoPurpose::Code,
                     checkout: work,
                     dir: repo,
                 })

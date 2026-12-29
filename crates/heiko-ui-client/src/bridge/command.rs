@@ -370,11 +370,7 @@ pub enum PluginDetailsCommand {
     PluginDetailsBackToOverview,
     PluginDetailsToggleTest { id: String },
     PluginDetailsSetEnabled { id: String, enabled: bool },
-    PluginDetailsForkBuiltIn { id: String },
-    PluginDetailsRevertBuiltIn { id: String },
-    PluginDetailsWritePlugin,
     PluginDetailsSelectScope { id: String },
-    PluginDetailsOpenChat { run_id: String },
 }
 
 #[cfg(test)]
@@ -493,9 +489,7 @@ mod tests {
             UiCommand::from_value(
                 json!({ "kind": "plugin_details_write_plugin" })
             ),
-            Some(UiCommand::PluginDetails(
-                PluginDetailsCommand::PluginDetailsWritePlugin
-            ))
+            None
         );
         assert_eq!(
             UiCommand::from_value(json!({ "kind": "unknown_kind" })),

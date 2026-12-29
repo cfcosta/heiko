@@ -420,7 +420,7 @@ impl Host {
         // Apply saved device edits before selecting a store or any other slot.
         crdt.state.project_ui(&mut ui_state);
         crdt.state.project_model_settings(&mut settings.models);
-        let mut catalog = repos::CatalogState::new(list);
+        let catalog = repos::CatalogState::new(list);
         let (supplied, store, background) = match provided {
             Some(Provided {
                 agent,
@@ -428,7 +428,6 @@ impl Host {
                 background,
             }) => (Some(agent), store, background),
             None => {
-                catalog.list_managed(&config)?;
                 if let Some(parent) = config.store.parent() {
                     heiko_ai::files::create_private_dir(parent)?;
                 }

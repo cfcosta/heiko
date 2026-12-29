@@ -1029,13 +1029,11 @@ fn capture_plugin_directory(
         );
     }
 
-    let can_write = super::plugin_details::source(catalog).is_ok();
     Some(PluginDirectoryState {
         revision: digest(&rows.ids),
         count: rows.values.len(),
         start: 0,
         rows: rows.values,
-        can_write,
         built_in_count,
         user_count,
         compact: state.is_compact(),

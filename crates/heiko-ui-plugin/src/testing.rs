@@ -67,7 +67,6 @@ impl RunCx for FakeRun {
 pub fn repo_ctx(name: &str) -> RepoCtx {
     RepoCtx {
         id: crate::RepoId(name.into()),
-        purpose: crate::RepoPurpose::Code,
         name: name.into(),
         checkout: format!("/tmp/{name}").into(),
         dir: format!("/tmp/heiko/{name}").into(),

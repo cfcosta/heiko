@@ -66,12 +66,6 @@ pub trait OwnerViews: Send + Sync {
 pub enum Act {
     /// Enables or disables `plugin` (built-in or user plugin, ADR 0066).
     SetEnabled { plugin: String, enabled: bool },
-    /// Copies the shipped built-in `plugin` into the plugins repository so the
-    /// person can customize and override it (ADR 0066).
-    ForkBuiltIn { plugin: String },
-    /// Removes a forked override of built-in `plugin` from the plugins
-    /// repository, restoring the shipped built-in (ADR 0066).
-    RevertBuiltIn { plugin: String },
     /// A page runs outside a session. The required scope selects exactly
     /// one data store and never grants authority to act as its owner.
     PageAction {

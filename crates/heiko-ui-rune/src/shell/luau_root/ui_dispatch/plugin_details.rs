@@ -6,17 +6,12 @@ use heiko_ui_client::bridge::PluginDetailsCommand as C;
 use heiko_ui_plugin::{
     SCOPE,
     Scope,
-    luau::{
-        Act,
-        catalog::{Entry, MANAGER, PackageSource},
-    },
+    luau::{Act, catalog::MANAGER},
 };
-use heiko_ui_state::route::Route;
 
 use super::DispatchCx;
 use crate::{
     RuneShellState,
-    ShellAction,
     shell::luau_root::{
         plugin_helpers as ph,
         ui_state::{
@@ -86,9 +81,7 @@ pub(super) fn apply(cx: &mut DispatchCx<'_>, command: C) {
             );
         }
         C::PluginDetailsSetEnabled { id, enabled } => {
-            if let Some(name) =
-                selected(cx.state, &id, |e| e.enabled() != enabled)
-            {
+            if let Some(name) = enabled_change(cx.state, &id, enabled) {
                 super::manage(
                     cx.state,
                     Act::SetEnabled {
@@ -96,20 +89,6 @@ pub(super) fn apply(cx: &mut DispatchCx<'_>, command: C) {
                         enabled,
                     },
                 );
-            }
-        }
-        C::PluginDetailsForkBuiltIn { id } => {
-            if let Some(name) = selected(cx.state, &id, |e| {
-                e.source() == PackageSource::BuiltIn
-            }) {
-                super::manage(cx.state, Act::ForkBuiltIn { plugin: name });
-            }
-        }
-        C::PluginDetailsRevertBuiltIn { id } => {
-            if let Some(name) = selected(cx.state, &id, |entry| {
-                entry.source() == PackageSource::Override
-            }) {
-                super::manage(cx.state, Act::RevertBuiltIn { plugin: name });
             }
         }
         C::PluginDetailsSelectScope { id } => {
@@ -134,49 +113,20 @@ pub(super) fn apply(cx: &mut DispatchCx<'_>, command: C) {
                 cx.nav_plugin(MANAGER, MANAGER_PAGE, params);
             }
         }
-        C::PluginDetailsOpenChat { run_id } => {
-            let run = cx.state.with_workspace(|ws| {
-                if !matches!(pd::manager_page(ws), Some(Selection::Overview)) {
-                    return None;
-                }
-                pd::chats(ws)
-                    .find(|run| run.id.0.as_ref() == run_id)
-                    .map(|run| run.id.clone())
-            });
-            if let Some(run) = run {
-                cx.state.navigate_workspace(Route::Run(run));
-            }
-        }
-        C::PluginDetailsWritePlugin => {
-            let source = cx.state.with_workspace(|ws| {
-                if !matches!(ws.route(), Route::Plugins)
-                    && !matches!(
-                        pd::manager_page(ws),
-                        Some(Selection::Overview)
-                    )
-                {
-                    return None;
-                }
-                pd::source(&ws.synced.catalog).ok().cloned()
-            });
-            if let Some(source) = source {
-                cx.state.put_plugin_composer_text("/plugin ".to_owned());
-                cx.state.apply(ShellAction::SelectCheckout(Some(source)));
-            }
-        }
     }
 }
 
-fn selected(
+fn enabled_change(
     state: &RuneShellState,
     id: &str,
-    allowed: impl FnOnce(&Entry) -> bool,
+    enabled: bool,
 ) -> Option<String> {
     state.with_workspace(|ws| {
         let Selection::Package { entry, .. } = pd::manager_page(ws)? else {
             return None;
         };
-        (pd::entry_id(&ws.synced.catalog, entry) == id && allowed(entry))
+        (pd::entry_id(&ws.synced.catalog, entry) == id
+            && entry.enabled() != enabled)
             .then(|| entry.name.clone())
     })
 }

@@ -141,16 +141,6 @@ impl HostHalf for LuauPluginsHost {
             .services
             .get::<heiko_ui_plugin::WorkspaceDir>()
             .map(|dir| dir.0.clone());
-        if let Some(dir) = &workspace
-            && run.owner.actor().is_none()
-            && checkout.is_some_and(|repo| {
-                repo.purpose == heiko_ui_plugin::RepoPurpose::PluginSource
-            })
-        {
-            plugins.push(Box::new(crate::testing::PluginTesting::new(
-                dir.clone(),
-            )));
-        }
         host.bind_services(&run.services);
         let decide = run
             .services
@@ -377,16 +367,8 @@ impl HostHalf for LuauPluginsHost {
         }
     }
 
-    async fn data(&self, host: &Self::Host, cx: &ScopedHostCx) -> Overview {
-        let mut overview = host.app_overview().await;
-        overview.source = cx
-            .repos
-            .iter()
-            .find(|repo| {
-                repo.purpose == heiko_ui_plugin::RepoPurpose::PluginSource
-            })
-            .map(|repo| repo.id.clone());
-        overview
+    async fn data(&self, host: &Self::Host, _cx: &ScopedHostCx) -> Overview {
+        host.app_overview().await
     }
 
     async fn fetch(
@@ -437,12 +419,6 @@ impl HostHalf for LuauPluginsHost {
         match action {
             Act::SetEnabled { plugin, enabled } => {
                 host.set_enabled(&plugin, enabled).await?;
-            }
-            Act::ForkBuiltIn { plugin } => {
-                host.fork_built_in(&plugin).await?;
-            }
-            Act::RevertBuiltIn { plugin } => {
-                host.revert_built_in(&plugin).await?;
             }
             Act::PageAction {
                 plugin,

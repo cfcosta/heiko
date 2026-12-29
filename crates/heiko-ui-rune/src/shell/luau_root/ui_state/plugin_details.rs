@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use heiko_ui_client::bridge::state::plugin_details::{
-    PluginChatRow,
     PluginDetailView,
     PluginDetailsState as Page,
     PluginPackageSummary,
@@ -12,13 +11,11 @@ use heiko_ui_client::bridge::state::plugin_details::{
 };
 use heiko_ui_plugin::{
     ENTRY,
-    RepoId,
     Scope,
     luau::catalog::{Declaration, Entry, EntryState, MANAGER, TestResult},
 };
 use heiko_ui_state::{
     catalog::Catalog,
-    view::RunView,
     workspace::headless::HeadlessWorkspace,
 };
 use serde_json::{Map, Value};
@@ -121,25 +118,6 @@ pub(crate) fn settings_params(
     }
     (declaration.settings.is_some() || !declaration.uses.secrets.is_empty())
         .then_some(params)
-}
-
-pub(crate) fn source(catalog: &Catalog) -> Result<&RepoId, &'static str> {
-    catalog.plugin_source().ok_or_else(|| {
-        if catalog.plugin_manager().is_none() {
-            "Plugin writing is unavailable."
-        } else {
-            "The plugins repository is not listed yet."
-        }
-    })
-}
-
-pub(crate) fn chats(ws: &HeadlessWorkspace) -> impl Iterator<Item = &RunView> {
-    let checkout = source(&ws.synced.catalog).ok();
-    ws.synced.runs.iter().filter(move |run| {
-        run.owner == ws.owner
-            && checkout.is_some_and(|id| run.checkout.as_ref() == Some(id))
-            && !run.title.trim().is_empty()
-    })
 }
 
 pub(crate) fn scopes(
@@ -336,14 +314,6 @@ fn overview(ws: &HeadlessWorkspace) -> Page {
         failing_count,
         disabled_count,
         packages,
-        chats: chats(ws)
-            .map(|run| PluginChatRow {
-                run_id: run.id.0.to_string(),
-                title: display(&run.title, 160),
-                live: run.status.is_live(),
-            })
-            .collect(),
-        write_disabled: source(catalog).err(),
     }
 }
 

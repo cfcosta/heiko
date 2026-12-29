@@ -190,7 +190,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 
 		for _, activate in ipairs({ "click", "enter" }) do
 			open_search(app)
-			local repo = activate == "click" and "docbert" or "heiko-plugins"
+			local repo = activate == "click" and "docbert" or "bookshop"
 			app:type(repo)
 			if activate == "click" then
 				click_palette_result(app, repo, true)

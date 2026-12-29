@@ -726,7 +726,7 @@ fn repositories_are_listed_and_remembered() {
             .map(|repo| repo.name.clone())
             .collect()
     };
-    // Hidden checkouts and plugin sources stay out of the picker.
+    // Hidden checkouts stay out of the picker.
     let shown = |host: &Host| -> Vec<String> {
         let catalog = host.block_on(host.catalog());
         catalog.listed().map(|repo| repo.name.clone()).collect()
@@ -734,14 +734,7 @@ fn repositories_are_listed_and_remembered() {
 
     let (host, _events) = Host::new(config_on(data.path())).unwrap();
     let host = on_github(host, remote.path());
-    // Nothing is listed until it is cloned but heiko's own plugins: not
-    // even the directory heiko started in.
-    assert_eq!(names(&host), ["heiko-plugins"]);
-    // heiko's own, which the sidebar leaves out.
-    assert_eq!(
-        host.block_on(host.catalog()).repos[0].kind,
-        Some(heiko_luau_plugins::KIND.to_owned())
-    );
+    assert!(names(&host).is_empty());
     // Two repositories with one name get two names.
     assert_eq!(
         host.block_on(host.clone_from_forge("a/proj")).unwrap().name,
@@ -767,15 +760,15 @@ fn repositories_are_listed_and_remembered() {
         );
     };
     personal_only(&host);
-    assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
+    assert_eq!(names(&host), ["proj", "proj-2"]);
     drop(host);
 
     let (host, _events) = Host::new(config_on(data.path())).unwrap();
     let host = on_github(host, remote.path());
-    assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
+    assert_eq!(names(&host), ["proj", "proj-2"]);
     personal_only(&host);
     host.block_on(host.remove_repo("proj")).unwrap();
-    assert_eq!(names(&host), ["heiko-plugins", "proj", "proj-2"]);
+    assert_eq!(names(&host), ["proj", "proj-2"]);
     assert_eq!(shown(&host), ["proj-2"]);
     // Closed conversations are remembered too, until opened again.
     let (first, second) = (
@@ -834,10 +827,13 @@ fn a_listed_repository_keeps_its_id() {
     assert_ne!(a.id, b.id, "two repositories, two ids");
     assert!(!a.id.0.is_empty());
     let listed = ids(&host);
-    assert_eq!(listed.len(), 3, "with heiko's own: {listed:?}");
-    let unique: std::collections::BTreeSet<&RepoId> =
-        listed.iter().map(|(_, id)| id).collect();
-    assert_eq!(unique.len(), 3, "{listed:?}");
+    assert_eq!(
+        listed,
+        [
+            (a.name.clone(), a.id.clone()),
+            (b.name.clone(), b.id.clone())
+        ]
+    );
     let ctx = host.repo("proj").unwrap();
     assert_eq!(ctx.id, a.id);
     assert_eq!(
@@ -846,11 +842,6 @@ fn a_listed_repository_keeps_its_id() {
     );
     assert_eq!(ctx.checkout, ctx.dir.join("main"));
     assert!(ctx.checkout.join(".jj").is_dir());
-    assert_eq!(ctx.purpose, heiko_ui_plugin::RepoPurpose::Code);
-    assert_eq!(
-        host.repo("heiko-plugins").unwrap().purpose,
-        heiko_ui_plugin::RepoPurpose::PluginSource
-    );
     drop(host);
 
     let (host, _events) = Host::new(config_on(data.path())).unwrap();

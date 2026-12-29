@@ -20,19 +20,11 @@ use serde_json::Value;
 
 use crate::{SavedSettings, Scope, agents::work::IssueId, services::Services};
 
-/// A repository's role comes from the registration that created it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RepoPurpose {
-    Code,
-    PluginSource,
-}
-
 /// Filesystem access for a single registered repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoCtx {
     pub id: RepoId,
     pub name: String,
-    pub purpose: RepoPurpose,
     /// Main jj workspace, including for a local checkout.
     pub checkout: PathBuf,
     /// Heiko's data directory containing workspaces and plugin state.

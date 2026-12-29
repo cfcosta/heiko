@@ -318,11 +318,6 @@ pub enum Request {
         run: Option<RunId>,
         text: String,
     },
-    /// Start an authoring session on the installed plugin source.
-    AuthorPlugin {
-        checkout: crate::RepoId,
-        text: String,
-    },
     /// Puts `text` in the composer.
     Composer(String),
     /// Shows the run's details: the inspector, or a phone's sheet.

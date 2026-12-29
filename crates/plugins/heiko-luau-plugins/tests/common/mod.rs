@@ -413,26 +413,6 @@ pub fn active_names(registry: &Registry) -> Vec<String> {
         .collect()
 }
 
-/// Write a plugin package folder `dir/<name>` with `heiko.toml`, `src/plugin.luau`,
-/// and an optional `tests/basic.luau` (removing any previous `tests/basic.luau` when `None`).
-pub fn write_plugin_folder(
-    dir: &Path,
-    name: &str,
-    description: &str,
-    source: &str,
-    test: Option<&str>,
-) {
-    let folder = dir.join(name);
-    write_file(&folder, "heiko.toml", &Manifest::text(name, description));
-    write_file(&folder, "src/plugin.luau", source);
-    match test {
-        Some(test) => write_file(&folder, "tests/basic.luau", test),
-        None => {
-            let _ = std::fs::remove_file(folder.join("tests/basic.luau"));
-        }
-    }
-}
-
 /// Poll `poll` every 5ms until it returns `Some(value)` or `timeout` elapses.
 pub async fn wait_first<T>(
     timeout: Duration,

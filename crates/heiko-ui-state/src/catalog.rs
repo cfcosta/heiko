@@ -99,26 +99,6 @@ impl Catalog {
         self.repos.iter().find(|repo| &repo.id == id)
     }
 
-    /// The plugin editor always uses the installed source checkout.
-    pub fn plugin_manager(
-        &self,
-    ) -> Option<&heiko_ui_plugin::luau::catalog::Overview> {
-        let data = self.luau()?;
-        self.plugins
-            .iter()
-            .any(|p| p.name == heiko_ui_plugin::luau::catalog::MANAGER)
-            .then_some(data)
-    }
-
-    pub fn plugin_source(&self) -> Option<&RepoId> {
-        let source = self.plugin_manager()?.source.as_ref()?;
-        self.repo_by_id(source)
-            .filter(|repo| {
-                !repo.hidden && repo.kind.as_deref() == Some("plugins")
-            })
-            .map(|repo| &repo.id)
-    }
-
     /// A removed checkout still has a stable id in history.
     pub fn checkout_name<'a>(&'a self, id: &'a RepoId) -> &'a str {
         self.repo_by_id(id).map_or(&id.0, |repo| &repo.name)
@@ -126,9 +106,7 @@ impl Catalog {
 
     /// Checkouts available for ordinary changes.
     pub fn listed(&self) -> impl Iterator<Item = &Repo> {
-        self.repos
-            .iter()
-            .filter(|repo| repo.kind.is_none() && !repo.hidden)
+        self.repos.iter().filter(|repo| !repo.hidden)
     }
 
     /// Whether `name` is one of the person's repositories.
@@ -240,15 +218,8 @@ pub struct Repo {
     #[n(7)]
     #[serde(default)]
     pub open_prs: u32,
-    /// The kind of heiko's own repository it is, as a plugin names it,
-    /// like the plugins repository (ADR 0027) or an agent's (ADR 0037):
-    /// runs work in it, but the sidebar's Repositories, search and
-    /// pickers do not list it.
-    #[n(8)]
-    #[serde(default)]
-    pub kind: Option<String>,
     /// Only repositories available for new work offer grant choices.
-    #[n(9)]
+    #[n(8)]
     pub agent_access: Option<heiko_ui_plugin::agents::work::RepositoryAccess>,
 }
 

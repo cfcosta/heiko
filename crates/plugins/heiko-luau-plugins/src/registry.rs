@@ -16,6 +16,7 @@ use heiko_ui_plugin::{
 };
 use tokio_util::sync::CancellationToken;
 
+pub use crate::repository::ROOT;
 use crate::{
     Entry,
     EntryState,
@@ -25,10 +26,6 @@ use crate::{
     agent::Active,
     place::{Activity, Checkout, OwnerSummary, Session, Site},
     runtime::{Files, Loaded, load},
-};
-pub use crate::{
-    REPO,
-    repository::{ROOT, first_files},
 };
 
 mod tracker;
@@ -1612,64 +1609,6 @@ impl Registry {
         .await;
         write_disabled(&self.0.disabled_path, &disabled).await?;
         self.publish(packages, None);
-        Ok(())
-    }
-
-    /// Copies the shipped built-in `plugin` into `heiko-plugins` on trunk so
-    /// edits activate once tests pass (ADR 0066).
-    pub async fn fork_built_in(&self, plugin: &str) -> anyhow::Result<()> {
-        let _reloading = self.0.reloading.lock().await;
-        let vcs = self
-            .0
-            .vcs
-            .get()
-            .ok_or_else(|| anyhow::anyhow!("no VCS service bound"))?;
-        let shipped = self
-            .0
-            .setup
-            .built_in
-            .iter()
-            .find(|loaded| loaded.declaration.name == plugin)
-            .cloned()
-            .ok_or_else(|| {
-                anyhow::anyhow!("{plugin} is not a built-in plugin")
-            })?;
-        let name = plugin.to_owned();
-        let paths = match tokio::task::spawn_blocking(move || {
-            crate::built_in::package_paths(&name)
-        })
-        .await?
-        {
-            Ok(paths) => paths,
-            Err(_) => shipped.files.to_paths(),
-        };
-        let repo = vcs.open(&self.0.root, Open::OrInit(first_files())).await?;
-        let desc = format!("Fork built-in {plugin}");
-        let trunk = repo.commit_folder_on_trunk(plugin, &paths, &desc).await?;
-        self.reload_inner(repo.as_ref(), &trunk).await;
-        Ok(())
-    }
-
-    /// Removes a built-in override from `heiko-plugins` on trunk and restores
-    /// the shipped built-in (ADR 0066).
-    pub async fn revert_built_in(&self, plugin: &str) -> anyhow::Result<()> {
-        let _reloading = self.0.reloading.lock().await;
-        let vcs = self
-            .0
-            .vcs
-            .get()
-            .ok_or_else(|| anyhow::anyhow!("no VCS service bound"))?;
-        let is_built_in = self
-            .0
-            .setup
-            .built_in
-            .iter()
-            .any(|loaded| loaded.declaration.name == plugin);
-        anyhow::ensure!(is_built_in, "{plugin} is not a built-in plugin");
-        let repo = vcs.open(&self.0.root, Open::Existing).await?;
-        let desc = format!("Revert {plugin} to built-in");
-        let trunk = repo.commit_folder_on_trunk(plugin, &[], &desc).await?;
-        self.reload_inner(repo.as_ref(), &trunk).await;
         Ok(())
     }
 

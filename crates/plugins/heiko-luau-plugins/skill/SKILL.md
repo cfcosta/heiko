@@ -1,6 +1,6 @@
 ---
 name: heiko-plugins
-description: Writing, changing and testing heiko's Luau plugins, in the heiko-plugins repository. Load it before you write or change a plugin, or when someone asks heiko to do something on its own whenever a run calls a tool, stops, or ends a turn.
+description: Writing, changing and testing installed Luau plugins with the heiko-plugin CLI. Use agent programs for recurring work and apps for agent-owned interfaces.
 ---
 
 # heiko's Luau plugins
@@ -8,8 +8,7 @@ description: Writing, changing and testing heiko's Luau plugins, in the heiko-pl
 A plugin changes how heiko's runs go: it adds tools the model can call,
 looks at each tool call before it runs (to block it or flag it for
 review), checks a run before it stops, and shows a line in the run's
-status. Plugins are Luau files in the `heiko-plugins` repository, one
-folder each:
+status. Each plugin has its own folder.
 
 ```
 <name>/
@@ -24,8 +23,7 @@ folder each:
 `0.1.0`; `description`, one line for the Plugins screen; and `entry`, if
 the plugin starts anywhere but `src/plugin.luau`. Nothing else goes in
 it. The name and the description live only there: `heiko.plugin { ... }`
-refuses them. Run `plugin_test` on the package before publishing it
-through the usual repository workflow.
+refuses them. Test the package with `heiko-plugin test <folder>`. Install an approved version with `heiko-plugin install <folder>`.
 
 ## Activation
 
@@ -1139,7 +1137,7 @@ end
 
 ## Tests
 
-Each file under `tests/` is a list of cases; `plugin_test` and every
+Each file under `tests/` is a list of cases; `heiko-plugin test <folder>` and every
 reload run them all. `t.run(spec)` is a fake run of the plugin, and its
 hooks are methods on it. Its fakes answer the commands a hook awaits,
 and carry out the ones it gives. Within a case, runs over the same
@@ -1319,7 +1317,7 @@ end, { cases = 200 })
 ### Fixtures
 
 A fixture is a value the plugin makes, kept in `fixtures/<name>.json`:
-what a view draws at a step, what a run leaves. `plugin_test` makes each
+what a view draws at a step, what a run leaves. `heiko-plugin test <folder>` makes each
 one and holds it to its file, as JSON, so a change to what the plugin
 draws shows as the first place it differs. The package's declaration is
 always `fixtures/declaration.json`, with no fixture of its own; a file

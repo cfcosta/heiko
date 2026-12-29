@@ -297,8 +297,6 @@ export type PluginOverview = {
 	failing_count: number,
 	disabled_count: number,
 	packages: { PluginPackageSummary },
-	chats: { { run_id: string, title: string, live: boolean } },
-	write_disabled: string?,
 }
 
 export type PluginDetails = PluginOverview | PluginDetailView | {kind: "missing", name: string}

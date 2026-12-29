@@ -6,12 +6,10 @@
 //! The drawing reads JSON only, so the phone, which runs no Luau, draws
 //! what the computer does.
 
-use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
     Handle,
     Manifest,
     Page,
-    SlashCommand,
     UiPlugin,
     ViewCx,
     points::{self, AtAnchor, AtApp, AtCard, AtMessage, AtRun, AtSetup},
@@ -47,7 +45,7 @@ use chrome::{
     owner_nav_entries,
     setup_steps,
 };
-use commands::{command_popover, commands, run_command, start_plugin_chat};
+use commands::{command_popover, commands, run_command};
 #[cfg(test)]
 use embed::LUAU;
 use embed::{ANSWER, allow_card};
@@ -67,9 +65,6 @@ use run::{
     user_message,
 };
 pub use state::{PluginState, RewriteEntry, State};
-
-/// The command that writes or changes a plugin.
-const COMMAND: &str = "plugin";
 
 /// heiko-luau-plugins with its UI.
 #[derive(Debug, Clone, Copy, Default)]
@@ -152,17 +147,6 @@ impl UiPlugin for LuauPluginsUi {
             ])
     }
 
-    /// The plugins repository (ADR 0027): one, made the first time heiko
-    /// starts.
-    fn managed_repo(&self) -> Option<heiko_ui_plugin::ManagedRepo> {
-        Some(heiko_ui_plugin::ManagedRepo {
-            kind: crate::KIND,
-            name: crate::REPO,
-            root: crate::repository::ROOT,
-            first_files: crate::repository::first_files,
-        })
-    }
-
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
             .page(
@@ -191,15 +175,6 @@ impl UiPlugin for LuauPluginsUi {
                     .framed(),
             )
             .settings(crate::pane::render)
-            .command(
-                SlashCommand::new(
-                    COMMAND,
-                    "Write or change a plugin, in a chat of its own",
-                    start_plugin_chat,
-                )
-                .args("<what it should do>")
-                .icon(Icon::Plug),
-            )
             .listed_commands(commands, run_command)
             .listed_popover(command_popover)
             .status(State::status)

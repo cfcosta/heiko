@@ -77,22 +77,6 @@ impl CatalogState {
         }
     }
 
-    pub(super) fn list_managed(
-        &mut self,
-        config: &HostConfig,
-    ) -> anyhow::Result<()> {
-        self.edit(&config.repository_list, |catalog| {
-            for repo in crate::hosted::managed_repos() {
-                catalog.list.named(
-                    repo.name.to_owned(),
-                    config.managed_dir(repo),
-                    RepoSource::Plugins,
-                )?;
-            }
-            Ok(())
-        })
-    }
-
     /// Publish the change only after the replacement is durable.
     fn edit<T>(
         &mut self,
@@ -186,17 +170,6 @@ impl Host {
                         storage: self.config.local_storage(),
                         id: listed.id.0.parse()?,
                     },
-                    RepoSource::Plugins => {
-                        let plugin = self
-                            .config
-                            .managed_repo(&listed.path)
-                            .ok_or_else(|| {
-                                anyhow::anyhow!(
-                                    "The plugin source is unavailable"
-                                )
-                            })?;
-                        Open::OrInit((plugin.first_files)())
-                    }
                     RepoSource::Existing | RepoSource::Clone(_) => {
                         Open::Existing
                     }

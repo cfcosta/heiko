@@ -156,8 +156,8 @@ pub fn history() -> Vec<RunView> {
             );
             for (cid, path, n) in [
                 ("d2", "docs/reference/plugins.md", 212),
-                ("d3", "crates/heiko-plugins/src/hooks.rs", 140),
-                ("d4", "crates/heiko-plugins/src/manifest.rs", 88),
+                ("d3", "crates/bookshop/src/hooks.rs", 140),
+                ("d4", "crates/bookshop/src/manifest.rs", 88),
             ] {
                 s.read(0, cid, path, lines(n));
             }
@@ -693,7 +693,7 @@ pub fn catalog() -> Catalog {
         person: "cfcosta".into(),
         repos: vec![
             repo("heiko-agent", 2, Some("main")),
-            repo("heiko-plugins", 1, Some("main")),
+            repo("bookshop", 1, Some("main")),
             repo("docbert", 1, Some("main")),
             repo("homelab.nix", 0, None),
         ],

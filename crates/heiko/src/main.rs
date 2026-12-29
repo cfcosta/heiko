@@ -1084,7 +1084,7 @@ fn open_rich_demo_screen(
     });
     if opened {
         state.repo_row_menu = (screen == "repository-open")
-            .then(|| heiko_ui_plugin::RepoId("heiko-plugins".to_owned()));
+            .then(|| heiko_ui_plugin::RepoId("bookshop".to_owned()));
         match screen {
             "log" => state.toggle_card("retry-after", heiko_demo::LOG_CALL),
             "status" => {

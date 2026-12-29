@@ -245,7 +245,6 @@ fn only_an_agents_runs_have_its_tools() {
         RunCtx {
             checkout: (!named).then(|| RepoCtx {
                 id: heiko_ui_plugin::RepoId("repo".into()),
-                purpose: heiko_ui_plugin::RepoPurpose::Code,
                 name: "triage".into(),
                 checkout: f.home.path().join("agents/triage"),
                 dir: f.home.path().join("dir"),

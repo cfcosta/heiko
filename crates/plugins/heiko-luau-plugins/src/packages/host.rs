@@ -1,6 +1,6 @@
 //! What `heiko-plugin` does to packages (ADR 0053): which it means, what each
 //! declares and reaches once loaded, and how its tests go. The binary
-//! parses and prints; `plugin_test` and heiko-built-in-tests run the same.
+//! parses and prints; `heiko-plugin test <folder>` and heiko-built-in-tests run the same.
 
 use std::path::{Path, PathBuf};
 

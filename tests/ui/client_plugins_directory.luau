@@ -12,9 +12,8 @@ local function publish(app, entries, choices)
 			{name = "heiko-luau-plugins", description = "Luau plugins", ui = true},
 		},
 		slots = if choices then {{name = slot, candidates = choices}} else empty,
-		plugin_data = {["heiko-luau-plugins"] = {plugins = entries, source = "heiko-plugins"}},
+		plugin_data = {["heiko-luau-plugins"] = {plugins = entries}},
 		owners = fixtures.owners({ {id = "personal", name = "Acme"} }),
-		repos = { { id = "heiko-plugins", kind = "plugins", name = "heiko-plugins", path = "/fixture/plugins" } },
 	}))
 end
 
@@ -34,7 +33,7 @@ local function open(app)
 	ui.assert_default_root(app, "Plugins")
 end
 
-t.screen("client_plugins_directory separates open, enablement and Write a plugin", function(app)
+t.screen("client_plugins_directory separates opening a package and changing its enablement", function(app)
 	for _, width in {390, 1440} do
 		app:resize(width, 900)
 		publish(app, {entry("alpha", "active"), entry("disabled-override", "disabled"), entry("broken-layout", "broken")})
@@ -78,15 +77,6 @@ t.screen("client_plugins_directory separates open, enablement and Write a plugin
 			app:assert_text("does not load")
 		else
 			app:assert_text("broken-layout")
-		end
-		app:take_events()
-		app:click(button(app, "Write a plugin"))
-		t.equal(app:route(), "NewRun")
-		app:type("describe work")
-		app:assert_text("/plugin ")
-		app:assert_text("describe work")
-		for _, event in app:take_events() do
-			assert(event.NewRun == nil and event.Say == nil and event.PluginAct == nil)
 		end
 	end
 end)

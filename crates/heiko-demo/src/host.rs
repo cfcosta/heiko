@@ -84,7 +84,6 @@ impl DemoHost {
                 let checkout_dir = dir.path().join("owners").join(&repo.name);
                 Ok(RepoCtx {
                     id: repo.id.clone(),
-                    purpose: heiko_ui_plugin::RepoPurpose::Code,
                     name: repo.name.clone(),
                     checkout,
                     dir: checkout_dir.clone(),
@@ -410,7 +409,6 @@ fn luau_built_ins(
     let active = plugins.len();
     let overview = Overview {
         commit: None,
-        source: None,
         plugins,
         error: None,
     };

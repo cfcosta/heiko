@@ -48,13 +48,6 @@ pub struct PluginTestView {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct PluginChatRow {
-    pub run_id: String,
-    pub title: String,
-    pub live: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PluginScope {
     pub id: String,
     pub label: String,
@@ -84,9 +77,6 @@ pub enum PluginDetailsState {
         failing_count: usize,
         disabled_count: usize,
         packages: Vec<PluginPackageSummary>,
-        chats: Vec<PluginChatRow>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        write_disabled: Option<&'static str>,
     },
     Detail(Box<PluginDetailView>),
     Missing {

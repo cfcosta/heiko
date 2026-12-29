@@ -776,7 +776,7 @@ impl RuneSession {
         self.typed_pairing = None;
         let state = self.runner.state_mut();
         state.repo_row_menu = (screen == "repository-open")
-            .then(|| heiko_ui_plugin::RepoId("heiko-plugins".to_owned()));
+            .then(|| heiko_ui_plugin::RepoId("bookshop".to_owned()));
         self.settle();
         Ok(())
     }

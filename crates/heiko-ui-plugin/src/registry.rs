@@ -66,7 +66,6 @@ pub trait ErasedPlugin: Send + Sync {
     ) -> Option<HostFuture<'_, anyhow::Result<Hosted>>>;
     /// Fills the slots needed before any host state is made.
     fn fill_early(&self, fills: &mut crate::slots::Fills);
-    fn managed_repo(&self) -> Option<crate::ManagedRepo>;
 
     /// Folds `body`, a record the plugin published (or the details of a
     /// rewrite, [`crate::REWRITE`]), into its state in a run.
@@ -172,10 +171,6 @@ impl<P: UiPlugin> ErasedPlugin for Typed<P> {
     ) -> Option<HostFuture<'_, anyhow::Result<Hosted>>> {
         let binding = self.half.clone()?;
         Some(binding.open(self, cx))
-    }
-
-    fn managed_repo(&self) -> Option<crate::ManagedRepo> {
-        self.plugin.managed_repo()
     }
 
     fn fill_early(&self, fills: &mut crate::slots::Fills) {

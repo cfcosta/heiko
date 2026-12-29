@@ -86,7 +86,6 @@ pub use host::{
     RepoCtx,
     RepoId,
     RepoLauncher,
-    RepoPurpose,
     ResourceSource,
     ResourceWatch,
     RunCommands,
@@ -141,15 +140,6 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 pub use services::{Provide, Services};
 pub use ui_state::{UiEvent, UiState};
-/// A repository the plugin initializes in its own data directory.
-#[derive(Clone, Copy, Debug)]
-pub struct ManagedRepo {
-    pub name: &'static str,
-    pub root: &'static str,
-    pub kind: &'static str,
-    pub first_files: fn() -> Vec<(String, String)>,
-}
-
 pub use value::PluginValue;
 pub use view::{
     ENTRY,
@@ -553,11 +543,6 @@ pub trait UiPlugin: Sized + Send + Sync + 'static {
     /// only the seams, gives only the services and takes only the slot
     /// fillers it names.
     fn declaration(&self) -> Declaration;
-
-    /// An optional repository initialized with this plugin's files.
-    fn managed_repo(&self) -> Option<ManagedRepo> {
-        None
-    }
 
     fn manifest(&self) -> Manifest<Self>;
 }
