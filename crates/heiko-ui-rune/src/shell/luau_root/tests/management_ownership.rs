@@ -200,17 +200,17 @@ fn client_management_ownership_rejects_stale_scope_and_preserves_trusted_secret_
     assert_secret_canary_absent(&key_runner, SECRET_CANARY);
 }
 
-fn agents() -> heiko_ui_plugin::Registry {
+pub(super) fn agents() -> heiko_ui_plugin::Registry {
     heiko_ui_plugin::Registry::new().with(heiko_agents::AgentsUi)
 }
 
 pub(super) fn agent_page(state: &RuneShellState) -> serde_json::Value {
     agents()
-        .capture_client_surfaces(state)
-        .into_iter()
-        .find(|(key, _)| *key == "agents")
+        .client_surfaces()
+        .find(|surface| surface.key() == "agents")
         .unwrap()
-        .1
+        .capture(state)
+        .unwrap()
         .view
 }
 
@@ -251,6 +251,28 @@ fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
         [WorkspaceEvent::Command(HostCommand::PluginAct { plugin, action, .. })]
             if plugin == "heiko-agents" && action == &json!({"act":"for","agent":agent,"operation":{"delivery":"resume"}})
     ));
+}
+
+#[test]
+fn a_new_agent_can_first_arrive_in_a_phone_snapshot() {
+    use heiko_ui_plugin::{
+        OwnerId,
+        agents::AgentId,
+        client_surface::ClientActionHost,
+    };
+
+    let mut state = workspace(390.);
+    let owner = AgentId::allocate().scope();
+    state.navigate_owner(owner);
+    assert_eq!(state.active_owner(), OwnerId::Personal);
+    let mut snapshot = state.with_workspace(|ws| ws.synced.clone());
+    snapshot.catalog.owners = Some(OwnerCatalog::new([
+        (OwnerId::Personal, "Personal"),
+        (owner, "New teammate"),
+    ]));
+    state.apply_host_update(&HostUpdate::Snapshot(Box::new(snapshot)), 1);
+    assert_eq!(state.active_owner(), owner);
+    assert!(state.pending_owner.is_none());
 }
 
 #[test]

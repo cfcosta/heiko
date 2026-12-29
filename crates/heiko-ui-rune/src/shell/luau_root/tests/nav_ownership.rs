@@ -437,6 +437,7 @@ fn inbox_identity_includes_the_provider_and_excludes_ambiguous_answers() {
         state.window_size = (width, height);
         READS.set(0);
         let input = super::super::Input::capture(
+            heiko_ui_state::plugins::registry(),
             &state,
             (width, height),
             false,

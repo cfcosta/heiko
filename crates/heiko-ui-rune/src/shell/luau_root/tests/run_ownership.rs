@@ -571,6 +571,7 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
     .unwrap();
     let agent = AgentId::allocate();
     let question = NoticeId::allocate();
+    let plugins = super::management_ownership::agents();
     for width in [1280., 390.] {
         let mut state = seeded_run_state(width, 800., width < 720.);
         let run = RunId("run-b".into());
@@ -607,6 +608,7 @@ fn transcript_controls_survive_a_full_page_and_release_when_windowed() {
                 ((), vec![])
             });
             let input = Input::capture(
+                &plugins,
                 &state,
                 (width, 800.),
                 false,

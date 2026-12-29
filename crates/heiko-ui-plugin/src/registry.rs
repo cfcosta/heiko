@@ -503,28 +503,6 @@ impl Registry {
             .flat_map(|plugin| plugin.client_surfaces().iter().map(Box::as_ref))
     }
 
-    /// Keys of client surfaces that own a dedicated plugin route.
-    pub fn dedicated_surface_keys(&self) -> Vec<&'static str> {
-        self.client_surfaces()
-            .filter(|surface| surface.dedicated_plugin_route())
-            .map(|surface| surface.key())
-            .collect()
-    }
-
-    /// Captures all registered client surfaces once, returning `(state_key, output)`.
-    pub fn capture_client_surfaces(
-        &self,
-        host: &dyn crate::client_surface::ClientSurfaceHost,
-    ) -> Vec<(&'static str, crate::client_surface::ClientSurfaceOutput)> {
-        let mut outputs = Vec::new();
-        for surface in self.client_surfaces() {
-            if let Some(output) = surface.capture(host) {
-                outputs.push((surface.key(), output));
-            }
-        }
-        outputs
-    }
-
     /// Forwards a client dispatch action to the first surface that handles it.
     pub fn dispatch_client_surface(
         &self,

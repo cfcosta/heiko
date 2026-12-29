@@ -578,7 +578,7 @@ impl RuneShellState {
         {
             crate::shell::repository_folder::finish(self, request, result);
         }
-        let (mut events, derived) = {
+        let (mut events, derived, arrived) = {
             let ws_arc = Arc::clone(&self.workspace);
             let mut ws = ws_arc
                 .lock()
@@ -597,19 +597,21 @@ impl RuneShellState {
                 ReplicaRole::Computer
             };
             let applied = ws.apply_as(role, update, now_nanos);
-            (applied.events, applied.mirror_updates)
+            let arrived = self
+                .pending_owner
+                .take_if(|(_, id)| ws.synced.catalog.owner(*id).is_some());
+            (applied.events, applied.mirror_updates, arrived)
         };
+        // A new owner can arrive in a delta or a complete phone snapshot.
+        if let Some((from, owner)) = arrived
+            && self.route() == from
+        {
+            self.select_owner(owner);
+        }
         match update {
             // If the forge just signed in during a BeforeRepositories plugin
             // step, advance onboarding to the Repos step automatically.
-            HostUpdate::Catalog(catalog) => {
-                if let Some((from, owner)) = self
-                    .pending_owner
-                    .take_if(|(_, id)| catalog.owner(*id).is_some())
-                    && self.route() == from
-                {
-                    self.select_owner(owner);
-                }
+            HostUpdate::Catalog(_) => {
                 let steps = crate::plugins::plugin_setup_meta(self);
                 let forge_events = {
                     let mut ws = self.lock_workspace();

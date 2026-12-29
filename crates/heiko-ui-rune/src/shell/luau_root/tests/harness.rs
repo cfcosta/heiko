@@ -156,6 +156,7 @@ pub(super) fn keypress(runner: &mut RuneScreenRunner, key: Key) {
 /// Asserts that `canary` does not appear in Luau props, accessibility JSON, or rendered elements.
 pub(super) fn assert_canary_absent(runner: &RuneScreenRunner, canary: &str) {
     let input = Input::capture(
+        heiko_ui_state::plugins::registry(),
         runner.state(),
         runner.viewport(),
         false,

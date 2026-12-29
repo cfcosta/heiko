@@ -214,6 +214,7 @@ pub(super) fn prepare(
 ) -> Result<Prepared, String> {
     let mut live = Live::new(root, installation);
     let input = Input::capture(
+        heiko_ui_state::plugins::registry(),
         state,
         state.window_size,
         false,
@@ -408,6 +409,7 @@ const STATE_FLAG_SLOTS: &[(&str, &str, &str)] = &[
 
 impl Input {
     fn capture(
+        plugins: &heiko_ui_plugin::Registry,
         state: &RuneShellState,
         viewport: (f32, f32),
         inspector_drawer_open: bool,
@@ -431,7 +433,7 @@ impl Input {
                 state,
             );
         let client_surfaces =
-            client_surfaces::CapturedClientSurfaces::capture(state);
+            client_surfaces::CapturedClientSurfaces::capture(state, plugins);
         let ui_state::Captured {
             snapshot: mut ui_state,
             inspector_slot,
@@ -460,8 +462,7 @@ impl Input {
             },
         );
         ui_state.search = search.as_ref().map(|s| s.view.clone());
-        let dedicated_plugin_route = client_surfaces
-            .has_dedicated_plugin_route()
+        let dedicated_plugin_route = client_surfaces.dedicated
             || DEDICATED_STATE_KEYS
                 .iter()
                 .any(|key| ui_state.contains_domain(key))
@@ -700,7 +701,13 @@ impl Live {
             let drawer =
                 current.overlays.contains(native_slots::inspector::DRAWER);
             let position = current.transcript_position();
-            let input = Input::capture(state, frame.viewport, drawer, position);
+            let input = Input::capture(
+                heiko_ui_state::plugins::registry(),
+                state,
+                frame.viewport,
+                drawer,
+                position,
+            );
             let _ = current.refresh(state, input);
             current.draw(state, frame, &live)
         })
@@ -2614,6 +2621,7 @@ end }
         old.refresh(
             &state,
             Input::capture(
+                heiko_ui_state::plugins::registry(),
                 &state,
                 (390., 844.),
                 false,

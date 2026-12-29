@@ -412,22 +412,28 @@ impl ClientActionHost for RuneShellState {
 /// Single-pass capture of all registered plugin [`ClientSurface`]s.
 #[derive(Default, PartialEq)]
 pub(crate) struct CapturedClientSurfaces {
+    pub(crate) dedicated: bool,
     pub(crate) views: BTreeMap<&'static str, Value>,
     pub(crate) slots: BTreeMap<String, MountedNativeSlot>,
 }
 
 impl CapturedClientSurfaces {
-    pub(crate) fn capture(state: &RuneShellState) -> Self {
-        let captured = registry().capture_client_surfaces(state);
-        let mut views = BTreeMap::new();
-        let mut slots = BTreeMap::new();
-        for (key, output) in captured {
-            views.insert(key, output.view);
+    pub(super) fn capture(
+        state: &RuneShellState,
+        plugins: &heiko_ui_plugin::Registry,
+    ) -> Self {
+        let mut captured = Self::default();
+        for surface in plugins.client_surfaces() {
+            let Some(output) = surface.capture(state) else {
+                continue;
+            };
+            captured.dedicated |= surface.dedicated_plugin_route();
+            captured.views.insert(surface.key(), output.view);
             for slot in output.slots {
-                slots.insert(slot.slot_id.clone(), slot);
+                captured.slots.insert(slot.slot_id.clone(), slot);
             }
         }
-        Self { views, slots }
+        captured
     }
 
     pub(crate) fn populate_state(
@@ -437,13 +443,6 @@ impl CapturedClientSurfaces {
         for (&key, view) in &self.views {
             state.insert_domain(key.to_owned(), view.clone());
         }
-    }
-
-    pub(crate) fn has_dedicated_plugin_route(&self) -> bool {
-        registry()
-            .dedicated_surface_keys()
-            .into_iter()
-            .any(|key| self.views.contains_key(key))
     }
 }
 
