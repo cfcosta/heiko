@@ -15,6 +15,7 @@ t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", fu
 				{ id = "ask-7", kind = "choices", text = "Ship it?", choices = { "yes", "no" } },
 				{ id = "n-1", kind = "note", text = "Build green." },
 				{ id = "q-2", kind = "free_text", text = "What next?" },
+				{ id = "r-3", kind = "reminder", text = "Stretch." },
 			}
 		end,
 	})
@@ -28,7 +29,7 @@ t.case("notify, ask, pending_asks, and agent_send bridge through cmd.agents", fu
 	t.equal(asked.args.choices, { "yes", "no" })
 	t.equal(
 		run:tool("pending_asks", {}),
-		"- ask-7 · question · Ship it? (choices: yes / no)\n- n-1 · note · Build green.\n- q-2 · question · What next?"
+		"- ask-7 · question · Ship it? (choices: yes / no)\n- n-1 · note · Build green.\n- q-2 · question · What next?\n- r-3 · reminder · Stretch."
 	)
 	t.equal(run:tool("agent_send", { to = "digest", text = "ping" }), "Sent to digest.")
 	local send_call = run.agents[#run.agents]

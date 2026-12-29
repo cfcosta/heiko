@@ -13,8 +13,8 @@ use crate::{
     event::{Event, Kind},
 };
 
-/// The most notes an agent keeps for the person: an older one goes when
-/// a new one comes. Questions stay until answered.
+/// Ordinary notes roll over. Questions wait for an answer and reminders
+/// have their own bounded queue.
 const NOTES: usize = 20;
 
 use crate::{MAX_TEXT, NoticeId, NoticeKind};
@@ -24,41 +24,58 @@ use crate::{MAX_TEXT, NoticeId, NoticeKind};
 pub const MAX_MESSAGE: usize = 1_000_000;
 
 impl crate::state::Kept {
-    /// Duplicated asks race under the same lock and return the original id.
-    pub(super) fn leave(
+    /// Keep an undismissed reminder until the person sees it or its timer
+    /// rings again. A new occurrence gets a fresh notice id for clients.
+    pub(super) fn leave_reminder(
         &mut self,
         at: i64,
-        text: &str,
-        kind: NoticeKind,
-    ) -> NoticeId {
-        if !matches!(kind, NoticeKind::Note)
+        scheduled: &crate::Scheduled,
+    ) -> bool {
+        let kind = NoticeKind::Reminder {
+            timer: scheduled.id,
+        };
+        if let Some(index) = self.notices.iter().position(|n| n.kind == kind) {
+            self.notices.remove(index);
+        } else if self
+            .notices
+            .iter()
+            .filter(|n| matches!(n.kind, NoticeKind::Reminder { .. }))
+            .count()
+            >= crate::MAX_SCHEDULED
+        {
+            return false;
+        }
+        self.leave(at, scheduled.note.clone(), kind);
+        true
+    }
+
+    /// Duplicated asks race under the same lock and return the original id.
+    fn leave(&mut self, at: i64, text: String, kind: NoticeKind) -> NoticeId {
+        if kind.asks()
             && let Some(existing) =
                 self.notices.iter().find(|n| n.asks() && n.text == text)
         {
             return existing.id;
         }
         let id = NoticeId::allocate();
-        if matches!(kind, NoticeKind::Note) {
+        if !kind.asks() {
             self.last = Some(Last {
                 at,
-                line: format!("said: {}", first_line(text)),
+                line: format!("said: {}", first_line(&text)),
             });
+        }
+        if matches!(kind, NoticeKind::Note) {
             let mut notes = self
                 .notices
                 .iter()
                 .enumerate()
-                .filter(|(_, n)| !n.asks())
+                .filter(|(_, n)| matches!(n.kind, NoticeKind::Note))
                 .rev();
             if let Some((oldest, _)) = notes.nth(NOTES - 1) {
                 self.notices.remove(oldest);
             }
         }
-        self.notices.push(Notice {
-            id,
-            at,
-            text: text.to_owned(),
-            kind,
-        });
+        self.notices.push(Notice { id, at, text, kind });
         id
     }
 }
@@ -112,7 +129,7 @@ impl Agents {
         let id = self
             .0
             .store
-            .update(agent, |kept| kept.leave(at, text, kind))
+            .update(agent, |kept| kept.leave(at, text.to_owned(), kind))
             .await?;
         self.0.env.refresh();
         Ok(id)

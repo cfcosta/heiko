@@ -153,7 +153,7 @@ Use Codemode for your persistent workspace. Load the heiko-apps skill to build a
 				end
 				local lines = {}
 				for _, notice in ipairs(waiting) do
-					local kind = if notice.kind == "note" then "note" else "question"
+					local kind = if notice.kind == "note" or notice.kind == "reminder" then notice.kind else "question"
 					local suffix = if notice.kind == "choices"
 						then " (choices: " .. table.concat(notice.choices, " / ") .. ")"
 						else ""

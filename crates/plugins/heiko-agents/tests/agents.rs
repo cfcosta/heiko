@@ -1902,6 +1902,7 @@ fn workspace_context_survives_restart_and_only_appears_on_its_owners_page() {
 }
 
 mod live;
+mod reminders;
 mod workspace;
 
 fn tool_registry(
@@ -2406,7 +2407,10 @@ fn a_reminder_survives_the_chat_and_catches_up_once_without_a_turn() {
     assert_eq!(state.queued, 0);
     f.clock.advance(840);
     tick_on(&next);
-    assert_eq!(block_on_io(next.waiting(f.id())).unwrap().len(), 2);
+    let refreshed = block_on_io(next.waiting(f.id())).unwrap();
+    assert_eq!(refreshed.len(), 1);
+    assert_ne!(refreshed[0].id, state.notices[0].id);
+    assert_eq!(refreshed[0].at, MONDAY_EIGHT + 5 * 900);
     assert!(f.turns().is_empty());
 }
 

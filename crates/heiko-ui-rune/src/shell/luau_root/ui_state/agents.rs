@@ -293,7 +293,9 @@ fn capture_agents_notices_workspace(
                 None => (false, None),
             };
             let body = match &notice.kind {
-                NoticeKind::Note => NoticeBody::Note,
+                NoticeKind::Note | NoticeKind::Reminder { .. } => {
+                    NoticeBody::Note
+                }
                 NoticeKind::Choices { choices } => NoticeBody::Choices {
                     choices: choices.as_slice().to_vec(),
                 },

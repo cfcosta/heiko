@@ -316,49 +316,56 @@ impl crate::state::Kept {
         clock: &dyn clock::Clock,
         now: i64,
     ) {
-        let mut events = Vec::new();
-        let mut notes = Vec::new();
+        // A full reminder queue leaves timers due. Serve the oldest first,
+        // breaking ties in favor of one-shots over recurring alerts.
         let paused = self.paused();
-        self.scheduled.retain(|name, timer| {
-            let due = timer.next;
-            if due > now || (paused && timer.action == TimerAction::Notify) {
-                return true;
-            }
-            let repeats = match &timer.when {
-                When::Once => false,
-                When::Repeat(cadence) => match cadence.next(clock, due, now) {
-                    Ok(next) => {
-                        timer.next = next;
-                        true
-                    }
+        let mut due: Vec<_> = self
+            .scheduled
+            .extract_if(.., |_, timer| {
+                timer.next <= now
+                    && !(paused && timer.action == TimerAction::Notify)
+            })
+            .collect();
+        due.sort_by_key(|(_, timer)| {
+            (timer.next, matches!(timer.when, When::Repeat(_)))
+        });
+        for (name, mut timer) in due {
+            let at = timer.next;
+            let next = match &timer.when {
+                When::Once => None,
+                When::Repeat(cadence) => match cadence.next(clock, at, now) {
+                    Ok(next) => Some(next),
                     Err(e) => {
                         eprintln!("{NAME}: {agent}: {name}: {e}");
-                        return true;
+                        self.scheduled.insert(name, timer);
+                        continue;
                     }
                 },
             };
             match timer.action {
-                TimerAction::Notify => notes.push(timer.note.clone()),
-                TimerAction::Wake => events.push(Event {
+                TimerAction::Notify => {
+                    if !self.leave_reminder(now, &timer) {
+                        self.scheduled.insert(name, timer);
+                        continue;
+                    }
+                }
+                TimerAction::Wake => self.enqueue(Event {
                     trigger: name.clone(),
                     kind: Kind::Scheduled,
                     // A previous owner of this name may still be queued.
-                    id: format!("timer:{}:{due}", timer.id),
+                    id: format!("timer:{}:{at}", timer.id),
                     at: now,
                     data: json!({
-                    "note": timer.note,
-                    "due": due,
-                    "repeats": repeats,
+                        "note": timer.note,
+                        "due": at,
+                        "repeats": next.is_some(),
                     }),
                 }),
             }
-            repeats
-        });
-        for event in events {
-            self.enqueue(event);
-        }
-        for note in notes {
-            self.leave(now, &note, crate::NoticeKind::Note);
+            if let Some(next) = next {
+                timer.next = next;
+                self.scheduled.insert(name, timer);
+            }
         }
     }
 }

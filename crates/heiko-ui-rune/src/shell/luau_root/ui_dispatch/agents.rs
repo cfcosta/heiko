@@ -209,7 +209,7 @@ fn submit_notice(
         return;
     };
     let (action, draft) = match (&kind, reply) {
-        (NoticeKind::Note, Reply::Dismiss) => (
+        (NoticeKind::Note | NoticeKind::Reminder { .. }, Reply::Dismiss) => (
             json!({"act":"dismiss","agent":agent,"notice":notice_id}),
             None,
         ),

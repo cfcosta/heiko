@@ -224,7 +224,7 @@ pub struct Notice {
 
 impl Notice {
     pub fn asks(&self) -> bool {
-        !matches!(self.kind, NoticeKind::Note)
+        self.kind.asks()
     }
 }
 
@@ -232,11 +232,21 @@ impl Notice {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NoticeKind {
     Note,
+    /// Keep one outstanding occurrence per timer, independent of ordinary notes.
+    Reminder {
+        timer: ScheduleId,
+    },
     FreeText,
-    Choices { choices: Choices },
+    Choices {
+        choices: Choices,
+    },
 }
 
 impl NoticeKind {
+    pub fn asks(&self) -> bool {
+        matches!(self, Self::FreeText | Self::Choices { .. })
+    }
+
     pub fn question(options: Vec<String>) -> Result<Self, String> {
         if options.is_empty() {
             Ok(Self::FreeText)
@@ -249,7 +259,7 @@ impl NoticeKind {
 
     pub fn accepts(&self, answer: &str) -> bool {
         match self {
-            Self::Note => false,
+            Self::Note | Self::Reminder { .. } => false,
             Self::FreeText => !answer.trim().is_empty(),
             Self::Choices { choices } => {
                 choices.as_slice().iter().any(|item| item == answer)
