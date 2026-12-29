@@ -460,10 +460,25 @@ pub struct WorkIssue {
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Eligibility {
     Ready,
+    /// One unblocked change is still active on this issue.
+    Assigned {
+        run: heiko_agent::tool::RunId,
+    },
     Unavailable {
         runs: Vec<heiko_agent::tool::RunId>,
         blockers: Vec<IssueId>,
     },
+}
+
+impl Eligibility {
+    /// A launch receipt can be replayed even after the issue has closed.
+    pub fn contains(&self, run: &heiko_agent::tool::RunId) -> bool {
+        match self {
+            Self::Ready => false,
+            Self::Assigned { run: linked } => linked == run,
+            Self::Unavailable { runs, .. } => runs.contains(run),
+        }
+    }
 }
 
 #[derive(

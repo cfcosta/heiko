@@ -5,10 +5,11 @@ use std::path::PathBuf;
 use heiko_agent::plugin::Plugin;
 use heiko_ui_plugin::agents::{
     Actor,
+    AgentSession,
     Hop,
     Identity,
     SessionOwner,
-    work::{Delegation, RepositoryGrantId},
+    work::{Assignment, Checkout, Delegation, RepositoryGrantId},
 };
 
 use super::*;
@@ -61,32 +62,43 @@ impl Reserved<Option<issues::OpeningIssue>> {
 }
 
 impl Reserved<issues::OpeningIssue> {
-    pub(super) fn id(&self) -> &RunId {
-        self.session.id()
-    }
-
     pub(super) fn from_inbox(
         host: &Host,
         profile: Identity,
         via: Option<Hop>,
         inbox: RunId,
-        repository: &RepoId,
+        repository: RepoId,
         ready: issues::ReadyIssue,
-    ) -> anyhow::Result<Self> {
+    ) -> anyhow::Result<(Self, Assignment)> {
         let assignment = ready.into_opening();
+        let issue = assignment.snapshot.id.clone();
         let (target, origin) = Target::from_inbox(
             host,
             profile,
             via,
-            inbox,
-            repository,
-            assignment.snapshot.id.clone(),
+            inbox.clone(),
+            &repository,
+            issue.clone(),
         )?;
-        Ok(Self {
-            session: NewSession::owned(origin),
-            target,
-            assignment,
-        })
+        let session = NewSession::owned(origin);
+        let work = Assignment {
+            checkout: Checkout {
+                via,
+                run: session.id().clone(),
+                issue,
+                repository,
+            },
+            inbox,
+            brief: assignment.snapshot.brief.clone(),
+        };
+        Ok((
+            Self {
+                session,
+                target,
+                assignment,
+            },
+            work,
+        ))
     }
 }
 
@@ -180,47 +192,45 @@ pub(super) struct Resources {
 }
 
 impl Target {
+    fn principal(&self) -> Option<(&Identity, AgentSession)> {
+        let actor = |profile: &Identity, via| Actor {
+            id: profile.id,
+            via,
+        };
+        match self {
+            Self::Personal(_) => None,
+            Self::Inbox { profile, via, .. } => {
+                Some((profile, AgentSession::Inbox(actor(profile, *via))))
+            }
+            Self::Change {
+                profile,
+                via,
+                admission,
+                ..
+            } => {
+                let actor = actor(profile, *via);
+                let session = match admission {
+                    Admission::Starting { .. } => AgentSession::Assigned(actor),
+                    Admission::Resuming => AgentSession::Work(actor),
+                };
+                Some((profile, session))
+            }
+        }
+    }
+
     pub(super) fn owner(&self) -> SessionOwner {
-        use heiko_ui_plugin::agents::AgentSession;
-        let (profile, via, session): (_, _, fn(Actor) -> AgentSession) =
-            match self {
-                Self::Personal(_) => return SessionOwner::Personal,
-                Self::Inbox { profile, via, .. } => {
-                    (profile, via, AgentSession::Inbox)
-                }
-                Self::Change {
-                    profile,
-                    via,
-                    admission,
-                    ..
-                } => (
-                    profile,
-                    via,
-                    match admission {
-                        Admission::Starting { .. } => AgentSession::Assigned,
-                        Admission::Resuming => AgentSession::Work,
-                    },
-                ),
-            };
+        let Some((profile, session)) = self.principal() else {
+            return SessionOwner::Personal;
+        };
         SessionOwner::Agent {
-            session: session(Actor {
-                id: profile.id,
-                via: *via,
-            }),
+            session,
             name: profile.name.clone(),
             purpose: profile.purpose.clone(),
         }
     }
 
     fn actor(&self) -> Option<Actor> {
-        match self {
-            Self::Personal(_) => None,
-            Self::Change { profile, via, .. }
-            | Self::Inbox { profile, via, .. } => Some(Actor {
-                id: profile.id,
-                via: *via,
-            }),
-        }
+        self.principal().map(|(_, session)| session.actor())
     }
 
     /// Only an autonomous launch depends on the issuing Inbox and grant.
@@ -295,20 +305,14 @@ impl Target {
     pub(super) fn delivery(
         &self,
     ) -> Option<(Actor, heiko_ui_plugin::host::RequestId)> {
-        match self {
-            Self::Inbox {
-                profile,
-                via,
-                request: Some(request),
-            } => Some((
-                Actor {
-                    id: profile.id,
-                    via: *via,
-                },
-                *request,
-            )),
-            _ => None,
-        }
+        let Self::Inbox {
+            request: Some(request),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        Some((self.actor()?, *request))
     }
 
     pub(super) fn checkout(&self) -> Option<&Listed> {

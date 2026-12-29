@@ -211,10 +211,8 @@ impl Host {
                 "The brief changed after delegation"
             );
             ensure!(
-                matches!(&current.eligibility,
-                Eligibility::Unavailable { runs, blockers }
-                    if blockers.is_empty() && runs.contains(&work.run)),
-                "The assignment is blocked or no longer linked to this issue"
+                matches!(&current.eligibility, Eligibility::Assigned { run } if run == &work.run),
+                "This change must be the only active assignment on an unblocked issue"
             );
         }
         work.current(self, caller)?;

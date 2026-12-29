@@ -1159,7 +1159,7 @@ t.case("admission reads one brief and agrees with the board without writing", fu
 	finish(run, blocker, "available")
 	t.equal(snapshot(), { state = "ready" })
 	run:started({ run = "worker", issue = id })
-	t.equal(snapshot().runs, { "worker" })
+	t.equal(snapshot(), { state = "assigned", run = "worker" })
 	-- No full-book lookup or unguarded read is necessary.
 	local reads = {}
 	local direct = issues.work_issue({ get = function(key)
@@ -1168,6 +1168,12 @@ t.case("admission reads one brief and agrees with the board without writing", fu
 	end }, id)
 	t.equal(direct.brief, brief)
 	t.equal(reads, { ["issue/" .. id] = true, ["issue/" .. blocker] = true })
+	run:action("triage", { issue = id, to = "blocked", reason = "wait for confirmation" })
+	t.equal(snapshot(), { state = "unavailable", runs = { "worker" }, blockers = {} })
+	run:action("triage", { issue = id, to = "ready" })
+	t.equal(snapshot().state, "unavailable")
+	finish(run, id, "closed manually")
+	t.equal(snapshot().state, "unavailable")
 end)
 
 t.case("retrying a handoff preserves the recipient's later edits", function()

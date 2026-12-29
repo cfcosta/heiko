@@ -53,15 +53,20 @@ function issues.work_issue(store, id)
 	for _, criterion in ipairs(issue.criteria) do
 		table.insert(criteria, criterion.text)
 	end
-	local eligible = #issue.runs == 0 and graph.is_ready(direct, id)
+	local eligibility
+	if #issue.runs == 0 and graph.is_ready(direct, id) then
+		eligibility = { state = "ready" }
+	else
+		local blockers = graph.blockers(direct, id)
+		local active = issue.column == "in_progress" or issue.column == "in_review"
+		eligibility = if active and #issue.runs == 1 and #blockers == 0
+			then { state = "assigned", run = issue.runs[1] }
+			else { state = "unavailable", runs = heiko.values.copy_list(issue.runs), blockers = array(blockers) }
+	end
 	return {
 		id = issue.id,
 		brief = { title = issue.title, description = issue.description, criteria = criteria },
-		eligibility = if eligible then { state = "ready" } else {
-			state = "unavailable",
-			runs = heiko.values.copy_list(issue.runs),
-			blockers = array(graph.blockers(direct, id)),
-		},
+		eligibility = eligibility,
 	}
 end
 
