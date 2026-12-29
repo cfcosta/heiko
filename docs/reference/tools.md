@@ -1,10 +1,9 @@
-# Coding tools (`heiko-tools-host`, optional)
+# Coding tools (`heiko-tools`)
 
 Related artifact references: [storage](codemode-artifact-storage.md),
 [file artifacts](codemode-artifact-files.md),
 [ranges](codemode-artifact-ranges.md), and
-[retention](codemode-artifact-retention.md). The offline
-Owned grants and pages are exercised by the unit and integration test suite.
+[retention](codemode-artifact-retention.md).
 
 These specs follow pi's built-in tools
 (`packages/coding-agent/src/core/tools/`). Keep the limits and error
@@ -30,68 +29,50 @@ The truncation helpers:
   A limit under 3 bytes cannot hold it, and keeps the end unmarked.
   **Deliberate difference from pi:** pi keeps the end without a mark.
 
-A tool that fails returns `Err`, and the loop marks the result
-`is_error`. Every tool takes a root directory (`heiko_tools_host::path::Root`)
-at construction, and all paths resolve against it.
-`heiko_tools_host::plugin::CodingTools::new(root)` adds all eight to an agent
-as a plugin (`Agent::plugin`); `only` and `without` pick a subset, which
-keeps pi's order. `heiko_tools_host::coding_tools(&root)` returns the same
-eight, for `Agent::tools`. `exec_command`, and so both, is unix-only.
+A tool that fails returns `Err`, and the loop marks the result `is_error`.
 
-## Paths in a project's repositories
+## Tool access and working directories
 
-A run belongs to a project, which may have several repositories. The
-run starts in one, its home, and the person may let it into others
-(ADR 0075). The host gives the run's tools the project's repositories
-(`heiko_ui_plugin::RunRepos`, the service `heiko.run-repos`), and the
-root takes them (`Root::with_repos`). Every tool that takes a path
-follows the same rules: `read`, `edit`, `write`, `grep`, `find`, `ls`,
-and the `workdir` of `exec_command`.
+For in-process sessions on Unix, `heiko_tools::ToolsHost` provides
+`read`, `edit`, `write`, `grep`, `find` and `ls`. The session determines
+the root for these tools and whether shell commands are available.
 
-- A plain relative path is the home's, relative to the run's workspace
-  there. Nothing changes for a project of one repository.
-- A path that starts with `@<repository>/`, or is exactly
-  `@<repository>`, names the files of another repository of the
-  project. `<repository>` is that repository's name. The rest is
-  relative to the run's workspace in that repository:
-  `@docs/guide/intro.md` is `guide/intro.md` there, and `@docs` is its
-  top directory.
-- `@<name>/…` where `<name>` is not another repository of the project
-  keeps its meaning: the leading `@` is stripped as a file mention, and
-  the path is the home's. The home's own name is not a prefix.
-- Unicode spaces are cleaned before the name is read.
-- A path into a repository the run was not allowed into is refused.
-  This holds for `@<repository>/…`, and for any path that lands inside
-  that repository's checkout, its folder or its workspaces after `..`
-  is resolved: an absolute path, a `..` path, a `~` path, a `file://`
-  URL, or `@<allowed>/../…` out of a repository the run works in. The
-  check is on the normalized path; symlinks are not followed. The
-  refusal says to ask with the `enter_repository` tool ("Error
-  strings").
-- `read` does not retry a missing file as a macOS filename variant that
-  lies in a refused repository.
-- `grep` and `find` from a directory above a refused repository leave
-  that repository's files out.
-- When the person lets the run in, the host says so
-  (`RunRepos::allow`), and the same tools reach the repository at their
-  next call.
-- A command runs in the home unless `workdir` says otherwise. Commands
-  a run leaves running are kept by the home's workspace, whatever their
-  `workdir`.
-- An agent's sandbox (a confined root) has one repository and takes no
-  others: `@<name>/…` is a mention there.
+| Session                                    | Working directory                 | File access                | `exec_command` and `write_stdin` |
+| ------------------------------------------ | --------------------------------- | -------------------------- | -------------------------------- |
+| Personal checkout                          | Run's checkout workspace          | Local filesystem           | Yes                              |
+| Named agent with a checkout                | Run's checkout workspace          | Confined to that workspace | No                               |
+| Personal or named agent without a checkout | Run's own directory under `runs/` | Confined to that directory | No                               |
+
+A named agent's [private workspace](../decisions/0091-agent-workspaces.md)
+persists across sessions. Use `workspace_list`, `workspace_read` and
+`workspace_save` in Codemode to work on its program and app drafts.
+These tools address the agent's files independently of the run's working
+directory.
+
+Recursive inference workers (RLM) have no writable checkout or shell.
+When the caller supplies a repository tree, their Codemode scripts can
+list tracked files with `tools.repo_list` and read repository-relative
+paths with `tools.repo_read`. Omit `rev` for the pinned snapshot or supply
+a change or commit ID.
+
+### Resolving paths
+
+- Relative paths resolve from the working directory. `ls`, `find` and
+  `grep` start there when `path` is omitted.
+- The resolver normalizes Unicode spaces and strips one leading `@`
+  from file mentions. For example, `@docs/guide.md` means `docs/guide.md`
+  in the same working directory. It also accepts a `file://` prefix.
+- In a personal checkout, `~` and `~/` expand to `$HOME` when set.
+  A confined root rejects both forms and checks that paths stay inside
+  the root, including absolute paths, `..` components and symlink targets.
+  A name such as `~draft.md` is literal in either case.
 
 ## read: `{ path, offset?, limit? }`
 
 - `offset` counts lines from 1.
-- **Path resolution:**
-  - `~` and a leading `~/` expand to the home directory; any other
-    leading `~` is literal, so `~draft.md` is a file named `~draft.md`;
-  - a leading `@` is stripped;
-  - Unicode spaces are handled;
-  - macOS screenshot filename variants are retried: NNBSP before AM/PM,
-    NFD normalization, and curly apostrophes. AM/PM matches in either
-    case, because some locales (such as en_AU) write `am` and `pm`.
+- For a missing file, `read` retries macOS screenshot filename variants
+  with a narrow no-break space before AM/PM (either case), NFD
+  normalization and curly apostrophes. The same path checks apply.
 - **Images** are detected by magic bytes, not by file extension.
   - Unsupported formats are converted to PNG.
   - EXIF orientation is applied.
@@ -113,9 +94,9 @@ done when the call returns keeps running, and a second tool reads it.
 
 ### exec_command: `{ cmd, workdir?, yield_time_ms?, tty?, notify? }`
 
-- `cmd` runs as `<shell> -c <cmd>` on a pseudo-terminal, in `workdir`
-  (relative to the working directory; an error when it is not a
-  directory) or the working directory.
+- `cmd` runs as `<shell> -c <cmd>` on a pseudo-terminal in the run's
+  checkout workspace. An explicit `workdir` uses the same path rules
+  as the file tools and must resolve to a directory.
 - `yield_time_ms` is how long the call waits for the command to end:
   10000 by default, between 250 and 3600000 (1 hour). A command that
   ends sooner answers at once.
@@ -125,9 +106,8 @@ done when the call returns keeps running, and a second tool reads it.
 - `notify` (off by default) asks to be told when a command that is still
   running when the call returns ends: heiko starts a turn on the run, or
   steers the one going, with ``Process N (`cmd`) exited with code C.``
-  `write_stdin` then reads its output. Nothing is told when a call
-  reported the end first, when the store pruned or killed the process
-  (workspace closed, `^C` aside), or on a sub-agent's run.
+  `write_stdin` then reads its output. No notification is sent if a call
+  already reported the exit or the process store pruned or killed it.
 - **Shell:** `/bin/bash`, then `bash` on `PATH`, then `sh`
   (`exec::choose_shell`).
 - **Environment:** the command inherits heiko-ui's environment, and starts
@@ -324,8 +304,9 @@ file held, or from nothing for a new file or one that was not text),
 
 ## http: `{ method?, url, headers?, body?, timeout? }` (an agent's runs)
 
-- `CodingTools::with_http(store)` gives named agents a nested HTTP tool.
-  Scripts call it as `http.request` ([Codemode](codemode.md)).
+- When the host has a configuration directory, named agents receive a
+  nested HTTP tool backed by their own secret store. Scripts call it as
+  `http.request` ([Codemode](codemode.md)).
 - A header is a string or a secret's marker, `{ "$secret": name,
   "prefix"?: text }`. The body is a string sent as it is, a marker sent
   as its value, or any JSON value sent as `application/json` with its
@@ -356,7 +337,7 @@ file held, or from nothing for a new file or one that was not text),
   for that agent. The local desktop editor can add, replace and remove a key.
   The phone and the agent plugin command interface cannot change keys.
   Only names and presence are visible in the agent overview.
-- `heiko_tools_host::http::fetch` is the same request for the host
+- `heiko_tools::http::fetch` is the same request for the host
   itself, without a run (an agent's polls): scrubbed, its body whole as
   text (to 16 MiB) and decoded when it is JSON.
 
@@ -368,7 +349,7 @@ gave it. `N`, `M` and `K` are numbers.
 | Tool                          | Condition                        | Message                                                                                                                                                             |
 | ----------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | all                           | cancelled                        | `Operation aborted`                                                                                                                                                 |
-| any tool that takes a path    | path in a repository not entered | `path is in the repository <name>, which this run has not entered: ask with the enter_repository tool first: <path>`                                                |
+| Confined file tools           | path outside the workspace       | `path is outside the workspace: <path>`                                                                                                                             |
 | `read`                        | offset past the end              | `Offset N is beyond end of file (M lines total)`                                                                                                                    |
 | `edit`                        | file missing or not accessible   | `Could not edit file: <path>. Error code: <CODE>.` (for example `ENOENT`, `EACCES`)                                                                                 |
 | `edit`                        | no edits                         | `Edit tool input is invalid. edits must contain at least one replacement.`                                                                                          |

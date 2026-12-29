@@ -1,23 +1,17 @@
 # Plugins
 
-- Status: implemented in `heiko_agent::plugin`; compaction is a plugin.
-  The first four plugins are not built yet.
-- Date: 2026-09-28
-
-A plugin extends an agent from its own crate. It can add tools, shape a
-run before it starts, check tool calls, rewrite the context between
-turns, hold the run back from stopping, and act when the run ends.
-
-This document defines those seams and checks them against the first
-four plugins.
+A plugin can add tools, shape a run before it starts, check tool calls,
+rewrite the context between turns, hold the run back from stopping and
+act when the run ends. This reference describes the Rust interfaces and
+[Luau plugin packages](#luau-packages). For code owned by a named agent,
+see [ADR 0091](../decisions/0091-agent-workspaces.md).
 
 ## Principles
 
-- **Plugins are crates, linked at compile time.** heiko-agent is a
-  library ([0001](../decisions/0001-library-not-product.md)). There is
-  no dynamic loading, no discovery, no settings file and no command
-  surface. A plugin is a value that the caller builds and passes to
-  `Agent::plugin`.
+- **The Rust interface is linked at compile time.** `heiko-agent` is a
+  library ([0001](../decisions/0001-library-not-product.md)). The caller
+  passes a value to `Agent::plugin`. Heiko's Luau host uses this interface
+  to run installed packages.
 - **The delta rule decides where each seam sits.** A run's
   instructions, tools and reasoning are fixed for the whole run, and any
   edit to the transcript forces one full resend
@@ -36,8 +30,7 @@ four plugins.
   run's state and is called with `&mut self`, one call at a time. No
   plugin needs a lock keyed by run id.
 - **Plugins pay their own way.** A plugin that calls a model reports the
-  usage, and the usage counts toward the run's limits and outcome, as a
-  sub-agent's does.
+  usage, which counts toward the run's limits and outcome.
 - **Built-ins use the same seams.** Compaction becomes the first plugin
   of the context seam. If the built-in cannot be written against a seam,
   the seam is wrong.
@@ -91,8 +84,6 @@ agent.
 
 ```rust
 pub struct RunPlan {
-    /// The user's input. A plugin may rewrite it.
-    pub input: String,
     /// Context put in front of the input, in one user message, in
     /// plugin order. The instructions stay the same across runs, so
     /// OpenAI's prompt cache still hits them.
@@ -100,7 +91,7 @@ pub struct RunPlan {
     pub instructions: Option<String>,
     pub reasoning: Option<ReasoningEffort>,
     // Read-only, through methods:
-    // model(), kind() (root, fork or sub-agent), workflow(),
+    // model(), input(),
     // records(): this plugin's records along the fork chain, oldest
     //   first (see `PluginCtx::record`);
     // last_rewrite(): the details of the latest context rewrite the run
@@ -109,6 +100,8 @@ pub struct RunPlan {
 }
 
 impl RunPlan {
+    /// A replacement for a person's input is attributed to Heiko.
+    pub fn replace_input(&mut self, text: String);
     /// Adds a tool for this run only (see "Nested calls").
     pub fn add_tool(&mut self, tool: Arc<dyn AgentTool>);
 }
@@ -540,15 +533,6 @@ heiko-luau-plugins fills their slots for them. A plugin's setup step may come fi
 (`SetupAt::Model`), be `required`, and say how its link to a service
 stands (`SetupView::link`), which the handshake above it draws.
 
-A plugin declares the kinds of heiko's own repository it keeps
-(`UiPlugin::repo_kinds`, `heiko_ui_plugin::kinds::KindHost`): the
-directory beside the clones', one repository or one per folder, the
-files one starts with, whether its runs are kept in (only the plugin's
-own launcher, and no commands without one) and which plugins its runs
-leave out. The host lists them as it starts and makes one on
-`Conversations::make_repo`; heiko-agents keeps agents' repositories and
-heiko-luau-plugins the plugins repository.
-
 - **The host half.** A plugin whose host half brings what the
   interface does not need keeps it in a crate of its own,
   `heiko-<plugin>-host`: heiko-codemode (Luau), heiko-luau-plugins, heiko-vcs
@@ -576,7 +560,7 @@ heiko-luau-plugins the plugins repository.
   is a `tree::Node`, plain data the interface draws with its own
   pieces and widgets, on the computer and the phone alike. A view
   reads its `ViewCx` and returns the tree; it asks for nothing. The
-  tree has the pieces the project's screens are drawn with (ADR 0075),
+  tree has the pieces Heiko's screens are drawn with (ADR 0075),
   each drawn by the kit piece of the boards it names: `Badge` (a
   count; `hot` when it needs the person), `Pill` (a word in an
   outline; `mono` for a code), `Status` (a state as its icon:
@@ -684,31 +668,22 @@ heiko-luau-plugins the plugins repository.
   the main workspace (`RepoLauncher`). With none, commands start as
   they are. heiko-direnv is the first such plugin
   ([0025](../decisions/0025-agent-commands-run-in-an-environment-plugins-give.md)).
-- **What a run's services hold.** Besides the metered decider and the turn
-  hooks (`TurnHooks`), `RunCtx::services` holds the run's workspace
-  (`WorkspaceDir`); how its commands start (`RunCommands`: `Direct`,
-  `Through` the joined launcher, or `Off` for an agent's repository
-  without a sandbox); what wakes it with heiko's message (`RunWake`), for
-  runs, not sub-agents; `AgentRepo` when it works in an
-  agent's repository; and the repository's joined launcher
-  (`RepoLauncher`) when a plugin gives one.
-- **A run's tools and prompt.** The host builds a run's agent (ADR
-  0045, step 4): `spawn` (or the refusing one), then every plugin's
-  `HostHalf::run_tools(host, run, settings)` in the registry's order,
-  the tools that keep state per workspace (heiko-tools' coding tools,
-  with the commands a run leaves running), then the VCS's parts of the
-  workspace, the repository's `AGENTS.md`, and last every plugin's
-  `agent_plugins`. Every run declares the same tools in the same
-  order, so each reads the others' prompt cache (ADR 0022). When a
-  workspace closes (a landing, a drop, a sub-agent's work kept or
-  dropped) the host calls every plugin's
-  `HostHalf::workspace_closed( host, repo, dir)`: heiko-tools ends the commands left running there.
-  `HostHalf::prompt(host, kind, settings)` gives a `Prompt`: a part of
-  the instructions, which must not hang on `kind` as every run shares
-  them, and context put before the run's first message, which may. The
-  host joins its own first sentence, the plugins' parts in the
-  registry's order, then its last sentence: heiko-tools says to use the
-  tools, heiko-vcs to use the vcs tools and commit.
+- **What a run's services hold.** The host offers the run's workspace
+  (`WorkspaceDir`) and wake callback (`RunWake`) through `RunCtx::services`.
+  A checkout adds turn hooks (`TurnHooks`). Only personal checkouts receive
+  `RunCommands`, either `Direct` or `Through` a `RepoLauncher`. Named agents
+  receive their own MCP server grants through `AGENT_SERVERS`.
+- **A run's tools and prompt.** The host adds each enabled plugin's
+  `HostHalf::run_tools(host, run, settings)` in registry order, then any
+  plugins supplied by the checkout, then each plugin's `agent_plugins`.
+  The session's owner and checkout determine which tools are available.
+  Without a checkout, ordinary file edits stay in the session directory.
+  A code change uses one repository. A named agent can delegate work
+  with `agent_handoff`, which creates an issue in the recipient's tracker.
+  The host includes the owner's identity in the instructions and adds
+  `HostHalf::CHECKOUT_INSTRUCTIONS` only for a checkout. On
+  `HostHalf::workspace_closed(host, dir)`, heiko-tools ends commands
+  left running in that directory.
 - **Ownership.** `HostCore::owners()` lists the personal workspace
   followed by registered agents. Use `OwnerId` for data and
   `Scope::Owner(id)` for settings. A display name may change. The
@@ -778,13 +753,12 @@ heiko-luau-plugins the plugins repository.
 
 - **Jobs**
   ([0044](../decisions/0044-memory-imports-what-other-agents-learned.md)).
-  `HostCx::jobs()` gives the host's `Jobs`. A plugin starts a named job:
+  Use `ScopedHostCx::jobs()` to access the optional `Jobs` service.
 
   ```rust
   jobs.start(plugin, "import", "Importing notes", |job: JobCx| async move {
       job.progress(0.4, "Reading ~/.codex/sessions");
       if job.is_cancelled() { /* write the checkpoint */ }
-      for repo in job.repos() { /* as listed now */ }
       Ok(())
   })?;
   ```
@@ -793,10 +767,8 @@ heiko-luau-plugins the plugins repository.
   any window. One job of a name runs at a time per plugin; `start`
   fails while one does. `JobCx` reports progress (a fraction, clamped to
   0..1, and a line), says and awaits cancellation, gives the plugin's
-  `plugin_dir` for checkpoints, and reads the repositories as the host
-  lists them at each call (`repos()`), those added since the job started
-  among them. `Jobs::cancel(plugin, name)` asks a job to stop; it has
-  `GRACE` (3 s) to write its checkpoint and return before it is dropped.
+  `plugin_dir` for checkpoints. `Jobs::cancel(plugin, name)` asks a job
+  to stop. It has `GRACE` (3 s) to save its checkpoint and return.
   A job that fails is said as an alert. `JobCx::page(link)` names the page
   that shows the job's work, the plugin's own unless the link names
   another's, as the job starts (in the closure, before its future) or
@@ -807,8 +779,8 @@ heiko-luau-plugins the plugins repository.
   `HostHalf::resume(host, cx)` is called once as the host starts, after
   every plugin's host state is made: the plugin starts again what a
   restart cut off, from its own checkpoint. The host only asks.
-  heiko-agents' schedule ticker and registry watcher stay plain tasks: they
-  run for as long as heiko does and have no progress to show.
+  On resume, heiko-agents restores the registry and starts its schedule
+  ticker as a background task.
 
 - **The status bar**
   ([0044](../decisions/0044-memory-imports-what-other-agents-learned.md)).
@@ -875,11 +847,17 @@ loads built-ins in the order specified by `plugins/built-in.toml`.
 See [the plugin examples](../../plugins/examples/).
 
 A named agent edits its own [workspace](../decisions/0091-agent-workspaces.md)
-using Codemode. `agent.luau` and `apps/<id>/app.luau` compile under
-separate capability limits. The [agent](../../plugins/heiko-skills/skills/heiko-agents/)
+using Codemode. The root `agent.luau` loads modules from `programs/`.
+Each `apps/<id>/app.luau` loads its own sibling modules. These entry
+points have separate capability limits and cannot install plugins or
+grant access to services. The [agent](../../plugins/heiko-skills/skills/heiko-agents/)
 and [application](../../plugins/heiko-skills/skills/heiko-apps/) skills
-include executable examples and tests. Use `program_test` or `app_test`
-for these sources.
+include executable examples and tests.
+
+Use `heiko test milo` for a workspace folder or `heiko test milo/apps/customers`
+for one app. These offline checks use initial app data. In a registered
+workspace, `program_test` and `app_test` check against current records.
+Use the following commands for ordinary plugin packages.
 
 | Command                                               | What it does                                                         |
 | ----------------------------------------------------- | -------------------------------------------------------------------- |
@@ -905,8 +883,8 @@ A Luau plugin is Elm written as coroutines (ADR 0056). Each plugin has
 one model per run (and one for each of its jobs, and one of the
 app), and every hook is `(input, model, env)`: `input` what it is given
 (`nil` for a job's `run`, `owner_data` and `app`), `model` the model
-itself, changed in place, and `env` the run's `run`, the `project` of a
-hook that has one, `now`, `settings`, `models`, a command's
+itself, changed in place, and `env` the hook's environment. It includes
+`run` and `owner` when available, `now`, `settings`, `models`, a command's
 `drafts` and an action's `seen`: the model as the device that sent the
 action had it, which the model may have gone on from since (heiko-ask
 drops a key meant for a call no longer asking). `view` is `(model, env)`, a tool's
@@ -1039,43 +1017,33 @@ issues and pull requests remain separate from the local board.
   } }
   ```
 
-  An action is one of the plugin's own `actions`, carried out in the
-  project as a button of its page there is; `said` is what Done says
-  once that answer was given, and `open` one of its pages of the
-  project. The plugin lists an item while the thing waits and leaves it
-  out once it is answered: every answer on the card must take the item
-  away, since core keeps only the answer. An item that names a `run` is
-  that run's one item. The same list under what `app` keeps
-  (`app.inbox`) is not one project's: it is in every project's inbox,
-  its id told apart by `app:`, its actions carried out in the app
-  (`luau-app/`) and its `open` a page of the app. An item with no id or
+  The host invokes the plugin's `actions` for the owner of the item.
+  `said` supplies the confirmation after an answer. `open` links to a
+  page for that owner. Stop listing an item once it is answered.
+  An item that names a `run` is that run's one item.
+  Use `app.inbox` only for items visible to every owner. The host
+  prefixes their IDs with `app:` and runs their actions in the app
+  (`luau-app/`). Here `open` links to an app page. An item with no id or
   no title, or a `status` the interface has no icon for, is left out,
   and an action with no label or nothing to carry out too
   (`ui::tests::what_a_plugin_keeps_as_inbox_is_its_items_there`,
-  `ui::tests::what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_projects`).
+  `ui::tests::what_a_plugin_keeps_of_the_app_as_inbox_is_in_every_owners`).
   `nav` carries `detail` only, a count the sidebar draws as a quiet
   number: a row has no mark that asks for attention.
 
-  A run's own item (it asks, it stopped, it is ready to land) is core's.
+  The host owns the run's own item when it asks or stops.
   The plugin that gives the run's `row` words it with `row.waits`, `{
   line, prompt?, answer? }`: `line` is the item's line, `prompt` the
   bold line of the stopped run's card, and `answer`, `{ label, action,
   args?, said? }`, the plugin's own first answer there, one of its
   actions carried out on the run.
 
-  The Luau plugins that fill it: heiko-constitution (a final answer a
-  rule holds, by run: Send it back, or Let it through), heiko-memory
-  (the notes an import has ready for a repository: Keep them, or Not
-  now) and heiko-skills (`app.inbox`: the folders that are no skill).
-  heiko-suggestions gives none: a suggestion is an offer, and its row
-  carries the count.
-  heiko-goal words its run's item through `row.waits` (`Goal met at
-  check 2`; `The goal is not met, 2 of 2 continuations used`, with
-  `Continue, 2 more`). Each has the item's lifecycle as a machine or a
-  property in its own `tests/inbox.luau`.
+  For example, heiko-skills reports problems in shared skill folders
+  through `app.inbox` and problems in an agent's own skills through
+  `owner_data` for that agent.
 
-- **Tests.** A fake run (`t.run`) takes an owner key (`project`), display
-  label (`project_name`), and optional `checkout` with `id` and `name`.
+- **Tests.** A fake run (`t.run`) takes an owner key (`owner`), display
+  label (`owner_name`), and optional `checkout` with `id` and `name`.
   A real loop (`t.loop`) starts a personal session by default. To run as
   a named agent, supply `agent` with its canonical UUIDv7 `id`, `name`,
   `purpose` and `servers`. The host derives the owner key and display
@@ -1090,7 +1058,7 @@ issues and pull requests remain separate from the local board.
 `one_line`, `prefix`, `cut`, `codes`), `heiko.count` (`plural`,
 `tokens`), `heiko.values` (`count`, `copy`, `same`, `is_array`,
 `contains`), `heiko.store` (`get`, `list`, `put`, `delete`, `bump`,
-`of(project)`: the store's commands awaited and given), `heiko.decide` (`ask`
+`of(owner)`: the store's commands awaited and given), `heiko.decide` (`ask`
 and `scores`, a failure as `nil` and why), `heiko.infer` (the model's
 answer as `{ ok, value, error, reason }`) and `heiko.now(env)`.
 
@@ -1137,9 +1105,9 @@ Token estimates and overflow detection, which the loop uses for
 
 ### `heiko-memory`
 
-Each named agent and the personal workspace has its own SQLite log.
-`memory_note` writes there unless the caller explicitly selects the
-shared `user` scope. `memory_recall` searches both logs by default.
+The personal workspace and each named agent have separate logs.
+`memory_note` writes to the current owner's log by default. Only Personal
+can write shared `user` preferences. `memory_recall` searches both logs by default.
 `memory_zoom` expands a summary or reads a note and `memory_forget`
 requests a rebuild of a summary. Changing repositories preserves
 the log of the workspace.
@@ -1242,31 +1210,30 @@ Built: `plugins/heiko-ask`, a Luau plugin heiko comes with (ADR
   person's draft and focus, and the reply. Each key and click of the
   ask is one of its actions; Send gives the call the answers with
   `heiko.answer`, and its `answered` action takes them in the run.
-- **Left out** of an agent's runs, whose kind names it (ADR 0037).
+- **Audience.** This plugin declares `audience = "interactive"`.
+  Named agents use the Inbox tools in heiko-agents-tools.
 
 ### `heiko-schedule`: a chat wakes itself later
 
 Built: `plugins/heiko-schedule`, a Luau plugin heiko comes with (ADR 0050).
 Its decision is [0039](../decisions/0039-chats-wake-themselves-later.md).
 
-- **Tools**, in every run but an agent's (whose own `schedule` also
-  repeats, 0037, so an agent's runs leave the plugin out):
+- **Tools.** Enable heiko-schedule for interactive sessions to use
   `schedule { name, note, in | on }`, `scheduled {}` and
-  `unschedule { name }`. Each reads its chat from `env.run.id`. A
-  sub-agent's `schedule` refuses, saying to hand it back: the tools are
-  there so its prompt prefix stays main's.
-- **Waking:** its job, `wake`, ticks each second (`uses.chats`): it reads
-  every repository's store for what came due, and wakes each such chat
+  `unschedule { name }`. Each reads its chat from `env.run.id`.
+  Named agents have their own scheduling tools with repeating timers
+  and model-free reminders.
+- **Waking.** The `wake` job checks each owner's store every second
+  with `heiko.store.owners()` and `heiko.store.of(owner)`. It wakes each due chat
   through `cmd.chats.wake` with one message of heiko's holding every note
-  due. A chat with a turn going waits for it; one that landed or was
-  dropped loses what it had waiting; a turn that did not start is tried
-  again thirty seconds later.
+  due. A busy chat waits for the turn to finish. A closed chat loses its
+  pending notes. A turn that failed to start is retried after thirty seconds.
 - **At least once:** a wake-up leaves the store once its chat's turn
   started, and what the job wrote is kept as each wake starts a turn.
   heiko closed before a turn started wakes the chat as it starts again, so
   no wake-up is missed; heiko closed after it started and before the job
   kept that it went wakes it once more, on the same note.
-- **State:** the repository's store, `wake/<chat>/<name>` each; and the
+- **State:** the owner's store, `wake/<chat>/<name>` each, and the
   chat's state, which each turn's `start` reads again from the store:
   its inspector's Scheduled section, and the cards of the messages it
   woke on.
@@ -1294,8 +1261,8 @@ Its decision is [0039](../decisions/0039-chats-wake-themselves-later.md).
 6. `RunEvent::ContextRewritten` marks a rewrite, and a
    `PluginError { plugin, message }` event reports a plugin failure
    that did not end the run.
-7. Usage from `ctx.charge` flows into the same total as sub-agent
-   usage, and is also stored per plugin (`plugin_costs`). The run emits
+7. Usage from `ctx.charge` counts toward the run total and is also
+   stored per plugin (`plugin_costs`). The run emits
    each charge as `RunEvent::PluginCharged { plugin, usage }`, after
    `RunStart` for a charge made in `start`. A charge made in `finish`
    comes after `RunEnd`, so it is only stored. Interfaces fold what
@@ -1452,11 +1419,8 @@ pub struct ToolCall {        // what plugins see, in `heiko_agent::plugin`
   verdict in `CallData::nested_marks` for the call's row without
   changing the card's state, and `dropped` and `cut` answer false: a
   nested result never reaches the model's context. The Events tab lists
-  nested calls as `NestedStart` and `NestedEnd`. What the workspace
-  does for a call it does for a nested one too: a nested `vcs_land`
-  proposes the run's landing, and a nested `spawn`'s sub-agent gets
-  its task (`vcs.md`). After the
-  model's call ends, they read its `details.calls`, whose rows have
+  nested calls as `NestedStart` and `NestedEnd`. After the
+  model's call ends, the UI reads its `details.calls`, whose rows have
   at least `name` and `status` (`ok` for a call that succeeded).
 - **Not callable:** unknown names (`Tool x not found`), `ModelOnly`
   tools (`Tool x cannot be called from a tool`), and any call once the

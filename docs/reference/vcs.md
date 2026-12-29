@@ -2,43 +2,46 @@
 
 - Status: implemented in `crates/plugins/heiko-vcs`, on `jj-lib` 0.47.0,
   with its cards in the same crate.
-- Design study: [jj-lib.md](../research/jj-lib.md). Decisions:
-  [0009](../decisions/0009-child-runs-land-on-their-parent.md) (child
-  runs land on their parent),
-  [0014](../decisions/0014-the-model-commits-and-runs-land-as-stacked-diffs.md)
-  (the model commits; runs land as stacked diffs),
-  [0023](../decisions/0023-main-pushes-with-git-chat-prs-replay-onto-origin.md)
-  (main pushes with git; chat pull requests replay onto origin) and
-  [0078](../decisions/0078-always-on-project-megamerge-workspace.md)
-  (always-on project megamerge workspace).
+- Design study: [jj-lib.md](../research/jj-lib.md).
 
-The model reaches version control only through these tools. It never
-runs `jj` or `git` in a shell. The tools work on a jj repository, so
-there is no staging area, and file edits made with `write`, `edit` or
-`exec_command` are recorded when the next vcs tool snapshots the working copy.
+## Working in a checkout
 
-## User walkthrough: repositories, Workspace, and shipping
+Add an existing local Git or colocated Jujutsu repository, or sign in
+to GitHub and clone one. In **New run**, choose a checkout for a personal
+session or a named agent. Each run works in its own jj workspace in
+that repository. Reopening the run keeps the same checkout. To work in
+another repository, start a new run.
 
-- **Adding a repository:** Pick a GitHub repository to clone (requires GitHub
-  sign-in), or add an existing local Git/Jujutsu folder in place (no GitHub
-  sign-in required; initializes colocated `.jj/` if absent and leaves your
-  branches intact).
-- **Per-run vs combined Workspace:** Every run works in its own isolated
-  workspace under `<runs>/<ws>/<repo>/` and commits changes on its own
-  `refs/heiko/runs/<run>` head. The project's **Workspace** merges all
-  included active runs on top of read-only `main` so you can build, test,
-  edit, and route **Your changes** to an existing run (`Move to <run>`) or
-  into a new run (`Start new run`).
-- **Committed vs pushed:** Local run commits and Workspace edits stay on your
-  machine until you ship. GitHub clones ship by replaying onto
-  `origin/<default-branch>` and opening a pull request on `heiko/<slug>`;
-  local folders ship by advancing a local `ship/<slug>` bookmark without
-  mutating `main`.
+| Session                                              | Built-in coding tools for in-process models on Unix       |
+| ---------------------------------------------------- | --------------------------------------------------------- |
+| Personal with a checkout                             | File and VCS tools, plus `exec_command` and `write_stdin` |
+| Named agent with a checkout                          | Confined file tools and VCS tools                         |
+| **No checkout** or a run delivered through the Inbox | Confined file tools in a private run directory            |
+
+A named agent's [workspace](../decisions/0091-agent-workspaces.md)
+for programs, apps, skills and memory is separate from a run's checkout.
+Luau plugins can read the selected checkout's `id` and `name` from
+`env.run.checkout` when present.
+
+There is no staging area. Each VCS tool snapshots file edits before it
+runs. After editing a parser, for example, these calls inspect the working
+copy and commit just the parser file.
+
+```text
+vcs_status {}
+vcs_diff {"paths":["src/parser.rs"]}
+vcs_commit {"message":"fix(parser): accept blank lines","paths":["src/parser.rs"]}
+```
+
+Commits stay on the run's own head. Shipping a local folder advances a
+local `ship/<run-key>` bookmark. Shipping a GitHub clone opens a pull
+request. Neither changes trunk directly.
 
 ## Setup
 
 ```rust
-use heiko_vcs_host::{Identity, Vcs, VcsPlugin};
+use heiko_agent::agent::Agent;
+use heiko_vcs::{Identity, Vcs, VcsPlugin};
 
 // An existing jj workspace:
 let vcs = Vcs::open("/path/to/workspace", Identity::default()).await?;
@@ -56,11 +59,9 @@ let agent = Agent::new(llm).plugin(VcsPlugin::new(vcs));
   up the agent, not inside a tool.
 - `Vcs::init` makes a non-colocated repository: the Git store is in
   `.jj/repo/store/git`, and there is no `.git` beside `.jj`.
-- `VcsPlugin::new(vcs)` adds all ten tools. `read_only()` keeps only
-  `vcs_status`, `vcs_diff`, `vcs_log` and `vcs_show`.
-- The plugin keeps no state per run. Every run of the agent works in
-  the one workspace that `vcs` opened, and, when a call names one with
-  `repository`, in those of `reaching(entered)`.
+- `VcsPlugin::new(vcs)` adds all ten tools. In this standalone setup,
+  every run uses the same workspace opened by `vcs`. The desktop host
+  supplies a separate workspace and turn hooks for each checkout run.
 - To use the coding tools on the same files, root `CodingTools` at the
   workspace directory.
 
@@ -135,7 +136,7 @@ loading:
 - Files are written and shown as jj writes them. jj-lib's working copy
   reads `ui.conflict-marker-style`, `working-copy.eol-conversion` and
   `working-copy.exec-bit-change` from the workspace's settings, so
-  checkouts, restores and landings write conflicts, line ends and
+  checkouts and restores write conflicts, line ends and
   executable bits as the config says. `vcs_diff`, `vcs_status`'s diff
   and a checkout's diff show a conflicted file's markers in
   `ui.conflict-marker-style` too, merged with the store's `merge.*`
@@ -153,8 +154,7 @@ loading:
   so there heiko imports Git's refs as their jj does, with all three
   (ADR 0043, decision 4; see "Setting up a local repository");
   `snapshot.auto-update-stale` (heiko always moves a stale workspace's
-  files, as `jj workspace update-stale` does, since a landing restacks
-  what stands on the run it lands on); `git.colocate` (a checkout's layout is
+  files, as `jj workspace update-stale` does); `git.colocate` (a checkout's layout is
   heiko's; jj 0.46 also reads it in `jj workspace add`, which makes the
   new workspace a Git worktree when the current one is colocated, and
   heiko's run workspaces always are, see "Checkouts");
@@ -162,8 +162,8 @@ loading:
   and the one branch it sends, as
   `jj git push --remote origin --bookmark <branch>` would, so neither the default remotes nor the
   default revset applies); `aliases.*` (heiko runs no jj command);
-  `experimental-advance-branches` (heiko moves its trunk and run
-  bookmarks itself); `diff.git.show-path-prefix` (heiko's diff readers
+  `experimental-advance-branches` (heiko moves trunk and run heads
+  itself); `diff.git.show-path-prefix` (heiko's diff readers
   need the `a/` and `b/` prefixes); `revsets.short-prefixes` and
   `revsets.log` (heiko shows 12-character ids and resolves prefixes in
   the whole repository); `templates.*`, `ui.*` presentation, editors
@@ -172,11 +172,9 @@ loading:
   language.
 - The environment is a value, `JjEnv`: config directory, home
   directory, system directory, host name, user name and variables.
-  Only the app reads the process's (`Identity::from_environment`, which
-  `heiko`'s `main` puts in `HostConfig::identity`); everything else,
-  tests included, gets the empty default and reads no file or
-  variable. The host hands the same `Identity` to plugin hosts as a
-  service, for the plugins and agents repositories.
+  The desktop app reads the process environment with
+  `Identity::from_environment` and offers that identity to plugins through
+  the `heiko.identity` service.
 
 ## Threading
 
@@ -240,23 +238,23 @@ person's own `jj` commands from its own in the operation log:
 - Its description starts `heiko: ` (`DESCRIPTION_PREFIX`), so
   `jj op log` shows whose it is:
 
-  | Description                             | Written by                                             |
-  | --------------------------------------- | ------------------------------------------------------ |
-  | `heiko: vcs_<tool>`                     | a write tool, `vcs_land` included                      |
-  | `heiko: snapshot working copy`          | a tool's or a turn's snapshot, a local setup's         |
-  | `heiko: import git refs`                | in a local repository, a write's import of Git's refs  |
-  | `heiko: import git head`                | a local setup, as `jj git init` imports `HEAD`         |
-  | `heiko: checkpoint`                     | a turn's end (`end_turn`, `commit_all`)                |
-  | `heiko: move onto`                      | a catch-up (`Vcs::move_onto`)                          |
-  | `heiko: make the repository`            | `Checkout::init`, `Vcs::init`                          |
-  | `heiko: import`                         | a clone or an import                                   |
-  | `heiko: update`                         | `update`                                               |
-  | `heiko: add workspace <name>`           | `add_workspace`, a fork's, a local setup               |
-  | `heiko: name the main chat's workspace` | opening a checkout made before it had one              |
-  | `heiko: forget workspace <name>`        | a sweep, a landing, a dropped child, a sub-agent's end |
-  | `heiko: abandon <n> changes`            | a sweep, a dropped child, a sub-agent's end            |
-  | `heiko: remove bookmark <name>`         | `remove_head` of a branch                              |
-  | `heiko: move run heads to refs/heiko`   | opening a checkout whose runs' heads were bookmarks    |
+  | Description                             | Written by                                            |
+  | --------------------------------------- | ----------------------------------------------------- |
+  | `heiko: vcs_<tool>`                     | a write tool                                          |
+  | `heiko: snapshot working copy`          | a tool's or a turn's snapshot, a local setup's        |
+  | `heiko: import git refs`                | in a local repository, a write's import of Git's refs |
+  | `heiko: import git head`                | a local setup, as `jj git init` imports `HEAD`        |
+  | `heiko: checkpoint`                     | a turn's end (`end_turn`, `commit_all`)               |
+  | `heiko: move onto`                      | a catch-up (`Vcs::move_onto`)                         |
+  | `heiko: make the repository`            | `CheckoutRepo::init`, `Vcs::init`                     |
+  | `heiko: import`                         | a clone or an import                                  |
+  | `heiko: update`                         | `update`                                              |
+  | `heiko: add workspace <name>`           | `add_workspace` or a local setup                      |
+  | `heiko: name the main chat's workspace` | opening a checkout made before it had one             |
+  | `heiko: forget workspace <name>`        | `forget_workspace`                                    |
+  | `heiko: abandon <n> changes`            | `abandon_between`                                     |
+  | `heiko: remove bookmark <name>`         | `remove_head` of a branch                             |
+  | `heiko: move run heads to refs/heiko`   | opening a checkout whose runs' heads were bookmarks   |
 
 - jj-lib writes an operation of its own when it makes a repository or
   a workspace (`add workspace '<name>'`). heiko makes both without it:
@@ -270,9 +268,8 @@ person's own `jj` commands from its own in the operation log:
   (`reconcile divergent operations`), in heiko or in a `jj` command,
   whichever loads it first. It is heiko's when every operation it merges
   is. The person's own operations come in as its parents.
-- `vcs_undo` and a landing's record read the tool's own attributes
-  (`heiko.vcs.tool`, `heiko.vcs.undo`, `heiko.vcs.landing`), not the
-  description.
+- `vcs_undo` reads the tool's own attributes (`heiko.vcs.tool` and
+  `heiko.vcs.undo`).
 
 ## Scoping rules
 
@@ -317,8 +314,7 @@ person's own `jj` commands from its own in the operation log:
   `snapshot.auto-track` does not match stays out too, as the person
   asked, and is not listed, as an ignored file is not.
 - **Stale working copies.** When an operation in another workspace
-  rewrote this workspace's commit, as a landing on a parent can do to
-  the commits its forks stand on, the next tool or turn
+  rewrote this workspace's commit, the next tool or turn
   first moves the files to the rewritten commit, as jj's
   `workspace update-stale` does, with what was edited on disk since the
   last snapshot merged on top, as a rebase would: an edit to a file the
@@ -363,26 +359,9 @@ a change is a `ChangeInfo`:
 A changed path is a `ChangedPath`:
 `{ "path": "src/lib.rs", "kind": "added" | "modified" | "removed" }`.
 
-## The repository a tool acts in
-
-Every tool but `vcs_land` takes an optional `repository`: "Another
-repository of the project this run works in, by name (default: the
-repository the run started in)". Without it the tool acts on the run's
-workspace in its home, as it always did. With it the tool acts on the
-run's workspace in that repository, which the run must have entered
-(see "Entered repositories"): ids, paths and `vcs_undo`'s operations
-are that workspace's. A name the run has not entered fails, and changes
-nothing (`tools::not_entered`):
-
-```
-This run does not work in the repository `<name>`. Ask to work in it with `enter_repository` first, or leave `repository` out for the repository the run started in.
-```
-
-The `ls` marks are the home's only.
-
 ## Read tools
 
-### vcs_status: `{ repository? }`
+### vcs_status: `{}`
 
 - Text: the working-copy line, one `Parent (@-):` line for each parent,
   then either `The working copy has no changes.` or
@@ -400,28 +379,27 @@ The `ls` marks are the home's only.
   accept a markerless file's current native materialization.
 - Cancelling redundant native merge terms does not list an untouched
   path as changed, in status, diff, commits, or turn snapshots.
-- The host reads the same conflicted paths with `Vcs::conflicts`
-  (after a snapshot): `@` sits on the run's newest commit, so they are
-  what the run's stack leaves in conflict.
 
-### vcs_diff: `{ change?, paths?, repository? }`
+### vcs_diff: `{ change?, paths?, offset?, limit? }`
 
 - `change` defaults to the working copy. The diff is against the
   change's parent, or against the merge of its parents.
 - `paths` limits the diff to those files and directories. Each path is
   relative to the workspace root. An absolute path must be inside the
   workspace.
-- Text: Git-style unified diff with three lines of context. It includes
+- Text: Git-style unified diff with three lines of context by default. It includes
   `new file mode`, `deleted file mode`, mode changes, and
   `Binary files ... differ`. Conflicted files show jj's conflict
   markers.
 - A change with no diff returns `No changes in <change line>.`
-- The output is cut to 50 KiB (`MAX_DIFF_BYTES`) at a line boundary,
-  with a note to pass `paths`.
-- Details: `change`, `files`, `diff` (the diff as in the text, without
-  the note), `truncated`.
+- `offset` starts at byte zero by default and rounds down to a UTF-8
+  character boundary. `limit` defaults to 50 KiB and is clamped to
+  1–51,200 bytes. Pass `next_offset` as `offset` to continue a truncated
+  diff with the same change and paths.
+- Details: `change`, `files`, `diff` (without the continuation note),
+  `truncated`, `offset`, `next_offset` and `total_bytes`.
 
-### vcs_log: `{ limit?, repository? }`
+### vcs_log: `{ limit? }`
 
 - Lists the working copy and its ancestors, newest first, without the
   root commit. There is one change line for each row.
@@ -430,7 +408,7 @@ The `ls` marks are the home's only.
   `[Showing the newest N changes. Use limit=M for more]`.
 - Details: `changes`, `more`.
 
-### vcs_show: `{ change, repository? }`
+### vcs_show: `{ change }`
 
 - Text: `Change ID`, `Commit ID`, `Author`, one `Parent:` line for each
   parent, then `Flags:` when any flag is set, then the full description
@@ -440,14 +418,14 @@ The `ls` marks are the home's only.
 
 ## Write tools
 
-### vcs_describe: `{ message, repository? }`
+### vcs_describe: `{ message }`
 
 - Replaces the working-copy change's description. The change id stays
   the same.
 - Trailing whitespace is trimmed and one newline is added, as jj
   stores descriptions. An empty message clears the description.
 
-### vcs_commit: `{ message, paths?, repository? }`
+### vcs_commit: `{ message, paths? }`
 
 - Does what `jj commit -m` does: describes the working-copy change, and
   then starts a new empty change on top of it as the new `@`. Files do
@@ -470,40 +448,17 @@ The `ls` marks are the home's only.
 - The card draws the stack the commit made: closed, a small graph and
   the subject; open, `@` with what stayed in it, the new change with its
   message and files, and the parent below.
-- Nothing is committed for the model (ADR 0014): its commits are how a
-  run's work is reviewed, landed and pushed, so the description asks
-  for a Conventional Commits message at each boundary a reviewer would
-  want, and everything committed before the run finishes.
+- Use a Conventional Commits message for each change a reviewer should
+  see separately. In a checkout run, `vcs_commit` advances the run's
+  head and reports the committed paths to the host immediately.
 
-### vcs_land: `{}`
-
-- With `VcsPlugin::landing()`: for chats (`RunKind::Chat`). A fork
-  lands on its parent; a top-level run ships a pull request instead,
-  and the host refuses to land it (ADR 0077). A sub-agent has nothing
-  to land (it lands as it returns), but declares it all the same,
-  through `VcsPlugin::refusing_landing(SUB_AGENTS_DO_NOT_LAND)`, so
-  every run of a repository sends the same tools and reads the same
-  prompt cache (ADR 0022); a call there fails with that message.
-- Proposes landing the run's commits. It moves nothing: it refuses
-  while `@` holds changes (`Your working copy has uncommitted changes
-  (…). Commit your work with vcs_commit first.`), and otherwise returns
-  `{ "proposed": true, "head": <@'s parent> }` for the host, which
-  shows the person what would land and waits for them to confirm.
-- heiko-ui opens the landing card once the run stops, if a `vcs_land`
-  went through during it: one the model called, or one a tool called
-  through the loop at any depth, such as a codemode script's
-  (`RunView::proposes_landing`). It knows a nested one from its
-  `ToolEnd`, while the model's call runs, or from that call's
-  `details.calls` once it ended, the only record a stored run has.
-  However many times the run proposed, the card opens once.
-
-### vcs_new: `{ message?, repository? }`
+### vcs_new: `{ message? }`
 
 - Starts a new empty change on top of the working copy, with an
   optional description. The old change keeps its description. Files do
   not change.
 
-### vcs_restore: `{ paths, from?, repository? }`
+### vcs_restore: `{ paths, from? }`
 
 - Makes `paths` in the working copy match `from`. By default `from` is
   the working copy's parent. Files that `from` does not have are
@@ -512,7 +467,7 @@ The `ls` marks are the home's only.
 - The files on disk are updated. Details: `restored` (the paths that
   changed) and `working_copy`.
 
-### vcs_resolve: `{ paths, repository? }`
+### vcs_resolve: `{ paths }`
 
 - Explicitly accepts the current native materialization of selected
   markerless file conflicts, including empty and binary files. File
@@ -525,7 +480,7 @@ The `ls` marks are the home's only.
 - Details: `resolved` (accepted paths) and `working_copy`. The resolution
   remains in `@` until `vcs_commit`; `vcs_undo` can undo the resolution.
 
-### vcs_undo: `{ repository? }`
+### vcs_undo: `{}`
 
 - Undoes the newest operation that these tools made in this workspace,
   in the way that `jj undo` does. It merges the parent's view over the
@@ -536,8 +491,8 @@ The `ls` marks are the home's only.
 - It refuses when the newest operation that is not a snapshot was not
   made by these tools in this workspace. For example, the user's own
   `jj` commands, another workspace, the initial repository setup, or
-  what the host does in this workspace: a turn's checkpoint, a
-  catch-up with trunk (`Vcs::move_onto`) or a landing (`Vcs::land`).
+  a host operation such as a turn's checkpoint or a catch-up with
+  trunk (`Vcs::move_onto`).
   So a run never undoes work that it did not do.
 - The undo records `heiko.vcs.undo = <operation id>` on its own
   operation.
@@ -560,33 +515,30 @@ unmarked.
 In these messages, `<rev>` and `<path>` stand for the argument as the
 model gave it, and the real message puts it in backquotes.
 
-| Tool            | Condition                            | Message                                                                                                                                                |
-| --------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| all             | cancelled before starting            | `Operation aborted`                                                                                                                                    |
-| all             | jj-lib panicked                      | `jj-lib panicked: <message>`                                                                                                                           |
-| all but land    | `repository` the run has not entered | ``This run does not work in the repository `<name>`. Ask to work in it with `enter_repository` first, or leave `repository` out ...``                  |
-| all             | stale working copy                   | `The working copy is stale: another process changed this workspace's commit. ...`                                                                      |
-| ids             | not an id                            | `<rev> is not a change id or a commit id. ... revsets are not accepted.`                                                                               |
-| ids             | unknown change or commit             | `No change matches <rev>`, `No commit matches <rev>`                                                                                                   |
-| ids             | ambiguous prefix                     | `Change id prefix <rev> is ambiguous; give more of it` (or `Commit id prefix`)                                                                         |
-| ids             | divergent change                     | `Change <rev> is divergent; pass a commit id instead`                                                                                                  |
-| ids             | abandoned change                     | `Change <rev> is hidden (abandoned)`                                                                                                                   |
-| paths           | absolute, outside the workspace      | `<path> is outside the repository`                                                                                                                     |
-| paths           | `..` or not a valid path             | `<path> is not a path inside the repository`                                                                                                           |
-| write tools     | `@` is immutable                     | `The working-copy commit <id> is immutable`                                                                                                            |
-| `vcs_commit`    | empty message                        | `The description must not be empty`                                                                                                                    |
-| `vcs_commit`    | `paths` that `@` does not change     | `The working copy changes none of <paths>. It changes: <paths, or nothing>`                                                                            |
-| restore/resolve | no paths                             | `Name at least one path ("." matches everything)`                                                                                                      |
-| `vcs_resolve`   | marked or non-file conflict          | `<path> has markers or a non-file conflict. Edit it or use vcs_restore to select a committed side; vcs_resolve accepts only markerless file contents.` |
-| `vcs_undo`      | newest operation is not the tools'   | `The last operation was not made by the vcs tools in this workspace ("<description>"); ...`                                                            |
-| `vcs_undo`      | concurrent operations                | `The operation log has concurrent operations here; ask the user to undo from the operation log`                                                        |
+| Tool            | Condition                          | Message                                                                                                                                                |
+| --------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| all             | cancelled before starting          | `Operation aborted`                                                                                                                                    |
+| all             | jj-lib panicked                    | `jj-lib panicked: <message>`                                                                                                                           |
+| all             | stale working copy                 | `The working copy is stale: another process changed this workspace's commit. ...`                                                                      |
+| ids             | not an id                          | `<rev> is not a change id or a commit id. ... revsets are not accepted.`                                                                               |
+| ids             | unknown change or commit           | `No change matches <rev>`, `No commit matches <rev>`                                                                                                   |
+| ids             | ambiguous prefix                   | `Change id prefix <rev> is ambiguous; give more of it` (or `Commit id prefix`)                                                                         |
+| ids             | divergent change                   | `Change <rev> is divergent; pass a commit id instead`                                                                                                  |
+| ids             | abandoned change                   | `Change <rev> is hidden (abandoned)`                                                                                                                   |
+| paths           | absolute, outside the workspace    | `<path> is outside the repository`                                                                                                                     |
+| paths           | `..` or not a valid path           | `<path> is not a path inside the repository`                                                                                                           |
+| write tools     | `@` is immutable                   | `The working-copy commit <id> is immutable`                                                                                                            |
+| `vcs_commit`    | empty message                      | `The description must not be empty`                                                                                                                    |
+| `vcs_commit`    | `paths` that `@` does not change   | `The working copy changes none of <paths>. It changes: <paths, or nothing>`                                                                            |
+| restore/resolve | no paths                           | `Name at least one path ("." matches everything)`                                                                                                      |
+| `vcs_resolve`   | marked or non-file conflict        | `<path> has markers or a non-file conflict. Edit it or use vcs_restore to select a committed side; vcs_resolve accepts only markerless file contents.` |
+| `vcs_undo`      | newest operation is not the tools' | `The last operation was not made by the vcs tools in this workspace ("<description>"); ...`                                                            |
+| `vcs_undo`      | concurrent operations              | `The operation log has concurrent operations here; ask the user to undo from the operation log`                                                        |
 
 ## Checkouts
 
-A `Checkout` is a repository heiko owns, in a directory of its own
-(the host uses `$XDG_DATA_HOME/heiko/repos/github/<owner>/<name>/` for a
-clone from GitHub). Runs never work in
-the user's checkout.
+A clone lives under `<repos>/<forge>/<owner>/<name>/` in heiko's
+data directory. Runs work in separate worktrees.
 
 | Path           | What it is                                                                                    |
 | -------------- | --------------------------------------------------------------------------------------------- |
@@ -603,13 +555,11 @@ data directory, where the caller says (see "Setting up a local
 repository").
 
 The main workspace is `heiko-main` (`MAIN_WORKSPACE`,
-`CheckoutRepo::main_workspace`, `main_dir`). No run works in it (ADR
-0076: a repository has no main run). In a clone heiko owns it mirrors
-trunk: the host catches it up with trunk each time it builds a run's
-`RepoLauncher` (`Host::registered`), so the repository's own commands,
-its MCP servers, start there through direnv on trunk's files. A local
-repository's main workspace, in heiko's directory, is not moved. jj's
-`default` workspace is never heiko's (ADR 0043): a new checkout has none.
+`CheckoutRepo::main_workspace`, `main_dir`). Runs use their own
+workspaces. When the host builds a repository launcher for a clone,
+it catches the main workspace up to trunk. It leaves a local
+repository's main workspace in place. A new clone has no `default`
+workspace.
 Where `heiko-main` is taken, `main_workspace_name` picks `heiko-main-<n>`,
 the smallest `n` from 2 that is free; a checkout then keeps the name its
 main directory's working copy has.
@@ -644,8 +594,7 @@ one the workspace store gives `main/`.
   the index to it, with `@`'s new files added as intent to add, as the
   jj CLI does after each command in the workspace it runs in. Only
   that workspace's: an operation that rewrites another workspace's `@`
-  (a landing restacking the forks on their parent's commits) leaves
-  that workspace's `HEAD` where its files are, and the workspace's next
+  leaves that workspace's `HEAD` where its files are, and the workspace's next
   tool, moving its stale files to the new commit,
   moves `HEAD` too, in an operation of its own (`heiko: reset git head`,
   a snapshot's kind, which `vcs_undo` passes over) when no snapshot
@@ -666,7 +615,7 @@ one the workspace store gives `main/`.
   The paths are absolute, so the repository's config is never changed
   (jj's relative ones turn on `extensions.relativeWorktrees`). The id is
   the workspace's name with every character but letters, digits, `-`
-  and `_` made `-`, its last 64 characters for a long sub-agent name,
+  and `_` made `-`, its last 64 characters for a long name,
   and `-2`, `-3` and so on when taken. `add_workspace` and
   `add_workspace_from_snapshot` make the worktree first, with `HEAD` on
   jj's unborn placeholder (`ref: refs/jj/root`), and the operation that
@@ -750,9 +699,8 @@ one the workspace store gives `main/`.
   first (see "Setting up a local repository").
 - `add_workspace(name, base)` makes `runs/<name>` on a new empty commit
   on top of `base` and checks out its files. When `base` was rewritten
-  since the caller read it, as a landing rewrites a parent's commits,
-  the workspace starts on the commit `base`'s change names
-  now, so the old commit does not come back beside the new one. It is
+  since the caller read it, the workspace starts on the commit that
+  `base`'s change names now, so the old commit does not come back beside the new one. It is
   one operation, `heiko: add workspace <name>`, after the workspace's
   Git worktree is made. `forget_workspace(name)` removes it as
   `jj workspace remove` does: it drops it from the view, then from the
@@ -944,177 +892,34 @@ what it writes back it writes whole. The checks are in
 
 ## Local repositories in the host
 
-heiko-ui's `Host::add_local(folder, progress)` adds a folder on this
-computer as a local repository (ADR 0043). It inspects the folder (a
-refusal comes back as `NotAdded::Refused`, with what to add instead; a
-folder listed already as `NotAdded::Listed`; one the person removed
-from the list is listed again as it was), sets jj up in it with
-`Checkout::setup_local` under heiko's own directory for it
-(`HostConfig::local_dir`: `main/`, the main workspace, and `runs/`,
-the runs'), and lists it in `repositories.json` with its `Local` entry (the
-folder, those two directories, the main workspace's name, where pushes
-go, and the untracked paths linked into each run's workspace). It makes
-no run (ADR 0076). Local folders added in place do not use GitHub forge
-operations; top-level runs ship by creating or advancing a local
-`ship/<slug>` bookmark without touching `main` (ADR 0077), while
-GitHub-cloned repositories ship as pull requests on `heiko/<slug>`.
-When adding fails, nothing is listed and the setup leaves the folder as
-it was.
-
-Started again, the host opens each listed local repository where it
-was set up (`Open::Local` through the `heiko.vcs` slot, never
-`Checkout::open`, which would take the person's `heiko/*` branches for
-run heads of heiko's), with its trunk, and fetches
-nothing for it. The checks are in heiko-ui's `tests/local.rs`.
+`Host::add_local(folder, progress)` inspects a folder, sets up jj if
+needed and registers the repository. `HostConfig::local_storage` puts
+the main and run workspaces under `<repos>/local/`. Adding a folder
+does not start a run. A local folder ships by bookmark even when its
+Git store has an `origin`.
 
 ## Runs and turns
 
-`RunWorkspace` is a plugin for one run: build one per run, point the
-run's coding tools at `RunWorkspace::dir()`, and give `VcsPlugin` its
-`vcs()` (it loads on first use, after the run has made it).
+`RunWorkspace::into_checkout` supplies the run directory, file tree,
+turn hooks and VCS tools. At start, the host opens the run's workspace.
+When it needs to create it, it uses the most recent successful snapshot
+or starts on trunk. It records the run's base once in
+`refs/heiko/bases/<run id>`.
 
-- **At start** it makes the run's workspace: from the snapshot of the
-  turn a fork inherits (see below), on the commit a link names (a
-  landed change), on `with_base` (a sub-agent), else on `trunk()`.
-- **The model makes the commits**
-  ([ADR 0014](../decisions/0014-the-model-commits-and-runs-land-as-stacked-diffs.md)).
-  A turn commits nothing.
-- **After each turn** (`TurnEnd`) it snapshots `@` and points the run's
-  head (see "Run heads"), `Head::Run`, at the run's newest commit (`@`'s
-  parent): the workspace is the run's from then on, and the run's work
-  stays findable after its workspace is gone. Then it stores a `Link` record under the plugin
-  name `heiko-vcs`:
+At each `TurnEnd`, `Vcs::end_turn` snapshots the working copy. The run
+records `Snapshot` with the turn and commit id, or `SnapshotFailed` with
+the turn and error. A snapshot can include uncommitted changes.
 
-  ```json
-  {
-    "turn": 2,
-    "workspace": "0192…",
-    "commit_id": "…",
-    "change_id": "…",
-    "changed": true,
-    "from": null,
-    "snapshot": true
-  }
-  ```
-
-  A link in a repository the run entered also has `"repo": "<id>"`
-  (see "Entered repositories"); the home's has none.
-
-  `commit_id` is the snapshot: `@` as the turn left it. Later snapshots
-  rewrite `@` under the same change id, so a snapshot link is found by
-  its commit id, and `Checkout::current` leaves it as it is. `changed`
-  says whether the turn changed files since the turn before, or, for a
-  run's first turn, since the run started. Links a
-  landing stores (`from` set, `snapshot` false) name changes, and
-  `Checkout::current` moves them to where their change is now. A failed
-  snapshot stores `{ "turn": n, "error": "…" }` and the run goes on.
-  Observers given with `on_turn` hear each `TurnSnapshot`, with the
-  paths the turn changed. They count from the turn before's snapshot,
-  with what each landing and catch-up since did to the run's newest
-  commit applied on top: what a landing stacked on the run, or a
-  catch-up brought by restacking the commit the run stands on, is not
-  the turn's. Nothing else is followed: the run's own commits, undos and
-  recommits are the turn's work. A confirmed landing tags its operation
-  with the change ids it landed (`heiko.vcs.landed`), and a catch-up
-  (`Vcs::move_onto`, or the step a run's commit, turn end or landing
-  takes after an update) with the commit it moved onto
-  (`heiko.vcs.caught_up`). The turn walks the operation log back to its
-  snapshot, and for each tagged operation applies the change of the
-  run's newest commit (its working copy's parent) from before to after
-  it, whichever workspace made it: a landing on a parent moves the
-  forks standing on its commits too. The landing's own links record
-  what landed.
-
-- **Before it stops** with changes in `@`, the run is held once, with
-  `COMMIT_FIRST` and the paths as the next user message.
-- **When it finishes** normally or at a limit with changes still in
-  `@`, they are committed (`Vcs::commit_all`), with a message the run's
-  model writes from the diff and the run's task (its own input, not the
-  first message of a transcript it forked): one short `PluginCtx::ask`.
-  heiko never writes a commit message itself. An empty or failed answer,
-  a failed commit, or oversized untracked files leave the work uncommitted
-  and record a finalization error. A delegating caller verifies the native
-  working copy before handing it off; manual landing also refuses
-  remaining edits. A failed or cancelled run keeps its work as it is.
-- **Forking at a turn**: read the run's links with
-  `Store::plugin_entries(run, "heiko-vcs")`, take the `seq` of the
-  turn's link, and fork with `Checkpoint::at(run, seq)` and a new
-  `RunWorkspace`. The fork inherits the transcript and links up to that
-  turn, and `Checkout::add_workspace_from_snapshot` starts it on a new
-  change holding the snapshot's files, uncommitted, on the snapshot's
-  parent as it is now: if a landing restacked that parent since, its
-  new files and the turn's work are merged. A fork never stands on
-  another workspace's working copy: when the parent's change is one now
-  (the run undid that commit with `vcs_undo`), the fork starts on that
-  parent's parent, with the turn's files merged as above, and the undone
-  commit's description is not the fork's.
-- `Checkout::stack(head)` lists a run's commits, oldest first: what
-  `head` has that trunk lacks. A pull request replays those onto
-  GitHub's trunk (see "Pull requests").
-
-### Entered repositories
-
-A run belongs to a project with several repositories (ADR 0075), each a
-checkout of its own. It starts in one, its home, and the person may let
-it into others while it runs. The host makes the run's workspace in the
-other checkout, under the same name (`Repository::run_workspace`), and
-gives it to the home's: `home.enter(id, name, other)`
-(`kernel::RunWorkspace::enter`), where `id` is the repository's id and
-`name` what it is listed under. The home's workspace, its plugin, its
-turns and its tools share the repositories entered (`EnteredRepos`).
-
-- `other` is never added to the agent: its `agent_plugins()` would
-  declare the tools twice and make a second `heiko.vcs` plugin. The
-  home's parts do its work.
-- **Entering** a repository again, by its id, changes nothing. A second
-  repository under a name already entered is refused, and so is a
-  workspace of another VCS, one under another name than the run's, and
-  the home's own checkout.
-- **The workspace** there is made on that checkout's trunk, unless a
-  workspace of that name is there already: it is never reset, since
-  after a restart it holds the run's files. It is made at once when the
-  run has started, else as the run starts, after the home's: the host
-  enters every recorded repository before it resumes a run. A workspace
-  that cannot be made fails the `enter`, or the run's start.
-- **After each turn** each entered workspace is snapshotted as the
-  home's is, with the run's own head in that checkout, `Head::Run`, and
-  its own turn before. Each stores a `Link` with `repo` set to the
-  repository's id, in the order they were entered; the home's link, with
-  no `repo`, is the turn's last record. A failed snapshot there stores
-  `{ "turn": n, "repo": "<id>", "error": "…" }`. Observers hear the
-  home's snapshot only.
-- **Before it stops**, changes in an entered repository hold the run
-  too: its paths are listed as `@<name>/<path>`, followed by
-  `COMMIT_THERE`.
-- **When it finishes**, what is left in each entered workspace is
-  committed as the home's is, with a message written from that
-  workspace's diff, onto the run's head there. A failure is that
-  workspace's own (`other.unlandable()` reports it) and stores
-  `{ "workspace", "repo", "repository", "finalization_error" }`; the
-  other repositories still commit.
-- **A fork** reads only links with no `repo` to find where it starts at
-  home. `Checkout::current` resolves ids in its own checkout: give it
-  only that repository's links.
-- Conflicts, landing, keeping and dropping work stay per repository:
-  the host asks each one's own `RunWorkspace` and `Repository`
-  (`Repository::newest(run, workspace)` is the run's newest commit
-  there).
+Before stopping with pending edits, the model gets one more opportunity
+to commit them. If work remains at a normal stop or a run limit, the
+host asks the model for a description from the task and diff, then calls
+`Vcs::commit_all`. A failure, including an oversized untracked file,
+is recorded as `CommitFailed`.
 
 ## Run heads
 
-A run's newest commit is its head, a `heiko_vcs_host::Head`:
-`Head::Run(run id)` for a run's own, `Head::Branch(name)` for a branch,
-such as trunk's, which a catch-up or an update moves. Everything that
-moves or reads a head goes through `heiko_vcs_host::heads`:
-
-- In a job: `commit_all`, `end_turn`, `move_onto` and `land` take the
-  head to point (`impl Into<Head>`; a name is a branch), and a step
-  that follows an update reads its upstream (`heads::upstream`).
-- On `CheckoutRepo`: `head(&Head)` (the commit it names), `remove_head`,
-  and `run_heads()`, the names of the runs' heads the checkout has,
-  which `Head::run_of` reads back as run ids, for the sweep.
-- `RunWorkspace::head_of(run)` is the head a run's commits move: the
-  run's own. No run's commits move trunk (ADR 0077).
+`heiko_vcs::Head` distinguishes `Head::Run(run id)` from a branch such as
+`Head::Branch(trunk)`. A run's commits move its own head.
 
 A branch's head is its local bookmark. A run's is not a bookmark
 ([ADR 0043](../decisions/0043-local-repositories-in-place.md)): the jj
@@ -1124,7 +929,7 @@ would be one of their branches. Instead:
 
 - While the run's workspace exists, its head is that workspace's `@-`
   (none while that is the root commit). The first point of a run's head
-  (a turn's end, a final commit, a landing on it, a catch-up) records
+  (a commit, a turn's end or a catch-up) records
   that the workspace is the run's: the file `.jj/heiko-run` in the
   workspace names the run, and goes with the workspace's directory.
   From then on the head moves with `@-`: the model's `vcs_commit`, a
@@ -1144,14 +949,10 @@ would be one of their branches. Instead:
   branch holds copies, not the run's own commits. An operation stands if its
   refs fail to write: they are written again after the next one, and
   while the workspace exists the head is read from it.
-- Once the workspace is gone (a sub-agent whose work is kept, ADR
-  0042), the ref is the head: `forget_workspace` writes it first. A
-  read follows its commit's change id to the visible commit (a main
-  chat's catch-up restacks the chats on its commits), and the next
-  operation moves the ref there. A ref whose commit is hidden with no
-  visible successor, abandoned, or missing names no head: the run's
-  work was dropped, and nothing brings it back. The ref stays, for
-  the sweep, and to report the drop.
+- `forget_workspace` writes the ref before removing the workspace.
+  Subsequent reads follow the stored commit's change id to its visible
+  successor. A missing commit or a hidden one with no visible successor
+  names no head.
 - `CheckoutRepo::run_heads` lists the runs with a ref or a workspace
   that is theirs; `remove_head` deletes the ref and the workspace's
   record with no jj operation.
@@ -1167,363 +968,14 @@ would be one of their branches. Instead:
   ref. Such a run's workspace is not recorded as its until its next
   turn's end: until then its head is the ref.
 
-The heads module's comment says the same, in terms of the code.
-
-## Landing a child run
-
-A child run (a fork, or a sub-agent) lands on its parent by restacking
-([ADR 0009](../decisions/0009-child-runs-land-on-their-parent.md)).
-`Vcs::land(child_head, head, confirm)` runs on the parent's `Vcs`:
-
-- The child's changes are what its head has that the parent's newest
-  commit lacks. Their root is rebased onto that commit, the rest
-  follow, and each keeps its change id.
-- The parent's working copy starts again on the child's new head, and
-  the parent's head moves there, in the same operation (tagged
-  `land`), so the parent's files follow.
-- A child that already sits on the parent's head (the parent has not
-  moved since it started) is not rewritten.
-- A `child_head` that is no longer visible, because something rewrote
-  or abandoned it after the caller read it (a landing on its parent
-  restacks the forks on the parent's commits), is refused with
-  `VcsError::HiddenHead`, naming it: landing it would bring the old
-  copies back beside the new ones. Read the child's head again.
-  The head is checked as the landing finds the repository: when the
-  landing's first step moves the parent onto trunk after an update
-  (`land::follow_head`), the child's head moves with it, and lands
-  where it went.
-- The parent's uncommitted work stays uncommitted: its working copy
-  moves onto the landed changes. Landing is between the parent's turns.
-- The host's `Host::land` records each landed change as a `Link` in
-  the parent, at the parent's latest turn, with `from` naming the
-  child, so forks, the compare view and pull requests read them as the
-  parent's own. Then it closes the child: its workspace is forgotten
-  and its head removed. Both runs must be idle.
-- `Host::land` survives heiko closing at any step. It first stores a
-  `landing-intent` record in the parent (the child, its head, both
-  workspaces). The restack is one jj operation, which records what it
-  did under the attribute `heiko.vcs.landing` (`{ child_head, landing }`),
-  so `Checkout::landed(child_head)` reads the `Landing` back from the
-  operation log (the newest `LANDING_LOOKBACK` operations). The links
-  and the `landing` record go in one store write; forgetting the
-  workspace and removing the head find nothing to do when done
-  before. A restack that fails stores the intent again, `cancelled`.
-  At start, `Host::recover` finishes each intent with no `landing`
-  record: a restack the operations show done is recorded, and the
-  child closed; one not done lands now. Their records say `recovered`,
-  and the parent's card says heiko finished the landing at start. A
-  landing whose record was stored is done but for the child's
-  workspace and head, which the sweep takes. A host test cuts a
-  landing off after each step (`Host::cut_landing_after`) and checks
-  that the next start leaves what a whole landing leaves.
-- `Host::drop_child` closes a run without landing it: its own changes
-  (what its head has that its parent's lacks, or trunk's for a
-  top-level run) are abandoned with `Checkout::abandon_between`, in
-  every repository it works in, and its workspace and head go. A fork
-  whose changes landed on its parent already keeps them there.
-  The operation log keeps what was abandoned. It stores a `dropped`
-  record on the run first, so a drop cut off by heiko closing still
-  counts.
-- A chat that landed (its parent holds a `landing` record from it, or
-  links whose `from` names it) or was dropped (it holds a `dropped`
-  record) ended for good (`Host::ending_of`, `RunView::ending`). The
-  host refuses to resume or steer it, saying why, so no workspace or
-  head comes back for it; it cannot land or be dropped
-  again. Its screen is read-only: the composer's place says why, on
-  the desktop and on a phone. History still loads it.
-- A child cannot land or be dropped while it has children still open:
-  running, or holding changes it does not have. They land or are
-  dropped first, one level at a time.
-- Only a child lands. `Host::land_target` is the run a child was forked
-  from or called by; a top-level run has none, and landing it is
-  refused (`… is a top-level run: it ships a pull request instead of
-  landing`, ADR 0077). Land in the interface lands a fork with
-  `Host::land_all_atomic`: on its parent, in every repository it
-  changed, all or none. Each touched repository is previewed first;
-  one with conflicts the person did not confirm stops the landing in
-  all (`Landing would conflict (…); no repository was advanced`). A
-  fork whose parent ended is refused too: it ships instead. A
-  repository it never changed gets an empty `landing` record, so the
-  fork ends landed once its landing is done.
-- Sub-agents land through the landing queue of the run that called
-  them ([ADR 0024](../decisions/0024-landings-queue-while-the-parent-works.md),
-  [0026](../decisions/0026-sub-agents-run-detached.md)): `Host::sub_agent_ended`
-  queues one as it ends, and a drain lands it at once when its caller
-  is idle and nothing waits before it. The queue is `host::queue::Lane`,
-  a pure state machine; the host carries out the `Action`s it returns.
-  Each change is a `landing-queue` record on the caller (`Record`:
-  `queued`, `previewed`, `left`, `resolving`, `conflicted`,
-  `dismissed`, `clean`), and `Lane::restore` folds them back, so a
-  restart keeps the queue. A queued run (`queue::Waiting`) carries the
-  files its last preview found in conflict and the files confirmed.
-  A run has a lane once something was queued on it this session, or
-  once a start restored it (`Host::has_lane`).
-- `queue::drain` lands what may land: never while the caller runs,
-  while heiko's resolving turn is about to start, or while the caller
-  is marked conflicted. It reads the conflicts in the caller's own
-  workspace first (`Host::main_conflicts`, `Vcs::conflicts`), then
-  previews the first run again. Clean, or conflicting only in confirmed
-  files, it lands through `Host::land_on`; conflicts start the caller's
-  resolving turn and stop the drain until that turn ends. A run that
-  landed or was dropped meanwhile leaves the queue; one that cannot
-  land leaves it, and its card says why. The host drains after a
-  sub-agent ends, after Unqueue and Drop, after each turn of a run
-  with a lane (`Host::main_turn_ended`), and at start
-  (`Host::drain_all`, every run with stored queue records), one drain
-  at a time. At start, sub-agents that finished unheard join their
-  caller's queue (`Host::recover`).
-- A preview works while the parent runs: it reads the parent as it is,
-  without making workspaces. `Host::land` holds the start lock, so no
-  turn of the parent starts in the middle of a landing.
-- heiko's resolving turn (`Host::start_resolving`) gets a plugin that
-  holds its stop once while the run's working copy still has
-  conflicts: `Conflicts remain in a.rs, b.rs. Resolve them and commit.`
-  A turn of a run with a lane that ends with conflicts marks it
-  (`Record::Conflicted`), and the host calls the hook given to
-  `Host::on_conflicts_on_main`. While marked, nothing lands on it, and
-  `Host::fork` refuses to fork it. The mark goes once its working copy
-  is clean, checked at each of its turn ends and each drain. Resolve
-  again starts heiko's turn again with the last resolving message;
-  "I'll write to it" stores `dismissed`, which hides the card and keeps
-  the mark.
-- The interface shows the queue and the mark on the caller's view
-  (`RunView::landing_queue`, `RunView::main_conflicts`), sent as
-  `HostUpdate::LandingQueue`; `Workspace::queued` gives a run's place.
-  Preview, Land, Unqueue and Drop run on the host's blocking pool and
-  answer with `HostUpdate`s.
-- With `confirm` off, nothing changes. The `Landing` it returns says
-  what would happen: the changes as they would be (`changes`, newest
-  first), the unresolved paths in the new head (`conflicts`), whether
-  their native materialization has markers or not, and the new head.
-  Confirmed, conflicts land as jj
-  conflicts for the parent's next turn to resolve.
-- `Host::forecast_landing` reads a landing as the preview does
-  (`Host::land_dry`, the same `LandingPlan` and `Vcs::land` with
-  `confirm` off), but with `Reading::Forecast`: it writes nothing, not
-  even a workspace, so it can run in the background, and it keeps
-  nothing for Land to confirm. A top-level run is read against trunk,
-  read-only, for what its pull request would carry. A fork's
-  ready-to-land and would-conflict marks come from it
-  ([attention.md](attention.md)).
-
-## Sweeping at start
-
-Nothing cleans a run's workspace and head once the process that ran
-it is gone: a sub-agent cut off mid-call, a chat whose landing or drop
-heiko closed in the middle of, a workspace whose run never reached the
-store. Left there, they take disk space.
-
-`heiko_vcs_host::sweep::plan(owners, workspaces, heads)` is the rule, a
-pure function. Each `Owner` is a run with the workspaces it worked in
-and its `Standing`:
-
-- `Kept`: its workspaces and head stay.
-- `Landed`: they go; its commits, on its parent now, stay.
-- `Discarded`: they go, and first its own commits, what its head
-  and its workspaces' working copies have that its `Keep` (its parent's
-  head at home, else the main workspace's working copy) lacks, as a
-  drop does.
-
-The workspaces it looks at are the runs' (`CheckoutRepo::workspaces`):
-the main workspace and the person's never go. A workspace goes unless a
-kept run worked in it. A run's head (`CheckoutRepo::run_heads`) goes
-unless that run is kept; a name that is no run's head stays. What no
-owner names belongs to a run that is gone, and goes. `Checkout::sweep`
-carries a plan out: abandons, then forgets workspaces (their directories
-go), then removes heads. Each step is idempotent, so a sweep cut
-off is finished by the next, and a done sweep plans nothing.
-
-The host sweeps each listed repository as it starts (`Host::recover`,
-off the interface's thread, before updates). A run of this session, or
-a sub-agent under one, is kept, and so is a workspace named after one
-of their workspaces with `-sub-`, which a `spawn` may be making; no run
-starts while the sweep reads what the checkouts hold. A chat that landed
-is landed, one dropped is discarded, and any other chat is open and
-kept, whatever its status: a chat that finished but has not landed,
-failed, or was cut off can go on. A sub-agent that failed, was
-cancelled or was cut off is discarded, as its end would have done; one
-that finished keeps what it has, to land, or because it could not be
-finalized.
-
 ## Moving onto trunk
 
-`Vcs::move_onto(trunk, head, confirm)`, on a run's `Vcs`, rebases
-the run's changes, up to `@`, onto trunk's newest commit, and points
-`head` at the run's newest commit there. A run with no commit of
-its own, moved onto the root commit (upstream deleted every trunk
-branch), has none, and the head names nothing: no head names the root
-commit. The run's changes are
-what `@` has that neither trunk nor the commit the workspace last moved
-onto has. The workspace records that commit (in `.jj/heiko-moved-onto`)
-with each move, unless it was one of the run's own commits: written
-whole, before the move's operation stands, as what it says holds
-either way, so a crash between the two never loses it. So
-upstream's commits under the run never count as the run's: once
-upstream drops them (a reset, an amend, a force-push), they stay
-dropped. Each change keeps its
-change id, and the run's files follow. With `confirm` off it changes
-nothing and returns what it would do, as a `Landing`; its `conflicts`
-include any in `@`. The checkout's main workspace catches up with
-trunk this way (see below).
-
-## Trunk and the main workspace
-
-A repository has no main run ([ADR 0076](../decisions/0076-projects-own-runs-and-workspaces.md)).
-Every chat is a top-level run, a fork of one, or a sub-agent, each in a
-workspace of its own; none commits on trunk. `RunWorkspace::head_of`
-is always the run's own head, so a run's commits, its turns'
-snapshots, the forks that land on it and its sub-agents move its head
-(`Head::Run`), never trunk's branch. A top-level run ships its work as
-pull requests, or a local `heiko/<slug>` bookmark where the repository
-has no forge ([ADR 0077](../decisions/0077-pr-centric-multi-repo-landing-and-issues.md)):
-local trunk is a read-only mirror of the forge's default branch.
-
-Trunk moves only when an update brings commits from GitHub
-(`Checkout::update`). The checkout's main workspace, `heiko-main` in
-`main/` (`Checkout::main_workspace`, `main_dir`), is no run's, and
-`forget_workspace` never removes it. In a clone heiko owns, the host
-moves it onto trunk's head (`Repository::catch_up`, through
-`Vcs::move_onto`) each time it builds a run's `RepoLauncher`, so the
-repository's own commands start there on trunk's files. A local
-repository's is left where it is.
-
-When an update has moved the head a run moves while the run works (a
-branch's: it names upstream's commit, as `<branch>@origin` does, which
-a run's own commits never do, `heads::upstream`) to a commit the run's
-newest commit does not have, `commit_all`, `end_turn` and `Vcs::land`
-first move the run's changes, up to `@`, onto it, as a catch-up does,
-in the same operation, and `move_onto` goes onto that commit instead
-of the one it was given. Only a catch-up of the main workspace moves a
-branch now.
-
-## Project workspace (megamerge)
-
-Each listed project also keeps an always-on integrated working copy at
-`<data>/projects/<project-id>/workspace/<repo-name>/`
-([ADR 0078](../decisions/0078-always-on-project-megamerge-workspace.md)),
-tracked under the non-bookmark Git ref `refs/heiko/megamerge/<project-id>`
-(`Head::Megamerge(ProjectId)`):
-
-- Its merge commit `M` combines local `trunk` with the committed heads
-  (`Head::Run`) of every active or in-review top-level run in the
-  project that is not marked `megamerge_excluded`. Empty `@` edits inside
-  a run stay out of `M` until committed; local `trunk` remains read-only
-  and each run's pull request graph stays free of `M`.
-- Above `M` sits a normal working-copy commit (`M..=@`) paired with a
-  linked colocated Git worktree whose `HEAD` and index track `M`, so
-  editors, `git status`, `heiko-direnv`, terminals, and dev servers work
-  directly in `<workspace>/<repo-name>/` (or via a generated
-  `<project-slug>.code-workspace` at `<workspace>/` for multi-repository
-  projects).
-- Refreshing `M` (`heiko_vcs_host::megamerge::refresh_megamerge`)
-  preserves per-path manual or agent conflict resolutions across parent
-  commits, prunes resolutions on paths whose conflicting arity drops when
-  a parent is excluded, dropped, or merged, and rebases any user edits in
-  `M..=@` onto the updated `M` without touching files on disk whose blobs
-  did not change.
-- From the **Workspace** screen, local edits in `M..=@` can mint a commit
-  on an included run (`move_to_run`, queued until `RunEnd` when the
-  target run is mid-turn, ADR 0024) or seed a new top-level or forked run
-  (`extract_for_new_run`, detecting sibling-run line dependencies).
-  `Host::sweep`, `Host::drop_child`, and pull-request merge finalization
-  detach closing runs from `M` before abandoning commits and never sweep
-  active project megamerge workspaces.
-
-## Sub-agents: spawn
-
-Any run but a sub-agent starts sub-agents (ADR 0016, ADR 0076).
-Sub-agents declare `spawn` all the same, as `RefusingTool::spawn` with the
-same description and arguments, so their tools match their caller's
-and their first request reads its prompt cache
-(ADR 0022). A call fails with `ONLY_MAIN_SPAWNS`: "A sub-agent starts
-no sub-agents of its own; do this work here, and say in your answer
-what is left for the run that started you."
-
-A sub-agent is a child run in a chat of its own that forks the
-caller's conversation, unless it is `fresh`, and runs beside it
-([ADR 0009](../decisions/0009-child-runs-land-on-their-parent.md),
-[ADR 0015](../decisions/0015-delegates-fork-their-caller.md),
-[ADR 0026](../decisions/0026-sub-agents-run-detached.md),
-[ADR 0031](../decisions/0031-the-main-chat-orchestrates.md),
-[ADR 0042](../decisions/0042-sub-agents-can-start-fresh-and-keep-their-work-aside.md)). A run
-that leads its work starts with context that says to split the request
-into tasks, spawn a sub-agent for each, and end its turn while they
-work. Nothing waits for a sub-agent. A caller's sub-agents live in a
-`SubAgents`, which outlives the caller's turns: heiko-ui keeps one per
-repository (`Host::sub_agents_of`), which sends the sub-agents' events
-on with the host's own. `Spawn` is built per run on
-the run's `RunWorkspace` and the caller's `SubAgents`.
-`Spawn` also takes the model ids a call may pick from and a closure
-that builds the sub-agent's `Agent` around the sub-agent's own
-`RunWorkspace` on the `ChildModel` its call asked for. heiko-ui builds it
-on the model and effort asked for, or the caller's, and refuses an
-effort the model does not take.
-
-1. `spawn` (`{ task, model?, effort?, fresh?, land? }`) needs the caller's work
-   committed (ADR 0014): with changes in its `@`, it refuses and says to
-   commit with `vcs_commit` first. With `MAX_RUNNING` (8) running
-   already, it refuses and says to end the turn and spawn again when
-   heiko reports one. The sub-agent's
-   workspace, `<caller's workspace>-sub-<12 random hex digits>`, so that
-   no process reuses one an earlier one left, starts on the caller's
-   newest commit (`RunWorkspace::with_base`), so it sees the caller's
-   work.
-2. The sub-agent starts through `Agent::as_tool(…).forking().spawn(…)`:
-   a `Subagent` run of the caller with a `fork_seq`, with its own events
-   and its own cancel token. It is asked on the caller's transcript, the
-   turn that made the call with an output for each call in it (its own,
-   or the script's that made it, says that it is the sub-agent), and then
-   its task. With `fresh: true` it starts without `forking()`: its first
-   message is its task alone, so a reviewer or a judge does not carry
-   the caller's leanings. It commits its work on its own stack, under its own
-   head. `spawn` answers at once with its run id (`details.run`);
-   the caller goes on, and cancelling the caller does not stop it.
-   `spawn` is `ExecutionMode::Grouped`, so a `vcs_commit` in its batch
-   runs before or after it, never while it reads the working copy.
-3. As it ends, `SubAgents` checks its work. One that finished, or that
-   a limit stopped, can land (`Ending::Done`), once a verified committed
-   working copy shows its finish hook committed everything; otherwise
-   it is `Ending::Retained`: nothing lands, and its workspace stays,
-   with its commits under its head, for recovery. One that failed (`Ending::Failed`) or
-   that the person stopped (`Ending::Stopped`) has its changes abandoned,
-   and its workspace and head go. One spawned with `land: false`
-   that finished is `Ending::Kept` instead of `Done`: its workspace
-   closes, its commits stay under its head, the ref
-   `refs/heiko/runs/<run id>` now, and the ending lists its
-   own changes (`CheckoutRepo::changes_between` its base and its head).
-4. heiko-ui takes each ended sub-agent (`SubAgents::take`) and queues it
-   on its caller's landing queue (ADR 0024) with how it ended
-   (`Waiting::sub_agent`). It lands whatever it conflicts in. A drain
-   lands queued sub-agents one after another, and reports one with
-   nothing to land (`Waiting::reports_only`: it failed, or was kept).
-   A kept one is recorded as dropped as it is queued, so the next
-   start's sweep abandons its commits; until then its report names its
-   changes (`kept_note`), for the caller to read with `vcs_show` and
-   take files from with `vcs_restore` `from`; after the drain, heiko
-   starts the caller's turn with each
-   sub-agent's title, answer and landing note, which starts by saying
-   which limit stopped it, if one did (`It stopped at its turn limit.`),
-   and the conflicts to resolve, if any. The turn tells the caller to
-   check what landed, resolve conflicts, and spawn what comes next. A
-   sub-agent the person stopped is not reported. A caller's turn the
-   person stopped drains nothing (`Host::main_turn_stopped`): what
-   waits lands after its next turn, or when another sub-agent ends.
-   A message the person sends a sub-agent that ended before reading it
-   goes to its caller (`Delivery::ToCaller`), quoted.
-
-Behavioral properties and replay instructions are in
-[VCS handoff and conflict properties](vcs-hardening-tests.md).
-
-A landed sub-agent records its links on its caller as a fork's landing
-does.
-A call a tool makes through the loop, such as a codemode script's, is
-a call like the model's: in heiko-ui a `spawn` it makes gets a chat on
-its task (`RunView::call` finds a nested call while the model's call
-runs).
+`Vcs::move_onto(onto, head)` rebases the workspace's changes through
+`@` onto a full commit id and updates the specified head. Its `Rebase`
+result reports the changes, conflicts and resulting head.
 
 ## Pushing
 
-[ADR 0023](../decisions/0023-main-pushes-with-git-chat-prs-replay-onto-origin.md).
 A checkout pushes to the repository it was cloned from with jj-lib's
 `push_updates`, which runs `git push` on the checkout's Git store. This
 is the one place heiko runs `git`; the Nix package puts it on `heiko-ui`'s
@@ -1540,9 +992,9 @@ another, as for jj. `Remote { url, token }` says where:
   URL and nothing else. Without a fetch refspec, `git push` writes no
   remote-tracking ref of its own: a pull request's branch stays out of
   the checkout until a fetch brings it.
-- `Checkout::upstream()` is GitHub's trunk as the last fetch or push
+- `CheckoutRepo::upstream()` is GitHub's trunk as the last fetch or push
   left it: what `<trunk>@origin` names.
-- `Checkout::replay(commits, onto)` copies commits (oldest first, each on
+- `CheckoutRepo::replay(commits, onto)` copies commits (oldest first, each on
   the one before) onto `onto`: each copy's tree is jj's three-way merge
   of the copy before (`onto` for the first), the commit's parent tree,
   and the commit's tree. Copies keep the description and author and get
@@ -1551,10 +1003,11 @@ another, as for jj. `Remote { url, token }` says where:
   dropped, so no operation records them and they stay hidden; the Git
   store keeps them under jj's `refs/jj/keep/`. The first copy that would
   hold a conflict refuses with `VcsError::WouldConflict(paths)`.
-- `Checkout::push_branch(remote, branch, expected, head)` points the
-  remote's `branch` at `head` if the remote has it at `expected` (absent
-  for `None`), else `PushRejected`. No bookmark changes. It returns the
-  head it pushed: `head`, unless signing on push made copies of it.
+- `CheckoutRepo::prepare_push(branch, expected, copy)` signs the copies
+  when configured and records the proposed commit and lease.
+  `CheckoutRepo::push_branch(remote, push)` accepts the expected remote
+  tip (an absent branch for `None`) or an already completed push to the
+  same commit. Any other tip fails the lease.
 - The person's jj config applies as `jj git push` applies it (jj-cli
   0.46.0's `commands/git/push.rs`), with jj-cli's defaults
   (`git.private-commits = "none()"`, `git.sign-on-push = false`, and
@@ -1568,51 +1021,23 @@ another, as for jj. `Remote { url, token }` says where:
     jj 0.46 evaluates it, so an `at_operation()` in it that names an
     operation off the repository's line (a concurrent or unpublished
     one) sees that operation's commits.
-  - With `git.sign-on-push`, `push_branch` signs the copies under
-    `head` that `replay` made and that are the person's own (their
+  - With `git.sign-on-push`, `prepare_push` signs the copies under
+    `copy` that `replay` made and that are the person's own (their
     author's email is `user.email`), with `signing.*`, as jj's
     `signing.behavior = "own"` would, as new hidden copies.
   - A revset in the config that does not parse or resolve fails the
     push with an error naming the setting (`VcsError::ConfigRevset`).
 
-The host pushes no trunk: local trunk mirrors GitHub's (ADR 0077), and
-the work goes as pull requests.
-
 ## Pull requests
 
-A chat's pull request carries only the chat's commits:
+1. Preparing a pull request fetches from GitHub and replays the run's
+   commits onto the upstream default branch. A conflict stops preparation
+   with the affected paths. The first branch is `heiko/<run-key>`.
+2. Creating the pull request checks the run tip and replay base against
+   the draft, pushes the prepared branch and opens the pull request.
+3. **Keep pushing** replays only new commits onto the last published
+   tip and pushes with a lease. If any previously published commit was
+   rewritten or dropped, the update stops.
 
-1. Preparing it fetches from GitHub, then replays the chat's stack onto
-   `upstream()`. A replay that would conflict refuses the pull request:
-   `would conflict on origin/<trunk>: a.rs, b.rs`. The draft lists each
-   copy with its line counts.
-2. Creating it replays again and pushes the last copy to the draft's
-   branch with `push_branch` (expecting no branch there), then opens
-   the pull request and asks for reviews through GitHub's API.
-3. Keep pushing replays the chat's commits after the last one pushed
-   onto the branch's commit, and pushes with a lease on it: a
-   fast-forward. A chat whose last pushed change is gone from its
-   stack replays all of it onto `upstream()` again.
-
-A top-level run ships its whole set this way, one pull request per
-repository it changed, or a local bookmark in a repository with no
-forge (ADR 0077). A fork folds into its parent instead.
-
-## Left to the host and the UI
-
-These operations change shared state, use the network, or throw work
-away. The model does not get them. The host calls jj-lib (or later
-`heiko-vcs` APIs) for them when the user asks
-([jj-lib.md](../research/jj-lib.md), "Operations the user triggers from
-the UI"):
-
-- **Fetch and push.** Updating trunk (`Checkout::update`) and pushing
-  a pull request's branch (see "Pushing"). These need credentials.
-- **Pull requests.** Opening a PR after a push (see "Pull requests").
-- **Bookmarks, rebase, abandon and squash.** The study's
-  `vcs_abandon`, `vcs_squash`, `vcs_cat` and named revisions (`trunk`,
-  `fork-point`) are not built.
-- **Operation log.** Browsing it, restoring an arbitrary operation, and
-  updating a workspace a concurrent operation left stale.
-- **Guarding the shell.** A `before_tool` hook that blocks `git` and
-  `jj` in `exec_command` is not built.
+The host handles shipping and credentials. The ten VCS tools have no
+fetch, push or pull request operation.
