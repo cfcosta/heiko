@@ -10,23 +10,24 @@ use serde::{Deserialize, Serialize};
 use crate::Act;
 
 #[derive(Default, Serialize, Deserialize)]
-pub(super) enum Phase {
+pub(super) enum Phase<Receipt = ()> {
     #[default]
     Editing,
     Rejected(String),
     Submitting {
         request: OperationId,
         draft: String,
+        receipt: Receipt,
     },
 }
 
-pub(super) enum Reply {
+pub(super) enum Reply<Receipt> {
     Unrelated,
     Keep,
-    Clear,
+    Clear(Receipt),
 }
 
-impl Phase {
+impl<Receipt: Default> Phase<Receipt> {
     pub(super) fn begin(
         &mut self,
         act: Result<Act, String>,
@@ -45,6 +46,7 @@ impl Phase {
                 *self = Self::Submitting {
                     request,
                     draft: digest(draft),
+                    receipt: Receipt::default(),
                 };
                 Some((request, act))
             }
@@ -55,8 +57,13 @@ impl Phase {
         &mut self,
         event: &PluginActionFinished,
         current: impl FnOnce() -> T,
-    ) -> Reply {
-        let Self::Submitting { request, draft } = self else {
+    ) -> Reply<Receipt> {
+        let Self::Submitting {
+            request,
+            draft,
+            receipt,
+        } = self
+        else {
             return Reply::Unrelated;
         };
         if event.request != *request {
@@ -66,8 +73,12 @@ impl Phase {
             *self = Self::Rejected(error.clone());
             return Reply::Keep;
         }
-        let unchanged = *draft == digest(current());
+        let reply = if *draft == digest(current()) {
+            Reply::Clear(std::mem::take(receipt))
+        } else {
+            Reply::Keep
+        };
         *self = Self::Editing;
-        if unchanged { Reply::Clear } else { Reply::Keep }
+        reply
     }
 }

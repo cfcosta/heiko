@@ -126,9 +126,19 @@ local function new_teammate(app)
 	local act, request = actions(app, "heiko-agents", 1)
 	t.equal(act.name, "milo")
 	t.equal(act.purpose, "Plan the week")
+	-- A delayed receipt for another request cannot claim this draft.
+	app:host_update({ PluginReply = {
+		plugin = "heiko-agents", request = "019b3112-4cfa-795e-a754-16ed035fe84d",
+		reply = { agent = act.name, id = fixtures.actor("alpha") },
+	} })
 	app:host_update({ PluginReply = {
 		plugin = "heiko-agents", request = request,
 		reply = { agent = act.name, id = fixtures.actor("beta") },
+	} })
+	-- A replay cannot swap the agent after the first valid receipt.
+	app:host_update({ PluginReply = {
+		plugin = "heiko-agents", request = request,
+		reply = { agent = act.name, id = fixtures.actor("alpha") },
 	} })
 	return request
 end

@@ -62,8 +62,7 @@ struct Registration {
     settings: Settings,
     servers: BTreeSet<String>,
     options_open: bool,
-    phase: Phase,
-    created: Option<AgentId>,
+    phase: Phase<Option<AgentId>>,
 }
 
 fn input(field: &str) -> String {
@@ -431,14 +430,23 @@ impl ClientSurface for AgentSettingsSurface {
             return false;
         }
         let mut form: Registration = host.local_ui(NAME, CREATE);
-        if !matches!(form.phase, Phase::Submitting { request: pending, .. } if pending == request)
-        {
+        let Phase::Submitting {
+            request: pending,
+            receipt,
+            ..
+        } = &mut form.phase
+        else {
+            return false;
+        };
+        if *pending != request {
             return false;
         }
         // Names can change or be reused. Only the creation receipt
         // identifies the workspace to open after success.
-        form.created = serde_json::from_value(reply["id"].clone()).ok();
-        form.update(host);
+        if receipt.is_none() {
+            *receipt = serde_json::from_value(reply["id"].clone()).ok();
+            form.update(host);
+        }
         true
     }
 
@@ -451,11 +459,10 @@ impl ClientSurface for AgentSettingsSurface {
             return;
         }
         let mut form: Registration = host.local_ui(NAME, CREATE);
-        let created = form.created.take();
         match form.phase.finish(event, || text(host)) {
             Reply::Unrelated => (),
             Reply::Keep => form.update(host),
-            Reply::Clear => {
+            Reply::Clear(created) => {
                 host.local_ui_remove(NAME, CREATE);
                 for field in [NAME_INPUT, PURPOSE_INPUT] {
                     host.remove_plugin_input(&input(field));

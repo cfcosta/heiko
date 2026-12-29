@@ -289,7 +289,7 @@ impl ClientSurface for TeamSurface {
             match phase.finish(event, || host.plugin_input_text(&key)) {
                 Reply::Unrelated => continue,
                 Reply::Keep => (),
-                Reply::Clear => {
+                Reply::Clear(()) => {
                     host.remove_plugin_input(&key);
                     drafts.remove(&agent);
                 }
