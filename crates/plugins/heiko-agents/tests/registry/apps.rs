@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use heiko_ui_plugin::agents::apps::{App, Publish, Submit};
+use heiko_ui_plugin::agents::apps::{App, Export, Publish, Submit};
 use serde_json::json;
 
 use super::Fixture;
@@ -184,5 +184,46 @@ fn an_unchanged_field_uses_the_initial_value_and_an_explicit_empty_edit_clears_i
         r.submit_app(f.id, submit(&second, "")).await.unwrap();
         let read = r.read_app(f.id, &first.target.app).await.unwrap();
         assert_eq!(read["data"]["items"], json!(["Ada", ""]));
+    });
+}
+
+#[test]
+fn exports_are_read_only_snapshots_resolved_from_the_visible_version() {
+    heiko_testing::block_on_io(async {
+        let home = tempfile::tempdir().unwrap();
+        let f = Fixture::open(home.path()).await;
+        let r = &f.registry;
+        let source = LIST
+            .replace(
+                "ui.card(data.items),",
+                r#"
+            ui.csv("Download", "notes", {first=1}),
+        "#,
+            )
+            .replace(
+                "    view = function",
+                r#"
+            export = function(data, action, args)
+                assert(action == "notes")
+                local note = table.remove(data.items, args.first)
+                return { columns={"Note"}, rows={{note}} }
+            end,
+            view = function"#,
+            );
+        let first = r.publish_app(f.id, publish(&source, None)).await.unwrap();
+        let edited =
+            r.submit_app(f.id, submit(&first, "Olá, Jo")).await.unwrap();
+        let request = |app: &App, n| Export {
+            target: app.target.clone(),
+            page: 1.try_into().unwrap(),
+            download: std::num::NonZeroU16::new(n).unwrap(),
+        };
+        assert!(r.export_app(f.id, request(&first, 1)).await.is_err());
+        assert!(r.export_app(f.id, request(&edited, 2)).await.is_err());
+        for _ in 0..2 {
+            let sheet = r.export_app(f.id, request(&edited, 1)).await.unwrap();
+            assert_eq!(sheet.csv(), "\"Note\"\r\n\"Olá, Jo\"\r\n");
+        }
+        assert_eq!(r.apps(f.id).await.unwrap(), vec![edited]);
     });
 }

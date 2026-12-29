@@ -1036,6 +1036,10 @@ impl Agents {
                 self.0.registry.submit_app(agent, submit).await?;
                 return Ok(None);
             }
+            Act::ExportApp { agent, export } => {
+                let sheet = self.0.registry.export_app(agent, export).await?;
+                return Ok(Some(serde_json::to_value(sheet)?));
+            }
             Act::RevertApp { agent, target } => {
                 self.0.registry.revert_app(agent, target).await?;
                 return Ok(None);

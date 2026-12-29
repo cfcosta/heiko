@@ -202,6 +202,10 @@ pub enum Act {
         agent: AgentId,
         submit: apps::Submit,
     },
+    ExportApp {
+        agent: AgentId,
+        export: apps::Export,
+    },
     RevertApp {
         agent: AgentId,
         target: apps::Target,
@@ -273,6 +277,7 @@ impl Act {
             | Self::Configure { agent, .. }
             | Self::Rename { agent, .. }
             | Self::SubmitApp { agent, .. }
+            | Self::ExportApp { agent, .. }
             | Self::RevertApp { agent, .. }
             | Self::Install { agent, .. }
             | Self::AllowMore { agent, .. }

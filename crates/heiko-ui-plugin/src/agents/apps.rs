@@ -7,9 +7,11 @@ use std::{
     num::NonZeroU16,
 };
 
+mod sheet;
 pub use heiko_identity::AppId;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+pub use sheet::Sheet;
 
 pub use super::authored::Edition;
 use super::authored::{Application, Files};
@@ -40,6 +42,14 @@ pub struct Publish {
 pub struct Target {
     pub app: AppId,
     pub version: Edition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Export {
+    pub target: Target,
+    pub page: NonZeroU16,
+    pub download: NonZeroU16,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -148,6 +158,12 @@ pub enum Piece {
         args: Value,
         #[serde(default)]
         kind: Style,
+    },
+    Csv {
+        label: Label,
+        action: Label,
+        #[serde(default)]
+        args: Value,
     },
     Input(Field),
 }
@@ -273,6 +289,13 @@ impl Page {
     pub fn inputs(&self) -> impl Iterator<Item = &Field> {
         self.pieces().filter_map(|(_, piece)| match piece {
             Piece::Input(input) => Some(input),
+            _ => None,
+        })
+    }
+
+    pub fn downloads(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.pieces().filter_map(|(_, piece)| match piece {
+            Piece::Csv { action, args, .. } => Some((action.as_str(), args)),
             _ => None,
         })
     }

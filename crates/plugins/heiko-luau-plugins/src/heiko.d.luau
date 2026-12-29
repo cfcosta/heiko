@@ -463,6 +463,7 @@ type HeikoUi = {
 	toned: (text: string, of: Tone?, mono: boolean?) -> UiPiece,
 	stack: (children: { UiChild }) -> UiPiece,
 	row: (children: { UiChild }) -> UiPiece,
+	csv: (label: string, action: string, args: { [string]: any }?) -> UiPiece,
 	button: (label: string, action: string, args: { [string]: any }?, kind: ButtonKind?, icon: string?, size: ButtonSize?, wide: boolean?) -> UiPiece,
 	gap: (size: GapSize?) -> UiPiece,
 	switch: (label: string, detail: string?, on: boolean, action: string, args: { [string]: any }?) -> UiPiece,

@@ -498,6 +498,11 @@ end
 local BUTTONS: { [string]: boolean } = table.freeze({ primary = true, plain = true, ghost = true } :: { [string]: boolean })
 local SIZES: { [string]: boolean } = table.freeze({ small = true, medium = true, large = true } :: { [string]: boolean })
 
+-- A person can save a CSV snapshot from an agent-owned application.
+function ui.csv(label: any, action: any, args: { [string]: any }?): UiPiece
+    return { piece = "csv", label = tostring(label), action = tostring(action), args = args or {} }
+end
+
 -- A button that carries out the plugin's `actions[action]` with `args`;
 -- `kind` is primary (the one thing to do), plain (the default) or ghost
 -- (a word in a bar or a row). `icon`, one of heiko's icons by name, goes

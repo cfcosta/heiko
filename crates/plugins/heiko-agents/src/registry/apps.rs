@@ -12,7 +12,17 @@ use heiko_ui_plugin::{
     agents::{
         AgentId,
         Directory,
-        apps::{App, AppId, Edition, Publish, Submit, Target, View},
+        apps::{
+            App,
+            AppId,
+            Edition,
+            Export,
+            Publish,
+            Sheet,
+            Submit,
+            Target,
+            View,
+        },
         authored::{Application, Entry},
     },
     luau::{CompiledPackage, MANIFEST},
@@ -311,6 +321,35 @@ impl Registry {
             },
         )
         .await
+    }
+
+    /// Export the records that produced the selected view. The app
+    /// cannot choose a file path or commit changes in this operation.
+    pub async fn export_app(
+        &self,
+        owner: AgentId,
+        export: Export,
+    ) -> anyhow::Result<Sheet> {
+        let old = self.selected(owner, &export.target).await?;
+        let (action, args) = old
+            .view
+            .page(export.page)
+            .and_then(|page| {
+                page.downloads().nth(usize::from(export.download.get() - 1))
+            })
+            .context("Unknown export")?;
+        let code = self.app_code(old.code).await?;
+        let input = json!({"data":old.data, "action":action, "args":args});
+        let sheet = Runtime::new(self, code.as_ref())
+            .run(
+                r#"
+            local p = input.payload
+            return require("app").export(p.data, p.action, p.args, input.ctx)
+        "#,
+                input,
+            )
+            .await?;
+        serde_json::from_value(sheet).context("Invalid table for export")
     }
 
     pub async fn submit_app(
