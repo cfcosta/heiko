@@ -23,6 +23,7 @@ use heiko_ai::{
     event::{AssistantEvent, DoneReason},
     llm::{EventStream, Llm, LlmError, LlmSession},
     message::{
+        InputSource,
         Message,
         TextContent,
         Timestamp,
@@ -431,6 +432,11 @@ return { tools_ok = tools_ok, leaf = leaf.value }
 
         let reqs = model.requests();
         assert_eq!(reqs.len(), 7);
+        for worker in &reqs[1..=5] {
+            assert!(
+                matches!(worker.transcript.first(), Some(Message::User(m)) if m.source == InputSource::Heiko)
+            );
+        }
         // Depth-2 turn 1: ONLY codemode tool, host model
         assert_eq!(reqs[1].settings.tools.len(), 1);
         assert_eq!(reqs[1].settings.tools[0].name, "codemode");
@@ -1279,6 +1285,9 @@ return {
         // Verify the retry turn fed actionable validation feedback back to the worker.
         let calls = model.requests();
         assert_eq!(calls.len(), 4);
+        assert!(
+            matches!(calls[2].transcript.last(), Some(Message::User(m)) if m.source == InputSource::Heiko)
+        );
         let retry_transcript = format!("{:?}", calls[2].transcript);
         assert!(
             retry_transcript.contains("Schema validation failed (retry 1/2)"),

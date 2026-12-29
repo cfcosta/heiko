@@ -85,8 +85,13 @@ impl Conversations for Conversation {
         &self,
         owner: heiko_ui_plugin::OwnerId,
         run: heiko_agent::tool::RunId,
-        text: String,
+        prompt: heiko_agent::agent::Prompt,
     ) -> HostFuture<'_, anyhow::Result<()>> {
+        assert!(matches!(
+            prompt.source(),
+            heiko_ai::message::InputSource::Person
+        ));
+        let text = prompt.text;
         self.messages.lock().unwrap().push((owner, run, text));
         Box::pin(async { Ok(()) })
     }

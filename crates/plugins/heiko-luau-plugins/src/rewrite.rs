@@ -13,6 +13,7 @@ use heiko_agent::{
 use heiko_ai::message::{
     AssistantBlock,
     InputBlock,
+    InputSource,
     Message,
     Timestamp,
     UserContent,
@@ -65,7 +66,13 @@ pub fn transcript_slice(
 fn summarize_message(at: usize, message: &Message) -> Value {
     let (mut out, images) = match message {
         Message::User(user) => (
-            json!({ "text": user.content.text() }),
+            json!({ "text": user.content.text(), "source": match &user.source {
+                InputSource::Person => "person",
+                InputSource::Heiko => "heiko",
+                InputSource::Background => "background",
+                InputSource::Continuation(_) => "continuation",
+                InputSource::Events(_) => "events",
+            } }),
             match &user.content {
                 UserContent::Text(_) => 0,
                 UserContent::Blocks(blocks) => images(blocks),
@@ -126,6 +133,16 @@ fn summarize_message(at: usize, message: &Message) -> Value {
         ),
     };
     let size = out["text"].as_str().map_or(0, str::len);
+    // The host appends the input after plugin context, before images.
+    // Preserve the complete text for compaction while allowing consumers
+    // to isolate the speaker's words with Luau string.sub.
+    if let Message::User(user) = message
+        && let UserContent::Blocks(blocks) = &user.content
+        && let Some(input) = blocks.iter().rev().find_map(InputBlock::as_text)
+        && input.len() < size
+    {
+        out["input_start"] = json!(size - input.len() + 1);
+    }
     out["index"] = json!(at + 1);
     out["role"] = json!(message.role());
     out["size"] = json!(size);
@@ -211,7 +228,7 @@ pub fn rebuild(
         inserts
             .entry(at)
             .or_default()
-            .push(Slot::insert(Message::User(UserMessage::new(
+            .push(Slot::insert(Message::User(UserMessage::heiko(
                 UserContent::Text(text),
                 now,
             ))));
@@ -224,7 +241,10 @@ pub fn rebuild(
         }
         let mut message = transcript[at].clone();
         match &mut message {
-            Message::User(user) => user.content = UserContent::Text(text),
+            Message::User(user) => {
+                user.content = UserContent::Text(text);
+                user.source = InputSource::Heiko;
+            }
             Message::ToolResult(result) => {
                 result.content = vec![InputBlock::text(text)]
             }

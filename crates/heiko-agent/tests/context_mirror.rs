@@ -649,7 +649,13 @@ fn a_batch_commits_only_one_note_and_preserves_steering() {
         let request = &calls[1].transcript;
         assert_eq!(user_text(&request[0]), "task");
         assert_eq!(user_text(&request[1]), "[Working note]\nalpha");
+        assert!(
+            matches!(&request[1], Message::User(m) if matches!(m.source, heiko_ai::message::InputSource::Heiko))
+        );
         assert_eq!(user_text(request.last().unwrap()), "also look here");
+        assert!(
+            matches!(request.last(), Some(Message::User(m)) if matches!(m.source, heiko_ai::message::InputSource::Person))
+        );
         assert!(heiko_agent::context::Exchanges::parse(request).is_ok());
     });
 }

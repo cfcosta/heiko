@@ -506,9 +506,9 @@ pub trait Conversations: Send + Sync {
         &self,
         owner: OwnerId,
         run: RunId,
-        text: String,
+        prompt: heiko_agent::agent::Prompt,
     ) -> crate::registry::HostFuture<'_, anyhow::Result<()>> {
-        let _ = (owner, run, text);
+        let _ = (owner, run, prompt);
         Box::pin(async { anyhow::bail!("This host steers no chats") })
     }
 }

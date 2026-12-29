@@ -321,8 +321,13 @@ impl Conversations for FakeChats {
         &self,
         owner: heiko_ui_plugin::OwnerId,
         run: heiko_agent::tool::RunId,
-        text: String,
+        prompt: heiko_agent::agent::Prompt,
     ) -> HostFuture<'_, anyhow::Result<()>> {
+        assert!(matches!(
+            prompt.source(),
+            heiko_ai::message::InputSource::Heiko
+        ));
+        let text = prompt.text;
         self.steered.lock().unwrap().push((
             owner.to_string(),
             run.0.to_string(),

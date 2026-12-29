@@ -183,14 +183,14 @@ fn texts(value: Option<Value>) -> Option<Vec<String>> {
     }
 }
 
-/// What the person (`person`) or the model said, as a message of
+/// What the plugin or the model supplied, as a message of
 /// `blocks`: one text as it is, several as blocks.
 pub(crate) fn said(
-    person: bool,
+    input: bool,
     mut blocks: Vec<String>,
     now: Timestamp,
 ) -> Message {
-    if !person {
+    if !input {
         return Message::Assistant(AssistantMessage {
             content: blocks
                 .into_iter()
@@ -214,7 +214,7 @@ pub(crate) fn said(
     } else {
         UserContent::Blocks(blocks.into_iter().map(InputBlock::text).collect())
     };
-    Message::User(UserMessage::new(content, now))
+    Message::User(UserMessage::heiko(content, now))
 }
 
 /// What a round of `infer{ tools }` is told when it gives no
@@ -451,7 +451,7 @@ async fn run_infer(
         text_format: request.text_format(),
         ..Default::default()
     };
-    let input = [Message::User(UserMessage::new(
+    let input = [Message::User(UserMessage::heiko(
         UserContent::Text(request.input_text()),
         backend.now(),
     ))];

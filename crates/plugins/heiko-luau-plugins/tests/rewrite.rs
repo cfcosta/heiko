@@ -7,6 +7,7 @@ use heiko_ai::message::{
     AssistantBlock,
     AssistantMessage,
     InputBlock,
+    InputSource,
     Message,
     StopReason,
     TextContent,
@@ -180,7 +181,10 @@ fn a_rewrite_is_one_the_loop_takes(tc: TestCase) {
         assert!(projected.contains(&transcript[index - 1]));
     }
     for n in 0..inserts.len() {
-        let note = user(&format!("note {n}"));
+        let note = Message::User(UserMessage::heiko(
+            UserContent::Text(format!("note {n}")),
+            0,
+        ));
         assert_eq!(projected.iter().filter(|m| **m == note).count(), 1);
     }
     assert!(rewrite.drops_conversation);
@@ -215,6 +219,50 @@ fn a_message_that_is_not_there_is_refused() {
 
 /// The summary names each message by its place, gives its text whole
 /// and says how long it is (ADR 0050, gap B).
+#[test]
+fn the_inference_role_does_not_identify_the_speaker() {
+    for (source, name) in [
+        (InputSource::Person, "person"),
+        (InputSource::Heiko, "heiko"),
+        (InputSource::Background, "background"),
+        (
+            InputSource::Continuation("private plugin".into()),
+            "continuation",
+        ),
+        (
+            InputSource::Events(Box::new(heiko_ai::message::EventCard {
+                span: "private event".into(),
+                events: vec![],
+                omitted: 0,
+            })),
+            "events",
+        ),
+    ] {
+        let rows = summary(&[Message::User(UserMessage {
+            content: UserContent::Text("Always use blue".into()),
+            timestamp: 0,
+            source,
+        })]);
+        assert_eq!(rows[0]["role"], "user");
+        assert_eq!(rows[0]["source"], name);
+        assert!(!rows[0].to_string().contains("private"));
+    }
+}
+
+#[test]
+fn transcript_separates_context_from_the_persons_input() {
+    let context = "Always use café.";
+    let rows = summary(&[Message::User(UserMessage::new(
+        UserContent::Blocks(vec![
+            InputBlock::text(context),
+            InputBlock::text("hello"),
+        ]),
+        0,
+    ))]);
+    assert_eq!(rows[0]["input_start"], context.len() + 2);
+    assert_eq!(rows[0]["text"], format!("{context}\nhello"));
+}
+
 #[test]
 fn the_summary_names_and_sizes_each_message() {
     let long = "x".repeat(5_000);

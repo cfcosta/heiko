@@ -54,6 +54,7 @@ type PluginModel = {
 }
 
 type DistillRequest = {
+	has_person: boolean,
 	saved: { ui_notes.Saved },
 	by: string,
 }
@@ -157,15 +158,30 @@ local function tool(
 	end
 end
 
+local function personal(env: MemoryEnv): boolean
+	return env.owner ~= nil and env.owner.id == "personal"
+end
+
+local function writable(env: MemoryEnv, id: string, requested: unknown): (memory.Scope, string)
+	local scopes = memory.scopes(env)
+	local scope, target, err = memory.resolve(scopes, id, requested)
+	if scope == nil or target == nil then
+		error(err, 0)
+	end
+	if scope == scopes.user then
+		local request = requests[coroutine.running()]
+		if not personal(env) or (request ~= nil and not request.has_person) then
+			error("Shared preferences are read-only here. Use owner scope for workspace notes.", 0)
+		end
+	end
+	return scope, target
+end
+
 local function note_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
 	local request = requests[coroutine.running()]
 	local text = need_string(args, "text")
-	local scopes = memory.scopes(env)
-	local scope, _, scope_err = memory.resolve(scopes, "", args.scope)
-	if scope == nil then
-		error(scope_err, 0)
-	end
-	local supersedes = parse_supersedes(args.supersedes, scope == scopes.user)
+	local scope = writable(env, "", args.scope)
+	local supersedes = parse_supersedes(args.supersedes, scope.prefix == USER)
 	local at_ms: number = now_ms(env)
 	local date_str: string = memory.date_of(env, at_ms)
 	local by = if request ~= nil then request.by else "agent"
@@ -242,10 +258,7 @@ end
 
 local function forget_call(args: { [string]: any }, env: MemoryEnv): (string, { [string]: any })
 	local raw_id = need_string(args, "id")
-	local scope, target, err = memory.resolve(memory.scopes(env), raw_id, args.scope)
-	if scope == nil then
-		error(err, 0)
-	end
+	local scope, target = writable(env, raw_id, args.scope)
 	local dropped, forget_err = scope:forget(target)
 	if dropped == nil then
 		error(forget_err, 0)
@@ -331,11 +344,15 @@ local function head_of(messages: { any }): string
 	return string.sub(json.encode(first), 1, 300)
 end
 
-local function distill(model: PluginModel, _env: MemoryEnv, messages: { any }, prompt: string, by: string): ()
-	local request: DistillRequest = { saved = {}, by = by }
+local function distill(model: PluginModel, env: MemoryEnv, messages: { any }, prompt: string, by: string): ()
+	local transcript, has_person = render.serialize(messages)
+	local request: DistillRequest = { saved = {}, by = by, has_person = has_person }
+	if not personal(env) or not request.has_person then
+		prompt ..= "\nShared preferences are read-only here. Write only to owner scope."
+	end
 	requests[coroutine.running()] = request
 	local answer = heiko.infer({
-		task = `<conversation>\n{render.serialize(messages)}\n</conversation>`,
+		task = `<conversation>\n{transcript}\n</conversation>`,
 		context = json.null,
 		instructions = prompt,
 		tools = DISTILL_TOOLS,
@@ -359,7 +376,7 @@ end
 local function mark_stale(model: PluginModel, env: MemoryEnv, paths: { string }, why: string, written_by: number): ()
 	local scopes = memory.scopes(env)
 	local now = now_ms(env)
-	for _, scope in { scopes.owner, scopes.user } do
+	for _, scope in { scopes.owner, if personal(env) then scopes.user else nil } do
 		if scope then
 			local ok, result = pcall(scope.mark_stale, scope, paths, why, written_by, now)
 			if not ok then
@@ -441,7 +458,7 @@ local plugin = heiko.plugin({
 					},
 					scope = {
 						type = "string",
-						description = "owner (default: this workspace) or user (strictly for lasting shared preferences about the person)",
+						description = "owner for this workspace (default) or user for lasting shared preferences (writable only in Personal)",
 					},
 				},
 				required = { "text" },
@@ -514,7 +531,7 @@ local plugin = heiko.plugin({
 					},
 					scope = {
 						type = "string",
-						description = "Optional scope: owner (default) or user",
+						description = "Optional scope: owner (default) or user (writable only in Personal)",
 					},
 				},
 				required = { "id" },
@@ -687,7 +704,7 @@ local plugin = heiko.plugin({
 			end
 			local scopes = memory.scopes(env)
 			local scope, target = memory.resolve(scopes, args.id, args.scope)
-			if scope ~= nil and target ~= nil then
+			if scope ~= nil and target ~= nil and (scope ~= scopes.user or env.owner == nil or personal(env)) then
 				scope:forget(target)
 			end
 			return nil
@@ -720,8 +737,8 @@ local plugin = heiko.plugin({
 		local user_chars = 0
 		local durable_signal = false
 		for _, message in own do
-			if message.role == "user" then
-				local raw = string.gsub(message.text or "", "<memory[ >].-</memory>%s*", "")
+			if render.from_person(message) then
+				local raw = render.input(message)
 				if raw ~= "" then
 					user_messages += 1
 					local t = string.lower(raw)

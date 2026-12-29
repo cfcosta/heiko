@@ -487,7 +487,7 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
         conversations::Ask::Steer {
             owner,
             run,
-            text,
+            prompt,
             done,
         } => {
             let model = match host.conversation_choice(owner, Some(&run)) {
@@ -501,7 +501,7 @@ fn answer(host: &Arc<Host>, ask: conversations::Ask, out: &OutTx) {
                 host,
                 run,
                 Say {
-                    prompt: Prompt::new(text),
+                    prompt,
                     model,
                     reply: Reply::Plugin(done),
                 },
@@ -526,7 +526,7 @@ fn start_for_plugin(
         out,
         async move |host| {
             let model = host.conversation_choice(owner, None)?;
-            host.start_scoped(Prompt::new(text), &model, &owner, None, issue)
+            host.start_scoped(Prompt::heiko(text), &model, &owner, None, issue)
                 .await
         },
         move |view, out| {

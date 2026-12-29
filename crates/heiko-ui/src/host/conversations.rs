@@ -30,11 +30,10 @@ pub(super) enum Ask {
         issue: Option<IssueId>,
         done: oneshot::Sender<anyhow::Result<RunId>>,
     },
-    /// The person's `text` said to `run`.
     Steer {
         owner: OwnerId,
         run: RunId,
-        text: String,
+        prompt: heiko_agent::agent::Prompt,
         done: oneshot::Sender<anyhow::Result<()>>,
     },
 }
@@ -149,7 +148,7 @@ impl Conversations for HostConversations {
         &self,
         owner: OwnerId,
         run: RunId,
-        text: String,
+        prompt: heiko_agent::agent::Prompt,
     ) -> HostFuture<'_, anyhow::Result<()>> {
         Box::pin(async move {
             let session = HostRecord::load(&self.store, &run.0).await?;
@@ -160,7 +159,7 @@ impl Conversations for HostConversations {
             self.ask(move |done| Ask::Steer {
                 owner: session.origin.owner,
                 run,
-                text,
+                prompt,
                 done,
             })
             .await

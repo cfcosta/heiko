@@ -53,7 +53,7 @@ pub(crate) async fn steer(
     let Steer { run, text } =
         serde_json::from_value(args).map_err(|error| error.to_string())?;
     chats
-        .steer(owner, run.clone(), text)
+        .steer(owner, run.clone(), heiko_agent::agent::Prompt::heiko(text))
         .await
         .map_err(|error| format!("{error:#}"))?;
     Ok(json!({ "run": run }))

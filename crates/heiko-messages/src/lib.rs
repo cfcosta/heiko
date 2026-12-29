@@ -156,6 +156,15 @@ impl InputSource {
 }
 
 impl UserMessage {
+    /// Generated input in the provider's user role.
+    pub fn heiko(content: UserContent, timestamp: Timestamp) -> Self {
+        Self {
+            content,
+            timestamp,
+            source: InputSource::Heiko,
+        }
+    }
+
     pub fn new(content: UserContent, timestamp: Timestamp) -> Self {
         Self {
             content,

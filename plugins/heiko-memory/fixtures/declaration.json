@@ -73,7 +73,7 @@
             "type": "string"
           },
           "scope": {
-            "description": "Optional scope: owner (default) or user",
+            "description": "Optional scope: owner (default) or user (writable only in Personal)",
             "type": "string"
           }
         },
@@ -102,7 +102,7 @@
             "type": "array"
           },
           "scope": {
-            "description": "owner (default: this workspace) or user (strictly for lasting shared preferences about the person)",
+            "description": "owner for this workspace (default) or user for lasting shared preferences (writable only in Personal)",
             "type": "string"
           },
           "supersedes": {

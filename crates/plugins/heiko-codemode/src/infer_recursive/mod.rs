@@ -515,7 +515,7 @@ impl InferEngine {
             max_output_tokens: session.output_limit.then_some(2048),
             ..Settings::default()
         };
-        let input = [Message::User(UserMessage::new(
+        let input = [Message::User(UserMessage::heiko(
             UserContent::Text(request.input_text()),
             plugin.now(),
         ))];
@@ -628,7 +628,7 @@ impl InferEngine {
             ..Settings::default()
         };
 
-        let mut transcript = vec![Message::User(UserMessage::new(
+        let mut transcript = vec![Message::User(UserMessage::heiko(
             UserContent::Text(recursive_input_text(&request)),
             plugin.now(),
         ))];
@@ -742,7 +742,7 @@ impl InferEngine {
                     updates.send(ToolOutput::text(format!(
                         "recursive schema validation retry {schema_retries}/{MAX_RECURSIVE_SCHEMA_RETRIES}: {decode_error}"
                     )));
-                    transcript.push(Message::User(UserMessage::new(
+                    transcript.push(Message::User(UserMessage::heiko(
                         UserContent::Text(feedback),
                         plugin.now(),
                     )));

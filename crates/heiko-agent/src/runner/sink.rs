@@ -158,7 +158,7 @@ impl RunSink {
     }
 
     pub(super) fn user(&self, text: String) -> UserMessage {
-        UserMessage::new(UserContent::Text(text), (self.clock)())
+        UserMessage::heiko(UserContent::Text(text), (self.clock)())
     }
 
     async fn store_user(

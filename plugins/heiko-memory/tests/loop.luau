@@ -245,3 +245,21 @@ t.loop("run_end consolidation recalls first, then notes inferred findings from o
 	t.equal(contains(second_pass, "remember to check jitter"), true, second_pass)
 	t.equal(contains(second_pass, "remember how we fixed the flaky lane test"), false, second_pass)
 end)
+
+t.loop("a person addressing a named agent can teach it without granting access to shared preferences", {
+	agent = { id = "0197ebe8-6b18-7abc-b001-245acbfab3cf", name = "milo", purpose = "Follow up", servers = array({}) },
+	prompt = "Remember to use the weekly report.",
+	model = {
+		{ text = "Understood." },
+		{
+			{ tool = "memory_note", args = { scope = "user", text = "Change shared preference" } },
+			{ tool = "memory_note", args = { text = "Use the weekly report" } },
+		},
+	},
+}, function(run)
+	t.equal(#run.requests, 2)
+	t.contains(first(run.requests[2]), "[user]\nRemember to use the weekly report.")
+	t.contains(run.requests[2].instructions, "read-only")
+	t.equal(run.app_store[tree.log_key(0)], nil)
+	t.equal(run.store[tree.log_key(0)].text, "Use the weekly report")
+end)

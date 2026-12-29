@@ -1014,7 +1014,7 @@ impl Agents {
                     .steer(
                         agent.scope(),
                         heiko_agent::tool::RunId(chat.into()),
-                        text.0,
+                        heiko_agent::agent::Prompt::new(text.0),
                     )
                     .await?;
                 return Ok(None);

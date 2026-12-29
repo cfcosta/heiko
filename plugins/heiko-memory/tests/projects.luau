@@ -7,7 +7,7 @@ local heiko = require("heiko")
 local t = heiko.test
 local g = t.gen
 
-local OWNERS = { "empty", "alpha", "alpha-2", "beta" }
+local OWNERS = { "personal", "empty", "alpha", "alpha-2", "beta" }
 local function world()
 	local w = {
 		stores = {},
@@ -125,7 +125,12 @@ t.machine("each workspace's SQLite store holds only its own memories plus shared
 			weight = 4,
 			run = function(w, draw)
 				local owner = draw(g.sampled_from(OWNERS))
-				write_mem(w, owner, draw(g.sampled_from({ "owner", "user" })))
+				local scope = draw(g.sampled_from({ "owner", "user" }))
+				if scope == "user" and owner ~= "personal" then
+					t.errors(function() write_mem(w, owner, scope) end, "read-only")
+				else
+					write_mem(w, owner, scope)
+				end
 			end,
 		},
 		zooms = {

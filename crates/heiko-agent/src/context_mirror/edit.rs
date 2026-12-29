@@ -160,7 +160,7 @@ impl View {
             ));
         }
         if let Some(Note(text)) = note {
-            let message = Message::User(UserMessage::new(
+            let message = Message::User(UserMessage::heiko(
                 UserContent::Text(format!("[Working note]\n{text}")),
                 now,
             ));
