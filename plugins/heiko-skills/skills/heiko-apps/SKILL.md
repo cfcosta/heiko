@@ -33,6 +33,12 @@ Use `ui.input(id, { initial = value })` for an editable record. Untouched fields
 
 Keep secrets and private fields out of views and button arguments. An app has no ambient access to tools, accounts, files, or network services. Perform outside work as the agent using granted tools.
 
+## Offer an export
+
+Use `ui.csv("Export CSV", "contacts")` for a download. Implement `export(data, action, args, ctx)` to return `{columns = {"Name", "Amount"}, rows = {{"Lea", 180}}}`. Use up to 64 columns, 10,000 rows and 512 KiB. Each row needs one text, numeric or boolean value per column. Use an empty string for an absent value.
+
+Export every matching page. Label the action when a filter is active. Keep the export read-only and include only the fields the person expects. The person chooses where to save the file. A download is separate from a button and has no `app_press` ordinal.
+
 ## Test and release
 
 Place tests in `tests/<name>.luau`. Require the app with `require("app")` and use `require("heiko").test`. Exercise a real change and an invalid edit. Include an existing record when testing a replacement.

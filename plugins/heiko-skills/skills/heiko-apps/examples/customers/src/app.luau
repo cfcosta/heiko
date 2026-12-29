@@ -87,7 +87,26 @@ local function list(data, records, today, total)
 	table.insert(items, if #rows == 0 then ui.text("No matching customers.") else
 		ui.table({ "Company", "Contact", "Stage", "Value", "Follow-up" }, cells))
 	if pager then table.insert(items, pager) end
+	if #records > 0 then
+		table.insert(items, ui.csv(if data.query == "" then "Export CSV" else "Export matches", "customers"))
+	end
 	return ui.stack(items)
+end
+
+-- Export all matching records, including those beyond this page.
+function app.export(data, action, _, ctx)
+	assert(action == "customers")
+	local records = contacts.query(data, ctx.today)
+	local rows = array({})
+	for _, customer in records do
+		table.insert(rows, {
+			customer.company, customer.contact, customer.stage, customer.value / 100, customer.date, customer.note,
+		})
+	end
+	return {
+		columns = { "Company", "Contact", "Stage", "Value (USD)", "Follow-up", "Notes" },
+		rows = rows,
+	}
 end
 
 local function board(data, pipeline, total)

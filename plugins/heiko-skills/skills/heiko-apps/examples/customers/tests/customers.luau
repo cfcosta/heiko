@@ -58,3 +58,19 @@ t.case("search and removal address stable ids across pages", function()
 	local view = app.view(data, today)
 	t.equal(#view.pages, 3)
 end)
+
+t.case("export includes every matching page and keeps numeric amounts", function()
+	local data = add(app.init(), fields)
+	for i = 1, 10 do
+		local copy = table.clone(fields)
+		copy.company = "Café " .. i
+		add(data, copy)
+	end
+	t.equal(#app.export(data, "customers", {}, today).rows, 11)
+	app.update(data, "find", {}, { query = "Café" })
+	app.update(data, "page", { key = "Customers", offset = 8 })
+	local sheet = app.export(data, "customers", {}, today)
+	t.equal(#sheet.rows, 10)
+	t.equal(sheet.rows[1], { "Café 10", "Lea", "Lead", 18400.5, today.today, "Send the proposal" })
+	t.equal(sheet.rows[10][1], "Café 1")
+end)
