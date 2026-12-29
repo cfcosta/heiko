@@ -514,9 +514,9 @@ impl ClientSurface for McpEditorSurface {
                     inputs.push(
                         InputSlot {
                             field_key: input("name"),
-                            dom_key: "mcp-editor-name",
-                            label: "Server name",
-                            placeholder: "Server name",
+                            dom_key: "mcp-editor-name".into(),
+                            label: "Server name".into(),
+                            placeholder: "Server name".into(),
                             kind: InputKind::Line,
                             on_change,
                         }
@@ -526,9 +526,9 @@ impl ClientSurface for McpEditorSurface {
                 inputs.push(
                     InputSlot {
                         field_key: input("entry"),
-                        dom_key: "mcp-editor-entry",
-                        label: "Server configuration",
-                        placeholder: "{\"url\": \"https://...\"}",
+                        dom_key: "mcp-editor-entry".into(),
+                        label: "Server configuration".into(),
+                        placeholder: "{\"url\": \"https://...\"}".into(),
                         kind: InputKind::Secret,
                         on_change,
                     }

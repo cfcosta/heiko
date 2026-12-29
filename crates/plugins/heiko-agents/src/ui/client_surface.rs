@@ -336,9 +336,9 @@ impl ClientSurface for AgentSettingsSurface {
                 slots.push(
                     InputSlot {
                         field_key: input(NAME_INPUT),
-                        dom_key: NAME_INPUT,
-                        label: "Name",
-                        placeholder: "Optional, e.g. release-bot",
+                        dom_key: NAME_INPUT.into(),
+                        label: "Name".into(),
+                        placeholder: "Optional, e.g. release-bot".into(),
                         kind: InputKind::Line,
                         on_change: None,
                     }
@@ -347,9 +347,9 @@ impl ClientSurface for AgentSettingsSurface {
                 slots.push(
                     InputSlot {
                         field_key: input(PURPOSE_INPUT),
-                        dom_key: PURPOSE_INPUT,
-                        label: "What it should do",
-                        placeholder: "Review pull requests",
+                        dom_key: PURPOSE_INPUT.into(),
+                        label: "What it should do".into(),
+                        placeholder: "Review pull requests".into(),
                         kind: InputKind::Paragraph,
                         on_change: None,
                     }

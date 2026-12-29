@@ -185,12 +185,12 @@ pub(super) fn draw_plugin_input_box(
     };
 
     let mut input = text_input(edit_ref, font)
-        .key(spec.dom_key)
-        .label(spec.label)
+        .key(spec.dom_key.clone())
+        .label(spec.label.clone())
         .grow(1.0)
         .min_w(0.0)
         .color(theme.text)
-        .placeholder(spec.placeholder, theme.dim)
+        .placeholder(spec.placeholder.clone(), theme.dim)
         .on_edit(edit_access(move |s: &mut RuneShellState| {
             s.plugin_inputs
                 .entry(edit_key.clone())

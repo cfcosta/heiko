@@ -60,9 +60,9 @@ pub enum InputKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InputSlot {
     pub field_key: String,
-    pub dom_key: &'static str,
-    pub label: &'static str,
-    pub placeholder: &'static str,
+    pub dom_key: String,
+    pub label: String,
+    pub placeholder: String,
     pub kind: InputKind,
     pub on_change: Option<&'static str>,
 }
