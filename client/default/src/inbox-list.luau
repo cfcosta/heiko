@@ -7,8 +7,18 @@ local direnv_contributions = require("./direnv-contributions")
 local agents_notices = require("./agents-notices")
 local team = require("./agent-team")
 
+type Row = {
+	id: string, run: string?, title: string, caption: string, selected: boolean, status: kit.RunWord, timestamp: string?,
+}
+type Inbox = {
+	revision: string, waiting: number, done: number, showing_done: boolean, loaded: boolean, rows: { Row },
+}
+type Preview = {
+	title: string, caption: string, run: string?, answers: { { id: string, label: string, primary: boolean } },
+}
+
 local function render_preview(
-	preview: heiko.InboxPreview,
+	preview: Preview,
 	compact: boolean,
 	narrow: boolean,
 	children: heiko.RootChildren
@@ -76,9 +86,34 @@ local function render_preview(
 	return content
 end
 
-local function render(inbox_view: heiko.InboxList, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function row(entry: Row, compact: boolean): heiko.Piece
+	local name_style: heiko.Style = {grow = true, selected = entry.selected, variant = "ghost", mark = entry.status}
+	local name = ui.style(ui.button(entry.title, kit.dispatch({kind = "inbox_select", row = entry.id}), "open"), name_style)
+	local ts: heiko.Piece? = if entry.timestamp
+		then kit.caption(entry.timestamp)
+		else nil
+	local preview_btn: heiko.Piece? = if compact and entry.run
+		then ui.button("Preview", kit.dispatch({kind = "inbox_preview", row = entry.id}), "preview")
+		else nil
+	local trailing: heiko.Piece? = if ts and preview_btn
+		then kit.row({ts, preview_btn}, "small")
+		else ts or preview_btn
+	-- The title flexes horizontally even when a row has no timestamp.
+	local heading = ui.style(ui.row(if trailing then { name, trailing } else { name }), {
+		align = "center", spacing = "small",
+	})
+	local item_style: heiko.Style = if compact
+		then {spacing = "none"}
+		else {spacing = "none", surface = "inset"}
+	return ui.style(
+		ui.stack({heading, kit.caption(entry.caption)}),
+		item_style
+	)
+end
+
+local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local state = window.state
-	local preview_view: heiko.InboxPreview? = state.inbox_preview
+	local preview_view: Preview? = state.inbox_preview
 	local compact = window.viewport.width < 720
 	if compact and preview_view then
 		return render_preview(preview_view, true, true, children)
@@ -100,59 +135,15 @@ local function render(inbox_view: heiko.InboxList, window: heiko.Window, nav: he
 		variant = "secondary",
 	})
 	local header = if compact then tabs else ui.style(ui.row({tabs, new_run}), {justify = "between"})
-	local source: heiko.VirtualSource = {
-		key = if inbox_view.showing_done then "inbox-done" else "inbox-waiting",
-		count = #inbox_view.rows,
-		revision = inbox_view.revision,
-		row_height = if compact then 84 else 68,
-		locate = function(anchor: string): number?
-			for i, entry in inbox_view.rows do
-				if entry.id == anchor then
-					return i - 1
-				end
-			end
-			return nil
-		end,
-		read_rows = function(start, length)
-			local rows: {heiko.VirtualRow} = {}
-			for index = start, start + length - 1 do
-				local entry = inbox_view.rows[index + 1]
-				if entry ~= nil then
-					local name_style: heiko.Style = {grow = true, selected = entry.selected, variant = "ghost", mark = entry.status}
-					local name = ui.style(ui.button(entry.title, kit.dispatch({kind = "inbox_select", row = entry.id}), "open"), name_style)
-					local ts: heiko.Piece? = if entry.timestamp
-						then kit.caption(entry.timestamp)
-						else nil
-					local preview_btn: heiko.Piece? = if compact and entry.run
-						then ui.button("Preview", kit.dispatch({kind = "inbox_preview", row = entry.id}), "preview")
-						else nil
-					local trailing: heiko.Piece? = if ts and preview_btn
-						then kit.row({ts, preview_btn}, "small")
-						else ts or preview_btn
-					-- The title flexes horizontally even when a row has no timestamp.
-					local heading = ui.style(ui.row(if trailing then { name, trailing } else { name }), {
-						align = "center", spacing = "small",
-					})
-					local item_style: heiko.Style = if compact
-						then {spacing = "none"}
-						else {spacing = "none", surface = "inset"}
-					local item = ui.style(
-						ui.stack({heading, kit.caption(entry.caption)}),
-						item_style
-					)
-					table.insert(rows, {id = entry.id, content = item})
-				end
-			end
-			return {revision = inbox_view.revision, rows = rows}
-		end,
-	}
 	local waiting = if not inbox_view.loaded then "Loading Inbox…" elseif inbox_view.showing_done then "No resolved items yet." else "All caught up."
 	local show_pending = not inbox_view.showing_done
-	local direnv_inbox = if show_pending and state.direnv_contributions ~= nil
-		then direnv_contributions.render_inbox(state.direnv_contributions, nav, children)
+	local env: heiko.DirenvContributions? = state.direnv_contributions
+	local notices: agents_notices.View? = state.agents_notices
+	local direnv_inbox = if show_pending and env
+		then direnv_contributions.render_inbox(env, nav, children)
 		else nil
-	local notices_inbox = if show_pending and state.agents_notices ~= nil and #state.agents_notices.notices > 0
-		then agents_notices.render(state.agents_notices, window, nav, children)
+	local notices_inbox = if show_pending and notices and #notices.notices > 0
+		then agents_notices.render(notices, window, nav, children)
 		else nil
 	local plugins = if show_pending then children["native/inbox-plugin-rows"] else nil
 	local inbox_banners: { heiko.Piece } = {}
@@ -162,24 +153,33 @@ local function render(inbox_view: heiko.InboxList, window: heiko.Window, nav: he
 	if direnv_inbox ~= nil then
 		table.insert(inbox_banners, direnv_inbox)
 	end
-	local top_banners: heiko.Piece? = if #inbox_banners == 1
+	local body: heiko.Piece? = if #inbox_banners == 1
 		then inbox_banners[1]
 		elseif #inbox_banners > 1 then kit.stack(inbox_banners, "small")
 		else nil
-	local body = if #inbox_view.rows > 0 then ui.virtual_list(source, window.virtual_lists[source.key]) else top_banners or plugins or ui.text(waiting)
-	if #inbox_view.rows > 0 and top_banners then
-		body = ui.with_header(top_banners, body)
-	elseif #inbox_view.rows == 0 and top_banners and plugins then
-		body = ui.with_footer(top_banners, plugins)
+	if #inbox_view.rows > 0 then
+		local key = if inbox_view.showing_done then "inbox-done" else "inbox-waiting"
+		local items = kit.virtual_list({
+			key = key,
+			count = #inbox_view.rows,
+			revision = inbox_view.revision,
+			row_height = if compact then 84 else 68,
+			rows = inbox_view.rows,
+			start = 0,
+			viewport = window.virtual_lists[key],
+			id = kit.row_id,
+			render_row = function(entry: Row) return row(entry, compact) end,
+		})
+		body = if body then ui.with_header(body, items) else items
 	end
-	if #inbox_view.rows > 0 and plugins then
-		body = ui.with_footer(body, plugins)
+	if plugins then
+		body = if body then ui.with_footer(body, plugins) else plugins
 	end
 	local apps = team.apps(window, children, "inline")
-	if apps and #inbox_view.rows == 0 and not top_banners and not plugins then
+	if not body and apps then
 		return ui.with_header(header, apps)
 	end
-	local list = ui.with_header(header, body)
+	local list = ui.with_header(header, body or ui.text(waiting))
 	if compact then
 		return list
 	end

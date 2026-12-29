@@ -5,7 +5,27 @@ local kit = require("./ui-kit")
 local ui = heiko.ui
 local KEY = "plugin-directory"
 
-local function compact_card(id: string, entry: heiko.DirectoryPackage): heiko.Piece
+type Package = {
+	kind: "package",
+	name: string, description: string, status: string?, group: string?, revision: string,
+	enabled: boolean, can_open: boolean, can_toggle: boolean, selected: boolean,
+}
+
+type Item = Package
+	| { kind: "heading", label: string }
+	| { kind: "message", text: string }
+	| { kind: "role_choice", slot: string, candidate: string, preferred: boolean }
+	| { kind: "title_choice", package: string, preferred: boolean }
+	| { kind: "title_reset" }
+
+type Entry = { id: string, item: Item }
+type Directory = {
+	revision: string, count: number, start: number,
+	rows: { Entry },
+	can_write: boolean, built_in_count: number, user_count: number,
+}
+
+local function compact_card(id: string, entry: Package): heiko.Piece
 	local open = if entry.can_open
 		then ui.style(
 			ui.button(
@@ -47,7 +67,7 @@ local function compact_card(id: string, entry: heiko.DirectoryPackage): heiko.Pi
 	return kit.stack(pieces, "none")
 end
 
-local function rail_package(id: string, entry: heiko.DirectoryPackage): heiko.Piece
+local function rail_package(id: string, entry: Package): heiko.Piece
 	local open = if entry.can_open
 		then ui.style(
 			ui.button(
@@ -90,7 +110,7 @@ local function choice(name: string, selected: boolean, action: heiko.Action, key
 	})
 end
 
-local function row(id: string, item: heiko.DirectoryItem, desktop_rail: boolean): heiko.Piece
+local function row(id: string, item: Item, desktop_rail: boolean): heiko.Piece
 	if item.kind == "heading" then
 		if string.find(item.label, ".", 1, true) ~= nil then
 			return kit.mono(item.label)
@@ -121,9 +141,9 @@ local function row(id: string, item: heiko.DirectoryItem, desktop_rail: boolean)
 	)
 end
 
-local function find_selected_package(directory: heiko.PluginDirectory): (string?, heiko.DirectoryPackage?)
+local function find_selected_package(directory: Directory): (string?, Package?)
 	local fallback_id: string? = nil
-	local fallback_pkg: heiko.DirectoryPackage? = nil
+	local fallback_pkg: Package? = nil
 	for _, entry in directory.rows do
 		if entry.item.kind == "package" then
 			if entry.item.selected then
@@ -138,7 +158,7 @@ local function find_selected_package(directory: heiko.PluginDirectory): (string?
 	return fallback_id, fallback_pkg
 end
 
-local function rail_header(directory: heiko.PluginDirectory): heiko.Piece
+local function rail_header(directory: Directory): heiko.Piece
 	local built_in_group = ui.style(ui.row({
 		kit.body("Built in"),
 		kit.caption(tostring(directory.built_in_count)),
@@ -151,7 +171,7 @@ local function rail_header(directory: heiko.PluginDirectory): heiko.Piece
 	return ui.style(ui.row({built_in_group, own_group}), {justify = "between", align = "center", spacing = "small"})
 end
 
-local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
+local function right_pane_summary(directory: Directory): heiko.Piece
 	local write_btn: heiko.Piece? = if directory.can_write
 		then ui.style(ui.button("Write a plugin", kit.dispatch({ kind = "plugin_details_write_plugin" }), "write"), {variant = "secondary", icon = "plus"})
 		else nil
@@ -231,38 +251,27 @@ local function right_pane_summary(directory: heiko.PluginDirectory): heiko.Piece
 end
 
 local function render(
-	dir: heiko.PluginDirectory,
+	dir: Directory,
 	viewport: heiko.VirtualViewport?,
 	releases: heiko.Piece?,
 	is_desktop: boolean
 ): heiko.Piece
-	local source: heiko.VirtualSource = {
+	local list = kit.virtual_list({
 		key = KEY,
 		count = dir.count,
 		revision = dir.revision,
+		start = dir.start,
 		row_height = if is_desktop then 36 else 56,
-		locate = function(anchor: string): number?
-			for i, entry in dir.rows do
-				if entry.id == anchor then
-					return dir.start + i - 1
-				end
-			end
-			return dir.anchor_index
+		rows = dir.rows,
+		viewport = viewport,
+		id = kit.row_id,
+		render_row = function(entry: Entry)
+			return row(entry.id, entry.item, is_desktop)
 		end,
-		read_rows = function(start, length)
-			local rows: {heiko.VirtualRow} = {}
-			for index = start, start + length - 1 do
-				local entry = dir.rows[index - dir.start + 1]
-				if entry ~= nil then
-					table.insert(rows, {id = entry.id, content = row(entry.id, entry.item, is_desktop)})
-				end
-			end
-			return {revision = dir.revision, rows = rows}
-		end,
-	}
+	})
 
 	if is_desktop then
-		local left_rail = ui.with_header(rail_header(dir), ui.virtual_list(source, viewport))
+		local left_rail = ui.with_header(rail_header(dir), list)
 		local right_pane = right_pane_summary(dir)
 		if releases ~= nil then
 			right_pane = ui.with_footer(right_pane, releases)
@@ -279,7 +288,7 @@ local function render(
 	end
 	local content = ui.with_header(
 		ui.style(ui.row(heading), {justify = "between", align = "center", spacing = "normal"}),
-		ui.virtual_list(source, viewport)
+		list
 	)
 	return if releases then ui.with_footer(content, releases) else content
 end

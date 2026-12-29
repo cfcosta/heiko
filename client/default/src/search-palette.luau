@@ -4,7 +4,9 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-local function render(view: heiko.Search, navigation: heiko.Navigation): heiko.SearchPalette
+type Search = { query: string, selected: string?, rows: { { id: string, label: string, detail: string } } }
+
+local function render(view: Search, navigation: heiko.Navigation): heiko.SearchPalette
 	local index: number? = nil
 	local selected = view.selected
 	if selected then
@@ -40,7 +42,7 @@ local function render(view: heiko.Search, navigation: heiko.Navigation): heiko.S
 			}
 		)
 		local row_items: {heiko.Piece} = { row_btn }
-		if type(row.detail) == "string" and #row.detail > 0 then
+		if #row.detail > 0 then
 			table.insert(row_items, kit.caption(row.detail))
 		end
 		table.insert(

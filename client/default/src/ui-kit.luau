@@ -50,12 +50,12 @@ export type VirtualListOptions<T> = {
 	revision: string,
 	row_height: number?,
 	start: number,
-	rows: { T },
+	rows: { read [number]: T },
+	id: (T) -> string,
 	anchor_index: number?,
-	locate: ((string) -> number?)?,
 	viewport: heiko.VirtualViewport?,
 	empty: (string | heiko.Piece)?,
-	render_row: (T, number) -> heiko.VirtualRow?,
+	render_row: (T, number) -> heiko.Piece,
 }
 
 export type CardOptions = {
@@ -427,6 +427,10 @@ local function page_header(opts: PageHeaderOptions): heiko.Piece
 	return stack(lines, "small")
 end
 
+local function row_id(entry: { read id: string }): string
+	return entry.id
+end
+
 local function virtual_list<T>(opts: VirtualListOptions<T>): heiko.Piece
 	if opts.count == 0 then
 		if type(opts.empty) == "string" then
@@ -441,19 +445,17 @@ local function virtual_list<T>(opts: VirtualListOptions<T>): heiko.Piece
 		count = opts.count,
 		revision = opts.revision,
 		row_height = opts.row_height,
-		locate = opts.locate or function(_: string)
+		locate = function(anchor: string)
+			for index, item in opts.rows do
+				if opts.id(item) == anchor then return opts.start + index - 1 end
+			end
 			return opts.anchor_index
 		end,
 		read_rows = function(start: number, length: number)
 			local rows: { heiko.VirtualRow } = {}
 			for index = start, start + length - 1 do
 				local item = opts.rows[index - opts.start + 1]
-				if item ~= nil then
-					local rendered = opts.render_row(item, index)
-					if rendered ~= nil then
-						table.insert(rows, rendered)
-					end
-				end
+				table.insert(rows, { id = opts.id(item), content = opts.render_row(item, index) })
 			end
 			return { revision = opts.revision, rows = rows }
 		end,
@@ -834,5 +836,6 @@ return table.freeze({
 	field = field,
 	setting_row = setting_row,
 	select = select_control,
+	row_id = row_id,
 	virtual_list = virtual_list,
 })

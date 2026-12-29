@@ -4,6 +4,14 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
+type Repository = {
+	id: string, name: string, branch: string, open_prs: number, runs: { { title: string, status: kit.RunWord } },
+	pending: string?, error: string?,
+}
+type RepositoryRows = {
+	revision: string, count: number, start: number, rows: { Repository }, selected: Repository?,
+}
+
 local add_messages: { [string]: string } = {
 	choosing = "Choosing a folder…",
 	adding = "Adding local repository…",
@@ -25,7 +33,7 @@ local function table_header(): heiko.Piece
 end
 
 local function repository_row(
-	repo: any,
+	repo: Repository,
 	selected_id: string,
 	compact: boolean,
 	available: number
@@ -93,7 +101,7 @@ local function repository_row(
 end
 
 local function repository_list(
-	page: any,
+	page: RepositoryRows,
 	window: heiko.Window,
 	compact: boolean,
 	available: number
@@ -107,25 +115,18 @@ local function repository_list(
 		row_height = 52,
 		start = page.start,
 		rows = page.rows,
-		locate = function(anchor: string): number?
-			for i, entry in page.rows do
-				if entry.id == anchor then
-					return page.start + i - 1
-				end
-			end
-			return nil
-		end,
+		id = kit.row_id,
 		viewport = window.virtual_lists["repository-rows"],
 		empty = "No repositories.",
-		render_row = function(repo: any)
-			return { id = repo.id, content = repository_row(repo, selected_id, compact, available) }
+		render_row = function(repo: Repository)
+			return repository_row(repo, selected_id, compact, available)
 		end,
 	})
 end
 
 local function render_header(window: heiko.Window, compact: boolean): heiko.Piece
-	local state: any = window.state
-	local add: any = state.repository_add
+	local state = window.state
+	local add: { can_choose_folder: boolean, status: string? } = state.repository_add
 	local actions: { heiko.Piece } = {}
 	if add.can_choose_folder then
 		local folder = kit.dispatch({ kind = "repo_add_choose_folder" })
@@ -148,8 +149,8 @@ local function render_header(window: heiko.Window, compact: boolean): heiko.Piec
 	})
 end
 
-local function render(data: heiko.RepositoryRows, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local state: any = window.state
+local function render(data: RepositoryRows, window: heiko.Window, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+	local state = window.state
 	local sidebar_open = state.sidebar
 	local available = math.max(200, window.viewport.width - (if sidebar_open then 244 else 0))
 	local compact = available < 900

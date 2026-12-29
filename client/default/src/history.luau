@@ -4,10 +4,13 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
+type Row = { id: string, title: string, subtitle: string, tokens: string, status: kit.RunWord }
+type History = { revision: string, anchor_index: number?, rows: { Row } }
+
 local TOKENS_COL_WIDTH = 96
 local STATUS_COL_WIDTH = 96
 
-local function row_piece(run: heiko.HistoryRow, selected: boolean, compact: boolean): heiko.Piece
+local function row_piece(run: Row, selected: boolean, compact: boolean): heiko.Piece
 	local open = ui.style(
 		ui.button(
 			run.title,
@@ -96,7 +99,7 @@ local function table_head(): heiko.Piece
 end
 
 local function render(
-	history_page: heiko.History,
+	history_page: History,
 	window: heiko.Window,
 	_nav: heiko.Navigation
 ): heiko.Piece
@@ -121,18 +124,11 @@ local function render(
 		start = 0,
 		rows = history_page.rows,
 		anchor_index = history_page.anchor_index,
-		locate = function(anchor: string): number?
-			for i, item in history_page.rows do
-				if item.id == anchor then
-					return i - 1
-				end
-			end
-			return history_page.anchor_index
-		end,
+		id = kit.row_id,
 		viewport = window.virtual_lists["history"],
 		empty = ui.style(ui.text("No runs yet."), { tone = "neutral" }),
-		render_row = function(run: heiko.HistoryRow, index: number)
-			return { id = run.id, content = row_piece(run, index == history_page.anchor_index, compact) }
+		render_row = function(run: Row, index: number)
+			return row_piece(run, index == history_page.anchor_index, compact)
 		end,
 	})
 	return ui.with_header(header, body)

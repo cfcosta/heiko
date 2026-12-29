@@ -4,10 +4,14 @@ local heiko = require("@heiko")
 local ui = heiko.ui
 local kit = require("./ui-kit")
 
-local function render_row(
-	row: heiko.ActiveWorkRow,
-	compact: boolean
-): heiko.Piece
+type Row = {
+	run: string, title: string, context: string, status: kit.RunWord,
+	unread_label: string?, control: heiko.RunControls,
+}
+type Lane = { title: string, count: number, accent: boolean, rows: { Row } }
+type ActiveWork = { title: string, empty_message: string, lanes: { Lane } }
+
+local function render_row(row: Row, compact: boolean): heiko.Piece
 	local open_btn = ui.style(
 		ui.button(
 			row.title,
@@ -88,7 +92,7 @@ local function render_row(
 	)
 end
 
-local function render_lane_header(lane: heiko.ActiveWorkLane): heiko.Piece
+local function render_lane_header(lane: Lane): heiko.Piece
 	local label = string.format("%s (%d)", lane.title, lane.count)
 	local tone: kit.Tone = if lane.accent then "warn" else "neutral"
 	return ui.style(
@@ -98,7 +102,7 @@ local function render_lane_header(lane: heiko.ActiveWorkLane): heiko.Piece
 end
 
 local function render(
-	active: heiko.ActiveWork,
+	active: ActiveWork,
 	window: heiko.Window,
 	_nav: heiko.Navigation
 ): heiko.Piece

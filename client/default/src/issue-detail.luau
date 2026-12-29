@@ -7,7 +7,24 @@ local kit = require("./ui-kit")
 local editor = require("./issue-editor")
 local chunk_rows = kit.chunk_rows
 
-local function render_dep(relation: string, dep: any, target: any, compact: boolean): heiko.Piece
+type Dependency = { id: string, title: string }
+type Detail = {
+	target: issue_triage.Target,
+	found: boolean,
+	title: string,
+	description: string,
+	column: string,
+	priority: string,
+	tags: { string },
+	runs: { { id: string, title: string, kind: "working" | "created in" } },
+	waits_on: { Dependency },
+	blocks: { Dependency },
+	prs: { { repo: string, number: number, state: string } },
+	can_launch: boolean,
+	can_edit: boolean,
+} & ({ launch_state: "idle" | "pending" } | { launch_state: "failed", launch_error: string })
+
+local function render_dep(relation: string, dep: Dependency, target: issue_triage.Target, compact: boolean): heiko.Piece
 	local btn = ui.style(
 		ui.button(
 			dep.title,
@@ -41,22 +58,20 @@ local function render_dep(relation: string, dep: any, target: any, compact: bool
 end
 
 local function render(
-	detail: any,
+	detail: Detail,
 	window: heiko.Window,
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local state: any = (window :: any).state
-	if state.issue_editor ~= nil then
-		return editor.render(state.issue_editor, children)
+	local edit: editor.View? = window.state.issue_editor
+	if edit then
+		return editor.render(edit, children)
 	end
 	local compact = window.viewport.width < 720
-	local available = math.max(200, window.viewport.width - (if state.sidebar then 244 else 0))
+	local available = math.max(200, window.viewport.width - (if window.state.sidebar then 244 else 0))
 
-	local triage: heiko.Piece? = nil
-	if state.issue_triage ~= nil then
-		triage = issue_triage.render(state.issue_triage, children)
-	end
+	local moves: issue_triage.View? = window.state.issue_triage
+	local triage = if moves then issue_triage.render(moves, children) else nil
 	local meta_items: { heiko.Piece } = {
 		ui.style(
 			ui.button("← Issues", kit.dispatch({ kind = "issue_detail_back" }), "issue-back-btn"),
@@ -123,7 +138,7 @@ local function render(
 		end
 	end
 
-	if kit.non_empty(detail.launch_error) then
+	if detail.launch_state == "failed" and kit.non_empty(detail.launch_error) then
 		table.insert(header_items, kit.caption(detail.launch_error, "bad"))
 	end
 

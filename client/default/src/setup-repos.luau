@@ -3,7 +3,18 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 local KEY = "setup-repositories"
 
-local function render(repos: any, viewport: heiko.VirtualViewport?, compact: boolean, children: heiko.RootChildren): heiko.Piece
+type Repository = {
+	id: string, name: string, description: string, branch: string,
+	selected: boolean, available: boolean,
+}
+type View = {
+	revision: string, count: number, start: number, rows: { Repository },
+	total_repositories: number, selected: number, unavailable_selected: number,
+	state: { kind: "idle" | "loading" | "empty" | "ready" } | { kind: "failed", message: string },
+	title: string, more: string?, submit: string, can_submit: boolean, can_skip: boolean,
+}
+
+local function render(repos: View, viewport: heiko.VirtualViewport?, compact: boolean, children: heiko.RootChildren): heiko.Piece
 	local header: { heiko.Piece } = { kit.heading(repos.title) }
 	local filter = children["native/setup-repository-filter"]
 	if filter then table.insert(header, filter) end
@@ -27,16 +38,9 @@ local function render(repos: any, viewport: heiko.VirtualViewport?, compact: boo
 		row_height = 72,
 		start = repos.start,
 		rows = repos.rows,
-		locate = function(anchor: string): number?
-			for i, entry in repos.rows do
-				if entry.id == anchor then
-					return repos.start + i - 1
-				end
-			end
-			return nil
-		end,
+		id = kit.row_id,
 		viewport = viewport,
-		render_row = function(entry: any)
+		render_row = function(entry: Repository)
 			local items: { heiko.Piece } = {
 				ui.style(
 					ui.button(entry.name, kit.dispatch({ kind = "setup_repos_toggle", row = entry.id }), "pick"),
@@ -50,7 +54,7 @@ local function render(repos: any, viewport: heiko.VirtualViewport?, compact: boo
 			if details ~= "" then
 				table.insert(items, kit.caption(details))
 			end
-			return { id = entry.id, content = kit.stack(items, "none") }
+			return kit.stack(items, "none")
 		end,
 	})
 	local footer: { heiko.Piece } = {}

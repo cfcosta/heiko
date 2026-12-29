@@ -6,10 +6,16 @@ local sidebar = require("./sidebar")
 local ui = heiko.ui
 local DRAWER = "phone-drawer"
 
+type Tab = "inbox" | "issues" | "runs" | "more"
+type Phone = {
+	title: string, tab: Tab, owner: string?, back: boolean, drawer_open: boolean,
+	attention: number, unsent: number, details: boolean,
+}
+
 local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.Piece, inspector_drawer: string?): (heiko.Piece, heiko.Overlay)
 	local state = window.state
-	local phone = assert(state.phone_navigation)
-	local owner_name = if type(phone.owner) == "string" and #phone.owner > 0
+	local phone: Phone = state.phone_navigation
+	local owner_name = if phone.owner and #phone.owner > 0
 		then phone.owner
 		else "Workspaces"
 	local leading = if phone.back
@@ -75,7 +81,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		else primary_row
 
 	local tabs: {heiko.Piece} = {}
-	local labels: {heiko.Tab} = {"inbox", "issues", "runs", "more"}
+	local labels: {Tab} = {"inbox", "issues", "runs", "more"}
 	for _, tab in labels do
 		local name = string.upper(string.sub(tab, 1, 1)) .. string.sub(tab, 2)
 		local action = if tab == "more"
@@ -97,7 +103,7 @@ local function render(window: heiko.Window, nav: heiko.Navigation, body: heiko.P
 		ui.button("Close menu", kit.dispatch({ kind = "dismiss_overlay", id = DRAWER }), "phone-menu-close"),
 		ui.button("More options", kit.dispatch({ kind = "phone_tab", tab = "more" }), "phone-menu-options"),
 	}
-	local drawer_data: heiko.Sidebar = assert(state.phone_drawer)
+	local drawer_data: sidebar.View = state.phone_drawer
 	local rows = sidebar.rows(drawer_data, window.virtual_lists["phone-sidebar"], "phone-sidebar", 48)
 	local menu = ui.with_header(kit.row(tools, "small"), rows)
 	local drawer = ui.overlay({

@@ -4,7 +4,13 @@ local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local ui = heiko.ui
 
-local function render(editor: any, children: heiko.RootChildren): heiko.Piece
+export type View = {
+	id: string,
+	heading: string,
+	status: { kind: "missing_title" | "ready" | "saving" } | { kind: "failed", message: string },
+}
+
+local function render(editor: View, children: heiko.RootChildren): heiko.Piece
 	local status = editor.status
 	local actions: { heiko.Piece } = {}
 	if status.kind == "saving" then

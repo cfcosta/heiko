@@ -33,7 +33,7 @@ local function welcome_step(num: string, title: string, desc: string): heiko.Pie
 end
 
 local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
-	local setup_ready = window.state.setup_ready
+	local setup_ready: ready.Ready? = window.state.setup_ready
 	local setup_repos = window.state.setup_repos
 	local compact = window.viewport.width < 720
 

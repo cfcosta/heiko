@@ -5,8 +5,17 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 local registry = require("./ui-registry")
 
+type Row = {
+	id: string, label: string, selected: boolean, detail: string?,
+	kind: { kind: "heading" } | { kind: "owner" } | { kind: "link", icon: string } | { kind: "run", status: kit.RunWord },
+}
+
+export type View = {
+	revision: string, count: number, start: number, rows: { Row }, footer_rows: { Row },
+}
+
 local function initials(name: string): string
-	if type(name) ~= "string" or #name == 0 then
+	if #name == 0 then
 		return "P"
 	end
 	local first = utf8.offset(name, 2)
@@ -18,7 +27,7 @@ local function avatar(name:string,selected:boolean):string
     return (if selected then "owner-filled:" else "owner:") .. initials(name)
 end
 
-local function row_piece(entry: heiko.SidebarRow, key_prefix: string?): heiko.Piece
+local function row_piece(entry: Row, key_prefix: string?): heiko.Piece
 	local kind = entry.kind
 	if kind.kind == "heading" then
 		return kit.heading(entry.label)
@@ -27,7 +36,7 @@ local function row_piece(entry: heiko.SidebarRow, key_prefix: string?): heiko.Pi
 		selected = entry.selected,
 		grow = true,
 	}
-	local trailing_detail: string? = if type(entry.detail) == "string" and #entry.detail > 0 then entry.detail else nil
+	local trailing_detail = kit.non_empty(entry.detail)
 	if kind.kind == "owner" then
         style.mark=avatar(entry.label,entry.selected)
     elseif kind.kind == "run" then
@@ -53,9 +62,9 @@ local function row_piece(entry: heiko.SidebarRow, key_prefix: string?): heiko.Pi
 	return ui.style(ui.row(pieces), {spacing = "small", align = "center"})
 end
 
-local function footer_piece(sidebar: heiko.Sidebar): heiko.Piece?
+local function footer_piece(sidebar: View): heiko.Piece?
 	local footer_rows = sidebar.footer_rows
-	if not footer_rows or #footer_rows == 0 then
+	if #footer_rows == 0 then
 		return nil
 	end
 	local items: {heiko.Piece} = {}
@@ -65,35 +74,21 @@ local function footer_piece(sidebar: heiko.Sidebar): heiko.Piece?
 	return kit.stack(items, "none")
 end
 
-local function virtual_rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, key: string, row_height: number?): heiko.Piece
-	local source: heiko.VirtualSource = {
+local function virtual_rows(sidebar: View, viewport: heiko.VirtualViewport?, key: string, row_height: number?): heiko.Piece
+	return kit.virtual_list({
 		key = key,
 		count = sidebar.count,
 		revision = sidebar.revision,
 		row_height = row_height or 28,
-		locate = function(anchor: string): number?
-			for i, entry in sidebar.rows do
-				if entry.id == anchor then
-					return sidebar.start + i - 1
-				end
-			end
-			return sidebar.anchor_index
-		end,
-		read_rows = function(start, length)
-			local rows: {heiko.VirtualRow} = {}
-			for index = start, start + length - 1 do
-				local entry = sidebar.rows[index - sidebar.start + 1]
-				if entry ~= nil then
-					table.insert(rows, {id = entry.id, content = row_piece(entry)})
-				end
-			end
-			return {revision = sidebar.revision, rows = rows}
-		end,
-	}
-	return ui.virtual_list(source, viewport)
+		rows = sidebar.rows,
+		start = sidebar.start,
+		viewport = viewport,
+		id = kit.row_id,
+		render_row = function(entry: Row) return row_piece(entry) end,
+	})
 end
 
-local function rows(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, key: string, row_height: number?): heiko.Piece
+local function rows(sidebar: View, viewport: heiko.VirtualViewport?, key: string, row_height: number?): heiko.Piece
 	local list = virtual_rows(sidebar, viewport, key, row_height)
 	local footer = footer_piece(sidebar)
 	if footer then
@@ -111,7 +106,7 @@ local function nav_item_route(item: registry.NavItemEntry): (string, string)
 end
 
 local function nav_item_selected(item: registry.NavItemEntry, window: heiko.Window, pkg: string, page: string): boolean
-	local state: any = (window :: any).state
+	local state = window.state
 	local nav_route: any = if state ~= nil then state.route else nil
 	if type(nav_route) == "table" and nav_route.route == "plugin" and type(nav_route.address) == "table" then
 		local addr = nav_route.address
@@ -137,7 +132,7 @@ local function nav_item_piece(item: registry.NavItemEntry, window: heiko.Window,
 	if item.icon ~= nil then
 		style.icon = item.icon
 	end
-	local action: any = {
+	local action = {
 		kind = "navigate_route",
 		route = {
 			route = "plugin",
@@ -147,7 +142,7 @@ local function nav_item_piece(item: registry.NavItemEntry, window: heiko.Window,
 	return ui.style(ui.row({ ui.style(ui.button(item.label, action, "nav-" .. item.id), style) }), { spacing = "small", align = "center" })
 end
 
-local function render(sidebar: heiko.Sidebar, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, window: heiko.Window?): heiko.Piece
+local function render(sidebar: View, viewport: heiko.VirtualViewport?, navigation: heiko.Navigation, children: heiko.RootChildren, window: heiko.Window?): heiko.Piece
 	local pieces: {heiko.Piece} = {}
 	local brand = children["native/sidebar-brand"]
 	if brand then

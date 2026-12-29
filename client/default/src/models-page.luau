@@ -221,19 +221,10 @@ local function render(models_arg: ModelsPageView, window: heiko.Window, nav: hei
 		start = models.start,
 		rows = models.rows,
 		anchor_index = models.anchor_index,
-		locate = function(anchor: string): number?
-			for index, row in models.rows do
-				if row.id == anchor then
-					return models.start + index - 1
-				end
-			end
-			return nil
-		end,
+		id = kit.row_id,
 		viewport = window.virtual_lists[KEY],
 		empty = ui.text("No models are available."),
-		render_row = function(model: ModelsPageRow)
-			return { id = model.id, content = model_row(model) }
-		end,
+		render_row = model_row,
 	})
 	local paged: boolean = models.accounts_page == true
 	local accounts = account_cards(window, nav, children, models.has_accounts and not paged)

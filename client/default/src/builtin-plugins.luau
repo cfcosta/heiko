@@ -2,8 +2,9 @@
 
 local heiko = require("@heiko")
 local registry = require("./ui-registry")
+local sidebar = require("./sidebar")
 
-local function sidebar_has_link(sidebar_view: heiko.Sidebar, label: string): boolean
+local function sidebar_has_link(sidebar_view: sidebar.View, label: string): boolean
 	for _, entry in sidebar_view.rows do
 		if entry.kind.kind == "link" and entry.label == label then
 			return true

@@ -6,8 +6,8 @@ local ui = heiko.ui
 local kit = require("./ui-kit")
 
 local function render(window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
-	local state = (window :: any).state
-	local list = assert(state and state.phone_list)
+	local state = window.state
+	local list: { kind: "runs" | "more", page: sidebar.View } = state.phone_list
 	local runs = list.kind == "runs"
 	local phone = state.phone_navigation ~= nil
     local title = kit.heading(if runs then (if phone then "Runs" else "Conversations") else (if phone then "More" else "Tools and settings"))

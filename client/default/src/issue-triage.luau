@@ -4,7 +4,27 @@ local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local ui = heiko.ui
 
-local function proposal_card(proposal: any): heiko.Piece
+export type Target = { owner: string, id: string }
+export type Proposal = {
+	id: string,
+	title: string,
+	line: string,
+	confirm_label: string,
+	refuse_label: string,
+	revision: string,
+}
+export type View = {
+	target: Target,
+	priority: string,
+	can_edit_priority: boolean,
+	priorities: { string },
+	moves: { { to: string, label: string, needs_reason: boolean, revision: string } },
+	proposals: { Proposal },
+	reason_input: string?,
+	feedback: { tone: "info" | "good" | "bad", message: string }?,
+}
+
+local function proposal_card(proposal: Proposal): heiko.Piece
 	local items: { heiko.Piece } = {}
 	if kit.non_empty(proposal.title) then
 		table.insert(items, kit.body(proposal.title))
@@ -12,7 +32,7 @@ local function proposal_card(proposal: any): heiko.Piece
 	if kit.non_empty(proposal.line) then
 		table.insert(items, kit.caption(proposal.line))
 	end
-	local function answer(label: string, choice: string): heiko.Piece
+	local function answer(label: string, choice: "confirm" | "refuse"): heiko.Piece
 		local command = kit.dispatch({
 			kind = "issue_triage_answer",
 			revision = proposal.revision,
@@ -36,7 +56,7 @@ local function proposal_card(proposal: any): heiko.Piece
 	return kit.stack(items, "small")
 end
 
-local function render(triage: any, children: heiko.RootChildren): heiko.Piece
+local function render(triage: View, children: heiko.RootChildren): heiko.Piece
 	local sections: { heiko.Piece } = {}
 
 	local priority_items: { heiko.Piece } = {}
@@ -96,7 +116,7 @@ local function render(triage: any, children: heiko.RootChildren): heiko.Piece
 		end
 	end
 
-	if type(triage.feedback) == "table" and kit.non_empty(triage.feedback.message) then
+	if triage.feedback and kit.non_empty(triage.feedback.message) then
 		table.insert(sections, kit.caption(triage.feedback.message, triage.feedback.tone))
 	end
 

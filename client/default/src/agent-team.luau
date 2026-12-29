@@ -36,8 +36,9 @@ local function width(window: heiko.Window): number
 end
 
 local function handoff_list(view: View, orders: { Handoff }, window: heiko.Window): heiko.Piece
-    local board = window.state.issues_board
-    local issues: { [string]: any } = {}
+    local tracker = require("./issues-board")
+    local board: tracker.Board? = window.state.issues_board
+    local issues: { [string]: tracker.Card } = {}
     if board and not window.state.issue_editor then
         for _, item in board.issues do
             issues[item.target.id] = item

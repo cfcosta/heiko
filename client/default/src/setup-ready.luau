@@ -1,9 +1,16 @@
+--!strict
+
 local heiko = require("@heiko")
 local kit = require("./ui-kit")
 local ui = heiko.ui
 local KEY = "setup-clones"
 
-local function clone_row(repo: any): heiko.Piece
+type Clone = { id: string, name: string, state: { kind: "fetching" | "failed" | "ready" } }
+export type Ready = {
+	exit_label: string, count: number, clone_revision: string, start: number, clones: { Clone },
+}
+
+local function clone_row(repo: Clone): heiko.Piece
 	local state = repo.state
 	local row: {heiko.Piece} = {
 		kit.body(repo.name),
@@ -19,32 +26,20 @@ local function clone_row(repo: any): heiko.Piece
 	return kit.row(row, "normal")
 end
 
-local function render(ready: any, viewport: heiko.VirtualViewport?): heiko.Piece
+local function render(ready: Ready, viewport: heiko.VirtualViewport?): heiko.Piece
 	local title = kit.heading("Repository setup")
 	local skip = ui.button(ready.exit_label, kit.dispatch({kind = "setup_ready_skip"}), "skip")
-	local source: heiko.VirtualSource = {
+	local area = kit.virtual_list({
 		key = KEY,
 		count = ready.count,
 		revision = ready.clone_revision,
 		row_height = 68,
-		locate = function(anchor: string): number?
-			for i, repo in ready.clones do
-				if repo.id == anchor then
-					return ready.start + i - 1
-				end
-			end
-			return nil
-		end,
-		read_rows = function(start, length)
-			local rows: {heiko.VirtualRow} = {}
-			for index = start, start + length - 1 do
-				local repo = ready.clones[index - ready.start + 1]
-				table.insert(rows, {id = repo.id, content = clone_row(repo)})
-			end
-			return {revision = ready.clone_revision, rows = rows}
-		end,
-	}
-	local area = if ready.count > 0 then ui.virtual_list(source, viewport) else ui.text("")
+		rows = ready.clones,
+		start = ready.start,
+		viewport = viewport,
+		id = kit.row_id,
+		render_row = clone_row,
+	})
 	return ui.with_header(title, ui.with_footer(area, skip))
 end
 
