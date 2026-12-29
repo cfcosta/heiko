@@ -47,6 +47,7 @@ pub struct Conversation {
     pub github: Mutex<Github>,
     pub delay: std::sync::OnceLock<Delay>,
     pub running: AtomicBool,
+    pub lookups: AtomicUsize,
     pub refuse: AtomicBool,
     pub lose_reply: AtomicBool,
     pub attempts: AtomicUsize,
@@ -151,6 +152,7 @@ impl Conversations for Conversation {
         run: &'a str,
         request: heiko_ui_plugin::host::RequestId,
     ) -> HostFuture<'a, anyhow::Result<bool>> {
+        self.lookups.fetch_add(1, Ordering::SeqCst);
         let received = self.turns.lock().unwrap().iter().any(|t| {
             t.actor.id == agent && t.run == run && t.request == request
         });

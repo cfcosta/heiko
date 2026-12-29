@@ -24,6 +24,7 @@ use heiko_ui_plugin::{
     Turn,
     Waking,
     agents::{AgentId, Directory, Identity, authored::Edition},
+    host::RequestId,
 };
 use serde_json::{Value, json};
 use tokio::{sync::Mutex, task::JoinSet};
@@ -98,6 +99,8 @@ struct Inner {
     store: Arc<Store>,
     /// The tokens each agent used today, as last counted, and when.
     used: std::sync::Mutex<BTreeMap<AgentId, Usage>>,
+    /// At most one negative receipt per agent, never persisted across restart.
+    missed: std::sync::Mutex<BTreeMap<AgentId, (RequestId, i64)>>,
     /// The polls going now, by agent and trigger.
     polling: Jobs<(AgentId, Edition, String)>,
     /// The polls' tasks.
@@ -229,6 +232,7 @@ impl Agents {
                 clock,
                 store,
                 used: std::sync::Mutex::default(),
+                missed: Default::default(),
                 polling: Jobs::default(),
                 tasks: Mutex::default(),
                 sandbox: bwrap
@@ -377,27 +381,23 @@ impl Agents {
             (0..USE_FOR).contains(&now.saturating_sub(sample.measured))
         });
         let settings = self.roster().settings(name).context("unknown agent")?;
-        let conversations = self.0.env.conversations();
-        let ready = self
-            .0
-            .store
-            .read(name, |kept| {
-                let chats = conversations?;
-                let ready = kept.ready(now, settings.window_secs)?;
-                let running =
-                    kept.chat.as_deref().is_some_and(|run| chats.running(run));
-                let cap = kept.allowance(since, settings.daily_cap).limit();
-                let capped = current.is_some_and(
-                    |s| matches!(s.count, Ok(used) if used >= cap),
-                );
-                Some((ready, chats, kept.paused() || running || capped))
-            })
-            .await?;
+        let kept = self.0.store.snapshot(name).await?;
+        let ready = kept.ready(now, settings.window_secs).and_then(|ready| {
+            let chats = self.0.env.conversations()?;
+            let running =
+                kept.chat.as_deref().is_some_and(|run| chats.running(run));
+            let cap = kept.allowance(since, settings.daily_cap).limit();
+            let capped = current
+                .is_some_and(|s| matches!(s.count, Ok(used) if used >= cap));
+            Some((ready, chats, kept.paused() || running || capped))
+        });
         // A receipt retires an accepted batch even when another turn
         // would be blocked by the cap, a running chat, or a pause.
         let start = match ready {
-            Some((Ready::Retry(ref offer), ref chats, _))
-                if chats.received(name, &offer.run, offer.request).await? =>
+            Some((Ready::Retry(offer), ref chats, blocked))
+                if self
+                    .acknowledged(name, offer, chats.as_ref(), blocked, now)
+                    .await? =>
             {
                 changed |=
                     self.finish_delivery(name, Waking::Started, now).await?;
@@ -415,6 +415,33 @@ impl Agents {
             }
         }
         Ok(changed)
+    }
+
+    /// Check immediately after a restart, an attempted submission or a
+    /// resume. A late acceptance can still arrive while delivery is blocked.
+    async fn acknowledged(
+        &self,
+        agent: AgentId,
+        offer: &Offer,
+        chats: &dyn Conversations,
+        blocked: bool,
+        now: i64,
+    ) -> anyhow::Result<bool> {
+        let missed = || self.0.missed.lock().expect("not poisoned");
+        if blocked
+            && missed().get(&agent).is_some_and(|(request, at)| {
+                *request == offer.request
+                    && (0..5).contains(&now.saturating_sub(*at))
+            })
+        {
+            return Ok(false);
+        }
+        missed().remove(&agent);
+        let received = chats.received(agent, &offer.run, offer.request).await?;
+        if blocked && !received {
+            missed().insert(agent, (offer.request, now));
+        }
+        Ok(received)
     }
 
     pub fn kept_writes(&self) -> u64 {
@@ -576,7 +603,7 @@ impl Agents {
         &self,
         agent: AgentId,
         sample: Usage,
-        ready: Ready,
+        ready: Ready<'_>,
         conversations: Arc<dyn Conversations>,
     ) -> anyhow::Result<bool> {
         let Usage {
@@ -607,7 +634,7 @@ impl Agents {
         }
         let retry = Delivery::RetryAt(now.saturating_add(30));
         let offer = match ready {
-            Ready::Retry(offer) => offer,
+            Ready::Retry(offer) => Box::new(offer.clone()),
             Ready::Open => {
                 let run = match self.chat(agent).await {
                     Ok(chat) => chat,

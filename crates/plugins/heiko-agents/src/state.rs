@@ -366,9 +366,9 @@ pub(crate) struct Offer {
     pub batch: Batch,
 }
 
-pub(crate) enum Ready {
+pub(crate) enum Ready<'a> {
     Open,
-    Retry(Box<Offer>),
+    Retry(&'a Offer),
 }
 
 impl Kept {
@@ -401,12 +401,12 @@ impl Kept {
                 .map_or(0, |o| o.batch.events().count())
     }
 
-    pub(crate) fn ready(&self, now: i64, window: u64) -> Option<Ready> {
+    pub(crate) fn ready(&self, now: i64, window: u64) -> Option<Ready<'_>> {
         if matches!(self.delivery, Delivery::RetryAt(at) if now < at) {
             return None;
         }
         if let Some(offer) = &self.offered {
-            return Some(Ready::Retry(offer.clone()));
+            return Some(Ready::Retry(offer));
         }
         let oldest = self.waiting.iter().map(|event| event.at).min()?;
         let elapsed = u64::try_from(now.saturating_sub(oldest)).ok()?;

@@ -399,6 +399,32 @@ fn a_lost_reply_survives_restart_without_replaying_or_swallowing_new_mail() {
 }
 
 #[test]
+fn a_blocked_offer_rechecks_a_late_receipt_without_reading_every_tick() {
+    let mut f = Fixture::with(COMMAND_ONLY);
+    let chat = &f.host.conversation;
+    f.command("first");
+    chat.lose_reply.store(true, Ordering::SeqCst);
+    f.clock.advance(30);
+    f.tick();
+    let accepted = chat.turns.lock().unwrap().pop().unwrap();
+    f.delivery(DeliveryControl::Pause);
+    f.tick();
+    for _ in 0..4 {
+        f.clock.advance(1);
+        f.tick();
+    }
+    assert_eq!(chat.lookups.load(Ordering::SeqCst), 1);
+    f.agents = f.restarted();
+    f.tick();
+    assert_eq!(chat.lookups.load(Ordering::SeqCst), 2);
+    chat.turns.lock().unwrap().push(accepted);
+    f.clock.advance(5);
+    f.tick();
+    assert_eq!(f.agent().queued, 0);
+    assert_eq!(chat.attempts.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn a_stored_receipt_can_clear_the_inbox_while_turns_are_blocked() {
     let blocks: [fn(&Fixture); 4] = [
         |f| {
