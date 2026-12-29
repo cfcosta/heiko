@@ -1272,6 +1272,47 @@ mod tests {
     }
 
     #[test]
+    fn a_paired_phone_revokes_the_exact_github_read_without_a_checkout() {
+        use heiko_ui_plugin::agents::{AgentId, NAME};
+        use heiko_ui_state::catalog::OwnerCatalog;
+        use serde_json::json;
+
+        let mut phone = PhoneRuneState::new_with_embedded_client("phone");
+        phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope(1))));
+        let agent = AgentId::allocate();
+        let mut catalog = Catalog {
+            owners: Some(OwnerCatalog::new([(agent.scope(), "Milo")])),
+            ..Catalog::default()
+        };
+        let remote: heiko_ui_plugin::forge::RepositoryName =
+            "acme/tools".parse().unwrap();
+        let grant = catalog.github_reads.toggle(agent, remote.clone());
+        catalog.github_reads.apply(grant).unwrap();
+        let revoke = catalog.github_reads.toggle(agent, remote);
+        assert!(!revoke.allows());
+        catalog.plugin_data.insert(NAME.into(), json!({"agents": [{
+            "id": agent, "name": "Milo", "purpose": "Review issues",
+            "status": {"state": "waiting"}, "triggers": [],
+            "used_today": 0, "grant": {"since": 86400, "tokens": 0}, "queued": 0
+        }]}).into());
+        let update = HostUpdate::catalog(catalog).for_phones().unwrap();
+        phone.apply_remote_out(RemoteOut::Host(update));
+        phone.shell.navigate_workspace(Route::Plugin {
+            plugin: NAME.into(),
+            page: "settings".into(),
+            params: [("owner".to_owned(), agent.scope().to_string())].into(),
+        });
+        phone.shell.take_workspace_events();
+        click_phone_button(&mut phone, "acme/tools · Read GitHub · On");
+        assert_eq!(
+            phone.shell.take_workspace_events(),
+            [WorkspaceEvent::Command(HostCommand::AgentRepository(
+                revoke.into()
+            ))]
+        );
+    }
+
+    #[test]
     fn a_paired_phone_submits_an_agent_app_and_unpairing_revokes_its_controls()
     {
         use heiko_ui_plugin::agents::{AgentId, NAME};
@@ -1523,6 +1564,7 @@ mod tests {
                 })
                 .and_then(|node| node.key.clone())
                 .unwrap_or_else(|| label_or_key.to_owned());
+            runner.scroll_into_view(&key);
             runner.click(&key).expect("click phone button");
         });
     }

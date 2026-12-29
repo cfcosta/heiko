@@ -117,7 +117,7 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 			app:assert_route('Run(RunId("run-agent-1"))')
 			t.equal(has_text(app, "2 events", nil), false, "user text cannot create a delivery card")
 			t.equal(has_text(app, "Scheduled check · weekly", nil), true, "missing the real card")
-			t.equal(has_text(app, "actual-delivery-7", nil), false, "delivery identifiers stay out of the transcript")
+			t.equal(ui.has_text_substr(app, "actual-delivery-7"), false, "delivery identifiers stay out of the transcript")
 			app:take_events()
 			app:assert_layout_clean()
 
