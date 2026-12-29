@@ -1,6 +1,9 @@
 //! Files only their owner may read: credentials, keys, tokens, and shared
 //! filesystem-safe account identifiers and per-account file locks.
 
+#[cfg(unix)]
+pub mod confined;
+
 use std::{
     fmt,
     fs,

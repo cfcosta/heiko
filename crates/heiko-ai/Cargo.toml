@@ -46,6 +46,9 @@ tokio-tungstenite.workspace = true
 tower-service = "0.3.3"
 webpki-roots.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
 [dev-dependencies]
 # Inject RST_STREAM and GOAWAY after the mock peer has read the full POST.
 h2 = "0.4.20"
