@@ -104,9 +104,11 @@ impl Registration {
             settings: self.settings.clone(),
             servers: self.servers.clone(),
         };
-        let request =
-            self.phase
-                .begin(NAME, form.act(), (&form.name, &form.purpose));
+        let request = self.phase.begin(
+            NAME,
+            form.act(),
+            ((&form.name, &form.purpose), &form.settings, &form.servers),
+        );
         self.update(host);
         if let Some((id, act)) = request {
             host.emit_plugin_act_with_request(NAME, json!(act), Some(id));
@@ -467,7 +469,10 @@ impl ClientSurface for AgentSettingsSurface {
             return;
         }
         let mut form: Registration = host.local_ui(NAME, CREATE);
-        match form.phase.finish(event, || text(host)) {
+        match form
+            .phase
+            .finish(event, || (text(host), &form.settings, &form.servers))
+        {
             Reply::Unrelated => (),
             Reply::Keep => form.update(host),
             Reply::Clear(created) => {

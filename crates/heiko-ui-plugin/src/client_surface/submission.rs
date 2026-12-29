@@ -78,8 +78,18 @@ pub enum Reply<R> {
     Clear(Option<R>),
 }
 
+/// Stay bound to the old request after a resync. A genuine late reply
+/// can still settle it until the person starts a different attempt.
+#[derive(Clone, Serialize, Deserialize)]
+struct Attempt<R> {
+    plugin: String,
+    request: OperationId,
+    draft: Option<String>,
+    receipt: Option<R>,
+}
+
 enum Event<'a, R> {
-    Start(&'a str, OperationId, Option<String>),
+    Start(Attempt<R>),
     Invalid(&'a str),
     Receipt(&'a str, OperationId, R),
     Finish(ActionResult<'a>),
@@ -87,6 +97,7 @@ enum Event<'a, R> {
 
 #[state_machine(
     initial = "State::editing()",
+    visibility = "pub(self)",
     state(derive(Clone, Serialize, Deserialize))
 )]
 impl<R> Flow<R>
@@ -105,19 +116,22 @@ where
     }
 
     #[state(superstate = "editable")]
-    fn unconfirmed() -> Outcome<State<R>> {
-        statig::Outcome::Super
+    fn unconfirmed(
+        attempt: &mut Attempt<R>,
+        event: &Event<'_, R>,
+        context: &mut Reply<R>,
+    ) -> Outcome<State<R>> {
+        attempt
+            .settle(event, context)
+            .unwrap_or(statig::Outcome::Super)
     }
 
     #[superstate]
     fn editable(event: &Event<'_, R>) -> Outcome<State<R>> {
         match event {
-            Event::Start(plugin, id, draft) => Transition(State::sending(
-                (*plugin).into(),
-                *id,
-                draft.clone(),
-                None,
-            )),
+            Event::Start(attempt) => {
+                Transition(State::sending(attempt.clone()))
+            }
             Event::Invalid(message) => {
                 Transition(State::rejected((*message).into()))
             }
@@ -127,38 +141,45 @@ where
 
     #[state]
     fn sending(
-        plugin: &mut String,
-        request: &mut OperationId,
-        draft: &mut Option<String>,
-        receipt: &mut Option<R>,
+        attempt: &mut Attempt<R>,
         event: &Event<'_, R>,
         context: &mut Reply<R>,
     ) -> Outcome<State<R>> {
-        let _ = draft;
+        attempt.settle(event, context).unwrap_or(Handled)
+    }
+}
+
+impl<R: Clone + 'static> Attempt<R> {
+    fn settle(
+        &mut self,
+        event: &Event<'_, R>,
+        reply: &mut Reply<R>,
+    ) -> Option<Outcome<State<R>>> {
         match event {
-            Event::Receipt(name, id, value)
-                if *name == plugin && id == request =>
+            Event::Receipt(plugin, id, value)
+                if *plugin == self.plugin && *id == self.request =>
             {
-                *context = Reply::Keep;
-                receipt.get_or_insert_with(|| value.clone());
-                Handled
+                *reply = Reply::Keep;
+                self.receipt.get_or_insert_with(|| value.clone());
+                Some(Handled)
             }
             Event::Finish(done)
-                if done.plugin == plugin && done.request == *request =>
+                if done.plugin == self.plugin
+                    && done.request == self.request =>
             {
-                *context = Reply::Keep;
-                match done.outcome {
+                *reply = Reply::Keep;
+                Some(Transition(match done.outcome {
                     Resolution::Applied => {
-                        *context = Reply::Clear(receipt.take());
-                        Transition(State::editing())
+                        *reply = Reply::Clear(self.receipt.take());
+                        State::editing()
                     }
                     Resolution::Rejected(reason) => {
-                        Transition(State::rejected(reason.into()))
+                        State::rejected(reason.into())
                     }
-                    Resolution::Unconfirmed => Transition(State::unconfirmed()),
-                }
+                    Resolution::Unconfirmed => State::unconfirmed(self.clone()),
+                }))
             }
-            _ => Handled,
+            _ => None,
         }
     }
 }
@@ -170,6 +191,20 @@ impl<R: Clone + 'static> Submission<R> {
         reply
     }
 
+    fn attempt(&self) -> Option<&Attempt<R>> {
+        match self.0.state() {
+            State::Sending { attempt } | State::Unconfirmed { attempt } => {
+                Some(attempt)
+            }
+            _ => None,
+        }
+    }
+
+    /// Includes the outstanding receipt of a recoverable request.
+    pub fn request(&self) -> Option<OperationId> {
+        self.attempt().map(|a| a.request)
+    }
+
     pub fn pending(&self) -> bool {
         matches!(self.0.state(), State::Sending { .. })
     }
@@ -177,7 +212,7 @@ impl<R: Clone + 'static> Submission<R> {
     pub fn error(&self) -> Option<&str> {
         match self.0.state() {
             State::Rejected { message } => Some(message),
-            State::Unconfirmed {} => Some(UNCONFIRMED),
+            State::Unconfirmed { .. } => Some(UNCONFIRMED),
             _ => None,
         }
     }
@@ -194,11 +229,12 @@ impl<R: Clone + 'static> Submission<R> {
         match action {
             Ok(action) => {
                 let id = OperationId::new();
-                self.apply(Event::Start(
-                    plugin,
-                    id,
-                    Some(canonical_digest(draft)),
-                ));
+                self.apply(Event::Start(Attempt {
+                    plugin: plugin.into(),
+                    request: id,
+                    draft: Some(canonical_digest(draft)),
+                    receipt: None,
+                }));
                 Some((id, action))
             }
             Err(error) => {
@@ -217,10 +253,10 @@ impl<R: Clone + 'static> Submission<R> {
         done: &ActionResult<'_>,
         current: impl FnOnce() -> T,
     ) -> Reply<R> {
-        let State::Sending { draft, .. } = self.0.state() else {
+        let Some(attempt) = self.attempt() else {
             return Reply::Unrelated;
         };
-        let sent = draft.clone();
+        let sent = attempt.draft.clone();
         let reply = self.apply(Event::Finish(*done));
         if matches!(reply, Reply::Clear(_))
             && sent.is_some_and(|d| d != canonical_digest(current()))
@@ -230,12 +266,21 @@ impl<R: Clone + 'static> Submission<R> {
             reply
         }
     }
-}
 
-impl Submission {
-    pub fn started(plugin: &str, id: OperationId) -> Self {
+    /// Use externally assigned request IDs for native dialogs and actions
+    /// with per-field draft fingerprints. The payload is returned on success.
+    pub fn tracking(
+        plugin: &str,
+        request: OperationId,
+        receipt: Option<R>,
+    ) -> Self {
         let mut save = Self::default();
-        save.apply(Event::Start(plugin, id, None));
+        save.apply(Event::Start(Attempt {
+            plugin: plugin.into(),
+            request,
+            draft: None,
+            receipt,
+        }));
         save
     }
 
@@ -283,6 +328,39 @@ mod tests {
         assert!(matches!(
             save.finish(&done, || "first"),
             Reply::Clear(Some(2))
+        ));
+    }
+
+    #[test]
+    fn a_late_reply_after_an_acknowledgement_still_completes_the_original_request()
+     {
+        let mut phase = Submission::<u32>::default();
+        let (request, _) = phase.begin("team", Ok(()), "draft").unwrap();
+        let status = ActionResult {
+            plugin: "team",
+            request,
+            outcome: Resolution::Unconfirmed,
+        };
+        assert!(matches!(phase.finish(&status, || "draft"), Reply::Keep));
+        let mut phase: Submission<u32> =
+            serde_json::from_value(serde_json::to_value(phase).unwrap())
+                .unwrap();
+        assert!(!phase.pending());
+        assert!(phase.receive("team", request, 12));
+        let success = ActionResult {
+            outcome: Resolution::Applied,
+            ..status
+        };
+        let mut edited = phase.clone();
+        assert!(matches!(edited.finish(&success, || "edited"), Reply::Keep));
+        assert_eq!(edited.error(), None);
+        assert!(matches!(
+            phase.finish(&success, || "draft"),
+            Reply::Clear(Some(12))
+        ));
+        assert!(matches!(
+            phase.finish(&success, || "draft"),
+            Reply::Unrelated
         ));
     }
 

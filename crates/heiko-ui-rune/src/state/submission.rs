@@ -50,7 +50,7 @@ impl<T> Save<T> {
     pub fn started(plugin: &str, request: OperationId, draft: T) -> Self {
         Self {
             draft,
-            status: Submission::started(plugin, request),
+            status: Submission::tracking(plugin, request, None),
         }
     }
 
