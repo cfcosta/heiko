@@ -53,6 +53,33 @@ const ONE_DUE: &str =
     "1 customer needs a follow-up. Open Customers and choose Follow-ups.";
 
 #[test]
+fn the_starter_command_and_customer_reminder_work_together() {
+    let f = customers();
+    script::<Value>(
+        &f,
+        "greet",
+        r#"
+tools.program_publish({base = tools.program_read({}).version, files = tools.program_guide({}).example})
+local draft = tools.workspace_read({})
+local files = draft.change.files
+local poll = tools.skill_example({name = "heiko-agents", example = "due-follow-ups"}).files
+files["programs/due-follow-ups.luau"] = poll["programs/follow-up-reminder.luau"]
+files["tests/follow-ups.luau"] = assert(poll["tests/follow-ups.luau"])
+files["agent.luau"] = files["agent.luau"]:gsub("triggers = {", 'triggers = { followup = require("due-follow-ups"),', 1)
+local saved = tools.workspace_save(draft)
+tools.program_test(saved.change)
+return tools.program_publish(saved.change)
+"#,
+    );
+    add_customer(&f, "Orbit", "2026-10-12");
+    f.tick();
+    let agent = f.agent();
+    assert!(agent.commands().any(|(name, _)| name == "followup"));
+    assert_eq!(agent.notices[0].text.as_str(), ONE_DUE);
+    assert!(f.turns().is_empty());
+}
+
+#[test]
 fn a_quiet_first_poll_leaves_room_for_a_follow_up_later_today() {
     let f = with_follow_ups();
     let writes = f.agents.kept_writes();

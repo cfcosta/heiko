@@ -66,7 +66,7 @@ Restore the previous program with `tools.app_revert(current.app.target)`. It mus
 
 ## Work with a teammate
 
-Use a handoff when another named agent should own a change. Read the source and tests first. Make sure they contain no private records or credentials. Include only the necessary brief. The optional `app` field shares that exact revision’s modules and tests with the assignee when their issue is filed. It gives them no access to app records.
+Use a handoff when another named agent should own a change. Read the source and tests first. Make sure they contain no private records or credentials. Include only the necessary brief. The optional `app` field shares only the published revision’s modules and tests from `app_read`. Records and unpublished workspace edits stay private. A draft alone has no target to share.
 
 ```luau
 local current = tools.app_read({app = "notes"})

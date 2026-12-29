@@ -252,7 +252,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 		agent_handoff = {
 			description = "Assign work to a teammate by name in their local tracker. Use agent_peers to find them. Share only the brief "
 				.. "and criteria you intend to send. Reusing a key for different work fails. "
-				.. "Optionally attach app.target to share only that app's code and tests for a proposal. "
+				.. "Optionally attach app.target to share that published revision's code and tests for a proposal. Unpublished drafts and records stay private. "
 				.. "Use agent_receipt to check which local issue it received.",
 			output_schema = RECEIPT,
 			parameters = {

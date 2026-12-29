@@ -24,12 +24,16 @@ return { at = "08:30", days = {"Mon","Tue","Wed","Thu","Fri"} }
 return { command = "followup", hint = "<customer>" }
 ]==],
     ["tests/triggers.luau"] = [==[
-local t=require("heiko").test
-t.case("accept messages, morning briefings and follow-up requests",function()
-    local triggers=t.agent({}):describe().triggers
-    t.equal(triggers[1].kind.kind,"message")
-    t.equal(triggers[2].name,"morning")
-    t.equal(triggers[3].name,"reminder")
+local t = require("heiko").test
+t.case("accept messages, weekday briefings and follow-up requests", function()
+    local triggers = {}
+    for _, trigger in t.agent({}):describe().triggers do
+        triggers[trigger.name] = trigger.kind
+    end
+    t.equal(triggers.inbox.kind, "message")
+    t.equal(triggers.morning.cadence, "daily_at")
+    t.equal(triggers.morning.days, {"Mon", "Tue", "Wed", "Thu", "Fri"})
+    t.equal(triggers.reminder.command, "followup")
 end)
 ]==],
 }
@@ -44,7 +48,7 @@ Saving leaves the live program running. An unchanged draft can go straight to te
 
 Every module must return a function or a table. The host supplies your identity. Keep agent.luau at the workspace root. Put triggers in programs/<slug>.luau and tests in tests/<suite>.luau. Load programs/morning-briefing.luau with require("morning-briefing"). The example adds a weekday briefing and the followup command. In New run or Full chat, choose /followup:milo from the slash menu before entering the customer. The quick Inbox message field sends plain text. Keep one message trigger to receive teammates' messages. Timers, local commands and granted MCP resources and tool polls are available. No grants are changed by publishing.
 
-Use schedule with action="notify" for fixed reminders. For reminders based on your own app, publish the app first. Load tools.skill_example({name="heiko-agents",example="due-follow-ups"}) for a program that checks Customers every 15 minutes. Merge its trigger, module and tests into the draft. If the starter command already uses follow-up-reminder.luau, put the new module in programs/due-follow-ups.luau and require("due-follow-ups").
+Use schedule with action="notify" for fixed reminders. For reminders based on your own app, publish the app first. Load tools.skill_example({name="heiko-agents",example="due-follow-ups"}) for a program that checks Customers every 15 minutes. Merge its poll and tests into the draft, keeping existing triggers. Both examples use programs/follow-up-reminder.luau. When extending this starter, keep the command there, copy the poll to programs/due-follow-ups.luau and add followup = require("due-follow-ups") to the existing triggers. Keep both test suites.
 
 An app poll such as poll={app="customers"} supplies {data=...,today="YYYY-MM-DD"} with the current saved app data and local date. For any poll, notify(snapshot) can return nil or {key=...,text=...} to send a direct Inbox notice on the first occurrence of each key, including the first poll. Use a nonempty string key up to 256 bytes and nonempty text up to 4000 characters. Heiko remembers the latest 10000 keys. Test with t.agent({}):notice("followup", snapshot). Omit items and key on the trigger when using notify. To wake yourself for new app items, use items(snapshot) and key instead. The first poll sets the baseline.
 
