@@ -69,11 +69,48 @@ For a one-time choice, open a ready issue and select **Set up run**.
 Choose a checkout and send the request. This leaves the agent’s ongoing
 repository access unchanged.
 
-To review the result, open the issue and find **Runs**. Select the run
-marked **working**. When it is idle, choose **Review → Prepare review**.
-Check the changes before choosing **Save bookmark** for a local folder
+Choose **Review** on the Inbox proposal for a completed change. This
+opens the review screen and leaves the proposal unanswered. You can
+also open the issue, find **Runs**, select the run marked **working**
+and choose **Review** when it is idle.
+
+Choose **Prepare review** and check the changes before selecting
+**Save bookmark** for a local folder
 or **Open pull request** for a GitHub clone. For pull requests you also
 [choose how later commits are published](#pull-requests).
+
+## Following a GitHub issue or pull request
+
+Sign in with the built-in GitHub connection. In **Agent settings → GitHub**
+select the full repository name, such as `acme/widgets`. If no clones
+are available, choose **Manage repositories → Add a repository**, clone
+the repository in Heiko and return to grant access. This lets
+one agent read individual issues and pull request status. A local folder
+with a GitHub remote does not qualify. The **Repositories** setting
+independently controls whether the agent can work in a checkout.
+
+Ask in the agent's Inbox. Give it the repository, the number and whether
+you mean an issue or a pull request. The Inbox tools use exact names from
+`tools.agent_repositories({}).github`.
+
+```luau
+local issue = tools.github_issue({repo = "acme/widgets", number = 17})
+local pr = tools.github_pull({repo = "acme/widgets", number = 42})
+return {issue = issue.title, checks = pr.checks, review = pr.review}
+```
+
+For repeated checks ask the agent to adapt the
+[PR checks example](../../plugins/heiko-skills/skills/heiko-agents/examples/pr-checks/).
+It runs while Heiko is open and posts a notice the first time it sees
+an open PR pass or fail for a commit. Repeated checks with the same
+commit and outcome stay quiet. The program sends notices without a
+model turn. In **Triggers and timers**, look for **Inbox notice** and
+the next check time. **Wakes agent** means a new item can start a model
+turn. Ask the agent to remove the trigger when you finish following the PR.
+
+Clearing the grant stops further reads, including scheduled ones. It
+does not remove earlier messages. The read tools have no operations
+to create issues, change pull requests or merge branches.
 
 ## Setup
 

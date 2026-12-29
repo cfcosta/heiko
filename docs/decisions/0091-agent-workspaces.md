@@ -139,6 +139,35 @@ A person can also start work from **Set up run** on a ready issue and
 choose a checkout just for that run. Neither path grants shell access or
 GitHub credentials. The person controls [publication and later pushes](../reference/vcs.md#pull-requests).
 
+## Reading GitHub
+
+Each registration also records the [forge and full repository name](../../crates/heiko-ui-plugin/src/forge.rs)
+of a clone. Only a GitHub clone offers a separate read grant. Both
+permissions start off. Each grant has its own identity. Replacing one
+does not interrupt unrelated reads. Removing the registration retires
+all grants.
+
+The [host](../../crates/heiko-ui/src/host/github.rs) accepts a specific
+issue or pull request number from the agent's running Inbox or from
+its program. The caller comes from the host. It pins one forge for
+the request and checks the same grant before dispatch and before
+returning data. The [Luau provider](../../crates/plugins/heiko-luau-plugins/src/slots.rs)
+must match the bundled GitHub package. Picking a personal replacement
+cannot transfer grants to its code. Publication and retries also stay
+with the forge that supplied the checkout.
+
+The response exposes issue content or PR status, including checks.
+The agent never receives the sign-in token or
+transport diagnostics. External issue text is untrusted input.
+
+The [PR checks example](../../plugins/heiko-skills/skills/heiko-agents/examples/pr-checks/)
+uses synthetic responses in tests. Testing, publishing and reverting a
+program check current grants locally. While Heiko runs, each poll asks
+the host again. A denied read cannot mark items as seen or send a notice.
+The agent page and `program_read` share the next check time, delivery
+mode and any error, without raw service responses or script errors.
+Publishing and merging code remain subject to personal review.
+
 ## Delegating a change
 
 Transient inference can help an agent reason about a change. To give

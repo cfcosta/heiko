@@ -7,8 +7,8 @@ build an app you use directly from the sidebar.
 
 The desktop host opens sessions when messages, schedules or other configured
 events arrive. Each agent keeps its own inbox, memory, skills and apps between
-sessions. You choose which MCP servers it can use. Your personal workspace
-can also work with a Git or Jujutsu checkout.
+sessions. You choose which MCP servers, checkouts and GitHub repositories
+each agent can use. Your personal workspace stays separate.
 
 ## Run Heiko
 
@@ -126,8 +126,18 @@ covers memory, private skills, schedules and trigger programs.
 For [repository work](docs/reference/vcs.md#requesting-a-code-change),
 add a repository, select it in Milo’s **Agent settings → Repositories**
 and send the code request to Milo’s Inbox. Each change gets its own
-checkout. Milo reports the result in the Inbox. Open the change from its
-issue and choose **Review** to see the edits and decide whether to publish.
+checkout. Milo reports the result in the Inbox. On a **Ready for review**
+proposal, choose **Review** to inspect the change before deciding whether
+to publish. You can also open the run from its local issue.
+
+For [GitHub updates](docs/reference/vcs.md#following-a-github-issue-or-pull-request),
+grant a GitHub clone separately under **Agent settings → GitHub**. Ask
+Milo to “Use the PR checks example to follow PR #42 in acme/widgets
+every 15 minutes. Notify me when checks pass or fail.” The
+[program](plugins/heiko-skills/skills/heiko-agents/examples/pr-checks/)
+handles each check without a model or a checkout session. See **Triggers
+and timers** for the next check. You decide when to open, update or
+merge a pull request.
 
 ## Files and settings
 
