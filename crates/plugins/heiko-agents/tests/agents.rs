@@ -243,6 +243,7 @@ struct Host {
     /// What the agent's repository was charged, and when.
     charges: Mutex<Vec<(i64, u64)>>,
     usage_unavailable: AtomicBool,
+    counts: AtomicUsize,
     /// What each tool answers next, in turn; none is a failure.
     answers: Mutex<BTreeMap<String, VecDeque<Result<Value, String>>>>,
     delay_next_call: Mutex<Option<Arc<Delay>>>,
@@ -280,6 +281,7 @@ impl Env for Host {
         _agent: heiko_agents::AgentId,
         since: i64,
     ) -> HostFuture<'_, anyhow::Result<u64>> {
+        self.counts.fetch_add(1, Ordering::SeqCst);
         if self.usage_unavailable.load(Ordering::SeqCst) {
             return Box::pin(async { anyhow::bail!("meter offline") });
         }
@@ -2252,12 +2254,8 @@ return heiko.agent { triggers = {
 }
 "#;
 
-/// The case `AgentsLifecycleMachine` found: tokens charged while an
-/// event waits are counted on the very next tick, inside the 30 s a
-/// count is otherwise good for, because the agent is counted again
-/// before it may take a turn.
 #[test]
-fn an_agent_with_events_waiting_is_counted_on_every_tick() {
+fn blocked_work_uses_display_ttl_but_a_start_always_counts_again() {
     let f = Fixture::with(COMMAND_ONLY);
     f.configure(Settings {
         daily_cap: 1_000,
@@ -2268,12 +2266,26 @@ fn an_agent_with_events_waiting_is_counted_on_every_tick() {
     f.tick();
     assert_eq!(f.agent().status, Status::Waiting);
     f.host.charges.lock().unwrap().push((MONDAY_EIGHT, 1_000));
-    f.clock.advance(60);
+    let counts = || f.host.counts.load(Ordering::SeqCst);
+    f.clock.advance(9);
+    f.tick();
+    assert_eq!(counts(), 1, "inside the batching window");
+    f.clock.advance(1);
     f.tick();
     let agent = f.agent();
     assert_eq!(agent.status, Status::AtCap);
     assert_eq!(agent.used_today, 1_000);
     assert_eq!(agent.queued, 1);
+    assert_eq!(counts(), 2, "fresh count before starting");
+    f.clock.advance(29);
+    f.tick();
+    assert_eq!(counts(), 2, "the cap blocks the start");
+    f.clock.advance(1);
+    f.tick();
+    assert_eq!(counts(), 3, "the display count expired");
+    f.clock.advance(-1);
+    f.tick();
+    assert_eq!(counts(), 4, "a future sample expired");
 }
 
 /// Real `#[hegel::state_machine]` model for `Agents`: interleaves command
@@ -2293,7 +2305,7 @@ struct AgentsLifecycleMachine {
     /// Total tokens recorded in host charges today.
     charged_today: u64,
     /// Cached daily usage inside `Agents`, refreshed on `tick()` every
-    /// 30s and on every tick while events are queued.
+    /// 30s and immediately before a turn can start.
     observed_used: u64,
     counted_at: Option<i64>,
     cap_today: u64,
@@ -2429,24 +2441,17 @@ impl AgentsLifecycleMachine {
         let before = self.fixture.turns().len();
         self.fixture.tick();
         let now = self.now();
-        // A count is good for 30 s, but an agent with events waiting is
-        // counted again before it may take a turn, so its cap holds to
-        // the token.
+        let oldest = self.queue.first().map(|(at, _)| *at);
+        let waited = oldest.is_some_and(|at| now >= at + self.window_secs);
+        let retry_ok = self.retry_at.is_none_or(|at| now >= at);
+        let ready = waited && retry_ok && !self.paused && !self.running;
         if self.counted_at.is_none_or(|at| now - at >= 30)
-            || !self.queue.is_empty()
+            || (ready && self.observed_used < self.cap_today)
         {
             self.observed_used = self.charged_today;
             self.counted_at = Some(now);
         }
-        let oldest = self.queue.first().map(|(at, _)| *at);
-        let waited = oldest.is_some_and(|at| now >= at + self.window_secs);
-        let retry_ok = self.retry_at.is_none_or(|at| now >= at);
-        let should_try = !self.queue.is_empty()
-            && waited
-            && retry_ok
-            && !self.paused
-            && !self.running
-            && self.observed_used < self.cap_today;
+        let should_try = ready && self.observed_used < self.cap_today;
 
         let turns = self.fixture.turns();
         if should_try && !self.no_chat {

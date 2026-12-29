@@ -369,19 +369,47 @@ impl Agents {
         }
         changed |= self.dispatch_work(name, now).await?;
         changed |= self.collect_changes(name, now).await?;
-        let queued = self.0.store.read(name, |kept| kept.queued() != 0).await?;
         let since = clock::midnight(self.0.clock.as_ref(), now);
         let old = self.usage(name, since);
-        if queued
-            || old.as_ref().is_none_or(|usage| {
-                now.saturating_sub(usage.measured) >= USE_FOR
+        let current = old.as_ref().filter(|sample| {
+            (0..USE_FOR).contains(&now.saturating_sub(sample.measured))
+        });
+        let settings = self.roster().settings(name).context("unknown agent")?;
+        let conversations = self.0.env.conversations();
+        let ready = self
+            .0
+            .store
+            .read(name, |kept| {
+                let chats = conversations?;
+                let ready = kept.ready(now, settings.window_secs)?;
+                let running =
+                    kept.chat.as_deref().is_some_and(|run| chats.running(run));
+                let cap = kept.allowance(since, settings.daily_cap).limit();
+                let capped = current.is_some_and(
+                    |s| matches!(s.count, Ok(used) if used >= cap),
+                );
+                Some((ready, chats, kept.paused() || running || capped))
             })
-        {
+            .await?;
+        // A receipt retires an accepted batch even when another turn
+        // would be blocked by the cap, a running chat, or a pause.
+        let start = match ready {
+            Some((Ready::Retry(ref offer), ref chats, _))
+                if chats.received(name, &offer.run, offer.request).await? =>
+            {
+                changed |=
+                    self.finish_delivery(name, Waking::Started, now).await?;
+                None
+            }
+            Some((ready, chats, false)) => Some((ready, chats)),
+            _ => None,
+        };
+        if current.is_none() || start.is_some() {
             let sample = self.measure_usage(name, now, since).await;
             changed |=
                 old.as_ref().map(|usage| &usage.count) != Some(&sample.count);
-            if queued {
-                changed |= self.deliver(name, sample).await?;
+            if let Some((ready, chats)) = start {
+                changed |= self.deliver(name, sample, ready, chats).await?;
             }
         }
         Ok(changed)
@@ -546,18 +574,18 @@ impl Agents {
         &self,
         agent: AgentId,
         sample: Usage,
+        ready: Ready,
+        conversations: Arc<dyn Conversations>,
     ) -> anyhow::Result<bool> {
         let Usage {
             since,
             measured: now,
             count,
         } = sample;
-        let Some(conversations) = self.0.env.conversations() else {
-            return Ok(false);
-        };
+        let Ok(used) = count else { return Ok(false) };
         let settings =
-            self.0.roster.settings(agent).context("unknown agent")?;
-        let (ready, can_start) = self
+            self.roster().settings(agent).context("unknown agent")?;
+        let status = self
             .0
             .store
             .read(agent, |kept| {
@@ -565,24 +593,14 @@ impl Agents {
                     .chat
                     .as_deref()
                     .is_some_and(|run| conversations.running(run));
-                let cap = kept.allowance(since, settings.daily_cap).limit();
-                let can_start = count.is_ok_and(|used| {
-                    kept.status(running, used, cap) == Status::Waiting
-                });
-                (kept.ready(now, settings.window_secs), can_start)
+                kept.status(
+                    running,
+                    used,
+                    kept.allowance(since, settings.daily_cap).limit(),
+                )
             })
             .await?;
-        let Some(ready) = ready else { return Ok(false) };
-        // An accepted input may itself have exhausted the cap. A receipt
-        // only retires that batch and never needs permission for a new turn.
-        if let Ready::Retry(offer) = &ready
-            && conversations
-                .received(agent, &offer.run, offer.request)
-                .await?
-        {
-            return self.finish_delivery(agent, Waking::Started, now).await;
-        }
-        if !can_start {
+        if status != Status::Waiting {
             return Ok(false);
         }
         let retry = Delivery::RetryAt(now.saturating_add(30));
