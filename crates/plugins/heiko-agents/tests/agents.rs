@@ -2346,7 +2346,10 @@ fn an_agent_builds_an_app_from_the_guide_and_uses_it_in_another_session() {
             target: app.target.clone(),
             page: 1.try_into().unwrap(),
             button: 1.try_into().unwrap(),
-            fields: BTreeMap::from([("note".into(), "bring lunch".into())]),
+            fields: BTreeMap::from([(
+                "note".into(),
+                "bring lunch".to_string().try_into().unwrap(),
+            )]),
         },
     };
     block_on_io(f.agents.act(submit.clone())).unwrap();

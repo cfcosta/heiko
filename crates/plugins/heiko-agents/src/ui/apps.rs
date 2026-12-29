@@ -32,7 +32,7 @@ use crate::{
     Agent,
     NAME,
     Overview,
-    apps::{App, Page, Submit},
+    apps::{App, Field, FieldText, Page, Submit},
 };
 
 const PAGE: &str = "app";
@@ -117,10 +117,10 @@ impl<'a> Open<'a> {
         digest((&self.key, self.app.target.version, self.ordinal))
     }
 
-    fn field(&self, id: &str) -> String {
+    fn field(&self, field: &Field) -> String {
         plugin_input_key(
             NAME,
-            &digest((&self.key, &self.page.title, id)),
+            &digest((&self.key, &self.page.title, &field.id, &field.initial)),
             false,
         )
     }
@@ -132,14 +132,14 @@ impl<'a> Open<'a> {
             .map(|field| {
                 let label = field.id.as_str();
                 InputSlot {
-                    field_key: self.field(label),
+                    field_key: self.field(field),
                     dom_key: format!("app-field-{label}"),
                     label: label.to_owned(),
                     placeholder: field.placeholder.clone().unwrap_or_default(),
                     kind: if field.multiline {
-                        InputKind::Paragraph
+                        InputKind::Paragraph(field.initial.as_str().to_owned())
                     } else {
-                        InputKind::Line
+                        InputKind::Line(field.initial.as_str().to_owned())
                     },
                     on_change: None,
                 }
@@ -188,8 +188,14 @@ impl<'a> Open<'a> {
                 let mut drafts = Vec::new();
                 for input in self.page.inputs() {
                     let id = input.id.as_str();
-                    let field = self.field(id);
-                    let value = host.plugin_input_text(&field);
+                    let field = self.field(input);
+                    let Some(text) = host.plugin_input_draft(&field) else {
+                        continue;
+                    };
+                    let value = match FieldText::try_from(text.to_owned()) {
+                        Ok(value) => value,
+                        Err(error) => return Some(Event::Invalid(error)),
+                    };
                     if !input.keep {
                         drafts.push(Draft {
                             field,

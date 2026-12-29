@@ -30,6 +30,7 @@ pub(super) struct Draft {
 }
 
 pub(super) enum Event<'a> {
+    Invalid(&'static str),
     Select(&'a Label),
     Press(AgentId, Submit, Vec<Draft>),
     AskToRestore(Edition),
@@ -79,6 +80,9 @@ impl Panel {
             Event::Select(page) => {
                 self.page = Some((*page).clone());
                 Transition(State::ready())
+            }
+            Event::Invalid(reason) => {
+                Transition(State::rejected((*reason).into()))
             }
             Event::Press(agent, submit, drafts) => send(
                 context,

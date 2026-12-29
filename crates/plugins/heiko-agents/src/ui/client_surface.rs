@@ -339,7 +339,7 @@ impl ClientSurface for AgentSettingsSurface {
                         dom_key: NAME_INPUT.into(),
                         label: "Name".into(),
                         placeholder: "Optional, e.g. release-bot".into(),
-                        kind: InputKind::Line,
+                        kind: InputKind::Line(String::new()),
                         on_change: None,
                     }
                     .mount(),
@@ -350,7 +350,7 @@ impl ClientSurface for AgentSettingsSurface {
                         dom_key: PURPOSE_INPUT.into(),
                         label: "What it should do".into(),
                         placeholder: "Review pull requests".into(),
-                        kind: InputKind::Paragraph,
+                        kind: InputKind::Paragraph(String::new()),
                         on_change: None,
                     }
                     .mount(),

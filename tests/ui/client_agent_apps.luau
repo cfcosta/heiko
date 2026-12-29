@@ -29,7 +29,7 @@ local function publish(app, title, installation)
 						{ title = "New contact", body = {
 							piece = "card",
 							children = {
-								{ piece = "input", id = "name", placeholder = "Full name" },
+								{ piece = "input", id = "name", placeholder = "Full name", initial = "Customer" },
 								{ piece = "input", id = "team", placeholder = "Team", keep = true },
 								{ piece = "row", children = {
 									{ piece = "button", label = "Preview", action = "preview" },
@@ -78,6 +78,7 @@ for _, mode in { "desktop", "phone" } do
 		app:assert_layout_clean()
 		app:click("New contact")
 		app:click("app-field-name")
+		app:key("ctrl+a")
 		app:type("Érica")
 		app:click("app-field-team")
 		app:type("Sales")
@@ -96,7 +97,7 @@ for _, mode in { "desktop", "phone" } do
 		t.equal(ui.has_text(app, "Late duplicate"), false)
 		finish(app, retry)
 		local next = send(app, "Preview")
-		t.equal(next.action.submit.fields, { name = "", team = "Sales" })
+		t.equal(next.action.submit.fields, { team = "Sales" })
 		finish(app, next)
 		app:click("Restore previous version")
 		app:click("Cancel")
@@ -108,7 +109,10 @@ for _, mode in { "desktop", "phone" } do
 		publish(app, "People", "0199b283-f06a-722b-8c75-476700ee0220")
 		t.equal(ui.has_text(app, "No customers yet"), true)
 		app:click("New contact")
+		app:click("app-field-name")
+		app:key("ctrl+a")
+		app:key("backspace")
 		local fresh = send(app, "Add contact")
-		t.equal(fresh.action.submit.fields, { name = "", team = "" })
+		t.equal(fresh.action.submit.fields, { name = "" })
 	end)
 end

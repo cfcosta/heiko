@@ -166,18 +166,20 @@ pub(super) fn draw_plugin_input_box(
     theme: &Theme,
     spec: &InputSlot,
 ) -> El {
-    let kind = spec.kind;
-    let blank = move || match kind {
+    let single_line = !matches!(spec.kind, InputKind::Paragraph(_));
+    let kind = spec.kind.clone();
+    let initial = move || match &kind {
         InputKind::Secret => TextEdit::new("").secure(),
-        _ => TextEdit::new(""),
+        InputKind::Line(text) | InputKind::Paragraph(text) => {
+            TextEdit::new(text.as_str())
+        }
     };
-    let fallback = blank();
+    let fallback = initial();
     let edit_ref = state
         .plugin_inputs
         .get(&spec.field_key)
         .unwrap_or(&fallback);
     let edit_key = spec.field_key.clone();
-    let single_line = kind == InputKind::Line;
     let font = if single_line {
         text_style(Type::CONTROL)
     } else {
@@ -194,7 +196,7 @@ pub(super) fn draw_plugin_input_box(
         .on_edit(edit_access(move |s: &mut RuneShellState| {
             s.plugin_inputs
                 .entry(edit_key.clone())
-                .or_insert_with(blank)
+                .or_insert_with(&initial)
         }));
 
     if single_line {

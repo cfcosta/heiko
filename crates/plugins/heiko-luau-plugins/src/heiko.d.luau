@@ -478,7 +478,7 @@ type HeikoUi = {
 	search: (id: string, opts: { placeholder: string?, submit: string?, focus: number? }?) -> UiPiece,
 	table: (head: { string }, rows: { { UiChild } }, opts: { widths: { number }? }?) -> UiPiece,
 	section: (id: string, title: string, children: { UiChild }, opts: { open: boolean?, small: boolean?, lead: { UiChild }? }?) -> UiPiece,
-	input: (id: string, opts: { placeholder: string?, multiline: boolean?, submit: string?, keep: boolean?, focus: number? }?) -> UiPiece,
+	input: (id: string, opts: { placeholder: string?, initial: string?, multiline: boolean?, submit: string?, keep: boolean?, focus: number? }?) -> UiPiece,
 	secret: (name: string, opts: { placeholder: string? }?) -> UiPiece,
 	card: (children: { UiChild }) -> UiPiece,
 	ask: (text: string, answers: { UiChild }?, children: { UiChild }?) -> UiPiece,

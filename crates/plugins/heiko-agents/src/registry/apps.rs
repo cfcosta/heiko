@@ -38,7 +38,6 @@ const MAX_APPS: usize = 12;
 const MAX_VIEW: usize = 32 * 1024;
 const MAX_DATA: usize = 256 * 1024;
 const MAX_SOURCE: usize = 256 * 1024;
-const MAX_INPUT: usize = 16 * 1024;
 
 pub(super) type Collection = BTreeMap<AppId, Installed>;
 
@@ -89,19 +88,17 @@ impl Installed {
             .buttons()
             .nth(usize::from(submit.button.get() - 1))
             .context("Unknown app button")?;
-        ensure!(
-            submit
-                .fields
-                .keys()
-                .all(|id| page.inputs().any(|field| id == field.id.as_str())),
-            "Unexpected app field"
-        );
-        ensure!(
-            submit.fields.values().all(|value| value.len() <= MAX_INPUT),
-            "An app field exceeds 16 KiB"
-        );
+        let mut fields: BTreeMap<_, _> = page
+            .inputs()
+            .map(|field| (field.id.as_str(), &field.initial))
+            .collect();
+        for (id, value) in &submit.fields {
+            *fields
+                .get_mut(id.as_str())
+                .context("Unexpected app field")? = value;
+        }
         Ok(
-            json!({"data":self.data,"action":action,"args":args,"fields":submit.fields}),
+            json!({"data":self.data,"action":action,"args":args,"fields":fields}),
         )
     }
 }

@@ -50,10 +50,10 @@ pub struct ReviewPromptSlot {
 
 /// Native text entry. The edit buffer stays in the shell. Luau receives
 /// only a mount, even when a client surface displays a secret.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputKind {
-    Line,
-    Paragraph,
+    Line(String),
+    Paragraph(String),
     Secret,
 }
 
@@ -292,9 +292,13 @@ pub trait ClientSurfaceHost {
     fn catalog_plugin_settings(&self, _plugin: &str) -> Option<PluginValue> {
         None
     }
+    /// An absent edit uses the supplied initial value. An empty edit is intentional.
+    fn plugin_input_draft(&self, _key: &str) -> Option<&str> {
+        None
+    }
+
     fn plugin_input_text(&self, key: &str) -> String {
-        let _ = key;
-        String::new()
+        self.plugin_input_draft(key).unwrap_or_default().to_owned()
     }
     fn manage_available(&self) -> bool {
         false

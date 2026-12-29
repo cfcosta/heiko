@@ -43,7 +43,10 @@ fn submit(app: &App, text: &str) -> Submit {
         target: app.target.clone(),
         page: 1.try_into().unwrap(),
         button: 1.try_into().unwrap(),
-        fields: BTreeMap::from([("text".into(), text.to_owned())]),
+        fields: BTreeMap::from([(
+            "text".into(),
+            text.to_owned().try_into().unwrap(),
+        )]),
     }
 }
 
@@ -132,7 +135,9 @@ fn one_edition_accepts_exactly_one_writer_and_only_its_own_fields() {
         let r = &f.registry;
         let first = r.publish_app(f.id, publish(LIST, None)).await.unwrap();
         let mut wrong = submit(&first, "ignored");
-        wrong.fields.insert("url".into(), "foreign".into());
+        wrong
+            .fields
+            .insert("url".into(), "foreign".to_owned().try_into().unwrap());
         assert!(r.submit_app(f.id, wrong).await.is_err());
         let mut wrong = submit(&first, "ignored");
         wrong.button = 2.try_into().unwrap();
@@ -157,5 +162,23 @@ fn one_edition_accepts_exactly_one_writer_and_only_its_own_fields() {
                 .await
                 .is_err()
         );
+    });
+}
+
+#[test]
+fn an_unchanged_field_uses_the_initial_value_and_an_explicit_empty_edit_clears_it()
+ {
+    heiko_testing::block_on_io(async {
+        let home = tempfile::tempdir().unwrap();
+        let f = Fixture::open(home.path()).await;
+        let r = &f.registry;
+        let code = LIST.replace("placeholder=", "initial='Ada',placeholder=");
+        let first = r.publish_app(f.id, publish(&code, None)).await.unwrap();
+        let mut untouched = submit(&first, "");
+        untouched.fields.clear();
+        let second = r.submit_app(f.id, untouched).await.unwrap();
+        r.submit_app(f.id, submit(&second, "")).await.unwrap();
+        let read = r.read_app(f.id, &first.target.app).await.unwrap();
+        assert_eq!(read["data"]["items"], json!(["Ada", ""]));
     });
 }

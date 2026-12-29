@@ -51,7 +51,7 @@ type CodeOpts = { first_line: number? }
 type HeaderOpts = { meta: any, actions: any }
 type BarsOpts = { total: number?, look: BarsLook?, marks: { number }?, labels: { BarLabel }? }
 type SearchOpts = { placeholder: string?, submit: string?, focus: number? }
-type InputOpts = { placeholder: string?, multiline: boolean?, submit: string?, keep: boolean?, focus: number? }
+type InputOpts = { placeholder: string?, initial: string?, multiline: boolean?, submit: string?, keep: boolean?, focus: number? }
 type SecretOpts = { placeholder: string? }
 type LinkOpts = { plugin: string?, params: { [any]: any }? }
 type FieldOpts = { kind: ("text" | "number")?, placeholder: string? }
@@ -847,6 +847,7 @@ function ui.input(id: any, opts: InputOpts?): UiPiece
 		piece = "input",
 		id = tostring(id),
 		placeholder = if options.placeholder then tostring(options.placeholder) else json.null,
+		initial = options.initial,
 		multiline = options.multiline == true,
 		submit = if options.submit then tostring(options.submit) else json.null,
 		keep = options.keep == true,

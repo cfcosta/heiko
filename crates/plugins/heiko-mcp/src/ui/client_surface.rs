@@ -517,7 +517,7 @@ impl ClientSurface for McpEditorSurface {
                             dom_key: "mcp-editor-name".into(),
                             label: "Server name".into(),
                             placeholder: "Server name".into(),
-                            kind: InputKind::Line,
+                            kind: InputKind::Line(String::new()),
                             on_change,
                         }
                         .mount(),

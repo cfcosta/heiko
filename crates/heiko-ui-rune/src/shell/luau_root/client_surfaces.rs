@@ -41,7 +41,6 @@ use crate::{
             emit_plugin_act_with_request,
             merged_plugin_ui,
             plugin_input_set,
-            plugin_input_text,
             plugin_scope_denied,
         },
         slot_mounts::SlotTable,
@@ -205,8 +204,8 @@ impl ClientSurfaceHost for RuneShellState {
         })
     }
 
-    fn plugin_input_text(&self, key: &str) -> String {
-        plugin_input_text(self, key)
+    fn plugin_input_draft(&self, key: &str) -> Option<&str> {
+        self.plugin_inputs.get(key).map(|edit| edit.text.as_str())
     }
 
     fn manage_available(&self) -> bool {

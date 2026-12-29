@@ -60,7 +60,28 @@ pub struct Submit {
     pub page: NonZeroU16,
     pub button: NonZeroU16,
     #[serde(default)]
-    pub fields: BTreeMap<String, String>,
+    pub fields: BTreeMap<String, FieldText>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct FieldText(String);
+
+impl TryFrom<String> for FieldText {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if value.len() > 16 * 1024 {
+            return Err("An app field exceeds 16 KiB");
+        }
+        Ok(Self(value))
+    }
+}
+
+impl FieldText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +163,8 @@ pub enum Piece {
 pub struct Field {
     pub id: Label,
     pub placeholder: Option<String>,
+    #[serde(default)]
+    pub initial: FieldText,
     #[serde(default)]
     pub multiline: bool,
     #[serde(default)]
