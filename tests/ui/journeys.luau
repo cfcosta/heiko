@@ -138,8 +138,6 @@ t.screen("desktop onboarding recovers from repository and clone failures and ope
 	app:click("Continue")
 	app:assert_route("Inbox { done: false, item: None }")
 	for _, event in app:take_events() do assert(event ~= "RefreshRepos") end
-	app:click("Personal")
-	app:click("More")
 	app:click("Repositories")
 	app:click("Add a repository")
 	app:assert_route("Setup(Repos)")

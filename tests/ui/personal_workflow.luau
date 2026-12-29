@@ -33,8 +33,11 @@ local function switch(m, owner)
 	else
 		ui.click_button(m.app, label)
 	end
-	m.app:assert_route("Inbox { done: false, item: None }")
-	ui.click_button(m.app, "New run")
+	if owner ~= "personal" then
+		m.app:assert_route("Inbox { done: false, item: None }")
+		ui.click_button(m.app, "New run")
+	end
+	t.equal(m.app:active_owner(), "personal")
 	m.owner = owner
 end
 

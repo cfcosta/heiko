@@ -175,7 +175,7 @@ fn capture_run_chrome(state: &RuneShellState) -> Option<RunChromeState<'_>> {
 }
 
 #[test]
-fn recent_sessions_are_limited_after_filtering_by_owner() {
+fn returning_to_personal_work_cannot_open_an_agents_recent_session() {
     use heiko_ui_state::{
         catalog::{Catalog, OwnerCatalog},
         update::HostUpdate,
@@ -215,8 +215,8 @@ fn recent_sessions_are_limited_after_filtering_by_owner() {
     state.select_owner(peer);
     state.navigate_workspace(Route::NewRun);
     let recent = capture_new_run(&state).unwrap().recent_runs;
-    assert_eq!(recent.len(), 6);
-    assert!(recent.iter().all(|row| row.run.starts_with("peer-")));
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].run, "mine");
 
     let click = |state: &mut RuneShellState, kind: &str, run: &str| {
         let _ = crate::shell::luau_root::ui_dispatch::apply(
@@ -224,13 +224,14 @@ fn recent_sessions_are_limited_after_filtering_by_owner() {
             serde_json::json!({"kind":kind,"run":run}),
         );
     };
-    for stale in ["mine", "peer-0", "absent"] {
+    for stale in ["peer-6", "peer-0", "absent"] {
         click(&mut state, "new_run_open_recent_run", stale);
         assert_eq!(state.route(), Route::NewRun);
     }
     click(&mut state, "new_run_open_recent_run", &recent[0].run);
     assert_eq!(state.route(), Route::run_id(recent[0].run.clone()));
 
+    state.select_owner(peer);
     state.navigate_workspace(Route::History);
     click(&mut state, "new_run_open_recent_run", &recent[0].run);
     click(&mut state, "history_open", "mine");

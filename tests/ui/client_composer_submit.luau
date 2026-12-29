@@ -54,7 +54,7 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 	local retry_events = app:take_events()
 	t.equal(count_kind(retry_events, "NewRun"), 1)
 	local retried = assert(first_event(retry_events, "NewRun"))
-	t.equal(retried.owner, "personal")
+	t.equal(retried.owner, nil)
 	t.equal(retried.prompt, "Launch task v2")
 
 	-- Existing run submit emits Say to exact target run.
@@ -73,7 +73,7 @@ t.screen("client_composer_submit_new_run_existing_run_reject_retry_and_idempoten
 	app:assert_layout_clean()
 end)
 
-t.screen("client_composer_submit_interleaved_owners_and_stale_save_ack", function(app)
+t.screen("client_composer_submit_one_personal_draft_and_stale_save_ack", function(app)
 	app:desktop()
 	app:open("new-run")
 
@@ -85,14 +85,12 @@ t.screen("client_composer_submit_interleaved_owners_and_stale_save_ack", functio
 	t.equal(#save_events, 1)
 	local save = assert(save_events[1].PluginAct, "expected PluginAct save")
 
-	-- Switch to docbert and type an independent draft while the save is in flight.
+	-- Starting personal work from any tracker reopens the same draft.
 	click_button(app, "docbert")
+	t.equal(app:active_owner(), fixtures.scope("docbert"))
 	click_button(app, "New run")
-	write_composer(app, "Docbert draft")
-
-	-- Switch back to Personal and append newer text before the older save succeeds.
-	click_button(app, "Personal")
-	click_button(app, "New run")
+	t.equal(app:active_owner(), "personal")
+	t.equal(composer_text(app), "Original draft")
 	write_composer(app, " with newer edit")
 	t.equal(composer_text(app), "Original draft with newer edit")
 
@@ -109,10 +107,6 @@ t.screen("client_composer_submit_interleaved_owners_and_stale_save_ack", functio
 		"stale save success for older draft_version must not clear newer text"
 	)
 
-	-- Docbert's draft also remains untouched.
-	click_button(app, "docbert")
-	click_button(app, "New run")
-	t.equal(composer_text(app), "Docbert draft")
 end)
 
 t.screen("client_composer_submit_command_menu_owns_enter_and_phone_layout", function(app)

@@ -59,12 +59,8 @@ t.screen("client_composer_slash_filter_dismiss_select_width_and_owners", functio
 	click_button(app, "Beta")
 	app:open("client-inbox")
 	click_button(app, "New run")
-	t.equal(composer_text(app), "", "Beta workspace has isolated draft")
-
-	click_button(app, "Alpha")
-	app:open("client-inbox")
-	click_button(app, "New run")
-	t.equal(composer_text(app), "keep café 並行", "Alpha Unicode draft restored after owner switch")
+	t.equal(app:active_owner(), "personal")
+	t.equal(composer_text(app), "keep café 並行", "returning to personal work restores the Unicode draft")
 
 	-- The two local commands consume their own source drafts.
 	app:click("composer-slash-btn")

@@ -65,18 +65,17 @@ for _, screen in ipairs({ "new", "new-run" }) do
 	end)
 end
 
-t.screen("#162 a save that completes after switching workspaces clears only its own draft", function(app)
+t.screen("#162 a save that completes on a different tracker clears the matching personal draft", function(app)
 	app:desktop()
 	app:open("new-run")
 	write(app, "Collect invoice figures")
 	local save = submit(app, composer(app), "personal")
 	app:click("docbert")
-	app:click("New run")
-	write(app, "Docbert's draft")
+	t.equal(app:active_owner(), fixtures.scope("docbert"))
 	finish(app, save)
-	t.equal(composer(app), "Docbert's draft")
-	app:click("Personal")
+	t.equal(app:active_owner(), fixtures.scope("docbert"))
 	app:click("New run")
+	t.equal(app:active_owner(), "personal")
 	t.equal(composer(app), "")
 end)
 

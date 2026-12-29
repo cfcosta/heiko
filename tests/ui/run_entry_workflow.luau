@@ -98,16 +98,24 @@ local function enter(app, phone, via)
 	elseif via == "active" then
 		click_button_with_context(app, "main", "docbert", min_x)
 	else
-		-- Recent runs are scoped to the selected workspace. Both docbert
-		-- and homelab have a run titled "main".
 		select_docbert(app, phone)
+		app:seed_catalog({ owners = fixtures.owners({
+			{ id = "personal", name = "Personal" },
+			{ id = fixtures.scope("docbert"), name = "docbert" },
+		}) })
+		fixtures.seed_waiting(app, "mine-recent", "Personal writing", "Write a note")
 		ui.click_button(app, "New run")
 		app:assert_route("NewRun")
-		t.equal(ui.has_text(app, "Recent runs", min_x), true, "New run lists recent runs")
-		ui.click_button(app, "main", min_x)
+		t.equal(app:active_owner(), "personal")
+		t.equal(ui.has_text(app, "Recent runs", min_x), true, "New run lists recent personal runs")
+		ui.click_button(app, "Personal writing", min_x)
 	end
-	app:assert_route('Run(RunId("docbert-main"))')
-	if not phone then ui.click_button(app, "More") end
+	if via == "recent" then
+		app:assert_route('Run(RunId("mine-recent"))')
+	else
+		app:assert_route('Run(RunId("docbert-main"))')
+		if not phone then ui.click_button(app, "More") end
+	end
 	ui.click_button(app, "New run")
 	app:assert_route("NewRun")
 end

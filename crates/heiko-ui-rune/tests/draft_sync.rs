@@ -2,7 +2,11 @@
 
 use heiko_agent::tool::RunId as AgentRunId;
 use heiko_crdt::dot::ReplicaId;
-use heiko_ui_plugin::{OwnerId, tree::Node};
+use heiko_ui_plugin::{
+    OwnerId,
+    client_surface::{ClientActionHost, ClientSurfaceHost},
+    tree::Node,
+};
 use heiko_ui_rune::{
     plugins::plugin_input_key,
     screen_runner::RuneScreenRunner,
@@ -483,10 +487,8 @@ fn issue_56_inbox_preview_replies_and_draft_keys_use_previewed_run() {
     );
 }
 
-// ── Issue #57: Scope New Run drafts by owner ──
-
 #[test]
-fn new_run_drafts_follow_their_owner_across_replicas() {
+fn personal_work_syncs_without_overwriting_local_agent_inbox_drafts() {
     let catalog = make_catalog(&[
         ("personal", "Workspace A"),
         ("agent-0199b283-f06a-722b-8c75-476700ee0004", "Workspace B"),
@@ -523,12 +525,12 @@ fn new_run_drafts_follow_their_owner_across_replicas() {
     }
     assert_eq!(phone.state().composer_text(), "Alpha draft");
 
-    // Switch desktop to the agent and open New Run -> separate slot `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
-    desktop.state_mut().select_owner(
-        "agent-0199b283-f06a-722b-8c75-476700ee0004"
-            .parse()
-            .unwrap(),
-    );
+    let key = write_agent_inbox(&mut desktop);
+    phone
+        .state_mut()
+        .set_plugin_input(key.clone(), "Phone note".into(), false);
+    send_deltas(&mut desktop, &mut phone, 101);
+    assert_eq!(phone.state().composer_text(), "Alpha draft");
     desktop.state_mut().navigate_workspace(Route::NewRun);
     desktop.invalidate();
     desktop.settle();
@@ -536,39 +538,28 @@ fn new_run_drafts_follow_their_owner_across_replicas() {
 
     assert_eq!(
         desktop.state().with_workspace(|ws| ws.composer_draft_key()),
-        Some("draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004".to_owned())
+        Some("draft.new.personal".into())
     );
-    assert_eq!(desktop.state().composer_text(), "");
-
-    desktop.click("composer-input").expect("focus the agent");
-    type_str(&mut desktop, "Beta draft");
-    let _ = desktop.state_mut().take_workspace_events();
-
-    // Switching back to personal restores Alpha draft.
-    desktop.state_mut().select_owner(OwnerId::Personal);
-    desktop.state_mut().navigate_workspace(Route::NewRun);
-    desktop.invalidate();
-    desktop.settle();
     assert_eq!(desktop.state().composer_text(), "Alpha draft");
 
-    // Submitting in personal clears `draft.new.personal` without affecting `draft.new.agent-0199b283-f06a-722b-8c75-476700ee0004`.
     desktop.click("composer-submit").expect("submit personal");
-    let _ = desktop.state_mut().take_workspace_events();
+    send_deltas(&mut desktop, &mut phone, 102);
     assert_eq!(desktop.state().composer_text(), "");
+    assert_eq!(phone.state().composer_text(), "");
+    assert_eq!(desktop.state().plugin_input_draft(&key), Some("For Beta"));
+    assert_eq!(phone.state().plugin_input_draft(&key), Some("Phone note"));
+}
 
-    desktop.state_mut().select_owner(
-        "agent-0199b283-f06a-722b-8c75-476700ee0004"
-            .parse()
-            .unwrap(),
+fn write_agent_inbox(runner: &mut RuneScreenRunner) -> String {
+    let agent = "0199b283-f06a-722b-8c75-476700ee0004".parse().unwrap();
+    let key = heiko_ui_plugin::agents::inbox_draft_key(agent);
+    runner.state_mut().select_owner(OwnerId::Agent(agent));
+    runner.state_mut().set_plugin_input(
+        key.clone(),
+        "For Beta".to_owned(),
+        false,
     );
-    desktop.state_mut().navigate_workspace(Route::NewRun);
-    desktop.invalidate();
-    desktop.settle();
-    assert_eq!(
-        desktop.state().composer_text(),
-        "Beta draft",
-        "clearing personal draft must not affect the agent draft"
-    );
+    key
 }
 
 // ── Issue #58: Non-secret plugin input drafts sync; secret stays local ──
@@ -1662,14 +1653,12 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
             "personal",
             Route::NewRun,
         );
-
-        desktop.state_mut().select_owner(
-            "agent-0199b283-f06a-722b-8c75-476700ee0004"
-                .parse()
-                .unwrap(),
+        let key = write_agent_inbox(&mut desktop);
+        phone.state_mut().set_plugin_input(
+            key.clone(),
+            "Phone note".into(),
+            false,
         );
-        desktop.state_mut().navigate_workspace(Route::NewRun);
-        desktop.set_composer("other owner");
         send_deltas(&mut desktop, &mut phone, 100);
 
         desktop.state_mut().select_owner(OwnerId::Personal);
@@ -1706,15 +1695,8 @@ fn slash_suggestions_clear_only_the_source_draft_on_both_replicas() {
         assert_eq!(phone.state().composer_text(), "");
         assert_converged(&desktop, &phone);
 
-        for runner in [&mut desktop, &mut phone] {
-            runner.state_mut().select_owner(
-                "agent-0199b283-f06a-722b-8c75-476700ee0004"
-                    .parse()
-                    .unwrap(),
-            );
-            runner.state_mut().navigate_workspace(Route::NewRun);
-            assert_eq!(runner.state().composer_text(), "other owner");
-        }
+        assert_eq!(desktop.state().plugin_input_draft(&key), Some("For Beta"));
+        assert_eq!(phone.state().plugin_input_draft(&key), Some("Phone note"));
     }
 }
 
