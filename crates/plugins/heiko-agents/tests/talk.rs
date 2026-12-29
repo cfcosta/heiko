@@ -603,6 +603,9 @@ fn an_unreadable_inbox_is_left_intact_and_can_be_repaired_while_running() {
         .home
         .path()
         .join(format!("state/agents/{}.json", f.id("triage")));
+    let original = std::fs::read(&path).unwrap();
+    let triggers = f.agent("triage").triggers;
+    assert!(!triggers.is_empty());
     // The registry now opens an inbox when it selects the live definition.
     // Corrupt the file while the host is closed.
     for broken in ["{", r#"{"other":"foreign data"}"#] {
@@ -626,7 +629,10 @@ fn an_unreadable_inbox_is_left_intact_and_can_be_repaired_while_running() {
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
     }
-    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&path, original).unwrap();
+    block_on_io(f.agents.tick());
+    assert_eq!(f.agent("triage").triggers, triggers);
+    assert!(matches!(f.agent("triage").status, Status::Waiting));
     block_on_io(f.agents.notify(f.id("triage"), "Restored")).unwrap();
     assert_eq!(f.agent("triage").notices[0].text, "Restored");
 }

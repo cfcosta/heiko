@@ -102,6 +102,8 @@ pub struct Live {
 pub enum Program {
     #[default]
     None,
+    /// The inbox could not be opened. Retry the selection on a later tick.
+    WaitingForInbox,
     Installed(Live),
     Broken(String),
 }
@@ -200,23 +202,51 @@ impl Registry {
 
     pub async fn restore(&self) {
         for agent in self.0.roster.list() {
-            let slot = self.0.store.slot(agent.id);
-            let _publishing = slot.publishing.lock().await;
-            let read =
-                self.reopen(agent.id).await.unwrap_or_else(|error| Read {
-                    program: Program::Broken(format!("{error:#}")),
-                    versions: vec![],
-                });
-            self.show(agent.id, read);
+            // Failures are exposed to the user through the agent's status.
+            let _ = self.restore_one(agent.id).await;
         }
     }
 
-    async fn reopen(&self, id: AgentId) -> anyhow::Result<Read> {
+    /// An unavailable inbox and an unusable program have different
+    /// recovery paths. Only retry loading code after storage recovers.
+    pub(crate) async fn ready(
+        &self,
+        id: AgentId,
+        read: Read,
+    ) -> anyhow::Result<Read> {
+        match read.program {
+            Program::WaitingForInbox => self.restore_one(id).await,
+            _ => Ok(read),
+        }
+    }
+
+    async fn restore_one(&self, id: AgentId) -> anyhow::Result<Read> {
+        let slot = self.0.store.slot(id);
+        let _publishing = slot.publishing.lock().await;
         let selection = self
             .0
             .store
             .read(id, |kept| kept.definition.clone())
-            .await?;
+            .await
+            .inspect_err(|_| {
+                // Record this under the same lock as a successful activation.
+                self.0.agents.write().expect("not poisoned").insert(
+                    id,
+                    Read {
+                        program: Program::WaitingForInbox,
+                        versions: vec![],
+                    },
+                );
+            })?;
+        let read = self.reopen(selection).await.unwrap_or_else(|error| Read {
+            program: Program::Broken(format!("{error:#}")),
+            versions: vec![],
+        });
+        self.show(id, read.clone());
+        Ok(read)
+    }
+
+    async fn reopen(&self, selection: Selection) -> anyhow::Result<Read> {
         let mut read = Read::default();
         if let Some(active) = selection.history.current() {
             let source = Package::open(self, active).await?;

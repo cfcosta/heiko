@@ -346,6 +346,7 @@ impl Agents {
         read: Read,
         now: i64,
     ) -> anyhow::Result<bool> {
+        let read = self.0.registry.ready(name, read).await?;
         let mut streams = BTreeMap::new();
         let mut resources = BTreeMap::new();
         let mut schedules = BTreeMap::new();
@@ -829,7 +830,10 @@ impl Agents {
             let (kept, inbox_error) =
                 match self.0.store.read(name, Clone::clone).await {
                     Ok(kept) => (kept, None),
-                    Err(e) => (Kept::default(), Some(format!("{e:#}"))),
+                    Err(e) => (
+                        Kept::default(),
+                        Some(format!("Cannot load inbox: {e:#}")),
+                    ),
                 };
             // Names only: the values stay in its store.
             let stored = self.0.env.secrets(name).names().await.unwrap_or_else(
