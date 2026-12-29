@@ -189,7 +189,7 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
         let agents = self
             .upgrade()
             .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?;
-        Ok(Box::new(agents.bind_change(agent, run, ())))
+        Ok(agents.executor(agent, run))
     }
 
     fn supervisor(
@@ -201,7 +201,7 @@ impl heiko_ui_plugin::agents::AgentsControl for WeakAgents {
         let agents = self
             .upgrade()
             .ok_or_else(|| anyhow::anyhow!("heiko is closing"))?;
-        Ok(Box::new(agents.bind_change(agent, run, inbox)))
+        Ok(agents.supervisor(agent, run, inbox))
     }
 
     fn before_checkout_resume<'a>(

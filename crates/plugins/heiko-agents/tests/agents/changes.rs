@@ -44,7 +44,10 @@ fn checkout_results_must_be_durable_before_the_next_turn() {
     let work = checkout("a");
     let resume =
         || block_on_io(control.before_checkout_resume(agent, &work.run));
-    resume().unwrap(); // A regular change has no pending watch.
+    assert!(
+        resume().is_err(),
+        "An unassigned run cannot be resumed as work"
+    );
     block_on_io(control.admit_change(agent, assign(agent, work.clone())))
         .unwrap();
     f.host.conversation.checkouts.lock().unwrap().extend([

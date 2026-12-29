@@ -241,14 +241,14 @@ pub trait AgentsControl: Send + Sync {
     }
 
     /// Under the host's exclusive claim, save any pending checkout
-    /// outcome before another turn can replace it. Read-only hosts
-    /// cannot admit changes and have no such outcomes.
+    /// outcome before another turn can replace it. Only the assigning
+    /// host can prove this run's first input has settled.
     fn before_checkout_resume<'a>(
         &'a self,
         _agent: AgentId,
         _run: &'a heiko_agent::tool::RunId,
     ) -> HostFuture<'a, anyhow::Result<()>> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async { anyhow::bail!("Checkout resumption is unavailable") })
     }
 
     /// An active registration's private workspace. Resolve from the session

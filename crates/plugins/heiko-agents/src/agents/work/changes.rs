@@ -31,7 +31,7 @@ mod machine;
 type Row = (Json<Assignment>, Json<Attempt>);
 
 /// Never expose the table or a general command port to a worker.
-pub(crate) struct Bound<T> {
+struct Bound<T> {
     agents: Agents,
     agent: AgentId,
     run: RunId,
@@ -43,19 +43,22 @@ struct Pending {
     attempt: Attempt,
 }
 
-pub(crate) trait Scope {
+struct Worker;
+struct Inbox(RunId);
+
+trait Scope {
     fn owns(&self, assignment: &Assignment) -> bool;
 }
 
-impl Scope for () {
+impl Scope for Worker {
     fn owns(&self, _: &Assignment) -> bool {
         true
     }
 }
 
-impl Scope for RunId {
+impl Scope for Inbox {
     fn owns(&self, assignment: &Assignment) -> bool {
-        self == &assignment.inbox
+        self.0 == assignment.inbox
     }
 }
 
@@ -82,7 +85,7 @@ impl<T: Scope> Bound<T> {
     /// Repeat the reduction under the write lock. A status read before
     /// a concurrent resume cannot overwrite the saved first outcome.
     async fn advance(&self, input: Input<'_>) -> Result<()> {
-        let mut tx = self.agents.0.work.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.agents.0.work.write().await?;
         let Pending {
             assignment,
             mut attempt,
@@ -122,16 +125,16 @@ impl<T: Scope> Bound<T> {
     }
 }
 
-impl Execute for Bound<()> {
+impl Execute for Bound<Worker> {
     fn submit(&self, report: Submission) -> HostFuture<'_, Result<()>> {
         Box::pin(async move { self.advance(Input::Submit(&report)).await })
     }
 }
 
-impl Supervise for Bound<RunId> {
+impl Supervise for Bound<Inbox> {
     fn inspect(&self) -> HostFuture<'_, Result<Snapshot>> {
         Box::pin(async move {
-            let mut db = self.agents.0.work.0.acquire().await?;
+            let mut db = self.agents.0.work.db.acquire().await?;
             let Pending {
                 assignment,
                 attempt,
@@ -158,7 +161,24 @@ impl Supervise for Bound<RunId> {
 }
 
 impl Agents {
-    pub(crate) fn bind_change<T>(
+    pub(crate) fn executor(
+        &self,
+        agent: AgentId,
+        run: RunId,
+    ) -> Box<dyn Execute> {
+        Box::new(self.bind_change(agent, run, Worker))
+    }
+
+    pub(crate) fn supervisor(
+        &self,
+        agent: AgentId,
+        run: RunId,
+        inbox: RunId,
+    ) -> Box<dyn Supervise> {
+        Box::new(self.bind_change(agent, run, Inbox(inbox)))
+    }
+
+    fn bind_change<T: Scope>(
         &self,
         agent: AgentId,
         run: RunId,
@@ -184,7 +204,7 @@ impl Agents {
             .await
             .count
             .map_err(anyhow::Error::msg)?;
-        let mut tx = self.0.work.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.0.work.write().await?;
         let inserted = sqlx::query(
             "INSERT INTO checkout(run,agent,assignment,attempt,watching)
              VALUES (?,?,?,?,1) ON CONFLICT(run) DO NOTHING",
@@ -197,7 +217,7 @@ impl Agents {
         .await?;
         if inserted.rows_affected() == 0 {
             let old = self
-                .bind_change(agent, work.checkout.run.clone(), ())
+                .bind_change(agent, work.checkout.run.clone(), Worker)
                 .load(&mut tx)
                 .await?;
             ensure!(old.assignment == work, "Checkout assignment changed");
@@ -240,10 +260,10 @@ impl Agents {
             "SELECT assignment FROM checkout WHERE agent=? AND watching=1 ORDER BY rowid"
         )
         .bind(agent.to_string())
-        .fetch_all(&self.0.work.0).await?;
+        .fetch_all(&self.0.work.db).await?;
         for Json(assignment) in pending {
             let work = assignment.checkout;
-            let bound = self.bind_change(agent, work.run.clone(), ());
+            let bound = self.bind_change(agent, work.run.clone(), Worker);
             match chats.checkout_status(agent, &work).await {
                 Ok(CheckoutStatus::Running) => {}
                 Ok(CheckoutStatus::Finished(result)) => {
@@ -265,22 +285,19 @@ impl Agents {
         agent: AgentId,
         run: &RunId,
     ) -> Result<()> {
-        let row: Option<Row> = sqlx::query_as(
-            "SELECT assignment,attempt FROM checkout WHERE agent=? AND run=?",
-        )
-        .bind(agent.to_string())
-        .bind(run.0.as_ref())
-        .fetch_optional(&self.0.work.0)
-        .await?;
-        let Some((Json(work), Json(attempt))) = row else {
-            return Ok(());
+        let bound = self.bind_change(agent, run.clone(), Worker);
+        let Pending {
+            assignment,
+            attempt,
+        } = {
+            let mut db = self.0.work.db.acquire().await?;
+            bound.load(&mut db).await?
         };
-        let bound = self.bind_change(agent, run.clone(), ());
         if attempt.state().watching() {
             let chats =
                 self.0.env.conversations().context("Inbox unavailable")?;
             let CheckoutStatus::Finished(result) =
-                chats.checkout_status(agent, &work.checkout).await?
+                chats.checkout_status(agent, &assignment.checkout).await?
             else {
                 anyhow::bail!("The checkout result is not available yet");
             };
@@ -292,11 +309,11 @@ impl Agents {
     }
 }
 
-impl Bound<()> {
+impl Bound<Worker> {
     /// An uncommitted start has no output. A durable submission is evidence
     /// of a real launch even if its host session has since disappeared.
     async fn absent(&self) -> Result<()> {
-        let mut tx = self.agents.0.work.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.agents.0.work.write().await?;
         let Pending { attempt, .. } = self.load(&mut tx).await?;
         if matches!(attempt.state(), machine::State::Running {}) {
             sqlx::query("DELETE FROM checkout WHERE run=?")

@@ -184,7 +184,7 @@ async fn load(
 
 impl WorkStore {
     async fn order(&self, request: &Request) -> Result<Option<Order>> {
-        load(&mut *self.0.acquire().await?, request).await
+        load(&mut *self.db.acquire().await?, request).await
     }
 
     pub(in crate::agents) async fn handoffs(
@@ -195,7 +195,7 @@ impl WorkStore {
             "SELECT body FROM handoff WHERE sender=? ORDER BY key",
         )
         .bind(sender.to_string())
-        .fetch_all(&self.0)
+        .fetch_all(&self.db)
         .await?;
         Ok(rows
             .into_iter()
@@ -229,7 +229,7 @@ impl WorkStore {
             Job::Issue(state) => *state = next(phase),
             Job::App { phase: state, .. } => *state = next(phase),
         }
-        let mut tx = self.0.begin().await?;
+        let mut tx = self.write().await?;
         let changed = sqlx::query(
             "UPDATE handoff SET body=?, due=?
                 WHERE sender=? AND key=? AND due<=?",
@@ -301,7 +301,7 @@ impl Agents {
         .bind(request.key.as_str())
         .bind(Json(&order))
         .bind(order.due())
-        .execute(&work.0)
+        .execute(&work.db)
         .await?
         .rows_affected();
         if inserted == 0 {
@@ -359,7 +359,7 @@ impl Agents {
         request: Request,
         answer: Answer<Proposal>,
     ) -> Result<()> {
-        let mut tx = self.0.work.0.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.0.work.write().await?;
         let mut order = load(&mut tx, &request)
             .await?
             .filter(|o| o.recipient == actor.id)
@@ -442,7 +442,7 @@ impl Agents {
         let work = &self.0.work;
         let due:Vec<(String,Json<Order>)>=sqlx::query_as(
             "SELECT key,body FROM handoff WHERE sender=? AND due<=? ORDER BY key"
-        ).bind(sender.to_string()).bind(now).fetch_all(&work.0).await?;
+        ).bind(sender.to_string()).bind(now).fetch_all(&work.db).await?;
         for (key, Json(order)) in due {
             let to = order.recipient;
             if self.0.store.read(to, Kept::paused).await? {

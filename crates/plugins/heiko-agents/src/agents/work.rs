@@ -36,7 +36,9 @@ use crate::{
 mod changes;
 mod handoffs;
 
-pub(super) struct WorkStore(SqlitePool);
+pub(super) struct WorkStore {
+    db: SqlitePool,
+}
 
 impl WorkStore {
     pub(super) async fn open(dir: &Path) -> Result<Self> {
@@ -54,7 +56,13 @@ impl WorkStore {
         sqlx::raw_sql(include_str!("work/schema.sql"))
             .execute(&db)
             .await?;
-        Ok(Self(db))
+        Ok(Self { db })
+    }
+
+    /// Serialize a read and its transition even across two host instances.
+    /// The transaction ends before any conversation or tracker call.
+    async fn write(&self) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
+        Ok(self.db.begin_with("BEGIN IMMEDIATE").await?)
     }
 }
 
@@ -207,7 +215,7 @@ impl Kept {
 impl Agents {
     pub(super) async fn deliver_work(&self, agent: AgentId) -> Result<bool> {
         let recipient = agent.to_string();
-        let db = &self.0.work.0;
+        let db = &self.0.work.db;
         let pending: Vec<Pending> = sqlx::query_as(
             "SELECT number,at,notice FROM pending WHERE recipient=? ORDER BY number LIMIT 64"
         ).bind(&recipient).fetch_all(db).await?;
