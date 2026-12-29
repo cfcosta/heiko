@@ -11,16 +11,6 @@ type View = {
 	can_cancel: boolean,
 }
 
-local function step_row(label: string, mark: string, detail: string?): heiko.Piece
-	local items: { heiko.Piece } = {
-		ui.style(ui.text(label), { text = "body", mark = mark }),
-	}
-	if detail ~= nil and #detail > 0 then
-		table.insert(items, kit.caption(detail))
-	end
-	return ui.style(ui.stack(items), { surface = "inset", spacing = "none" })
-end
-
 local function render(data: View, _nav: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
 	local step = data.step
 
@@ -72,18 +62,6 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 		if native then
 			table.insert(body_items, native)
 		end
-		table.insert(
-			body_items,
-			ui.style(
-				ui.stack({
-					kit.caption("Pairing"),
-					step_row("Found heiko", "done", "Waiting for QR code on your local network or VPN"),
-					step_row("Certificate matches the code", "done", "Verified automatically from the scanned code"),
-					step_row("Pairing…", "working", nil),
-				}),
-				{ spacing = "none" }
-			)
-		)
 		table.insert(
 			body_items,
 			ui.style(

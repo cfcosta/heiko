@@ -923,29 +923,6 @@ mod tests {
         assert_eq!(snapshot.synced.runs[0].id.0.as_ref(), "bridge-run");
     }
 
-    fn render_qr_luma(payload: &str, scale: usize) -> (Vec<u8>, usize, usize) {
-        let qr = qrcode::QrCode::new(payload.as_bytes()).expect("encode qr");
-        let modules = qr.width();
-        let colors = qr.to_colors();
-        let quiet = 4;
-        let side = (modules + 2 * quiet) * scale;
-        let mut luma = vec![0xf0u8; side * side];
-        for my in 0..modules {
-            for mx in 0..modules {
-                if colors[my * modules + mx] == qrcode::Color::Dark {
-                    for dy in 0..scale {
-                        for dx in 0..scale {
-                            let x = (mx + quiet) * scale + dx;
-                            let y = (my + quiet) * scale + dy;
-                            luma[y * side + x] = 0x10;
-                        }
-                    }
-                }
-            }
-        }
-        (luma, side, side)
-    }
-
     #[test]
     fn renders_phone_shell_headlessly_with_zero_overflow() {
         let phone = PhoneRuneState::sample();
@@ -999,7 +976,25 @@ mod tests {
 
     #[test]
     fn scans_qr_frame_and_records_pairing_code() {
-        let (luma, width, height) = render_qr_luma(SAMPLE_PAIRING_CODE, 8);
+        // Feed the phone scanner the desktop widget's actual pixels.
+        let mut rt = Runtime::new(
+            (),
+            |_, _| {
+                let qr =
+                    heiko_ui_kit_rune::qr::Matrix::encode(SAMPLE_PAIRING_CODE)
+                        .unwrap();
+                rune::row()
+                    .items_start()
+                    .child(qr.render(180.).unwrap().key("qr"))
+            },
+            (180., 180.),
+            Env::new(true, 1.),
+        );
+        rt.frame(0.);
+        let (width, height, rgba) =
+            rt.capture_subtree_pixels("qr").unwrap().to_rgba().unwrap();
+        let (width, height) = (width as usize, height as usize);
+        let luma: Vec<_> = rgba.chunks_exact(4).map(|pixel| pixel[0]).collect();
         let frame = Frame::new(&luma, width, height, width).expect("frame");
         let mut phone = PhoneRuneState::new("Pixel 9");
         let decoded = phone.scan_frame(frame);

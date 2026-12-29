@@ -1,6 +1,6 @@
 //! Shared flat-printed components built from [`crate::theme`] and [`crate::pieces`].
 
-use rune::{Color, Cursor, El, Shape, canvas, col, el, row, spacer, text};
+use rune::{Color, Cursor, El, col, el, row, spacer, text};
 
 pub use crate::{assets::State, pieces::*};
 use crate::{
@@ -349,63 +349,4 @@ pub fn left_rule_strip(accent_color: Color, body: El, _t: &Theme) -> El {
         .pl(sp(3.5))
         .border_sides([0.0, 0.0, 0.0, 2.0], accent_color)
         .child(body)
-}
-
-/// Quiet zone around a QR code, in modules (ISO/IEC 18004 standard: 4 modules).
-pub const QR_QUIET_MODULES: usize = 4;
-
-/// Encodes `data` into a square QR module matrix `(width, dark_modules)`.
-/// Returns `None` if `data` exceeds QR capacity.
-pub fn qr_matrix(data: &str) -> Option<(usize, Vec<bool>)> {
-    let code = qrcode::QrCode::new(data.as_bytes()).ok()?;
-    let width = code.width();
-    let dark = code
-        .to_colors()
-        .into_iter()
-        .map(|c| c == qrcode::Color::Dark)
-        .collect();
-    Some((width, dark))
-}
-
-/// Renders `data` as a crisp vector QR code using [`qrcode::QrCode`] and Rune [`Shape`].
-///
-/// Includes a 4-module quiet zone on every side. Total rendered size is
-/// `(matrix_width + 8) * module_px` points square. Returns `None` if `data` does not fit
-/// a QR code or `module_px` is not positive and finite.
-pub fn qr_code(data: &str, module_px: f32, fg: Color, bg: Color) -> Option<El> {
-    if !module_px.is_finite() || module_px <= 0.0 {
-        return None;
-    }
-    let (width, dark) = qr_matrix(data)?;
-    let total_modules = width + QR_QUIET_MODULES * 2;
-    let total_px = total_modules as f32 * module_px;
-    let offset = QR_QUIET_MODULES as f32 * module_px;
-
-    let mut shape = Shape::new().rect([0.0, 0.0, total_px, total_px], bg);
-    for (idx, is_dark) in dark.into_iter().enumerate() {
-        if !is_dark {
-            continue;
-        }
-        let x = offset + (idx % width) as f32 * module_px;
-        let y = offset + (idx / width) as f32 * module_px;
-        shape = shape.rect([x, y, module_px, module_px], fg);
-    }
-
-    Some(
-        canvas(shape)
-            .size(total_px, total_px)
-            .fill(bg)
-            .label("QR code"),
-    )
-}
-
-/// [`qr_code`] on a crisp white plate with rounded corners and border so any camera reads it.
-pub fn printed_qr_code(data: &str, module_px: f32, t: &Theme) -> Option<El> {
-    Some(
-        row()
-            .radius(radius::BOX)
-            .border(1.0, t.border_strong)
-            .clip_rounded(radius::BOX)
-            .child(qr_code(data, module_px, Color::BLACK, Color::WHITE)?),
-    )
 }

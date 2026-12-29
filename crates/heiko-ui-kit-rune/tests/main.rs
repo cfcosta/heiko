@@ -16,7 +16,6 @@ use heiko_ui_kit_rune::{
         Hang,
         OutputLook,
         Phrase,
-        QR_QUIET_MODULES,
         SquareLook,
         badge,
         bar,
@@ -38,9 +37,6 @@ use heiko_ui_kit_rune::{
         message_box,
         output_line,
         panel,
-        printed_qr_code,
-        qr_code,
-        qr_matrix,
         refusal_card,
         rule_link,
         side_row,
@@ -55,9 +51,10 @@ use heiko_ui_kit_rune::{
         word,
         workspace_square,
     },
+    qr::Matrix,
     theme::{IconSize, Theme, Type, color, heiko_kit, sp, text_style},
 };
-use rune::{Color, Cx, El, Env, Runtime, col, row, text};
+use rune::{Cx, El, Env, Runtime, col, row, text};
 
 fn probe_rect(presented: [f32; 4]) -> ProbeRect {
     ProbeRect {
@@ -365,28 +362,6 @@ fn headless_feed_sidebar_composer_and_cards_fit_without_overflow() {
     );
 }
 
-#[test]
-fn headless_printed_qr_code_renders_within_bounds() {
-    fn view(_: &(), _: &mut Cx<()>) -> El {
-        let t = Theme::heiko();
-        col()
-            .w(390.0)
-            .h(844.0)
-            .padding(sp(3.0))
-            .gap(sp(3.0))
-            .fill(t.bg)
-            .child(
-                printed_qr_code("https://heiko.local/pair?t=abc123", 3.0, &t)
-                    .expect("valid QR")
-                    .key("qr"),
-            )
-    }
-
-    let rt = mount((), view, (390.0, 844.0));
-
-    assert_within_width(&rt, &["qr"], 390.0);
-}
-
 // ── Hegel property tests ──────────────────────────────────────────────────────
 
 #[hegel::test(test_cases = 200)]
@@ -433,22 +408,21 @@ fn qr_matrix_geometry_is_square_and_matches_rendered_element(tc: TestCase) {
     let module_px: f32 =
         f32::from(tc.draw(gs::integers::<u8>().min_value(1).max_value(8)));
 
-    let (width, dark) = qr_matrix(&payload).expect("short ASCII fits QR");
-    assert!(width >= 21, "QR version 1 is at least 21×21, got {width}");
-    assert_eq!(dark.len(), width * width);
-    assert!(dark.iter().any(|&d| d), "QR must contain dark modules");
-    assert!(dark.iter().any(|&d| !d), "QR must contain light modules");
-
-    let expected_side = (width + QR_QUIET_MODULES * 2) as f32 * module_px;
-    let payload_owned = payload.clone();
+    let qr = Matrix::encode(&payload).expect("short ASCII fits QR");
+    let side = qr.side();
+    assert!(side >= 21 + 8);
+    let inner = 4..side - 4;
+    assert!(
+        qr.dark_modules()
+            .all(|(x, y)| inner.contains(&x) && inner.contains(&y))
+    );
+    let expected_side = side as f32 * module_px;
     let mut rt = Runtime::new(
-        (payload_owned, module_px),
-        |s: &(String, f32), _| {
-            row().items_start().child(
-                qr_code(&s.0, s.1, Color::BLACK, Color::WHITE)
-                    .unwrap()
-                    .key("qr"),
-            )
+        (qr, expected_side),
+        |s: &(Matrix, f32), _| {
+            row()
+                .items_start()
+                .child(s.0.render(s.1).unwrap().key("qr"))
         },
         (expected_side + 16.0, expected_side + 16.0),
         Env::new(true, 1.0),

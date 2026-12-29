@@ -30,6 +30,7 @@ t.screen("client_pairing_flow cancels the scanner before the typed attempt and k
 		app:take_events()
 		click(app, "Scan QR code")
 		owner(app, "Scan")
+		ui.assert_not_text(app, "Certificate matches the code")
 		t.equal(app:take_events(), {{Pair = "Scan"}})
 		click(app, "Enter address instead")
 		owner(app, "Address")

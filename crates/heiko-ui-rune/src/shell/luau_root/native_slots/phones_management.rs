@@ -15,12 +15,12 @@ use heiko_ui_client::bridge::{
 use heiko_ui_data::ticker;
 use heiko_ui_kit_rune::{
     pieces::{self, BtnKind, BtnSize},
+    qr::Matrix,
     theme::{
         Theme,
         Type,
         Weight,
         mono_style,
-        radius,
         size,
         sp,
         text_style,
@@ -36,7 +36,7 @@ use heiko_ui_plugin::phones::{
     ShownCode,
 };
 use heiko_ui_state::route::Route;
-use rune::{El, Shape, canvas_with, col, el, row, text};
+use rune::{El, col, el, row, text};
 
 use crate::{
     shell::luau_root::{
@@ -294,8 +294,12 @@ impl PairingSlot {
                 .gap(sp(2.0))
                 .child(header)
                 .child(
-                    el().key(QR_KEY)
-                        .child(draw_qr(&code.text, QR_SIZE, width, theme)),
+                    Matrix::encode(&code.text)
+                        .and_then(|qr| qr.render(QR_SIZE.min(width)))
+                        .map(|image| image.key(QR_KEY))
+                        .unwrap_or_else(|| {
+                            text("Enter the address and code on your phone.")
+                        }),
                 )
                 .child(details),
         )
@@ -370,63 +374,4 @@ fn draw_kv_row(
                     .shrink(),
             ),
         )
-}
-
-fn finder_module(r: usize, c: usize, tr: usize, tc: usize) -> Option<bool> {
-    if r >= tr && r < tr + 7 && c >= tc && c < tc + 7 {
-        let (dr, dc) = (r - tr, c - tc);
-        let border = dr == 0 || dr == 6 || dc == 0 || dc == 6;
-        let center = (2..=4).contains(&dr) && (2..=4).contains(&dc);
-        Some(border || center)
-    } else {
-        None
-    }
-}
-
-/// Renders a crisp QR-style finder + data matrix box bounded to `available_width`.
-fn draw_qr(
-    payload: &str,
-    requested_size: f32,
-    available_width: f32,
-    theme: &Theme,
-) -> El {
-    let side = requested_size.clamp(48.0, available_width.max(48.0));
-    let modules: usize = 21;
-    let seed = payload.bytes().fold(0xcbf2_9ce4_8422_2325u64, |acc, b| {
-        (acc ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    let (dark, light) = (theme.panel, theme.bright);
-
-    let matrix = canvas_with(move |[w, h], _scale| {
-        let mut shape = Shape::new();
-        let pad = 6.0;
-        let cell = (w.min(h) - pad * 2.0).max(1.0) / modules as f32;
-        let mut bits = seed;
-        for row_i in 0..modules {
-            for col_i in 0..modules {
-                let on = finder_module(row_i, col_i, 0, 0)
-                    .or_else(|| finder_module(row_i, col_i, 0, modules - 7))
-                    .or_else(|| finder_module(row_i, col_i, modules - 7, 0))
-                    .unwrap_or_else(|| {
-                        bits ^= bits << 13;
-                        bits ^= bits >> 7;
-                        bits ^= bits << 17;
-                        (bits & 1) == 1
-                    });
-                if on {
-                    let x = pad + col_i as f32 * cell;
-                    let y = pad + row_i as f32 * cell;
-                    shape = shape.rect([x, y, cell, cell], dark);
-                }
-            }
-        }
-        shape
-    })
-    .size(side, side);
-
-    el().size(side, side)
-        .fill(light)
-        .radius(radius::BOX)
-        .border(size::LINE, theme.border_strong)
-        .child(matrix)
 }

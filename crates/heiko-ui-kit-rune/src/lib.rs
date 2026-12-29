@@ -7,6 +7,7 @@ pub mod assets;
 pub mod components;
 pub mod diff;
 pub mod pieces;
+pub mod qr;
 pub mod theme;
 
 pub use heiko_ui_data::{format, markdown, probe, syntax, ticker};
