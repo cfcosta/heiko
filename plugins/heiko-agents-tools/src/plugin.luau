@@ -380,7 +380,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
                 action = {
                     type = "string",
                     enum = {"wake","notify"},
-                    description = "Use notify for reminders without inference. Default is wake.",
+                    description = "Use notify for a reminder without inference or wake for a model turn.",
                 },
                 note = {
                     type = "string",
@@ -409,7 +409,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 					},
 					description = "With `at`, the days; none is every day.",
 				},
-			}, { "name", "note" }),
+			}, { "name", "note", "action" }),
 			call = function(args)
 				local made = heiko.await(cmd.agents.schedule({ plan = args }))
 				local verb = made.replaced and "Replaced" or "Scheduled"

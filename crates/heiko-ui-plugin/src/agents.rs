@@ -21,7 +21,7 @@ pub use heiko_identity::{
 };
 pub use keys::{KeyEdit, KeyWriter};
 pub use overview::*;
-pub use schedule::{Plan, Scheduled, TimerAction, When};
+pub use schedule::{Plan, Scheduled, Timer, TimerAction, TimerName, When};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -143,7 +143,7 @@ pub enum Command {
     },
     Scheduled {},
     Unschedule {
-        name: String,
+        name: TimerName,
     },
 }
 

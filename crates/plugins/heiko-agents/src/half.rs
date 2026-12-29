@@ -332,9 +332,9 @@ impl Agents {
                 json!({
                     "replaced":made.replaced,
                     "name":s.name,
-                    "action":s.action,
-                    "label":s.when.label(),
-                    "next_local":self.local_time(s.next),
+                    "action":s.timer.action,
+                    "label":s.timer.when.label(),
+                    "next_local":self.local_time(s.timer.next),
                 })
             }
             Command::Scheduled {} => {
@@ -345,12 +345,12 @@ impl Agents {
                     .into_iter()
                     .map(|s| {
                         json!({
-                                "name":s.name,
-                                "action":s.action,
-                        "label":s.when.label(),
-                                "next_local":self.local_time(s.next),
-                                "note":s.note,
-                            })
+                            "name": s.name,
+                            "action": s.timer.action,
+                            "label": s.timer.when.label(),
+                            "next_local": self.local_time(s.timer.next),
+                            "note": s.timer.note,
+                        })
                     })
                     .collect();
                 json!({

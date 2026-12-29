@@ -369,7 +369,7 @@ impl Agent {
         self.triggers
             .iter()
             .filter_map(Trigger::next)
-            .chain(self.scheduled.iter().map(|scheduled| scheduled.next))
+            .chain(self.scheduled.iter().map(|scheduled| scheduled.timer.next))
             .min()
     }
 

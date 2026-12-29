@@ -28,7 +28,6 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Last,
     Notice,
-    Scheduled,
     event::{Batch, Event},
 };
 
@@ -58,7 +57,10 @@ pub struct Kept {
     /// events within the same second never collide across restarts.
     pub event_seq: u64,
     /// What it scheduled for itself from its conversation, by name.
-    pub scheduled: BTreeMap<String, Scheduled>,
+    pub scheduled: BTreeMap<
+        heiko_ui_plugin::agents::TimerName,
+        heiko_ui_plugin::agents::Timer,
+    >,
     /// The id of the chat it talks in, once its first turn made it: each
     /// turn after goes there while it takes messages.
     pub chat: Option<String>,

@@ -398,11 +398,11 @@ type PullAction =
 type Weekday = "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun"
 type TimerAction = "wake" | "notify"
 type SchedulePlan =
-	{ name: string, note: string, action: TimerAction?, at: string, days: { Weekday } }
-	| { name: string, note: string, action: TimerAction?, at: string }
-	| { name: string, note: string, action: TimerAction?, on: string }
-	| { name: string, note: string, action: TimerAction?, every: string }
-	| { name: string, note: string, action: TimerAction?, ["in"]: string }
+	{ name: string, note: string, action: TimerAction, at: string, days: { Weekday } }
+	| { name: string, note: string, action: TimerAction, at: string }
+	| { name: string, note: string, action: TimerAction, on: string }
+	| { name: string, note: string, action: TimerAction, every: string }
+	| { name: string, note: string, action: TimerAction, ["in"]: string }
 
 export type HeikoCmd = {
 	store: CmdStore,

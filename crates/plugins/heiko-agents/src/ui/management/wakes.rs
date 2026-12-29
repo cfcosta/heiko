@@ -75,14 +75,14 @@ pub(super) struct AgentWakesState {
 
 fn scheduled_note(scheduled: &Scheduled) -> String {
     let mut text = String::new();
-    if scheduled.action == TimerAction::Notify {
+    if scheduled.timer.action == TimerAction::Notify {
         text.push_str("Notify · ");
     }
-    if let When::Repeat(cadence) = &scheduled.when {
+    if let When::Repeat(cadence) = &scheduled.timer.when {
         text.push_str(&cadence.label());
         text.push_str(" · ");
     }
-    text.push_str(scheduled.note.as_str());
+    text.push_str(scheduled.timer.note.as_str());
     text
 }
 
@@ -113,10 +113,10 @@ pub(super) fn capture(
     let scheduled = visible_timers(agent, placement)
         .iter()
         .map(|item| AgentScheduledRow {
-            id: item.id,
+            id: item.timer.id,
             agent: agent.id,
-            name: item.name.clone(),
-            repeats: matches!(item.when, When::Repeat(_)),
+            name: item.name.as_str().to_owned(),
+            repeats: matches!(item.timer.when, When::Repeat(_)),
             note: display(&scheduled_note(item), 240),
             cancellation: controls.cancellation(agent.id, item, placement),
         })
@@ -165,7 +165,7 @@ impl Selection {
         Self {
             target: Timer {
                 agent,
-                schedule: timer.id,
+                schedule: timer.timer.id,
             },
             placement,
             revision: canonical_digest(timer),
@@ -268,7 +268,7 @@ impl Controls {
         };
         let Some(item) = visible_timers(live, placement)
             .iter()
-            .find(|item| item.id == target.schedule)
+            .find(|item| item.timer.id == target.schedule)
         else {
             return;
         };
@@ -295,14 +295,14 @@ impl Controls {
     ) -> Option<Cancellation> {
         if let State::Confirming { item: selection } =
             self.confirmation.0.state()
-            && selection.target.schedule == item.id
+            && selection.target.schedule == item.timer.id
             && *selection == Selection::of(agent, item, placement)
         {
             return Some(Cancellation::Confirming);
         }
         let request = self.requests.get(&Target::Timer(Timer {
             agent,
-            schedule: item.id,
+            schedule: item.timer.id,
         }))?;
         if request.pending() {
             return Some(Cancellation::Pending);

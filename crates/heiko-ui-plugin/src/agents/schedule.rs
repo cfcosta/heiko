@@ -6,21 +6,68 @@ use serde::{Deserialize, Serialize};
 use super::{MessageText, ScheduleId};
 
 /// What a due timer does. A notification never creates a model turn.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TimerAction {
-    #[default]
     Wake,
     Notify,
 }
 
-/// Persisted timer, also used by the local UI and the plugin bridge.
+/// A timer cannot shadow the Inbox trigger. Active program names are
+/// checked separately under the publishing lock.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(try_from = "String")]
+pub struct TimerName(String);
+
+impl TimerName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for TimerName {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl TryFrom<String> for TimerName {
+    type Error = &'static str;
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        let name = value.trim();
+        if name == "ask" {
+            return Err("The Inbox already uses ask");
+        }
+        if name.len() <= 40
+            && name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name.bytes().all(|c| {
+                c.is_ascii_lowercase()
+                    || c.is_ascii_digit()
+                    || matches!(c, b'-' | b'_')
+            })
+        {
+            Ok(Self(name.to_owned()))
+        } else {
+            Err(
+                "A timer name starts with a letter and uses up to 40 lowercase letters, digits, dashes or underscores",
+            )
+        }
+    }
+}
+
+/// Named projection for the agent and its UI. Only the map owns a timer's name on disk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scheduled {
+    pub name: TimerName,
+    #[serde(flatten)]
+    pub timer: Timer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Timer {
     pub id: ScheduleId,
-    pub name: String,
     pub note: MessageText,
     pub when: When,
     pub action: TimerAction,
@@ -50,7 +97,7 @@ impl When {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "PlanWire")]
 pub struct Plan {
-    name: String,
+    name: TimerName,
     note: MessageText,
     when: PlanWhen,
     action: TimerAction,
@@ -66,9 +113,8 @@ enum PlanWhen {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlanWire {
-    name: String,
+    name: TimerName,
     note: MessageText,
-    #[serde(default)]
     action: TimerAction,
     #[serde(rename = "in")]
     after: Option<String>,
@@ -82,21 +128,6 @@ impl TryFrom<PlanWire> for Plan {
     type Error = String;
 
     fn try_from(wire: PlanWire) -> Result<Self, Self::Error> {
-        let name = wire.name.trim();
-        let valid = (1..=40).contains(&name.len())
-            && name.starts_with(|c: char| c.is_ascii_lowercase())
-            && name.chars().all(|c| {
-                c.is_ascii_lowercase()
-                    || c.is_ascii_digit()
-                    || c == '-'
-                    || c == '_'
-            });
-        if !valid {
-            return Err(format!(
-                "`{name}` cannot name a schedule: lower-case letters, digits, \
-                 `-` and `_`, starting with a letter, at most 40"
-            ));
-        }
         let when = match (wire.after, wire.on, wire.every, wire.at, wire.days) {
             (Some(after), None, None, None, None) => {
                 PlanWhen::In(after.parse()?)
@@ -123,7 +154,7 @@ impl TryFrom<PlanWire> for Plan {
             }
         };
         Ok(Self {
-            name: name.to_owned(),
+            name: wire.name,
             note: wire.note,
             action: wire.action,
             when,
@@ -133,19 +164,21 @@ impl TryFrom<PlanWire> for Plan {
 
 impl Plan {
     pub fn name(&self) -> &str {
-        &self.name
+        self.name.as_str()
     }
 
     /// Resolve relative and local times only once the host can install the timer.
     pub fn resolve(self, clock: &dyn Clock) -> Result<Scheduled, String> {
         let (when, next) = self.when.resolve(clock, clock.now())?;
         Ok(Scheduled {
-            id: ScheduleId::allocate(),
             name: self.name,
-            note: self.note,
-            action: self.action,
-            when,
-            next,
+            timer: Timer {
+                id: ScheduleId::allocate(),
+                note: self.note,
+                action: self.action,
+                when,
+                next,
+            },
         })
     }
 }

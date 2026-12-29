@@ -1181,7 +1181,7 @@ fn plan(name: &str, when: Value) -> heiko_agents::Plan {
 }
 
 fn try_plan(name: &str, when: Value) -> Result<heiko_agents::Plan, String> {
-    let mut args = json!({ "name": name, "note": format!("{name}, then") });
+    let mut args = json!({ "name": name, "action":"wake", "note": format!("{name}, then") });
     args.as_object_mut()
         .unwrap()
         .extend(when.as_object().unwrap().clone());
@@ -1245,10 +1245,10 @@ fn an_agent_schedules_itself_once_and_hears_its_note() {
     )
     .unwrap();
     assert!(!made.replaced);
-    assert_eq!(made.scheduled.next, MONDAY_EIGHT + 2 * 3600);
+    assert_eq!(made.scheduled.timer.next, MONDAY_EIGHT + 2 * 3600);
     let shown = f.agent().scheduled;
     assert_eq!(shown.len(), 1);
-    assert_eq!(shown[0].name, "check-pr-412");
+    assert_eq!(shown[0].name.as_str(), "check-pr-412");
     assert_eq!(f.agent().next(), Some(MONDAY_EIGHT + 2 * 3600));
 
     f.clock.set(MONDAY_EIGHT + 2 * 3600 - 1);
@@ -1284,8 +1284,11 @@ fn once_on_a_local_date_and_time() {
         plan("tomorrow", json!({ "on": "2026-10-13 09:00" })),
     ))
     .unwrap();
-    assert_eq!(made.scheduled.next, MONDAY_EIGHT + 86_400 + 3600);
-    assert_eq!(f.agents.local_time(made.scheduled.next), "2026-10-13 09:00");
+    assert_eq!(made.scheduled.timer.next, MONDAY_EIGHT + 86_400 + 3600);
+    assert_eq!(
+        f.agents.local_time(made.scheduled.timer.next),
+        "2026-10-13 09:00"
+    );
 }
 
 #[test]
@@ -1301,12 +1304,14 @@ fn what_it_schedules_again_and_again_moves_on_and_catches_up_once() {
         plan("standup", json!({ "at": "09:30", "days": ["Mon", "Wed"] })),
     ))
     .unwrap();
-    let sweep = f.agent().scheduled[0].id;
+    let sweep = f.agent().scheduled[0].timer.id;
     let next = |f: &Fixture| -> Vec<(String, i64)> {
         f.agent()
             .scheduled
             .into_iter()
-            .map(|scheduled| (scheduled.name, scheduled.next))
+            .map(|scheduled| {
+                (scheduled.name.as_str().to_owned(), scheduled.timer.next)
+            })
             .collect()
     };
     assert_eq!(
@@ -1321,7 +1326,7 @@ fn what_it_schedules_again_and_again_moves_on_and_catches_up_once() {
     f.tick();
     assert_eq!(next(&f)[0], ("standup".to_owned(), MONDAY_EIGHT + 5400));
     assert_eq!(next(&f)[1], ("sweep".to_owned(), MONDAY_EIGHT + 7200));
-    assert_eq!(f.agent().scheduled[1].id, sweep);
+    assert_eq!(f.agent().scheduled[1].timer.id, sweep);
 
     // heiko closes until Tuesday noon: each fires once, and moves past now.
     f.clock.set(MONDAY_EIGHT + 86_400 + 4 * 3600);
@@ -1343,12 +1348,12 @@ fn what_it_schedules_again_and_again_moves_on_and_catches_up_once() {
         ]
     );
     let overview = block_on_io(again.overview());
-    assert_eq!(overview.agents[0].scheduled[0].id, sweep);
+    assert_eq!(overview.agents[0].scheduled[0].timer.id, sweep);
     assert_eq!(
         overview.agents[0]
             .scheduled
             .iter()
-            .map(|scheduled| (scheduled.name.as_str(), scheduled.next))
+            .map(|scheduled| (scheduled.name.as_str(), scheduled.timer.next))
             .collect::<Vec<_>>(),
         [
             ("sweep", MONDAY_EIGHT + 86_400 + 5 * 3600),
@@ -1425,7 +1430,7 @@ fn a_schedule_is_kept_from_a_minute_to_a_year_ahead(tc: hegel::TestCase) {
         assert!(f.agent().scheduled.is_empty());
     } else {
         let made = made.unwrap_or_else(|why| panic!("{way} {ahead}: {why}"));
-        assert_eq!(made.scheduled.next, MONDAY_EIGHT + ahead);
+        assert_eq!(made.scheduled.timer.next, MONDAY_EIGHT + ahead);
         assert_eq!(f.agent().scheduled.len(), 1);
     }
 }
@@ -1444,6 +1449,15 @@ fn invalid_plans_fail_before_the_clock_or_registry_are_needed() {
     ] {
         let error = try_plan("x", when).unwrap_err();
         assert!(error.contains(why), "{error}");
+    }
+    for name in ["ask", " ", "0bad"] {
+        assert!(try_plan(name, json!({"in":"1h"})).is_err());
+    }
+    for bad in [
+        json!({"name":"ping","note":"hi","in":"1h"}),
+        json!({"name":"ping","note":"hi","in":"1h","action":"silent"}),
+    ] {
+        assert!(serde_json::from_value::<heiko_agents::Plan>(bad).is_err());
     }
     assert!(try_plan("Bad name", json!({"in":"1h"})).is_err());
     assert!(try_plan("ok", json!({"in":"1h","next":42})).is_err());
@@ -1561,10 +1575,10 @@ fn at_most_a_hundred_and_a_name_again_replaces_it() {
     assert!(again.replaced);
     assert_eq!(f.agent().scheduled.len(), heiko_agents::MAX_SCHEDULED);
     assert_eq!(
-        f.agent()
-            .scheduled
-            .last()
-            .map(|scheduled| (scheduled.name.clone(), scheduled.next)),
+        f.agent().scheduled.last().map(|scheduled| (
+            scheduled.name.as_str().to_owned(),
+            scheduled.timer.next
+        )),
         Some(("s7".to_owned(), MONDAY_EIGHT + 3 * 3600))
     );
 }
@@ -1578,26 +1592,38 @@ fn the_agent_or_the_person_cancels_what_it_scheduled() {
         )
         .unwrap();
     }
-    assert!(block_on_io(f.agents.unschedule(f.id(), "one")).unwrap());
-    assert!(!block_on_io(f.agents.unschedule(f.id(), "one")).unwrap());
+    assert!(
+        block_on_io(
+            f.agents
+                .unschedule(f.id(), &"one".to_owned().try_into().unwrap())
+        )
+        .unwrap()
+    );
+    assert!(
+        !block_on_io(
+            f.agents
+                .unschedule(f.id(), &"one".to_owned().try_into().unwrap())
+        )
+        .unwrap()
+    );
     let cancel = |schedule| {
         block_on_io(
             f.agents
                 .act(AgentAction::Unschedule(schedule).for_agent(f.id())),
         )
     };
-    let stale = f.agent().scheduled[0].id;
+    let stale = f.agent().scheduled[0].timer.id;
     let replacement = block_on_io(
         f.agents
             .schedule(f.id(), plan("two", json!({ "in": "1h" }))),
     )
     .unwrap()
     .scheduled;
-    assert_ne!(replacement.id, stale);
+    assert_ne!(replacement.timer.id, stale);
     assert!(cancel(stale).is_err());
     assert_eq!(f.agent().scheduled, vec![replacement.clone()]);
-    cancel(replacement.id).unwrap();
-    assert!(cancel(replacement.id).is_err());
+    cancel(replacement.timer.id).unwrap();
+    assert!(cancel(replacement.timer.id).is_err());
     f.clock.advance(2 * 3600);
     f.tick();
     assert_eq!(f.agent().queued, 0, "nothing fires once cancelled");
@@ -1943,7 +1969,7 @@ fn the_tools_say_what_was_scheduled_in_local_time() {
         call(
             &f,
             "schedule",
-            json!({ "name": "recheck", "note": "Did #412 merge?", "in": "90m" })
+            json!({ "name": "recheck", "action":"wake", "note": "Did #412 merge?", "in": "90m" })
         )
         .unwrap(),
         "Scheduled `recheck`: once, next 2026-10-12 09:30. It comes as an \
@@ -1953,7 +1979,7 @@ fn the_tools_say_what_was_scheduled_in_local_time() {
         call(
             &f,
             "schedule",
-            json!({ "name": "recheck", "note": "Did #412 merge?", "at": "17:00",
+            json!({ "name": "recheck", "action":"wake", "note": "Did #412 merge?", "at": "17:00",
                     "days": ["Mon", "Fri"] })
         )
         .unwrap(),
@@ -1969,7 +1995,7 @@ fn the_tools_say_what_was_scheduled_in_local_time() {
         call(
             &f,
             "schedule",
-            json!({ "name": "x", "note": "n", "when": "1h" })
+            json!({ "name": "x", "action":"wake", "note": "n", "when": "1h" })
         )
         .is_err(),
         "an argument it does not know"
@@ -2335,7 +2361,7 @@ fn a_reminder_survives_the_chat_and_catches_up_once_without_a_turn() {
     let state = block_on_io(next.overview()).agents.remove(0);
     assert_eq!(state.notices.len(), 1);
     assert_eq!(state.notices[0].text.as_str(), "Stretch");
-    assert_eq!(state.scheduled[0].next, MONDAY_EIGHT + 5 * 900);
+    assert_eq!(state.scheduled[0].timer.next, MONDAY_EIGHT + 5 * 900);
     assert_eq!(state.queued, 0);
     f.clock.advance(840);
     tick_on(&next);

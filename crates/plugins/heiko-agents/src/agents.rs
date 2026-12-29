@@ -768,9 +768,7 @@ impl Agents {
                     .map(|rule| self.present(name, live.edition, &kept, rule))
                     .collect()
             });
-            let mut scheduled: Vec<_> =
-                kept.scheduled.values().cloned().collect();
-            scheduled.sort_by(|a, b| (a.next, &a.name).cmp(&(b.next, &b.name)));
+            let scheduled = kept.timers();
             handoffs.extend(kept.transfers.handoffs(name));
             agents.push(Agent {
                 apps,

@@ -37,14 +37,12 @@ impl Agents {
         // Serialize the live trigger check and timer insertion with activation.
         let slot = self.0.store.slot(agent);
         let _guard = slot.publishing.lock().await;
-        if name == "ask"
-            || self.0.registry.live(agent).is_some_and(|live| {
-                live.declared
-                    .triggers
-                    .iter()
-                    .any(|known| known.name == name)
-            })
-        {
+        if self.0.registry.live(agent).is_some_and(|live| {
+            live.declared
+                .triggers
+                .iter()
+                .any(|known| known.name == name)
+        }) {
             return Err(format!(
                 "`{name}` is a trigger of yours already: name it otherwise"
             ));
@@ -63,7 +61,7 @@ impl Agents {
                 }
                 let replaced = kept
                     .scheduled
-                    .insert(scheduled.name.clone(), scheduled.clone())
+                    .insert(scheduled.name.clone(), scheduled.timer.clone())
                     .is_some();
                 Ok(Made {
                     scheduled,
@@ -80,12 +78,12 @@ impl Agents {
     pub async fn unschedule(
         &self,
         agent: AgentId,
-        name: &str,
+        name: &heiko_ui_plugin::agents::TimerName,
     ) -> anyhow::Result<bool> {
         let gone = self
             .0
             .store
-            .update(agent, |kept| kept.scheduled.remove(name.trim()))
+            .update(agent, |kept| kept.scheduled.remove(name))
             .await?
             .is_some();
         if gone {
@@ -99,13 +97,7 @@ impl Agents {
         &self,
         agent: AgentId,
     ) -> anyhow::Result<Vec<Scheduled>> {
-        let mut scheduled: Vec<Scheduled> = self
-            .0
-            .store
-            .read(agent, |kept| kept.scheduled.values().cloned().collect())
-            .await?;
-        scheduled.sort_by(|a, b| (a.next, &a.name).cmp(&(b.next, &b.name)));
-        Ok(scheduled)
+        self.0.store.read(agent, crate::state::Kept::timers).await
     }
 
     /// What time it is, by the agents' clock.
@@ -121,6 +113,20 @@ impl Agents {
 }
 
 impl crate::state::Kept {
+    pub(super) fn timers(&self) -> Vec<Scheduled> {
+        let mut timers: Vec<_> = self
+            .scheduled
+            .iter()
+            .map(|(name, timer)| Scheduled {
+                name: name.clone(),
+                timer: timer.clone(),
+            })
+            .collect();
+        // Stable sort preserves the map's tie break by name.
+        timers.sort_by_key(|s| s.timer.next);
+        timers
+    }
+
     pub(super) fn due(&self, active: bool, now: i64) -> bool {
         (active
             && self
@@ -193,7 +199,7 @@ impl crate::state::Kept {
                 When::Repeat(cadence) => match cadence.next(clock, at, now) {
                     Ok(next) => Some(next),
                     Err(e) => {
-                        eprintln!("{NAME}: {agent}: {name}: {e}");
+                        eprintln!("{NAME}: {agent}: {}: {e}", name.as_str());
                         self.scheduled.insert(name, timer);
                         continue;
                     }
@@ -208,7 +214,7 @@ impl crate::state::Kept {
                     slot.post(self, now, timer.note.clone());
                 }
                 TimerAction::Wake => self.enqueue(Event {
-                    trigger: name.clone(),
+                    trigger: name.as_str().to_owned(),
                     kind: Kind::Scheduled,
                     // A previous owner of this name may still be queued.
                     id: format!("timer:{}:{at}", timer.id),

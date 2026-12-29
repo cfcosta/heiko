@@ -90,7 +90,7 @@ impl Kept {
         let mut plan = Cursors::default();
         for Declaration { name, kind } in triggers {
             anyhow::ensure!(
-                !self.scheduled.contains_key(name),
+                !self.scheduled.contains_key(name.as_str()),
                 "A timer named `{name}` already exists. Choose another trigger name."
             );
             match kind {

@@ -137,7 +137,7 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
         pending
             .scheduled
             .iter()
-            .all(|s| s.next == MONDAY_EIGHT + 60 + 900)
+            .all(|s| s.timer.next == MONDAY_EIGHT + 60 + 900)
     );
     block_on_io(
         f.agents
@@ -148,7 +148,7 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
     let once = f.agent();
     assert_eq!(once.notices.last().unwrap().text.as_str(), "z-once, then");
     assert_eq!(once.scheduled.len(), 1);
-    assert_eq!(once.scheduled[0].next, MONDAY_EIGHT + 60 + 900);
+    assert_eq!(once.scheduled[0].timer.next, MONDAY_EIGHT + 60 + 900);
 
     block_on_io(
         f.agents
@@ -161,7 +161,7 @@ fn a_full_reminder_inbox_defers_due_timers_without_losing_one_shots() {
         repeat.notices.last().unwrap().text.as_str(),
         "a-repeat, then"
     );
-    assert_eq!(repeat.scheduled[0].next, MONDAY_EIGHT + 60 + 4 * 900);
+    assert_eq!(repeat.scheduled[0].timer.next, MONDAY_EIGHT + 60 + 4 * 900);
     f.clock.advance(870);
     f.tick();
     let again = f.agent();
