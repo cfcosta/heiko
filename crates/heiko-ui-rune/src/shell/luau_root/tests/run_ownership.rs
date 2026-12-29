@@ -172,7 +172,7 @@ fn full_chat_shows_and_sends_the_agents_current_model() {
             NAME.into(),
             json!({"agents":[{
                 "id":id, "name":"Milo", "purpose":"Plan the week",
-                "status":{"state":"waiting"}, "triggers":[], "versions":[],
+                "status":{"state":"waiting"}, "triggers":[],
                 "used_today":0, "grant":{"since":86400,"tokens":0}, "queued":0,
                 "chat":"run-b", "model":"gpt-6-sol", "effort":"high"
             }]})

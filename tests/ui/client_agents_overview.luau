@@ -20,7 +20,6 @@ local function agent_entry(name, purpose, status, chat, used_today, daily_cap)
 				kind = { kind = "schedule", cadence = { cadence = "every", every = "15m" }, next = 1800000000 },
 			},
 		},
-		versions = empty,
 		used_today = used_today,
 		grant = { since = 86400, tokens = 0 },
 		daily_cap = daily_cap,
@@ -29,7 +28,7 @@ local function agent_entry(name, purpose, status, chat, used_today, daily_cap)
 		model = "gpt-6-luna",
 		effort = "low",
 		chat = chat,
-		secrets = { GITHUB_TOKEN = true },
+		secrets = { "GITHUB_TOKEN" },
 		notices = empty,
 		scheduled = empty,
 	}

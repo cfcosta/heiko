@@ -210,7 +210,7 @@ fn agent_delivery_rechecks_owner_and_control_after_a_catalog_change() {
         PluginValue::from_json(json!({ "agents": [{
             "id": agent, "name": "beta", "purpose": "review",
             "status": {"state":"broken", "paused":true, "error":"meter offline"},
-            "triggers": [], "versions": [], "used_today":0, "daily_cap":10,"grant":{"since":0,"tokens":0}, "queued":0
+            "triggers": [], "used_today":0, "daily_cap":10,"grant":{"since":0,"tokens":0}, "queued":0
         }]})),
     );
     state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
@@ -248,7 +248,7 @@ fn phone_snapshot_keeps_submissions_pending_until_their_own_result() {
     let mut snapshot = state.with_workspace(|ws| ws.synced.clone());
     snapshot.catalog.plugin_data.insert(NAME.into(), json!({"agents":[{
         "id":agent,"name":"beta","purpose":"review","status":{"state":"waiting"},
-        "triggers":[],"versions":[],"used_today":0,"grant":{"since":0,"tokens":0},"queued":0,
+        "triggers":[],"used_today":0,"grant":{"since":0,"tokens":0},"queued":0,
         "notices":[
             {"id":repository,"at":1,"kind":"repository","text":"Make local changes?",
              "request":{"repo":"acme/api","listing":{"kind":"unlisted"},"via":null}},

@@ -36,8 +36,7 @@ use crate::{
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kept {
-    /// Selection and a rejected candidate's notification commit together.
-    pub(crate) definition: crate::registry::Selection,
+    pub(crate) definition: crate::registry::History,
     /// Events that have yet to be offered, oldest first.
     pub waiting: Vec<Event>,
     /// Until acknowledged, a delivery always targets the original chat.

@@ -116,7 +116,10 @@ impl WatcherPool {
         self.going.lock().expect("not poisoned").clear();
     }
 
-    pub(super) fn retain_agents(&self, agents: &BTreeMap<AgentId, Arc<Read>>) {
+    pub(super) fn retain_agents(
+        &self,
+        agents: &BTreeMap<AgentId, Arc<Program>>,
+    ) {
         self.going.lock().expect("not poisoned").retain(|name, _| {
             agents
                 .get(name)

@@ -204,7 +204,7 @@ impl Fixture {
             server,
         });
         let agents = Self::agents(home.path(), &host).await;
-        common::register(
+        common::register_with(
             &agents,
             "watch",
             AGENT,
@@ -212,6 +212,7 @@ impl Fixture {
                 window_secs: 0,
                 ..Settings::default()
             },
+            "ci",
         )
         .await;
         Self { home, host, agents }
@@ -345,10 +346,8 @@ async fn a_new_version_without_the_trigger_stops_watching() {
     let f = Fixture::new(server.clone()).await;
     f.watching().await;
     assert_eq!(server.watching.load(Ordering::SeqCst), 1);
-    let version=f.agents.registry().install(f.agents.identity("watch").unwrap().id,        crate::common::program("local heiko = require(\"heiko\")\n\
-             return heiko.agent { triggers = { hourly = { every = \"1h\" } } }\n",
-        )).await.unwrap();
-    assert!(version.active(), "{version:?}");
+    common::publish(&f.agents, f.agents.identity("watch").unwrap().id,
+        common::program(r#"return require("heiko").agent { triggers = { hourly = { every = "1h" } } }"#)).await.unwrap();
     f.until("it stops watching", || async {
         server.watching.load(Ordering::SeqCst) == 0
     })

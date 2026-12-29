@@ -20,7 +20,6 @@ local function agent_entry(name, chat, secrets)
 		purpose = "Manage " .. name,
 		status = { state = "waiting" },
 		triggers = empty,
-		versions = empty,
 		used_today = 0,
 		grant = { since = 86400, tokens = 0 },
 		daily_cap = 1000000,
@@ -108,12 +107,7 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	app:desktop()
 	app:open("client-inbox")
 	app:open("agents")
-	publish_agents(app, {
-		github = true,
-		linear = false,
-	}, {
-		github = true,
-	})
+	publish_agents(app, { "github" }, { "github" })
 	open_triage_chat(app)
 	app:take_events()
 
@@ -153,13 +147,7 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	assert_no_canary(app, CANARY_ADD)
 
 	-- Refresh catalog and verify safe status only.
-	publish_agents(app, {
-		github = true,
-		linear = false,
-		slack = true,
-	}, {
-		github = true,
-	})
+	publish_agents(app, { "github", "slack" }, { "github" })
 	app:assert_text("slack")
 	app:assert_text("Pending")
 	receipt(app, added)
@@ -180,7 +168,7 @@ t.screen("client_agent_keys adds replaces cancels and removes through trusted sl
 	assert_no_canary(app, CANARY_REPLACE)
 
 	-- The catalog does not change when only a value changes.
-	publish_agents(app, { github = true, linear = false, slack = true }, { github = true })
+	publish_agents(app, { "github", "slack" }, { "github" })
 	receipt(app, added)
 	receipt(app, replaced, nil, "another-plugin")
 	app:assert_text("Pending")
@@ -224,11 +212,7 @@ t.screen("client_agent_keys cancels cleanly on navigation and never leaks secret
 	app:desktop()
 	app:open("client-inbox")
 	app:open("agents")
-	publish_agents(app, {
-		github = true,
-	}, {
-		github = true,
-	})
+	publish_agents(app, { "github" }, { "github" })
 	open_triage_chat(app)
 	app:take_events()
 
@@ -254,16 +238,16 @@ t.screen("client_agent_keys invalidates only the key whose state changed", funct
 	app:desktop()
 	app:open("client-inbox")
 	app:open("agents")
-	publish_agents(app, { github = true }, { github = true })
+	publish_agents(app, { "github" }, { "github" })
 	open_triage_chat(app)
 	click_button(app, "Manage keys")
 	app:take_events()
 	click_button(app, "Replace")
 	app:click("agent-keys-value-input")
 	app:type(CANARY_CANCEL)
-	publish_agents(app, { github = true, linear = false }, { github = true })
+	publish_agents(app, { "github", "linear" }, { "github" })
 	app:assert_hittable("agent-keys-value-input")
-	publish_agents(app, { github = false, linear = false }, { github = true })
+	publish_agents(app, { "linear" }, { "github" })
 	ui.assert_not_hittable(app, "agent-keys-value-input", "a stale replacement cannot restore a deleted key")
 	assert_no_canary(app, CANARY_CANCEL)
 	t.equal(#app:take_events(), 0)

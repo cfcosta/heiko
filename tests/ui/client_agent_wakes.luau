@@ -59,7 +59,6 @@ local function agent_entry(name, chat, triggers, scheduled)
 		purpose = "Agent " .. name,
 		status = { state = "waiting" },
 		triggers = triggers,
-		versions = empty,
 		used_today = 0,
 		grant = { since = 86400, tokens = 0 },
 		daily_cap = 1000000,
@@ -67,7 +66,7 @@ local function agent_entry(name, chat, triggers, scheduled)
 		model = "gpt-6-luna",
 		effort = "low",
 		chat = chat,
-		secrets = { API_KEY = true },
+		secrets = { "API_KEY" },
 		notices = empty,
 		scheduled = scheduled,
 	}

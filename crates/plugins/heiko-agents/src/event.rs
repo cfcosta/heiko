@@ -33,9 +33,6 @@ pub enum Kind {
     Poll,
     Mcp,
     Message(Hop),
-    /// A version of its `agent.luau` that did not load or whose tests
-    /// failed: the agent hears so it can fix it.
-    Version,
     /// The person's answer to one of its questions (`ask`).
     Answer(Option<Hop>),
     /// What it scheduled for itself from its conversation came due.
@@ -54,10 +51,7 @@ impl Kind {
             | Self::Poll
             | Self::Mcp
             | Self::Message(_) => true,
-            Self::Version
-            | Self::Answer(_)
-            | Self::Scheduled
-            | Self::Change(_) => false,
+            Self::Answer(_) | Self::Scheduled | Self::Change(_) => false,
         }
     }
 
@@ -68,7 +62,6 @@ impl Kind {
             Kind::Poll => "poll",
             Kind::Mcp => "mcp",
             Kind::Message(_) => "message",
-            Kind::Version => "version",
             Kind::Answer(_) => "answer",
             Kind::Scheduled => "scheduled",
             Kind::Change(_) => "change",

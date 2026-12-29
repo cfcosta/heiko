@@ -17,7 +17,6 @@ pub fn stub_agent(name: &str) -> Agent {
         purpose: String::new(),
         status: Status::Waiting,
         triggers: Vec::new(),
-        versions: Vec::new(),
         used_today: 0,
         grant: heiko_agents::DailyGrant {
             since: 0,
@@ -134,25 +133,60 @@ mod host {
         source: &str,
         settings: Settings,
     ) -> heiko_agents::AgentId {
+        register_with(agents, name, source, settings, "github").await
+    }
+
+    pub async fn register_with(
+        agents: &Agents,
+        name: &str,
+        source: &str,
+        settings: Settings,
+        server: &str,
+    ) -> heiko_agents::AgentId {
         let id = agents
             .roster()
             .create(
                 heiko_agents::AgentName::try_from(name.to_owned()).unwrap(),
                 heiko_agents::Purpose::try_from(format!("Help {name}"))
                     .unwrap(),
-                ["github".into()].into(),
+                [server.into()].into(),
                 settings,
             )
             .await
             .unwrap()
             .id;
-        let version = agents
-            .registry()
-            .install(id, crate::common::program(source))
+        publish(agents, id, crate::common::program(source))
             .await
             .unwrap();
-        assert!(version.active(), "{version:?}");
         id
+    }
+
+    pub async fn publish(
+        agents: &Agents,
+        id: heiko_agents::AgentId,
+        files: heiko_agents::registry::Source,
+    ) -> anyhow::Result<()> {
+        use heiko_ui_plugin::agents::{
+            Actor,
+            AgentsControl,
+            Command,
+            authored::{Command as Program, Edit, ProgramEdit, Workspace},
+        };
+        let client = agents.downgrade();
+        let actor = Actor::direct(id);
+        let current = client
+            .call(actor, Command::Workspace(Workspace::Program(Edit::Read)))
+            .await
+            .map_err(anyhow::Error::msg)?;
+        let base = serde_json::from_value(current["change"]["base"].clone())?;
+        client
+            .call(
+                actor,
+                Command::Program(Program::Publish(ProgramEdit { base, files })),
+            )
+            .await
+            .map_err(anyhow::Error::msg)?;
+        Ok(())
     }
 
     pub struct SimpleHost {

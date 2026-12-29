@@ -202,7 +202,7 @@ fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
         let agent = |id: AgentId, name: &str, notices: serde_json::Value| {
             json!({
                 "id":id, "name":name, "purpose":"review", "status":{"state":"waiting"},
-                "triggers":[], "versions":[], "used_today":0, "grant":{"since":0,"tokens":0},
+                "triggers":[], "used_today":0, "grant":{"since":0,"tokens":0},
                 "queued":0, "notices":notices
             })
         };

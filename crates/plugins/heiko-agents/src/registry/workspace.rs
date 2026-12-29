@@ -383,9 +383,8 @@ impl Registry {
                 let slot = self.0.store.slot(owner);
                 slot.publish(async move {
                     let store = &registry.0.store;
-                    let base = store
-                        .read(owner, |k| k.definition.history.version())
-                        .await?;
+                    let base =
+                        store.read(owner, |k| k.definition.version()).await?;
                     edit(path, owner, (), base, request).await
                 })
                 .await

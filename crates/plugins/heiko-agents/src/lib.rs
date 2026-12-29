@@ -2,7 +2,7 @@
 //! Sessions are opened on demand. The host keeps the roster, packages
 //! and timer state independently of any checkout or chat.
 //!
-//! - [`Overview`], [`Agent`], [`Trigger`], [`Version`]: the agents as
+//! - [`Overview`], [`Agent`], [`Trigger`]: the agents as
 //!   the host last read them, for every interface.
 //! - [`Settings`] holds a model choice, delivery window and token budget.
 //! - [`Act`]: what the interface asks the host.
@@ -39,8 +39,6 @@ pub use heiko_ui_plugin::{
         TimerAction,
         Trigger,
         TriggerKind,
-        Version,
-        VersionState,
         When,
         apps,
         default_model,
@@ -82,8 +80,6 @@ pub use half::AgentsHost;
 #[cfg(feature = "host")]
 pub use heiko_clock as clock;
 use heiko_ui_plugin::agents::authored::{Entry, Program};
-/// One case of an agent's tests, as a Luau plugin's come out.
-pub use heiko_ui_plugin::luau::TestResult;
 use serde::{Deserialize, Serialize};
 pub use ui::AgentsUi;
 

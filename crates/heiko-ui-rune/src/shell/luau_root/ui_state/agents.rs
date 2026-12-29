@@ -13,7 +13,6 @@ use heiko_ui_client::bridge::state::agents::{
     AgentScheduledRow,
     AgentSection,
     AgentTriggerRow,
-    AgentVersionRow,
     AgentWakeChip,
     AgentWakesState,
     AgentsOverviewState,
@@ -31,8 +30,6 @@ use heiko_ui_plugin::{
         Scheduled,
         Status as AgentStatus,
         TimerAction,
-        Version,
-        VersionState,
         When,
         work::CheckoutListing,
     },
@@ -364,26 +361,6 @@ fn sanitize_panel_diagnostic(raw: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| display(trimmed, 240))
 }
 
-fn project_versions(versions: &[Version]) -> Vec<AgentVersionRow> {
-    versions
-        .iter()
-        .take(16)
-        .map(|v| {
-            let state = match v.state {
-                VersionState::Active => "live",
-                VersionState::Rejected { .. } => "failed",
-                VersionState::Previous => "earlier",
-            };
-            AgentVersionRow {
-                summary: display(&v.summary, 160),
-                state,
-                passed_tests: v.tests.iter().filter(|t| t.passed).count(),
-                total_tests: v.tests.len(),
-            }
-        })
-        .collect()
-}
-
 pub(crate) fn panel_agent(ws: &HeadlessWorkspace) -> Option<&Agent> {
     let Route::Run(run_id) = ws.route() else {
         return None;
@@ -398,7 +375,6 @@ pub(crate) fn panel_agent(ws: &HeadlessWorkspace) -> Option<&Agent> {
 fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
     let agent = panel_agent(ws)?;
     let waits = agent.waits_on_you();
-    let versions = project_versions(&agent.versions);
     let sandbox_warning =
         agent.sandbox.as_deref().and_then(sanitize_panel_diagnostic);
     let broken_error = match &agent.status {
@@ -420,7 +396,6 @@ fn capture_agent_panel(ws: &HeadlessWorkspace) -> Option<AgentPanelState> {
         waits,
         allowance: allowance_meter(agent),
         delivery: agent.status.delivery_control(),
-        versions,
         sandbox_warning,
         broken_error,
     })

@@ -136,14 +136,6 @@ pub struct AgentNoticeRow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct AgentVersionRow {
-    pub summary: String,
-    pub state: &'static str,
-    pub passed_tests: usize,
-    pub total_tests: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AgentPanelState {
     pub agent_name: String,
     pub agent: heiko_identity::AgentId,
@@ -155,7 +147,6 @@ pub struct AgentPanelState {
     pub waits: usize,
     pub allowance: AllowanceMeter,
     pub delivery: DeliveryControl,
-    pub versions: Vec<AgentVersionRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sandbox_warning: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

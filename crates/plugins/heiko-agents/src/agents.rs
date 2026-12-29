@@ -40,7 +40,7 @@ use crate::{
     env::{Env, HostEnv},
     event::{Batch, Event, Kind},
     poll,
-    registry::{Live, Read, Registry, Rule},
+    registry::{Live, Program, Registry, Rule},
     roster::Roster,
     state::{Delivery, Kept, Offer, Ready, Store},
 };
@@ -261,7 +261,7 @@ impl Agents {
             .map(|why| format!("Local MCP servers are disabled because {why}"))
     }
 
-    /// Each agent's versions.
+    /// Each agent's active program and apps.
     pub fn registry(&self) -> &Registry {
         &self.0.registry
     }
@@ -315,7 +315,7 @@ impl Agents {
     async fn tick_agent(
         &self,
         name: AgentId,
-        read: Arc<Read>,
+        read: Arc<Program>,
         now: i64,
     ) -> anyhow::Result<bool> {
         let read = self.0.registry.ready(name, read).await?;
@@ -731,7 +731,6 @@ impl Agents {
                 purpose: profile.purpose.as_str().to_owned(),
                 status,
                 triggers,
-                versions: read.versions.clone(),
                 used_today: used,
                 grant: allowance.grant,
                 queued: kept.queued(),

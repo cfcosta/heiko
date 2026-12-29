@@ -69,7 +69,6 @@ fn agent_with(
             purpose: String::new(),
             status,
             triggers: Vec::new(),
-            versions: Vec::new(),
             used_today: 1_000_000,
             grant: heiko_agents::DailyGrant {
                 since: 0,

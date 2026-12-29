@@ -27,35 +27,6 @@ local function agent_entry(name, chat, status, used_today, daily_cap, sandbox)
 		purpose = "Watch pull requests for " .. name,
 		status = status,
 		triggers = empty,
-		versions = {
-			{
-				revision = "a1b2c3d4e5f67890",
-				summary = "Live version newest",
-				tests = {
-					{ file = "agent", name = "t1", passed = true },
-					{ file = "agent", name = "t2", passed = true },
-				},
-				state = "active",
-			},
-			{
-				revision = "deadbeef12345678",
-				summary = "Failed draft",
-				tests = {
-					{ file = "agent", name = "t1", passed = true },
-					{ file = "agent", name = "t2", passed = false },
-				},
-				state = "rejected",
-				error = "syntax error\n" .. DIAGNOSTIC_CANARY,
-			},
-			{
-				revision = "0011223344556677",
-				summary = "Earlier baseline",
-				tests = {
-					{ file = "agent", name = "t1", passed = true },
-				},
-				state = "previous",
-			},
-		},
 		used_today = used_today,
 		grant = { since = 86400, tokens = 0 },
 		daily_cap = daily_cap,
@@ -63,7 +34,7 @@ local function agent_entry(name, chat, status, used_today, daily_cap, sandbox)
 		model = "gpt-6-luna",
 		effort = "low",
 		chat = chat,
-		secrets = { GITHUB_TOKEN = true },
+		secrets = { "GITHUB_TOKEN" },
 		sandbox = sandbox,
 		notices = {
 			{
@@ -98,7 +69,7 @@ end
 
 for _, mode in ipairs({ "desktop", "phone" }) do
 	t.screen(
-		"client_agent_panel " .. mode .. " renders banner, inspector summary, versions, long events, and exact actions",
+		"client_agent_panel " .. mode .. " renders banner, inspector summary, long events, and exact actions",
 		function(app)
 			app[mode](app)
 			app:open("client-inbox")
@@ -189,7 +160,6 @@ for _, mode in ipairs({ "desktop", "phone" }) do
 				app:take_events()
 			end
 			app:assert_layout_clean()
-			t.equal(has_text(app, "Live version newest", nil), true)
 			t.equal(has_text(app, DIAGNOSTIC_CANARY, nil), false)
 			expect_action(
 				"Allow as much again today",

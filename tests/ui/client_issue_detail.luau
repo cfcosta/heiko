@@ -203,7 +203,7 @@ for _, mode in { "desktop", "phone" } do
 		for _, name in { "alpha", "beta" } do
 			table.insert(agents, {
 				id = fixtures.actor(name), name = name, purpose = "Build apps",
-				status = { state = "waiting" }, triggers = empty, versions = empty,
+				status = { state = "waiting" }, triggers = empty,
 				used_today = 0, grant = { since = 86400, tokens = 0 }, queued = 0,
 			})
 		end

@@ -7,16 +7,16 @@ use std::sync::Arc;
 use anyhow::{Context, ensure};
 use heiko_ui_plugin::{
     agents::authored::{Entry, Files},
-    luau::{CompiledPackage, LuauPackages},
+    luau::{CompiledPackage, LuauPackages, TestResult},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
-use super::{Registry, Rejection, TestResult};
+use super::Registry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Revision([u8; 32]);
+pub(crate) struct Revision([u8; 32]);
 
 impl Revision {
     pub(super) fn key(self) -> String {
@@ -82,9 +82,11 @@ impl<E: Entry> Package<Files<E>> {
     pub(super) async fn compile(
         self,
         luau: &dyn LuauPackages,
-    ) -> Result<Package<Arc<dyn CompiledPackage>>, Rejection> {
-        let reject = self.revision().reject();
-        let code = luau.compile(self.stage.into()).await.map_err(reject)?;
+    ) -> anyhow::Result<Package<Arc<dyn CompiledPackage>>> {
+        let code = luau
+            .compile(self.stage.into())
+            .await
+            .map_err(anyhow::Error::msg)?;
         Ok(Package {
             archive: self.archive,
             stage: code,
@@ -92,35 +94,20 @@ impl<E: Entry> Package<Files<E>> {
     }
 }
 
-impl Revision {
-    pub(super) fn reject(self) -> impl Fn(String) -> Rejection + Copy {
-        move |error| Rejection {
-            revision: self,
-            summary: "Rejected package".into(),
-            tests: vec![],
-            error,
-        }
-    }
-}
-
 impl Package<Arc<dyn CompiledPackage>> {
     pub(super) async fn test<D>(
         self,
         declared: D,
-    ) -> Result<Package<Passed<D>>, Rejection> {
+    ) -> anyhow::Result<Package<Passed<D>>> {
         let entry = self.stage.entry();
         let tests = self.stage.run_tests(entry, CancellationToken::new()).await;
-        let failed = tests.iter().filter(|test| !test.passed).count();
-        if failed != 0 {
-            return Err(Rejection {
-                revision: self.revision(),
-                summary: entry.to_owned(),
-                tests,
-                error: match failed {
-                    1 => "1 test fails".into(),
-                    n => format!("{n} tests fail"),
-                },
-            });
+        if let Some(failed) = tests.iter().find(|test| !test.passed) {
+            anyhow::bail!(
+                "tests/{}.luau: {}: {}",
+                failed.file,
+                failed.name,
+                failed.error.as_deref().unwrap_or("test failed")
+            );
         }
         Ok(Package {
             archive: self.archive,

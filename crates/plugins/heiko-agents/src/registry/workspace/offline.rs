@@ -17,7 +17,7 @@ use heiko_ui_plugin::{
 };
 
 use super::{app_ids, modules, optional};
-use crate::registry::{Package, Sandbox, apps::MAX_APPS, rejected};
+use crate::registry::{Package, Sandbox, apps::MAX_APPS};
 
 #[derive(Debug)]
 pub enum WorkspaceTest {
@@ -104,7 +104,6 @@ pub async fn test_workspace(
     let tested = sandbox
         .program(Package::new(program)?)
         .await
-        .map_err(rejected)
         .context(Program::ROOT.entry)?
         .stage;
     let mut results = Vec::with_capacity(apps.len() + 1);

@@ -7,7 +7,6 @@ pub use heiko_ui_client::bridge::state::agents::{Allowance, DailyGrant};
 use serde::{Deserialize, Serialize};
 
 use super::{AgentId, Notice, Scheduled, TimerAction};
-use crate::luau::TestResult;
 
 /// The host plugin's name, for both its halves.
 pub const NAME: &str = "heiko-agents";
@@ -88,44 +87,6 @@ pub struct PollStatus {
     pub error: Option<String>,
 }
 
-/// A tested program revision or a rejected candidate. The diagnostic
-/// exists only for a rejection, even after a newer program takes over.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Version {
-    pub revision: String,
-    pub summary: String,
-    pub tests: Vec<TestResult>,
-    #[serde(flatten)]
-    pub state: VersionState,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
-pub enum VersionState {
-    Active,
-    Previous,
-    Rejected { error: String },
-}
-
-impl Version {
-    pub fn active(&self) -> bool {
-        matches!(self.state, VersionState::Active)
-    }
-
-    pub fn failure(&self) -> Option<&str> {
-        match &self.state {
-            VersionState::Rejected { error } => Some(error),
-            _ => None,
-        }
-    }
-
-    pub fn retire(&mut self) {
-        if self.active() {
-            self.state = VersionState::Previous;
-        }
-    }
-}
-
 /// Where an agent stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -162,8 +123,6 @@ pub struct Agent {
     pub status: Status,
     /// What wakes it, as its live version declares.
     pub triggers: Vec<Trigger>,
-    /// Its latest versions, newest first.
-    pub versions: Vec<Version>,
     /// The tokens it used today: input, output and cached together.
     pub used_today: u64,
     /// The increase allowed on top of the daily cap, since local midnight.

@@ -34,7 +34,6 @@ local function make_catalog(models, default_model, global_settings, person)
 				purpose = "Label PRs",
 				status = { state = "waiting" },
 				triggers = empty,
-				versions = empty,
 				used_today = 0,
 				grant = { since = 86400, tokens = 0 },
 				queued = 0,

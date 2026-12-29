@@ -149,7 +149,7 @@ local function team_catalog(app)
 		plugins = { { name = "heiko-agents", description = "Agents", ui = true } },
 		plugin_data = { ["heiko-agents"] = { agents = { {
 			id = fixtures.actor("beta"), name = "milo", purpose = "Plan the week",
-			status = { state = "waiting" }, triggers = fixtures.empty, versions = fixtures.empty,
+			status = { state = "waiting" }, triggers = fixtures.empty,
 			used_today = 0, grant = { since = 86400, tokens = 0 }, queued = 0,
 		} } } },
 	}))

@@ -35,7 +35,6 @@ use super::{
     Registry,
     Revision,
     package::{Package, Passed},
-    rejected,
 };
 
 // Keep a single agent's catalog bounded even if authored code returns
@@ -215,13 +214,7 @@ impl Trial {
         data: Option<Data>,
         source: Package<Files<Application>>,
     ) -> anyhow::Result<Self> {
-        let package = source
-            .compile(sandbox.luau)
-            .await
-            .map_err(rejected)?
-            .test(())
-            .await
-            .map_err(rejected)?;
+        let package = source.compile(sandbox.luau).await?.test(()).await?;
         let runtime = Runtime::new(sandbox.clock, package.stage.code.as_ref());
         let data = match data {
             Some(data) => data,
@@ -550,8 +543,7 @@ impl Registry {
         Ok(Package::<Files<Application>>::open(self, revision)
             .await?
             .compile(self.sandbox()?.luau)
-            .await
-            .map_err(rejected)?
+            .await?
             .stage)
     }
 

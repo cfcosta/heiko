@@ -1019,38 +1019,6 @@ fn registration_needs_neither_a_checkout_nor_a_model_turn() {
 }
 
 #[test]
-fn a_version_that_fails_is_heard_as_an_event() {
-    let f = Fixture::new();
-    f.tick();
-    // The host tries to install a version that does not load.
-    let home = f._home.path();
-    let failed = block_on_io(
-        f.agents
-            .registry()
-            .install(f.id(), crate::common::program("return heiko.agent {")),
-    )
-    .unwrap();
-    assert!(!failed.active());
-    let reopened = heiko_agents::state::Store::at(home.join("state/agents"));
-    let pending =
-        block_on_io(reopened.read(f.id(), |kept| kept.waiting.clone()))
-            .unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].data["revision"], failed.revision);
-    f.tick();
-    let agent = f.agent();
-    assert_eq!(agent.status, Status::Waiting, "the version before is live");
-    assert_eq!(agent.queued, 1);
-    f.clock.advance(30);
-    f.tick();
-    let turns = f.turns();
-    assert_eq!(turns.len(), 1);
-    let message = Message::parse(&turns[0].input.text).unwrap();
-    assert_eq!(message.events[0].kind, "version");
-    assert_eq!(message.events[0].trigger, "agent.luau");
-}
-
-#[test]
 fn the_person_manages_each_agents_secrets_independently() {
     let f = Fixture::new();
     let names = |f: &Fixture| -> Vec<String> {
@@ -1162,13 +1130,12 @@ return heiko.agent {
         let source = format!(
             "local heiko = require('heiko') return heiko.agent {{ triggers = {{pulls={rule}}} }}"
         );
-        let version = block_on_io(
-            f.agents
-                .registry()
-                .install(f.id(), crate::common::program(&source)),
-        )
+        block_on_io(common::publish(
+            &f.agents,
+            f.id(),
+            common::program(&source),
+        ))
         .unwrap();
-        assert!(version.active(), "{version:?}");
         let changed = f.trigger("pulls");
         assert_eq!(changed.next(), None);
         assert_eq!(changed.error(), None);
@@ -1202,13 +1169,9 @@ fn a_late_poll_cannot_wake_or_advance_a_replacement_program() {
             "every = \"10m\",",
             "every = \"10m\", items = function(pulls) return pulls end,",
         );
-        let version = f
-            .agents
-            .registry()
-            .install(f.id(), crate::common::program(&replacement))
+        common::publish(&f.agents, f.id(), common::program(&replacement))
             .await
             .unwrap();
-        assert!(version.active());
         pause.resume.notify_one();
         f.agents.polls_settled().await;
     });

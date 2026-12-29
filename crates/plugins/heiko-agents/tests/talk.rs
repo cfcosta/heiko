@@ -707,7 +707,6 @@ fn reusing_a_name_does_not_redirect_inbox_messages_timers_or_secrets() {
         assert_eq!(reviewer.queued, 1);
         assert_eq!(reviewer.scheduled.len(), 1);
         assert!(reviewer.chat.is_none());
-        assert!(reviewer.versions.is_empty());
         let reused = view.agent("review").unwrap();
         assert_eq!(reused.id, new.id);
         assert_eq!(reused.queued, 0);

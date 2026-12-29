@@ -6,8 +6,6 @@ local inspector = require("./inspector")
 local overview = require("./agents-overview")
 local ui = heiko.ui
 
-type VersionState = "live" | "failed" | "earlier"
-type Version = { summary: string, state: VersionState, passed_tests: number, total_tests: number }
 export type EventCard = {
 	kind: "events",
 	span: string,
@@ -25,7 +23,6 @@ export type Panel = {
 	waits: number,
 	allowance: overview.AllowanceMeter,
 	delivery: "pause" | "resume",
-	versions: { Version },
 	sandbox_warning: string?,
 	broken_error: string?,
 }
@@ -37,15 +34,6 @@ local function events_count_label(count: number): string
 		return "1 event"
 	end
 	return string.format("%d events", count)
-end
-
-local function version_state_label(state: VersionState): (string, "good" | "bad" | "neutral")
-	if state == "live" then
-		return "Active", "good"
-	elseif state == "failed" then
-		return "Failed", "bad"
-	end
-	return "Previous", "neutral"
 end
 
 local function render_banner(data: Panel, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
@@ -139,36 +127,6 @@ local function render_event_card(card: EventCard): heiko.Piece
 	return kit.stack(items, "small")
 end
 
-local function render_versions(versions: { Version }): heiko.Piece
-	local items: { heiko.Piece } = {
-		kit.heading("Versions"),
-	}
-	for _, version in versions do
-		local label, tone = version_state_label(version.state)
-		local row_lines: { heiko.Piece } = {
-			ui.style(
-				ui.row({
-					kit.caption(label, tone),
-					kit.body(version.summary),
-				}),
-				{ spacing = "small" }
-			),
-		}
-		if version.total_tests > 0 then
-			local test_tone: "good" | "bad" = if version.passed_tests == version.total_tests then "good" else "bad"
-			table.insert(
-				row_lines,
-				ui.style(
-					ui.text(string.format("%d of %d tests", version.passed_tests, version.total_tests)),
-					{ text = "caption", tone = test_tone }
-				)
-			)
-		end
-		table.insert(items, kit.stack(row_lines, "none"))
-	end
-	return kit.stack(items, "small")
-end
-
 export type InspectorSlots = {
 	notices: heiko.Piece?,
 	wakes: heiko.Piece?,
@@ -224,10 +182,6 @@ local function render_inspector(
 
 	if slots ~= nil and slots.keys ~= nil then
 		table.insert(sections, slots.keys)
-	end
-
-	if #data.versions > 0 then
-		table.insert(sections, render_versions(data.versions))
 	end
 
 	if data.sandbox_warning then

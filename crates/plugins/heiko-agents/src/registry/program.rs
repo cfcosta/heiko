@@ -22,16 +22,9 @@ use super::{
     Passed,
     PollSource,
     Program,
-    Read,
     Registry,
-    Rejection,
     Revision,
     Rule,
-    Selection,
-    Version,
-    add_version,
-    failure_event,
-    rejected,
 };
 use crate::Agents;
 
@@ -40,7 +33,7 @@ use crate::Agents;
 #[derive(
     Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize,
 )]
-pub(super) enum History {
+pub(crate) enum History {
     #[default]
     New,
     Installed {
@@ -88,78 +81,15 @@ impl History {
     }
 }
 
-/// One transition produces both the durable selection and the runtime
-/// state. An activation cannot point at a different package on disk.
-pub(super) enum Change {
+enum Change {
     Install(Arc<Live>),
-    Remove {
-        version: Edition,
-        previous: Revision,
-    },
-    Reject(Rejection),
+    Remove,
 }
 
-impl Change {
-    fn select(&self, before: History) -> Selection {
-        let history = match self {
-            Self::Install(live) => {
-                let previous = match before {
-                    History::Installed { code, previous, .. }
-                        if code == live.revision =>
-                    {
-                        previous
-                    }
-                    history => history.current(),
-                };
-                History::Installed {
-                    version: live.edition,
-                    code: live.revision,
-                    previous,
-                }
-            }
-            Self::Remove { version, previous } => History::Removed {
-                version: *version,
-                previous: *previous,
-            },
-            Self::Reject(failure) => {
-                return Selection {
-                    history: before,
-                    rejected: Some(failure.clone()),
-                };
-            }
-        };
-        Selection {
-            history,
-            rejected: None,
-        }
-    }
-
-    pub(super) fn apply(self, read: &mut Read) {
-        let next = match self {
-            Self::Reject(failure) => {
-                if read.live().is_none() {
-                    read.program = Program::Broken(failure.error.clone());
-                }
-                add_version(&mut read.versions, failure.version());
-                return;
-            }
-            Self::Install(live) => Program::Installed(live),
-            Self::Remove { .. } => Program::None,
-        };
-        for old in &mut read.versions {
-            old.retire();
-        }
-        if let Program::Installed(live) = &next {
-            add_version(&mut read.versions, live.version());
-        }
-        read.program = next;
-    }
-}
-
-pub(super) struct Edit {
+struct Edit {
     registry: Registry,
     profile: Identity,
-    before: Selection,
+    before: History,
 }
 
 impl Passed<Declared> {
@@ -194,16 +124,9 @@ impl Passed<Declared> {
 }
 
 impl Edit {
-    pub(super) async fn begin(
-        registry: &Registry,
-        id: AgentId,
-    ) -> anyhow::Result<Self> {
+    async fn begin(registry: &Registry, id: AgentId) -> anyhow::Result<Self> {
         let profile = registry.0.roster.lookup(id).context("Unknown agent")?;
-        let before = registry
-            .0
-            .store
-            .read(id, |kept| kept.definition.clone())
-            .await?;
+        let before = registry.0.store.read(id, |kept| kept.definition).await?;
         Ok(Self {
             registry: registry.clone(),
             profile,
@@ -213,8 +136,6 @@ impl Edit {
 
     /// Finish a started commit even when the author closes the chat.
     async fn commit(self, change: Change) -> anyhow::Result<History> {
-        let after = change.select(self.before.history);
-        let history = after.history;
         let Self {
             registry,
             profile,
@@ -226,14 +147,13 @@ impl Edit {
             // A repeat of the active revision keeps watcher cursors, draft
             // bases and undo history. A missing runtime still needs repair.
             if let Change::Install(candidate) = &change
-                && before.rejected.is_none()
                 && let Some(active) = registry.live(id)
                 && Some(active.edition) == before.active()
                 && active.revision == candidate.revision
             {
-                return Ok(before.history);
+                return Ok(before);
             }
-            registry
+            let ((history, program), _) = registry
                 .0
                 .store
                 .stage(id, |kept| {
@@ -241,29 +161,45 @@ impl Edit {
                         kept.definition == before,
                         "Agent program changed during testing"
                     );
-                    match &change {
-                        Change::Install(live) => kept.configure(
-                            &live.declared.triggers,
-                            registry.0.clock.as_ref(),
-                        )?,
-                        Change::Remove { .. } => {
-                            kept.cursors = Default::default()
+                    let (history, program) = match change {
+                        Change::Install(live) => {
+                            kept.configure(
+                                &live.declared.triggers,
+                                registry.0.clock.as_ref(),
+                            )?;
+                            let previous = match before {
+                                History::Installed {
+                                    code, previous, ..
+                                } if code == live.revision => previous,
+                                _ => before.current(),
+                            };
+                            (
+                                History::Installed {
+                                    version: live.edition,
+                                    code: live.revision,
+                                    previous,
+                                },
+                                Program::Installed(live),
+                            )
                         }
-                        Change::Reject(_) => {}
-                    }
-                    if let Change::Reject(failure) = &change
-                        && before.rejected.as_ref().map(|last| last.revision)
-                            != Some(failure.revision)
-                    {
-                        kept.enqueue(failure_event(
-                            failure,
-                            registry.0.clock.now(),
-                        ));
-                    }
-                    kept.definition = after;
-                    let old = before.history.current();
+                        Change::Remove => {
+                            let previous = before
+                                .current()
+                                .context("No program to revert")?;
+                            kept.cursors = Default::default();
+                            (
+                                History::Removed {
+                                    version: Edition::fresh(),
+                                    previous,
+                                },
+                                Program::None,
+                            )
+                        }
+                    };
+                    kept.definition = history;
+                    let old = before.current();
                     let host = &registry;
-                    Ok(((), async move {
+                    Ok(((history, program), async move {
                         if old != history.current() {
                             host.sync_program(id, old, history.current())
                                 .await?;
@@ -272,43 +208,23 @@ impl Edit {
                     }))
                 })
                 .await?;
-            let mut read = registry
-                .0
-                .agents
-                .read()
-                .expect("not poisoned")
-                .get(&id)
-                .map(|read| read.as_ref().clone())
-                .unwrap_or_default();
-            change.apply(&mut read);
-            registry.show(id, read);
+            registry.show(id, program);
             Ok(history)
         })
         .await
     }
 
-    pub(super) async fn reject(
-        self,
-        failure: Rejection,
-    ) -> anyhow::Result<Version> {
-        let version = failure.version();
-        self.commit(Change::Reject(failure)).await?;
-        Ok(version)
-    }
-
-    pub(super) async fn publish(
+    async fn publish(
         self,
         package: Package<Passed<Declared>>,
-    ) -> anyhow::Result<(History, Version)> {
+    ) -> anyhow::Result<History> {
         package.save(&self.registry).await?;
-        let live = package.agent(Edition::fresh());
-        let version = live.version();
-        let history = self.commit(Change::Install(live)).await?;
-        Ok((history, version))
+        self.commit(Change::Install(package.agent(Edition::fresh())))
+            .await
     }
 
     async fn files(&self) -> anyhow::Result<Value> {
-        let history = self.before.history;
+        let history = self.before;
         let mut view = history.summary();
         view["files"] = if let Some(code) = history.current() {
             json!(
@@ -322,7 +238,7 @@ impl Edit {
         view["servers"] = json!(self.profile.servers);
         let id = self.profile.id;
         let kept = self.registry.0.store.snapshot(id).await?;
-        kept.definition.history.expect(history.version())?;
+        kept.definition.expect(history.version())?;
         let mut polls = std::collections::BTreeMap::new();
         if let Some(live) = self.registry.live(id)
             && Some(live.edition) == self.before.active()
@@ -340,19 +256,13 @@ impl Edit {
         Ok(view)
     }
 
-    /// Check grants only for agent-authored changes. The host checks
-    /// them again on each actual read, including after a restart.
+    /// The host checks the grants again on each actual read.
     async fn prepare(
         &self,
         agents: &Agents,
         package: Package<super::Source>,
     ) -> anyhow::Result<Package<Passed<Declared>>> {
-        let package = self
-            .registry
-            .sandbox()?
-            .program(package)
-            .await
-            .map_err(rejected)?;
+        let package = self.registry.sandbox()?.program(package).await?;
         let mut github = Vec::new();
         for trigger in &package.stage.declared.triggers {
             let allowed = match &trigger.kind {
@@ -404,7 +314,7 @@ impl Edit {
         agents: &Agents,
         version: Edition,
     ) -> anyhow::Result<History> {
-        let history = self.before.history;
+        let history = self.before;
         history.expect(Some(version))?;
         match history {
             History::New => anyhow::bail!("No program to revert"),
@@ -415,15 +325,9 @@ impl Edit {
             | History::Removed { previous: code, .. } => {
                 let source = Package::open(&self.registry, code).await?;
                 let passed = self.prepare(agents, source).await?;
-                self.publish(passed).await.map(|(history, _)| history)
+                self.publish(passed).await
             }
-            History::Installed { code, .. } => {
-                self.commit(Change::Remove {
-                    version: Edition::fresh(),
-                    previous: code,
-                })
-                .await
-            }
+            History::Installed { .. } => self.commit(Change::Remove).await,
         }
     }
 }
@@ -439,7 +343,7 @@ impl Agents {
             Command::Read {} => edit.files().await,
             Command::Test(ProgramEdit { base, files }) => {
                 if base.is_some() {
-                    edit.before.history.expect(base)?;
+                    edit.before.expect(base)?;
                 }
                 let stage =
                     edit.prepare(self, Package::new(files)?).await?.stage;
@@ -448,9 +352,9 @@ impl Agents {
                 Ok(json!({"tests":stage.tests,"triggers":triggers}))
             }
             Command::Publish(ProgramEdit { base, files }) => {
-                edit.before.history.expect(base)?;
+                edit.before.expect(base)?;
                 let package = edit.prepare(self, Package::new(files)?).await?;
-                Ok(edit.publish(package).await?.0.summary())
+                Ok(edit.publish(package).await?.summary())
             }
             Command::Revert { version } => {
                 Ok(edit.revert(self, version).await?.summary())

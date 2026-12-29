@@ -1039,7 +1039,7 @@ mod tests {
             })).collect();
             catalog.plugin_data.insert(NAME.into(), json!({"agents": [{
                 "id": agent, "name": "Milo", "purpose": "Remind me",
-                "status": {"state": "waiting"}, "triggers": [], "versions": [],
+                "status": {"state": "waiting"}, "triggers": [],
                 "used_today": 0, "grant": {"since": 86400, "tokens": 0},
                 "queued": 0, "notices": rows
             }]}).into());
@@ -1282,7 +1282,7 @@ mod tests {
         catalog.owners = Some(OwnerCatalog::new([(agent.scope(), "Milo")]));
         catalog.plugin_data.insert(NAME.into(), json!({"agents": [{
             "id": agent, "name": "Milo", "purpose": "Track inventory",
-            "status": {"state": "waiting"}, "triggers": [], "versions": [],
+            "status": {"state": "waiting"}, "triggers": [],
             "used_today": 0, "grant": {"since": 86400, "tokens": 0}, "queued": 0,
             "apps": [{
                 "installation": "0199b283-f06a-722b-8c75-476700ee0210",

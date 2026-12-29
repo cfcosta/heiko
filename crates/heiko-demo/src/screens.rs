@@ -868,7 +868,6 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
                 }),
                 last: Some(now - 240),
             }],
-            versions: Vec::new(),
             used_today: 42_000,
             grant: heiko_agents::DailyGrant {
                 since: 0,

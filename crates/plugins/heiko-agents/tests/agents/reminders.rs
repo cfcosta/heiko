@@ -69,11 +69,8 @@ return require("heiko").agent { triggers = {
     },
 } }
 "#;
-    let version = block_on_io(
-        f.agents.registry().install(agent, common::program(source)),
-    )
-    .unwrap();
-    assert!(version.active(), "{version:?}");
+    block_on_io(common::publish(&f.agents, agent, common::program(source)))
+        .unwrap();
     let tool = "mcp__github__list_pull_requests";
     let calls = || f.host.called.lock().unwrap().len();
     f.host

@@ -14,7 +14,6 @@ local function publish(app, title, installation, chat, body, extra_page, record,
 		purpose = "Manage sales",
 		status = { state = "waiting" },
 		triggers = f.empty,
-		versions = f.empty,
 		used_today = 0,
 		grant = { since = 86400, tokens = 0 },
 		queued = 0,
@@ -66,7 +65,7 @@ local function publish(app, title, installation, chat, body, extra_page, record,
         }),
         plugin_data = { ["heiko-agents"] = { agents = { agent, {
             id=f.actor("gamma"), name="Atlas", purpose="Engineering", status={state="waiting"},
-            triggers=f.empty, versions=f.empty, used_today=0, grant={since=86400,tokens=0}, queued=0,
+            triggers=f.empty, used_today=0, grant={since=86400,tokens=0}, queued=0,
         } } } },
 	})
 	app:host_update(catalog)

@@ -2007,7 +2007,7 @@ mod tests {
             ));
             let rows: Vec<_> = agents.iter().map(|(id, name)| json!({
                 "id":id, "name":name, "purpose":"Follow up",
-                "status":{"state":"waiting"}, "versions":[],
+                "status":{"state":"waiting"},
                 "triggers":[{"name":"reminder","kind":{
                     "kind":"command","command":"followup","hint":"<customer>"
                 }}],
@@ -2101,7 +2101,7 @@ mod tests {
         let overview: heiko_agents::Overview = serde_json::from_value(json!({
             "agents": [{
                 "id":agent, "name":"milo", "purpose":"Plan the week",
-                "status":{"state":"waiting"}, "versions":[], "triggers":[],
+                "status":{"state":"waiting"}, "triggers":[],
                 "used_today":0, "grant":{"since":0,"tokens":0}, "queued":0
             }]
         }))
@@ -2209,7 +2209,7 @@ mod tests {
             let overview: heiko_agents::Overview =
                 serde_json::from_value(serde_json::json!({"agents":[{
                     "name":"triage","id":owner,"status":{"state":"waiting"},
-                    "purpose":"Review failures","versions":[],"triggers":[],
+                    "purpose":"Review failures","triggers":[],
                     "used_today":0,"daily_cap":1000,"grant":{"since":0,"tokens":0},"queued":0,"notices":inbox
                 }]}))
                 .unwrap();
