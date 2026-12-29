@@ -144,7 +144,7 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 		else nil
 	local apps = team.apps(window, children, "inline")
 	local split = not compact and (preview_view ~= nil or apps ~= nil or #inbox_view.rows > 0)
-	local notices_inbox = if show_pending and notices and #notices.notices > 0
+	local notices_inbox = if show_pending and notices
 		then agents_notices.render(notices, window, nav, children, split)
 		else nil
 	local plugins = if show_pending then children["native/inbox-plugin-rows"] else nil

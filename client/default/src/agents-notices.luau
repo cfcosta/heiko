@@ -8,20 +8,14 @@ type NoticeFields = {
 	agent_name: string,
 	agent: string,
 	notice_id: string,
-	text: string,
-	pending: boolean,
-	error: string?,
+	delivery: { state: "ready" | "pending" } | { state: "failed", error: string },
 }
-type Notice = (NoticeFields & { kind: "note" })
+type Notice = (NoticeFields & { kind: "note", text: string })
 	| (NoticeFields & { kind: "repository", repo: string, clone_required: boolean })
-	| (NoticeFields & { kind: "choices", choices: { string } })
-	| (NoticeFields & { kind: "free_text", can_submit: boolean })
+	| (NoticeFields & { kind: "choices", text: string, choices: { string } })
+	| (NoticeFields & { kind: "free_text", text: string, can_submit: boolean })
 
-export type View = {
-	surface: "overview" | "inbox" | "inspector",
-	waiting_count: number,
-	notices: { Notice },
-}
+export type View = { Notice }
 
 local function answer_slot(agent: string, notice_id: string): string
 	return "native/agent-notice-answer/" .. agent .. "/" .. notice_id
@@ -32,12 +26,13 @@ local function render_notice_controls(
 	compact: boolean,
 	children: heiko.RootChildren
 ): { heiko.Piece }
-	local controls: { heiko.Piece } = {}
-
+	local pending = row.delivery.state == "pending"
+	if pending and row.kind ~= "free_text" then
+		local message = if row.kind == "repository" then "Saving decision…"
+			elseif row.kind == "note" then "Dismissing..." else "Sending answer..."
+		return { kit.caption(message, "info") }
+	end
 	if row.kind == "repository" then
-		if row.pending then
-			return { kit.caption("Saving decision…", "info") }
-		end
 		local function decide(label: string, decision: "allow" | "decline"): heiko.Piece
 			return kit.button(label, {
 				kind = "agents_notices_repository",
@@ -54,26 +49,14 @@ local function render_notice_controls(
 	end
 
 	if row.kind == "note" then
-		if row.pending then
-			table.insert(controls, kit.caption("Dismissing...", "info"))
-		else
-			table.insert(
-				controls,
-				ui.button("Dismiss", {
-					kind = "agents_notices_dismiss",
-					agent = row.agent,
-					notice_id = row.notice_id,
-				}, "agent-notice-dismiss-" .. row.agent .. "-" .. row.notice_id)
-			)
-		end
-		return controls
+		return { ui.button("Dismiss", {
+			kind = "agents_notices_dismiss",
+			agent = row.agent,
+			notice_id = row.notice_id,
+		}, "agent-notice-dismiss-" .. row.agent .. "-" .. row.notice_id) }
 	end
 
 	if row.kind == "choices" then
-		if row.pending then
-			table.insert(controls, kit.caption("Sending answer...", "info"))
-			return controls
-		end
 		local buttons: { heiko.Piece } = {}
 		for idx, choice in row.choices do
 			local btn = ui.button(choice, {
@@ -87,9 +70,7 @@ local function render_notice_controls(
 			end
 			table.insert(buttons, btn)
 		end
-		local group = if compact or #buttons > 3 then ui.stack(buttons) else ui.row(buttons)
-		table.insert(controls, ui.style(group, { spacing = "small" }))
-		return controls
+		return { kit.actions(buttons, compact or #buttons > 3) }
 	end
 
 	-- Free-text question: mount trusted native input slot keyed by (agent, notice_id).
@@ -99,7 +80,7 @@ local function render_notice_controls(
 		table.insert(field_row, slot)
 	end
 
-	if row.pending then
+	if pending then
 		table.insert(field_row, kit.caption("Sending answer...", "info"))
 	elseif row.can_submit then
 		table.insert(
@@ -115,11 +96,7 @@ local function render_notice_controls(
 		)
 	end
 
-	if #field_row > 0 then
-		local group = if compact then ui.stack(field_row) else ui.row(field_row)
-		table.insert(controls, ui.style(group, { spacing = "small" }))
-	end
-	return controls
+	return if #field_row > 0 then { kit.actions(field_row, compact) } else {}
 end
 
 local function render_notice(row: Notice, compact: boolean, children: heiko.RootChildren): heiko.Piece
@@ -145,8 +122,9 @@ local function render_notice(row: Notice, compact: boolean, children: heiko.Root
 		table.insert(body_items, ui.text(row.text))
 	end
 
-	if type(row.error) == "string" and #row.error > 0 then
-		table.insert(body_items, kit.caption(row.error, "bad"))
+	local delivery = row.delivery
+	if delivery.state == "failed" then
+		table.insert(body_items, kit.caption(delivery.error, "bad"))
 	end
 
 	local controls = render_notice_controls(row, compact, children)
@@ -178,22 +156,11 @@ local function render(
 	children: heiko.RootChildren,
 	narrow: boolean?
 ): heiko.Piece
-	if #data.notices == 0 then
-		return ui.stack({})
-	end
-
 	local compact = narrow == true or window.viewport.width < 720
-	local header_items: { heiko.Piece } = {
-		kit.heading("Needs you"),
+	local sections = {
+		kit.row({ kit.heading("Needs you"), ui.badge(tostring(#data), true) }, "small"),
 	}
-	if data.waiting_count > 0 then
-		table.insert(header_items, ui.badge(tostring(data.waiting_count), true))
-	end
-
-	local sections: { heiko.Piece } = {
-		kit.row(header_items, "small"),
-	}
-	for _, row in data.notices do
+	for _, row in data do
 		table.insert(sections, render_notice(row, compact, children))
 	end
 

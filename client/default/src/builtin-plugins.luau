@@ -169,7 +169,7 @@ local function register_routes()
 	end))
 
 	state_route(after_work, "agents-overview", "Agents", "heiko-agents", "agents_overview", nil, function(view, window, ctx, state)
-		local notices_piece = if state.agents_notices ~= nil and #state.agents_notices.notices > 0
+		local notices_piece = if state.agents_notices ~= nil
 			then require("./agents-notices").render(state.agents_notices, window, ctx.navigation, ctx.children)
 			else nil
 		return require("./agents-overview").render(view, window, ctx.navigation, ctx.children, notices_piece)
@@ -231,7 +231,7 @@ local function register_inspector_slots()
 			end
 			local nav: heiko.Navigation = ctx.navigation
 			local children: heiko.RootChildren = ctx.children
-			local notices_piece = if state.agents_notices ~= nil and #state.agents_notices.notices > 0
+			local notices_piece = if state.agents_notices ~= nil
 				then require("./agents-notices").render(state.agents_notices, window, nav, children)
 				else nil
 			local wakes_piece = if state.agent_wakes ~= nil and state.agent_wakes.placement == "inspector_preview"

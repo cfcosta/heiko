@@ -145,7 +145,7 @@ local function apps(window: heiko.Window, children: heiko.RootChildren, slot: "i
     local notices, env = state.agents_notices, state.direnv_contributions
     local occupied = state.inbox_preview ~= nil or (window.viewport.width < 720 and (
         #inbox.rows > 0 or children["native/inbox-plugin-rows"] ~= nil
-        or (notices ~= nil and #notices.notices > 0) or (env ~= nil and #env.inbox_pending > 0)
+        or notices ~= nil or (env ~= nil and #env.inbox_pending > 0)
     ))
     if slot ~= (if occupied then "picker" else "inline") then return nil end
     local compact = occupied or window.viewport.width < 1280

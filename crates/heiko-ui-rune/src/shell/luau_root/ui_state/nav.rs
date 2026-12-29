@@ -480,9 +480,7 @@ fn menu(
     m.heading(Team, "heading-team", "Team");
     let (work, repos) = state.with_workspace(|ws| {
         let mut notices: BTreeMap<_, _> =
-            super::agents::notice_agents(ws, None)
-                .into_iter()
-                .flatten()
+            super::agents::notice_agents(ws, OwnerId::Personal)
                 .map(|agent| {
                     (agent.id.scope(), agent.notices.len().to_string())
                 })

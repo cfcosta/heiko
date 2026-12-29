@@ -111,10 +111,18 @@ pub enum RepositoryDecision {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum NoticeBody {
-    Note,
+    Note { text: String },
     Repository { repo: String, clone_required: bool },
-    Choices { choices: Vec<String> },
-    FreeText { can_submit: bool },
+    Choices { text: String, choices: Vec<String> },
+    FreeText { text: String, can_submit: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum NoticeDelivery {
+    Ready,
+    Pending,
+    Failed { error: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -122,19 +130,9 @@ pub struct AgentNoticeRow {
     pub agent_name: String,
     #[serde(flatten)]
     pub target: NoticeTarget,
-    pub text: String,
     #[serde(flatten)]
     pub body: NoticeBody,
-    pub pending: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct AgentsNoticesState {
-    pub surface: &'static str,
-    pub waiting_count: usize,
-    pub notices: Vec<AgentNoticeRow>,
+    pub delivery: NoticeDelivery,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

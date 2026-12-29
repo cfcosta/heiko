@@ -260,10 +260,7 @@ fn inbox_badges_follow_live_agent_notices_across_issues_and_owner_changes() {
         state.navigate_workspace(Route::inbox());
         let inbox = sent(&state, size);
         assert_eq!(inbox["inbox_list"]["waiting"], baseline + 1);
-        assert_eq!(
-            inbox["agents_notices"]["notices"].as_array().unwrap().len(),
-            1
-        );
+        assert_eq!(inbox["agents_notices"].as_array().unwrap().len(), 1);
         state.select_owner(OwnerId::Personal);
         assert_eq!(
             state.attention_count(),
