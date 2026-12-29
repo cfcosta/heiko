@@ -518,7 +518,11 @@ end
 -- request (ADR 0077).
 function github.pull_status(repo, number)
 	local value = expect("GET", pull_path(repo, number), nil, "read the pull request")
-	if (value.state ~= "open" and value.state ~= "closed") or type(value.merged) ~= "boolean" or type(value.draft) ~= "boolean" then
+	if value.number ~= number
+		or (value.state ~= "open" and value.state ~= "closed")
+		or type(value.merged) ~= "boolean"
+		or type(value.draft) ~= "boolean"
+	then
 		error("Invalid pull request status", 0)
 	end
 	local state = if value.merged then "merged" elseif value.state == "closed" then "closed" elseif value.draft then "draft" else "open"
@@ -553,8 +557,12 @@ end
 -- Fetches an issue from GitHub (`owner/repo#number`) for optional GitHub Issue
 -- linking (ADR 0077).
 function github.fetch_issue(repo, number)
-	local path = "/repos/" .. repo .. "/issues/" .. string.format("%d", item_number(number))
-	local value = expect("GET", path, nil, "read the issue")
+	local item = repo .. "/issues/" .. string.format("%d", item_number(number))
+	local value = expect("GET", "/repos/" .. item, nil, "read the issue")
+	-- GitHub also serves pull requests through the issues endpoint.
+	if value.pull_request ~= nil then
+		error("This number identifies a pull request", 0)
+	end
 	if value.number ~= number or (value.state ~= "open" and value.state ~= "closed") then
 		error("Invalid GitHub issue", 0)
 	end
@@ -563,7 +571,7 @@ function github.fetch_issue(repo, number)
 		title = required(value.title, "issue title"),
 		body = str_field(value, "body", ""),
 		state = value.state,
-		url = required(value.html_url, "issue URL"),
+		url = "https://github.com/" .. item,
 	}
 end
 

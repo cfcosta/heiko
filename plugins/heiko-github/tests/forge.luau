@@ -118,8 +118,8 @@ t.case("publication needs a PR number, a URL and a confirmed merge", function()
 	open({ number = 2 }, "Missing pull request URL")
 	local r, asked = h.authed({
 		["PUT /repos/o/r/pulls/10/merge"] = { json = { merged = false, message = "Head changed" } },
-		["GET /repos/o/r/pulls/10"] = { json = { merged = false, draft = false, head = { sha = "a" } } },
-		["GET /repos/o/r/pulls/11"] = { json = { state = "open", merged = false, draft = false } },
+		["GET /repos/o/r/pulls/10"] = { json = { number = 10, merged = false, draft = false, head = { sha = "a" } } },
+		["GET /repos/o/r/pulls/11"] = { json = { number = 11, state = "open", merged = false, draft = false } },
 	})
 	t.errors(function()
 		r:forge("merge_pull", { repo = "o/r", number = 10, sha = "" })
@@ -323,6 +323,7 @@ t.case("pull_status reports open/draft/merged/closed, reviews, and check standin
 	local r = h.authed({
 		["GET /repos/o/r/pulls/10"] = {
 			json = {
+				number = 10,
 				state = "open",
 				draft = false,
 				merged = false,
@@ -342,6 +343,7 @@ t.case("pull_status reports open/draft/merged/closed, reviews, and check standin
 		},
 		["GET /repos/o/r/pulls/11"] = {
 			json = {
+				number = 11,
 				state = "closed",
 				draft = false,
 				merged = true,
@@ -363,6 +365,24 @@ t.case("pull_status reports open/draft/merged/closed, reviews, and check standin
 		review = "none",
 		checks = "none",
 	})
+end)
+
+t.case("the issue and pull paths cannot return each other's items or another number", function()
+	local r, asked = h.authed({
+		["GET /repos/o/r/issues/3"] = {
+			json = { number = 3, title = "A PR", state = "open", pull_request = { url = "pr" } },
+		},
+		["GET /repos/o/r/pulls/3"] = {
+			json = { number = 4, state = "open", merged = false, draft = false, head = { sha = "other" } },
+		},
+	})
+	t.errors(function()
+		r:forge("fetch_issue", { repo = "o/r", number = 3 })
+	end, "This number identifies a pull request")
+	t.errors(function()
+		r:forge("pull_status", { repo = "o/r", number = 3 })
+	end, "Invalid pull request status")
+	t.equal(#asked, 2)
 end)
 
 t.case("merge_pull and fetch_issue talk to GitHub's REST endpoints", function()
@@ -434,6 +454,7 @@ t.property("pull_status review standing follows latest non-comment verdict per r
 	local r = h.authed({
 		["GET /repos/o/r/pulls/42"] = {
 			json = {
+				number = 42,
 				state = pr_state == "open" and "open" or "closed",
 				draft = draft,
 				merged = pr_state == "merged",
