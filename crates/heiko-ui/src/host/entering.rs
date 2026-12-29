@@ -348,7 +348,9 @@ impl Target {
         self.admitted(host, || ())?;
         let repository = host.repository(repo).await?;
         let workspace = repository.run_workspace(name)?;
-        host.attach_keep_push_commit_hook(run.clone(), &workspace.turns);
+        let revisions = host.revisions.clone();
+        let id = run.clone();
+        workspace.turns.on_commit(move |_| revisions.changed(&id));
         if let Self::Personal(_) = self {
             let commands = match host.launcher_of(repo).await {
                 Some(launcher) => RunCommands::Through(

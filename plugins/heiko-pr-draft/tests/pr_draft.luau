@@ -49,7 +49,6 @@ t.case("pr_draft hook composes expected draft fields", function()
 	t.equal(out.tests, nil)
 	t.equal(out.body, "Added c.txt. 7 passed.\n\n---\nMade with heiko from run `run-1234567890`.")
 	t.equal(out.draft, false)
-	t.equal(out.keep_pushing, true)
 end)
 
 t.case("pr_draft embeds issue id and Closes refs when provided", function()

@@ -92,8 +92,6 @@ pub struct PrDraftOutput {
     pub summary: String,
     #[n(4)]
     pub draft: bool,
-    #[n(5)]
-    pub keep_pushing: bool,
 }
 
 /// Composes pull request drafts.

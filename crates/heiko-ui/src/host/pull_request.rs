@@ -127,6 +127,27 @@ impl CloneTarget {
     }
 }
 
+/// Coalesce checkout changes until the driver can read the latest local head.
+/// A commit can arrive after the turn has finished.
+#[derive(Default)]
+pub(super) struct Revisions {
+    dirty: Mutex<HashSet<RunId>>,
+    ready: tokio::sync::Notify,
+}
+
+impl Revisions {
+    pub(super) fn changed(&self, run: &RunId) {
+        if self.dirty.lock().expect("not poisoned").insert(run.clone()) {
+            self.ready.notify_one();
+        }
+    }
+
+    pub(super) async fn next(&self) -> HashSet<RunId> {
+        self.ready.notified().await;
+        std::mem::take(&mut *self.dirty.lock().expect("not poisoned"))
+    }
+}
+
 impl Host {
     async fn deliver(
         &self,
@@ -157,31 +178,6 @@ impl Host {
         self.pr_poll_fast = fast;
         self.pr_poll_idle = idle;
         self
-    }
-
-    /// Registers a weak/channel-free `on_commit` hook on a chat run's
-    /// workspace so mid-turn `vcs_commit` and post-`RunEnd` `commit_pending`
-    /// trigger coalesced keep-pushing without holding `Arc<Host>` (issue #33).
-    pub(super) fn attach_keep_push_commit_hook(
-        &self,
-        run: RunId,
-        turns: &heiko_ui_plugin::TurnHooks,
-    ) {
-        let dirty = self.keep_push_dirty.clone();
-        let wanted = self.keep_push_wanted.clone();
-        turns.on_commit(move |_| {
-            dirty.lock().expect("not poisoned").insert(run.clone());
-            wanted.notify_one();
-        });
-    }
-
-    /// Enqueues `run` for a coalesced keep-pushing pass (issue #33).
-    pub(super) fn notify_keep_push(&self, run: &RunId) {
-        self.keep_push_dirty
-            .lock()
-            .expect("not poisoned")
-            .insert(run.clone());
-        self.keep_push_wanted.notify_one();
     }
 
     /// Per-run async lock serializing ship, follow-up push, merge, and
@@ -307,13 +303,6 @@ impl Host {
 
     pub(super) fn has_review(&self, run: &RunId) -> bool {
         self.publication(run).is_some()
-    }
-
-    pub fn keeps_pushing(&self, run: &RunId) -> bool {
-        self.publication(run)
-            .as_deref()
-            .and_then(Publication::update_target)
-            .is_some_and(|(pull, _)| pull.proposal.keep_pushing)
     }
 
     pub(super) fn open_pr_count(&self, slot: &Listed) -> u32 {
@@ -451,8 +440,6 @@ impl Host {
                 body: composed.body,
                 summary: composed.summary,
                 draft: composed.draft,
-                keep_pushing: view.owner == OwnerId::Personal
-                    && composed.keep_pushing,
                 commits,
             })
         } else {
@@ -470,8 +457,8 @@ impl Host {
             })
         };
         let review = self.report(run, proposal).await?;
-        // A restored session can be reviewed before its first new commit.
-        self.notify_keep_push(run);
+        // Restored sessions may have no commit event in the current process.
+        self.revisions.changed(run);
         Ok(review)
     }
 
@@ -507,9 +494,8 @@ impl Host {
                     "The reviewed pull request changed. Refresh before updating."
                 );
                 return self
-                    .push_update(run, pull, pending, Some(&revision))
-                    .await?
-                    .ok_or_else(|| anyhow::anyhow!("No new commits to push"));
+                    .push_update(run, pull, pending, &revision, by)
+                    .await;
             }
             (Publication::Pushing(job), Publish::Reconcile(id))
                 if id == job.proposal.id =>
@@ -575,7 +561,6 @@ impl Host {
             title: edits.title,
             body: edits.body,
             draft: edits.draft,
-            keep_pushing: edits.keep_pushing,
             ..plan.clone()
         };
         let target =
@@ -669,54 +654,35 @@ impl Host {
             .map(Some)
     }
 
-    pub async fn push_later_commits(
-        &self,
-        run: &RunId,
-    ) -> anyhow::Result<bool> {
-        let lock = self.shipping_lock(run);
-        let _guard = lock.lock().await;
-        let state = self.publication(run);
-        let Some((pull, pending)) = state
-            .as_deref()
-            .and_then(Publication::update_target)
-            .filter(|(pull, _)| pull.proposal.keep_pushing)
-        else {
-            return Ok(false);
-        };
-        Ok(self.push_update(run, pull, pending, None).await?.is_some())
-    }
-
-    /// The caller holds the shipping lock. A manual update also holds the
-    /// session claim and must match the exact revision the person reviewed.
+    /// Publication holds the session and the shipping lock. Verify both
+    /// sides of the reviewed change before reusing or preparing a push.
     async fn push_update(
         &self,
         run: &RunId,
         pull: &Tracked,
         pending: Option<&Published>,
-        reviewed: Option<&str>,
-    ) -> anyhow::Result<Option<ChangeReview>> {
+        revision: &str,
+        by: Publisher<'_>,
+    ) -> anyhow::Result<ChangeReview> {
         let (slot, source) = self.source_for(run, &pull.proposal.repo).await?;
         let vcs = self.repository(&slot).await?;
-        if let Some(revision) = reviewed {
-            anyhow::ensure!(
-                !revision.is_empty()
-                    && revision != pull.published.source.tip
-                    && vcs.run_head(run).await?.as_deref() == Some(revision)
-                    && !vcs.has_local_edits(run).await?,
-                "The local change differs from the reviewed revision."
-            );
-            let status = source.status(pull).await?;
-            anyhow::ensure!(
-                matches!(status.state, PullState::Open | PullState::Draft)
-                    && status.head_sha == pull.head(),
-                "The pull request changed. Refresh before updating."
-            );
-        }
+        anyhow::ensure!(
+            !revision.is_empty()
+                && revision != pull.published.source.tip
+                && vcs.run_head(run).await?.as_deref() == Some(revision)
+                && !vcs.has_local_edits(run).await?,
+            "The local change differs from the reviewed revision."
+        );
+        let status = source.status(pull).await?;
+        anyhow::ensure!(
+            matches!(status.state, PullState::Open | PullState::Draft)
+                && status.head_sha == pull.head(),
+            "The pull request changed. Refresh before updating."
+        );
         // A retry uses the checkpointed object. Only a fresh review of a
         // different revision can supersede it on the same remote head.
-        let pending = pending.filter(|next| {
-            reviewed.is_none_or(|revision| revision == next.source.tip)
-        });
+        let pending = pending.filter(|next| revision == next.source.tip);
+
         let mut pull = pull.clone();
         let target = if let Some(target) = pending {
             target.clone()
@@ -726,13 +692,11 @@ impl Host {
                     if pull.push_error.take().is_some() {
                         self.report(run, Publication::Tracked(pull)).await?;
                     }
-                    return Ok(None);
+                    anyhow::bail!("No new commits to push");
                 }
                 Ok(Some(target)) => {
                     anyhow::ensure!(
-                        reviewed.is_none_or(
-                            |revision| revision == target.source.tip
-                        ),
+                        revision == target.source.tip,
                         "The local revision changed during replay."
                     );
                     self.checkpoint(
@@ -753,9 +717,7 @@ impl Host {
             }
         };
         let push = target.push.clone();
-        if let Err(error) = self
-            .deliver(Publisher::Person, vcs.as_ref(), &source, push)
-            .await
+        if let Err(error) = self.deliver(by, vcs.as_ref(), &source, push).await
         {
             pull.push_error = Some(format!("{error:#}"));
             self.report(
@@ -771,7 +733,7 @@ impl Host {
         pull.advance(target);
         let view = self.report(run, Publication::Tracked(pull)).await?;
         self.run_table().entry(run).pr_watch_wake.notify_one();
-        Ok(Some(view))
+        Ok(view)
     }
 
     pub async fn refresh_review(

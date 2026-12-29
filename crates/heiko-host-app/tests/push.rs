@@ -149,7 +149,6 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
         panic!("expected draft")
     };
     edits.draft = false;
-    edits.keep_pushing = true;
     edits.reviewers = vec!["reviewer1".into()];
     let shipped = host
         .block_on(host.publish(&run.id, Publish::Open(edits)))
@@ -166,12 +165,10 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     let web_review = host.block_on(host.prepare_review(&web.id)).unwrap();
     let web_draft = web_review.proposal().unwrap();
     assert_eq!(web_draft.repo.as_str(), "cfcosta/web");
-    assert!(web_draft.keep_pushing, "personal keeps the draft default");
     let Some(Publish::Open(mut edits)) = web_review.publish() else {
         panic!("expected draft")
     };
     edits.draft = false;
-    edits.keep_pushing = false;
     host.block_on(host.publish(&web.id, Publish::Open(edits)))
         .unwrap();
     let web_head = bare_branch(&web_bare, &web_draft.branch);
@@ -188,10 +185,16 @@ fn one_issue_and_one_change_are_independent_of_a_second_open_pr() {
     assert_eq!(issue_in_review.column, "in_review");
     assert_eq!(issue_in_review.prs.len(), 1);
 
-    // Run stays resumable (`In review`)! Follow-up turn pushes to api's PR branch.
+    // A follow-up commit stays local until this revision is published.
     assert_eq!(host.block_on(host.ending_of(&run.id)).unwrap(), None);
     go_on(&host, &mut events, &run.id, "add token refresh");
-    assert!(host.block_on(host.push_later_commits(&run.id)).unwrap());
+    assert_eq!(
+        bare_branch(&api_bare, &draft.branch),
+        shipped.pull().unwrap().head
+    );
+    let revision = host.block_on(host.revision(&run.id)).unwrap().unwrap();
+    let update = host.review(&run.id).unwrap().update(&revision).unwrap();
+    host.block_on(host.publish(&run.id, update)).unwrap();
     let api_pr_head = bare_branch(&api_bare, &draft.branch);
     assert!(bare_has(&api_bare, &api_pr_head, "refresh.rs"));
 

@@ -49,7 +49,6 @@ fn draft() -> Proposal {
         title: "Honor Retry-After".into(),
         body: BODY.into(),
         draft: true,
-        keep_pushing: true,
         revision: "rev-api".into(),
         summary: "".into(),
         commits: vec![],
@@ -114,7 +113,7 @@ fn the_visible_draft_is_sent_once_and_a_retry_cannot_change_it() {
     assert_eq!(submission.id, proposal.id);
     assert_eq!(submission.title, proposal.title);
     assert_eq!(submission.body, shown);
-    assert!(submission.draft && submission.keep_pushing);
+    assert!(submission.draft);
     assert!(has_live_text(&runner, "Opening"));
     assert!(button_by_label(&runner, "Open pull request").is_none());
     assert!(!has_key(&runner, "pr-body"));
@@ -147,63 +146,15 @@ fn replacement_on_the_same_revision_drops_unsent_edits() {
     let mut runner = screen(first.clone());
     runner.click("pr-title").unwrap();
     type_str(&mut runner, "edited");
-    click_label(&mut runner, "Turn off auto-push");
     apply_update(&mut runner, &review(ChangeReview::Draft(first)), 2);
     assert!(text_of(&runner, "pr-title").unwrap().contains("edited"));
-    assert!(button_by_label(&runner, "Turn on auto-push").is_some());
     let second = draft();
     apply_update(&mut runner, &review(ChangeReview::Draft(second.clone())), 3);
     assert_eq!(text_of(&runner, "pr-title").unwrap(), second.title);
-    assert!(button_by_label(&runner, "Turn off auto-push").is_some());
     click_label(&mut runner, "Open pull request");
     assert!(
-        matches!(creates(&mut runner).as_slice(),[WorkspaceEvent::Command(HostCommand::Publish{request:Publish::Open(sub),..})] if sub.id==second.id && sub.title==second.title && sub.keep_pushing)
+        matches!(creates(&mut runner).as_slice(),[WorkspaceEvent::Command(HostCommand::Publish{request:Publish::Open(sub),..})] if sub.id==second.id && sub.title==second.title)
     );
-}
-
-#[test]
-fn auto_push_is_a_local_choice_until_opening_the_visible_draft() {
-    for start in [true, false] {
-        let mut proposal = draft();
-        proposal.keep_pushing = start;
-        let mut runner = screen(proposal.clone());
-        if !start {
-            runner.resize(390., 844.);
-        }
-        let (before, after) = if start {
-            ("Turn off auto-push", "Turn on auto-push")
-        } else {
-            ("Turn on auto-push", "Turn off auto-push")
-        };
-        click_label(&mut runner, before);
-        assert!(creates(&mut runner).is_empty());
-        assert!(has_text_substr(
-            &runner,
-            if start {
-                "Later commits stay local"
-            } else {
-                "Later commits push automatically"
-            }
-        ));
-        runner.click("pr-body").unwrap();
-        type_str(&mut runner, " Details.");
-        assert!(button_by_label(&runner, after).is_some());
-        click_label(&mut runner, "Open pull request");
-        let sent = creates(&mut runner);
-        let [
-            WorkspaceEvent::Command(HostCommand::Publish {
-                request: Publish::Open(submission),
-                ..
-            }),
-        ] = sent.as_slice()
-        else {
-            panic!("{sent:?}")
-        };
-        assert_eq!(submission.id, proposal.id);
-        assert_eq!(submission.keep_pushing, !start);
-        assert!(submission.body.contains("Details."));
-        assert!(!has_key(&runner, "ship-auto-push"));
-    }
 }
 
 fn click_before_redraw(
@@ -222,7 +173,6 @@ fn click_before_redraw(
 #[test]
 fn push_update_requires_the_reviewed_head_and_local_revision() {
     let mut proposal = draft();
-    proposal.keep_pushing = false;
     proposal
         .commits
         .push(heiko_ui_state::pull_request::PrCommit {

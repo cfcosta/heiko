@@ -173,7 +173,6 @@ struct Screen<'a> {
 #[derive(serde::Serialize)]
 enum Action {
     Prepare,
-    SetAutomaticPush(bool),
     Publish(Publish),
     Merge(MergeTarget),
 }
@@ -187,14 +186,6 @@ impl Action {
                     Stage::FollowUp => "Prepare follow-up",
                     Stage::Draft | Stage::Outdated => "Rewrite draft",
                     _ => "Prepare review",
-                },
-            ),
-            Self::SetAutomaticPush(enabled) => (
-                "ship-auto-push",
-                if *enabled {
-                    "Turn on auto-push"
-                } else {
-                    "Turn off auto-push"
                 },
             ),
             Self::Publish(Publish::Open(_)) => {
@@ -226,16 +217,6 @@ impl Action {
 
     fn apply(self, state: &mut RuneShellState, run: RunId) {
         let (request, command) = match self {
-            Self::SetAutomaticPush(enabled) => {
-                if let Some((key, original)) = editable(state) {
-                    state
-                        .pr_inputs
-                        .entry(key)
-                        .or_insert(original)
-                        .keep_pushing = enabled;
-                }
-                return;
-            }
             Self::Prepare => (
                 ShipRequest::Writing,
                 HostCommand::PrepareReview { run: run.clone() },
@@ -340,11 +321,7 @@ impl<'a> Screen<'a> {
                         {
                             submission.title.clone_from(&input.title.text);
                             submission.body.clone_from(&input.body.text);
-                            submission.keep_pushing = input.keep_pushing;
                         }
-                        actions.push(Action::SetAutomaticPush(
-                            !submission.keep_pushing,
-                        ));
                         if submission.title.trim().is_empty() {
                             return actions;
                         }
@@ -401,12 +378,6 @@ impl<'a> Screen<'a> {
                 base,
                 title: edit.map_or(title, |input| &input.title.text).clone(),
                 body: edit.map_or(body, |input| &input.body.text).clone(),
-                keep_pushing: match self.stage {
-                    Stage::Closed | Stage::Merged | Stage::FollowUp => None,
-                    _ => r.proposal().map(|p| {
-                        edit.map_or(p.keep_pushing, |input| input.keep_pushing)
-                    }),
-                },
             }
         });
         let mut blockers = Vec::new();
@@ -547,7 +518,6 @@ pub(in crate::shell::luau_root) fn editable(
             PrInput {
                 title: rune::TextEdit::new(p.title.clone()),
                 body: rune::TextEdit::new(p.body.clone()),
-                keep_pushing: p.keep_pushing,
             },
         ))
     })

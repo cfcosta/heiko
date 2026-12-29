@@ -793,54 +793,27 @@ impl Host {
             });
         }
 
-        // Coalesced keep-pushing worker triggered by both `TurnEnd` and
-        // `on_commit` (including post-`RunEnd` `commit_pending` — issue #33).
+        // This worker only observes local heads. Publishing requires a
+        // separate request naming the reviewed local and remote revisions.
         {
-            let host_weak = Arc::downgrade(&host);
+            let pending = host.revisions.clone();
+            let weak = Arc::downgrade(&host);
             let out = out_tx.clone();
             let closed = closed.clone();
-            let wanted = host.keep_push_wanted.clone();
             host.runtime.spawn(async move {
                 loop {
-                    tokio::select! {
+                    let targets = tokio::select! {
                         biased;
                         () = closed.cancelled() => return,
-                        () = wanted.notified() => {}
-                    }
-                    let Some(host) = host_weak.upgrade() else {
-                        return;
+                        targets = pending.next() => targets,
                     };
-                    let targets = std::mem::take(
-                        &mut *host
-                            .keep_push_dirty
-                            .lock()
-                            .expect("not poisoned"),
-                    );
+                    let Some(host) = weak.upgrade() else { return };
                     for run in targets {
-                        // The run committed: say where it is now, so its
-                        // validation is read against it (ADR 0082).
                         if let Ok(revision) = host.revision(&run).await {
                             send_update(
                                 &out,
-                                HostUpdate::Revision {
-                                    run: run.clone(),
-                                    revision,
-                                },
+                                HostUpdate::Revision { run, revision },
                             );
-                        }
-                        if !host.keeps_pushing(&run) {
-                            continue;
-                        }
-                        match host.push_later_commits(&run).await {
-                            Ok(true) => {
-                                ensure_pr_watcher(&host, run);
-                            }
-                            Ok(false) => {}
-                            Err(error) => {
-                                eprintln!(
-                                    "heiko-ui: cannot push the turn: {error:#}"
-                                );
-                            }
                         }
                     }
                 }
@@ -990,11 +963,11 @@ impl Host {
                         host_ref.catalog_changed();
                     }
                     // vcs_new and vcs_undo can move the head without a commit
-                    // hook. Refresh the review even when pushes are manual.
+                    // hook. Refresh the local revision shown in the review.
                     if let RunEvent::TurnEnd { run, .. } = &event
                         && host_ref.has_review(run)
                     {
-                        host_ref.notify_keep_push(run);
+                        host_ref.revisions.changed(run);
                     }
                     let stopped = match &event {
                         RunEvent::RunEnd {

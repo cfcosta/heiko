@@ -885,7 +885,6 @@ mod tests {
                     summary: String::new(),
                     commits: Vec::new(),
                     draft: false,
-                    keep_pushing: false,
                 },
                 revision: head.clone(),
                 pushed: head.clone(),

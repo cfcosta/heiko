@@ -160,7 +160,6 @@ impl PackagedRootHealth {
 pub(crate) struct PrInput {
     pub title: TextEdit,
     pub body: TextEdit,
-    pub keep_pushing: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ShipRequest {

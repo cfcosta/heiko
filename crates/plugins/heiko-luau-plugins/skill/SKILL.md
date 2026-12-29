@@ -233,7 +233,7 @@ heiko outside that time, with a limit of its own.
     `{ number, url }`) and `checks` (`{ repo, head }`, answering
     `"running"`, `"passed"`, `"failed"` or `"none"`).
   - `heiko.pr-draft`: `pr_draft` composes a pull request draft (`{ head,
-    title, body, summary, tests, draft, keep_pushing }`) from `{ repo,
+    title, body, summary, tests, draft }`) from `{ repo,
     base, run_id, run_title, slug, prompt, answer, turns, changed,
     commits }`. It runs outside any run and may reach `infer` when
     declared in `uses`.

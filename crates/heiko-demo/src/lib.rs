@@ -563,7 +563,6 @@ fn retry_proposal() -> Proposal {
             pr_commit("test(heiko-ai): cover the retry-after header", 64, 0),
         ],
         draft: true,
-        keep_pushing: true,
     }
 }
 

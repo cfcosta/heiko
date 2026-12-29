@@ -174,10 +174,7 @@ pub struct Host {
     /// (ADR 0072 Phase 3).
     crdt: Mutex<crdt::Replica>,
     crdt_saving: Saving,
-    /// Sessions with new commits awaiting a coalesced push.
-    keep_push_dirty: Arc<Mutex<HashSet<RunId>>>,
-    /// Wakes the background coalescing keep-pushing worker in [`Host::drive`].
-    keep_push_wanted: Arc<tokio::sync::Notify>,
+    revisions: Arc<pull_request::Revisions>,
     /// Fast PR poll interval while checks are `Checks::Running` (issue #17).
     pr_poll_fast: std::time::Duration,
     /// Idle PR poll interval while PRs are open/draft/closed (issue #17).
@@ -479,8 +476,7 @@ impl Host {
             ui_saving: Saving::default(),
             crdt: Mutex::new(crdt),
             crdt_saving: Saving::default(),
-            keep_push_dirty: Arc::default(),
-            keep_push_wanted: Arc::default(),
+            revisions: Arc::default(),
             pr_poll_fast: std::time::Duration::from_secs(15),
             pr_poll_idle: std::time::Duration::from_secs(60),
             catalog_wanted: Arc::default(),

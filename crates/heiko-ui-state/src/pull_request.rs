@@ -74,8 +74,6 @@ pub struct Proposal {
     pub commits: Vec<PrCommit>,
     #[n(12)]
     pub draft: bool,
-    #[n(13)]
-    pub keep_pushing: bool,
 }
 
 #[derive(
@@ -215,8 +213,6 @@ pub struct Submission {
     pub body: String,
     #[n(3)]
     pub draft: bool,
-    #[n(4)]
-    pub keep_pushing: bool,
     #[n(5)]
     pub reviewers: Vec<String>,
 }
@@ -311,7 +307,6 @@ impl ChangeReview {
                 title: p.title.clone(),
                 body: p.body.clone(),
                 draft: p.draft,
-                keep_pushing: p.keep_pushing,
                 reviewers: Vec::new(),
             })),
             Self::Publishing(p) => Some(Publish::Reconcile(p.id)),

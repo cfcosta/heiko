@@ -39,8 +39,8 @@ impl Publisher<'_> {
     ) -> anyhow::Result<()> {
         if matches!(self, Self::Inbox(_)) {
             anyhow::ensure!(
-                !job.proposal.keep_pushing && job.reviewers.is_empty(),
-                "Only the person can enable later pushes or request reviewers"
+                job.reviewers.is_empty(),
+                "Only the person can request reviewers"
             );
         }
         self.check(host, source)
@@ -165,10 +165,7 @@ impl Host {
                 let plan = review
                     .proposal()
                     .ok_or_else(|| anyhow::anyhow!("No draft"))?;
-                anyhow::ensure!(
-                    &plan.repo == repo && !plan.keep_pushing,
-                    "Wrong draft"
-                );
+                anyhow::ensure!(&plan.repo == repo, "Wrong draft");
                 return Ok(json!({
                     "repo":repo, "proposal":plan.id, "title":plan.title,
                     "body":plan.body, "base":plan.base, "revision":plan.revision,

@@ -12,7 +12,7 @@ type Validation = {
 type Review = {
 	run: string, title: string, stage: string, stage_key: string, step: number, steps: { string },
 	review_label: string?, error: string?, blockers: { string }, editable: boolean, has_link: boolean,
-	change: { name: string, branch: string, base: string?, title: string, body: string, keep_pushing: boolean? }?,
+	change: { name: string, branch: string, base: string?, title: string, body: string }?,
 	validations: { Validation }, commits: { { title: string, added: number, removed: number } },
 	actions: { { key: string, label: string, version: string } },
 }
@@ -222,12 +222,6 @@ local function render(
 				table.insert(main_items, ui.prose(change.body))
 			end
 		end
-		if change.keep_pushing ~= nil then
-			local mode = if change.keep_pushing
-				then "Later commits push automatically to this pull request."
-				else "Later commits stay local until you push."
-			table.insert(main_items, kit.caption(mode))
-		end
 	end
 
 	local rail_items: { heiko.Piece } = {}
@@ -268,10 +262,9 @@ local function render(
 	local action_items: { heiko.Piece } = {}
 
 	for _, action in view.actions do
-		local preference = action.key == "ship-auto-push"
-		local secondary = preference or (action.key == "review-draft-write" and #view.actions > 1)
+		local secondary = action.key == "review-draft-write" and #view.actions > 1
 		table.insert(
-			if preference then main_items else action_items,
+			action_items,
 			ui.style(
 				ui.button(
 					action.label,

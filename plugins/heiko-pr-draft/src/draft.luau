@@ -79,7 +79,6 @@ function M.compose(input: { [string]: any }): { [string]: any }
 		-- its branch (the board `tool-states` of ADR 0075).
 		summary = heiko.count.plural(changed, "file") .. " over " .. heiko.count.plural(turns, "turn"),
 		draft = false,
-		keep_pushing = true,
 	}
 end
 

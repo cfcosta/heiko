@@ -84,7 +84,7 @@ t.screen("a stale title cannot recreate a saved submission", function(app)
 		branch = "change", base = "main", onto = "base", revision = head,
 		title = submitted.title, body = submitted.body,
 		summary = "Summary", commits = array({}),
-		draft = submitted.draft, keep_pushing = submitted.keep_pushing,
+		draft = submitted.draft,
 	}
 	app:host_update({ Review = { run = run, review = { Publishing = saved } } })
 	t.equal(ui.find_button(app, "Resume submission"), nil)
@@ -111,7 +111,7 @@ t.screen("merge names the full head checked by the forge", function(app)
 			id = target.id, label = "api", repo = "org/api",
 			branch = "change", base = "main", onto = "base", revision = head,
 			title = "Change", body = "", summary = "", commits = array({}),
-			draft = false, keep_pushing = true,
+			draft = false,
 		},
 		pull = { number = 142, url = "javascript:bad" },
 		revision = head, pushed = target.head,
