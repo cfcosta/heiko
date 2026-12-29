@@ -93,6 +93,7 @@ fn inbox_audience_limits_both_static_and_live_tool_discovery() {
             assert_eq!(offers("memory_context"), context);
             assert_eq!(offers("agent_peers"), context);
             assert_eq!(offers("agent_repositories"), inbox);
+            assert_eq!(offers("agent_request_repository"), inbox);
             assert_eq!(offers("agent_change"), inbox);
             assert_eq!(offers("github_pull"), inbox);
             assert_eq!(offers("github_issue"), inbox);

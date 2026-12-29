@@ -16,9 +16,9 @@ use crate::common::{
     vcs_commit,
 };
 
-const REPO_NAME: &str = "acme/widgets";
+pub(super) const REPO_NAME: &str = "acme/widgets";
 
-fn remote_repo(
+pub(super) fn remote_repo(
     remote: &std::path::Path,
 ) -> (std::path::PathBuf, Arc<FakeForge>) {
     let bare = make_bare(remote, REPO_NAME, "README.md", "initial");
@@ -45,6 +45,8 @@ fn set_grant(
     ))
     .unwrap();
 }
+
+mod requests;
 
 #[test]
 fn github_reads_require_the_same_grant_from_dispatch_to_delivery() {

@@ -757,6 +757,7 @@ local AGENT_DEFAULTS = {
 	waiting = function() return array({}) end,
 	peers = function() return array({}) end,
 	repositories = function() return { repositories = array({}), github = array({}) } end,
+	request_repository = function() error("Supply the repository request handler for this test") end,
 	github = function() error("Supply the GitHub handler for this test") end,
 	pull = function() error("Supply the pull request handler for this test") end,
 	change = function() error("Supply the change handler for this test") end,
@@ -834,6 +835,7 @@ function test.run(spec)
 		local name = spec.checkout.name
 		checkout = { id = spec.checkout.id or name, name = name }
 	end
+	local inbox = spec.inbox == true and owner ~= "personal" and checkout == nil
 	local stores = spec.stores or {}
 	local kept, app_kept = spec.store or stores[owner] or {}, spec.app_store or {}
 	stores[owner] = kept
@@ -1039,8 +1041,10 @@ function test.run(spec)
 	if uses.agents then
 		for method, default_fn in pairs(AGENT_DEFAULTS) do
 			fakes["agents_" .. method] = function(args, site)
-				if (method == "repositories" or method == "change" or method == "github" or method == "pull") and (site ~= "tool" or owner == "personal") then
-					error("Repository access requires a named agent tool call", 0)
+				local repository = method == "repositories" or method == "request_repository"
+					or method == "change" or method == "github" or method == "pull"
+				if repository and (site ~= "tool" or not inbox) then
+					error("Repository access requires an agent Inbox tool call", 0)
 				end
 				table.insert(agents_asked, { method = method, args = args })
 				return call_spec(spec.agents and spec.agents[method], args, default_fn)
@@ -1075,7 +1079,7 @@ function test.run(spec)
 		secrets = secrets, notices = notices, logs = {},
 		data = {
 			run = {
-				id = spec.id or "test", checkout = checkout, model = spec.model or "test",
+				id = spec.id or "test", checkout = checkout, inbox = inbox, model = spec.model or "test",
 				external = spec.external == true, turn = 1,
 			},
 			now = now_of(now, offset),

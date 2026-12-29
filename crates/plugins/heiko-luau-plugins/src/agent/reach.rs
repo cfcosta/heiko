@@ -12,7 +12,7 @@ use heiko_decide::Decider;
 use heiko_luau::{ToolCall as ScriptCall, ToolReply};
 use heiko_ui_plugin::{
     Conversations,
-    agents::{Actor, github::Caller},
+    agents::{Actor, AgentSession, github::Caller},
 };
 use serde_json::{Value, json};
 
@@ -30,18 +30,18 @@ pub(super) struct ToolReach {
 
 impl ToolReach {
     fn inbox(&self) -> Result<(Actor, &dyn Conversations), String> {
-        let actor = self
-            .run
-            .place
-            .actor()
-            .ok_or("Only a named agent can use cmd.agents")?;
+        let crate::place::Place::Agent(AgentSession::Inbox(actor)) =
+            self.run.place
+        else {
+            return Err("Repository access requires an agent Inbox".into());
+        };
         let chats = self
             .run
             .dispatch
             .as_ref()
             .and_then(|dispatch| dispatch.chats.as_deref())
             .ok_or("Repository access is unavailable")?;
-        Ok((*actor, chats))
+        Ok((actor, chats))
     }
 }
 
@@ -53,14 +53,17 @@ impl Reach for ToolReach {
         {
             return files.call(&call.name, &call.args).await;
         }
-        if let Some(op @ ("repositories" | "github" | "pull" | "change")) =
-            crate::agents_bridge::operation(&call.name)
+        if let Some(
+            op @ ("repositories" | "request_repository" | "github" | "pull"
+            | "change"),
+        ) = crate::agents_bridge::operation(&call.name)
         {
             use crate::agents_bridge::RepositoryCommand as Request;
             let (actor, chats) = self.inbox()?;
             let run = self.ctx.run.clone();
             let result = match crate::agents_bridge::repository(op, call.args)? {
                 Request::Repositories {} => chats.agent_repositories(actor.id, run).await.map(|access| json!(access)),
+                Request::RequestRepository { repo } => chats.request_repository(actor, run, repo).await.map(|id| json!({"id":id})),
                 Request::Github(read) => chats.github(Caller::Inbox { agent: actor.id, run }, read).await,
                 Request::Pull(request) => chats.agent_pull(actor.id, run, request).await,
                 Request::Change(change) => chats.agent_change(actor, run, change.clone()).await.map(|run| json!({

@@ -2,12 +2,6 @@
 local heiko = require("heiko")
 local cmd = heiko.cmd
 
-local EMPTY_PARAMS = {
-	type = "object",
-	properties = {},
-	additionalProperties = false,
-}
-
 local function require_string(args, key)
 	local val = heiko.values.opt(args and args[key])
 	if type(val) ~= "string" then
@@ -17,6 +11,12 @@ local function require_string(args, key)
 end
 
 local author = require("author")
+local function forward(invoke)
+	return function(args)
+		return heiko.await(invoke(args))
+	end
+end
+
 local KEY = author.key
 local RECEIPT = author.object({
 	recipient = { type = "string" },
@@ -87,6 +87,8 @@ return heiko.plugin({
 			then "Work in this checkout. Read your assigned issue with tools.issue_show({}) and report results on it."
 			elseif env.run.inbox then "For a requested code change reuse a ready issue with no runs or file one with issue_create. "
 				.. "Never use issue_open in the Inbox. Match the requested repository in agent_repositories before calling agent_change. "
+				.. "If local access to a specific GitHub repository is missing, use agent_request_repository once. "
+				.. "Continue independent work or end the turn. On a granted repository answer, use repository.id with agent_change. "
 				.. "When a change event arrives, read the issue, check its result and report back to the person or requesting teammate. "
 				.. "For a requested PR, check repositories[].publish and use its repo with github_prepare_pull. Review the proposal before github_open_pull. "
 				.. "Merge only when requested and repositories[].merge allows it, using github_merge_pull with the reviewed head."
@@ -154,14 +156,9 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 				.. "as a notification on their desktop and phone, until they dismiss "
 				.. "it. Say it in a sentence or two; use it for what matters, not for "
 				.. "every step.",
-			parameters = {
-				type = "object",
-				properties = {
-					text = { type = "string", description = "The note." },
-				},
-				required = { "text" },
-				additionalProperties = false,
-			},
+			parameters = author.object({
+				text = { type = "string", description = "The note." },
+			}, { "text" }),
 			call = function(args)
 				local text = require_string(args, "text")
 				heiko.await(cmd.agents.notify({ text = text }))
@@ -176,19 +173,14 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 				.. "question and the answer), in a turn of its own. Offer `choices` "
 				.. "when the answer is one of a few; leave them out for any answer. "
 				.. "Go on with what does not depend on it, or end your turn.",
-			parameters = {
-				type = "object",
-				properties = {
-					question = { type = "string" },
-					choices = {
-						type = "array",
-						items = { type = "string" },
-						description = "The answers to offer, if it is one of a few.",
-					},
+			parameters = author.object({
+				question = { type = "string" },
+				choices = {
+					type = "array",
+					items = { type = "string" },
+					description = "The answers to offer, if it is one of a few.",
 				},
-				required = { "question" },
-				additionalProperties = false,
-			},
+			}, { "question" }),
 			call = function(args)
 				local question = require_string(args, "question")
                 local choices = heiko.values.opt(args.choices) or array({})
@@ -200,9 +192,9 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 
 		pending_asks = {
 			description = "What you left the person that they have not dealt with yet: your "
-				.. "questions still waiting for an answer, and your notes they have "
+				.. "questions and repository requests waiting for an answer, and your notes they have "
 				.. "not dismissed. Look before you ask or tell them something again.",
-			parameters = EMPTY_PARAMS,
+			parameters = author.empty,
 			call = function()
 				local waiting = heiko.await(cmd.agents.waiting({}))
 				if type(waiting) ~= "table" or #waiting == 0 then
@@ -210,7 +202,9 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 				end
 				local lines = {}
 				for _, notice in ipairs(waiting) do
-					local kind = if notice.kind == "note" or notice.kind == "reminder" then notice.kind else "question"
+					local kind = if notice.kind == "repository" then "repository " .. notice.request.repo
+						elseif notice.kind == "note" or notice.kind == "reminder" then notice.kind
+						else "question"
 					local suffix = if notice.kind == "choices"
 						then " (choices: " .. table.concat(notice.choices, " / ") .. ")"
 						else ""
@@ -220,10 +214,24 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 			end,
 		},
 
+		agent_request_repository = {
+			audience = "inbox",
+			kind = "change",
+			description = "Ask the person for local checkout access to one GitHub repository missing from agent_repositories. "
+				.. "This leaves a persistent request, without cloning or granting GitHub read or PR permissions. "
+				.. "Check pending_asks before repeating. Continue independent work or end your turn. "
+				.. "A later repository answer has status granted or declined. On grant, check repository.name and use repository.id with agent_change.",
+			parameters = author.object({
+				repo = { type = "string", description = "Exact GitHub owner/repo, for example acme/api." },
+			}, { "repo" }),
+			output_schema = author.object({ id = { type = "string" } }, { "id" }),
+			call = forward(cmd.agents.request_repository),
+		},
+
 		agent_repositories = {
 			audience = "inbox",
 			kind = "look",
-			description = "Inbox only. List independent grants. Use repositories[].id for local work with agent_change "
+			description = "Inbox only. Match GitHub clones by repositories[].repo, local folders by name. Use repositories[].id for agent_change "
 				.. "and github[] names for read-only github_pull or github_issue. For your own PRs use repositories[].repo "
 				.. "when publish or merge allows the requested action.",
 			parameters = author.empty,
@@ -285,9 +293,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 				issue = { type = "string" },
 				repository = { type = "string" },
 			}, { "run", "issue", "repository" }),
-			call = function(args)
-				return heiko.await(cmd.agents.change(args))
-			end,
+			call = forward(cmd.agents.change),
 		},
 
 		agent_peers = {
@@ -300,9 +306,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 					purpose = { type = "string" },
 				}, { "name", "purpose" }),
 			},
-			call = function(args)
-				return heiko.await(cmd.agents.peers(args))
-			end,
+			call = forward(cmd.agents.peers),
 		},
 
 		agent_send = {
@@ -310,15 +314,10 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 				.. "If they have a program, it must accept messages. The recipient uses its own daily budget. "
 				.. "Chains stop after eight messages. Finish the work or notify "
 				.. "the person when you reach the limit.",
-			parameters = {
-				type = "object",
-				properties = {
-					to = { type = "string", description = "The agent's name." },
-					text = { type = "string" },
-				},
-				required = { "to", "text" },
-				additionalProperties = false,
-			},
+			parameters = author.object({
+				to = { type = "string", description = "The agent's name." },
+				text = { type = "string" },
+			}, { "to", "text" }),
 			call = function(args)
 				local to = require_string(args, "to")
 				local text = require_string(args, "text")
@@ -336,29 +335,17 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 				.. "Optionally attach app.target to share that published revision's code and tests for a proposal. Unpublished drafts and records stay private. "
 				.. "Use agent_receipt to check which local issue it received.",
 			output_schema = RECEIPT,
-			parameters = {
-				type = "object",
-				properties = {
-					to = { type = "string", description = "Recipient's name." },
-					key = KEY,
-					app = apps.target,
-					brief = {
-						type = "object",
-						properties = {
-							title = { type = "string" },
-							description = { type = "string" },
-							criteria = { type = "array", items = { type = "string" } },
-						},
-						required = { "title" },
-						additionalProperties = false,
-					},
-				},
-				required = { "to", "key", "brief" },
-				additionalProperties = false,
-			},
-			call = function(args)
-				return heiko.await(cmd.agents.handoff(args))
-			end,
+			parameters = author.object({
+				to = { type = "string", description = "Recipient's name." },
+				key = KEY,
+				app = apps.target,
+				brief = author.object({
+					title = { type = "string" },
+					description = { type = "string" },
+					criteria = { type = "array", items = { type = "string" } },
+				}, { "title" }),
+			}, { "to", "key", "brief" }),
+			call = forward(cmd.agents.handoff),
 		},
 
 		agent_reply = {
@@ -370,23 +357,14 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 				summary = { type = "string", maxLength = 4000 },
 			}, { "request", "summary" }),
 			output_schema = author.submitted,
-			call = function(args)
-				return heiko.await(cmd.agents.reply(args))
-			end,
+			call = forward(cmd.agents.reply),
 		},
 
 		agent_receipt = {
 			output_schema = RECEIPT,
 			description = "Look up your own handoff by key. Filed means the recipient has a local issue. Check answer for their reply or proposal.",
-			parameters = {
-				type = "object",
-				properties = { key = KEY },
-				required = { "key" },
-				additionalProperties = false,
-			},
-			call = function(args)
-				return heiko.await(cmd.agents.receipt(args))
-			end,
+			parameters = author.object({ key = KEY }, { "key" }),
+			call = forward(cmd.agents.receipt),
 		},
 
 		schedule = {
@@ -394,49 +372,44 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
                 .. "or `wake` to run a turn with your note. Choose `in` or `on` for once, "
                 .. "`every` or `at` for a recurring timer. Scheduling the same name replaces it. "
                 .. "Missed occurrences coalesce into one when Heiko resumes.",
-			parameters = {
-				type = "object",
-				properties = {
-					name = {
-						type = "string",
-						description = "Lower-case letters, digits, `-` and `_`: `check-pr-412`.",
-					},
-                    action = {
-                        type = "string",
-                        enum = {"wake","notify"},
-                        description = "Use notify for reminders without inference. Default is wake.",
-                    },
-                    note = {
-                        type = "string",
-                        description = "For notify, the exact reminder. For wake, what to do then.",
-					},
-					["in"] = {
-						type = "string",
-						description = "Once, after this long: `90m`, `2h`, `3d`.",
-					},
-					on = {
-						type = "string",
-						description = "Once, at this local date and time: `2026-10-13 09:00`.",
-					},
-					every = {
-						type = "string",
-						description = "Again and again, every interval: `15m`, `6h`.",
-					},
-					at = {
-						type = "string",
-						description = "Again and again, at this local time: `09:00`.",
-					},
-					days = {
-						type = "array",
-						items = {
-							enum = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" },
-						},
-						description = "With `at`, the days; none is every day.",
-					},
+			parameters = author.object({
+				name = {
+					type = "string",
+					description = "Lower-case letters, digits, `-` and `_`: `check-pr-412`.",
 				},
-				required = { "name", "note" },
-				additionalProperties = false,
-			},
+                action = {
+                    type = "string",
+                    enum = {"wake","notify"},
+                    description = "Use notify for reminders without inference. Default is wake.",
+                },
+                note = {
+                    type = "string",
+                    description = "For notify, the exact reminder. For wake, what to do then.",
+				},
+				["in"] = {
+					type = "string",
+					description = "Once, after this long: `90m`, `2h`, `3d`.",
+				},
+				on = {
+					type = "string",
+					description = "Once, at this local date and time: `2026-10-13 09:00`.",
+				},
+				every = {
+					type = "string",
+					description = "Again and again, every interval: `15m`, `6h`.",
+				},
+				at = {
+					type = "string",
+					description = "Again and again, at this local time: `09:00`.",
+				},
+				days = {
+					type = "array",
+					items = {
+						enum = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" },
+					},
+					description = "With `at`, the days; none is every day.",
+				},
+			}, { "name", "note" }),
 			call = function(args)
 				local made = heiko.await(cmd.agents.schedule({ plan = args }))
 				local verb = made.replaced and "Replaced" or "Scheduled"
@@ -452,7 +425,7 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 			description = "What you scheduled for yourself with `schedule` that is still to "
 				.. "come, soonest first, and the host's local time now. Look before "
 				.. "you schedule something again. Use program_read for polls.",
-			parameters = EMPTY_PARAMS,
+			parameters = author.empty,
 			call = function()
 				local res = heiko.await(cmd.agents.scheduled({}))
 				local now = tostring(res and res.now_local or "")
@@ -489,14 +462,9 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 
 		unschedule = {
 			description = "Cancel what you scheduled for yourself as `name`.",
-			parameters = {
-				type = "object",
-				properties = {
-					name = { type = "string" },
-				},
-				required = { "name" },
-				additionalProperties = false,
-			},
+			parameters = author.object({
+				name = { type = "string" },
+			}, { "name" }),
 			call = function(args)
 				local name = require_string(args, "name")
 				local res = heiko.await(cmd.agents.unschedule({ name = name }))

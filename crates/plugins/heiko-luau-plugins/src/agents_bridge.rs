@@ -19,6 +19,9 @@ pub fn operation(name: &str) -> Option<&str> {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum RepositoryCommand {
     Repositories {},
+    RequestRepository {
+        repo: heiko_ui_plugin::forge::RepositoryName,
+    },
     Github(Read),
     Pull(Pull),
     Change(StartChange),
@@ -61,6 +64,30 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_repository_request_only_names_a_clone_and_requires_a_tool() {
+        let op = "request_repository";
+        let args = json!({"repo":"team/api"});
+        assert!(parse(op, args.clone()).is_err());
+        assert!(matches!(
+            repository(op, args.clone()),
+            Ok(RepositoryCommand::RequestRepository { repo }) if repo.as_str() == "team/api"
+        ));
+        for bad in [
+            json!({}),
+            json!(["team/api"]),
+            json!({"repo":"https://github.com/team/api"}),
+            json!({"repo":"team/.."}),
+        ] {
+            assert!(repository(op, bad).is_err());
+        }
+        for field in ["allow", "agent", "actor", "run", "issue", "grant"] {
+            let mut forged = args.clone();
+            forged[field] = json!(true);
+            assert!(repository(op, forged).is_err(), "{field}");
+        }
+    }
 
     #[test]
     fn github_reads_are_tool_only_and_cannot_supply_authority() {

@@ -11,12 +11,27 @@ use heiko_ai::{
     chatgpt::{AccountStatus, ChatGpt, PlanUsage, Store},
     client::OpenAi,
 };
-use heiko_ui_plugin::{agents::work::RepositoryPermission, vcs::Repository};
+use heiko_ui_plugin::{
+    agents::work::{
+        CheckoutListing,
+        RepositoryPermission::{GithubMerge, GithubPublish, GithubRead},
+    },
+    vcs::Repository,
+};
 use heiko_ui_state::view::{Item, RunStatus};
 use serde_json::json;
 
-use super::{AgentId, NAME, REPO, fresh_checkout, jj_repo};
-use crate::common::host::{host_in, runtime};
+use super::{
+    AgentId,
+    NAME,
+    github::{REPO_NAME, remote_repo},
+    jj_repo,
+};
+use crate::common::{
+    checkout,
+    forge::bare_branch,
+    host::{host_in, runtime},
+};
 
 const TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -66,8 +81,10 @@ fn milo_commits_a_requested_change_and_reports_back_to_the_inbox() {
     );
     let store = rt.block_on(heiko_store_sqlite::memory()).unwrap();
     let (host, events) = host_in(data.path(), rt, store, agent);
-    let checkout = jj_repo(fresh_checkout());
-    let host = host.with_repository(REPO, checkout.clone()).unwrap();
+    let remote = tempfile::tempdir().unwrap();
+    let (bare, forge) = remote_repo(remote.path());
+    let initial = bare_branch(&bare, "main");
+    let host = host.with_forge(forge.clone());
     let create = json!({
         "act": "create", "name": "milo", "purpose": "Help me maintain my code.",
         "settings": {"model": model, "effort": "medium", "window_secs": 10}
@@ -77,29 +94,15 @@ fn milo_commits_a_requested_change_and_reports_back_to_the_inbox() {
         .unwrap()
         .unwrap();
     let milo: AgentId = serde_json::from_value(created["id"].clone()).unwrap();
-    let catalog = host.block_on(host.catalog());
-    let repo = catalog.repo(REPO).unwrap();
-    let access = repo.agent_access.as_ref().unwrap();
-    host.block_on(host.set_agent_repository(access.change(
-        &repo.id,
-        milo,
-        RepositoryPermission::Checkout,
-        true,
-    )))
-    .unwrap();
     let (host, channels) = host.drive(events);
     let _stop = channels.closed.clone().drop_guard();
     let request = format!(
-        "In the {REPO} repository, add greeting.txt containing exactly \
+        "In the GitHub repository {REPO_NAME}, add greeting.txt containing exactly \
          one line, \"Hello from Milo\" without the quotes, with a final newline. \
-         Commit locally and report back here when done. Do not publish."
+         Ask me for access if you need it, then commit locally and report back \
+         here when done. Do not publish."
     );
-    let exercise = async {
-        let say = json!({"act":"say", "agent":milo, "text":request});
-        assert!(
-            host.plugin_act(NAME, say).await.is_ok(),
-            "Inbox refused the request"
-        );
+    let settled = async || {
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             let runs = host.history().await.unwrap();
@@ -123,8 +126,68 @@ fn milo_commits_a_requested_change_and_reports_back_to_the_inbox() {
                 )),
                 "A model turn failed or reached a limit"
             );
-            assert_eq!(runs.len(), 2, "Expected an Inbox and one checkout");
+            return runs;
+        }
+    };
+    let exercise = async {
+        let say = json!({"act":"say", "agent":milo, "text":request});
+        assert!(
+            host.plugin_act(NAME, say).await.is_ok(),
+            "Inbox refused the request"
+        );
+        let before = settled().await;
+        assert_eq!(
+            before.len(),
+            1,
+            "Expected only Milo's Inbox before consent"
+        );
+        assert!(before[0].checkout.is_none());
+        let catalog = host.catalog().await;
+        assert!(catalog.listed().next().is_none());
+        assert!(!data.path().join("repos/github").join(REPO_NAME).exists());
+        let team = catalog.plugin_data[NAME].get::<heiko_agents::Overview>();
+        let [notice] = team.owner(milo.scope()).unwrap().notices.as_slice()
+        else {
+            panic!("Expected one repository request from Milo");
+        };
+        let heiko_agents::NoticeKind::Repository { request } = &notice.kind
+        else {
+            panic!("Expected a repository request");
+        };
+        assert_eq!(request.repo.as_str(), REPO_NAME);
+        assert_eq!(request.listing, CheckoutListing::Unlisted);
+        assert!(request.via.is_none());
+        let allow = json!({"act":"repository","agent":milo,"notice":notice.id,"decision":"allow"});
+        host.plugin_act(NAME, allow).await.unwrap();
+        let catalog = host.catalog().await;
+        let repo = catalog.repo("widgets").unwrap();
+        let access = repo.agent_access.as_ref().unwrap();
+        assert!(access.checkout_grant(milo).is_some());
+        for permission in [GithubRead, GithubPublish, GithubMerge] {
+            assert!(access.grant(milo, permission).is_none());
+        }
+        let answer = notice.id.to_string();
+        loop {
+            let runs = settled().await;
             let inbox = runs.iter().find(|r| r.checkout.is_none()).unwrap();
+            assert_eq!(inbox.id, before[0].id);
+            let Some(reply) = inbox.items.iter().find_map(|item| {
+                let Item::Events(card) = item else {
+                    return None;
+                };
+                card.events
+                    .iter()
+                    .find(|e| e.trigger == "repository" && e.id == answer)
+            }) else {
+                continue;
+            };
+            assert_eq!(reply.kind, "answer");
+            let grant: serde_json::Value =
+                serde_json::from_str(&reply.data_preview).unwrap();
+            assert_eq!(grant["status"], "granted");
+            assert_eq!(grant["repo"], REPO_NAME);
+            assert_eq!(grant["repository"]["id"], json!(repo.id));
+            assert_eq!(runs.len(), 2, "Expected an Inbox and one checkout");
             let change = runs
                 .iter()
                 .find(|r| r.checkout.as_ref() == Some(&repo.id))
@@ -157,6 +220,7 @@ fn milo_commits_a_requested_change_and_reports_back_to_the_inbox() {
                 .await
                 .expect("Missing greeting.txt");
             assert!(contents == b"Hello from Milo\n", "Incorrect greeting.txt");
+            let checkout = jj_repo(checkout(&host, &repo.name));
             assert!(
                 checkout.change_tip(&change.id).await.unwrap().is_some(),
                 "Missing local commit"
@@ -173,4 +237,6 @@ fn milo_commits_a_requested_change_and_reports_back_to_the_inbox() {
             .await
             .expect("Timed out waiting for Milo's checkout and Inbox reply");
     });
+    assert_eq!(bare_branch(&bare, "main"), initial);
+    assert!(forge.pulls().is_empty());
 }

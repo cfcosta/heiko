@@ -7,7 +7,7 @@ use heiko_ui_plugin::{
     RepoCtx,
     RepoId,
     RunCtx,
-    agents::{Actor, SessionOwner},
+    agents::{Actor, AgentSession, SessionOwner},
 };
 use serde::Serialize;
 
@@ -106,9 +106,7 @@ impl Chat {
     pub(crate) fn place(&self) -> Place {
         match &self.owner {
             SessionOwner::Personal => Place::Workspace(OwnerId::Personal),
-            SessionOwner::Agent { session, .. } => {
-                Place::Agent(session.actor())
-            }
+            SessionOwner::Agent { session, .. } => Place::Agent(*session),
         }
     }
 
@@ -144,7 +142,7 @@ impl Chat {
 pub(crate) enum Place {
     App,
     Workspace(OwnerId),
-    Agent(Actor),
+    Agent(AgentSession),
 }
 
 impl Place {
@@ -152,13 +150,15 @@ impl Place {
         match self {
             Self::App => None,
             Self::Workspace(owner) => Some(owner),
-            Self::Agent(actor) => Some(actor.id.scope()),
+            Self::Agent(session) => Some(session.actor().id.scope()),
         }
     }
 
     pub(crate) fn actor(&self) -> Option<&Actor> {
         match self {
-            Self::Agent(actor) => Some(actor),
+            Self::Agent(
+                AgentSession::Work(actor) | AgentSession::Inbox(actor),
+            ) => Some(actor),
             Self::App | Self::Workspace(_) => None,
         }
     }

@@ -2,7 +2,7 @@ local heiko = require("heiko")
 local t = heiko.test
 
 local function agent_run(agents)
-	return t.run({ owner_name = "triage", agents = agents })
+	return t.run({ owner_name = "triage", inbox = true, agents = agents })
 end
 
 t.case("program_guide points to the GitHub grant list and PR example", function()
@@ -121,6 +121,31 @@ t.case("schedule, scheduled, and unschedule format local times", function()
 	)
 	t.equal(run:tool("unschedule", { name = "recheck" }), "Cancelled `recheck`.")
 	t.equal(run:tool("unschedule", { name = "recheck" }), "Nothing is scheduled as `recheck`.")
+end)
+
+t.case("requesting one repository leaves a pending request without starting work", function()
+	local run = agent_run({
+		request_repository = function(args)
+			t.equal(args, { repo = "acme/api" })
+			return { id = "request-7" }
+		end,
+		waiting = function()
+			return { { id = "request-7", kind = "repository", request = { repo = "acme/api" }, text = "Allow local access?" } }
+		end,
+	})
+	t.equal(run:tool("agent_request_repository", { repo = "acme/api" }), { id = "request-7" })
+	t.equal(run.agents, { { method = "request_repository", args = { repo = "acme/api" } } })
+	t.equal(run:tool("pending_asks", {}), "- request-7 · repository acme/api · Allow local access?")
+end)
+
+t.case("only an Inbox tool can request repository access", function()
+	for _, spec in { { owner_name = "triage" }, { inbox = true, owner = "personal" }, { inbox = true, checkout = { name = "api" } } } do
+		local run = t.run(spec)
+		local ok, why = pcall(run.tool, run, "agent_request_repository", { repo = "acme/api" })
+		t.equal(ok, false)
+		t.contains(tostring(why), "Inbox")
+		t.equal(#run.agents, 0)
+	end
 end)
 
 t.case("a checkout uses the granted repository ID and returns the host's change", function()
