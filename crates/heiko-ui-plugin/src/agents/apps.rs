@@ -193,9 +193,6 @@ pub struct Field {
     pub multiline: bool,
     #[serde(default)]
     pub keep: bool,
-    // The plugin SDK emits null when no host submit hook was requested.
-    #[serde(default, skip_serializing)]
-    submit: (),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -350,7 +347,7 @@ mod tests {
 
     #[test]
     fn app_views_are_closed_over_their_own_actions() {
-        let field = json!({"piece":"input","id":"name","submit":null});
+        let field = json!({"piece":"input","id":"name"});
         let save = json!({"piece":"button","label":"Save","action":"save","args":{"id":"a"}});
         let valid = layout(json!([field,{"piece":"card","children":[save]}]));
         let view: View = serde_json::from_value(valid).unwrap();

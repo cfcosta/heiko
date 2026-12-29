@@ -855,7 +855,7 @@ function ui.input(id: any, opts: InputOpts?): UiPiece
 		placeholder = if options.placeholder then tostring(options.placeholder) else json.null,
 		initial = options.initial,
 		multiline = options.multiline == true,
-		submit = if options.submit then tostring(options.submit) else json.null,
+		submit = if options.submit then tostring(options.submit) else nil,
 		keep = options.keep == true,
 		-- A new number gives it the keys, once.
 		focus = if options.focus then math.floor(tonumber(options.focus) or 0) else nil,

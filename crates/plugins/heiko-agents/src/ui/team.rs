@@ -76,10 +76,7 @@ fn selected<'a>(
             params,
         } if plugin == NAME
             && page == super::apps::PAGE
-            && params.get("owner")? == &owner.to_string() =>
-        {
-            ()
-        }
+            && params.get("owner")? == &owner.to_string() => {}
         _ => return None,
     }
     catalog.get::<Overview>().owner(owner)
