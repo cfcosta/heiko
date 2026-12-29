@@ -246,27 +246,13 @@ already running tools retain their cooperative cancellation semantics.
 
 ## Events
 
-```rust
-pub enum RunEvent {
-    RunStart   { run: RunId, parent: Option<RunId>, agent: Arc<str> },
-    TurnStart  { run: RunId, turn: u32 },
-    TextDelta  { run: RunId, parent: Option<RunId>, delta: String },
-    ThinkingDelta { run: RunId, delta: String },
-    ToolCallDelta { run: RunId, call_id: String, json_fragment: String },
-    ToolStart  { run: RunId, call_id: String, tool: Arc<str>, args: Value, parent: Option<String> },
-    ToolUpdate { run: RunId, call_id: String, partial: Arc<ToolOutput>, parent: Option<String> },
-    ToolEnd    { run: RunId, call_id: String, output: Arc<ToolOutput>, is_error: bool, parent: Option<String> },
-    TurnEnd    { run: RunId, turn: u32, usage: Usage },
-    ContextRewritten { run: RunId, plugin: Arc<str>, tokens_before: u64, tokens_after: u64, trigger: Trigger },  // between turns, in an overflowing turn, or alone for an idle run
-    Retry      { run: RunId, turn: u32, attempt: u32, delay: Duration, error: String },
-    Continued  { run: RunId, plugin: Arc<str>, message: String },  // between turns
-    PluginReport { run: RunId, plugin: Arc<str>, body: Value },  // before the event it explains
-    PluginCharged { run: RunId, plugin: Arc<str>, usage: Usage },  // a plugin's own usage, before the next event
-    PluginError { run: RunId, plugin: Arc<str>, message: String },
-    RunEnd     { run: RunId, parent: Option<RunId>, stop: StopReason, cost: f64 },
-}
-```
+For one run, [`RunEvent`](../../crates/heiko-agent/src/event.rs) starts
+with `RunStart`, covers zero or more turns and ends with `RunEnd`. The
+[runner](../../crates/heiko-agent/src/runner/sink.rs) stores the outcome
+before emitting that final event. Idle compaction can emit rewrite and
+plugin events outside a run.
 
-Events from a child run carry `parent`, so one subscriber can follow a
-whole workflow tree. A nested tool call's events carry the id of the
-call that made it as their `parent`; the model's calls have none.
+[Nested tool calls](../../crates/heiko-agent/src/runner/batch.rs) share
+the run ID. Only their `ToolStart`, `ToolUpdate` and `ToolEnd` events set
+`parent` to the caller’s tool call ID. [Delegating to a named agent](../decisions/0091-agent-workspaces.md#delegating-a-change)
+sends work to its own Inbox. The recipient runs separately.

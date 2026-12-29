@@ -1,5 +1,6 @@
-//! Agents, runs, the agent loop, tools, plugins, limits, sub-agents
-//! and forks. Compaction is a plugin, in `heiko-compaction`.
+//! The session loop, tools, plugins, context edits and limits.
+//! An [`agent::Agent`] starts or resumes one session per invocation.
+//! The host routes messages and work between named agents.
 
 pub mod agent;
 pub mod context;

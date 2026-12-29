@@ -1,33 +1,33 @@
 # Public API
 
-This is the target API. Names may still change during M2–M4. The
-examples double as the acceptance tests for M4.
+These excerpts cover the Rust [agent and session API](../../crates/heiko-agent/src/agent.rs).
+See the [session tests](../../crates/heiko-agent/tests/sessions.rs) for complete
+examples of typed results, limits and resuming a conversation.
 
 ## Clients and store
 
 ```rust
 let chatgpt = heiko_ai::chatgpt::ChatGpt::new(heiko_ai::chatgpt::Store::open_default()?);
 let account = chatgpt.active()?.expect("signed in"); // an AccountId from a finished sign-in
-let llm = heiko_ai::client::OpenAi::chatgpt(chatgpt, account); // the plan; one WebSocket pool per client
+let llm = heiko_ai::client::OpenAi::chatgpt(chatgpt, account);
 let store = heiko_store_sqlite::open("runs.db").await?; // a heiko_store::Store
 let test_store = heiko_store_sqlite::memory().await?;
 ```
 
-`Agent::new` accepts anything implementing `heiko_ai::llm::Llm`, by value.
-Two types do: `OpenAi` and `heiko_testing::ScriptedModel`; both are cheap to
-clone and share their state between clones. `OpenAi::chatgpt` is the
-only way to reach OpenAI: a ChatGPT plan through Sign in with ChatGPT,
-with plan usage enabled. There is no API-key client
-([0012](../decisions/0012-chatgpt-sign-in-only.md)). Tests build one with
-`OpenAi::with_connector(connector, limits)` over a simulated network.
-The client stops a run on a usage limit or a dead sign-in without
-retrying; `OpenAi::refusal()` says why
-([`chatgpt-sign-in.md`](chatgpt-sign-in.md)).
+`Agent::new` takes any [`Llm`](../../crates/heiko-ai/src/llm.rs) by value.
+Create [`OpenAi`](../../crates/heiko-ai/src/client.rs) inside a Tokio runtime.
+Clones share the connection pool. The ChatGPT client needs a
+[sign-in with plan usage enabled](chatgpt-sign-in.md). `OpenAi::refusal()`
+reports the latest refusal until a response completes.
+
+For offline tests, [`heiko_testing::scripted::ScriptedModel`](../../crates/heiko-testing/src/lib.rs)
+records requests and returns scripted turns. Its clones share one queue.
+Use a separate model per run when parallel tests need independent scripts.
 
 ## Agent
 
 ```rust
-pub struct Agent { /* Arc inside; Clone is cheap; immutable once built */ }
+// Selected methods. Agent is immutable and cheap to clone.
 
 impl Agent {
     pub fn new(llm: impl Llm) -> Self;
@@ -36,59 +36,35 @@ impl Agent {
     pub fn instructions(self, text: impl Into<String>) -> Self;
     pub fn reasoning(self, effort: ReasoningEffort) -> Self;
     pub fn tool(self, t: impl AgentTool) -> Self;
-    pub fn tools(self, ts: impl IntoIterator<Item = Arc<dyn AgentTool>>) -> Self;  // e.g. heiko_tools_host::coding_tools(&root)
-    pub fn plugin(self, p: impl Plugin) -> Self;      // e.g. heiko_compaction::Compaction, heiko_tools_host::plugin::CodingTools
+    pub fn tools(self, ts: impl IntoIterator<Item = Arc<dyn AgentTool>>) -> Self;
+    pub fn plugin(self, p: impl Plugin) -> Self;
     pub fn limits(self, l: Limits) -> Self;
     pub fn retry(self, p: RetryPolicy) -> Self;       // 3 attempts, 2 s base
     pub fn warmup(self, on: bool) -> Self;            // generate:false on first use
-    pub fn clock(self, clock: Clock) -> Self;         // message timestamps; for deterministic tests
+    pub fn clock(self, clock: Clock) -> Self;         // message timestamps for deterministic tests
 
-    pub fn start(&self, input: impl Into<Input>, store: &Store) -> Run;
-    pub async fn run(&self, input: impl Into<Input>, store: &Store) -> Result<Outcome>;
-    pub async fn run_typed<T>(&self, input: impl Into<Input>, store: &Store) -> Result<Typed<T>>
+    pub fn start(&self, input: impl Into<Prompt>, store: &Store) -> Run;
+    pub async fn run(&self, input: impl Into<Prompt>, store: &Store) -> Result<Outcome, AgentError>;
+    pub async fn run_typed<T>(&self, input: impl Into<Prompt>, store: &Store) -> Result<Typed<T>, AgentError>
     where T: DeserializeOwned + JsonSchema;
-    pub fn as_tool(&self, name: &str, description: &str) -> SubAgent; // SubAgent: AgentTool
-    pub fn fork(&self, from: &Checkpoint) -> Forked;  // Forked::run / run_typed / start
-    pub fn resume(&self, run: &RunId) -> Resumed;    // a finished run goes on, in place: Resumed::run / start
+    pub fn resume(&self, run: &RunId) -> Resumed;
 }
 ```
 
-`Input` is the run's first user message, the images sent with it, and
-optionally the workflow it belongs to. Strings convert into it. The
-images follow the text (and any context plugins put before it) in the
-run's first user message.
+`Prompt` starts, resumes or steers a session. Strings convert directly.
+Use `Prompt::new(text).images(images)` to send images after the text.
 
-```rust
-pub struct Input { pub text: String, pub images: Vec<ImageContent>, pub workflow: Option<String> }
-impl Input {
-    pub fn new(text: impl Into<String>) -> Self;
-    pub fn images(self, images: Vec<ImageContent>) -> Self;
-    pub fn workflow(self, id: impl Into<String>) -> Self;  // groups runs for Store::workflow_cost
-}
-```
+`start` creates a new session. `resume(&id).run(prompt, &store)` continues
+a finished session with its transcript, turn numbers and cumulative usage.
+Each start has its own limits. Use `Run::steer` to send more input to a
+live run. Trying to resume it returns
+`AgentError::Store(StoreError::StillRunning(_))`.
 
-Sub-agent runs inherit their parent's workflow. Forks do too, unless
-their input names another.
-
-A sub-agent starts blank: it sees only its input. `SubAgent::forking`
-makes each call fork the calling run instead. The sub-agent then sees
-the caller's stored transcript, the turn that made the call, an output
-for each call in that turn (its own, a sibling sub-agent's, or another
-tool's, whose result it cannot see), and then its input.
-`SubAgent::spawn` starts such a sub-agent without waiting for it: it
-has its own events, cancel token and usage, and the caller follows the
-returned `Run` itself. `spawn` works this way
-([0015](../decisions/0015-delegates-fork-their-caller.md),
-[0026](../decisions/0026-sub-agents-run-detached.md)).
-
-Every run's requests carry a `Lineage` in their `Settings`: the run's
-id as its path, sent as `prompt_cache_key`, and for a fork or a forking
-sub-agent that has not been resumed, the id of the run it forks, when
-that run's last turn was on the same model. The transport puts the
-run's requests on a connection that already serves its path, or a
-fork's first request on its parent's
-([openai-websocket.md](openai-websocket.md), "Prompt cache"). A resumed
-run keeps its path, so it goes back to its connection.
+The [desktop host](../../crates/heiko-ui/src/host/entering.rs) uses
+`NewSession::owned(origin)` to reserve a run ID before the first prompt.
+The [session origin](../../crates/heiko-identity/src/lib.rs) fixes the
+owner and optional single checkout. A named agent receives automatic
+wakeups in its Inbox. Work on a checkout runs in a separate session.
 
 ## Run and Outcome
 
@@ -96,19 +72,20 @@ run keeps its path, so it goes back to its connection.
 impl Run {
     pub fn id(&self) -> RunId;
     pub fn events(&mut self) -> impl Stream<Item = RunEvent> + '_;
-    pub fn steer(&self, msg: impl Into<Prompt>);  // Prompt { text, images }; strings convert
+    pub fn steer(&self, msg: impl Into<Prompt>);
+    pub fn control(&self) -> RunControl;
     pub fn cancel(&self);
-    pub async fn outcome(self) -> Result<Outcome>;
+    pub async fn outcome(self) -> Result<Outcome, AgentError>;
 }
 
 pub struct Outcome {
     pub run: RunId,
     pub text: String,
-    pub stop: StopReason,        // Stop | Limit(LimitKind) | Cancelled | Error
-    pub usage: Usage,            // includes child runs
-    pub cost: Cost,
+    pub stop: StopReason,        // Stop | Limit(LimitKind) | Cancelled | Error(String)
+    pub usage: Usage,            // includes usage.cost
+    pub request: Settings,       // last request settings
+    pub finish_reports: Vec<(Arc<str>, serde_json::Value)>,
 }
-impl Outcome { pub fn checkpoint(&self) -> Checkpoint; }
 
 pub struct Typed<T> { pub value: T, pub outcome: Outcome }
 impl<T: Serialize> Typed<T> { pub fn json(&self) -> String; }
@@ -116,15 +93,19 @@ impl<T: Serialize> Typed<T> { pub fn json(&self) -> String; }
 
 ## Tools
 
+The [tool API](../../crates/heiko-agent/src/tool.rs) includes the
+`typed` adapter for tools with a Rust argument type.
+
 ```rust
 #[async_trait]
 pub trait AgentTool: Send + Sync + 'static {
     fn name(&self) -> &str;
     fn description(&self) -> &str;
-    fn parameters(&self) -> &serde_json::Value;           // rewritten to OpenAI strict form
+    fn parameters(&self) -> &serde_json::Value;           // strict form when supported
     fn execution_mode(&self) -> ExecutionMode { ExecutionMode::Parallel }
     fn exposure(&self) -> Exposure { Exposure::Direct }      // Direct, Nested or ModelOnly
     fn output_schema(&self) -> Option<&Value> { None }       // the shape of `structured`
+    fn mutates(&self, _args: &Value) -> Option<std::path::PathBuf> { None }
     async fn call(&self, args: Value, ctx: ToolCtx) -> Result<ToolOutput, ToolError>;
 }
 
@@ -142,27 +123,25 @@ pub trait TypedTool: Send + Sync + 'static {
     async fn call(&self, args: Self::Args, ctx: ToolCtx) -> Result<ToolOutput, ToolError>;
 }
 
-pub struct ToolCtx { pub cancel: CancellationToken, pub updates: ToolUpdates, pub run: RunId }
-// ToolCtx::call(name, args), catalog() and plugin(): tools that call
-// tools, in plugins.md, "Nested calls".
+pub struct ToolCtx { pub cancel: CancellationToken, pub updates: ToolUpdates, pub run: RunId, /* private fields */ }
 ```
 
-A tool's error is a `ToolError` (`heiko_agent::error`, re-exported from
-`tool`). `?` converts io, JSON and `JoinError`s, a sub-agent's error,
-and a `String` or `&str` message into it; anything else goes in with
-`ToolError::other`. The model reads its `Display` as the tool result.
-`ToolError::output(ToolOutput)` fails with a whole output: its text is
-the error the model reads, and its `details` stay on the result, as
-`exec_command` does for a command that exits non-zero.
-Plugins return a `PluginError` the same way, which also
-converts store errors and `PluginCtx::ask`'s `AskError`; the loop
-reports it as `RunEvent::PluginError`, with its chain of sources.
+[`ToolError`](../../crates/heiko-agent/src/error.rs) accepts I/O, JSON
+and Tokio join errors through `?`, as well as `String` and `&str` messages.
+Wrap other errors with `ToolError::other`. The model reads the error's
+`Display` as the tool result. `ToolError::output(ToolOutput)` keeps the
+output's text and details, as `exec_command` does for a non-zero exit.
+
+`PluginError` also converts store errors and `PluginCtx::ask`'s `AskError`.
+The loop reports hook failures as `RunEvent::PluginError` with their
+chain of sources.
 
 ## Plugins
 
-An agent is extended only through `Plugin` and `PluginRun`, in
-`heiko_agent::plugin` ([`plugins.md`](plugins.md)). The tool call a plugin
-sees and its answer live there too:
+[`Plugin` and `PluginRun`](../../crates/heiko-agent/src/plugin.rs) can
+inspect and block calls. For [nested calls](plugins.md#nested-calls) made
+with `ToolCtx::call(name, args)`, `parent` identifies the calling tool's
+invocation.
 
 ```rust
 pub struct ToolCall { pub id: String, pub name: String, pub args: Value, pub parent: Option<String> }
@@ -179,23 +158,21 @@ Limits::default()
 ```
 
 Token and turn limits are checked after every turn against actual usage.
-Child runs started through `as_tool` count toward their parent's limits.
+The [token limit](../../crates/heiko-agent/src/limits.rs) includes input,
+output and cached tokens.
 The timeout also interrupts model warm-up, streaming and retry waits.
 Already running tools finish cooperatively, and persistence and plugin
 cleanup can extend past the limit.
 
 ## Typed results
 
-`run_typed::<T>` produces the model's answer as a value of type `T`:
+`run_typed::<T>` produces the model's answer as a value of type `T`.
 
 1. It derives the schema of `T` with `schemars`.
-2. It rewrites that schema into OpenAI's strict form: every property
-   required, `additionalProperties: false`, and optional fields as
-   nullable. The rewrite is ported from pi's `constrained-sampling.ts`,
-   with two additions for Rust types: references to `$defs` are
-   inlined first, and nullable objects (`Option<Struct>`) are allowed.
-   A recursive type has no strict form and fails with
-   `AgentError::OutputSchema` before the model is asked anything.
+2. The [strict schema rewrite](../../crates/heiko-agent/src/schema.rs)
+   inlines local references, requires every property, represents optional
+   fields as nullable and sets `additionalProperties: false`. Recursive
+   types fail with `AgentError::OutputSchema` before inference.
 3. It sends the result as `text: { format: { type: "json_schema", name,
    schema, strict: true } }`.
 
@@ -208,7 +185,7 @@ match `T`. A final message that does not parse fails the run with
 ### Typed pipeline with parallel steps
 
 ```rust
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 struct Changes { features: Vec<String>, fixes: Vec<String>, breaking: Vec<String> }
 #[derive(Deserialize, JsonSchema)]
 struct Review { approved: bool, problems: Vec<String> }
@@ -226,65 +203,51 @@ for draft in [&terse, &detailed] {
 }
 ```
 
-### Supervisor with sub-agents
+### Stream a run and continue the conversation
+
+Read [events](../../crates/heiko-agent/src/event.rs) before calling
+`outcome()`, which drops any unread events.
 
 ```rust
-let lead = Agent::new(llm.clone()).name("lead").model("gpt-5.5")
-    .instructions("Break the task down. Delegate. Verify before finishing.")
-    .tool(researcher.as_tool("research", "Investigate a question and report findings."))
-    .tool(coder.as_tool("implement", "Make a scoped code change and report what changed."))
-    .limits(Limits::default().max_tokens(2_000_000).timeout(Duration::from_secs(1800)));
+use futures_util::StreamExt;
+use heiko_agent::{agent::Agent, event::RunEvent};
 
-let mut run = lead.start("Add retry with jitter to the HTTP client.", &store);
-while let Some(ev) = run.events().next().await {
-    match ev {
-        RunEvent::ToolStart { run, tool, .. } => eprintln!("[{run}] → {tool}"),
-        RunEvent::TextDelta { parent: None, delta, .. } => print!("{delta}"),
-        _ => {}
+let agent = Agent::new(llm);
+let mut run = agent.start("Explain retry jitter.", &store);
+while let Some(event) = run.events().next().await {
+    if let RunEvent::TextDelta { delta, .. } = event {
+        print!("{delta}");
     }
 }
-let outcome = run.outcome().await?;
+let first = run.outcome().await?;
+let next = agent.resume(&first.run).run("Give an example.", &store).await?;
 ```
 
-### Fork fan-out
+### Test a conversation offline
+
+The [scripted model](../../crates/heiko-scripted/src/lib.rs) runs without
+credentials. Use `block_on_io` with the [SQLite store](../../crates/heiko-store-sqlite/src/lib.rs).
 
 ```rust
-let investigation = debugger.run("Find the root cause. Don't fix it yet.", &store).await?;
-let base = investigation.checkpoint();
-let attempts = ["minimal fix", "fix plus regression test", "refactor clock injection"]
-    .map(|s| debugger.fork(&base).run(format!("Now implement: {s}"), &store));
-let results = futures::future::join_all(attempts).await;
-```
+#[test]
+fn a_reply_stays_in_the_same_session() {
+    use heiko_agent::agent::Agent;
+    use heiko_testing::{block_on_io, scripted::ScriptedModel};
 
-### Guard plugin and test
-
-```rust
-struct NoProdWrites;
-#[async_trait]
-impl Plugin for NoProdWrites {
-    fn name(&self) -> &str { "no-prod-writes" }
-    async fn start(&self, _: &mut RunPlan, _: &PluginCtx) -> Result<Box<dyn PluginRun>, PluginError> {
-        Ok(Box::new(NoProdWritesRun))
-    }
-}
-struct NoProdWritesRun;
-#[async_trait]
-impl PluginRun for NoProdWritesRun {
-    async fn before_tool(&mut self, call: &mut ToolCall, _: &PluginCtx) -> Result<Decision, PluginError> {
-        let prod = call.args["cmd"].as_str().is_some_and(|c| c.contains("--env prod"));
-        if call.name == "exec_command" && prod { return Ok(Decision::Block("no production commands".into())); }
-        Ok(Decision::Allow)
-    }
-}
-
-#[tokio::test]
-async fn triage_opens_one_ticket() {
-    let llm = heiko_testing::ScriptedModel::new()
-        .turn(|t| t.tool_call("create_ticket", json!({"title": "Crash on start", "body": "…"})))
-        .turn(|t| t.text("Opened one ticket."));
-    let tracker = FakeTracker::default();
-    let agent = Agent::new(llm).tool(typed(CreateTicket(tracker.clone()))).plugin(NoProdWrites);
-    agent.run("Triage: …", &heiko_store_sqlite::memory().await.unwrap()).await.unwrap();
-    assert_eq!(tracker.created().len(), 1);
+    block_on_io(async {
+        let store = heiko_store_sqlite::memory().await.unwrap();
+        let llm = ScriptedModel::new()
+            .turn(|t| t.text("Which day?"))
+            .turn(|t| t.text("Tuesday."));
+        let agent = Agent::new(llm.clone());
+        let first = agent.run("Plan a meeting.", &store).await.unwrap();
+        let next = agent.resume(&first.run).run("Tuesday", &store).await.unwrap();
+        assert_eq!(next.run, first.run);
+        assert_eq!(next.text, "Tuesday.");
+        llm.assert_exhausted();
+    });
 }
 ```
+
+See the [plugin tests](../../crates/heiko-agent/tests/plugin.rs) for
+scripted tool calls and guards.

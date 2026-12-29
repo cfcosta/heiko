@@ -51,7 +51,7 @@ every test must meet. It covers:
 | `hegeltest` (lib name `hegel`)            | Property-based tests: generators, shrinking, stateful model tests     |
 | `cargo nextest`                           | Test runner, locally and in CI                                        |
 | `heiko-testing`                           | `ScriptedModel`, `FakeOpenAi`, shared generators, async glue          |
-| `heiko_ui_plugin::testing`                | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `ProjectValues`      |
+| `heiko_ui_plugin::testing`                | Feature `testing`: `FakeRun`, `run_ctx`, `fold`, `with_view`          |
 | `tokio::time::pause`                      | Deterministic time for retries, timeouts, idle timers and rotation    |
 | `turmoil`                                 | Deterministic simulated network and clock for the transport tests     |
 | `tempfile`                                | Filesystem fixtures for `heiko-tools-host`                            |
@@ -153,7 +153,7 @@ generates a tree sized by `FILES` and `FILE_KB`.
 | Property  | Pure logic: `ws::proto`, conversions, parsers, schema rewrites, truncation, cut points | Hegel; `tests/` for public APIs, `#[cfg(test)]` for private code    |
 | Model     | Stateful components: WebSocket pool and lanes, the store, the agent loop               | `#[hegel::state_machine]` against a simple in-memory model          |
 | Transport | The `ws::io` driver: pool, lanes and recovery over a WebSocket                         | turmoil simulation with `FakeOpenAi`; Hegel draws the faults        |
-| Scripted  | Workflow behaviour: typed results, sub-agents, forks, limits, plugins                  | `ScriptedModel` + `heiko_store_sqlite::memory()`, generated scripts |
+| Scripted  | Typed results, independent sessions, limits, plugins and handoffs                      | `ScriptedModel` + `heiko_store_sqlite::memory()`, generated scripts |
 | Live      | Sign-in, request shapes and prompt caching against the real endpoint                   | `heiko-ai`'s `chatgpt_probe` and `cache_probe` examples, by hand    |
 | API shape | Misuse of the public API does not compile                                              | `trybuild` compile-fail cases                                       |
 | Mutation  | Strength of the tests on the delta rule, the loop and the store                        | `cargo mutants`                                                     |
@@ -405,7 +405,7 @@ Example tests are allowed for:
 | Wire shapes pinned by pi or OpenAI        | A golden JSON fixture is the clearest statement of the shape                                                                    |
 | Recorded streams                          | They are real server output, which a generator only approximates                                                                |
 | Regressions from a shrunk counterexample  | They keep a found bug found                                                                                                     |
-| The API examples in [`api.md`](api.md)    | They are M4's acceptance tests and documentation                                                                                |
+| The API examples in [`api.md`](api.md)    | The documented calls should work together in a real session                                                                     |
 | Table-driven classification               | Retry codes and HTTP statuses: the table is finite; test all of it                                                              |
 | Known cases                               | Inputs that broke pi or us; see [Known cases](#known-cases)                                                                     |
 | Compile-fail cases                        | `trybuild`: the API rejects misuse at compile time                                                                              |
@@ -501,8 +501,8 @@ also run in the nightly tier and under `cargo mutants`
 | Steering sent from inside `on_event` or `before_tool` is drained at the next drain point, exactly once                                                                                                                                | Model        |
 | A slow `on_event` subscriber holds its run: the run does not finish until the subscriber returns, and other runs keep going                                                                                                           | Model        |
 | Arguments changed by `before_tool` are validated again; invalid ones yield an error result and the tool never runs                                                                                                                    | Model        |
-| Limits: a run ends with `StopReason::Limit` if and only if a limit was exceeded after some turn, and child usage counts                                                                                                               | Model        |
-| A fork's transcript equals the parent's transcript up to the checkpoint, followed by the fork's own messages                                                                                                                          | Model        |
+| A run stops on the first turn that reaches a limit                                                                                                                                                                                    | Model        |
+| Independent sessions keep their own transcripts across context rewrites                                                                                                                                                               | Model        |
 | (`heiko-compaction`, Luau) Compaction cut point never falls between a tool call and its result, and never on a tool result                                                                                                            | Invariant    |
 | The kept suffix holds at least `keep_recent_tokens`, unless the whole transcript holds fewer or snapping past an oversized tool result moved the cut                                                                                  | Invariant    |
 | The token estimate never decreases when a message is appended                                                                                                                                                                         | Invariant    |
@@ -512,18 +512,15 @@ also run in the nightly tier and under `cargo mutants`
 
 ### `heiko-store-sqlite`
 
-| Property                                                                                                                                                    | Oracle       |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| State machine over create run, append turn (context rewrites and plugin records included), fork and finish, against a `Vec`-based model; every read matches | Model        |
-| After any sequence of appends, a run's `seq` values are `0..n` with no gaps                                                                                 | Invariant    |
-| The recursive-CTE transcript equals a Rust walk up the fork chain over the model                                                                            | Differential |
-| Loading a run drops everything before its latest context entry, and leaves plugin records out                                                               | Model        |
-| A failed append leaves neither messages nor usage totals behind                                                                                             | Model        |
-| Loop and store together: a cancel or a write failure between tool completion and persistence leaves no partial turn                                         | Model        |
-| Message bodies round-trip through the `body` column unchanged                                                                                               | Round trip   |
+The [store model](../../crates/heiko-store-sqlite/tests/store.rs)
+creates sessions, appends turns, finishes and reopens them. Compare
+reads with the in-memory model, including context edits, plugin records,
+usage and writes that share a timestamp. Check that the first input
+commits ownership, a concurrent reopen has at most one winner and an
+idle edit cannot overwrite a resumed session.
 
-Store tests use `heiko_store_sqlite::memory()`. Each Hegel case opens a new
-store, so cases do not share state.
+Use a real Tokio clock for SQLx. Paused time can fire a timeout while
+the SQLite worker thread is still running. See [SQLx in tests](#sqlx-in-tests).
 
 ### `heiko-tools`
 
@@ -600,58 +597,33 @@ mode accepts what it predicts the code does today and counts it; the
 `#[ignore]`d regressions at the end of the file run it strictly;
 the CRDT sync of ADR 0047 fixes them.
 
-### `heiko-ui`
+### Workspaces, named agents and paired clients
 
-| Property                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Oracle |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| `plugins_model.rs` (state machine): heiko's plugins and three probes, a computer and one or two phones over the real feed and outbox. Clicks, sections, drafts, a goal, pages, the repository menu, picking who fills a slot two plugins can fill, phones dropping and coming back, and restarts. Each click reaches the plugin that drew it; each slot is filled by the person's pick, else the first in its declared order, in any registration order, on the host and on every device, and after a restart; views are built only for phones connected now; a restart from the stored records and saved UI state changes nothing; each plugin's part of a point is the same alone; the computer builds what it draws, and once everything arrives every phone shows what the computer shows and draws the trees it builds; the probes' buttons lie inside the window at their own width | Model  |
+Use [ADR 0091](../decisions/0091-agent-workspaces.md) for the ownership
+rules. Check effects at each boundary.
 
-It runs in about 6 s; its nightly twin (`nightly_slow`, 40 steps) in
-about 17 minutes. The layout check reads Rune's element bounds in the
-headless runner, so it needs no GPU; the runner renders a frame before
-each read.
+- [Inbox and checkout](../../crates/heiko/tests/host/team.rs). Start
+  with no repository, grant one requested checkout and observe the local
+  issue, commit and reply. [Consent tests](../../crates/heiko/tests/host/team/github/requests.rs)
+  cover denial, interrupted delivery and stale registrations. The
+  [GitHub tests](../../crates/heiko/tests/host/team/github.rs) exercise
+  separate read, publication and merge permissions.
+- [Workspace files](../../crates/plugins/heiko-agents/tests/agents/workspace.rs).
+  Keep working drafts separate from published versions. Check ownership,
+  private files and linked app directories.
+  [App polls](../../crates/plugins/heiko-agents/tests/agents/app_polls.rs)
+  read saved records. A test run must leave those records and notices alone.
+- [Crash recovery](../../crates/heiko/tests/crash_model.rs). Interrupt
+  a store or checkout write, reopen twice and check both session identity
+  and the contents of each worktree.
+- [Navigation](../../crates/heiko-ui/tests/headless_workspace.rs).
+  Exercise owner switching, unread state and composer drafts without a
+  window. The [sync model](../../crates/heiko-ui/tests/sync_seam_model.rs)
+  drives the host and client through frame loss and restarts with a
+  simulated disk. The [phone tests](../../crates/heiko-phone/src/rune_phone.rs)
+  check that a notice alerts once and opens only while still live.
 
-### Projects (ADR 0075)
-
-A project holds repositories, and a run belongs to a project. These
-hold under any sequence of adding, hiding, renaming, removing and
-moving, on the computer and on a phone, across reconnects and restarts:
-
-| Property                                                                                                                                                                  | Where                                                                                                                                                                                                                                                                                                                                                                 |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Every repository is in exactly one project                                                                                                                                | `heiko-ui` `host.rs` tests, `every_repository_is_in_exactly_one_project` (the list alone, state machine); `tests/projects_model.rs` (the real `Host`: clones from a fake forge and local folders into a project of their own, a new one, one there, one that is not; restarts change no id); `heiko-ui-state` `project_workspace` and `heiko-ui-rune` workspace tests |
-| A project's runs are exactly the runs of its repositories, so a repository that moves takes its runs along                                                                | `project_laws.rs`; `common/projects.rs` `assert_projects_hold`, an invariant of `host_phone_parity_model`, `plugins_model`, `sync_model`, `offline_model`, `phone_model`                                                                                                                                                                                              |
-| Hiding a project, or removing a repository from one, takes its runs out of the sidebar, search and the need-you counts; History still lists them under the project's name | `project_laws.rs`; `assert_hidden_out_of_sight` in the models                                                                                                                                                                                                                                                                                                         |
-| A project with no repository left, each removed or moved away, stays listed with none (ADR 0076)                                                                          | `project_laws.rs` (`a_project_with_no_repository_left_stays_listed`); `host.rs` `a_project_with_zero_active_repositories_stays_listed` and `an_open_project_is_listed`, an invariant of the list's machine                                                                                                                                                            |
-| The phone's catalog converges to the computer's, projects included, under any interleaving and reconnect, a project hidden on a phone while away too                      | `sync_model`, `offline_model`, `host_phone_parity_model`, `phone_model`                                                                                                                                                                                                                                                                                               |
-| A plugin's data, settings copy and store of one project are never another's                                                                                               | `plugins_model` (`assert_data_stays_home`); `heiko-luau-plugins-host` `a_projects_store_never_returns_another_projects_keys`; each scoped package's `tests/projects.luau`                                                                                                                                                                                             |
-| After a crash every run keeps its home and the listing is unchanged                                                                                                       | `crash_model`                                                                                                                                                                                                                                                                                                                                                         |
-
-The models draw their projects from `tests/common/projects.rs`
-(`world`): one to three repositories each, with runs across them. A
-case a property finds is pinned by a plain test beside it.
-
-`phone_model.rs` (state machine) is the phone's own state: the real
-phone `Workspace` and `remote::connect`, with its credentials directory
-kept across restarts, against two real computers (`Workspace`
-and heiko-phones' server over loopback TLS), each behind a proxy that stands
-for the network. Rules: pair from the screens that offer it (how a
-phone goes from one computer to another, or back), pair and close
-before the credentials are kept, revoke, move the computer, give it a
-new certificate, put an impostor with a copy of its paired phones at
-its address, the network going and coming back, restarts, a kill while
-the credentials are written, the computer saying something, and
-requests. After each step: the credentials file is whole and is the
-model's pairing; no impostor took the token; a request reaches only its
-computer, at most once, and one made while away reaches it once back
-while the phone neither paired again nor restarted; a connected phone
-shows what its computer shows and draws its views; a revoked phone says
-so, offers pairing and stops knocking. It runs in about 27 s; its
-nightly twin (`nightly_slow`, 40 steps) in about 12 minutes. Two
-`#[ignore]` tests in it wait for ADR 0047's CRDT sync (requests across a
-restart, and across a re-pair), and one asks whether a changed
-certificate is said so.
-`PHONE_MODEL_TRACE=1` prints each step.
+See [Named agents](#named-agents) for the optional live model exercises.
 
 ## Screens
 
@@ -1027,9 +999,9 @@ run independently of this status.
   word the request itself put in the text.
 - A `contains` that a longer word satisfies: `contains("dep")` holds
   through "dependency". Search for a token only the input can put there.
-- Checking a forked agent's whole transcript for what it did: the fork
-  carries the caller's tool calls, so the text is there already. Assert on
-  the specific tool result.
+- Searching a transcript for the text of a requested action. The request
+  itself can satisfy the check. Assert on the tool result and its effect
+  in the intended workspace.
 - Racing two threads to show a lock is held. Try a non-blocking
   `flock(LOCK_EX | LOCK_NB)` from a second open file and expect
   `EWOULDBLOCK`. Likewise, stop a waiting future on a `Notify` fired by
@@ -1053,7 +1025,7 @@ run independently of this status.
 - Copying a fake or a helper into each test file. Shared fakes live in
   `heiko-testing`, and a plugin's UI fakes in `heiko_ui_plugin::testing`:
   `FakeRun` (the run a fold reaches), `run_ctx`, `fold` (a body through
-  the registry, as the interface folds it) and `ProjectValues`.
+  the registry, as the interface folds it) and `with_view`.
 - One test that checks many unrelated rules. When it fails, the name
   should say which rule broke.
 - Committing a `reproduce_failure` blob instead of a readable
