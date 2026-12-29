@@ -27,10 +27,19 @@ impl HostHalf for AgentsHost {
     async fn catalog(
         &self,
         host: &Agents,
-        _cx: &ScopedHostCx,
-        _settings: &Settings,
+        cx: &ScopedHostCx,
+        settings: &Settings,
     ) -> PluginInfo {
-        let overview = host.overview().await;
+        self.refresh(host, cx, settings).await.0
+    }
+
+    async fn refresh(
+        &self,
+        host: &Agents,
+        cx: &ScopedHostCx,
+        _settings: &Settings,
+    ) -> (PluginInfo, Overview) {
+        let overview = self.data(host, cx).await;
         let description = match overview.agents.len() {
             0 => "Runs autonomous background agents, each with its own \
                   conversation — none yet."
@@ -43,11 +52,12 @@ impl HostHalf for AgentsHost {
                  conversation — {n} configured."
             ),
         };
-        PluginInfo {
+        let info = PluginInfo {
             description,
             entries: overview.agents.iter().map(entry_row).collect(),
             ..Default::default()
-        }
+        };
+        (info, overview)
     }
 
     async fn data(&self, host: &Agents, _cx: &ScopedHostCx) -> Overview {

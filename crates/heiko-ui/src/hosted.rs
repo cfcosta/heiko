@@ -112,8 +112,9 @@ pub async fn catalog(
             .defaults
             .entry(name.clone())
             .or_insert_with(|| hosted.ui().default_settings());
-        plugins.push(hosted.catalog(cx, value).await);
-        data.insert(name, hosted.data(cx).await);
+        let (info, snapshot) = hosted.refresh(cx, value).await;
+        plugins.push(info);
+        data.insert(name, snapshot);
     }
     settings.retain(|plugin| data.contains_key(plugin));
     (plugins, data, settings)

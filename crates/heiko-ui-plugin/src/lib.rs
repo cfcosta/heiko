@@ -650,6 +650,22 @@ pub trait HostHalf: Send + Sync + 'static {
         std::future::ready(Default::default())
     }
 
+    /// One refresh can derive both views from the same snapshot.
+    fn refresh(
+        &self,
+        host: &Self::Host,
+        cx: &ScopedHostCx,
+        settings: &SettingsOf<Self>,
+    ) -> impl Future<Output = (PluginInfo, <Self::Plugin as UiPlugin>::Data)> + Send
+    {
+        async move {
+            (
+                self.catalog(host, cx, settings).await,
+                self.data(host, cx).await,
+            )
+        }
+    }
+
     /// Called once as the host starts, after it made every plugin's host
     /// state: the plugin starts again the jobs a restart cut off
     /// ([`ScopedHostCx::jobs`]), from the checkpoints it keeps in its own

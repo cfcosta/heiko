@@ -742,7 +742,7 @@ mod tests {
             .unwrap();
         assert_eq!(step(fresh), Some(json!(0)));
         let settings = hosted.ui().default_settings();
-        let info = runtime.block_on(hosted.catalog(&cx, &settings));
+        let (info, _) = runtime.block_on(hosted.refresh(&cx, &settings));
         assert_eq!(info.name, "counter");
         let other = registry.get("other").unwrap();
         assert!(other.clone().host(&cx).is_none());

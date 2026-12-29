@@ -43,12 +43,11 @@ pub trait HostedPlugin: Send + Sync {
     ) -> anyhow::Result<Vec<Box<dyn Plugin>>>;
     async fn workspace_closed(&self, dir: &std::path::Path);
     fn checkout_instructions(&self) -> Option<&'static str>;
-    async fn catalog(
+    async fn refresh(
         &self,
         cx: &UnscopedHostCx,
         settings: &PluginValue,
-    ) -> PluginInfo;
-    async fn data(&self, cx: &UnscopedHostCx) -> PluginValue;
+    ) -> (PluginInfo, PluginValue);
     async fn launcher(
         &self,
         repo: &RepoCtx,
@@ -167,14 +166,15 @@ impl<H: HostHalf> HostedPlugin for Instance<H> {
         H::CHECKOUT_INSTRUCTIONS
     }
 
-    async fn catalog(
+    async fn refresh(
         &self,
         cx: &UnscopedHostCx,
         settings: &PluginValue,
-    ) -> PluginInfo {
+    ) -> (PluginInfo, PluginValue) {
         let cx = self.ui.scope_host(cx);
-        let info = self.half.catalog(&self.state, &cx, settings.get()).await;
-        PluginInfo {
+        let (info, data) =
+            self.half.refresh(&self.state, &cx, settings.get()).await;
+        let info = PluginInfo {
             name: self.name().to_owned(),
             settings: self.ui.has_settings(),
             ui: true,
@@ -182,12 +182,8 @@ impl<H: HostHalf> HostedPlugin for Instance<H> {
             reach: self.ui.declaration.reach.clone(),
             accent: info.accent.or(self.ui.declaration.accent),
             ..info
-        }
-    }
-
-    async fn data(&self, cx: &UnscopedHostCx) -> PluginValue {
-        let cx = self.ui.scope_host(cx);
-        PluginValue::typed(self.half.data(&self.state, &cx).await)
+        };
+        (info, PluginValue::typed(data))
     }
 
     async fn launcher(
