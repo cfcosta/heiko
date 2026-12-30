@@ -3868,11 +3868,14 @@ name = "heiko-phone"
 version = "0.1.0"
 dependencies = [
  "android_logger",
+ "anyhow",
  "hegeltest",
  "heiko-agent",
  "heiko-agents",
+ "heiko-clock",
  "heiko-crdt",
  "heiko-luau-plugins",
+ "heiko-net",
  "heiko-phones",
  "heiko-plugins",
  "heiko-remote",
