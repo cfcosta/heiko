@@ -2746,4 +2746,431 @@ mod tests {
         assert!(shell.peek_workspace_events().is_empty());
         bridge.stop();
     }
+
+    #[test]
+    fn job_tracker_app_replicates_new_applications_between_desktop_and_phone() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use heiko_agents::{
+            Act,
+            AgentId,
+            AgentName,
+            Agents,
+            NAME,
+            Purpose,
+            Settings,
+            env::Env,
+        };
+        use heiko_net::secrets::SecretStore;
+        use heiko_testing::block_on_io;
+        use heiko_ui_plugin::{
+            Conversations,
+            SavedSettings,
+            agents::{Actor, AgentsControl, Command},
+            client_surface::PluginActionFinished,
+            luau::LuauPackages,
+            registry::HostFuture,
+        };
+        use heiko_ui_state::catalog::OwnerCatalog;
+        use serde_json::{Value, json};
+
+        const DESKTOP_VIEWPORT: (f32, f32) = (1280.0, 840.0);
+
+        struct JobTrackerEnv {
+            secrets_dir: std::path::PathBuf,
+            packages: Arc<dyn LuauPackages>,
+            refreshes: AtomicUsize,
+        }
+
+        impl Env for JobTrackerEnv {
+            fn refresh(&self) {
+                self.refreshes.fetch_add(1, Ordering::SeqCst);
+            }
+            fn saved_settings(&self) -> Option<&SavedSettings> {
+                None
+            }
+            fn used_since(
+                &self,
+                _agent: AgentId,
+                _since: i64,
+            ) -> HostFuture<'_, anyhow::Result<u64>> {
+                Box::pin(async { Ok(0) })
+            }
+            fn conversations(&self) -> Option<Arc<dyn Conversations>> {
+                None
+            }
+            fn secrets(&self, agent: AgentId) -> SecretStore {
+                SecretStore::new(self.secrets_dir.join(agent.to_string()))
+            }
+            fn call_tool<'a>(
+                &'a self,
+                _access: &'a heiko_ui_plugin::agents::ServerAccess,
+                _name: &'a str,
+                _args: Value,
+            ) -> HostFuture<'a, Result<Value, String>> {
+                Box::pin(async { Err("no tools in test".into()) })
+            }
+            fn luau_packages(&self) -> Option<Arc<dyn LuauPackages>> {
+                Some(self.packages.clone())
+            }
+        }
+
+        const JOB_TRACKER_APP: &str = r#"
+local heiko = require("heiko")
+local ui = heiko.ui
+
+return {
+    init = function()
+        return { applications = array({}) }
+    end,
+    view = function(data)
+        local list = data.applications or {}
+        local content
+        if #list == 0 then
+            content = ui.empty("No applications yet")
+        else
+            local rows = {}
+            for _, item in list do
+                table.insert(rows, {
+                    ui.text(item.company),
+                    ui.text(item.role),
+                    ui.badge(item.status),
+                })
+            end
+            content = ui.table({ "Company", "Role", "Status" }, rows)
+        end
+        return {
+            title = "Job tracker",
+            pages = {
+                {
+                    title = "Applications",
+                    body = ui.stack({
+                        ui.card({
+                            ui.input("company", { placeholder = "Company" }),
+                            ui.input("role", { placeholder = "Role" }),
+                            ui.button("Add application", "add", {}, "primary"),
+                        }),
+                        content,
+                    }),
+                },
+            },
+        }
+    end,
+    update = function(data, action, _args, fields)
+        if action ~= "add" then
+            return data
+        end
+        local company = heiko.args.trim(fields.company or "")
+        local role = heiko.args.trim(fields.role or "")
+        if company == "" or role == "" then
+            error("Company and role are required", 0)
+        end
+        local apps = data.applications or {}
+        table.insert(apps, {
+            company = company,
+            role = role,
+            status = "Applied",
+        })
+        data.applications = array(apps)
+        return data
+    end,
+}
+"#;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let env = Arc::new(JobTrackerEnv {
+            secrets_dir: dir.path().join("secrets"),
+            packages: Arc::new(heiko_luau_plugins::LuauPackageRuntime),
+            refreshes: AtomicUsize::new(0),
+        });
+        let clock = Arc::new(heiko_clock::SystemClock);
+
+        let (agents, agent_id) = block_on_io(async {
+            let agents = Agents::at(
+                dir.path().to_owned(),
+                dir.path().join("state"),
+                env.clone(),
+                clock,
+            )
+            .await
+            .expect("open agents host");
+            let identity = agents
+                .roster()
+                .create(
+                    AgentName::try_from("career".to_owned()).unwrap(),
+                    Purpose::try_from("Track job applications".to_owned())
+                        .unwrap(),
+                    Default::default(),
+                    Settings::default(),
+                )
+                .await
+                .expect("create career agent");
+            let client = agents.downgrade();
+            let draft = client
+                .call(
+                    Actor::direct(identity.id),
+                    Command::Workspace(
+                        serde_json::from_value(
+                            json!({"op": "read", "app": "jobs"}),
+                        )
+                        .unwrap(),
+                    ),
+                )
+                .await
+                .expect("read app draft");
+            let saved = client
+                .call(
+                    Actor::direct(identity.id),
+                    Command::Workspace(
+                        serde_json::from_value(json!({
+                            "op": "save",
+                            "revision": draft["revision"],
+                            "files": { "app.luau": JOB_TRACKER_APP },
+                        }))
+                        .unwrap(),
+                    ),
+                )
+                .await
+                .expect("save job tracker app");
+            agents
+                .registry()
+                .publish_app(
+                    identity.id,
+                    serde_json::from_value(saved["revision"].clone()).unwrap(),
+                )
+                .await
+                .expect("publish job tracker app");
+            (agents, identity.id)
+        });
+
+        let mut desktop = RuneShellState::new(DESKTOP_VIEWPORT.0);
+        desktop.start_embedded_phone_client_root();
+        let mut phone = PhoneRuneState::new_with_embedded_client("phone");
+        phone.apply_remote_out(RemoteOut::ClientScopeChanged(Some(scope(1))));
+
+        let sync_catalog =
+            |agents: &Agents,
+             desktop: &mut RuneShellState,
+             phone: &mut PhoneRuneState| {
+                let overview = block_on_io(agents.overview());
+                let mut catalog = Catalog {
+                    owners: Some(OwnerCatalog::new([(
+                        agent_id.scope(),
+                        "career",
+                    )])),
+                    ..Catalog::default()
+                };
+                catalog
+                    .plugin_data
+                    .insert(NAME.into(), json!(overview).into());
+                desktop.apply_host_update(
+                    &HostUpdate::catalog(catalog.clone()),
+                    1,
+                );
+                let for_phone = HostUpdate::catalog(catalog)
+                    .for_phones()
+                    .expect("catalog projects to phone");
+                phone.apply_remote_out(RemoteOut::Host(for_phone));
+            };
+
+        let run_in =
+            |shell: &mut RuneShellState,
+             viewport: (f32, f32),
+             act: &mut dyn FnMut(&mut RuneScreenRunner)| {
+                let mut runner = RuneScreenRunner::new(shell.clone(), viewport);
+                act(&mut runner);
+                *shell = runner.state().clone();
+            };
+
+        let has_text = |shell: &mut RuneShellState,
+                        viewport: (f32, f32),
+                        needle: &str|
+         -> bool {
+            let mut found = false;
+            run_in(shell, viewport, &mut |runner| {
+                found = runner.elements().iter().any(|el| {
+                    !el.exiting
+                        && (el
+                            .text
+                            .as_deref()
+                            .is_some_and(|t| t.contains(needle))
+                            || el
+                                .label
+                                .as_deref()
+                                .is_some_and(|l| l.contains(needle)))
+                });
+            });
+            found
+        };
+
+        let fill_and_add = |shell: &mut RuneShellState,
+                            viewport: (f32, f32),
+                            company: &str,
+                            role: &str| {
+            run_in(shell, viewport, &mut |runner| {
+                runner.scroll_into_view("app-field-company");
+                runner.click("app-field-company").expect("focus company");
+                runner.ime(rune::Ime::Commit(company.to_owned()));
+                runner.scroll_into_view("app-field-role");
+                runner.click("app-field-role").expect("focus role");
+                runner.ime(rune::Ime::Commit(role.to_owned()));
+                let add_key = runner
+                    .elements()
+                    .iter()
+                    .find(|el| {
+                        !el.exiting
+                            && el.role == "button"
+                            && el.label.as_deref() == Some("Add application")
+                    })
+                    .and_then(|el| el.key.clone())
+                    .expect("Add application button");
+                runner.scroll_into_view(&add_key);
+                runner.click(&add_key).expect("click Add application");
+            });
+        };
+
+        let take_plugin_act = |shell: &mut RuneShellState| {
+            let acts: Vec<_> = shell
+                .take_workspace_events()
+                .into_iter()
+                .filter_map(|event| match event {
+                    WorkspaceEvent::Command(HostCommand::PluginAct {
+                        plugin,
+                        action,
+                        request: Some(request),
+                        ..
+                    }) if plugin == NAME => Some((request, action)),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(acts.len(), 1, "expected 1 PluginAct, got {acts:?}");
+            acts.into_iter().next().unwrap()
+        };
+
+        // Initial sync: both desktop and phone open "Job tracker" and see empty state.
+        sync_catalog(&agents, &mut desktop, &mut phone);
+        run_in(&mut desktop, DESKTOP_VIEWPORT, &mut |runner| {
+            let key = runner
+                .elements()
+                .iter()
+                .find(|el| {
+                    !el.exiting
+                        && el.role == "button"
+                        && el.label.as_deref() == Some("career")
+                })
+                .and_then(|el| el.key.clone())
+                .expect("career sidebar entry");
+            runner.click(&key).expect("open career agent on desktop");
+        });
+        phone.shell.select_owner(agent_id.scope());
+        phone.shell.navigate_workspace(Route::inbox());
+        click_phone_button(&mut phone, "More");
+        click_phone_button(&mut phone, "Job tracker");
+
+        assert!(has_text(
+            &mut desktop,
+            DESKTOP_VIEWPORT,
+            "No applications yet"
+        ));
+        assert!(has_text(
+            &mut phone.shell,
+            PHONE_VIEWPORT,
+            "No applications yet"
+        ));
+
+        // 1) Desktop adds "Acme Corp" / "Staff Engineer" -> host executes -> phone replicates it.
+        desktop.take_workspace_events();
+        let refreshes_before = env.refreshes.load(Ordering::SeqCst);
+        fill_and_add(
+            &mut desktop,
+            DESKTOP_VIEWPORT,
+            "Acme Corp",
+            "Staff Engineer",
+        );
+        let (req1, act1) = take_plugin_act(&mut desktop);
+        block_on_io(agents.act(serde_json::from_value::<Act>(act1).unwrap()))
+            .expect("host executes desktop submit_app");
+        assert!(
+            env.refreshes.load(Ordering::SeqCst) > refreshes_before,
+            "host must trigger catalog refresh after submit_app"
+        );
+        desktop.apply_host_update(
+            &HostUpdate::PluginActionFinished(PluginActionFinished {
+                plugin: NAME.into(),
+                request: req1,
+                error: None,
+            }),
+            1,
+        );
+        sync_catalog(&agents, &mut desktop, &mut phone);
+
+        assert!(has_text(&mut desktop, DESKTOP_VIEWPORT, "Acme Corp"));
+        assert!(has_text(&mut desktop, DESKTOP_VIEWPORT, "Staff Engineer"));
+        assert!(
+            has_text(&mut phone.shell, PHONE_VIEWPORT, "Acme Corp"),
+            "phone did not replicate Acme Corp from desktop"
+        );
+        assert!(
+            has_text(&mut phone.shell, PHONE_VIEWPORT, "Staff Engineer"),
+            "phone did not replicate Staff Engineer from desktop"
+        );
+        assert!(!has_text(
+            &mut phone.shell,
+            PHONE_VIEWPORT,
+            "No applications yet"
+        ));
+
+        // 2) Phone adds "Beta Labs" / "Founding Engineer" -> host executes -> both desktop and phone show both.
+        phone.shell.take_workspace_events();
+        let refreshes_before = env.refreshes.load(Ordering::SeqCst);
+        fill_and_add(
+            &mut phone.shell,
+            PHONE_VIEWPORT,
+            "Beta Labs",
+            "Founding Engineer",
+        );
+        let (req2, act2) = take_plugin_act(&mut phone.shell);
+        block_on_io(agents.act(serde_json::from_value::<Act>(act2).unwrap()))
+            .expect("host executes phone submit_app");
+        assert!(
+            env.refreshes.load(Ordering::SeqCst) > refreshes_before,
+            "host must trigger catalog refresh after phone submit_app"
+        );
+        phone.apply_remote_out(RemoteOut::Host(
+            HostUpdate::PluginActionFinished(PluginActionFinished {
+                plugin: NAME.into(),
+                request: req2,
+                error: None,
+            }),
+        ));
+        sync_catalog(&agents, &mut desktop, &mut phone);
+
+        for (name, shell, vp) in [
+            ("desktop", &mut desktop, DESKTOP_VIEWPORT),
+            ("phone", &mut phone.shell, PHONE_VIEWPORT),
+        ] {
+            assert!(
+                has_text(shell, vp, "Acme Corp"),
+                "{name} missing Acme Corp"
+            );
+            assert!(
+                has_text(shell, vp, "Staff Engineer"),
+                "{name} missing Staff Engineer"
+            );
+            assert!(
+                has_text(shell, vp, "Beta Labs"),
+                "{name} missing Beta Labs"
+            );
+            assert!(
+                has_text(shell, vp, "Founding Engineer"),
+                "{name} missing Founding Engineer"
+            );
+            let runner = RuneScreenRunner::new(shell.clone(), vp);
+            let overflow = runner.overflow_boxes();
+            assert!(
+                overflow.is_empty(),
+                "{name} layout overflow: {overflow:?}"
+            );
+        }
+    }
 }

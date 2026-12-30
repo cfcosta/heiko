@@ -32,10 +32,13 @@ tokio.workspace = true
 rune = { workspace = true, features = ["tooling"] }
 
 [dev-dependencies]
-heiko-agents = { path = "../plugins/heiko-agents", default-features = false }
+anyhow.workspace = true
+heiko-agents = { path = "../plugins/heiko-agents" }
 hegeltest.workspace = true
+heiko-clock.workspace = true
 heiko-crdt.workspace = true
 heiko-luau-plugins.workspace = true
+heiko-net.workspace = true
 heiko-phones.workspace = true
 heiko-store-sqlite.workspace = true
 heiko-testing.workspace = true
