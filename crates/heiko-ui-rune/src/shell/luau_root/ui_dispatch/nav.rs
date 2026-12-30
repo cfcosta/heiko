@@ -224,7 +224,7 @@ fn apply_phone_nav(state: &mut RuneShellState, action: PhoneAction) {
 
 fn apply_inbox_row(state: &mut RuneShellState, row_id: &str, preview: bool) {
     let compact = phone_layout(state);
-    let Some(row) = InboxPage::capture(state, compact).and_then(|page| {
+    let Some(row) = InboxPage::capture(state, compact, None).and_then(|page| {
         page.list.rows.into_iter().find(|row| row.id == row_id)
     }) else {
         return;

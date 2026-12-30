@@ -502,6 +502,12 @@ impl RuneShellState {
         f(&self.lock_workspace())
     }
 
+    /// Marks all current replies of `id` in the active owner as seen on this
+    /// device.
+    pub(crate) fn mark_run_seen(&self, id: &heiko_agent::tool::RunId) {
+        self.lock_workspace().mark_run_seen(id);
+    }
+
     /// Runs `f` with a write lock on the underlying [`HeadlessWorkspace`] and
     /// collects any [`WorkspaceEvent`]s it returns.
     pub fn update_workspace<R>(

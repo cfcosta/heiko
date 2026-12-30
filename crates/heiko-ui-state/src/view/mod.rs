@@ -267,7 +267,14 @@ impl RunView {
     /// Adds the user's message. The run's own events never carry it. A
     /// plugin that reads it as its own draws it (a `/goal`).
     pub fn push_user(&mut self, text: impl Into<String>) {
-        self.items.push(Item::User(text.into()));
+        let text = text.into();
+        if self.title == crate::titles::UNTITLED {
+            let derived = crate::titles::from_text(&text);
+            if derived != crate::titles::UNTITLED {
+                self.title = derived;
+            }
+        }
+        self.items.push(Item::User(text));
     }
 
     /// The images sent with the message just pushed; none adds nothing.

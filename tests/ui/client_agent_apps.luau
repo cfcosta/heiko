@@ -314,7 +314,7 @@ for _, mode in { "desktop", "phone" } do
 		app:click("Milo")
 		app[mode](app)
 		publish(app, "Address book", nil, "milo-chat")
-		local chat = f.live_run("milo-chat", f.scope("beta"))
+		local chat = f.live_run("milo-routine", f.scope("beta"))
 		chat.title = "Add a pipeline"
 		chat.items = { { User = "Add a pipeline" }, { Text = "The Pipeline page is ready." } }
 		chat.status = { Finished = "Stop" }
@@ -605,3 +605,40 @@ for _, mode in { "desktop", "phone" } do
 		app:assert_layout_clean()
 	end)
 end
+
+t.screen("client_agent_apps renders markdown in agent chat and hides it from desktop Inbox", function(app)
+	app:desktop()
+	app:open("client-inbox")
+	publish(app, "Address book", nil, "milo-chat")
+	local chat = f.live_run("milo-chat", f.scope("beta"))
+	chat.title = "Untitled"
+	chat.status = { Finished = "Stop" }
+	chat.items = {
+		{ User = "help me plan a trip to greece from GRU in march" },
+		{ Text = "Built and published **Greece from GRU · March** in your workspace." },
+		{ TurnEnd = { turn = 1 } },
+	}
+	app:host_update({ Run = chat })
+	app:click("Milo")
+	ui.assert_default_root(app)
+	-- Markdown in the right-hand Chat with Milo pane is formatted, not raw `**`.
+	t.equal(ui.has_text(app, "Built and published Greece from GRU · March in your workspace."), true)
+	t.equal(ui.has_text(app, "**Greece from GRU · March**"), false)
+	-- Because Chat with Milo is visible on desktop, the same chat is not duplicated in Inbox.
+	app:click("Inbox")
+	ui.assert_button_absent(app, "Open the run")
+	t.equal(ui.has_text(app, "1 reply unread."), false)
+	app:assert_layout_clean()
+
+	-- When a new reply arrives on phone (where the right chat rail is absent), Inbox shows it.
+	app:phone()
+	chat.items = {
+		{ User = "help me plan a trip to greece from GRU in march" },
+		{ Text = "Built and published **Greece from GRU · March** in your workspace." },
+		{ TurnEnd = { turn = 1 } },
+		{ Text = "Added ferry notes." },
+		{ TurnEnd = { turn = 2 } },
+	}
+	app:host_update({ Run = chat })
+	t.equal(ui.has_text(app, "1 reply unread."), true)
+end)

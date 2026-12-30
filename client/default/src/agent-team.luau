@@ -236,7 +236,7 @@ local function wrap(
             local person = line.from == "person"
             local message = {
                 kit.caption(if person then "You" else view.name, if person then "neutral" else "info"),
-                kit.body(line.text),
+                if person then kit.body(line.text) else ui.prose(line.text),
             }
             table.insert(lines, if person then kit.card(message, "small") else kit.stack(message, "small"))
         end

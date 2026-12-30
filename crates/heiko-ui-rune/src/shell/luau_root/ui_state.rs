@@ -48,6 +48,7 @@ pub(super) fn capture(
     viewport: (f32, f32),
     inspector_drawer_open: bool,
     position: run::TranscriptPosition,
+    hidden_chat: Option<&heiko_agent::tool::RunId>,
 ) -> Captured {
     let compact = super::phone_layout(state);
     let mut enabled_plugins_opt: Option<Vec<String>> = None;
@@ -111,7 +112,7 @@ pub(super) fn capture(
     }
     setup::populate(state, &mut map);
 
-    let inbox = super::inbox::InboxPage::capture(state, compact);
+    let inbox = super::inbox::InboxPage::capture(state, compact, hidden_chat);
     let attention = inbox
         .as_ref()
         .map_or_else(|| state.attention_count(), |page| page.list.waiting);
@@ -163,7 +164,7 @@ mod tests {
     fn capture_omits_enabled_plugins_when_catalog_empty() {
         let state = RuneShellState::default();
         let captured =
-            capture(&state, (1280.0, 800.0), false, Default::default())
+            capture(&state, (1280.0, 800.0), false, Default::default(), None)
                 .snapshot;
         assert!(
             captured.enabled_plugins.is_none(),
@@ -207,7 +208,7 @@ mod tests {
             .insert("heiko-issues".into(), PluginValue::from_json(json!({})));
         state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
         let captured =
-            capture(&state, (1280.0, 800.0), false, Default::default())
+            capture(&state, (1280.0, 800.0), false, Default::default(), None)
                 .snapshot;
         assert_eq!(
             captured.enabled_plugins,

@@ -456,6 +456,23 @@ impl Input {
             );
         let client_surfaces =
             client_surfaces::CapturedClientSurfaces::capture(state, plugins);
+        // When the desktop "Chat with <agent>" rail is visible on screen, the
+        // person is already reading that agent's persistent chat there. Mark
+        // its replies seen and exclude it from Inbox so the same conversation
+        // is not duplicated side-by-side.
+        let visible_team_chat = (!compact && viewport.0 >= 1120.0)
+            .then(|| client_surfaces.views.get("agent_team"))
+            .flatten()
+            .filter(|view| {
+                view.get("show_handoffs")
+                    .and_then(serde_json::Value::as_bool)
+                    != Some(true)
+                    && view
+                        .get("first_request")
+                        .and_then(serde_json::Value::as_bool)
+                        != Some(true)
+            })
+            .and_then(|_| inbox::mark_active_agent_chat_seen(state));
         let ui_state::Captured {
             snapshot: mut ui_state,
             inspector_slot,
@@ -468,6 +485,7 @@ impl Input {
             viewport,
             inspector_drawer_open,
             transcript_position,
+            visible_team_chat.as_ref(),
         );
         let (inbox_slot, inbox_preview_slot) = inbox
             .map(|page| (page.notices, page.preview))

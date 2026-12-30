@@ -57,6 +57,7 @@ impl InboxPage {
     pub(super) fn capture(
         state: &RuneShellState,
         compact: bool,
+        hidden_chat: Option<&RunId>,
     ) -> Option<Self> {
         let (done, item, scope, loaded, started) =
             state.with_workspace(|workspace| {
@@ -89,8 +90,12 @@ impl InboxPage {
             })?;
         let owner = scope.owner;
         let plugins = state.plugin_inbox_items();
-        let resolved = state.done_inbox_entries_with(&plugins);
-        let wait = state.waiting_inbox_runs();
+        let mut resolved = state.done_inbox_entries_with(&plugins);
+        let mut wait = state.waiting_inbox_runs();
+        if let Some(chat) = hidden_chat {
+            wait.retain(|entry| &entry.run_id != chat);
+            resolved.retain(|entry| entry.run_id.as_ref() != Some(chat));
+        }
         let visible_plugins = plugins.len();
 
         let target = if compact && item.is_none() {
@@ -203,7 +208,7 @@ impl InboxPreview {
         state: &RuneShellState,
         compact: bool,
     ) -> Option<Self> {
-        InboxPage::capture(state, compact)?.preview
+        InboxPage::capture(state, compact, None)?.preview
     }
 
     pub(super) fn open_run(&self) -> Option<&RunId> {
@@ -351,6 +356,20 @@ pub(super) fn apply_choice(
         &action.args,
         &origin,
     );
+}
+
+/// Marks the active agent's persistent chat run seen when its desktop side
+/// panel is on screen, returning that run's ID so Inbox does not duplicate it.
+pub(super) fn mark_active_agent_chat_seen(
+    state: &RuneShellState,
+) -> Option<RunId> {
+    let chat = state.with_workspace(|ws| {
+        let overview = super::plugin_helpers::read_overview(ws)?;
+        let agent = overview.owner(ws.owner)?;
+        agent.chat.as_deref().map(|id| RunId(id.into()))
+    })?;
+    state.mark_run_seen(&chat);
+    Some(chat)
 }
 
 impl RuneShellState {

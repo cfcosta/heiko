@@ -1526,4 +1526,54 @@ mod cases {
         assert_eq!(snaps(&live), snaps(&rebuilt));
         assert_eq!(snaps(&live), snaps(&phone));
     }
+
+    #[test]
+    fn empty_chat_run_adopts_first_prompt_title_and_keeps_it_on_followups() {
+        let mut live =
+            RunView::new(run(), crate::titles::UNTITLED, "coder", "gpt-5");
+        live.push_user("   \n  ");
+        assert_eq!(live.title, crate::titles::UNTITLED);
+        live.push_user("help me plan a trip to greece from GRU in march");
+        assert_eq!(
+            live.title,
+            crate::titles::from_text(
+                "help me plan a trip to greece from GRU in march"
+            )
+        );
+        let first = live.title.clone();
+        live.push_user("build a dashboard for it");
+        assert_eq!(live.title, first);
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn untitled_run_adopts_first_nonempty_user_message_title(
+        tc: hegel::TestCase,
+    ) {
+        use hegel::generators as gs;
+
+        let messages = tc.draw(
+            gs::vecs(gs::sampled_from(vec![
+                "".to_owned(),
+                "   \n\t ".to_owned(),
+                "plan a trip".to_owned(),
+                "  build a dashboard\nwith details  ".to_owned(),
+                "a".repeat(60),
+            ]))
+            .min_size(1)
+            .max_size(6),
+        );
+        let mut live =
+            RunView::new(run(), crate::titles::UNTITLED, "coder", "gpt-5");
+        let mut expected = crate::titles::UNTITLED.to_owned();
+        for msg in &messages {
+            live.push_user(msg.as_str());
+            if expected == crate::titles::UNTITLED {
+                let derived = crate::titles::from_text(msg);
+                if derived != crate::titles::UNTITLED {
+                    expected = derived;
+                }
+            }
+            assert_eq!(live.title, expected);
+        }
+    }
 }

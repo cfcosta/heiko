@@ -249,3 +249,133 @@ fn link_targets_preserve_the_original_href_and_reject_incomplete_authorities() {
     let long = format!("https://example.org/{}", "x".repeat(2048));
     assert_eq!(LinkTarget::parse(&long), None);
 }
+
+fn render_split(node: ClientNode, width: f32, height: f32) -> Runtime<Harness> {
+    let mut runtime = Runtime::new(
+        Harness::new(node, width),
+        |state: &Harness, cx: &mut Cx<Harness>| {
+            render_harness(state, cx).h_full()
+        },
+        (width, height),
+        Env::new(true, 1.0),
+    );
+    heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+    runtime.frame(0.0);
+    runtime
+}
+
+#[test]
+fn nested_left_split_with_footer_stays_within_viewport_bounds() {
+    use heiko_ui_client::plan::SplitSide;
+
+    let inbox_preview = ClientNode::Footer {
+        footer: Box::new(ClientNode::Text {
+            key: None,
+            text: "Send".into(),
+        }),
+        content: Box::new(ClientNode::Prose {
+            key: None,
+            markdown: "Built **Greece from GRU**.".into(),
+        }),
+    };
+    let inbox_split = ClientNode::Split {
+        width: 320,
+        side: SplitSide::Left,
+        rail: Box::new(ClientNode::Text {
+            key: None,
+            text: "Waiting".into(),
+        }),
+        content: Box::new(inbox_preview),
+    };
+    let right_chat = ClientNode::Split {
+        width: 324,
+        side: SplitSide::Right,
+        rail: Box::new(ClientNode::Prose {
+            key: None,
+            markdown: "**Milo** reply".into(),
+        }),
+        content: Box::new(inbox_split),
+    };
+    let outer = ClientNode::Split {
+        width: 240,
+        side: SplitSide::Left,
+        rail: Box::new(ClientNode::Text {
+            key: None,
+            text: "heiko".into(),
+        }),
+        content: Box::new(right_chat),
+    };
+    let runtime = render_split(outer, 1280.0, 800.0);
+    assert_layout_within_bounds(&runtime, 1280.0);
+    let send = element(&runtime.elements(), "Send");
+    assert!(
+        send.rect[1] + send.rect[3] <= 800.0,
+        "footer button clipped below viewport: {:?}",
+        send.rect
+    );
+    assert!(
+        send.visible[3] >= send.rect[3] - 0.5,
+        "footer button vertically clipped: rect={:?} visible={:?}",
+        send.rect,
+        send.visible
+    );
+}
+
+#[hegel::test(test_cases = 24)]
+fn nested_desktop_splits_never_clip_footers_across_viewports(tc: TestCase) {
+    use heiko_ui_client::plan::SplitSide;
+
+    let width = tc.draw(gs::sampled_from(vec![1120.0, 1280.0, 1440.0]));
+    let height = tc.draw(gs::sampled_from(vec![640.0, 800.0, 960.0]));
+    let with_right = tc.draw(gs::booleans());
+
+    let inner_content = ClientNode::Footer {
+        footer: Box::new(ClientNode::Text {
+            key: None,
+            text: "Send".into(),
+        }),
+        content: Box::new(ClientNode::Text {
+            key: None,
+            text: "Body".into(),
+        }),
+    };
+    let inner_split = ClientNode::Split {
+        width: 300,
+        side: SplitSide::Left,
+        rail: Box::new(ClientNode::Text {
+            key: None,
+            text: "List".into(),
+        }),
+        content: Box::new(inner_content),
+    };
+    let middle = if with_right {
+        ClientNode::Split {
+            width: 324,
+            side: SplitSide::Right,
+            rail: Box::new(ClientNode::Text {
+                key: None,
+                text: "Chat".into(),
+            }),
+            content: Box::new(inner_split),
+        }
+    } else {
+        inner_split
+    };
+    let outer = ClientNode::Split {
+        width: 240,
+        side: SplitSide::Left,
+        rail: Box::new(ClientNode::Text {
+            key: None,
+            text: "Nav".into(),
+        }),
+        content: Box::new(middle),
+    };
+    let runtime = render_split(outer, width, height);
+    assert_layout_within_bounds(&runtime, width);
+    let send = element(&runtime.elements(), "Send");
+    assert!(
+        send.rect[1] + send.rect[3] <= height,
+        "footer button clipped at {width}x{height}: {:?}",
+        send.rect
+    );
+}

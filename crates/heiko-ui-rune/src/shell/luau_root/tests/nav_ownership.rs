@@ -169,8 +169,14 @@ fn client_nav_ownership_journey_matches_state_focus_and_actions() {
 /// What `state` sends the client at `size`.
 fn sent(state: &RuneShellState, size: (f32, f32)) -> serde_json::Value {
     serde_json::to_value(
-        super::super::ui_state::capture(state, size, false, Default::default())
-            .snapshot,
+        super::super::ui_state::capture(
+            state,
+            size,
+            false,
+            Default::default(),
+            None,
+        )
+        .snapshot,
     )
     .expect("ui_state")
 }

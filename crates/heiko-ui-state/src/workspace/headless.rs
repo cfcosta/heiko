@@ -1073,6 +1073,16 @@ impl HeadlessWorkspace {
         }
     }
 
+    /// Marks all current replies of `id` in the active owner as seen on this
+    /// device (for example when an agent's persistent chat is already visible
+    /// in the desktop side panel).
+    pub fn mark_run_seen(&mut self, id: &RunId) {
+        if let Some(run) = self.owned_run(id) {
+            let count = replies(run);
+            self.seen_replies.insert(id.clone(), count);
+        }
+    }
+
     // Workspaces.
 
     /// The workspace the screen is about: a plugin's page of one, or the
@@ -2031,6 +2041,68 @@ mod plugin_ui_tests {
             if wrote {
                 assert_eq!(shown(&ws, "editor"), last);
             }
+        }
+    }
+
+    #[test]
+    fn mark_run_seen_clears_active_owner_unread_without_touching_other_owners()
+    {
+        use crate::view::Item;
+
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        let mut run = RunView::new(
+            RunId("milo-chat".into()),
+            "Plan trip",
+            "coder",
+            "gpt-5",
+        );
+        run.owner = OwnerId::Personal;
+        run.items.push(Item::Text("First reply".into()));
+        run.items.push(Item::TurnEnd { turn: 1 });
+        ws.apply(&HostUpdate::Run(Box::new(run)), 1);
+        assert_eq!(ws.unread(&ws.synced.runs[0]), 1);
+        assert!(ws.run_in_inbox(&ws.synced.runs[0]));
+
+        ws.mark_run_seen(&RunId("milo-chat".into()));
+        assert_eq!(ws.unread(&ws.synced.runs[0]), 0);
+        assert!(!ws.run_in_inbox(&ws.synced.runs[0]));
+
+        // A later reply makes it unread again until seen.
+        ws.synced.runs[0]
+            .items
+            .push(Item::Text("Second reply".into()));
+        ws.synced.runs[0].items.push(Item::TurnEnd { turn: 2 });
+        assert_eq!(ws.unread(&ws.synced.runs[0]), 1);
+        assert!(ws.run_in_inbox(&ws.synced.runs[0]));
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn mark_run_seen_clears_unread_until_a_newer_reply_arrives(tc: TestCase) {
+        use crate::view::Item;
+
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        let id = RunId("agent-chat".into());
+        let run = RunView::new(id.clone(), "Chat", "coder", "gpt-5");
+        ws.apply(&HostUpdate::Run(Box::new(run)), 1);
+        let steps = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
+        let mut total_replies = 0usize;
+        let mut seen = 0usize;
+        for step in 0..steps {
+            if tc.draw(gs::booleans()) {
+                total_replies += 1;
+                ws.synced.runs[0]
+                    .items
+                    .push(Item::Text(format!("reply {step}")));
+                ws.synced.runs[0].items.push(Item::TurnEnd {
+                    turn: total_replies as u32,
+                });
+            } else {
+                ws.mark_run_seen(&id);
+                seen = total_replies;
+            }
+            let expected = total_replies.saturating_sub(seen);
+            assert_eq!(ws.unread(&ws.synced.runs[0]), expected);
+            assert_eq!(ws.run_in_inbox(&ws.synced.runs[0]), expected > 0);
         }
     }
 }

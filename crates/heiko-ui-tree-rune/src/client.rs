@@ -261,9 +261,10 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         shortcuts: &ShortcutHint<'_>,
     ) -> Result<Frame, String> {
         let mut controls = BTreeMap::new();
-        let view = self.node(
+        let view = self.node_at(
             plan.root(),
             Chrome::Main,
+            true,
             &mut controls,
             input,
             shortcuts,
@@ -303,6 +304,18 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
         &self,
         node: &Node,
         chrome: Chrome,
+        controls: &mut BTreeMap<String, Handle>,
+        input: &InputView<'_>,
+        shortcuts: &ShortcutHint<'_>,
+    ) -> Result<El, String> {
+        self.node_at(node, chrome, false, controls, input, shortcuts)
+    }
+
+    fn node_at(
+        &self,
+        node: &Node,
+        chrome: Chrome,
+        at_root: bool,
         controls: &mut BTreeMap<String, Handle>,
         input: &InputView<'_>,
         shortcuts: &ShortcutHint<'_>,
@@ -561,7 +574,11 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 rail,
                 content,
             } => {
+                // Only the outermost desktop navigation split frames the
+                // workspace inside an inset rounded panel; nested left splits
+                // (such as Inbox's list/preview) stay flush inside it.
                 let outer_desktop = !self.compact
+                    && at_root
                     && chrome == Chrome::Main
                     && *side == SplitSide::Left;
                 let rail_structural = is_structural_pane(rail);
@@ -600,43 +617,63 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 if !rail_structural {
                     rail_box = rail_box.px(sp(3.0)).py(sp(2.5));
                 }
-                let mut content_box = col()
-                    .key("client-split-content")
-                    .w(0.)
-                    .h_full()
-                    .min_w(0.)
-                    .min_h(0.)
-                    .grow(1.)
-                    .fill(to_rune_color(if outer_desktop {
-                        palette.panel
-                    } else {
-                        palette.bg
-                    }));
-                if outer_desktop {
-                    content_box = content_box
-                        .my(sp(2.0))
-                        .mr(sp(2.0))
-                        .radius(radius::LARGE)
-                        .clip_rounded(radius::LARGE)
-                        .border(size::LINE, to_rune_color(palette.border));
-                }
+                let mut content_box =
+                    col().key("client-split-content").min_w(0.).min_h(0.).fill(
+                        to_rune_color(if outer_desktop {
+                            palette.panel
+                        } else {
+                            palette.bg
+                        }),
+                    );
                 if !content_structural {
                     content_box = content_box
                         .px(sp(if self.compact { 4.0 } else { 6.0 }))
                         .py(sp(if self.compact { 3.5 } else { 5.0 }));
                 }
+                // Pad the outer slot rather than adding vertical margin on top
+                // of `h_full()`, which would push the bottom footer past the
+                // viewport edge.
+                let content_slot = if outer_desktop {
+                    col()
+                        .w(0.)
+                        .h_full()
+                        .min_w(0.)
+                        .min_h(0.)
+                        .grow(1.)
+                        .py(sp(2.0))
+                        .pr(sp(2.0))
+                        .child(
+                            content_box
+                                .w_full()
+                                .h(0.)
+                                .grow(1.)
+                                .radius(radius::LARGE)
+                                .clip_rounded(radius::LARGE)
+                                .border(
+                                    size::LINE,
+                                    to_rune_color(palette.border),
+                                )
+                                .child(fill_pane(content_el)),
+                        )
+                } else {
+                    content_box
+                        .w(0.)
+                        .h_full()
+                        .grow(1.)
+                        .child(fill_pane(content_el))
+                };
                 let mut split = fill_pane(row());
                 if outer_desktop {
                     split = split.fill(to_rune_color(palette.bg));
                 }
                 if *side == SplitSide::Right {
                     split
-                        .child(content_box.child(fill_pane(content_el)))
+                        .child(content_slot)
                         .child(rail_box.child(fill_pane(rail_el)))
                 } else {
                     split
                         .child(rail_box.child(fill_pane(rail_el)))
-                        .child(content_box.child(fill_pane(content_el)))
+                        .child(content_slot)
                 }
             }
             Node::VirtualList { key, list } => self

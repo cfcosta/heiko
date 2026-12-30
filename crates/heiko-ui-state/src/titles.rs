@@ -1,5 +1,6 @@
 //! Stable conversation names from the first nonempty line of an issue or request.
 const MAX_CHARS: usize = 36;
+pub const UNTITLED: &str = "Untitled";
 
 pub fn from_text(task: &str) -> String {
     let line = task
@@ -11,7 +12,7 @@ pub fn from_text(task: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     if line.is_empty() {
-        return "Untitled".into();
+        return UNTITLED.into();
     }
     if line.chars().count() <= MAX_CHARS {
         return line;

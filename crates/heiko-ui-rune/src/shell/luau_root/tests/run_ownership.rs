@@ -140,6 +140,7 @@ fn identical_messages_keep_distinct_ids_across_overlapping_windows() {
             (1280., 800.),
             false,
             Reading { first },
+            None,
         )
         .snapshot;
         let page = snapshot.get("transcript_page").unwrap();
