@@ -311,25 +311,61 @@ pub(crate) struct View {
     pub(crate) has_signin_slot: bool,
 }
 
+/// Mutually exclusive lifecycle phase of a single OAuth sign-in attempt.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum AttemptPhase {
+    #[default]
+    Idle,
+    /// An in-flight attempt tagged with its monotonic attempt id.
+    Active(u64),
+    /// A cancelled/superseded waiting state whose digest is suppressed until it clears.
+    Suppressed(String),
+}
+
 /// Native-only attempt anchor that drops late or wrong-provider callbacks
 /// after cancel, retry, active-account switches, or provider/placement
 /// switches.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct OAuthTracker {
     next_attempt: u64,
-    active_attempt: Option<u64>,
+    phase: AttemptPhase,
     active_placement: Option<Placement>,
     active_account: Option<String>,
-    suppressed_waiting: Option<String>,
 }
 
 impl OAuthTracker {
+    fn active_attempt(&self) -> Option<u64> {
+        match self.phase {
+            AttemptPhase::Active(id) => Some(id),
+            AttemptPhase::Idle | AttemptPhase::Suppressed(_) => None,
+        }
+    }
+
+    fn is_suppressed(&self, digest: &str) -> bool {
+        matches!(&self.phase, AttemptPhase::Suppressed(d) if d == digest)
+    }
+
+    fn take_active(&mut self) -> Option<u64> {
+        match std::mem::take(&mut self.phase) {
+            AttemptPhase::Active(id) => Some(id),
+            other => {
+                self.phase = other;
+                None
+            }
+        }
+    }
+
+    fn start_attempt(&mut self) {
+        self.next_attempt = self.next_attempt.saturating_add(1);
+        self.phase = AttemptPhase::Active(self.next_attempt);
+    }
+
     fn attempt(&self) -> u64 {
-        self.active_attempt.unwrap_or(self.next_attempt)
+        self.active_attempt().unwrap_or(self.next_attempt)
     }
 
     fn waiting_attempt(&self) -> u64 {
-        self.active_attempt
+        self.active_attempt()
             .unwrap_or_else(|| self.next_attempt.saturating_add(1))
     }
 
@@ -339,7 +375,7 @@ impl OAuthTracker {
         attempt: u64,
         active_account: Option<&str>,
     ) -> bool {
-        self.active_attempt == Some(attempt)
+        self.active_attempt() == Some(attempt)
             && (!config.tracks_active_account
                 || self.active_account.as_deref() == active_account)
     }
@@ -354,11 +390,11 @@ impl OAuthTracker {
     ) -> bool {
         let mut clear = false;
         if self.active_placement != next_placement {
-            if self.active_attempt.take().is_some() {
+            if self.take_active().is_some() {
                 self.next_attempt = self.next_attempt.saturating_add(1);
                 clear = true;
             }
-            self.suppressed_waiting = None;
+            self.phase = AttemptPhase::Idle;
             self.active_placement = next_placement;
             if config.tracks_active_account {
                 self.active_account = next_account;
@@ -366,11 +402,13 @@ impl OAuthTracker {
         } else if config.tracks_active_account
             && self.active_account != next_account
         {
-            let was_active = self.active_attempt.take().is_some();
+            let was_active = self.take_active().is_some();
             if was_active {
                 self.next_attempt = self.next_attempt.saturating_add(1);
                 clear = true;
-                self.suppressed_waiting = waiting_digest.map(str::to_owned);
+                self.phase = waiting_digest
+                    .map(|d| AttemptPhase::Suppressed(d.to_owned()))
+                    .unwrap_or(AttemptPhase::Idle);
             }
             self.active_account = next_account;
             if was_active {
@@ -383,16 +421,15 @@ impl OAuthTracker {
         }
 
         if is_waiting {
-            if self.active_attempt.is_none() {
-                self.next_attempt = self.next_attempt.saturating_add(1);
-                self.active_attempt = Some(self.next_attempt);
+            if self.active_attempt().is_none() {
+                self.start_attempt();
             }
         } else {
-            if waiting_digest.is_none() {
-                self.suppressed_waiting = None;
-            }
-            if self.active_attempt.take().is_some() {
+            if self.take_active().is_some() {
                 clear = true;
+            }
+            if waiting_digest.is_none() {
+                self.phase = AttemptPhase::Idle;
             }
         }
         clear
@@ -404,10 +441,12 @@ impl OAuthTracker {
         state: &mut RuneShellState,
         waiting_digest: Option<String>,
     ) {
-        if self.active_attempt.take().is_some() {
+        if self.take_active().is_some() {
             self.next_attempt = self.next_attempt.saturating_add(1);
         }
-        self.suppressed_waiting = waiting_digest;
+        self.phase = waiting_digest
+            .map(AttemptPhase::Suppressed)
+            .unwrap_or(AttemptPhase::Idle);
         config.clear_paste(state);
     }
 }
@@ -448,12 +487,10 @@ impl<P: OAuthProvider> ProviderTracker<P> {
         state: &mut RuneShellState,
         active_account: Option<String>,
     ) {
-        self.inner.next_attempt = self.inner.next_attempt.saturating_add(1);
-        self.inner.active_attempt = Some(self.inner.next_attempt);
+        self.inner.start_attempt();
         if P::CONFIG.tracks_active_account {
             self.inner.active_account = active_account;
         }
-        self.inner.suppressed_waiting = None;
         P::CONFIG.clear_paste(state);
     }
 
@@ -463,7 +500,7 @@ impl<P: OAuthProvider> ProviderTracker<P> {
         attempt: u64,
         waiting_digest: Option<String>,
     ) {
-        if self.inner.active_attempt != Some(attempt) {
+        if self.inner.active_attempt() != Some(attempt) {
             return;
         }
         self.inner
@@ -794,8 +831,7 @@ fn project<P: OAuthProvider>(
                 .filter(|u| !u.is_empty())
                 .map(str::to_owned);
             let digest_str = digest(("waiting", url.as_deref().unwrap_or("")));
-            let suppressed =
-                tracker.suppressed_waiting.as_deref() == Some(&digest_str);
+            let suppressed = tracker.is_suppressed(&digest_str);
             waiting_digest = Some(digest_str);
             if suppressed {
                 idle_or_active_phase()
