@@ -227,6 +227,30 @@ impl Clone for ShellObservation {
 }
 
 /// Complete Rune shell state (Rune frontend state).
+/// Couples a route/scope value with its monotonic revision counter so the
+/// value cannot change without bumping the revision.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Revisioned<T> {
+    value: T,
+    revision: u64,
+}
+
+impl<T: PartialEq> Revisioned<T> {
+    pub(crate) fn update(&mut self, next: T) -> bool {
+        if self.value != next {
+            self.value = next;
+            self.revision = self.revision.saturating_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) const fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
 #[derive(Clone)]
 pub struct RuneShellState {
     pub(crate) window_root: crate::shell::root::ActiveRoot,
@@ -296,14 +320,15 @@ pub struct RuneShellState {
     pub(crate) models_page_error: Option<&'static str>,
     pub(crate) open_model_selector: Option<InferenceTarget>,
     pub(crate) client_scope: Option<heiko_ui_state::pairing::ClientScope>,
-    pub(crate) setup_route: Option<heiko_ui_state::setup::SetupStep>,
-    pub(crate) setup_revision: u64,
-    pair_scope: Option<(
-        heiko_ui_state::pairing::PairStep,
-        heiko_ui_state::pairing::Progress,
-        Option<heiko_ui_state::pairing::Computer>,
-    )>,
-    pub(crate) pair_revision: u64,
+    pub(crate) setup_scope:
+        Revisioned<Option<heiko_ui_state::setup::SetupStep>>,
+    pair_scope: Revisioned<
+        Option<(
+            heiko_ui_state::pairing::PairStep,
+            heiko_ui_state::pairing::Progress,
+            Option<heiko_ui_state::pairing::Computer>,
+        )>,
+    >,
     /// Runs for which a `Cancel` request is currently in flight.
     cancelling_runs: HashSet<RunId>,
     pub(crate) repo_filter: SyncedEdit,
@@ -352,6 +377,14 @@ impl Default for RuneShellState {
 }
 
 impl RuneShellState {
+    pub(crate) const fn setup_revision(&self) -> u64 {
+        self.setup_scope.revision()
+    }
+
+    pub(crate) const fn pair_revision(&self) -> u64 {
+        self.pair_scope.revision()
+    }
+
     /// Creates an empty workspace and shell sized for `viewport_width`.
     pub fn new(viewport_width: f32) -> Self {
         Self::new_workspace(viewport_width)
@@ -419,10 +452,8 @@ impl RuneShellState {
             models_page_error: None,
             open_model_selector: None,
             client_scope: None,
-            setup_route: None,
-            setup_revision: 0,
-            pair_scope: None,
-            pair_revision: 0,
+            setup_scope: Revisioned::default(),
+            pair_scope: Revisioned::default(),
             cancelling_runs: HashSet::new(),
             repo_filter: SyncedEdit::default(),
             pair_address: SyncedEdit::default(),
@@ -759,9 +790,7 @@ impl RuneShellState {
             Route::Setup(step) => Some(*step),
             _ => None,
         };
-        if setup != self.setup_route {
-            self.setup_route = setup;
-            self.setup_revision += 1;
+        if self.setup_scope.update(setup) {
             self.plugin_inputs
                 .retain(|key, _| !crate::shell::is_setup_input(key));
         }
@@ -773,10 +802,7 @@ impl RuneShellState {
             )),
             _ => None,
         };
-        if self.pair_scope != pair_scope {
-            self.pair_scope = pair_scope;
-            self.pair_revision += 1;
-        }
+        self.pair_scope.update(pair_scope);
         if !matches!(
             ws.route(),
             Route::Pair(heiko_ui_state::pairing::PairStep::Address)

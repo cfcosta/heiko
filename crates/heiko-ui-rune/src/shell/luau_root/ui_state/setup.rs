@@ -121,7 +121,7 @@ fn capture_setup(
     };
     Some(SetupState {
         current: step_ref(current),
-        revision: state.setup_revision.to_string(),
+        revision: state.setup_revision().to_string(),
 
         providers,
         cancel: (setup_import && current != SetupStep::Cloning)

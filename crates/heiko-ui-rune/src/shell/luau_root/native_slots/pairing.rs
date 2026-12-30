@@ -184,13 +184,13 @@ fn pairing_body(
                 }
                 card = card.child(cert_card);
 
-                let revision = s.pair_revision;
+                let revision = s.pair_revision();
                 let trust_btn =
                     pieces::btn("Trust and pair", BtnKind::Primary, sz, t)
                         .key(format!("pair-trust-btn:{revision}"))
                         .test_id("pair-trust-btn")
                         .on_press(move |state: &mut RuneShellState| {
-                            if revision != state.pair_revision {
+                            if revision != state.pair_revision() {
                                 return;
                             }
                             state.update_workspace(|ws| {
@@ -273,11 +273,11 @@ fn pairing_body(
                     );
                 }
 
-                let revision = s.pair_revision;
+                let revision = s.pair_revision();
                 let connect = pieces::btn("Connect", BtnKind::Primary, sz, t)
                     .key("pair-connect-btn")
                     .on_press(move |state: &mut RuneShellState| {
-                        if revision != state.pair_revision {
+                        if revision != state.pair_revision() {
                             return;
                         }
                         let address = state
@@ -338,12 +338,12 @@ fn pairing_body(
                 ));
             }
 
-            let revision = s.pair_revision;
+            let revision = s.pair_revision();
             let unpair_btn = pieces::btn("Unpair", BtnKind::Danger, sz, t)
                 .key(format!("pair-unpair-btn:{revision}"))
                 .test_id("pair-unpair-btn")
                 .on_press(move |state: &mut RuneShellState| {
-                    if revision != state.pair_revision {
+                    if revision != state.pair_revision() {
                         return;
                     }
                     state.update_workspace(|ws| {
@@ -414,12 +414,12 @@ fn pairing_body(
                         .wrap(),
                 );
 
-            let revision = s.pair_revision;
+            let revision = s.pair_revision();
             let retry_btn = pieces::btn("Try again", BtnKind::Primary, sz, t)
                 .key(format!("pair-retry-btn:{revision}"))
                 .test_id("pair-retry-btn")
                 .on_press(move |state: &mut RuneShellState| {
-                    if revision != state.pair_revision {
+                    if revision != state.pair_revision() {
                         return;
                     }
                     state.update_workspace(|ws| {

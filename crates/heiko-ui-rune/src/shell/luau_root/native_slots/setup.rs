@@ -74,7 +74,7 @@ impl SetupProviderSlot {
         )?;
         Some(Self {
             scope: Scope::new(state, route.clone(), owner)
-                .for_setup(state.setup_revision),
+                .for_setup(state.setup_revision()),
             current,
             provider,
         })

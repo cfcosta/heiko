@@ -49,7 +49,7 @@ impl Scope {
 
     pub(crate) fn active(&self, state: &RuneShellState) -> bool {
         self.setup_revision
-            .is_none_or(|revision| revision == state.setup_revision)
+            .is_none_or(|revision| revision == state.setup_revision())
             && self.peer == state.client_scope
             && state.with_workspace(|workspace| {
                 workspace.route() == &self.route
