@@ -133,22 +133,21 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 	if not inbox_view.loaded then
 		empty_body = kit.empty_state("Loading Inbox…")
 	elseif inbox_view.showing_done then
-		empty_body = kit.empty(
-			"No resolved items yet.",
-			"Finished questions and completed runs appear here.",
+		empty_body = kit.style(
+			kit.empty("No resolved items yet.", "Finished questions and completed runs appear here."),
 			{ align = "start", max_width = 480 }
 		)
 	else
-		empty_body = ui.style(
-			ui.stack({
+		empty_body = kit.style(
+			kit.stack({
 				kit.heading("All caught up"),
 				kit.body("Runs waiting for your input and completed updates appear here."),
-				ui.style(
-					ui.button("New run", kit.dispatch({kind = "inbox_new_run"}), "inbox-empty-new-run"),
-					{ icon = "plus", variant = "primary" }
+				kit.style(
+					kit.button("New run", kit.dispatch({kind = "inbox_new_run"}), "inbox-empty-new-run", "primary"),
+					{ icon = "plus" }
 				),
-			}),
-			{ spacing = "normal", align = "start", max_width = 480 }
+			}, "normal"),
+			{ align = "start", max_width = 480 }
 		)
 	end
 	local show_pending = not inbox_view.showing_done

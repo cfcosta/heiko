@@ -909,6 +909,35 @@ local function select_control(opts: SelectOptions): heiko.Piece
 	return header_row
 end
 
+local function badge(text: string, tone: Tone?, hot: boolean?): heiko.Piece
+	local piece = ui.badge(text, hot)
+	if tone ~= nil then
+		return ui.style(piece, { tone = tone })
+	end
+	return piece
+end
+
+-- Elm-style composable style & message-lifting helpers.
+local function style(piece: heiko.Piece, overrides: heiko.Style): heiko.Piece
+	return ui.style(piece, overrides)
+end
+
+local function map(piece: heiko.Piece, lift: (heiko.Action) -> heiko.Action): heiko.Piece
+	return ui.map(piece, lift)
+end
+
+local function grow(piece: heiko.Piece): heiko.Piece
+	return ui.style(piece, { grow = true })
+end
+
+local function surface(piece: heiko.Piece, kind: Surface): heiko.Piece
+	return ui.style(piece, { surface = kind })
+end
+
+local function max_width(piece: heiko.Piece, width: number): heiko.Piece
+	return ui.style(piece, { max_width = width })
+end
+
 -- An absent catalog leaves built-ins available during startup.
 local function enabled(window: heiko.Window, plugin: string): boolean
 	local plugins: { string }? = window.state.enabled_plugins
@@ -918,6 +947,12 @@ end
 return table.freeze({
 	INSPECTOR_DRAWER = "inspector-drawer",
 	enabled = enabled,
+	style = style,
+	map = map,
+	grow = grow,
+	surface = surface,
+	max_width = max_width,
+	badge = badge,
 	non_empty = non_empty,
 	dispatch = dispatch,
 	change_kind_letter = change_kind_letter,

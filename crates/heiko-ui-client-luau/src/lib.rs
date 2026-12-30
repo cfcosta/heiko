@@ -564,4 +564,47 @@ return left.label
             "ok"
         );
     }
+
+    #[test]
+    fn sdk_style_merges_and_map_lifts_actions_purely() {
+        let program = Program::v1(
+            PackageId::new("elm-sdk-test"),
+            BTreeMap::from([(
+                "client".to_owned(),
+                r#"
+                local ui = require("heiko").ui
+                local base = ui.style(ui.text("hello"), { text = "caption", tone = "neutral" })
+                local merged = ui.style(base, { tone = "good", grow = true })
+                assert(merged.piece == "styled")
+                assert(merged.content.piece == "text")
+                assert(merged.style.text == "caption")
+                assert(merged.style.tone == "good")
+                assert(merged.style.grow == true)
+                -- Original node must remain unmutated.
+                assert(base.style.tone == "neutral" and base.style.grow == nil)
+
+                local child = ui.stack({
+                    ui.style(ui.button("Save", { tag = "save" }, "save"), { variant = "primary" }),
+                    ui.input("name", "Name", "name", { submit = { tag = "submit" } }),
+                })
+                local lifted = ui.map(child, function(msg)
+                    return { scope = "form", inner = msg }
+                end)
+                assert(lifted.children[1].content.binding.scope == "form")
+                assert(lifted.children[1].content.binding.inner.tag == "save")
+                assert(lifted.children[2].submit.scope == "form")
+                assert(lifted.children[2].submit.inner.tag == "submit")
+                -- Original tree remains untouched.
+                assert(child.children[1].content.binding.tag == "save")
+                return "ok"
+                "#
+                .to_owned(),
+            )]),
+        );
+        let mut vm = ClientVm::new(program).unwrap();
+        assert_eq!(
+            vm.load_string("client", Cancellation::default()).unwrap(),
+            "ok"
+        );
+    }
 }

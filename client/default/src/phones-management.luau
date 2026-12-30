@@ -64,38 +64,33 @@ end
 local function render_addresses(view: PhonesManagementView, compact: boolean): heiko.Piece
 	local listening = kit.non_empty(view.listening)
 	local status_piece: heiko.Piece = if listening
-		then ui.style(ui.text(listening), { text = "mono", mark = "done" })
+		then kit.style(kit.mono(listening), { mark = "done" })
 		elseif view.error then kit.caption("Not listening", "neutral")
 		else kit.caption("Starting listener…", "neutral")
 
 	local rows: { heiko.Piece } = {
 		kit.between({
-			ui.style(ui.text("Listen on"), { text = "heading", grow = true }),
+			kit.grow(kit.heading("Listen on")),
 			status_piece,
 		}, "small", "center"),
 	}
 	for _, addr in view.addresses do
 		local label_piece: heiko.Piece = if addr.active
-			then ui.style(ui.text(addr.label), { text = "body", mark = "done", grow = not compact })
-			else ui.style(
-				ui.button(
+			then kit.style(kit.body(addr.label), { mark = "done", grow = not compact })
+			else kit.style(
+				kit.button(
 					addr.label,
 					kit.dispatch({ kind = "phones_choose", id = addr.id }),
-					"phones-listen-" .. addr.id
+					"phones-listen-" .. addr.id,
+					"ghost"
 				),
-				{ variant = "ghost", mark = "idle" }
+				{ mark = "idle" }
 			)
 		local ip_piece = kit.mono(addr.ip)
 		if compact then
-			table.insert(rows, ui.style(ui.stack({ label_piece, ip_piece }), { surface = "inset", spacing = "none" }))
+			table.insert(rows, kit.surface(kit.stack({ label_piece, ip_piece }, "none"), "inset"))
 		else
-			table.insert(
-				rows,
-				ui.style(
-					ui.row({ label_piece, ip_piece }),
-					{ surface = "inset", justify = "between", align = "center", spacing = "small" }
-				)
-			)
+			table.insert(rows, kit.surface(kit.between({ label_piece, ip_piece }, "small", "center"), "inset"))
 		end
 	end
 
@@ -104,7 +99,7 @@ end
 
 local function render_paired(view: PhonesManagementView, compact: boolean): heiko.Piece
 	local header_items: { heiko.Piece } = {
-		ui.style(ui.text("Paired phones"), { text = "heading", grow = true }),
+		kit.grow(kit.heading("Paired phones")),
 	}
 	if #view.paired > 0 then
 		table.insert(header_items, kit.mono(tostring(#view.paired)))
@@ -122,7 +117,7 @@ local function render_paired(view: PhonesManagementView, compact: boolean): heik
 		local last_seen = kit.non_empty(device.last_seen)
 		local seen = if last_seen then "last seen " .. last_seen else "never connected"
 		local detail = string.format("Paired %s · %s", device.paired_at, seen)
-		local name_piece = ui.style(ui.text(device.name), { text = "body", grow = not compact })
+		local name_piece = kit.style(kit.body(device.name), { grow = not compact })
 		local revoke_btn = kit.button(
 			"Revoke",
 			kit.dispatch({ kind = "phones_choose", id = device.id }),
@@ -131,19 +126,16 @@ local function render_paired(view: PhonesManagementView, compact: boolean): heik
 		)
 		local detail_piece = kit.caption(detail, "neutral")
 		if compact then
-			table.insert(
-				items,
-				ui.style(ui.stack({ name_piece, detail_piece, revoke_btn }), { surface = "inset", spacing = "none" })
-			)
+			table.insert(items, kit.surface(kit.stack({ name_piece, detail_piece, revoke_btn }, "none"), "inset"))
 		else
 			table.insert(
 				items,
-				ui.style(
-					ui.stack({
+				kit.surface(
+					kit.stack({
 						kit.between({ name_piece, revoke_btn }, "small", "center"),
 						detail_piece,
-					}),
-					{ surface = "inset", spacing = "none" }
+					}, "none"),
+					"inset"
 				)
 			)
 		end

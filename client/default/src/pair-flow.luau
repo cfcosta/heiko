@@ -27,16 +27,16 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 		)
 		table.insert(
 			footer_actions,
-			ui.style(
-				ui.button("Scan QR code", kit.dispatch({ kind = "pair_flow_scan" }), "scan"),
-				{ variant = "primary", accessible_name = "Scan QR code" }
+			kit.style(
+				kit.button("Scan QR code", kit.dispatch({ kind = "pair_flow_scan" }), "scan", "primary"),
+				{ accessible_name = "Scan QR code" }
 			)
 		)
 		table.insert(
 			footer_actions,
-			ui.style(
-				ui.button("Enter address", kit.dispatch({ kind = "pair_flow_address" }), "address"),
-				{ variant = "secondary", accessible_name = "Enter address" }
+			kit.style(
+				kit.button("Enter address", kit.dispatch({ kind = "pair_flow_address" }), "address", "secondary"),
+				{ accessible_name = "Enter address" }
 			)
 		)
 	elseif step == "scan" then
@@ -53,16 +53,13 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 		end
 		table.insert(
 			body_items,
-			ui.style(
-				ui.text("The code works once and expires in a few minutes. If the certificate doesn't match, heiko stops here and tells you."),
-				{ text = "caption" }
-			)
+			kit.caption("The code works once and expires in a few minutes. If the certificate doesn't match, heiko stops here and tells you.")
 		)
 		table.insert(
 			footer_actions,
-			ui.style(
-				ui.button("Enter address instead", kit.dispatch({ kind = "pair_flow_address" }), "address"),
-				{ variant = "ghost", accessible_name = "Enter address instead" }
+			kit.style(
+				kit.button("Enter address instead", kit.dispatch({ kind = "pair_flow_address" }), "address", "ghost"),
+				{ accessible_name = "Enter address instead" }
 			)
 		)
 	elseif step == "address" then
@@ -75,7 +72,7 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 		table.insert(
 			body_items,
 			kit.stack({
-				ui.style(ui.text("Connected to your computer"), { text = "body", mark = "done" }),
+				kit.style(kit.body("Connected to your computer"), { mark = "done" }),
 				kit.caption("Your runs and inbox will stay in sync."),
 			}, "small")
 		)
@@ -84,9 +81,9 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 		end
 		table.insert(
 			footer_actions,
-			ui.style(
-				ui.button("Done", kit.dispatch({ kind = "pair_flow_done" }), "done"),
-				{ variant = "primary", accessible_name = "Done" }
+			kit.style(
+				kit.button("Done", kit.dispatch({ kind = "pair_flow_done" }), "done", "primary"),
+				{ accessible_name = "Done" }
 			)
 		)
 	else
@@ -96,17 +93,14 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 		else
 			table.insert(
 				body_items,
-				ui.style(
-					ui.text("Check that heiko is running on your computer and try again."),
-					{ text = "body", mark = "failed" }
-				)
+				kit.style(kit.body("Check that heiko is running on your computer and try again."), { mark = "failed" })
 			)
 		end
 		table.insert(
 			footer_actions,
-			ui.style(
-				ui.button("Enter address", kit.dispatch({ kind = "pair_flow_address" }), "address"),
-				{ variant = "secondary", accessible_name = "Enter address" }
+			kit.style(
+				kit.button("Enter address", kit.dispatch({ kind = "pair_flow_address" }), "address", "secondary"),
+				{ accessible_name = "Enter address" }
 			)
 		)
 	end
@@ -115,29 +109,28 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 	if data.can_back then
 		table.insert(
 			header_row_items,
-			ui.style(
-				ui.button("Back", kit.dispatch({ kind = "pair_flow_back" }), "back"),
-				{ variant = "ghost", icon = "back", accessible_name = "Back" }
+			kit.style(
+				kit.button("Back", kit.dispatch({ kind = "pair_flow_back" }), "back", "ghost"),
+				{ icon = "back", accessible_name = "Back" }
 			)
 		)
 	end
-	table.insert(header_row_items, ui.style(ui.text(heading), { text = "heading", grow = true }))
+	table.insert(header_row_items, kit.grow(kit.heading(heading)))
 	if data.can_cancel then
 		table.insert(
 			header_row_items,
-			ui.style(
-				ui.button("Cancel", kit.dispatch({ kind = "pair_flow_cancel" }), "cancel"),
-				{ variant = "ghost", accessible_name = "Cancel" }
+			kit.style(
+				kit.button("Cancel", kit.dispatch({ kind = "pair_flow_cancel" }), "cancel", "ghost"),
+				{ accessible_name = "Cancel" }
 			)
 		)
 	end
 
-	local header = ui.style(ui.row(header_row_items), { spacing = "small", align = "center" })
+	local header = kit.action_row(header_row_items)
 	local body = kit.stack(body_items, "normal")
 
 	if #footer_actions > 0 then
-		local footer = ui.style(ui.row(footer_actions), { spacing = "small", align = "center" })
-		return ui.with_header(header, ui.with_footer(body, footer))
+		return ui.with_header(header, ui.with_footer(body, kit.action_row(footer_actions)))
 	end
 	return ui.with_header(header, body)
 end

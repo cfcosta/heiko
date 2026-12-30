@@ -59,19 +59,16 @@ local function render_steps(view: Review, compact: boolean): heiko.Piece
 		local active = step_idx == view.step
 		table.insert(
 			items,
-			ui.style(
-				ui.row({
-					ui.badge(tostring(index), active),
-					ui.style(ui.text(name), { text = if active then "body" else "caption" }),
-				}),
-				{ spacing = "small", align = "center" }
-			)
+			kit.action_row({
+				ui.badge(tostring(index), active),
+				if active then kit.body(name) else kit.caption(name),
+			})
 		)
 	end
 	if compact then
 		return kit.stack(chunk_rows(items, 2), "none")
 	end
-	return ui.style(ui.row(items), { spacing = "normal", align = "center" })
+	return kit.row(items, "normal", "center")
 end
 
 local function render_validation(item: Validation): heiko.Piece
@@ -92,22 +89,13 @@ local function render_validation(item: Validation): heiko.Piece
 		else "neutral"
 
 	local on_label = "on " .. item.on_short
-	return ui.style(
-		ui.stack({
-			ui.style(
-				ui.row({
-					kit.caption(item.kind),
-					kit.caption(item.outcome, outcome_tone),
-				}),
-				{ justify = "between", align = "center", spacing = "small" }
-			),
-			ui.style(
-				ui.text(string.format("%s · %s", on_label, freshness_label)),
-				{ text = "caption", tone = freshness_tone }
-			),
-		}),
-		{ spacing = "none" }
-	)
+	return kit.stack({
+		kit.between({
+			kit.caption(item.kind),
+			kit.caption(item.outcome, outcome_tone),
+		}, "small", "center"),
+		kit.caption(string.format("%s · %s", on_label, freshness_label), freshness_tone),
+	}, "none")
 end
 
 local function render(
@@ -126,66 +114,46 @@ local function render(
 	if view.has_link then
 		table.insert(
 			nav_buttons,
-			ui.style(
-				ui.button(
-					"Open on GitHub",
-					{ kind = "review_open_link", run = view.run },
-					"review-open-link"
-				),
-				{ variant = "ghost" }
+			kit.button(
+				"Open on GitHub",
+				kit.dispatch({ kind = "review_open_link", run = view.run }),
+				"review-open-link",
+				"ghost"
 			)
 		)
 	end
 	table.insert(
 		nav_buttons,
-		ui.style(ui.button("Back to run", { kind = "review_back_to_run" }, "review-back-to-run"), { variant = "ghost" })
+		kit.button("Back to run", kit.dispatch({ kind = "review_back_to_run" }), "review-back-to-run", "ghost")
 	)
 
-	local top_left = ui.style(
-		ui.row({
-			kit.caption("Review & ship"),
-			kit.caption("/"),
-			kit.body(view.title),
-		}),
-		{ spacing = "small", align = "center" }
-	)
+	local top_left = kit.action_row({
+		kit.caption("Review & ship"),
+		kit.caption("/"),
+		kit.body(view.title),
+	})
 	local header: heiko.Piece = if compact
-		then ui.style(
-			ui.stack({
-				top_left,
-				render_steps(view, true),
-				ui.style(ui.row(nav_buttons), { spacing = "small", align = "center" }),
-			}),
-			{ spacing = "small" }
-		)
+		then kit.stack({
+			top_left,
+			render_steps(view, true),
+			kit.action_row(nav_buttons),
+		}, "small")
 		-- Title, steps and links do not fit one line beside the sidebar
 		-- in a narrow desktop window: the title takes its own line.
-		elseif available < 900 then ui.style(
-			ui.stack({
-				top_left,
-				ui.style(
-					ui.row({
-						render_steps(view, false),
-						ui.style(ui.row(nav_buttons), { spacing = "small", align = "center" }),
-					}),
-					{ justify = "between", align = "center", spacing = "normal" }
-				),
-			}),
-			{ spacing = "small" }
-		)
-		else ui.style(
-			ui.row({
-				top_left,
-				ui.style(
-					ui.row({
-						render_steps(view, false),
-						ui.style(ui.row(nav_buttons), { spacing = "small", align = "center" }),
-					}),
-					{ spacing = "normal", align = "center" }
-				),
-			}),
-			{ justify = "between", align = "center", spacing = "normal" }
-		)
+		elseif available < 900 then kit.stack({
+			top_left,
+			kit.between({
+				render_steps(view, false),
+				kit.action_row(nav_buttons),
+			}, "normal", "center"),
+		}, "small")
+		else kit.between({
+			top_left,
+			kit.row({
+				render_steps(view, false),
+				kit.action_row(nav_buttons),
+			}, "normal", "center"),
+		}, "normal", "center")
 
 	local main_items: { heiko.Piece } = {
 		kit.title(stage_heading(view)),
@@ -201,13 +169,13 @@ local function render(
 	end
 
 	if type(view.error) == "string" and #view.error > 0 then
-		table.insert(main_items, ui.style(ui.text(view.error), { tone = "bad" }))
+		table.insert(main_items, kit.body(view.error, "bad"))
 	end
 
 	if #view.blockers > 0 then
 		local blocker_items: { heiko.Piece } = {}
 		for _, blocker in view.blockers do
-			table.insert(blocker_items, ui.style(ui.text(blocker), { tone = "warn" }))
+			table.insert(blocker_items, kit.body(blocker, "warn"))
 		end
 		table.insert(main_items, kit.stack(blocker_items, "none"))
 	end
@@ -217,7 +185,7 @@ local function render(
 			table.insert(main_items, children["pr-title"])
 			table.insert(main_items, children["pr-body"])
 		else
-			table.insert(main_items, ui.style(ui.text(change.title), { text = "heading" }))
+			table.insert(main_items, kit.heading(change.title))
 			if #change.body > 0 then
 				table.insert(main_items, ui.prose(change.body))
 			end
@@ -234,13 +202,10 @@ local function render(
 			local stat = string.format("+%d -%d", commit.added, commit.removed)
 			table.insert(
 				commit_items,
-				ui.style(
-					ui.row({
-						ui.style(ui.text(commit.title), { text = "body", grow = true }),
-						kit.mono(stat),
-					}),
-					{ justify = "between", align = "start", spacing = "small" }
-				)
+				kit.between({
+					kit.grow(kit.body(commit.title)),
+					kit.mono(stat),
+				}, "small", "start")
 			)
 		end
 		table.insert(rail_items, kit.stack(commit_items, "small"))
@@ -265,13 +230,11 @@ local function render(
 		local secondary = action.key == "review-draft-write" and #view.actions > 1
 		table.insert(
 			action_items,
-			ui.style(
-				ui.button(
-					action.label,
-					{ kind = "review_submit", run = view.run, version = action.version },
-					action.key
-				),
-				{ variant = if secondary then "secondary" else "primary" }
+			kit.button(
+				action.label,
+				kit.dispatch({ kind = "review_submit", run = view.run, version = action.version }),
+				action.key,
+				if secondary then "secondary" else "primary"
 			)
 		)
 	end
@@ -290,7 +253,7 @@ local function render(
 		table.insert(rail_items, item)
 	end
 
-	local main_col = ui.style(ui.stack(main_items), { spacing = "normal", max_width = 740 })
+	local main_col = kit.max_width(kit.stack(main_items, "normal"), 740)
 	if #rail_items > 0 then
 		local rail = kit.stack(rail_items, "normal")
 		return ui.with_header(header, ui.split(rail, main_col, 320, "right"))

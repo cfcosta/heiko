@@ -50,10 +50,7 @@ local function render_file_row(
 ): heiko.Piece
 	local stat = file_stat_text(file)
 	local header_parts: { heiko.Piece } = {
-		ui.style(ui.text(kit.change_kind_letter(file.kind)), {
-			text = "caption",
-			tone = change_kind_tone(file.kind),
-		}),
+		kit.caption(kit.change_kind_letter(file.kind), change_kind_tone(file.kind)),
 	}
 
 	if interactive then
@@ -62,30 +59,30 @@ local function render_file_row(
 			else file.path
 		table.insert(
 			header_parts,
-			ui.style(
-				ui.button(
+			kit.style(
+				kit.button(
 					btn_label,
-					{
+					kit.dispatch({
 						kind = "vcs_cards_toggle_file",
 						call_id = card.call_id,
 						file_id = file.file_id,
-					},
-					"vcs-file-" .. file.file_id
+					}),
+					"vcs-file-" .. file.file_id,
+					"ghost"
 				),
 				{
 					selected = file.expanded,
 					grow = true,
 					accessible_name = file.path,
-					variant = "ghost",
 				}
 			)
 		)
 	else
-		table.insert(header_parts, ui.style(ui.text(file.path), { text = "body", grow = true }))
+		table.insert(header_parts, kit.grow(kit.body(file.path)))
 	end
 
 	if file.conflicted then
-		table.insert(header_parts, ui.style(ui.badge("Conflict"), { tone = "bad" }))
+		table.insert(header_parts, kit.badge("Conflict", "bad"))
 	end
 
 	if not compact or not interactive then
@@ -93,7 +90,7 @@ local function render_file_row(
 	end
 
 	local row_items: { heiko.Piece } = {
-		ui.style(ui.row(header_parts), { spacing = "small", align = "center" }),
+		kit.action_row(header_parts),
 	}
 
 	if interactive and file.expanded then
@@ -121,7 +118,7 @@ local function render_change_detail(change: VcsChangeRow): heiko.Piece
 	local function field(name: string, value: string, tone: kit.Tone?): heiko.Piece
 		return kit.row({
 			kit.caption(name),
-			ui.style(ui.text(value), { text = "mono", grow = true, tone = tone }),
+			kit.grow(kit.mono(value, tone)),
 		}, "small", "center")
 	end
 	local items: { heiko.Piece } = {
@@ -135,7 +132,7 @@ local function render_change_detail(change: VcsChangeRow): heiko.Piece
 	if #change.bookmarks > 0 then
 		table.insert(items, field("bookmarks", table.concat(change.bookmarks, ", "), "good"))
 	end
-	return ui.style(ui.stack(items), { surface = "card", spacing = "small" })
+	return kit.card(items, "small")
 end
 
 local function render_log_change(
@@ -145,40 +142,40 @@ local function render_log_change(
 ): heiko.Piece
 	local left_parts: { heiko.Piece } = {
 		kit.mono(change.short_id),
-		ui.style(
-			ui.button(
+		kit.style(
+			kit.button(
 				change.first_line,
-				{
+				kit.dispatch({
 					kind = "vcs_cards_pick_change",
 					call_id = card.call_id,
 					change_id = change.change_id,
-				},
-				"vcs-change-" .. card.call_id .. "-" .. change.change_id
+				}),
+				"vcs-change-" .. card.call_id .. "-" .. change.change_id,
+				"ghost"
 			),
 			{
 				selected = change.selected,
 				accessible_name = change.change_id,
-				variant = "ghost",
 				grow = true,
 			}
 		),
 	}
 	local right_parts: { heiko.Piece } = {}
 	if change.working_copy then
-		table.insert(right_parts, ui.style(ui.badge("@"), { tone = "info" }))
+		table.insert(right_parts, kit.badge("@", "info"))
 	end
 	if change.conflict then
-		table.insert(right_parts, ui.style(ui.badge("Conflict"), { tone = "bad" }))
+		table.insert(right_parts, kit.badge("Conflict", "bad"))
 	end
 	if change.divergent then
-		table.insert(right_parts, ui.style(ui.badge("divergent"), { tone = "warn" }))
+		table.insert(right_parts, kit.badge("divergent", "warn"))
 	end
 	if change.empty then
-		table.insert(right_parts, ui.style(ui.badge("empty"), { tone = "neutral" }))
+		table.insert(right_parts, kit.badge("empty", "neutral"))
 	end
 	if not compact then
 		for _, bookmark in change.bookmarks do
-			table.insert(right_parts, ui.style(ui.badge(bookmark), { tone = "good" }))
+			table.insert(right_parts, kit.badge(bookmark, "good"))
 		end
 	end
 
@@ -198,11 +195,11 @@ local function render_card(
 		kit.mono(card.tool, "info"),
 	}
 	if card.subject ~= "" then
-		table.insert(left_head, ui.style(ui.text(card.subject), { text = "body", grow = not compact }))
+		table.insert(left_head, kit.style(kit.body(card.subject), { grow = not compact }))
 	end
 	if card.warning ~= nil and card.warning ~= "" then
 		local tone: "bad" | "warn" = if card.warning == "conflicts" then "bad" else "warn"
-		table.insert(left_head, ui.style(ui.badge(card.warning), { tone = tone }))
+		table.insert(left_head, kit.badge(card.warning, tone))
 	end
 	local right_head: { heiko.Piece } = {}
 	if not compact and #card.receipt > 0 then
@@ -231,10 +228,7 @@ local function render_card(
 	for _, large in card.too_large do
 		table.insert(
 			sections,
-			ui.style(
-				ui.text(string.format("? %s · %s", large.path, large.summary)),
-				{ text = "caption", tone = "warn" }
-			)
+			kit.caption(string.format("? %s · %s", large.path, large.summary), "warn")
 		)
 	end
 
@@ -273,13 +267,7 @@ local function render_card(
 		)
 	end
 	if card.truncated then
-		table.insert(
-			sections,
-			ui.style(
-				ui.text("cut at 50 KB: files past the cut are not listed"),
-				{ text = "caption" }
-			)
-		)
+		table.insert(sections, kit.caption("cut at 50 KB: files past the cut are not listed"))
 	end
 
 	return kit.stack(sections, "small")

@@ -220,30 +220,27 @@ local function render_desktop_row(row: Row): heiko.Piece
 	local agent_lines = build_agent_lines(row)
 	local purpose_text = if row.purpose ~= "" then row.purpose else "—"
 	local last_text = kit.non_empty(row.last_line) or "Nothing yet"
-	return ui.style(
-		ui.row({
-			ui.style(ui.stack(agent_lines), { spacing = "none", grow = true }),
-			ui.style(ui.text(purpose_text), { text = "caption", grow = true }),
-			render_wakes(row.wakes),
-			ui.style(ui.text(last_text), { text = "caption", grow = true }),
-			render_allowance(row),
-			kit.action_row(render_actions(row)),
-		}),
-		{ spacing = "normal", align = "center" }
-	)
+	return kit.row({
+		kit.grow(kit.stack(agent_lines, "none")),
+		kit.grow(kit.caption(purpose_text)),
+		render_wakes(row.wakes),
+		kit.grow(kit.caption(last_text)),
+		render_allowance(row),
+		kit.action_row(render_actions(row)),
+	}, "normal", "center")
 end
 
 local function table_head(): heiko.Piece
-	return ui.style(
-		ui.row({
-			ui.style(ui.text("Agent"), { text = "caption", grow = true }),
-			ui.style(ui.text("What it does"), { text = "caption", grow = true }),
-			ui.style(ui.text("Triggers"), { text = "caption", grow = true }),
-			ui.style(ui.text("Last"), { text = "caption", grow = true }),
-			ui.style(ui.text("Today"), { text = "caption", grow = true }),
+	return kit.surface(
+		kit.row({
+			kit.grow(kit.caption("Agent")),
+			kit.grow(kit.caption("What it does")),
+			kit.grow(kit.caption("Triggers")),
+			kit.grow(kit.caption("Last")),
+			kit.grow(kit.caption("Today")),
 			kit.caption(""),
-		}),
-		{ surface = "table_head", spacing = "normal", align = "center" }
+		}, "normal", "center"),
+		"table_head"
 	)
 end
 

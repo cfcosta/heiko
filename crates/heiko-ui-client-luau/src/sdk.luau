@@ -146,7 +146,95 @@ function heiko.ui.overlay(spec: { [string]: any }): { [string]: any }
 end
 
 function heiko.ui.style(content: any, style: { [string]: any }): Piece
+	if type(content) == "table" and content.piece == "styled" and type(content.style) == "table" then
+		local merged: { [string]: any } = {}
+		for key, value in content.style do
+			merged[key] = value
+		end
+		for key, value in style do
+			merged[key] = value
+		end
+		return { piece = "styled", content = content.content, style = merged }
+	end
 	return { piece = "styled", content = content, style = style }
+end
+
+local function map_piece(node: any, lift: (any) -> any): any
+	if type(node) ~= "table" then
+		return node
+	end
+	local kind = node.piece
+	if kind == nil then
+		return node
+	end
+	local out = table.clone(node)
+	if kind == "button" then
+		if out.binding ~= nil then
+			out.binding = lift(out.binding)
+		end
+	elseif kind == "input" then
+		if out.submit ~= nil then
+			out.submit = lift(out.submit)
+		end
+	elseif kind == "styled" then
+		out.content = map_piece(out.content, lift)
+	elseif kind == "row" or kind == "stack" or kind == "disclosure" or kind == "drawer" then
+		if type(out.children) == "table" then
+			local children = table.create(#out.children)
+			for i, child in out.children do
+				children[i] = map_piece(child, lift)
+			end
+			out.children = array_fn(children)
+		end
+	elseif kind == "header" then
+		out.header = map_piece(out.header, lift)
+		out.content = map_piece(out.content, lift)
+	elseif kind == "footer" then
+		out.content = map_piece(out.content, lift)
+		out.footer = map_piece(out.footer, lift)
+	elseif kind == "split" then
+		out.rail = map_piece(out.rail, lift)
+		out.content = map_piece(out.content, lift)
+	elseif kind == "virtual_list" then
+		if type(out.rows) == "table" then
+			local rows = table.create(#out.rows)
+			for i, row in out.rows do
+				if type(row) == "table" then
+					local mapped = table.clone(row)
+					mapped.content = map_piece(mapped.content, lift)
+					rows[i] = mapped
+				else
+					rows[i] = row
+				end
+			end
+			out.rows = array_fn(rows)
+		end
+	elseif kind == "window" then
+		out.body = map_piece(out.body, lift)
+		if type(out.overlays) == "table" then
+			local overlays = table.create(#out.overlays)
+			for i, overlay in out.overlays do
+				if type(overlay) == "table" then
+					local mapped = table.clone(overlay)
+					if mapped.body ~= nil then
+						mapped.body = map_piece(mapped.body, lift)
+					end
+					if mapped.dismiss ~= nil then
+						mapped.dismiss = lift(mapped.dismiss)
+					end
+					overlays[i] = mapped
+				else
+					overlays[i] = overlay
+				end
+			end
+			out.overlays = array_fn(overlays)
+		end
+	end
+	return out
+end
+
+function heiko.ui.map(piece: Piece, lift: (any) -> any): Piece
+	return map_piece(piece, lift)
 end
 
 function heiko.ui.prose(markdown: any, key: string?): Piece

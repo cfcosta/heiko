@@ -341,6 +341,7 @@ export type HeikoUi = {
 	split: (rail: Child, content: Child, width: number?, side: ("left" | "right")?) -> Piece,
 	overlay: (spec: Overlay) -> Overlay,
 	style: (content: Piece, style: Style) -> Piece,
+	map: (piece: Piece, lift: (action: Action) -> Action) -> Piece,
 	prose: (markdown: any, key: string?) -> Piece,
 	code: (text: any, lang: string?, key: string?) -> Piece,
 	rule: (key: string?) -> Piece,
