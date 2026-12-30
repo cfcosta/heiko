@@ -232,6 +232,14 @@ pub enum Act {
         #[n(2)]
         keep: bool,
     },
+    /// Toggles a boolean key in the plugin's local UI state (defaulting to `default`).
+    #[n(5)]
+    UiToggle {
+        #[n(0)]
+        key: String,
+        #[n(1)]
+        default: bool,
+    },
 }
 
 /// CBOR codec bridging serde-only types (such as [`PlanNode`]) over `minicbor`.
@@ -1290,6 +1298,8 @@ enum PieceWire {
         trigger: String,
         #[serde(default, deserialize_with = "lenient_default")]
         title: String,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        kind: Option<String>,
         #[serde(default, deserialize_with = "lenient_default")]
         children: Vec<Value>,
     },
@@ -2529,42 +2539,17 @@ impl<'a> PieceLowerer<'a> {
                 open,
                 children: body,
             } => {
-                let mut children = Vec::new();
-                let chevron = if open { "down" } else { "chevron" };
-                let mut header = vec![PlanNode::Styled {
-                    style: Style {
-                        icon: Some(chevron.to_owned()),
-                        ..Default::default()
-                    },
-                    content: Box::new(text_node(String::new())),
-                }];
-                if !title.is_empty() {
-                    header.push(styled_text(
-                        title,
-                        Some(TextHierarchy::Heading),
-                        None,
-                    ));
-                }
-                children.push(PlanNode::Styled {
-                    style: Style {
-                        align: Some(Alignment::Center),
-                        spacing: Some(Spacing::Small),
-                        ..Default::default()
-                    },
-                    content: Box::new(PlanNode::Row {
-                        key: None,
-                        children: header,
-                    }),
+                let key = self.alloc_key("disclosure");
+                let toggle = self.bind(Act::UiToggle {
+                    key: key.0.clone(),
+                    default: open,
                 });
-                if open {
-                    let body_nodes = self.lower_list(&body, next);
-                    if !body_nodes.is_empty() {
-                        children.push(PlanNode::Rule { key: None });
-                        children.extend(body_nodes);
-                    }
-                }
-                PlanNode::Stack {
-                    key: None,
+                let children = self.lower_list(&body, next);
+                PlanNode::Disclosure {
+                    key,
+                    title,
+                    open,
+                    toggle,
                     children,
                 }
             }
@@ -2722,34 +2707,39 @@ impl<'a> PieceLowerer<'a> {
             PieceWire::Drawer {
                 trigger,
                 title,
+                kind,
                 children: body,
             } => {
-                let heading = if !title.is_empty() { title } else { trigger };
-                let mut children = Vec::new();
-                if !heading.is_empty() {
-                    children.push(styled_text(
-                        heading,
-                        Some(TextHierarchy::Heading),
-                        None,
-                    ));
-                }
-                let body_nodes = self.lower_list(&body, next);
-                if !body_nodes.is_empty() {
-                    if !children.is_empty() {
-                        children.push(PlanNode::Rule { key: None });
-                    }
-                    children.extend(body_nodes);
-                }
-                PlanNode::Styled {
-                    style: Style {
-                        surface: Some(Surface::Card),
-                        spacing: Some(Spacing::Small),
-                        ..Default::default()
-                    },
-                    content: Box::new(PlanNode::Stack {
-                        key: None,
-                        children,
-                    }),
+                let trigger_label = if !trigger.is_empty() {
+                    trigger
+                } else if !title.is_empty() {
+                    title.clone()
+                } else {
+                    "Open".to_owned()
+                };
+                let sheet_title = if !title.is_empty() {
+                    title
+                } else {
+                    trigger_label.clone()
+                };
+                let trigger_variant = match kind.as_deref() {
+                    Some("primary") => Some(ButtonVariant::Primary),
+                    Some("ghost") => Some(ButtonVariant::Ghost),
+                    _ => Some(ButtonVariant::Secondary),
+                };
+                let key = self.alloc_key("drawer");
+                let toggle = self.bind(Act::UiToggle {
+                    key: key.0.clone(),
+                    default: false,
+                });
+                let children = self.lower_list(&body, next);
+                PlanNode::Drawer {
+                    key,
+                    trigger: trigger_label,
+                    title: sheet_title,
+                    trigger_variant,
+                    toggle,
+                    children,
                 }
             }
             PieceWire::Bars {
@@ -2881,8 +2871,13 @@ fn merge_children(
             } => {
                 let binding_offset = next_binding.saturating_sub(1);
                 let mut max_binding = 0u64;
-                for (id, act) in child_bindings {
+                for (id, mut act) in child_bindings {
                     max_binding = max_binding.max(id);
+                    if child_idx > 0
+                        && let Act::UiToggle { key, .. } = &mut act
+                    {
+                        *key = format!("c{child_idx}-{key}");
+                    }
                     bindings.insert(id + binding_offset, act);
                 }
                 if max_binding > 0 {
@@ -2982,6 +2977,28 @@ fn rebase_plan_node(
             }
             if child_idx > 0 {
                 key.0 = format!("c{child_idx}-{}", key.0);
+            }
+        }
+        PlanNode::Disclosure {
+            key,
+            toggle,
+            children,
+            ..
+        }
+        | PlanNode::Drawer {
+            key,
+            toggle,
+            children,
+            ..
+        } => {
+            if binding_offset > 0 {
+                toggle.0 += binding_offset;
+            }
+            if child_idx > 0 {
+                key.0 = format!("c{child_idx}-{}", key.0);
+            }
+            for c in children {
+                rebase_plan_node(c, binding_offset, mount_offset, child_idx);
             }
         }
         PlanNode::Text { .. }
@@ -3640,17 +3657,27 @@ mod tests {
         };
         assert_eq!(children.len(), 2);
 
-        // Disclosure open vs closed
+        // Disclosure open vs closed preserves children and binds toggle action
         let closed = Node::piece(&json!({
             "piece": "disclosure",
             "title": "Notes",
             "open": false,
             "children": [{ "piece": "text", "text": "Hidden" }]
         }));
-        let PlanNode::Stack { children, .. } = assert_valid_plan(&closed)
+        let (_, closed_bindings) =
+            closed.plan_parts().expect("closed disclosure plan");
+        assert_eq!(closed_bindings.len(), 1);
+        let PlanNode::Disclosure {
+            title,
+            open,
+            children,
+            ..
+        } = assert_valid_plan(&closed)
         else {
-            panic!("expected Stack for closed disclosure");
+            panic!("expected Disclosure for closed disclosure");
         };
+        assert_eq!(title, "Notes");
+        assert!(!open);
         assert_eq!(children.len(), 1);
 
         let opened = Node::piece(&json!({
@@ -3659,12 +3686,13 @@ mod tests {
             "open": true,
             "children": [{ "piece": "text", "text": "Visible" }]
         }));
-        let PlanNode::Stack { children, .. } = assert_valid_plan(&opened)
+        let PlanNode::Disclosure { open, children, .. } =
+            assert_valid_plan(&opened)
         else {
-            panic!("expected Stack for open disclosure");
+            panic!("expected Disclosure for open disclosure");
         };
-        assert_eq!(children.len(), 3);
-        assert!(matches!(&children[1], PlanNode::Rule { .. }));
+        assert!(open);
+        assert_eq!(children.len(), 1);
 
         // Chart
         let chart = Node::piece(&json!({
@@ -3702,7 +3730,7 @@ mod tests {
         };
         assert_eq!(children.len(), 1);
 
-        // Drawer preserves nested button binding
+        // Drawer binds toggle action and preserves nested button binding
         let drawer = Node::piece(&json!({
             "piece": "drawer",
             "trigger": "Inspect",
@@ -3713,13 +3741,15 @@ mod tests {
             ]
         }));
         let (_, drawer_bindings) = drawer.plan_parts().expect("drawer plan");
-        assert_eq!(drawer_bindings.len(), 1);
+        assert_eq!(drawer_bindings.len(), 2);
         assert!(matches!(
             assert_valid_plan(&drawer),
-            PlanNode::Styled {
-                style: Style { surface: Some(Surface::Card), .. },
-                content,
-            } if matches!(content.as_ref(), PlanNode::Stack { children, .. } if children.len() == 3)
+            PlanNode::Drawer {
+                trigger,
+                title,
+                children,
+                ..
+            } if trigger == "Inspect" && title == "Deal details" && children.len() == 1
         ));
     }
 }

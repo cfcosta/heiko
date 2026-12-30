@@ -49,6 +49,7 @@ pub(crate) fn render_harness(state: &Harness, _cx: &mut Cx<Harness>) -> El {
         on_press: Rc::new(|_: &mut Harness, _, _| {}),
         preserve_focus: None,
         child: &|_| None,
+        is_open: None,
         on_virtual_range: None,
         virtual_scroll: None,
         compact: state.width < 600.0,

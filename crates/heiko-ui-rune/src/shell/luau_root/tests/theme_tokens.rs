@@ -81,6 +81,7 @@ fn draw(state: &Themed, _: &mut Cx<Themed>) -> El {
             );
         }),
         child: &|_| None,
+        is_open: None,
         compact: state.width < 720.0,
         width: state.width,
     }

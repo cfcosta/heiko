@@ -91,6 +91,7 @@ fn render(piece: &Value, width: f32) -> Result<El, String> {
         }),
         input: &|_, _, label| Some(el().child(text(label.to_owned()))),
         child: &|_| None,
+        is_open: None,
         compact: width < 720.0,
         width,
     }
@@ -150,6 +151,10 @@ fn act_to_sandbox(act: &Act) -> SandboxAction {
         Act::Ui { key, value } => SandboxAction::Ui {
             key: key.clone(),
             value: value.clone().unwrap_or(Value::Null),
+        },
+        Act::UiToggle { key, default } => SandboxAction::Ui {
+            key: key.clone(),
+            value: Value::Bool(!default),
         },
         Act::Submit { action, .. } => SandboxAction::Plugin {
             action: action.clone(),

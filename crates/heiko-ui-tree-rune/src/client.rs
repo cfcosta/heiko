@@ -79,6 +79,7 @@ pub fn control_id(control: &ControlKey) -> String {
 pub type PluginPress<S, T> = Rc<dyn Fn(&mut S, &T, &mut Tx)>;
 pub type OnPress<S> = Rc<dyn Fn(&mut S, Handle, &mut Tx)>;
 pub type VirtualScroll<'a> = dyn Fn(&NodeKey, &VirtualList, El) -> El + 'a;
+pub type OpenState<'a> = dyn Fn(&NodeKey) -> Option<bool> + 'a;
 pub type OnVirtualRange =
     Rc<dyn Fn(&NodeKey, Range<usize>, Option<&NodeKey>, &str) -> bool>;
 type InputView<'a> = dyn Fn(&NodeKey, &str) -> Option<El> + 'a;
@@ -92,6 +93,7 @@ pub struct Draw<'a, S, T> {
     pub on_press: OnPress<S>,
     pub preserve_focus: Option<&'a dyn Fn(Handle) -> bool>,
     pub child: &'a dyn Fn(MountToken) -> Option<El>,
+    pub is_open: Option<&'a OpenState<'a>>,
     pub on_virtual_range: Option<OnVirtualRange>,
     pub virtual_scroll: Option<&'a VirtualScroll<'a>>,
     pub compact: bool,
@@ -108,6 +110,7 @@ pub struct PluginView<'a, S, T> {
     pub input:
         &'a dyn Fn(&str, heiko_ui_client::plan::Editor, &str) -> Option<El>,
     pub child: &'a dyn Fn(MountToken) -> Option<El>,
+    pub is_open: Option<&'a OpenState<'a>>,
     pub compact: bool,
     pub width: f32,
 }
@@ -176,6 +179,7 @@ impl<S: 'static, T: Clone + Eq + 'static> PluginView<'_, S, T> {
             }),
             preserve_focus: None,
             child: self.child,
+            is_open: self.is_open,
             on_virtual_range: None,
             virtual_scroll: None,
             compact: self.compact,
@@ -200,7 +204,9 @@ fn collapse_rows_for_compact(node: &mut Node) {
             let children = std::mem::take(children);
             *node = Node::Stack { key, children };
         }
-        Node::Stack { children, .. } => {
+        Node::Stack { children, .. }
+        | Node::Disclosure { children, .. }
+        | Node::Drawer { children, .. } => {
             for child in children.iter_mut() {
                 collapse_rows_for_compact(child);
             }
@@ -737,6 +743,188 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 (self.child)(*token).ok_or_else(|| {
                     "client plan requested an unavailable child".to_owned()
                 })?
+            }
+            Node::Disclosure {
+                key,
+                title,
+                open,
+                toggle,
+                children,
+            } => {
+                let is_open =
+                    self.is_open.and_then(|f| f(key)).unwrap_or(*open);
+                let label = if title.trim().is_empty() {
+                    "Details".to_owned()
+                } else {
+                    title.clone()
+                };
+                let toggle_style = Style {
+                    variant: Some(ButtonVariant::Ghost),
+                    icon: Some(
+                        if is_open { "down" } else { "chevron" }.to_owned(),
+                    ),
+                    selected: Some(is_open),
+                    ..Default::default()
+                };
+                let header = self.node(
+                    &Node::Styled {
+                        style: toggle_style,
+                        content: Box::new(Node::Button {
+                            key: key.clone(),
+                            label,
+                            binding: *toggle,
+                        }),
+                    },
+                    chrome,
+                    controls,
+                    input,
+                    shortcuts,
+                )?;
+                let mut container = col()
+                    .key(format!("disclosure-wrap-{}", key.0))
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(sp(1.5))
+                    .child(header);
+                if is_open && !children.is_empty() {
+                    let body = self.layout_stack(
+                        &Style {
+                            surface: Some(Surface::Inset),
+                            spacing: Some(Spacing::Small),
+                            ..Default::default()
+                        },
+                        chrome,
+                        children,
+                        controls,
+                        input,
+                        shortcuts,
+                    )?;
+                    container = container.child(body);
+                }
+                container
+            }
+            Node::Drawer {
+                key,
+                trigger,
+                title,
+                trigger_variant,
+                toggle,
+                children,
+            } => {
+                let is_open =
+                    self.is_open.and_then(|f| f(key)).unwrap_or(false);
+                let trigger_label = if trigger.trim().is_empty() {
+                    "Open".to_owned()
+                } else {
+                    trigger.clone()
+                };
+                let trigger_style = Style {
+                    variant: *trigger_variant,
+                    selected: Some(is_open),
+                    ..Default::default()
+                };
+                let trigger_btn = self.node(
+                    &Node::Styled {
+                        style: trigger_style,
+                        content: Box::new(Node::Button {
+                            key: key.clone(),
+                            label: trigger_label,
+                            binding: *toggle,
+                        }),
+                    },
+                    chrome,
+                    controls,
+                    input,
+                    shortcuts,
+                )?;
+                let mut container = col()
+                    .key(format!("drawer-wrap-{}", key.0))
+                    .w_full()
+                    .min_w(0.0)
+                    .gap(sp(1.5))
+                    .child(trigger_btn);
+                if is_open {
+                    let local = self.bindings.get(toggle).ok_or_else(|| {
+                        "client control has no matching binding".to_owned()
+                    })?;
+                    let handle = self
+                        .registry
+                        .handle(self.mount, local)
+                        .ok_or_else(|| {
+                            "client control belongs to an inactive mount"
+                                .to_owned()
+                        })?;
+                    let control_key = format!("drawer-{}", key.0);
+                    let on_press = self.on_press.clone();
+                    let close_btn = el()
+                        .key(format!("{control_key}-close"))
+                        .role("button")
+                        .label("Close")
+                        .px(sp(2.0))
+                        .py(sp(1.0))
+                        .radius(radius::CONTROL)
+                        .focusable(true)
+                        .press_on_return()
+                        .hover_fill(to_rune_color(palette.raised))
+                        .cursor(Cursor::Pointer)
+                        .on_press_tx::<S>(move |s, tx| {
+                            (on_press)(s, handle, tx);
+                        })
+                        .child(text_styled(
+                            "Close",
+                            Type::CAPTION,
+                            to_rune_color(palette.text_soft),
+                        ));
+                    let heading = text_styled_weighted(
+                        title.clone(),
+                        Type::HEADING,
+                        Weight::SEMIBOLD,
+                        to_rune_color(palette.bright),
+                    );
+                    let header = row()
+                        .w_full()
+                        .min_w(0.0)
+                        .center_y()
+                        .gap(sp(2.0))
+                        .child(heading)
+                        .child(spacer())
+                        .child(close_btn);
+                    let mut sheet = col()
+                        .key(format!("{control_key}-sheet"))
+                        .w_full()
+                        .min_w(0.0)
+                        .fill(to_rune_color(palette.card))
+                        .border(size::LINE, to_rune_color(palette.border))
+                        .radius(radius::CARD)
+                        .px(sp(3.0))
+                        .py(sp(3.0))
+                        .gap(sp(2.0))
+                        .child(header);
+                    if !children.is_empty() {
+                        let body = self.layout_stack(
+                            &Style {
+                                spacing: Some(Spacing::Small),
+                                ..Default::default()
+                            },
+                            chrome,
+                            children,
+                            controls,
+                            input,
+                            shortcuts,
+                        )?;
+                        sheet = sheet
+                            .child(
+                                rune::rule(
+                                    size::LINE,
+                                    to_rune_color(palette.hairline),
+                                )
+                                .w_full(),
+                            )
+                            .child(body);
+                    }
+                    container = container.child(sheet);
+                }
+                container
             }
             Node::Graph {
                 key,
@@ -2092,6 +2280,7 @@ mod tests {
             bindings,
             on_press,
             child: &|_| None,
+            is_open: None,
             compact: width < 720.0,
             width,
         }
@@ -3304,6 +3493,7 @@ mod tests {
             mount: state.mount,
             bindings: &state.bindings,
             on_press: Rc::new(|_: &mut ChatRailFixture, _, _| {}),
+            is_open: None,
             child: &|token| {
                 (token == mount_token).then(|| {
                     col()
@@ -3591,5 +3781,158 @@ mod tests {
             receipt_rect[0] + receipt_rect[2] <= width + 0.5,
             "trailing receipt {receipt_rect:?} must stay within {width}px viewport"
         );
+    }
+
+    #[test]
+    fn disclosure_and_drawer_toggle_interactively_in_plugin_view() {
+        use heiko_ui_plugin::tree::{Act, Node as PluginNode, PieceSource};
+        use serde_json::json;
+
+        struct InteractiveFixture {
+            root: Node,
+            bindings: BTreeMap<u64, Act>,
+            open: BTreeMap<String, bool>,
+            actions: Vec<String>,
+        }
+
+        fn view(
+            state: &InteractiveFixture,
+            _: &mut Cx<InteractiveFixture>,
+        ) -> El {
+            let open_map = &state.open;
+            PluginView {
+                owner: Owner {
+                    window: 1,
+                    surface: "plugin-interactive".into(),
+                    package: PackageId::new("test-plugin"),
+                    contribution: ContributionId::new("page"),
+                    workspace: None,
+                },
+                root: state.root.clone(),
+                bindings: &state.bindings,
+                on_press: Rc::new(
+                    |s: &mut InteractiveFixture, act: &Act, _tx| match act {
+                        Act::UiToggle { key, default } => {
+                            let cur =
+                                s.open.get(key).copied().unwrap_or(*default);
+                            s.open.insert(key.clone(), !cur);
+                        }
+                        Act::Plugin { action, .. } => {
+                            s.actions.push(action.clone());
+                        }
+                        _ => {}
+                    },
+                ),
+                input: &|_, _, _| None,
+                child: &|_| None,
+                is_open: Some(&|key: &NodeKey| open_map.get(&key.0).copied()),
+                compact: false,
+                width: 600.0,
+            }
+            .render()
+            .expect("plugin view renders")
+        }
+
+        let piece = json!({
+            "piece": "stack",
+            "children": [
+                {
+                    "piece": "disclosure",
+                    "title": "Completed (1)",
+                    "open": false,
+                    "children": [
+                        { "piece": "text", "text": "Finished task body" }
+                    ]
+                },
+                {
+                    "piece": "drawer",
+                    "trigger": "Inspect deal",
+                    "title": "Deal details",
+                    "kind": "plain",
+                    "children": [
+                        { "piece": "text", "text": "Drawer body text" },
+                        { "piece": "button", "label": "Mark won", "action": "win" }
+                    ]
+                }
+            ]
+        });
+        let source = PieceSource {
+            plugin: "crm",
+            action_prefix: "luau/",
+            map_link: None,
+            app_credentials: false,
+            submit_action: None,
+        };
+        let PluginNode::Plan { root, bindings, .. } =
+            PluginNode::lower(&piece, Some(&source))
+        else {
+            panic!("expected lowered plan");
+        };
+
+        let mut rt = Runtime::new(
+            InteractiveFixture {
+                root,
+                bindings,
+                open: BTreeMap::new(),
+                actions: Vec::new(),
+            },
+            view,
+            (600.0, 500.0),
+            Env::new(true, 1.0),
+        );
+        heiko_ui_kit_rune::assets::register_fonts(&mut rt);
+        rt.frame(0.0);
+
+        let has_text = |rt: &Runtime<InteractiveFixture>, needle: &str| {
+            rt.elements()
+                .iter()
+                .any(|el| el.text.as_deref() == Some(needle))
+        };
+        let click_label = |rt: &mut Runtime<InteractiveFixture>,
+                           label: &str| {
+            let key = rt
+                .elements()
+                .into_iter()
+                .find(|el| {
+                    el.role == "button" && el.label.as_deref() == Some(label)
+                })
+                .unwrap_or_else(|| panic!("button {label:?} not found"))
+                .key
+                .expect("button key");
+            rt.click(&key);
+            rt.settle_all();
+            rt.frame(0.016);
+        };
+
+        // Initially closed: neither disclosure body nor drawer sheet is shown.
+        assert!(!has_text(&rt, "Finished task body"));
+        assert!(!has_text(&rt, "Drawer body text"));
+
+        // Click disclosure header -> expands body; click again -> collapses.
+        click_label(&mut rt, "Completed (1)");
+        assert!(
+            has_text(&rt, "Finished task body"),
+            "after 1st click: open={:?}",
+            rt.state.open
+        );
+        click_label(&mut rt, "Completed (1)");
+        assert!(
+            !has_text(&rt, "Finished task body"),
+            "after 2nd click: open={:?}, els={:?}",
+            rt.state.open,
+            rt.elements()
+                .iter()
+                .filter_map(|e| e.text.as_deref().or(e.label.as_deref()))
+                .collect::<Vec<_>>()
+        );
+
+        // Click drawer trigger -> opens sheet, nested button works, Close dismisses.
+        click_label(&mut rt, "Inspect deal");
+        assert!(has_text(&rt, "Deal details"));
+        assert!(has_text(&rt, "Drawer body text"));
+        click_label(&mut rt, "Mark won");
+        assert_eq!(rt.state.actions, vec!["luau/crm/win"]);
+        click_label(&mut rt, "Close");
+        assert!(!has_text(&rt, "Drawer body text"));
     }
 }

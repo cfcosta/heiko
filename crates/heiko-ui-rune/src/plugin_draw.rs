@@ -189,6 +189,7 @@ fn draw_plugin_tree(
         let origin = origin.clone();
         let permits = permits.clone();
         let setup_scope = setup_scope.clone();
+        let view_id = id.to_owned();
         Rc::new(
             move |s: &mut RuneShellState, act: &Act, _tx: &mut rune::Tx| {
                 if permits.as_ref().is_some_and(|allows| !allows(s)) {
@@ -208,6 +209,31 @@ fn draw_plugin_tree(
                             s,
                             plugin,
                             Request::Ui { key, value },
+                        );
+                    }
+                    Act::UiToggle { key, default } => {
+                        let scoped_key = format!("{view_id}:{key}");
+                        let current = s
+                            .local_plugin_ui
+                            .get(plugin)
+                            .and_then(|m| m.get(&scoped_key))
+                            .and_then(Value::as_bool)
+                            .or_else(|| {
+                                s.with_workspace(|ws| {
+                                    ws.synced
+                                        .ui_state
+                                        .get(plugin, &scoped_key)
+                                        .and_then(Value::as_bool)
+                                })
+                            })
+                            .unwrap_or(default);
+                        apply_plugin_request(
+                            s,
+                            plugin,
+                            Request::LocalUi {
+                                key: scoped_key,
+                                value: Some(Value::Bool(!current)),
+                            },
                         );
                     }
                     Act::Plugin { action, args } => {
@@ -401,6 +427,11 @@ fn draw_plugin_tree(
         ))
     };
 
+    let is_open_hook = |key: &heiko_ui_client::plan::NodeKey| -> Option<bool> {
+        let scoped_key = format!("{id}:{}", key.0);
+        ui_snapshot.get(&scoped_key).and_then(Value::as_bool)
+    };
+
     heiko_ui_tree_rune::client::PluginView {
         owner,
         root: root.clone(),
@@ -408,6 +439,7 @@ fn draw_plugin_tree(
         on_press,
         input: &input_hook,
         child: &child_hook,
+        is_open: Some(&is_open_hook),
         compact,
         width,
     }

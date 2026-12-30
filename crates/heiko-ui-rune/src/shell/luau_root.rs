@@ -1392,6 +1392,7 @@ impl Live {
                 },
             )),
             preserve_focus: None,
+            is_open: None,
             on_press: Rc::new(move |state: &mut RuneShellState, handle, tx| {
                 if let Some(live) = live.upgrade() {
                     let mut live = live.lock().expect("client root");

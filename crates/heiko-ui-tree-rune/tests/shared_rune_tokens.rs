@@ -122,6 +122,7 @@ fn draw_client(_: &(), _: &mut Cx<()>) -> El {
         bindings: &BTreeMap::new(),
         on_press: Rc::new(|_: &mut (), _, _| panic!("static plan")),
         child: &|_: MountToken| None,
+        is_open: None,
         compact: true,
         width: 375.0,
     }

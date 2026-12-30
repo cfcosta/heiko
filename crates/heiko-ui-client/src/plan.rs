@@ -141,6 +141,25 @@ pub enum Node {
         key: NodeKey,
         token: MountToken,
     },
+    Disclosure {
+        key: NodeKey,
+        title: String,
+        #[serde(default)]
+        open: bool,
+        toggle: BindingRef,
+        #[serde(default)]
+        children: Vec<Node>,
+    },
+    Drawer {
+        key: NodeKey,
+        trigger: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger_variant: Option<ButtonVariant>,
+        toggle: BindingRef,
+        #[serde(default)]
+        children: Vec<Node>,
+    },
 }
 
 impl Node {
@@ -173,7 +192,9 @@ impl Node {
             | Self::Input { key, .. }
             | Self::Graph { key, .. }
             | Self::VirtualList { key, .. }
-            | Self::Mount { key, .. } => Some(key),
+            | Self::Mount { key, .. }
+            | Self::Disclosure { key, .. }
+            | Self::Drawer { key, .. } => Some(key),
         }
     }
 }
@@ -605,6 +626,66 @@ impl Budget {
                     let child_path = format!("{path}.children[{index}]");
                     if let Some(key) = child.key()
                         && !keys.insert(key)
+                    {
+                        return Err(error(
+                            &format!("{child_path}.key"),
+                            "duplicate sibling key",
+                        ));
+                    }
+                    self.check(child, depth + 1, &child_path, None)?;
+                }
+            }
+            Node::Disclosure {
+                key,
+                title,
+                toggle,
+                children,
+                ..
+            } => {
+                self.bind(*toggle, key.clone(), None);
+                self.charge(title, &format!("{path}.title"))?;
+                if children.len() > self.limits.children {
+                    return Err(error(
+                        &format!("{path}.children[{}]", self.limits.children),
+                        LAYOUT_CHILD_LIMIT,
+                    ));
+                }
+                let mut keys = BTreeSet::new();
+                for (index, child) in children.iter().enumerate() {
+                    let child_path = format!("{path}.children[{index}]");
+                    if let Some(child_key) = child.key()
+                        && !keys.insert(child_key)
+                    {
+                        return Err(error(
+                            &format!("{child_path}.key"),
+                            "duplicate sibling key",
+                        ));
+                    }
+                    self.check(child, depth + 1, &child_path, None)?;
+                }
+            }
+            Node::Drawer {
+                key,
+                trigger,
+                title,
+                toggle,
+                children,
+                ..
+            } => {
+                self.bind(*toggle, key.clone(), None);
+                self.charge(trigger, &format!("{path}.trigger"))?;
+                self.charge(title, &format!("{path}.title"))?;
+                if children.len() > self.limits.children {
+                    return Err(error(
+                        &format!("{path}.children[{}]", self.limits.children),
+                        LAYOUT_CHILD_LIMIT,
+                    ));
+                }
+                let mut keys = BTreeSet::new();
+                for (index, child) in children.iter().enumerate() {
+                    let child_path = format!("{path}.children[{index}]");
+                    if let Some(child_key) = child.key()
+                        && !keys.insert(child_key)
                     {
                         return Err(error(
                             &format!("{child_path}.key"),
