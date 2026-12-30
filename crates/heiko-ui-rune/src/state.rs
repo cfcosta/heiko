@@ -564,6 +564,24 @@ impl RuneShellState {
         self.overlay.dismiss();
     }
 
+    /// Opens the "New run" entry point (`Ctrl+N`, search palette, sidebar, or
+    /// inbox button) for the active workspace owner and returns the control key
+    /// to focus once shown.
+    ///
+    /// When the active owner is an agent, stays within that agent workspace by
+    /// navigating to its inbox and focusing `"team-message"` on desktop. When
+    /// the active owner is `OwnerId::Personal`, preserves `Route::NewRun` and
+    /// focuses `"composer-input"`.
+    pub(crate) fn open_new_work(&mut self) -> Option<&'static str> {
+        if self.active_owner().agent().is_some() {
+            self.apply(ShellAction::Navigate(Route::inbox()));
+            (!self.is_compact()).then_some("team-message")
+        } else {
+            self.apply(ShellAction::Navigate(Route::NewRun));
+            Some("composer-input")
+        }
+    }
+
     /// Switches to a top-level phone [`Tab`](heiko_ui_state::route::Tab),
     /// clearing back history so the tab opens at root.
     pub fn switch_workspace_tab(&mut self, tab: heiko_ui_state::route::Tab) {

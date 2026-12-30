@@ -151,13 +151,19 @@ pub(super) fn handle(
     let Some(action) = bundled(event) else {
         return false;
     };
-    let focus_composer = matches!(
+    let focus = if matches!(
         action,
         ShellAction::Navigate(heiko_ui_state::route::Route::NewRun)
-    );
-    state.apply(action);
-    if focus_composer && let Some(tx) = tx {
-        tx.focus_when_shown("composer-input", false);
+    ) {
+        state.open_new_work()
+    } else {
+        state.apply(action);
+        None
+    };
+    if let Some(key) = focus
+        && let Some(tx) = tx
+    {
+        tx.focus_when_shown(key, false);
     }
     true
 }
@@ -760,5 +766,108 @@ return h.ui.stack(items)
             composer_focused(&window),
             "Ctrl+K -> New run must auto-focus composer-input"
         );
+    }
+
+    #[test]
+    fn ctrl_n_and_search_new_run_stay_in_active_agent_and_focus_team_message() {
+        use heiko_ui_plugin::agents::{AgentId, NAME};
+        use heiko_ui_state::{
+            catalog::{Catalog as HostCatalog, OwnerCatalog},
+            route::Route,
+            update::HostUpdate,
+        };
+
+        heiko_ui_state::plugins::install_if_unset(|| {
+            heiko_ui_plugin::Registry::new().with(heiko_agents::AgentsUi)
+        });
+
+        let ceo: AgentId =
+            "0199b283-f06a-722b-8c75-476700ee10aa".parse().unwrap();
+        let ceo_owner = ceo.scope();
+        let mut catalog = HostCatalog {
+            owners: Some(OwnerCatalog::new([
+                (heiko_ui_plugin::OwnerId::Personal, "Personal"),
+                (ceo_owner, "ceo"),
+            ])),
+            ..HostCatalog::default()
+        };
+        catalog.plugin_data.insert(
+            NAME.into(),
+            serde_json::json!({
+                "agents": [{
+                    "id": ceo,
+                    "name": "ceo",
+                    "purpose": "Coordinate team work",
+                    "status": { "state": "waiting" },
+                    "triggers": [],
+                    "used_today": 0,
+                    "grant": { "since": 0, "tokens": 0 },
+                    "queued": 0,
+                    "notices": []
+                }]
+            })
+            .into(),
+        );
+
+        let mut state = RuneShellState::new_workspace(1440.0);
+        state
+            .install_embedded_luau_root(
+                crate::shell::root::embedded_client_modules(),
+            )
+            .expect("install default root");
+        state.apply_host_update(&HostUpdate::Catalog(Box::new(catalog)), 0);
+        assert_eq!(state.active_owner(), ceo_owner);
+        state.navigate_workspace(Route::Models);
+        let mut window = RuneScreenRunner::new(state, (1440.0, 900.0));
+
+        let team_message_focused = |w: &RuneScreenRunner| {
+            w.elements().iter().any(|el| {
+                !el.exiting
+                    && el.key.as_deref() == Some("team-message")
+                    && el.focused
+            })
+        };
+
+        // 1. Ctrl+N on an agent stays in that agent, navigates to inbox, and
+        // focuses team-message instead of jumping to hidden Personal NewRun.
+        window.send_key(press('n', false));
+        assert_eq!(window.state().active_owner(), ceo_owner);
+        assert_eq!(window.state().route(), Route::inbox());
+        assert!(
+            team_message_focused(&window),
+            "Ctrl+N on an agent must focus team-message on desktop"
+        );
+
+        // 2. Ctrl+K -> "New run" on an agent does the same.
+        window.open(Route::Models);
+        window.send_key(press('k', false));
+        assert!(window.state().overlay.is_search());
+        for ch in "New run".chars() {
+            window.send_key(key(Key::Text(ch.to_string())));
+        }
+        window.send_key(key(Key::Enter));
+        assert_eq!(window.state().active_owner(), ceo_owner);
+        assert_eq!(window.state().route(), Route::inbox());
+        assert!(
+            team_message_focused(&window),
+            "Ctrl+K -> New run on an agent must focus team-message on desktop"
+        );
+
+        // 3. Switching explicitly to Personal preserves NewRun + composer-input.
+        window
+            .state_mut()
+            .select_owner(heiko_ui_plugin::OwnerId::Personal);
+        window.open(Route::Models);
+        window.send_key(press('n', false));
+        assert_eq!(
+            window.state().active_owner(),
+            heiko_ui_plugin::OwnerId::Personal
+        );
+        assert_eq!(window.state().route(), Route::NewRun);
+        assert!(window.elements().iter().any(|el| {
+            !el.exiting
+                && el.key.as_deref() == Some("composer-input")
+                && el.focused
+        }));
     }
 }

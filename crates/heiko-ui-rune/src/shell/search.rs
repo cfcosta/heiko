@@ -31,12 +31,13 @@ pub(super) enum SearchTarget {
 impl SearchTarget {
     pub(super) fn activate(self, state: &mut RuneShellState, tx: &mut Tx) {
         match self {
-            Self::Route(route) => {
-                let focus_composer = route == Route::NewRun;
-                state.apply(ShellAction::Navigate(route));
-                if focus_composer {
-                    tx.focus_when_shown("composer-input", false);
+            Self::Route(Route::NewRun) => {
+                if let Some(focus) = state.open_new_work() {
+                    tx.focus_when_shown(focus, false);
                 }
+            }
+            Self::Route(route) => {
+                state.apply(ShellAction::Navigate(route));
             }
             Self::Owner(id) => {
                 state.select_owner(id);
@@ -382,7 +383,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
     // 5. Workspaces and repositories (shown when filtering so default list stays focused).
     if !query.is_empty() {
         s.with_workspace(|ws| {
-            for (id, owner) in ws.synced.catalog.owners() {
+            for (id, owner) in ws.synced.catalog.team_owners() {
                 if matches(&owner.name) || matches(&id.to_string()) {
                     push_result(
                         owner.name.clone(),
@@ -529,6 +530,64 @@ mod tests {
         assert!(
             agents.view.rows.iter().any(|r| r.label == "Manage team"),
             "searching 'Agents' should find Manage team"
+        );
+    }
+
+    #[test]
+    fn search_hides_personal_owner_when_ceo_exists_and_keeps_it_otherwise() {
+        use heiko_ui_plugin::{OwnerId, agents::AgentId};
+        use heiko_ui_state::{
+            catalog::{Catalog, OwnerCatalog},
+            update::HostUpdate,
+        };
+
+        // Without ceo: Personal remains searchable.
+        let mut legacy = RuneShellState::sample();
+        legacy.apply(ShellAction::OpenSearch);
+        legacy.search_input.text = "Personal".into();
+        let legacy_snap =
+            Snapshot::capture(&legacy, ShellLayout::Desktop).unwrap();
+        assert!(
+            legacy_snap
+                .targets
+                .values()
+                .any(|t| *t == SearchTarget::Owner(OwnerId::Personal)),
+            "legacy catalog without ceo should keep Personal searchable"
+        );
+
+        // With ceo: Personal is hidden from search results while ceo is found.
+        let ceo = AgentId::allocate().scope();
+        let mut modern = RuneShellState::new_workspace(1440.0);
+        modern.apply_host_update(
+            &HostUpdate::Catalog(Box::new(Catalog {
+                owners: Some(OwnerCatalog::new([
+                    (OwnerId::Personal, "Personal"),
+                    (ceo, "ceo"),
+                ])),
+                ..Catalog::default()
+            })),
+            0,
+        );
+        modern.apply(ShellAction::OpenSearch);
+        modern.search_input.text = "Personal".into();
+        let hidden = Snapshot::capture(&modern, ShellLayout::Desktop).unwrap();
+        assert!(
+            !hidden
+                .targets
+                .values()
+                .any(|t| *t == SearchTarget::Owner(OwnerId::Personal)),
+            "Personal must be hidden from search when ceo exists"
+        );
+        modern.search_input.text = "ceo".into();
+        modern.search_revision += 1;
+        let ceo_snap =
+            Snapshot::capture(&modern, ShellLayout::Desktop).unwrap();
+        assert!(
+            ceo_snap
+                .targets
+                .values()
+                .any(|t| *t == SearchTarget::Owner(ceo)),
+            "ceo must be searchable as a workspace owner"
         );
     }
 }

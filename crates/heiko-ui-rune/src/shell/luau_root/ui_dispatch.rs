@@ -66,13 +66,18 @@ pub(super) fn apply(
         UiCommand::Models(event) => models::apply(cx.state, event),
         UiCommand::Issues(event) => issues::apply(cx.state, event),
         UiCommand::Setup(event) => setup::apply(cx.state, &mut effects, event),
-        UiCommand::Nav(event) => nav::apply(cx.state, event),
+        UiCommand::Nav(event) => nav::apply(cx.state, &mut effects, event),
         UiCommand::Run(event) => run::apply(cx.state, &mut effects, event),
         UiCommand::PluginDetails(event) => {
             plugin_details::apply(&mut cx, event)
         }
     }
-    if prev_route != Route::NewRun && cx.state.route() == Route::NewRun {
+    if prev_route != Route::NewRun
+        && cx.state.route() == Route::NewRun
+        && !effects
+            .iter()
+            .any(|e| matches!(e, ShellEffect::FocusWhenShown { .. }))
+    {
         effects.push(ShellEffect::FocusWhenShown {
             key: "composer-input".to_owned(),
             select_all: false,
