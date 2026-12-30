@@ -22,7 +22,7 @@ use heiko_ui_plugin::client_surface::{
     trim_non_empty,
     unique_tool_cards,
 };
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
@@ -71,14 +71,7 @@ enum PreviewEncoding {
     Base64,
 }
 
-fn lossy_opt<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: DeserializeOwned,
-{
-    let value = Value::deserialize(deserializer)?;
-    Ok(serde_json::from_value(value).ok())
-}
+use heiko_ui_plugin::client_surface::lossy_opt;
 
 #[derive(Default, Deserialize)]
 struct EditArgs {

@@ -71,14 +71,7 @@ where
     ))
 }
 
-pub(super) fn some_value<'de, D>(
-    deserializer: D,
-) -> Result<Option<Value>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Value::deserialize(deserializer).map(Some)
-}
+pub(super) use crate::client_surface::some_value;
 
 pub(super) fn empty_object() -> Value {
     Value::Object(Map::new())

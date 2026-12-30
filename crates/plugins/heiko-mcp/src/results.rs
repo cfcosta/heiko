@@ -243,14 +243,7 @@ where
         .unwrap_or_default())
 }
 
-/// Distinguishes a present `null` field (`Some(Value::Null)`) from an absent
-/// field (`None`, via `#[serde(default)]`).
-fn some_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Value::deserialize(deserializer).map(Some)
-}
+use heiko_ui_plugin::client_surface::some_value;
 
 /// Maps a `CallToolResult`, as JSON, for the model and for scripts.
 pub fn map_result(

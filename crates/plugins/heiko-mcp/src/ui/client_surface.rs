@@ -20,7 +20,7 @@ use heiko_ui_plugin::client_surface::{
     plugin_input_key,
     valid_server_name,
 };
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Act, Servers};
@@ -47,21 +47,7 @@ const SENSITIVE: &[&str] = &[
 
 const EDITOR: &str = "editor";
 
-fn lossy_opt<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: DeserializeOwned,
-{
-    let value = Value::deserialize(deserializer)?;
-    Ok(serde_json::from_value(value).ok())
-}
-
-fn some_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Value::deserialize(deserializer).map(Some)
-}
+use heiko_ui_plugin::client_surface::{lossy_opt, some_value};
 
 #[derive(Default, Deserialize)]
 struct EditorDispatchPayload {

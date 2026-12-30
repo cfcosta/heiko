@@ -22,7 +22,7 @@ use heiko_ui_plugin::{
         unique_tool_cards,
     },
 };
-use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::model::{calls_key, code_key, printed_key, script, wall};
@@ -136,12 +136,14 @@ enum CodemodeDispatchEvent {
     CodemodeToggleNested { call_id: String, inner_id: String },
 }
 
+use heiko_ui_plugin::client_surface::{
+    lossy_opt,
+    run_scoped_key as scoped_key,
+    some_value,
+};
+
 fn nested_key(call_id: &str, inner_id: &str) -> String {
     format!("codemode-nested-{call_id}/{inner_id}")
-}
-
-fn scoped_key(run_id: &str, key: &str) -> String {
-    format!("{run_id}\u{1f}{key}")
 }
 
 fn is_open(host: &dyn ClientSurfaceHost, run_id: &str, key: &str) -> bool {
@@ -149,9 +151,7 @@ fn is_open(host: &dyn ClientSurfaceHost, run_id: &str, key: &str) -> bool {
 }
 
 fn toggle_codemode(host: &mut dyn ClientActionHost, run_id: &str, key: &str) {
-    let scoped = scoped_key(run_id, key);
-    let next = !host.local_ui_bool(UI_NAMESPACE, &scoped);
-    host.local_ui_set_raw(UI_NAMESPACE, &scoped, Value::Bool(next));
+    host.toggle_local_ui_bool(UI_NAMESPACE, &scoped_key(run_id, key));
 }
 
 fn failure(text: &str, failed: bool) -> Option<String> {
@@ -175,22 +175,6 @@ fn format_mark(mark: &NestedMark) -> String {
             display(&format!("flagged by {}", mark.plugin), 120)
         }
     }
-}
-
-fn lossy_opt<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: DeserializeOwned,
-{
-    let value = Value::deserialize(deserializer)?;
-    Ok(serde_json::from_value(value).ok())
-}
-
-fn some_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    Value::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize)]

@@ -14,8 +14,33 @@ use std::{
 use heiko_agent::tool::RunId;
 pub use heiko_ui_client::operation::OperationId;
 use heiko_ui_data::theme::ToolKind;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 use serde_json::Value;
+
+/// Leniently deserializes an optional field, discarding values of the wrong
+/// JSON type as `None` instead of failing the whole payload.
+pub fn lossy_opt<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+/// Deserializes any JSON value (including `null`) as `Some(Value)` so callers
+/// can distinguish an absent field from an explicit `null`.
+pub fn some_value<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
+/// Builds a run-scoped local UI key separated by ASCII Unit Separator (`\x1f`).
+pub fn run_scoped_key(run_id: &str, key: &str) -> String {
+    format!("{run_id}\u{1f}{key}")
+}
 
 mod repositories;
 pub mod submission;
@@ -376,6 +401,15 @@ pub trait ClientActionHost: ClientSurfaceHost {
         key: &str,
         value: Value,
     );
+    fn toggle_local_ui_bool(
+        &mut self,
+        namespace: &'static str,
+        key: &str,
+    ) -> bool {
+        let next = !self.local_ui_bool(namespace, key);
+        self.local_ui_set_raw(namespace, key, Value::Bool(next));
+        next
+    }
     fn local_ui_remove(&mut self, namespace: &'static str, key: &str);
     fn set_plugin_ui(&mut self, plugin: &str, key: &str, value: Option<Value>);
     fn emit_plugin_act(&mut self, plugin: &str, payload: Value) {
