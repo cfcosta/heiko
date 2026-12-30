@@ -105,56 +105,14 @@ pub type SyntaxLook = data::SyntaxColors<Color>;
 
 /// The interface's colors: [`Theme::heiko`].
 #[derive(Debug, Clone)]
-pub struct Theme {
-    pub bg: Color,
-    pub panel: Color,
-    pub card: Color,
-    pub well: Color,
-    pub raised: Color,
-    pub selected: Color,
-    pub border: Color,
-    pub border_strong: Color,
-    pub rule: Color,
-    pub hairline: Color,
-    pub offset: Color,
-    pub text: Color,
-    pub bright: Color,
-    pub text_soft: Color,
-    pub muted: Color,
-    pub dim: Color,
-    pub accent: Color,
-    pub accent_text: Color,
-    pub accent_soft: Color,
-    pub accent_border: Color,
-    pub blue: Color,
-    pub blue_soft: Color,
-    pub blue_border: Color,
-    pub green: Color,
-    pub green_soft: Color,
-    pub red: Color,
-    pub red_soft: Color,
-    pub red_border: Color,
-    pub added_text: Color,
-    pub removed_text: Color,
-    pub scrim: Color,
-    pub backdrop: Color,
-    pub border_soft: Color,
-    pub slate: Color,
-    pub bar_idle: Color,
-    pub change: Color,
-    pub info_surface: Color,
-    pub info_panel: Color,
-    pub danger_surface: Color,
-    pub danger_edge: Color,
-    pub match_wash: Color,
-    pub added_wash: Color,
-    pub removed_wash: Color,
-    pub key_on_primary: Color,
-    pub primary_hover: Color,
-    pub shadow: Color,
-    pub marks: [Color; 6],
-    pub syntax: SyntaxLook,
-    pub roles: Roles,
+pub struct Theme(pub data::Palette<Color>);
+
+impl std::ops::Deref for Theme {
+    type Target = data::Palette<Color>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl Theme {
@@ -165,72 +123,7 @@ impl Theme {
 
     /// Builds a Rune [`Theme`] from any [`data::Palette`].
     pub fn from_palette(p: &data::Palette) -> Self {
-        Self {
-            bg: color(p.bg),
-            panel: color(p.panel),
-            card: color(p.card),
-            well: color(p.well),
-            raised: color(p.raised),
-            selected: color(p.selected),
-            border: color(p.border),
-            border_strong: color(p.border_strong),
-            rule: color(p.rule),
-            hairline: color(p.hairline),
-            offset: color(p.offset),
-            text: color(p.text),
-            bright: color(p.bright),
-            text_soft: color(p.text_soft),
-            muted: color(p.muted),
-            dim: color(p.dim),
-            accent: color(p.accent),
-            accent_text: color(p.accent_text),
-            accent_soft: color(p.accent_soft),
-            accent_border: color(p.accent_border),
-            blue: color(p.blue),
-            blue_soft: color(p.blue_soft),
-            blue_border: color(p.blue_border),
-            green: color(p.green),
-            green_soft: color(p.green_soft),
-            red: color(p.red),
-            red_soft: color(p.red_soft),
-            red_border: color(p.red_border),
-            added_text: color(p.added_text),
-            removed_text: color(p.removed_text),
-            scrim: color(p.scrim),
-            backdrop: color(p.backdrop),
-            border_soft: color(p.border_soft),
-            slate: color(p.slate),
-            bar_idle: color(p.bar_idle),
-            change: color(p.change),
-            info_surface: color(p.info_surface),
-            info_panel: color(p.info_panel),
-            danger_surface: color(p.danger_surface),
-            danger_edge: color(p.danger_edge),
-            match_wash: color(p.match_wash),
-            added_wash: color(p.added_wash),
-            removed_wash: color(p.removed_wash),
-            key_on_primary: color(p.key_on_primary),
-            primary_hover: color(p.primary_hover),
-            shadow: color(p.shadow),
-            marks: p.marks.map(color),
-            syntax: p.syntax.map(color),
-            roles: p.roles.map(color),
-        }
-    }
-
-    /// Deterministic repository mark color by name.
-    pub fn mark(&self, name: &str) -> Color {
-        self.marks[data::mark_slot(name, self.marks.len())]
-    }
-
-    /// Text color for a semantic [`Tone`].
-    pub fn tone(&self, tone: Tone) -> Color {
-        match tone {
-            Tone::Info | Tone::Warn => self.accent_text,
-            Tone::Danger => self.red,
-            Tone::Good => self.green,
-            Tone::Quiet => self.muted,
-        }
+        Self(p.map(color))
     }
 }
 

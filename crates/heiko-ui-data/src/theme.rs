@@ -275,88 +275,161 @@ impl Color {
 
 /// The interface's colors: [`Palette::HEIKO`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct Palette {
+pub struct Palette<C = Color> {
     /// The content panel's ground, behind the chat and every screen.
-    pub bg: Color,
+    pub bg: C,
     /// The window's own ground: the sidebar, and around the panel.
-    pub panel: Color,
+    pub panel: C,
     /// Cards, the composer, a selected row.
-    pub card: Color,
+    pub card: C,
     /// Behind code inside a card, darker than the card.
-    pub well: Color,
-    pub raised: Color,
-    pub selected: Color,
-    pub border: Color,
-    pub border_strong: Color,
+    pub well: C,
+    pub raised: C,
+    pub selected: C,
+    pub border: C,
+    pub border_strong: C,
     /// The heavy rule under a section's title.
-    pub rule: Color,
+    pub rule: C,
     /// The thin rule between rows, and the offset behind a stamp.
-    pub hairline: Color,
+    pub hairline: C,
     /// The hard offset printed behind the primary action and a selected
     /// option.
-    pub offset: Color,
-    pub text: Color,
+    pub offset: C,
+    pub text: C,
     /// Titles in the display face, big figures and the wordmark.
-    pub bright: Color,
-    pub text_soft: Color,
-    pub muted: Color,
-    pub dim: Color,
-    pub accent: Color,
+    pub bright: C,
+    pub text_soft: C,
+    pub muted: C,
+    pub dim: C,
+    pub accent: C,
     /// The accent as text and small marks, light enough to read on the
     /// ground.
-    pub accent_text: Color,
-    pub accent_soft: Color,
-    pub accent_border: Color,
-    pub blue: Color,
-    pub blue_soft: Color,
-    pub blue_border: Color,
-    pub green: Color,
-    pub green_soft: Color,
-    pub red: Color,
-    pub red_soft: Color,
-    pub red_border: Color,
-    pub added_text: Color,
-    pub removed_text: Color,
-    pub scrim: Color,
+    pub accent_text: C,
+    pub accent_soft: C,
+    pub accent_border: C,
+    pub blue: C,
+    pub blue_soft: C,
+    pub blue_border: C,
+    pub green: C,
+    pub green_soft: C,
+    pub red: C,
+    pub red_soft: C,
+    pub red_border: C,
+    pub added_text: C,
+    pub removed_text: C,
+    pub scrim: C,
     /// Around the app when it is drawn in a frame (phone preview, fixed
     /// size).
-    pub backdrop: Color,
+    pub backdrop: C,
     /// A quiet border, softer than [`Self::border`] on raised surfaces.
-    pub border_soft: Color,
+    pub border_soft: C,
     /// A neutral blue-grey for secondary series in charts.
-    pub slate: Color,
+    pub slate: C,
     /// Bars in a chart that were not picked.
-    pub bar_idle: Color,
+    pub bar_idle: C,
     /// Change ids, in the magenta jj writes them in.
-    pub change: Color,
+    pub change: C,
     /// Behind a plugin's badge and other small info marks.
-    pub info_surface: Color,
+    pub info_surface: C,
     /// Behind an informational panel, such as the run plan.
-    pub info_panel: Color,
+    pub info_panel: C,
     /// Behind and around the body of a blocked call.
-    pub danger_surface: Color,
-    pub danger_edge: Color,
+    pub danger_surface: C,
+    pub danger_edge: C,
     /// Behind what a search matched, inside its line.
-    pub match_wash: Color,
+    pub match_wash: C,
     /// Behind an added line of a diff.
-    pub added_wash: Color,
+    pub added_wash: C,
     /// Behind a removed line of a diff.
-    pub removed_wash: Color,
+    pub removed_wash: C,
     /// Around a key hint that sits on the primary action.
-    pub key_on_primary: Color,
+    pub key_on_primary: C,
     /// The primary action's fill under the pointer.
-    pub primary_hover: Color,
+    pub primary_hover: C,
     /// The soft shadow under a menu.
-    pub shadow: Color,
+    pub shadow: C,
     /// The colors a repository's mark can take.
-    pub marks: [Color; 6],
+    pub marks: [C; 6],
     /// A command's terminal, drawn inside its card.
     pub term: TermLook,
     /// How code is colored, by what each part of it is.
-    pub syntax: SyntaxColors<Color>,
+    pub syntax: SyntaxColors<C>,
     /// The colors things take by what they are: a running run, a cost,
     /// a tool. A palette's own hues, spread over the interface.
-    pub roles: RoleColors<Color>,
+    pub roles: RoleColors<C>,
+}
+
+impl<C: Copy> Palette<C> {
+    /// Converts every palette color through `f`, preserving `term`.
+    pub fn map<D>(&self, f: impl Fn(C) -> D) -> Palette<D> {
+        Palette {
+            bg: f(self.bg),
+            panel: f(self.panel),
+            card: f(self.card),
+            well: f(self.well),
+            raised: f(self.raised),
+            selected: f(self.selected),
+            border: f(self.border),
+            border_strong: f(self.border_strong),
+            rule: f(self.rule),
+            hairline: f(self.hairline),
+            offset: f(self.offset),
+            text: f(self.text),
+            bright: f(self.bright),
+            text_soft: f(self.text_soft),
+            muted: f(self.muted),
+            dim: f(self.dim),
+            accent: f(self.accent),
+            accent_text: f(self.accent_text),
+            accent_soft: f(self.accent_soft),
+            accent_border: f(self.accent_border),
+            blue: f(self.blue),
+            blue_soft: f(self.blue_soft),
+            blue_border: f(self.blue_border),
+            green: f(self.green),
+            green_soft: f(self.green_soft),
+            red: f(self.red),
+            red_soft: f(self.red_soft),
+            red_border: f(self.red_border),
+            added_text: f(self.added_text),
+            removed_text: f(self.removed_text),
+            scrim: f(self.scrim),
+            backdrop: f(self.backdrop),
+            border_soft: f(self.border_soft),
+            slate: f(self.slate),
+            bar_idle: f(self.bar_idle),
+            change: f(self.change),
+            info_surface: f(self.info_surface),
+            info_panel: f(self.info_panel),
+            danger_surface: f(self.danger_surface),
+            danger_edge: f(self.danger_edge),
+            match_wash: f(self.match_wash),
+            added_wash: f(self.added_wash),
+            removed_wash: f(self.removed_wash),
+            key_on_primary: f(self.key_on_primary),
+            primary_hover: f(self.primary_hover),
+            shadow: f(self.shadow),
+            marks: self.marks.map(&f),
+            term: self.term.clone(),
+            syntax: self.syntax.map(&f),
+            roles: self.roles.map(&f),
+        }
+    }
+
+    /// Deterministic repository mark color by name.
+    pub fn mark(&self, name: &str) -> C {
+        self.marks[mark_slot(name, self.marks.len())]
+    }
+
+    /// Text color for a semantic [`Tone`].
+    pub fn tone(&self, tone: Tone) -> C {
+        match tone {
+            Tone::Info | Tone::Warn => self.accent_text,
+            Tone::Danger => self.red,
+            Tone::Good => self.green,
+            Tone::Quiet => self.muted,
+        }
+    }
 }
 
 impl Palette {
@@ -421,22 +494,6 @@ impl Palette {
         syntax: SyntaxColors::HEIKO,
         roles: RoleColors::HEIKO,
     };
-
-    /// A repository's mark color, by its name, so it keeps its color
-    /// whatever else is listed.
-    pub fn mark(&self, name: &str) -> Color {
-        self.marks[mark_slot(name, self.marks.len())]
-    }
-
-    /// The color a tone is written in.
-    pub fn tone(&self, tone: Tone) -> Color {
-        match tone {
-            Tone::Info | Tone::Warn => self.accent_text,
-            Tone::Danger => self.red,
-            Tone::Good => self.green,
-            Tone::Quiet => self.muted,
-        }
-    }
 }
 
 /// Which of `marks` colors a repository named `name` takes, so it keeps
