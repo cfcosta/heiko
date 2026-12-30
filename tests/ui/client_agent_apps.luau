@@ -831,3 +831,80 @@ for _, mode in { "desktop", "phone" } do
 		app:assert_layout_clean()
 	end)
 end
+
+for _, mode in { "desktop", "phone" } do
+	t.screen("client_agent_apps " .. mode .. " shows agent home instead of empty Personal Inbox", function(app)
+		app:desktop()
+		app:open("client-inbox")
+		publish(app, nil, nil, "milo-chat")
+		local chat = f.live_run("milo-chat", f.scope("beta"))
+		chat.status = { Finished = "Stop" }
+		chat.items = { { User = "Hello" }, { Text = "Ready to help." }, { TurnEnd = { turn = 1 } } }
+		app:host_update({ Run = chat })
+		app:click("Milo")
+		if mode == "phone" then app:phone() end
+		ui.assert_default_root(app)
+		app:assert_layout_clean()
+
+		-- Agent home replaces "All caught up" and "+ New run" with agent identity and actions.
+		app:assert_text("Milo")
+		app:assert_text("Manage sales")
+		ui.assert_not_text(app, "All caught up")
+		ui.assert_not_text(app, "Runs waiting for your input and completed updates appear here.")
+		ui.assert_button_absent(app, "New run")
+
+		if mode == "desktop" then
+			-- Desktop chat rail is open, so quick suggestions prefill the chat composer.
+			ui.click_button(app, "Build an app")
+			app:take_events()
+			local sent = send(app, "Send")
+			t.equal(sent.action.operation.say, "Build me an app for tracking projects, deadlines and next steps.")
+			finish(app, sent)
+		else
+			-- Phone has no inline chat composer, so composer-prefill suggestions stay hidden.
+			ui.assert_button_absent(app, "Build an app")
+			ui.assert_button_absent(app, "Set a routine")
+		end
+
+		ui.click_button(app, "View issues")
+		app:assert_route("Issues { filter: Open }")
+	end)
+end
+
+t.screen("client_agent_apps agent home lists routines, status, and opens triggers page", function(app)
+	app:desktop()
+	app:open("client-inbox")
+	local catalog = publish(app, nil, nil, "milo-chat")
+	local milo = catalog.Catalog.plugin_data["heiko-agents"].agents[1]
+	milo.status = { state = "working" }
+	milo.scheduled = {
+		{
+			name = "weekly-review",
+			id = "0199b283-f06a-722b-8c75-476700ee0810",
+			note = "Review pipeline",
+			when = { kind = "repeat", cadence = "daily_at", at = "09:00", days = { "Mon" } },
+			action = "wake",
+			next = 1700000300,
+		},
+	}
+	app:host_update(catalog)
+	app:click("Milo")
+	ui.assert_default_root(app)
+	app:assert_layout_clean()
+
+	app:assert_text("Milo")
+	app:assert_text("Working")
+	app:assert_text("Routines")
+	app:assert_text("weekly-review")
+	ui.assert_not_text(app, "All caught up")
+	ui.assert_button_absent(app, "Set a routine")
+
+	ui.click_button(app, "See all")
+	app:assert_text("Milo / Triggers and timers")
+	app:assert_layout_clean()
+
+	-- Brand-new agent (Atlas) still lands on first_request smoothly.
+	app:click("Atlas")
+	app:assert_text("What should Atlas do first?")
+	app:assert_layout_clean()
+end)

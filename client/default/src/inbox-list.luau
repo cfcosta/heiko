@@ -6,6 +6,7 @@ local kit = require("./ui-kit")
 local direnv_contributions = require("./direnv-contributions")
 local agents_notices = require("./agents-notices")
 local team = require("./agent-team")
+local agent_home = require("./agent-home")
 
 type Row = {
 	id: string, run: string?, title: string, caption: string, selected: boolean, status: kit.RunWord, timestamp: string?,
@@ -122,7 +123,8 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 		icon = "plus",
 		variant = "secondary",
 	})
-	local header = if compact then tabs else ui.style(ui.row({tabs, new_run}), {justify = "between"})
+	local is_agent = state.agent_team ~= nil
+	local header = if compact or is_agent then tabs else ui.style(ui.row({tabs, new_run}), {justify = "between"})
 	local empty_body: heiko.Piece
 	if not inbox_view.loaded then
 		empty_body = kit.caption("Loading Inbox…")
@@ -187,6 +189,9 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 	end
 	if plugins then
 		body = if body then ui.with_footer(body, plugins) else plugins
+	end
+	if not body and inbox_view.loaded and not inbox_view.showing_done and state.agent_team then
+		return ui.with_header(header, agent_home.render(state.agent_team, apps, window))
 	end
 	if not body and apps then
 		return ui.with_header(header, apps)

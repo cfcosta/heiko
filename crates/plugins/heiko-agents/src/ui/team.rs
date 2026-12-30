@@ -17,6 +17,7 @@ use heiko_ui_plugin::{
         ClientSurfaceOutput,
         SurfaceRoute,
         canonical_digest as digest,
+        display_capped as display,
         submission::{Reply, Submission},
     },
 };
@@ -157,6 +158,71 @@ fn handoffs(overview: &Overview, agent: AgentId) -> Vec<Value> {
         .collect()
 }
 
+fn routines(agent: &Agent) -> Vec<Value> {
+    const LIMIT: usize = 6;
+    let mut rows: Vec<Value> = agent
+        .triggers
+        .iter()
+        .take(LIMIT)
+        .map(|trigger| {
+            json!({
+                "kind": trigger.kind_label(),
+                "label": display(&trigger.label(&agent.name), 120),
+                "error": trigger.error().is_some(),
+            })
+        })
+        .collect();
+    for item in agent
+        .scheduled
+        .iter()
+        .take(LIMIT.saturating_sub(rows.len()))
+    {
+        rows.push(json!({
+            "kind": item.timer.when.label(),
+            "label": display(item.name.as_str(), 120),
+            "error": false,
+        }));
+    }
+    rows
+}
+
+fn capture_home_fields(
+    view: &mut Value,
+    host: &dyn ClientSurfaceHost,
+    agent: &Agent,
+) {
+    if !agent.apps.is_empty() {
+        view["apps"] = Value::Array(app_links(agent));
+    }
+    view["can_suggest"] = json!(can_suggest(host, agent.id));
+    match &agent.status {
+        crate::Status::Waiting => {}
+        crate::Status::Working => {
+            view["status"] = json!("working");
+            view["status_label"] = json!("Working");
+        }
+        crate::Status::Paused => {
+            view["status"] = json!("paused");
+            view["status_label"] = json!("Paused");
+        }
+        crate::Status::AtCap => {
+            view["status"] = json!("at_cap");
+            view["status_label"] = json!("At daily limit");
+        }
+        crate::Status::Broken { error: err, .. } => {
+            view["status"] = json!("broken");
+            view["status_label"] = json!("Broken");
+            if !err.trim().is_empty() {
+                view["broken_error"] = json!(display(err.trim(), 200));
+            }
+        }
+    }
+    let items = routines(agent);
+    if !items.is_empty() {
+        view["routines"] = Value::Array(items);
+    }
+}
+
 impl ClientSurface for TeamSurface {
     fn key(&self) -> &'static str {
         TEAM
@@ -177,10 +243,8 @@ impl ClientSurface for TeamSurface {
             "name": agent.name, "purpose":agent.purpose, "token":digest(agent.id),
         });
         let orders = handoffs(catalog.get::<Overview>(), agent.id);
-        if matches!(host.route(), SurfaceRoute::Inbox { .. })
-            && !agent.apps.is_empty()
-        {
-            view["apps"] = Value::Array(app_links(agent));
+        if matches!(host.route(), SurfaceRoute::Inbox { .. }) {
+            capture_home_fields(&mut view, host, agent);
         }
         if matches!(host.route(), SurfaceRoute::Inbox { .. })
             && agent.chat.is_none()
@@ -191,7 +255,6 @@ impl ClientSurface for TeamSurface {
             && matches!(agent.status, crate::Status::Waiting)
         {
             view["first_request"] = json!(true);
-            view["can_suggest"] = json!(can_suggest(host, agent.id));
         }
         if !orders.is_empty() {
             view["handoffs"] = Value::Array(orders);
@@ -267,6 +330,12 @@ impl ClientSurface for TeamSurface {
             }
             "agent_workspace_settings" => |agent, host| {
                 let link = heiko_ui_plugin::agents::settings_link(agent);
+                host.navigate_plugin(NAME, &link.page, link.params);
+            },
+            "agent_workspace_wakes" => |agent, host| {
+                let link =
+                    heiko_ui_plugin::agents::management::AgentSection::Wakes
+                        .link(agent);
                 host.navigate_plugin(NAME, &link.page, link.params);
             },
             "agent_show_handoffs" => {
