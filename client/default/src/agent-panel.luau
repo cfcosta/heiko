@@ -149,20 +149,23 @@ local function render_inspector(
 		table.insert(sections, slots.notices)
 	end
 
-	local allowance_tone: "warn" | "neutral" = if data.status == "at_cap" then "warn" else "neutral"
+	local allowance_tone: kit.Tone = if data.status == "at_cap" then "warn" else "neutral"
+	local allowance_fraction = if data.allowance.total > 0 then data.allowance.lit / data.allowance.total else 0
 	local today_items: { heiko.Piece } = {
 		kit.heading("Today"),
 		kit.caption(data.model .. " · " .. data.effort .. " effort"),
-		ui.style(
-			ui.text(
-				string.format(
-					"%s of today's allowance (%d/%d)",
-					data.allowance.percent,
-					data.allowance.lit,
-					data.allowance.total
-				)
+		kit.bars(
+			string.format(
+				"%s of today's allowance (%d/%d)",
+				data.allowance.percent,
+				data.allowance.lit,
+				data.allowance.total
 			),
-			{ text = "caption", tone = allowance_tone }
+			allowance_fraction,
+			{
+				ticks = math.max(1, data.allowance.total),
+				tone = allowance_tone,
+			}
 		),
 	}
 	if data.allowance.extend then

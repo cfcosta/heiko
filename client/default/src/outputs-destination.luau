@@ -21,13 +21,13 @@ local function render_row_controls(
 	local status = row.status
 
 	if status.kind == "saving" then
-		return ui.style(ui.text("Saving to " .. view.destination_label .. "…"), { text = "caption", tone = "info" })
+		return kit.caption("Saving to " .. view.destination_label .. "…", "info")
 	elseif status.kind == "saved" then
 		local receipt = string.format("Saved to %s on %s (v%d)", status.label, view.host_label, row.version)
-		table.insert(items, ui.style(ui.text(receipt), { text = "caption", tone = "good" }))
+		table.insert(items, kit.caption(receipt, "good"))
 	elseif status.kind == "needs_review" then
 		local warning = "Needs review on " .. view.host_label .. ": " .. status.message
-		table.insert(items, ui.style(ui.text(warning), { text = "caption", tone = "warn" }))
+		table.insert(items, kit.caption(warning, "warn"))
 	end
 
 	if view.connection == "connected" and view.pending_confirm == nil then
@@ -39,9 +39,9 @@ local function render_row_controls(
 		))
 	elseif status.kind == "idle" and view.connection == "offline" then
 		local offline = if compact then "Save unavailable offline (not saved on this phone)" else "Save unavailable offline"
-		table.insert(items, ui.style(ui.text(offline), { text = "caption", tone = "warn" }))
+		table.insert(items, kit.caption(offline, "warn"))
 	elseif status.kind == "idle" and view.connection == "denied" then
-		table.insert(items, ui.style(ui.text("Save unavailable (permission denied)"), { text = "caption", tone = "bad" }))
+		table.insert(items, kit.caption("Save unavailable (permission denied)", "bad"))
 	end
 
 	return kit.stack(items, "none")
@@ -61,29 +61,24 @@ local function render(
 	if active_view.connection == "offline" then
 		table.insert(
 			sections,
-			ui.style(
-				ui.text(
-					"Offline · Save unavailable — "
-						.. active_view.destination_label
-						.. " cannot be reached"
-				),
-				{ text = "caption", tone = "warn" }
+			kit.caption(
+				"Offline · Save unavailable — "
+					.. active_view.destination_label
+					.. " cannot be reached",
+				"warn"
 			)
 		)
 	elseif active_view.connection == "denied" then
 		table.insert(
 			sections,
-			ui.style(
-				ui.text("Save unavailable — access to " .. active_view.destination_label .. " is denied"),
-				{ text = "caption", tone = "bad" }
-			)
+			kit.caption("Save unavailable — access to " .. active_view.destination_label .. " is denied", "bad")
 		)
 	else
 		table.insert(
 			sections,
-			ui.style(
-				ui.text("Saves to " .. active_view.destination_label .. (if compact then " (not this phone)" else "")),
-				{ text = "caption", tone = "neutral" }
+			kit.caption(
+				"Saves to " .. active_view.destination_label .. (if compact then " (not this phone)" else ""),
+				"neutral"
 			)
 		)
 	end
@@ -102,10 +97,7 @@ local function render(
 				),
 				{ tone = "info" }
 			),
-			ui.style(
-				ui.text("Saves to " .. active_view.destination_label .. (if compact then " (not this phone)" else "")),
-				{ text = "caption" }
-			),
+			kit.caption("Saves to " .. active_view.destination_label .. (if compact then " (not this phone)" else "")),
 		}
 
 		local confirm_actions = {
@@ -128,18 +120,12 @@ local function render(
 				"outputs-cancel-confirm"
 			), { accessible_name = "Cancel save" }),
 		}
-		local action_group = if compact
-			then kit.stack(confirm_actions, "small")
-			else kit.row(confirm_actions, "small")
-		table.insert(confirm_items, action_group)
+		table.insert(confirm_items, kit.actions(confirm_actions, compact))
 		table.insert(sections, kit.stack(confirm_items, "small"))
 	end
 
 	for _, row in active_view.rows do
-		local row_header = ui.style(
-			ui.text(string.format("%s · v%d", row.path, row.version)),
-			{ text = "caption" }
-		)
+		local row_header = kit.caption(string.format("%s · v%d", row.path, row.version))
 		local row_controls = render_row_controls(row, active_view, compact)
 		table.insert(
 			sections,

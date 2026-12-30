@@ -62,7 +62,7 @@ local function render_preview(
 			)
 			table.insert(answer_buttons, btn)
 		end
-		table.insert(footer_items, if narrow then kit.stack(answer_buttons, "small") else kit.row(answer_buttons, "small"))
+		table.insert(footer_items, kit.actions(answer_buttons, narrow))
 	end
 	local reply = children.composer
 	if reply then
@@ -107,34 +107,35 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 	if compact and preview_view then
 		return render_preview(preview_view, true, children)
 	end
-	local function tab(label: string, count: number, done: boolean): heiko.Piece
-		local key = if done then "done" else "waiting"
-		local tab_style: heiko.Style = {
-			selected = inbox_view.showing_done == done,
-			variant = "tab",
-		}
-		if not done and (inbox_view.loaded or count > 0) then
-			tab_style.badge = tostring(count)
-		end
-		return ui.style(ui.button(label, kit.dispatch({kind = "inbox_tab", done = done}), key), tab_style)
-	end
-	local tabs = ui.row({tab("Waiting", inbox_view.waiting, false), tab("Done", inbox_view.done, true)})
+	local tab_items: { kit.TabItem } = {
+		{
+			id = "waiting",
+			label = "Waiting",
+			key = "waiting",
+			badge = if inbox_view.loaded or inbox_view.waiting > 0 then tostring(inbox_view.waiting) else nil,
+		},
+		{
+			id = "done",
+			label = "Done",
+			key = "done",
+		},
+	}
+	local tabs = kit.tabs(tab_items, if inbox_view.showing_done then "done" else "waiting", function(id: string)
+		return kit.dispatch({ kind = "inbox_tab", done = id == "done" })
+	end)
 	local new_run = ui.style(ui.button("New run", kit.dispatch({kind = "inbox_new_run"}), "new-run"), {
 		icon = "plus",
 		variant = "secondary",
 	})
 	local is_agent = state.agent_team ~= nil
-	local header = if compact or is_agent then tabs else ui.style(ui.row({tabs, new_run}), {justify = "between"})
+	local header = if compact or is_agent then tabs else kit.between({tabs, new_run})
 	local empty_body: heiko.Piece
 	if not inbox_view.loaded then
-		empty_body = kit.caption("Loading Inbox…")
+		empty_body = kit.empty_state("Loading Inbox…")
 	elseif inbox_view.showing_done then
 		empty_body = ui.style(
-			ui.stack({
-				kit.heading("No resolved items yet."),
-				kit.caption("Finished questions and completed runs appear here."),
-			}),
-			{ spacing = "small", align = "start", max_width = 480 }
+			kit.empty("No resolved items yet.", "Finished questions and completed runs appear here."),
+			{ align = "start", max_width = 480 }
 		)
 	else
 		empty_body = ui.style(
@@ -201,7 +202,7 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 		return list
 	end
 	local preview = if preview_view then render_preview(preview_view, window.viewport.width < 960, children) else nil
-	return ui.split(list, preview or apps or ui.text("Select an item to preview."), if window.viewport.width >= 1100 then 320 else 256)
+	return ui.split(list, preview or apps or kit.empty_state("Select an item to preview."), if window.viewport.width >= 1100 then 320 else 256)
 end
 
 return table.freeze({render = render})

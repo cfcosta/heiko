@@ -84,7 +84,7 @@ local function standing_mark(standing: heiko.PluginStandingKind): string
 	return "ask"
 end
 
-local function package_row(pkg: heiko.PluginPackageSummary, compact: boolean): heiko.Piece
+local function package_cells(pkg: heiko.PluginPackageSummary): (string, heiko.Piece, string, string, heiko.Tone)
 	local title = pkg.name
 	local version = kit.non_empty(pkg.version)
 	if version ~= nil then
@@ -101,64 +101,42 @@ local function package_row(pkg: heiko.PluginPackageSummary, compact: boolean): h
 	end
 	local status_text = table.concat(status_parts, " · ")
 	local tests_text, tests_tone = test_summary(pkg)
-
-	if compact then
-		local lines: { heiko.Piece } = {
-			ui.style(
-				ui.row({
-					ui.style(ui.text(title), { text = "body", mark = standing_mark(pkg.standing), grow = true }),
-					open_btn,
-				}),
-				{ justify = "between", align = "center", spacing = "small" }
-			),
-		}
-		if pkg.description ~= "" then
-			table.insert(lines, kit.caption(pkg.description))
-		end
-		table.insert(
-			lines,
-			ui.style(
-				ui.row({
-					kit.caption(status_text, standing_tone(pkg.standing)),
-					kit.caption(tests_text, tests_tone),
-				}),
-				{ spacing = "small", align = "center" }
-			)
-		)
-		return ui.style(ui.stack(lines), { surface = "inset", spacing = "none" })
-	end
-
-	local status_col = ui.style(
-		ui.stack({
-			kit.caption(status_text, standing_tone(pkg.standing)),
-			kit.caption(tests_text, tests_tone),
-		}),
-		{ spacing = "none", grow = true }
-	)
-	return ui.style(
-		ui.row({
-			ui.style(ui.text(title), { text = "body", mark = standing_mark(pkg.standing), grow = true }),
-			ui.style(
-				ui.text(if pkg.description ~= "" then pkg.description else "—"),
-				{ text = "caption", grow = true }
-			),
-			status_col,
-			open_btn,
-		}),
-		{ spacing = "normal", align = "center" }
-	)
+	return title, open_btn, status_text, tests_text, tests_tone
 end
 
-local function overview_table_head(): heiko.Piece
-	return ui.style(
-		ui.row({
-			ui.style(ui.text("Plugin"), { text = "caption", grow = true }),
-			ui.style(ui.text("What it does"), { text = "caption", grow = true }),
-			ui.style(ui.text("Status"), { text = "caption", grow = true }),
-			kit.caption(""),
-		}),
-		{ surface = "table_head", spacing = "normal", align = "center" }
+local function compact_package_row(pkg: heiko.PluginPackageSummary): heiko.Piece
+	local title, open_btn, status_text, tests_text, tests_tone = package_cells(pkg)
+	local lines: { heiko.Piece } = {
+		kit.between({
+			ui.style(ui.text(title), { text = "body", mark = standing_mark(pkg.standing), grow = true }),
+			open_btn,
+		}, "small", "center"),
+	}
+	if pkg.description ~= "" then
+		table.insert(lines, kit.caption(pkg.description))
+	end
+	table.insert(
+		lines,
+		kit.action_row({
+			kit.caption(status_text, standing_tone(pkg.standing)),
+			kit.caption(tests_text, tests_tone),
+		})
 	)
+	return ui.style(ui.stack(lines), { surface = "inset", spacing = "none" })
+end
+
+local function desktop_package_row(pkg: heiko.PluginPackageSummary): { string | heiko.Piece }
+	local title, open_btn, status_text, tests_text, tests_tone = package_cells(pkg)
+	local status_col = kit.stack({
+		kit.caption(status_text, standing_tone(pkg.standing)),
+		kit.caption(tests_text, tests_tone),
+	}, "none")
+	return {
+		ui.style(ui.text(title), { text = "body", mark = standing_mark(pkg.standing) }),
+		kit.caption(if pkg.description ~= "" then pkg.description else "—"),
+		status_col,
+		open_btn,
+	}
 end
 
 local function render_overview(view: heiko.PluginOverview, compact: boolean): heiko.Piece
@@ -180,28 +158,30 @@ local function render_overview(view: heiko.PluginOverview, compact: boolean): he
 	end
 
 	local counts = kit.caption(table.concat(meta_parts, " · "))
-	local header = if compact
-		then kit.stack({ kit.heading("Your plugins"), counts }, "small")
-		else ui.style(
-			ui.row({ kit.heading("Your plugins"), counts }),
-			{ justify = "between", align = "center", spacing = "normal" }
-		)
+	local header = kit.page_header({
+		title = "Your plugins",
+		actions = { counts },
+		compact = compact,
+	})
 
 	local body_items: { heiko.Piece } = {}
 	if type(view.overview_error) == "string" and #view.overview_error > 0 then
 		table.insert(body_items, ui.style(ui.text(view.overview_error), { tone = "bad" }))
 	end
 	if #view.packages == 0 then
-		table.insert(body_items, kit.caption("No plugins yet."))
-	else
+		table.insert(body_items, kit.empty_state("No plugins yet."))
+	elseif compact then
 		local rows: { heiko.Piece } = {}
-		if not compact then
-			table.insert(rows, overview_table_head())
-		end
 		for _, pkg in view.packages do
-			table.insert(rows, package_row(pkg, compact))
+			table.insert(rows, compact_package_row(pkg))
 		end
 		table.insert(body_items, kit.stack(rows, "small"))
+	else
+		local table_rows: { { string | heiko.Piece } } = {}
+		for _, pkg in view.packages do
+			table.insert(table_rows, desktop_package_row(pkg))
+		end
+		table.insert(body_items, kit.table({ "Plugin", "What it does", "Status", "" }, table_rows))
 	end
 	return ui.with_header(header, kit.stack(body_items, "normal"))
 end
@@ -222,19 +202,19 @@ local function render_detail(
 	compact: boolean,
 	children: heiko.RootChildren
 ): heiko.Piece
-	local back_btn = ui.style(
-		ui.button("Your plugins", { kind = "plugin_details_back_to_overview" }, "back-to-overview"),
-		{ variant = "ghost" }
+	local back_btn = kit.button(
+		"Your plugins",
+		kit.dispatch({ kind = "plugin_details_back_to_overview" }),
+		"back-to-overview",
+		"ghost"
 	)
 	if detail.kind == "missing" then
 		local missing_name = detail.name
-		local header = ui.style(
-			ui.stack({
-				back_btn,
-				kit.title(missing_name),
-			}),
-			{ spacing = "small" }
-		)
+		local header = kit.page_header({
+			title = missing_name,
+			title_text = "title",
+			breadcrumbs = { back_btn },
+		})
 		local body = kit.stack({
 			ui.text(string.format("No plugin %s here.", missing_name)),
 			kit.caption("Unverified", "warn"),
@@ -250,25 +230,13 @@ local function render_detail(
 	end
 
 	local controls: { heiko.Piece } = {
-		ui.style(
-			ui.button(
-				if pkg.standing == "disabled" then "Enable" else "Disable",
-				{ kind = "plugin_details_set_enabled", id = pkg.id, enabled = pkg.standing == "disabled" },
-				"toggle-enabled"
-			),
-			{ variant = "secondary" }
+		kit.button(
+			if pkg.standing == "disabled" then "Enable" else "Disable",
+			kit.dispatch({ kind = "plugin_details_set_enabled", id = pkg.id, enabled = pkg.standing == "disabled" }),
+			"toggle-enabled",
+			"secondary"
 		),
 	}
-	local controls_bar = if compact
-		then kit.stack(controls, "small")
-		else ui.style(ui.row(controls), { spacing = "small", align = "center" })
-
-	local title_row = if compact
-		then kit.stack({ kit.title(title), controls_bar }, "small")
-		else ui.style(
-			ui.row({ kit.title(title), controls_bar }),
-			{ justify = "between", align = "center", spacing = "normal" }
-		)
 
 	local summary_text = if pkg.description ~= "" then pkg.description else labels[pkg.standing]
 	local summary_tone: kit.Tone = if pkg.description ~= "" then "neutral" else standing_tone(pkg.standing)
@@ -279,37 +247,36 @@ local function render_detail(
 	local address = plugin_address(window)
 	local active_tab: Tab = if has_settings and (not address or address.params.tab ~= "how") then "settings" else "how"
 
-	local header_lines: { heiko.Piece } = {
-		back_btn,
-		title_row,
-		kit.caption(summary_text, summary_tone),
-	}
-	if pkg.description ~= "" and pkg.standing ~= "active" then
-		table.insert(header_lines, kit.caption(labels[pkg.standing], standing_tone(pkg.standing)))
-	end
+	local subtitle: heiko.Piece = if pkg.description ~= "" and pkg.standing ~= "active"
+		then kit.stack({
+			kit.caption(summary_text, summary_tone),
+			kit.caption(labels[pkg.standing], standing_tone(pkg.standing)),
+		}, "small")
+		else kit.caption(summary_text, summary_tone)
 
+	local page_head = kit.page_header({
+		title = title,
+		title_text = "title",
+		breadcrumbs = { back_btn },
+		actions = controls,
+		subtitle = subtitle,
+		compact = compact,
+	})
+
+	local header: heiko.Piece = page_head
 	if address then
-		local tabs: { heiko.Piece } = {}
+		local tab_items: { kit.TabItem } = {}
 		if has_settings then
-			table.insert(
-				tabs,
-				ui.style(ui.button("Settings", tab_action(address, "settings"), "tab-settings"), {
-					variant = "tab",
-					selected = active_tab == "settings",
-				})
-			)
+			table.insert(tab_items, { id = "settings", label = "Settings" })
 		end
-		table.insert(
-			tabs,
-			ui.style(ui.button("How it works", tab_action(address, "how"), "tab-how"), {
-				variant = "tab",
-				selected = active_tab == "how",
-			})
-		)
-		table.insert(header_lines, kit.row(tabs, "small"))
+		table.insert(tab_items, { id = "how", label = "How it works" })
+		header = kit.stack({
+			page_head,
+			kit.tabs(tab_items, active_tab, function(id: string)
+				return tab_action(address, id :: Tab)
+			end),
+		}, "small")
 	end
-
-	local header = kit.stack(header_lines, "small")
 
 	local body_items: { heiko.Piece } = { render_scope_selector(detail, compact) }
 
@@ -318,7 +285,7 @@ local function render_detail(
 			table.insert(body_items, kit.card({ selector_ui.render(model_selector, { kind = "detail", compact = compact }) }))
 		end
 		if settings_slot ~= nil then
-			table.insert(body_items, ui.style(ui.stack({ settings_slot }), { surface = "card", spacing = "none" }))
+			table.insert(body_items, kit.card({ settings_slot }, "none"))
 		end
 	else
 		local tests_text, tests_tone = test_summary(pkg)

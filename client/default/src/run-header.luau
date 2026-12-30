@@ -37,7 +37,7 @@ local function render(
 	local items: { heiko.Piece } = {}
 	if not phone_chrome then
 		local title_parts = { kit.caption(chrome.owner), kit.caption("/"), kit.body(chrome.title) }
-		local title_block = ui.style(ui.row(title_parts), { align = "center", spacing = "small" })
+		local title_block = kit.action_row(title_parts)
 
 		local action_parts: { heiko.Piece } = {}
 		if details_toggle ~= nil then
@@ -64,9 +64,11 @@ local function render(
 		elseif chrome.control.kind == "live" then
 			table.insert(
 				action_parts,
-				ui.style(
-					ui.button("Cancel the run", { kind = "run_header_cancel", run = chrome.run }, "run-stop-btn"),
-					{ variant = "ghost" }
+				kit.button(
+					"Cancel the run",
+					kit.dispatch({ kind = "run_header_cancel", run = chrome.run }),
+					"run-stop-btn",
+					"ghost"
 				)
 			)
 		end
@@ -74,17 +76,14 @@ local function render(
 		if compact then
 			table.insert(items, title_block)
 			if #action_parts > 0 then
-				table.insert(items, ui.style(ui.row(action_parts), { align = "center", spacing = "small" }))
+				table.insert(items, kit.action_row(action_parts))
 			end
 		else
 			local header_row: { heiko.Piece } = { title_block }
 			if #action_parts > 0 then
-				table.insert(header_row, ui.style(ui.row(action_parts), { align = "center", spacing = "small" }))
+				table.insert(header_row, kit.action_row(action_parts))
 			end
-			table.insert(
-				items,
-				ui.style(ui.row(header_row), { justify = "between", align = "center", spacing = "small" })
-			)
+			table.insert(items, kit.between(header_row, "small", "center"))
 		end
 	end
 
@@ -92,19 +91,13 @@ local function render(
 	if alert ~= nil then
 		table.insert(
 			items,
-			ui.style(
-				ui.stack({
-					ui.style(
-						ui.row({
-							kit.body(alert.title, "bad"),
-							ui.button("Dismiss", { kind = "run_header_dismiss_alert" }, "run-alert-dismiss-btn"),
-						}),
-						{ spacing = "normal" }
-					),
-					kit.caption(alert.message),
-				}),
-				{ spacing = "small" }
-			)
+			kit.stack({
+				kit.row({
+					kit.body(alert.title, "bad"),
+					kit.button("Dismiss", kit.dispatch({ kind = "run_header_dismiss_alert" }), "run-alert-dismiss-btn"),
+				}, "normal"),
+				kit.caption(alert.message),
+			}, "small")
 		)
 	end
 

@@ -28,28 +28,34 @@ type View = {
 	creation: Creation?,
 }
 
-local function render_choice(field: Field, choice: Choice): heiko.Piece
-	local caption = if choice.active then "✓ " .. choice.label else choice.label
-	return ui.style(
-		ui.button(
-			caption,
-			{ kind = "agent_settings_select", choice_id = choice.id },
-			"agent-settings-" .. field .. "-" .. choice.id
-		),
-		{ selected = choice.active, accessible_name = caption }
-	)
-end
-
 local function render_choices(row: Row): heiko.Piece
-	local buttons: { heiko.Piece } = {}
-	for _, choice in row.choices do
-		table.insert(buttons, render_choice(row.field, choice))
-	end
-
 	if row.field == "model" then
+		local buttons: { heiko.Piece } = {}
+		for _, item in row.choices do
+			table.insert(
+				buttons,
+				kit.toggle(
+					item.label,
+					item.active,
+					kit.dispatch({ kind = "agent_settings_select", choice_id = item.id }),
+					"agent-settings-" .. row.field .. "-" .. item.id
+				)
+			)
+		end
 		return kit.stack(buttons, "small")
 	end
-	return kit.row(buttons, "small")
+
+	local options: { kit.ChoiceOption | string } = {}
+	local selected = ""
+	for _, item in row.choices do
+		if item.active then
+			selected = item.id
+		end
+		table.insert(options, { id = item.id, label = item.label })
+	end
+	return kit.choice(nil, options, selected, function(id: string)
+		return kit.dispatch({ kind = "agent_settings_select", choice_id = id })
+	end, "agent-settings-" .. row.field)
 end
 
 local function render_row(row: Row): heiko.Piece
@@ -60,17 +66,17 @@ local function render_row(row: Row): heiko.Piece
 	}, "small")
 end
 
-local function permission(name: string, key: string, toggle: Toggle, title: string, description: string): heiko.Piece
+local function permission(_name: string, key: string, toggle: Toggle, title: string, description: string): heiko.Piece
 	local state = if toggle.active then "On" else "Off"
-	local action = { kind = "agent_settings_select", choice_id = toggle.id }
-	local button = ui.button(state, action, "agent-access-" .. key .. "-" .. toggle.id)
 	return kit.setting_row({
 		title = title,
 		description = description,
-		control = ui.style(button, {
-			selected = toggle.active,
-			accessible_name = name .. " · " .. title .. " · " .. state,
-		}),
+		control = kit.toggle(
+			state,
+			toggle.active,
+			kit.dispatch({ kind = "agent_settings_select", choice_id = toggle.id }),
+			"agent-access-" .. key .. "-" .. toggle.id
+		),
 	})
 end
 
@@ -117,13 +123,21 @@ local function render(
 			return ui.with_header(kit.heading(data.title), kit.caption("Creating agent…", "info"))
 		end
 		table.insert(items, kit.body("Name"))
-		table.insert(items, assert(children["native/new-agent-name"]))
-		table.insert(items, kit.caption("Use lowercase letters, numbers or dashes. Leave blank for a name based on the role."))
+		table.insert(
+			items,
+			kit.field("Name", "new-agent-name", {
+				input = assert(children["native/new-agent-name"]),
+				hint = "Use lowercase letters, numbers or dashes. Leave blank for a name based on the role.",
+			})
+		)
 		table.insert(items, kit.body("Role"))
-		table.insert(items, assert(children["native/new-agent-purpose"]))
-		if creation.error then
-			table.insert(items, kit.caption(creation.error, "bad"))
-		end
+		table.insert(
+			items,
+			kit.field("Role", "new-agent-purpose", {
+				input = assert(children["native/new-agent-purpose"]),
+				error = creation.error,
+			})
+		)
 		table.insert(
 			items,
 			kit.button(if creation.error then "Try again" else "Create agent", { kind = "agent_create" }, "agent-create", "primary")
@@ -151,10 +165,13 @@ local function render(
 	if access then
 		table.insert(items, kit.heading("GitHub reads"))
 		table.insert(items, kit.caption("Read issues, pull requests and checks. Enter a repository or choose one below. Access stays on until you turn it off."))
-		table.insert(items, assert(children["native/agent-github-remote"]))
-		if access.error then
-			table.insert(items, kit.caption(access.error, "bad"))
-		end
+		table.insert(
+			items,
+			kit.field("GitHub repository", "agent-github-remote", {
+				input = assert(children["native/agent-github-remote"]),
+				error = access.error,
+			})
+		)
 		for _, row in access.reads do
 			table.insert(items, permission(row.remote, "github_read", row.toggle, "Read GitHub", row.remote))
 		end

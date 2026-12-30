@@ -54,7 +54,7 @@ local function compact_card(id: string, entry: Package): heiko.Piece
 			}
 		)
 		else kit.caption(status)
-	local pieces: {heiko.Piece} = {ui.style(ui.row({open, toggle}), {justify = "between", align = "center", spacing = "small"})}
+	local pieces: {heiko.Piece} = {kit.between({open, toggle}, "small", "center")}
 	local description = entry.description
 	if type(entry.status) == "string" and #entry.status > 0 then
 		description = if #description > 0 then description .. " · " .. entry.status else entry.status
@@ -97,15 +97,7 @@ local function rail_package(id: string, entry: Package): heiko.Piece
 			selected = entry.enabled,
 		}
 	)
-	return ui.style(ui.row({open, toggle}), {justify = "between", align = "center", spacing = "small"})
-end
-
-local function choice(name: string, selected: boolean, action: heiko.Action, key: string): heiko.Piece
-	return ui.style(ui.button(name, action, key), {
-		accessible_name = if selected then name .. ", preferred" else name,
-		selected = selected,
-		variant = "check",
-	})
+	return kit.between({open, toggle}, "small", "center")
 end
 
 local function row(id: string, item: Item, desktop_rail: boolean): heiko.Piece
@@ -119,7 +111,7 @@ local function row(id: string, item: Item, desktop_rail: boolean): heiko.Piece
 	elseif item.kind == "package" then
 		return if desktop_rail then rail_package(id, item) else compact_card(id, item)
 	else
-		return choice(
+		return kit.toggle(
 			item.candidate,
 			item.preferred,
 			kit.dispatch({ kind = "plugin_directory_choose_role", slot = item.slot, candidate = item.candidate }),
@@ -146,22 +138,22 @@ local function find_selected_package(directory: Directory): (string?, Package?)
 end
 
 local function rail_header(directory: Directory): heiko.Piece
-	local built_in_group = ui.style(ui.row({
+	local built_in_group = kit.action_row({
 		kit.body("Built in"),
 		kit.caption(tostring(directory.built_in_count)),
-	}), {spacing = "small", align = "center"})
+	})
 	local own_items: {heiko.Piece} = {kit.body("Your own")}
 	if directory.user_count > 0 then
 		table.insert(own_items, kit.caption(tostring(directory.user_count)))
 	end
-	local own_group = ui.style(ui.row(own_items), {spacing = "small", align = "center"})
-	return ui.style(ui.row({built_in_group, own_group}), {justify = "between", align = "center", spacing = "small"})
+	local own_group = kit.action_row(own_items)
+	return kit.between({built_in_group, own_group}, "small", "center")
 end
 
 local function right_pane_summary(directory: Directory): heiko.Piece
 	local selected_id, selected = find_selected_package(directory)
 	if selected_id == nil or selected == nil then
-		return kit.caption("Select a plugin to view its settings.")
+		return kit.empty_state("Select a plugin to view its settings.")
 	end
 
 	local header_lines: {heiko.Piece} = {
@@ -189,32 +181,28 @@ local function right_pane_summary(directory: Directory): heiko.Piece
 
 	local actions: {heiko.Piece} = {}
 	if selected.can_open then
-		table.insert(actions, ui.style(
-			ui.button(
-				"Open settings",
-				kit.dispatch({ kind = "plugin_directory_open", package = selected_id, revision = selected.revision }),
-				"detail-open"
-			),
-			{ variant = "primary" }
+		table.insert(actions, kit.button(
+			"Open settings",
+			kit.dispatch({ kind = "plugin_directory_open", package = selected_id, revision = selected.revision }),
+			"detail-open",
+			"primary"
 		))
 	end
 	if selected.can_toggle then
-		table.insert(actions, ui.style(
-			ui.button(
-				if selected.enabled then "Disable" else "Enable",
-				kit.dispatch({
-					kind = "plugin_directory_set_enabled",
-					package = selected_id,
-					enabled = not selected.enabled,
-					revision = selected.revision,
-				}),
-				"detail-toggle"
-			),
-			{ variant = "secondary" }
+		table.insert(actions, kit.button(
+			if selected.enabled then "Disable" else "Enable",
+			kit.dispatch({
+				kind = "plugin_directory_set_enabled",
+				package = selected_id,
+				enabled = not selected.enabled,
+				revision = selected.revision,
+			}),
+			"detail-toggle",
+			"secondary"
 		))
 	end
 	if #actions > 0 then
-		table.insert(card_lines, ui.style(ui.row(actions), {spacing = "small", align = "center"}))
+		table.insert(card_lines, kit.action_row(actions))
 	end
 
 	return ui.with_header(

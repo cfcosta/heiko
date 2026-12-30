@@ -69,13 +69,10 @@ local function render_addresses(view: PhonesManagementView, compact: boolean): h
 		else kit.caption("Starting listener…", "neutral")
 
 	local rows: { heiko.Piece } = {
-		ui.style(
-			ui.row({
-				ui.style(ui.text("Listen on"), { text = "heading", grow = true }),
-				status_piece,
-			}),
-			{ justify = "between", align = "center", spacing = "small" }
-		),
+		kit.between({
+			ui.style(ui.text("Listen on"), { text = "heading", grow = true }),
+			status_piece,
+		}, "small", "center"),
 	}
 	for _, addr in view.addresses do
 		local label_piece: heiko.Piece = if addr.active
@@ -113,11 +110,11 @@ local function render_paired(view: PhonesManagementView, compact: boolean): heik
 		table.insert(header_items, kit.mono(tostring(#view.paired)))
 	end
 	local items: { heiko.Piece } = {
-		ui.style(ui.row(header_items), { justify = "between", align = "center", spacing = "small" }),
+		kit.between(header_items, "small", "center"),
 	}
 
 	if #view.paired == 0 then
-		table.insert(items, kit.caption("No phones yet.", "neutral"))
+		table.insert(items, kit.empty_state("No phones yet."))
 		return kit.stack(items, "small")
 	end
 
@@ -126,13 +123,11 @@ local function render_paired(view: PhonesManagementView, compact: boolean): heik
 		local seen = if last_seen then "last seen " .. last_seen else "never connected"
 		local detail = string.format("Paired %s · %s", device.paired_at, seen)
 		local name_piece = ui.style(ui.text(device.name), { text = "body", grow = not compact })
-		local revoke_btn = ui.style(
-			ui.button(
-				"Revoke",
-				kit.dispatch({ kind = "phones_choose", id = device.id }),
-				"phones-revoke-" .. device.id
-			),
-			{ variant = "ghost" }
+		local revoke_btn = kit.button(
+			"Revoke",
+			kit.dispatch({ kind = "phones_choose", id = device.id }),
+			"phones-revoke-" .. device.id,
+			"ghost"
 		)
 		local detail_piece = kit.caption(detail, "neutral")
 		if compact then
@@ -145,7 +140,7 @@ local function render_paired(view: PhonesManagementView, compact: boolean): heik
 				items,
 				ui.style(
 					ui.stack({
-						ui.style(ui.row({ name_piece, revoke_btn }), { justify = "between", align = "center", spacing = "small" }),
+						kit.between({ name_piece, revoke_btn }, "small", "center"),
 						detail_piece,
 					}),
 					{ surface = "inset", spacing = "none" }

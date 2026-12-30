@@ -23,18 +23,17 @@ local function parse_tokens(raw: string): number
 	return tonumber(trimmed) or 0
 end
 
-local function context_meter(tokens: string): string
-	local count = parse_tokens(tokens)
-	if count <= 0 then
-		return "0/" .. tostring(METER_TICKS)
+local function parse_meter(meter: unknown): (number?, number?)
+	if type(meter) ~= "string" then
+		return nil, nil
 	end
-	local filled = math.floor((count / CONTEXT_WINDOW_TOKENS) * METER_TICKS + 0.5)
-	if filled < 1 then
-		filled = 1
-	elseif filled > METER_TICKS then
-		filled = METER_TICKS
+	local filled_str, total_str = string.match(meter, "^(%d+)/(%d+)$")
+	local filled = if filled_str ~= nil then tonumber(filled_str) else nil
+	local total = if total_str ~= nil then tonumber(total_str) else nil
+	if filled == nil or total == nil or total <= 0 then
+		return nil, nil
 	end
-	return tostring(filled) .. "/" .. tostring(METER_TICKS)
+	return filled, total
 end
 
 local function meta_row(label: string, value: heiko.Piece): heiko.Piece
@@ -106,19 +105,19 @@ local function detail_body(
 			table.insert(sections, kit.stack(repo_items, "small"))
 		end
 
-		local context_style: heiko.Style = { text = "body" }
-		if parse_tokens(details.tokens) > 0 then
-			context_style.meter = context_meter(details.tokens)
-		end
+		local token_count = parse_tokens(details.tokens)
+		local context_piece = if token_count > 0
+			then kit.bars(details.tokens .. " tokens", math.max(1 / METER_TICKS, token_count / CONTEXT_WINDOW_TOKENS), {
+				ticks = METER_TICKS,
+				text = "body",
+			})
+			else kit.body(details.tokens .. " tokens")
 		table.insert(
 			sections,
-			ui.style(
-				ui.stack({
-					kit.caption("Context"),
-					ui.style(ui.text(details.tokens .. " tokens"), context_style),
-				}),
-				{ spacing = "small" }
-			)
+			kit.stack({
+				kit.caption("Context"),
+				context_piece,
+			}, "small")
 		)
 
 		if details.limits ~= nil and #details.limits > 0 then
@@ -126,13 +125,18 @@ local function detail_body(
 				kit.caption("Limits"),
 			}
 			for _, limit in details.limits do
-				table.insert(
-					limit_items,
-					ui.style(ui.text(limit.label .. "  " .. limit.value), {
-						text = "caption",
-						meter = limit.meter,
-					})
-				)
+				local filled, total = parse_meter(limit.meter)
+				if filled ~= nil and total ~= nil then
+					table.insert(
+						limit_items,
+						kit.bars(limit.label, filled / total, {
+							ticks = total,
+							value = limit.value,
+						})
+					)
+				else
+					table.insert(limit_items, kit.caption(limit.label .. "  " .. limit.value))
+				end
 			end
 			table.insert(sections, kit.stack(limit_items, "small"))
 		end
@@ -199,37 +203,19 @@ local function render_panel(
 
 	local leading: heiko.Piece
 	if #insp.tabs > 0 then
-		local tab_buttons: { heiko.Piece } = {
-			ui.style(
-				ui.button(
-					"Details",
-					{ kind = "inspector_select", section = "details" },
-					"inspector-tab-details"
-				),
-				{ selected = insp.selected == "details", accessible_name = "Details", variant = "tab" }
-			),
+		local tab_items: { kit.TabItem } = {
+			{ id = "details", label = "Details", key = "inspector-tab-details" },
 		}
 		for _, tab in insp.tabs do
-			table.insert(
-				tab_buttons,
-				ui.style(
-					ui.button(
-						tab.title,
-						{ kind = "inspector_select", section = tab.id },
-						"inspector-tab-" .. tab.id
-					),
-					{ selected = insp.selected == tab.id, accessible_name = tab.title, variant = "tab" }
-				)
-			)
+			table.insert(tab_items, { id = tab.id, label = tab.title, key = "inspector-tab-" .. tab.id })
 		end
-		leading = kit.row(tab_buttons, "small")
+		leading = kit.tabs(tab_items, insp.selected, function(id: string)
+			return kit.dispatch({ kind = "inspector_select", section = id })
+		end)
 	else
 		leading = kit.heading("Details")
 	end
-	local header = ui.style(
-		ui.row({ leading, close_btn }),
-		{ justify = "between", align = "center", spacing = "small" }
-	)
+	local header = kit.between({ leading, close_btn }, "small", "center")
 
 	local body: heiko.Piece
 	if insp.selected == "details" then

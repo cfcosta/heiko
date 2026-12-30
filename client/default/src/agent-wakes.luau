@@ -28,51 +28,50 @@ local function render_trigger_row(row: heiko.AgentWakeTriggerRow): heiko.Piece
 	return kit.stack(lines, "none")
 end
 
-local function render_scheduled_controls(row: heiko.AgentWakeScheduledRow): { heiko.Piece }
+local function render_scheduled_controls(row: heiko.AgentWakeScheduledRow): heiko.Piece
 	local target = { agent = row.agent, schedule = row.id }
 	if row.status == "pending" then
-		return {
-			kit.caption("Cancelling...", "info"),
-		}
+		return kit.caption("Cancelling...", "info")
 	end
 
 	if row.status == "confirming" then
-		return {
-			ui.style(
-				ui.button("Confirm cancel", {
-					kind = "agent_timer",
-					target = target,
-					action = "confirm",
-				}, "agent-wake-confirm-" .. row.id),
-				{ tone = "bad" }
-			),
-			ui.button(
-				"Keep",
-				{ kind = "agent_timer", target = target, action = "keep" },
-				"agent-wake-keep-" .. row.id
-			),
-		}
+		return kit.confirm_row({
+			confirm_label = "Confirm cancel",
+			on_confirm = kit.dispatch({
+				kind = "agent_timer",
+				target = target,
+				action = "confirm",
+			}),
+			confirm_key = "agent-wake-confirm-" .. row.id,
+			confirm_variant = "danger",
+			cancel_label = "Keep",
+			on_cancel = kit.dispatch({
+				kind = "agent_timer",
+				target = target,
+				action = "keep",
+			}),
+			cancel_key = "agent-wake-keep-" .. row.id,
+		})
 	end
 
-	return {
-		ui.button("Cancel", {
+	return kit.button(
+		"Cancel",
+		kit.dispatch({
 			kind = "agent_timer",
 			target = target,
 			action = "request",
-		}, "agent-wake-cancel-" .. row.id),
-	}
+		}),
+		"agent-wake-cancel-" .. row.id
+	)
 end
 
 local function render_scheduled_row(row: heiko.AgentWakeScheduledRow, compact: boolean): heiko.Piece
 	local kind_label = if row.repeats then "repeats" else "once"
 	local details: { heiko.Piece } = {
-		ui.style(
-			ui.row({
-				kit.caption(kind_label, "info"),
-				ui.text(row.name),
-			}),
-			{ spacing = "small" }
-		),
+		kit.row({
+			kit.caption(kind_label, "info"),
+			ui.text(row.name),
+		}, "small"),
 		kit.caption(row.note, "neutral"),
 	}
 
@@ -81,20 +80,16 @@ local function render_scheduled_row(row: heiko.AgentWakeScheduledRow, compact: b
 	end
 	local controls = render_scheduled_controls(row)
 	if compact then
-		local items: { heiko.Piece } = {
+		return kit.stack({
 			kit.stack(details, "none"),
-			kit.row(controls, "small"),
-		}
-		return kit.stack(items, "small")
+			controls,
+		}, "small")
 	end
 
-	return ui.style(
-		ui.row({
-			kit.stack(details, "none"),
-			kit.row(controls, "small"),
-		}),
-		{ spacing = "normal" }
-	)
+	return kit.row({
+		kit.stack(details, "none"),
+		controls,
+	}, "normal")
 end
 
 local function render(data: heiko.AgentWakes, window: heiko.Window, _nav: heiko.Navigation): heiko.Piece
@@ -102,7 +97,7 @@ local function render(data: heiko.AgentWakes, window: heiko.Window, _nav: heiko.
 	local rows: { heiko.Piece } = {}
 
 	if #data.triggers == 0 and #data.scheduled == 0 then
-		table.insert(rows, kit.caption("Nothing yet.", "neutral"))
+		table.insert(rows, kit.empty_state("Nothing yet."))
 	else
 		for _, trigger in data.triggers do
 			table.insert(rows, render_trigger_row(trigger))

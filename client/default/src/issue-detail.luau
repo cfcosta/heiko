@@ -73,10 +73,7 @@ local function render(
 	local moves: issue_triage.View? = window.state.issue_triage
 	local triage = if moves then issue_triage.render(moves, children) else nil
 	local meta_items: { heiko.Piece } = {
-		ui.style(
-			ui.button("← Issues", kit.dispatch({ kind = "issue_detail_back" }), "issue-back-btn"),
-			{ variant = "ghost" }
-		),
+		kit.button("← Issues", kit.dispatch({ kind = "issue_detail_back" }), "issue-back-btn", "ghost"),
 		kit.caption(detail.target.id),
 	}
 	if kit.non_empty(detail.column) then
@@ -86,13 +83,11 @@ local function render(
 	if detail.can_edit then
 		table.insert(
 			action_items,
-			ui.style(
-				ui.button(
-					"Edit",
-					kit.dispatch({ kind = "issue_detail_open_edit", target = detail.target }),
-					"issue-edit"
-				),
-				{ variant = "secondary" }
+			kit.button(
+				"Edit",
+				kit.dispatch({ kind = "issue_detail_open_edit", target = detail.target }),
+				"issue-edit",
+				"secondary"
 			)
 		)
 	end
@@ -105,33 +100,27 @@ local function render(
 			else "Start run"
 		table.insert(
 			action_items,
-			ui.style(
-				ui.button(
-					launch_label,
-					kit.dispatch({ kind = "issue_detail_start_run", target = detail.target }),
-					"issue-start-run"
-				),
-				{ variant = "primary" }
+			kit.button(
+				launch_label,
+				kit.dispatch({ kind = "issue_detail_start_run", target = detail.target }),
+				"issue-start-run",
+				"primary"
 			)
 		)
 	end
 
 	local header_items: { heiko.Piece } = {}
 	if compact then
-		table.insert(header_items, ui.style(ui.row(meta_items), { spacing = "small", align = "center" }))
+		table.insert(header_items, kit.action_row(meta_items))
 		if #action_items > 0 then
-			table.insert(header_items, ui.style(ui.row(action_items), { spacing = "small", align = "center" }))
+			table.insert(header_items, kit.action_row(action_items))
 		end
 	else
-		local meta_row = ui.style(ui.row(meta_items), { spacing = "small", align = "center" })
+		local meta_row = kit.action_row(meta_items)
 		if #action_items > 0 then
-			local actions_row = ui.style(ui.row(action_items), { spacing = "small", align = "center" })
 			table.insert(
 				header_items,
-				ui.style(
-					ui.row({ meta_row, actions_row }),
-					{ spacing = "small", align = "center", justify = "between" }
-				)
+				kit.between({ meta_row, kit.action_row(action_items) }, "small", "center")
 			)
 		else
 			table.insert(header_items, meta_row)
@@ -166,7 +155,7 @@ local function render(
 	end
 
 	if not kit.non_empty(detail.description) then
-		table.insert(body_items, kit.caption("No description provided."))
+		table.insert(body_items, kit.empty_state("No description provided."))
 	else
 		table.insert(body_items, kit.body(detail.description))
 	end
@@ -195,23 +184,13 @@ local function render(
 				),
 				{ accessible_name = run.title, variant = "ghost" }
 			)
-			if compact then
-				table.insert(
-					run_items,
-					ui.style(
-						ui.row({ open, kit.caption(run.kind) }),
-						{ surface = "inset", spacing = "small", align = "center", justify = "between" }
-					)
+			table.insert(
+				run_items,
+				ui.style(
+					ui.row({ open, kit.caption(run.kind) }),
+					{ surface = "inset", spacing = "small", align = "center", justify = "between" }
 				)
-			else
-				table.insert(
-					run_items,
-					ui.style(
-						ui.row({ open, kit.caption(run.kind) }),
-						{ surface = "inset", spacing = "small", align = "center", justify = "between" }
-					)
-				)
-			end
+			)
 		end
 		table.insert(body_items, kit.stack(run_items, "small"))
 	end
@@ -256,25 +235,13 @@ local function render(
 		if kit.non_empty(detail.column) then
 			table.insert(
 				rail_items,
-				ui.style(
-					ui.row({
-						kit.caption("Column"),
-						ui.badge(detail.column, false),
-					}),
-					{ justify = "between", align = "center", spacing = "small" }
-				)
+				kit.between({ kit.caption("Column"), ui.badge(detail.column, false) }, "small", "center")
 			)
 		end
 		if kit.non_empty(detail.priority) then
 			table.insert(
 				rail_items,
-				ui.style(
-					ui.row({
-						kit.caption("Priority"),
-						ui.badge(detail.priority, false),
-					}),
-					{ justify = "between", align = "center", spacing = "small" }
-				)
+				kit.between({ kit.caption("Priority"), ui.badge(detail.priority, false) }, "small", "center")
 			)
 		end
 		if triage then

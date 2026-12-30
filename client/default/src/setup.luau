@@ -38,12 +38,9 @@ local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigat
 	local header_items = {kit.heading("Heiko")}
 	local cancel = kit.non_empty(setup_view.cancel)
 	if cancel then
-		table.insert(header_items, ui.style(
-			ui.button(cancel, kit.dispatch({ kind = "setup_cancel" }), "setup-cancel"),
-			{ variant = "ghost" }
-		))
+		table.insert(header_items, kit.button(cancel, kit.dispatch({ kind = "setup_cancel" }), "setup-cancel", "ghost"))
 	end
-	local header = ui.style(ui.row(header_items), { justify = "between", align = "center" })
+	local header = kit.between(header_items, "normal", "center")
 
 	if setup_ready then
 		return ui.with_header(header, ready.render(setup_ready, window.virtual_lists["setup-clones"]))
@@ -63,10 +60,7 @@ local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigat
 				}, "small"),
 				ui.style(
 					ui.row({
-						ui.style(
-							ui.button("Get started", kit.dispatch({kind = "setup_start"}), "get-started"),
-							{ variant = "primary" }
-						),
+						kit.button("Get started", kit.dispatch({kind = "setup_start"}), "get-started", "primary"),
 					}),
 					{ align = "center" }
 				),
@@ -123,21 +117,21 @@ local function render(window: heiko.Window, setup_view: View, nav: heiko.Navigat
 	end
 	local step_items: { heiko.Piece } = {}
 	if #provider_rows == 1 then
-		table.insert(step_items, ui.style(ui.row(provider_rows[1]), { spacing = "small", align = "center" }))
+		table.insert(step_items, kit.action_row(provider_rows[1]))
 	elseif #provider_rows > 1 then
 		local rows: { heiko.Piece } = {}
 		for _, row in provider_rows do
-			table.insert(rows, ui.style(ui.row(row), { spacing = "small", align = "center" }))
+			table.insert(rows, kit.action_row(row))
 		end
 		table.insert(step_items, kit.stack(rows, "small"))
 	end
-	table.insert(step_items, provider_body or ui.text("This setup step is unavailable."))
+	table.insert(step_items, provider_body or kit.empty_state("This setup step is unavailable."))
 	local skip_label = kit.non_empty(setup_view.skip)
 	local skip: heiko.Piece? = nil
 	if skip_label then
 		skip = ui.style(
 			ui.row({
-				ui.style(ui.button(skip_label, kit.dispatch({kind = "setup_skip"}), "setup-skip"), { variant = "ghost" }),
+				kit.button(skip_label, kit.dispatch({kind = "setup_skip"}), "setup-skip", "ghost"),
 			}),
 			{ align = "center" }
 		)

@@ -83,7 +83,7 @@ local function row(r: Server, offline: boolean): heiko.Piece
 	if #actions > 0 then
 		table.insert(items, kit.row(actions, "small"))
 	end
-	return ui.style(ui.stack(items), { surface = "card", spacing = "small" })
+	return kit.card(items, "small")
 end
 
 local function render(
@@ -100,14 +100,19 @@ local function render(
 		if not editor.offline then
 			table.insert(
 				items,
-				ui.button(
-					"Confirm removal",
-					{ kind = "mcp_editor_remove", request_token = removing.token },
-					"mcp-remove"
-				)
+				kit.confirm_row({
+					confirm_label = "Confirm removal",
+					on_confirm = kit.dispatch({ kind = "mcp_editor_remove", request_token = removing.token }),
+					confirm_key = "mcp-remove",
+					confirm_variant = "danger",
+					cancel_label = "Cancel",
+					on_cancel = kit.dispatch({ kind = "mcp_editor_cancel" }),
+					cancel_key = "mcp-cancel",
+				})
 			)
+		else
+			table.insert(items, kit.button("Cancel", kit.dispatch({ kind = "mcp_editor_cancel" }), "mcp-cancel"))
 		end
-		table.insert(items, ui.button("Cancel", { kind = "mcp_editor_cancel" }, "mcp-cancel"))
 		return kit.stack(items, "small")
 	end
 	if editor.mode == nil then
@@ -136,7 +141,7 @@ local function render(
 		end
 		local rows = editor.rows or {}
 		if #rows == 0 and #(editor.errors or {}) == 0 then
-			table.insert(items, kit.caption("No MCP servers configured. Add one to connect external tools."))
+			table.insert(items, kit.empty_state("No MCP servers configured. Add one to connect external tools."))
 		end
 		for _, r in rows do
 			table.insert(items, row(r, editor.offline))
@@ -175,19 +180,25 @@ local function render(
 	if phase.kind == "saving" then
 		table.insert(items, kit.caption("Saving…", "info"))
 	elseif phase.kind == "confirming" then
-		table.insert(
-			items,
-			ui.style(ui.text("Save this server in Heiko’s settings?"), { text = "caption", tone = "info" })
-		)
 		if not editor.offline and type(phase.token) == "string" and #phase.token > 0 then
-			table.insert(
-				actions,
-				ui.button("Confirm save", {
-					kind = "mcp_editor_confirm_save",
-					request_token = phase.token,
-				}, "mcp-editor-confirm-save")
+			return ui.with_footer(
+				kit.stack(items, "small"),
+				kit.confirm_row({
+					prompt = "Save this server in Heiko’s settings?",
+					prompt_tone = "info",
+					confirm_label = "Confirm save",
+					on_confirm = kit.dispatch({
+						kind = "mcp_editor_confirm_save",
+						request_token = phase.token,
+					}),
+					confirm_key = "mcp-editor-confirm-save",
+					cancel_label = "Cancel",
+					on_cancel = kit.dispatch({ kind = "mcp_editor_cancel" }),
+					cancel_key = "mcp-editor-cancel",
+				})
 			)
 		end
+		table.insert(items, kit.caption("Save this server in Heiko’s settings?", "info"))
 	elseif phase.kind == "rejected" then
 		table.insert(items, ui.style(ui.text(assert(phase.message)), { tone = "bad" }))
 		if not editor.offline then

@@ -93,7 +93,7 @@ local function render_recent_row(
 	if compact then
 		return kit.stack({ open_btn, meta }, "none")
 	end
-	return ui.style(ui.row({ open_btn, meta }), { justify = "between", align = "center", spacing = "normal" })
+	return kit.between({ open_btn, meta }, "normal", "center")
 end
 
 local function render_ready_issue_row(
@@ -115,7 +115,7 @@ local function render_ready_issue_row(
 	local left = ui.style(ui.row({ id_text, open_btn }), { spacing = "normal", align = "center", grow = true })
 	if type(issue.priority) == "string" and #issue.priority > 0 then
 		local pri = ui.badge(issue.priority, false)
-		return kit.action_row({ left, ui.style(ui.row({ pri }), { spacing = "small", align = "center" }) })
+		return kit.action_row({ left, kit.action_row({ pri }) })
 	end
 	return kit.action_row({ left })
 end
@@ -135,7 +135,7 @@ local function render(
 		table.insert(body_items, kit.display_title(view.headline, compact))
 		table.insert(body_items, children.composer)
 	else
-		table.insert(body_items, kit.caption("Waiting for the workspace…"))
+		table.insert(body_items, kit.empty_state("Waiting for the workspace…"))
 	end
 
 	if #view.launches > 0 then
@@ -146,10 +146,7 @@ local function render(
 			end
 			table.insert(launch_items, render_launch_row(launch, compact))
 		end
-		table.insert(
-			body_items,
-			ui.style(ui.stack(launch_items), { surface = "card", spacing = "small" })
-		)
+		table.insert(body_items, kit.card(launch_items, "small"))
 	end
 
 	local ready_issues = view.ready_issues
@@ -163,13 +160,10 @@ local function render(
 		end
 		table.insert(
 			body_items,
-			ui.style(
-				ui.stack({
-					kit.caption("Ready to pick up"),
-					ui.style(ui.stack(issue_rows), { surface = "card", spacing = "small" }),
-				}),
-				{ spacing = "small" }
-			)
+			kit.stack({
+				kit.caption("Ready to pick up"),
+				kit.card(issue_rows, "small"),
+			}, "small")
 		)
 	elseif #view.recent_runs > 0 then
 		local recent_rows: { heiko.Piece } = {}
@@ -181,13 +175,10 @@ local function render(
 		end
 		table.insert(
 			body_items,
-			ui.style(
-				ui.stack({
-					kit.caption("Recent runs"),
-					ui.style(ui.stack(recent_rows), { surface = "card", spacing = "small" }),
-				}),
-				{ spacing = "small" }
-			)
+			kit.stack({
+				kit.caption("Recent runs"),
+				kit.card(recent_rows, "small"),
+			}, "small")
 		)
 	end
 
@@ -202,7 +193,7 @@ local function render(
 		table.insert(top_parts, kit.caption("/"))
 	end
 	table.insert(top_parts, kit.body("New run"))
-	local header = ui.style(ui.row(top_parts), { align = "center", spacing = "small" })
+	local header = kit.action_row(top_parts)
 	return ui.with_header(header, body)
 end
 

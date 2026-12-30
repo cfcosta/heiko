@@ -42,9 +42,11 @@ local function render(repos: View, viewport: heiko.VirtualViewport?, compact: bo
 		viewport = viewport,
 		render_row = function(entry: Repository)
 			local items: { heiko.Piece } = {
-				ui.style(
-					ui.button(entry.name, kit.dispatch({ kind = "setup_repos_toggle", row = entry.id }), "pick"),
-					{ variant = "check", selected = entry.selected }
+				kit.toggle(
+					entry.name,
+					entry.selected,
+					kit.dispatch({ kind = "setup_repos_toggle", row = entry.id }),
+					"pick"
 				),
 			}
 			local details = if entry.available then entry.description else "Unavailable · previously selected"
@@ -60,7 +62,7 @@ local function render(repos: View, viewport: heiko.VirtualViewport?, compact: bo
 	local footer: { heiko.Piece } = {}
 	local more_label = kit.non_empty(repos.more)
 	if more_label then
-		table.insert(footer, ui.style(ui.button(more_label, kit.dispatch({ kind = "setup_repos_more" }), "more"), { variant = "secondary" }))
+		table.insert(footer, kit.button(more_label, kit.dispatch({ kind = "setup_repos_more" }), "more", "secondary"))
 	end
 	table.insert(footer, ui.style(ui.button(repos.submit, kit.dispatch({ kind = "setup_repos_submit" }), "clone"), { disabled = not repos.can_submit, variant = "primary" }))
 	if not repos.can_submit and repos.unavailable_selected > 0 then

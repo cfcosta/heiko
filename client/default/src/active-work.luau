@@ -40,35 +40,25 @@ local function render_row(row: Row, compact: boolean): heiko.Piece
 	elseif row.control.kind == "offline" then
 		control = kit.caption("Offline")
 	elseif row.control.kind == "live" then
-		control = ui.style(
-			ui.button(
-				"Stop",
-				kit.dispatch({ kind = "active_work_stop", run = row.run }),
-				"active-stop-" .. row.run
-			),
-			{ variant = "ghost" }
+		control = kit.button(
+			"Stop",
+			kit.dispatch({ kind = "active_work_stop", run = row.run }),
+			"active-stop-" .. row.run,
+			"ghost"
 		)
 	else
-		control = ui.style(
-			ui.button(
-				"Close",
-				kit.dispatch({ kind = "active_work_close", run = row.run }),
-				"active-close-" .. row.run
-			),
-			{ variant = "ghost" }
+		control = kit.button(
+			"Close",
+			kit.dispatch({ kind = "active_work_close", run = row.run }),
+			"active-close-" .. row.run,
+			"ghost"
 		)
 	end
 
 	if compact then
-		local top_row = ui.style(
-			ui.row({ open_btn, control }),
-			{ justify = "between", align = "center", spacing = "small" }
-		)
+		local top_row = kit.between({ open_btn, control }, "small", "center")
 		local meta: heiko.Piece = if unread
-			then ui.style(
-				ui.row({ context_text, kit.caption(unread, "warn") }),
-				{ justify = "between", align = "center", spacing = "small" }
-			)
+			then kit.between({ context_text, kit.caption(unread, "warn") }, "small", "center")
 			else context_text
 		return ui.style(
 			ui.stack({ top_row, meta }),
@@ -81,10 +71,7 @@ local function render_row(row: Row, compact: boolean): heiko.Piece
 		{ spacing = "none", grow = true }
 	)
 	local trailing: heiko.Piece = if unread
-		then ui.style(
-			ui.row({ kit.caption(unread, "warn"), control }),
-			{ spacing = "small", align = "center" }
-		)
+		then kit.action_row({ kit.caption(unread, "warn"), control })
 		else control
 	return ui.style(
 		ui.row({ left_col, trailing }),
@@ -110,7 +97,7 @@ local function render(
 	local header = kit.heading(active.title)
 
 	if #active.lanes == 0 then
-		return ui.with_header(header, ui.style(ui.text(active.empty_message), { tone = "neutral" }))
+		return ui.with_header(header, kit.empty_state(active.empty_message))
 	end
 
 	local body_items: { heiko.Piece } = {}

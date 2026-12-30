@@ -140,21 +140,21 @@ local function render_actions(row: Row): { heiko.Piece }
 	if row.allowance.extend then
 		table.insert(
 			actions,
-			ui.style(
-				ui.button(
-					"Allow as much again today",
-					{ kind = "agents_allow_more", agent = row.id, expected = row.allowance.extend },
-					"agent-allow-" .. row.id
-				),
-				{ variant = "primary" }
+			kit.button(
+				"Allow as much again today",
+				kit.dispatch({ kind = "agents_allow_more", agent = row.id, expected = row.allowance.extend }),
+				"agent-allow-" .. row.id,
+				"primary"
 			)
 		)
 	end
 	table.insert(
 		actions,
-		ui.style(
-			ui.button("Settings", { kind = "agents_overview_open_settings", id = row.id }, "agent-settings-" .. row.id),
-			{ variant = "ghost" }
+		kit.button(
+			"Settings",
+			kit.dispatch({ kind = "agents_overview_open_settings", id = row.id }),
+			"agent-settings-" .. row.id,
+			"ghost"
 		)
 	)
 	local label = if row.has_chat then "Open" else "Start chat"
@@ -169,16 +169,14 @@ local function render_actions(row: Row): { heiko.Piece }
 end
 
 local function render_allowance(row: Row): heiko.Piece
-	local style: heiko.Style = {
-		text = "caption",
+	local fraction = if row.allowance.total > 0 then row.allowance.lit / row.allowance.total else 0
+	return kit.bars(row.allowance.percent, fraction, {
+		ticks = math.max(1, row.allowance.total),
 		tone = if row.status == "at_cap" then "bad" else "neutral",
-		meter = string.format("%d/%d", row.allowance.lit, row.allowance.total),
-		grow = true,
-	}
-	return ui.style(ui.text(row.allowance.percent), style)
+	})
 end
 
-local function render_row(row: Row, compact: boolean): heiko.Piece
+local function build_agent_lines(row: Row): { heiko.Piece }
 	local agent_lines: { heiko.Piece } = {
 		ui.style(ui.text(row.name), { text = "body", mark = agent_mark(row.status) }),
 	}
@@ -190,56 +188,45 @@ local function render_row(row: Row, compact: boolean): heiko.Piece
 	if warning then
 		table.insert(agent_lines, kit.caption(warning, "warn"))
 	end
+	return agent_lines
+end
 
-	local purpose_text = if row.purpose ~= "" then row.purpose else "—"
+local function render_compact_row(row: Row): heiko.Piece
+	local agent_lines = build_agent_lines(row)
 	local last_text = kit.non_empty(row.last_line) or "Nothing yet"
 	local actions = render_actions(row)
 
-	if compact then
-		local items: { heiko.Piece } = {
-			kit.between({
-				kit.stack(agent_lines, "none"),
-				render_allowance(row),
-			}, "small", "center"),
-		}
-		if row.purpose ~= "" then
-			table.insert(items, kit.caption(row.purpose))
-		end
-		if #row.wakes > 0 then
-			-- In a row of its own: the wakes grow, and what grows in a
-			-- column has no width.
-			table.insert(items, kit.row({ render_wakes(row.wakes) }, "none"))
-		end
-		table.insert(items, kit.caption(last_text))
-		table.insert(items, ui.style(ui.row(actions), { spacing = "small", align = "center" }))
-		return ui.style(ui.stack(items), { surface = "inset", spacing = "small" })
-	end
-
-	return ui.style(
-		ui.row({
-			ui.style(ui.stack(agent_lines), { spacing = "none", grow = true }),
-			ui.style(ui.text(purpose_text), { text = "caption", grow = true }),
-			render_wakes(row.wakes),
-			ui.style(ui.text(last_text), { text = "caption", grow = true }),
+	local items: { heiko.Piece } = {
+		kit.between({
+			kit.stack(agent_lines, "none"),
 			render_allowance(row),
-			ui.style(ui.row(actions), { spacing = "small", align = "center" }),
-		}),
-		{ spacing = "normal", align = "center" }
-	)
+		}, "small", "center"),
+	}
+	if row.purpose ~= "" then
+		table.insert(items, kit.caption(row.purpose))
+	end
+	if #row.wakes > 0 then
+		-- In a row of its own: the wakes grow, and what grows in a
+		-- column has no width.
+		table.insert(items, kit.row({ render_wakes(row.wakes) }, "none"))
+	end
+	table.insert(items, kit.caption(last_text))
+	table.insert(items, kit.action_row(actions))
+	return ui.style(ui.stack(items), { surface = "inset", spacing = "small" })
 end
 
-local function table_head(): heiko.Piece
-	return ui.style(
-		ui.row({
-			ui.style(ui.text("Agent"), { text = "caption", grow = true }),
-			ui.style(ui.text("What it does"), { text = "caption", grow = true }),
-			ui.style(ui.text("Triggers"), { text = "caption", grow = true }),
-			ui.style(ui.text("Last"), { text = "caption", grow = true }),
-			ui.style(ui.text("Today"), { text = "caption", grow = true }),
-			kit.caption(""),
-		}),
-		{ surface = "table_head", spacing = "normal", align = "center" }
-	)
+local function render_desktop_row(row: Row): { string | heiko.Piece }
+	local agent_lines = build_agent_lines(row)
+	local purpose_text = if row.purpose ~= "" then row.purpose else "—"
+	local last_text = kit.non_empty(row.last_line) or "Nothing yet"
+	return {
+		kit.stack(agent_lines, "none"),
+		kit.caption(purpose_text),
+		render_wakes(row.wakes),
+		kit.caption(last_text),
+		render_allowance(row),
+		kit.action_row(render_actions(row)),
+	}
 end
 
 local function render(
@@ -260,27 +247,14 @@ local function render(
 	end
 	table.insert(
 		right_items,
-		ui.style(ui.button("New agent", { kind = "agents_overview_new_agent" }, "agents-new"), { variant = "primary" })
+		kit.button("New agent", kit.dispatch({ kind = "agents_overview_new_agent" }), "agents-new", "primary")
 	)
 
-	local header: heiko.Piece
-	if compact then
-		header = ui.style(
-			ui.stack({
-				kit.heading("Agents"),
-				ui.style(ui.row(right_items), { spacing = "small", align = "center" }),
-			}),
-			{ spacing = "small" }
-		)
-	else
-		header = ui.style(
-			ui.row({
-				kit.heading("Agents"),
-				ui.style(ui.row(right_items), { spacing = "normal", align = "center" }),
-			}),
-			{ justify = "between", align = "center", spacing = "normal" }
-		)
-	end
+	local header = kit.page_header({
+		title = "Agents",
+		actions = right_items,
+		compact = compact,
+	})
 
 	local sections: { heiko.Piece } = {}
 	if notices_piece then
@@ -294,15 +268,21 @@ local function render(
 			kit.body("Give your first agent a name and a role. Ask it to build an app, plan a routine or take on a task."),
 			kit.caption("Each agent has a private workspace. Agents can send each other messages and assign work through issues."),
 		}, { max_width = 560 }))
-	else
-		local table_rows: { heiko.Piece } = {}
-		if not compact then
-			table.insert(table_rows, table_head())
-		end
+	elseif compact then
+		local compact_rows: { heiko.Piece } = {}
 		for _, row in data.rows do
-			table.insert(table_rows, render_row(row, compact))
+			table.insert(compact_rows, render_compact_row(row))
 		end
-		table.insert(sections, kit.stack(table_rows, "small"))
+		table.insert(sections, kit.stack(compact_rows, "small"))
+	else
+		local table_rows: { { string | heiko.Piece } } = {}
+		for _, row in data.rows do
+			table.insert(table_rows, render_desktop_row(row))
+		end
+		table.insert(
+			sections,
+			kit.table({ "Agent", "What it does", "Triggers", "Last", "Today", "" }, table_rows)
+		)
 	end
 
 	return ui.with_header(header, kit.stack(sections, "normal"))

@@ -57,13 +57,11 @@ local function activity_cell(item: Card, layout: "card" | "list"): heiko.Piece?
 		return kit.row({ kit.caption("Waits on"), kit.mono(activity.dependency) }, "small", "center")
 	end
 
-	local start = ui.style(
-		ui.button(
-			if item.target.owner == "personal" then "Start a run" else "Ask agent",
-			kit.dispatch({ kind = "issues_board_start_run", target = item.target }),
-			"issue-start-run-" .. item.target.id
-		),
-		{ variant = "secondary" }
+	local start = kit.button(
+		if item.target.owner == "personal" then "Start a run" else "Ask agent",
+		kit.dispatch({ kind = "issues_board_start_run", target = item.target }),
+		"issue-start-run-" .. item.target.id,
+		"secondary"
 	)
 	return if layout == "card" then ui.style(ui.row({ start }), { justify = "end", align = "center" }) else start
 end
@@ -71,13 +69,10 @@ end
 local function issue_piece(item: Card): heiko.Piece
 	local id_text = kit.mono(item.target.id)
 	local top_row: heiko.Piece = if kit.non_empty(item.priority)
-		then ui.style(
-			ui.row({
-				id_text,
-				kit.row({ ui.badge(item.priority, false) }, "small", "center"),
-			}),
-			{ justify = "between", align = "center", spacing = "small" }
-		)
+		then kit.between({
+			id_text,
+			kit.action_row({ ui.badge(item.priority, false) }),
+		}, "small", "center")
 		else id_text
 
 	local card_items: { heiko.Piece } = {
@@ -90,7 +85,7 @@ local function issue_piece(item: Card): heiko.Piece
 		table.insert(card_items, activity)
 	end
 
-	return ui.style(ui.stack(card_items), { surface = "card", spacing = "small" })
+	return kit.card(card_items, "small")
 end
 
 local function issue_list_row(item: Card, compact: boolean): heiko.Piece
@@ -234,16 +229,12 @@ local function render(
 
 	local owner: { name: string, id: string } = window.state.owner
 
-	local view_buttons: { heiko.Piece } = {
-		ui.style(
-			ui.button("Board", kit.dispatch({ kind = "issues_board_mode", mode = "board" }), "issues-view-board"),
-			{ selected = board.mode == "board", variant = "tab" }
-		),
-		ui.style(
-			ui.button("List", kit.dispatch({ kind = "issues_board_mode", mode = "list" }), "issues-view-list"),
-			{ selected = board.mode == "list", variant = "tab" }
-		),
-	}
+	local view_tabs = kit.tabs({
+		{ id = "board", label = "Board", key = "issues-view-board" },
+		{ id = "list", label = "List", key = "issues-view-list" },
+	}, board.mode, function(id: string)
+		return kit.dispatch({ kind = "issues_board_mode", mode = id })
+	end)
 
 	local filter_buttons: { heiko.Piece } = {}
 	for _, filter in board.filters do
@@ -281,9 +272,8 @@ local function render(
 			table.insert(breadcrumb_items, kit.caption("/"))
 		end
 		table.insert(breadcrumb_items, kit.body("Issues"))
-		local breadcrumb_row = ui.style(ui.row(breadcrumb_items), { spacing = "small", align = "center" })
-		local tabs_row = ui.style(ui.row(view_buttons), { spacing = "small", align = "center" })
-		local left_row = ui.style(ui.row({ breadcrumb_row, tabs_row }), { spacing = "normal", align = "center" })
+		local breadcrumb_row = kit.action_row(breadcrumb_items)
+		local left_row = kit.row({ breadcrumb_row, view_tabs }, "normal", "center")
 
 		local right_items: { heiko.Piece } = {}
 		for _, btn in filter_buttons do
@@ -294,48 +284,36 @@ local function render(
 		end
 
 		if #right_items > 0 then
-			local right_row = ui.style(ui.row(right_items), { spacing = "small", align = "center" })
 			table.insert(
 				header_items,
-				ui.style(ui.row({ left_row, right_row }), { spacing = "normal", justify = "between", align = "center" })
+				kit.between({ left_row, kit.action_row(right_items) }, "normal", "center")
 			)
 		else
 			table.insert(header_items, left_row)
 		end
 	elseif compact then
-		local top_left = ui.style(ui.row(view_buttons), { spacing = "none", align = "center" })
 		if new_issue_btn ~= nil then
 			table.insert(
 				header_items,
-				ui.style(
-					ui.row({ top_left, new_issue_btn }),
-					{ spacing = "small", justify = "between", align = "center" }
-				)
+				kit.between({ view_tabs, new_issue_btn }, "small", "center")
 			)
 		else
-			table.insert(header_items, top_left)
+			table.insert(header_items, view_tabs)
 		end
 		if #filter_buttons > 0 then
-			table.insert(header_items, ui.style(ui.row(filter_buttons), { spacing = "small", align = "center" }))
+			table.insert(header_items, kit.action_row(filter_buttons))
 		end
 	else
-		local title_left: { heiko.Piece } = { kit.heading("Issues") }
-		table.insert(title_left, kit.caption(tostring(board.filtered_count)))
-		local title_left_row = ui.style(ui.row(title_left), { spacing = "small", align = "center" })
+		local title_left_row = kit.action_row({ kit.heading("Issues"), kit.caption(tostring(board.filtered_count)) })
 		if new_issue_btn ~= nil then
 			table.insert(
 				header_items,
-				ui.style(
-					ui.row({ title_left_row, new_issue_btn }),
-					{ spacing = "small", justify = "between", align = "center" }
-				)
+				kit.between({ title_left_row, new_issue_btn }, "small", "center")
 			)
 		else
 			table.insert(header_items, title_left_row)
 		end
-		for _, line in chunk_rows(view_buttons, buttons_per_row, "small") do
-			table.insert(header_items, line)
-		end
+		table.insert(header_items, view_tabs)
 		if #filter_buttons > 0 then
 			for _, line in chunk_rows(filter_buttons, buttons_per_row, "small") do
 				table.insert(header_items, line)
@@ -363,11 +341,11 @@ local function render(
 	local header = if #header_items == 1 then header_items[1] else kit.stack(header_items, "small")
 
 	if board.total_count == 0 then
-		return ui.with_header(header, ui.text("No issues in this workspace."))
+		return ui.with_header(header, kit.empty_state("No issues in this workspace."))
 	end
 
 	if board.filtered_count == 0 then
-		return ui.with_header(header, ui.text("No issues match the active filters."))
+		return ui.with_header(header, kit.empty_state("No issues match the active filters."))
 	end
 
 	if board.mode == "list" or #board.columns == 0 then
