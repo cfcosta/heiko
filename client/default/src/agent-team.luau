@@ -167,6 +167,14 @@ local function apps(window: heiko.Window, children: heiko.RootChildren, slot: "i
 end
 
 local function app_picker(view: View, links: heiko.Piece, overlays: { heiko.Overlay }): heiko.Piece
+    if view.apps and #view.apps == 1 and #view.apps[1].tabs > 0 then
+        return kit.button(
+            "Apps",
+            { kind = "agent_open_tab", token = view.apps[1].tabs[1].token },
+            "team-apps-open",
+            "secondary"
+        )
+    end
     local id = "team-apps"
     local close = kit.button("Close", kit.dispatch({ kind = "dismiss_overlay", id = id }), "team-apps-close", "ghost")
     table.insert(overlays, ui.overlay({

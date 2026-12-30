@@ -67,7 +67,7 @@ pub struct Search {
 }
 
 pub const MAX_OPEN_OVERLAYS: usize = 2;
-const MAX_DECLARED_OVERLAYS: usize = 8;
+const MAX_DECLARED_OVERLAYS: usize = 128;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

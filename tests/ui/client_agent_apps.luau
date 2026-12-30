@@ -484,9 +484,11 @@ t.screen("client_agent_apps a reminder and app links share the Inbox across a re
 	local open = "Open Address book · Contacts"
 	app:assert_text("Follow up with Orbit")
 	ui.assert_button_absent(app, open)
+	-- With only one app, Apps skips the listing sheet and opens the app directly.
 	ui.click_button(app, "Apps")
-	ui.only_hittable_button(app, open)
+	app:assert_text("Orbit")
 	app:desktop()
+	ui.click_button(app, "Inbox")
 	app:assert_layout_clean()
 	app:assert_text("Follow up with Orbit")
 	ui.assert_button_absent(app, "Apps")
@@ -846,9 +848,10 @@ for _, mode in { "desktop", "phone" } do
 		ui.assert_default_root(app)
 		app:assert_layout_clean()
 
-		-- Agent home replaces "All caught up" and "+ New run" with agent identity and actions.
+		-- Agent home replaces "All caught up" and "+ New run" with agent identity, empty apps card, and actions.
 		app:assert_text("Milo")
 		app:assert_text("Manage sales")
+		app:assert_text("No apps yet")
 		ui.assert_not_text(app, "All caught up")
 		ui.assert_not_text(app, "Runs waiting for your input and completed updates appear here.")
 		if mode == "desktop" then
@@ -909,4 +912,43 @@ t.screen("client_agent_apps agent home lists routines, status, and opens trigger
 	app:click("Atlas")
 	app:assert_text("What should Atlas do first?")
 	app:assert_layout_clean()
+end)
+
+t.screen("client_agent_apps renders many drawers with confirm buttons without exceeding overlay limit", function(app)
+	local cards = {}
+	for i = 1, 5 do
+		local name = "agent-" .. i
+		table.insert(cards, {
+			piece = "card",
+			children = {
+				{ piece = "heading", text = name },
+				{
+					piece = "drawer",
+					trigger = "Controls " .. i,
+					title = name,
+					kind = "ghost",
+					children = {
+						{ piece = "button", label = "Check in " .. i, action = "checkin", args = { agent = name }, kind = "primary", confirm = "Ask " .. name .. " for an update?" },
+						{ piece = "button", label = "Pause " .. i, action = "pause", args = { agent = name }, kind = "plain", confirm = "Pause " .. name .. "?" },
+					},
+				},
+			},
+		})
+	end
+	app:desktop()
+	app:open("client-inbox")
+	publish(app, "Mission Control", nil, "milo-chat", { piece = "stack", children = cards })
+	app:click("Milo")
+	ui.assert_default_root(app)
+	app:assert_layout_clean()
+	app:assert_text("agent-5")
+	ui.click_button(app, "Controls 5")
+	app:assert_text("Check in 5")
+	ui.click_button(app, "Check in 5")
+	app:assert_text("Ask agent-5 for an update?")
+	app:take_events()
+	local sent = send(app, "Confirm")
+	t.equal(sent.action.operation.submit_app.page, 1)
+	t.equal(sent.action.operation.submit_app.button, 9)
+	finish(app, sent)
 end)

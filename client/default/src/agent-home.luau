@@ -72,8 +72,32 @@ local function render(view: View, apps: heiko.Piece?, window: heiko.Window): hei
 	end
 	table.insert(sections, kit.stack(identity, "small"))
 
+	local suggest_disabled = view.pending == true or not view.can_suggest
 	if apps ~= nil then
 		table.insert(sections, apps)
+	else
+		local empty_items: { heiko.Piece } = {
+			kit.heading("No apps yet"),
+			kit.body(
+				"Ask "
+					.. view.name
+					.. " to build a workspace app — like a live dashboard, tracker, or control panel."
+			),
+		}
+		if team.width(window) > 0 then
+			table.insert(
+				empty_items,
+				ui.style(
+					ui.button(
+						"Build an app",
+						{ kind = "agent_suggest_app", token = view.token },
+						"agent-home-suggest-app"
+					),
+					{ variant = "primary", disabled = suggest_disabled }
+				)
+			)
+		end
+		table.insert(sections, kit.card(empty_items, "normal"))
 	end
 
 	local routines = view.routines
@@ -83,34 +107,18 @@ local function render(view: View, apps: heiko.Piece?, window: heiko.Window): hei
 	end
 
 	local actions: { heiko.Piece } = {}
-	if team.width(window) > 0 then
-		local suggest_disabled = view.pending == true or not view.can_suggest
-		if apps == nil then
-			table.insert(
-				actions,
-				ui.style(
-					ui.button(
-						"Build an app",
-						{ kind = "agent_suggest_app", token = view.token },
-						"agent-home-suggest-app"
-					),
-					{ variant = "secondary", disabled = suggest_disabled }
-				)
+	if team.width(window) > 0 and not has_routines then
+		table.insert(
+			actions,
+			ui.style(
+				ui.button(
+					"Set a routine",
+					{ kind = "agent_suggest_routine", token = view.token },
+					"agent-home-suggest-routine"
+				),
+				{ variant = "secondary", disabled = suggest_disabled }
 			)
-		end
-		if not has_routines then
-			table.insert(
-				actions,
-				ui.style(
-					ui.button(
-						"Set a routine",
-						{ kind = "agent_suggest_routine", token = view.token },
-						"agent-home-suggest-routine"
-					),
-					{ variant = "secondary", disabled = suggest_disabled }
-				)
-			)
-		end
+		)
 	end
 	table.insert(
 		actions,

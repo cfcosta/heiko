@@ -116,6 +116,12 @@ local function action(view: View, request: Request): heiko.Action
 	return { kind = "agent_app", token = view.token, action = request }
 end
 
+local MAX_APP_OVERLAYS = 120
+
+local function can_add_overlay(overlays: { heiko.Overlay }?): boolean
+	return overlays ~= nil and #overlays < MAX_APP_OVERLAYS
+end
+
 local function button_variant(kind: ButtonKind?): "primary" | "secondary" | "ghost"
 	if kind == "primary" then
 		return "primary"
@@ -445,7 +451,7 @@ local function render(
 		elseif node.piece == "choice" then
 			local current = (if view.choices then view.choices[node.id] else nil) or node.initial or ""
 			local is_multi = node.multi == true
-			local use_dropdown = node.style == "dropdown" and overlays ~= nil
+			local use_dropdown = node.style == "dropdown" and can_add_overlay(overlays)
 			if use_dropdown and overlays ~= nil then
 				local anchor_key = "app-choice-trigger-" .. node.id
 				local overlay_id = if is_multi
@@ -586,7 +592,7 @@ local function render(
 			for _, child in node.children do
 				table.insert(rendered_children, draw(child))
 			end
-			if overlays ~= nil then
+			if can_add_overlay(overlays) and overlays ~= nil then
 				local overlay_id = "app-drawer-" .. idx
 				local anchor_key = "app-drawer-trigger-" .. idx
 				local close_btn = kit.button(
@@ -851,7 +857,7 @@ local function render(
 				style.tone = "info"
 			end
 			local anchor_key = "app-button-" .. idx
-			if node.confirm and node.confirm ~= "" and overlays ~= nil then
+			if node.confirm and node.confirm ~= "" and can_add_overlay(overlays) and overlays ~= nil then
 				local overlay_id = "app-confirm-" .. idx .. "-" .. view.token
 				if not locked then
 					table.insert(overlays, ui.overlay({
