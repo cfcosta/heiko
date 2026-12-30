@@ -1112,18 +1112,11 @@ impl HeadlessWorkspace {
             .retain(|entry| owners.get(entry.owner).is_some());
         let screen = self.screen_owner();
         let owner = screen.unwrap_or(self.owner);
-        if (screen.is_none() || matches!(self.route, Route::NewRun))
+        if screen.is_none()
             && owner == OwnerId::Personal
             && !owners.agents.is_empty()
         {
-            let default = owners.default_owner();
-            self.owner = default;
-            if default != OwnerId::Personal
-                && matches!(self.route, Route::NewRun)
-            {
-                self.route = Route::inbox();
-                return self.entered();
-            }
+            self.owner = owners.default_owner();
             return Vec::new();
         }
         if owners.get(owner).is_some() {
@@ -2188,25 +2181,5 @@ mod plugin_ui_tests {
         assert_eq!(ws.owner, OwnerId::Personal);
         ws.apply(&HostUpdate::catalog(catalog), 3);
         assert_eq!(ws.owner, OwnerId::Personal);
-    }
-
-    #[test]
-    fn reconcile_owner_leaves_new_run_when_defaulting_to_ceo() {
-        let ceo = heiko_ui_plugin::agents::AgentId::allocate();
-        let catalog = crate::catalog::Catalog {
-            owners: Some(crate::catalog::OwnerCatalog::new([
-                (OwnerId::Personal, "Personal"),
-                (ceo.scope(), "ceo"),
-            ])),
-            ..crate::catalog::Catalog::default()
-        };
-
-        let mut ws = HeadlessWorkspace::new(replica(1));
-        ws.navigate(Route::NewRun);
-        assert_eq!(ws.route(), &Route::NewRun);
-
-        ws.apply(&HostUpdate::catalog(catalog), 1);
-        assert_eq!(ws.owner, ceo.scope());
-        assert_eq!(ws.route(), &Route::inbox());
     }
 }

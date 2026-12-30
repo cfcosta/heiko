@@ -133,8 +133,9 @@ local function render(inbox_view: Inbox, window: heiko.Window, nav: heiko.Naviga
 	if not inbox_view.loaded then
 		empty_body = kit.empty_state("Loading Inbox…")
 	elseif inbox_view.showing_done then
-		empty_body = ui.style(
-			kit.empty("No resolved items yet.", "Finished questions and completed runs appear here."),
+		empty_body = kit.empty(
+			"No resolved items yet.",
+			"Finished questions and completed runs appear here.",
 			{ align = "start", max_width = 480 }
 		)
 	else

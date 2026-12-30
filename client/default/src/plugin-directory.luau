@@ -115,7 +115,8 @@ local function row(id: string, item: Item, desktop_rail: boolean): heiko.Piece
 			item.candidate,
 			item.preferred,
 			kit.dispatch({ kind = "plugin_directory_choose_role", slot = item.slot, candidate = item.candidate }),
-			"choose-role"
+			"choose-role",
+			if item.preferred then item.candidate .. ", preferred" else item.candidate
 		)
 	end
 end

@@ -78,6 +78,7 @@ export type EmptyOptions = {
 	surface: Surface?,
 	align: Align?,
 	tone: Tone?,
+	max_width: number?,
 }
 
 export type AlertOptions = {
@@ -125,6 +126,7 @@ export type BarsOptions = {
 	value: string?,
 	tone: Tone?,
 	text: ("caption" | "body" | "mono")?,
+	grow: boolean?,
 }
 
 export type ChoiceOption = {
@@ -518,13 +520,16 @@ local function empty(title_text: string, detail: string?, opts: EmptyOptions?): 
 	local items: { heiko.Piece } = if detail_text ~= nil
 		then { body(title_text, tone), caption(detail_text, tone) }
 		else { caption(title_text, tone) }
-	if opts ~= nil and (opts.surface ~= nil or opts.align ~= nil) then
+	if opts ~= nil and (opts.surface ~= nil or opts.align ~= nil or opts.max_width ~= nil) then
 		local style: heiko.Style = {}
 		if opts.surface ~= nil then
 			style.surface = opts.surface
 		end
 		if opts.align ~= nil then
 			style.align = opts.align
+		end
+		if opts.max_width ~= nil then
+			style.max_width = opts.max_width
 		end
 		if #items > 1 then
 			style.spacing = "small"
@@ -702,14 +707,23 @@ local function bars(label: string, fraction: number, opts: BarsOptions?): heiko.
 	if opts ~= nil and opts.tone ~= nil then
 		style.tone = opts.tone
 	end
+	if opts ~= nil and opts.grow ~= nil then
+		style.grow = opts.grow
+	end
 	return ui.style(ui.text(display), style)
 end
 
-local function toggle(label: string, checked: boolean, on_toggle: heiko.Action, key: string?): heiko.Piece
+local function toggle(
+	label: string,
+	checked: boolean,
+	on_toggle: heiko.Action,
+	key: string?,
+	accessible_name: string?
+): heiko.Piece
 	return ui.style(ui.button(label, on_toggle, key), {
 		variant = "check",
 		selected = checked,
-		accessible_name = label,
+		accessible_name = accessible_name or label,
 	})
 end
 

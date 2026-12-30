@@ -28,34 +28,27 @@ type View = {
 	creation: Creation?,
 }
 
+local function render_choice(field: Field, choice: Choice): heiko.Piece
+	local caption = if choice.active then "✓ " .. choice.label else choice.label
+	return ui.style(
+		ui.button(
+			caption,
+			kit.dispatch({ kind = "agent_settings_select", choice_id = choice.id }),
+			"agent-settings-" .. field .. "-" .. choice.id
+		),
+		{ selected = choice.active, accessible_name = caption }
+	)
+end
+
 local function render_choices(row: Row): heiko.Piece
+	local buttons: { heiko.Piece } = {}
+	for _, choice in row.choices do
+		table.insert(buttons, render_choice(row.field, choice))
+	end
 	if row.field == "model" then
-		local buttons: { heiko.Piece } = {}
-		for _, item in row.choices do
-			table.insert(
-				buttons,
-				kit.toggle(
-					item.label,
-					item.active,
-					kit.dispatch({ kind = "agent_settings_select", choice_id = item.id }),
-					"agent-settings-" .. row.field .. "-" .. item.id
-				)
-			)
-		end
 		return kit.stack(buttons, "small")
 	end
-
-	local options: { kit.ChoiceOption | string } = {}
-	local selected = ""
-	for _, item in row.choices do
-		if item.active then
-			selected = item.id
-		end
-		table.insert(options, { id = item.id, label = item.label })
-	end
-	return kit.choice(nil, options, selected, function(id: string)
-		return kit.dispatch({ kind = "agent_settings_select", choice_id = id })
-	end, "agent-settings-" .. row.field)
+	return kit.row(buttons, "small")
 end
 
 local function render_row(row: Row): heiko.Piece
@@ -66,7 +59,7 @@ local function render_row(row: Row): heiko.Piece
 	}, "small")
 end
 
-local function permission(_name: string, key: string, toggle: Toggle, title: string, description: string): heiko.Piece
+local function permission(name: string, key: string, toggle: Toggle, title: string, description: string): heiko.Piece
 	local state = if toggle.active then "On" else "Off"
 	return kit.setting_row({
 		title = title,
@@ -75,7 +68,8 @@ local function permission(_name: string, key: string, toggle: Toggle, title: str
 			state,
 			toggle.active,
 			kit.dispatch({ kind = "agent_settings_select", choice_id = toggle.id }),
-			"agent-access-" .. key .. "-" .. toggle.id
+			"agent-access-" .. key .. "-" .. toggle.id,
+			name .. " · " .. title .. " · " .. state
 		),
 	})
 end

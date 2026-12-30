@@ -10,7 +10,6 @@ use heiko_ui_state::{pairing::PairStep, route::Route};
 use crate::{
     RuneShellState,
     ShellAction,
-    effect::ShellEffect,
     plugins::{
         choose_plugin_role,
         contributions_by,
@@ -41,11 +40,7 @@ fn has_active_work(
 }
 
 /// Handles Nav, Lists & Discovery commands.
-pub(super) fn apply(
-    state: &mut RuneShellState,
-    effects: &mut Vec<ShellEffect>,
-    event: NavDispatch,
-) {
+pub(super) fn apply(state: &mut RuneShellState, event: NavDispatch) {
     match event {
         NavDispatch::ActiveWorkOpen { run } => {
             if has_active_work(state, &run, None) {
@@ -77,13 +72,15 @@ pub(super) fn apply(
                 state.apply(ShellAction::Navigate(Route::Run(id)));
             }
         }
-        NavDispatch::SidebarOpen { row } => apply_sidebar(state, effects, &row),
+        NavDispatch::SidebarOpen { row } => apply_sidebar(state, &row),
         NavDispatch::PhoneNav { action } => apply_phone_nav(state, action),
         NavDispatch::PhoneTab { tab } => state.switch_workspace_tab(tab),
         NavDispatch::InboxTab { done } => {
             state.apply(ShellAction::SetInboxDone(done));
         }
-        NavDispatch::InboxNewRun => open_new_work(state, effects),
+        NavDispatch::InboxNewRun => {
+            state.apply(ShellAction::Navigate(Route::NewRun));
+        }
         NavDispatch::InboxSelect { row } => apply_inbox_row(state, &row, false),
         NavDispatch::InboxPreview { row } => apply_inbox_row(state, &row, true),
 
@@ -170,25 +167,11 @@ pub(super) fn apply(
     }
 }
 
-fn open_new_work(state: &mut RuneShellState, effects: &mut Vec<ShellEffect>) {
-    if let Some(key) = state.open_new_work() {
-        effects.push(ShellEffect::FocusWhenShown {
-            key: key.to_owned(),
-            select_all: false,
-        });
-    }
-}
-
-fn apply_sidebar(
-    state: &mut RuneShellState,
-    effects: &mut Vec<ShellEffect>,
-    row: &str,
-) {
+fn apply_sidebar(state: &mut RuneShellState, row: &str) {
     let Some(target) = destination(state, row) else {
         return;
     };
     match target {
-        SidebarTarget::Route(Route::NewRun) => open_new_work(state, effects),
         SidebarTarget::Route(route) => {
             state.apply(ShellAction::Navigate(route))
         }

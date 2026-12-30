@@ -173,6 +173,7 @@ local function render_allowance(row: Row): heiko.Piece
 	return kit.bars(row.allowance.percent, fraction, {
 		ticks = math.max(1, row.allowance.total),
 		tone = if row.status == "at_cap" then "bad" else "neutral",
+		grow = true,
 	})
 end
 
@@ -215,18 +216,35 @@ local function render_compact_row(row: Row): heiko.Piece
 	return ui.style(ui.stack(items), { surface = "inset", spacing = "small" })
 end
 
-local function render_desktop_row(row: Row): { string | heiko.Piece }
+local function render_desktop_row(row: Row): heiko.Piece
 	local agent_lines = build_agent_lines(row)
 	local purpose_text = if row.purpose ~= "" then row.purpose else "—"
 	local last_text = kit.non_empty(row.last_line) or "Nothing yet"
-	return {
-		kit.stack(agent_lines, "none"),
-		kit.caption(purpose_text),
-		render_wakes(row.wakes),
-		kit.caption(last_text),
-		render_allowance(row),
-		kit.action_row(render_actions(row)),
-	}
+	return ui.style(
+		ui.row({
+			ui.style(ui.stack(agent_lines), { spacing = "none", grow = true }),
+			ui.style(ui.text(purpose_text), { text = "caption", grow = true }),
+			render_wakes(row.wakes),
+			ui.style(ui.text(last_text), { text = "caption", grow = true }),
+			render_allowance(row),
+			kit.action_row(render_actions(row)),
+		}),
+		{ spacing = "normal", align = "center" }
+	)
+end
+
+local function table_head(): heiko.Piece
+	return ui.style(
+		ui.row({
+			ui.style(ui.text("Agent"), { text = "caption", grow = true }),
+			ui.style(ui.text("What it does"), { text = "caption", grow = true }),
+			ui.style(ui.text("Triggers"), { text = "caption", grow = true }),
+			ui.style(ui.text("Last"), { text = "caption", grow = true }),
+			ui.style(ui.text("Today"), { text = "caption", grow = true }),
+			kit.caption(""),
+		}),
+		{ surface = "table_head", spacing = "normal", align = "center" }
+	)
 end
 
 local function render(
@@ -275,14 +293,11 @@ local function render(
 		end
 		table.insert(sections, kit.stack(compact_rows, "small"))
 	else
-		local table_rows: { { string | heiko.Piece } } = {}
+		local table_rows: { heiko.Piece } = { table_head() }
 		for _, row in data.rows do
 			table.insert(table_rows, render_desktop_row(row))
 		end
-		table.insert(
-			sections,
-			kit.table({ "Agent", "What it does", "Triggers", "Last", "Today", "" }, table_rows)
-		)
+		table.insert(sections, kit.stack(table_rows, "small"))
 	end
 
 	return ui.with_header(header, kit.stack(sections, "normal"))
