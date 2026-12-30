@@ -232,7 +232,14 @@ local function wrap(
     local native_chat = children["native/team-chat-body"]
     local body: heiko.Piece
     if native_chat then
-        body = native_chat
+        body = ui.style(
+            {
+                piece = "stack",
+                key = "team-chat-" .. view.token,
+                children = { native_chat },
+            },
+            { spacing = "none", stick_bottom = true }
+        )
     else
         local lines: { heiko.Piece } = {}
         local recent = view.recent
@@ -251,7 +258,14 @@ local function wrap(
         if recent and recent.running then
             table.insert(lines, kit.caption(view.name .. " is working…", "info"))
         end
-        body = kit.stack(lines, "large")
+        body = ui.style(
+            {
+                piece = "stack",
+                key = "team-chat-" .. view.token,
+                children = lines,
+            },
+            { spacing = "large", stick_bottom = true }
+        )
     end
     local panel = ui.with_footer(ui.with_header(header, body), composer(view, children))
     return ui.split(panel, content, size, "right")

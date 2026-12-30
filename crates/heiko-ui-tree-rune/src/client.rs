@@ -37,7 +37,18 @@ use heiko_ui_kit_rune::{
     theme::Theme,
 };
 use heiko_ui_plugin::tree::{MAX_CHILDREN, Tone};
-use rune::{Cursor, El, Shape, Tx, canvas_with, col, el, row, spacer};
+use rune::{
+    Cursor,
+    El,
+    ScrollSpec,
+    Shape,
+    Tx,
+    canvas_with,
+    col,
+    el,
+    row,
+    spacer,
+};
 
 use crate::{
     prose::{draw_code_block, draw_markdown_prose},
@@ -240,6 +251,15 @@ fn is_structural_pane(node: &Node) -> bool {
     }
 }
 
+fn pane_stick_bottom(node: &Node) -> bool {
+    match node {
+        Node::Styled { style, content } => style
+            .stick_bottom
+            .unwrap_or_else(|| pane_stick_bottom(content)),
+        _ => false,
+    }
+}
+
 impl<S: 'static, T: Eq> Draw<'_, S, T> {
     pub fn render(&self, plan: &Plan) -> Result<Frame, String> {
         self.render_with_inputs(plan, &|_, _| None)
@@ -291,11 +311,18 @@ impl<S: 'static, T: Eq> Draw<'_, S, T> {
                 _ if self.compact => (4., 4.),
                 _ => (5., 4.),
             };
-            col()
-                .scroll(Default::default())
+            let mut scroller = col()
+                .scroll(ScrollSpec {
+                    stick_bottom: pane_stick_bottom(content),
+                })
                 .px(sp(x))
                 .py(sp(y))
-                .child(body.w_full().shrink_by(0.))
+                .child(body.w_full().shrink_by(0.));
+            if let Some(key) = content.key() {
+                scroller =
+                    scroller.key(format!("client-pane-scroll-{}", key.0));
+            }
+            scroller
         };
         Ok(pane.w_full().h(0.).min_h(0.).grow(1.))
     }
@@ -3210,5 +3237,238 @@ mod tests {
             "header caption must stay single-line, got height {}",
             header_caption.rect[3]
         );
+    }
+
+    struct ChatRailFixture {
+        registry: Registry<Target>,
+        mount: MountId,
+        bindings: BTreeMap<BindingRef, LocalControl>,
+        messages: Vec<String>,
+        stick_bottom: bool,
+    }
+
+    fn chat_rail_view(
+        state: &ChatRailFixture,
+        _: &mut Cx<ChatRailFixture>,
+    ) -> El {
+        let mount_token = MountToken(1);
+        let body = Node::Styled {
+            style: Style {
+                spacing: Some(Spacing::None),
+                stick_bottom: Some(state.stick_bottom),
+                ..Style::default()
+            },
+            content: Box::new(Node::Stack {
+                key: Some(NodeKey("team-chat-milo".into())),
+                children: vec![Node::Mount {
+                    key: NodeKey("native/team-chat-body".into()),
+                    token: mount_token,
+                }],
+            }),
+        };
+        let panel = Node::Footer {
+            footer: Box::new(Node::Text {
+                key: None,
+                text: "Composer".into(),
+            }),
+            content: Box::new(Node::Header {
+                header: Box::new(Node::Text {
+                    key: None,
+                    text: "Chat with Milo".into(),
+                }),
+                content: Box::new(body),
+            }),
+        };
+        let plan = Plan::new(
+            Node::Split {
+                width: 324,
+                side: SplitSide::Right,
+                rail: Box::new(panel),
+                content: Box::new(Node::Text {
+                    key: None,
+                    text: "Workspace".into(),
+                }),
+            },
+            Limits::default(),
+        )
+        .unwrap();
+        let messages = &state.messages;
+        Draw {
+            preserve_focus: None,
+            on_virtual_range: None,
+            virtual_scroll: None,
+            palette: &Palette::HEIKO,
+            registry: &state.registry,
+            mount: state.mount,
+            bindings: &state.bindings,
+            on_press: Rc::new(|_: &mut ChatRailFixture, _, _| {}),
+            child: &|token| {
+                (token == mount_token).then(|| {
+                    col()
+                        .key("team-chat-transcript")
+                        .w_full()
+                        .min_w(0.0)
+                        .gap(sp(2.0))
+                        .children(messages.iter().enumerate().map(
+                            |(i, msg)| {
+                                rune::text(msg.clone())
+                                    .key(format!("msg-{i}"))
+                                    .h(48.0)
+                                    .w_full()
+                            },
+                        ))
+                })
+            },
+            compact: false,
+            width: 1200.0,
+        }
+        .render(&plan)
+        .unwrap()
+        .view
+    }
+
+    #[test]
+    fn pane_body_stick_bottom_follows_new_messages_and_respects_scroll_up() {
+        let mut registry = Registry::default();
+        let mount = registry.mount(owner("chat-rail")).unwrap();
+        let scroll_key = "client-pane-scroll-team-chat-milo";
+        let initial: Vec<String> =
+            (0..15).map(|i| format!("Message {i}")).collect();
+        let mut runtime = Runtime::new(
+            ChatRailFixture {
+                registry,
+                mount,
+                bindings: BTreeMap::new(),
+                messages: initial,
+                stick_bottom: true,
+            },
+            chat_rail_view,
+            (1200.0, 400.0),
+            Env::new(true, 1.0),
+        );
+        heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+        runtime.frame(0.0);
+        assert_eq!(
+            runtime.scroll_pinned(scroll_key),
+            Some(true),
+            "chat rail should open pinned to the bottom"
+        );
+        assert_eq!(
+            runtime.scroll_at_bottom(scroll_key),
+            Some(true),
+            "chat rail should start at the bottom when overflowing"
+        );
+
+        // Appending new messages / streamed deltas keeps the rail at the bottom.
+        runtime.update(|state, _| {
+            state.messages.push("Streamed reply 1".into());
+            state.messages.push("Streamed reply 2".into());
+        });
+        runtime.frame(0.016);
+        assert_eq!(
+            runtime.scroll_pinned(scroll_key),
+            Some(true),
+            "appending messages while pinned must keep stick_bottom pinned"
+        );
+        assert_eq!(
+            runtime.scroll_at_bottom(scroll_key),
+            Some(true),
+            "appending messages while pinned must keep viewport at the bottom"
+        );
+
+        // Scrolling up detaches from the bottom and stays put on later arrivals.
+        let scroll_rect = runtime
+            .elements()
+            .iter()
+            .find(|el| el.key.as_deref() == Some(scroll_key))
+            .expect("chat rail scroll container")
+            .rect;
+        let cx = scroll_rect[0] + scroll_rect[2] * 0.5;
+        let cy = scroll_rect[1] + scroll_rect[3] * 0.5;
+        runtime.wheel_xy(cx, cy, 0.0, 120.0);
+        runtime.frame(0.016);
+        assert_eq!(
+            runtime.scroll_pinned(scroll_key),
+            Some(false),
+            "scrolling up must detach stick_bottom"
+        );
+        assert_eq!(
+            runtime.scroll_at_bottom(scroll_key),
+            Some(false),
+            "scrolling up must move away from the bottom"
+        );
+
+        runtime.update(|state, _| {
+            state.messages.push("Reply while reading history".into());
+        });
+        runtime.frame(0.016);
+        assert_eq!(
+            runtime.scroll_pinned(scroll_key),
+            Some(false),
+            "new messages must not re-pin while user is scrolled up"
+        );
+        assert_eq!(
+            runtime.scroll_at_bottom(scroll_key),
+            Some(false),
+            "new messages must not snap back to bottom while scrolled up"
+        );
+    }
+
+    #[hegel::test(test_cases = 24)]
+    fn pane_body_stick_bottom_property(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+
+        let stick_bottom = tc.draw(gs::booleans());
+        let initial_count =
+            tc.draw(gs::integers::<usize>().min_value(10).max_value(20));
+        let appends = tc.draw(
+            gs::vecs(gs::integers::<usize>().min_value(1).max_value(4))
+                .min_size(1)
+                .max_size(4),
+        );
+
+        let mut registry = Registry::default();
+        let mount = registry.mount(owner("chat-rail-prop")).unwrap();
+        let scroll_key = "client-pane-scroll-team-chat-milo";
+        let initial: Vec<String> =
+            (0..initial_count).map(|i| format!("Line {i}")).collect();
+        let mut runtime = Runtime::new(
+            ChatRailFixture {
+                registry,
+                mount,
+                bindings: BTreeMap::new(),
+                messages: initial,
+                stick_bottom,
+            },
+            chat_rail_view,
+            (1200.0, 360.0),
+            Env::new(true, 1.0),
+        );
+        heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+        runtime.frame(0.0);
+
+        if stick_bottom {
+            assert_eq!(runtime.scroll_pinned(scroll_key), Some(true));
+            assert_eq!(runtime.scroll_at_bottom(scroll_key), Some(true));
+        } else {
+            assert_eq!(runtime.scroll_pinned(scroll_key), Some(false));
+            assert_eq!(runtime.scroll_at_bottom(scroll_key), Some(false));
+        }
+
+        for batch in appends {
+            runtime.update(|state, _| {
+                let start = state.messages.len();
+                for offset in 0..batch {
+                    state.messages.push(format!("Appended {}", start + offset));
+                }
+            });
+            runtime.frame(0.016);
+            if stick_bottom {
+                assert_eq!(runtime.scroll_pinned(scroll_key), Some(true));
+                assert_eq!(runtime.scroll_at_bottom(scroll_key), Some(true));
+            } else {
+                assert_eq!(runtime.scroll_at_bottom(scroll_key), Some(false));
+            }
+        }
     }
 }

@@ -54,6 +54,7 @@ export type Style = {
 	grow: boolean?,
 	max_width: number?,
 	meter: string?,
+	stick_bottom: boolean?,
 }
 
 export type InputOptions = {

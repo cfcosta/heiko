@@ -41,6 +41,8 @@ pub struct Style {
     pub max_width: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub meter: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stick_bottom: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

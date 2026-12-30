@@ -128,14 +128,25 @@ local function render(page: Page, window: heiko.Window, nav: heiko.Navigation, c
 		end
 		if run_header ~= nil then
 			content = ui.style(
-				ui.stack({
-					run_header,
-					kit.stack(row_items, "normal"),
-				}),
-				{ spacing = "large", max_width = 760 }
+				{
+					piece = "stack",
+					key = "transcript-inline-" .. page.run,
+					children = {
+						run_header,
+						kit.stack(row_items, "normal"),
+					},
+				},
+				{ spacing = "large", max_width = 760, stick_bottom = page.follow_tail }
 			)
 		else
-			content = ui.style(ui.stack(row_items), { spacing = "normal", max_width = 760 })
+			content = ui.style(
+				{
+					piece = "stack",
+					key = "transcript-inline-" .. page.run,
+					children = row_items,
+				},
+				{ spacing = "normal", max_width = 760, stick_bottom = page.follow_tail }
+			)
 		end
 	else
 		local viewport: heiko.VirtualViewport? = window.virtual_lists[LIST_KEY]

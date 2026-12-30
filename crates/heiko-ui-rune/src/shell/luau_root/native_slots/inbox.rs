@@ -16,7 +16,7 @@ use heiko_ui_kit_rune::{
     },
 };
 use heiko_ui_state::view::{Item, ToolCard, ToolState};
-use rune::{El, ScrollSpec, col, el, row, text};
+use rune::{El, col, el, row, text};
 
 use crate::{
     RuneShellState,
@@ -174,22 +174,15 @@ impl InboxPreview {
                 } else {
                     frame.viewport.0 - 570.0
                 };
-                Some(
-                    col()
-                        .w_full()
-                        .grow(1.0)
-                        .min_h(0.0)
-                        .scroll(Default::default())
-                        .child(draw_scoped_plugin_node(
-                            state,
-                            origin,
-                            provider,
-                            mounted.key(),
-                            &item.detail,
-                            width.max(160.0),
-                            mounted,
-                        )),
-                )
+                Some(col().w_full().min_w(0.0).child(draw_scoped_plugin_node(
+                    state,
+                    origin,
+                    provider,
+                    mounted.key(),
+                    &item.detail,
+                    width.max(160.0),
+                    mounted,
+                )))
             }
         }
     }
@@ -316,18 +309,7 @@ impl InboxPreview {
                 },
             ))
         });
-        col()
-            .w_full()
-            .grow(1.0)
-            .min_w(0.0)
-            .min_h(0.0)
-            .items_center()
-            .px(sp(6.0))
-            .py(sp(5.0))
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(detail)
+        col().w_full().min_w(0.0).items_center().child(detail)
     }
 }
 

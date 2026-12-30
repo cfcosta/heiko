@@ -37,7 +37,17 @@ local function render_preview(
 			kit.caption(preview.caption),
 		}, "small")
 		else top_row
-	local body = children["native/inbox-preview-body"] or ui.text("")
+	local native_body = children["native/inbox-preview-body"]
+	local body: heiko.Piece = if native_body and preview.run
+		then ui.style(
+			{
+				piece = "stack",
+				key = "inbox-preview-" .. preview.run,
+				children = { native_body },
+			},
+			{ spacing = "none", stick_bottom = true }
+		)
+		else native_body or ui.text("")
 	local footer_items: {heiko.Piece} = {}
 	if #preview.answers > 0 then
 		local answer_buttons: {heiko.Piece} = {}

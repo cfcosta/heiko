@@ -776,6 +776,7 @@ impl Budget {
             ("grow", style.grow.is_none() || layout || text || button),
             ("max_width", style.max_width.is_none() || layout),
             ("meter", style.meter.is_none() || text),
+            ("stick_bottom", style.stick_bottom.is_none() || layout),
         ] {
             if !valid {
                 return Err(error(
@@ -1025,6 +1026,28 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(reused.path, "plan.children[1].children[0].token");
+    }
+
+    #[test]
+    fn stick_bottom_style_requires_layout() {
+        let on_stack = Node::Styled {
+            style: Style {
+                stick_bottom: Some(true),
+                ..Style::default()
+            },
+            content: Box::new(stack(vec![text("hello")])),
+        };
+        assert!(Plan::new(on_stack, Limits::default()).is_ok());
+
+        let on_text = Node::Styled {
+            style: Style {
+                stick_bottom: Some(true),
+                ..Style::default()
+            },
+            content: Box::new(text("hello")),
+        };
+        let err = Plan::new(on_text, Limits::default()).unwrap_err();
+        assert_eq!(err.path, "plan.style.stick_bottom");
     }
 
     #[hegel::test(test_cases = 64)]
