@@ -103,6 +103,10 @@ impl Installed {
         let mut fields: BTreeMap<_, _> = page
             .inputs()
             .map(|field| (field.id.as_str(), &field.initial))
+            .chain(
+                page.choices()
+                    .map(|choice| (choice.id.as_str(), &choice.initial)),
+            )
             .collect();
         for (id, value) in &submit.fields {
             *fields

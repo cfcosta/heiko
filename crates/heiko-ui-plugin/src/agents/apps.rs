@@ -144,6 +144,51 @@ pub enum Style {
     Ghost,
 }
 
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    #[default]
+    Neutral,
+    Info,
+    Good,
+    Warn,
+    Bad,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldKind {
+    #[default]
+    Text,
+    Number,
+    Date,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ChoiceStyle {
+    #[default]
+    Pills,
+    Dropdown,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ChartKind {
+    #[default]
+    Bar,
+    HorizontalBar,
+    Line,
+}
+
 /// Opaque app JSON stored under the collection, app and possibly a view
 /// tree. Leave room for those wrappers under the JSON reader's depth limit.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -178,6 +223,64 @@ impl AppValue {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetailRow {
+    pub label: Label,
+    pub value: Box<Piece>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoardColumn {
+    pub title: Label,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<Label>,
+    #[serde(default)]
+    pub items: Vec<Piece>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChartPoint {
+    pub label: Label,
+    pub value: f64,
+    #[serde(default)]
+    pub tone: Tone,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TimelineItem {
+    pub date: Label,
+    pub title: Label,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<Label>,
+    #[serde(default)]
+    pub tone: Tone,
+    #[serde(default)]
+    pub children: Vec<Piece>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChoiceField {
+    pub id: Label,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<Label>,
+    pub options: Vec<Label>,
+    #[serde(default)]
+    pub initial: FieldText,
+    #[serde(default)]
+    pub multi: bool,
+    #[serde(default)]
+    pub style: ChoiceStyle,
+    #[serde(default)]
+    pub keep: bool,
+}
+
 /// A closed subset of `heiko.ui`. In particular an app cannot draw
 /// links into other plugins, native slots, secret inputs or host actions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -195,20 +298,100 @@ pub enum Piece {
     Table {
         head: Vec<Label>,
         rows: Vec<Vec<Self>>,
+        #[serde(default)]
+        sortable: bool,
+        #[serde(default)]
+        searchable: bool,
     },
     Text {
         text: String,
     },
+    Prose {
+        markdown: String,
+    },
     Mono {
+        text: String,
+    },
+    Code {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lang: Option<Label>,
         text: String,
     },
     Heading {
         text: Label,
     },
+    Rule,
+    Empty {
+        text: String,
+    },
     Badge {
         text: String,
         #[serde(default)]
         hot: bool,
+    },
+    Progress {
+        value: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        #[serde(default)]
+        tone: Tone,
+    },
+    Alert {
+        #[serde(default)]
+        tone: Tone,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<Label>,
+        text: String,
+    },
+    Metric {
+        label: Label,
+        value: Label,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        delta: Option<Label>,
+        #[serde(default)]
+        tone: Tone,
+    },
+    Details {
+        rows: Vec<DetailRow>,
+    },
+    Board {
+        columns: Vec<BoardColumn>,
+    },
+    Disclosure {
+        title: Label,
+        #[serde(default)]
+        open: bool,
+        children: Vec<Self>,
+    },
+    Switch {
+        label: Label,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+        #[serde(default)]
+        on: bool,
+        action: Label,
+        #[serde(default)]
+        args: AppValue,
+    },
+    Choice(ChoiceField),
+    Chart {
+        #[serde(default)]
+        kind: ChartKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<Label>,
+        series: Vec<ChartPoint>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unit: Option<Label>,
+    },
+    Timeline {
+        items: Vec<TimelineItem>,
+    },
+    Drawer {
+        trigger: Label,
+        title: Label,
+        #[serde(default)]
+        kind: Style,
+        children: Vec<Self>,
     },
     Button {
         label: Label,
@@ -217,6 +400,8 @@ pub enum Piece {
         args: AppValue,
         #[serde(default)]
         kind: Style,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm: Option<Label>,
     },
     Csv {
         label: Label,
@@ -238,6 +423,12 @@ pub struct Field {
     pub multiline: bool,
     #[serde(default)]
     pub keep: bool,
+    #[serde(default)]
+    pub kind: FieldKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix: Option<Label>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suffix: Option<Label>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -288,21 +479,61 @@ impl TryFrom<Layout> for View {
                     return Err("App view is too large or nested too deeply");
                 }
                 remaining -= 1;
-                if let Piece::Table { head, rows } = piece
-                    && (!(1..=8).contains(&head.len())
-                        || rows.iter().any(|row| row.len() != head.len()))
-                {
-                    return Err(
-                        "Use 1 to 8 named columns with one cell per column",
-                    );
-                }
-                if let Piece::Input(Field { id, .. }) = piece {
-                    if !inputs.insert(id.as_str()) {
-                        return Err("Duplicate input on this page");
+                match piece {
+                    Piece::Table { head, rows, .. }
+                        if !(1..=8).contains(&head.len())
+                            || rows
+                                .iter()
+                                .any(|row| row.len() != head.len()) =>
+                    {
+                        return Err(
+                            "Use 1 to 8 named columns with one cell per column",
+                        );
                     }
-                    if inputs.len() > MAX_FIELDS {
-                        return Err("Use at most 12 inputs per page");
+                    Piece::Progress { value, .. } if *value > 100 => {
+                        return Err("Progress value must be between 0 and 100");
                     }
+                    Piece::Details { rows }
+                        if !(1..=24).contains(&rows.len()) =>
+                    {
+                        return Err("Details must have 1 to 24 rows");
+                    }
+                    Piece::Board { columns }
+                        if !(1..=6).contains(&columns.len()) =>
+                    {
+                        return Err("Board must have 1 to 6 columns");
+                    }
+                    Piece::Chart { series, .. }
+                        if !(1..=24).contains(&series.len())
+                            || series.iter().any(|p| !p.value.is_finite()) =>
+                    {
+                        return Err(
+                            "Chart must have 1 to 24 finite data points",
+                        );
+                    }
+                    Piece::Timeline { items } if items.len() > 40 => {
+                        return Err("Timeline may have at most 40 items");
+                    }
+                    Piece::Choice(ChoiceField { id, options, .. }) => {
+                        if !(1..=32).contains(&options.len()) {
+                            return Err("Choice must have 1 to 32 options");
+                        }
+                        if !inputs.insert(id.as_str()) {
+                            return Err("Duplicate input on this page");
+                        }
+                        if inputs.len() > MAX_FIELDS {
+                            return Err("Use at most 12 inputs per page");
+                        }
+                    }
+                    Piece::Input(Field { id, .. }) => {
+                        if !inputs.insert(id.as_str()) {
+                            return Err("Duplicate input on this page");
+                        }
+                        if inputs.len() > MAX_FIELDS {
+                            return Err("Use at most 12 inputs per page");
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
@@ -334,12 +565,31 @@ impl Page {
             match node {
                 Piece::Row { children }
                 | Piece::Stack { children }
-                | Piece::Card { children } => {
+                | Piece::Card { children }
+                | Piece::Disclosure { children, .. }
+                | Piece::Drawer { children, .. } => {
                     stack.extend(children.iter().rev().map(child))
                 }
                 Piece::Table { rows, .. } => {
                     stack.extend(rows.iter().flatten().rev().map(child))
                 }
+                Piece::Details { rows } => {
+                    stack.extend(rows.iter().rev().map(|r| child(&r.value)))
+                }
+                Piece::Board { columns } => stack.extend(
+                    columns
+                        .iter()
+                        .flat_map(|col| col.items.iter())
+                        .rev()
+                        .map(child),
+                ),
+                Piece::Timeline { items } => stack.extend(
+                    items
+                        .iter()
+                        .flat_map(|item| item.children.iter())
+                        .rev()
+                        .map(child),
+                ),
                 _ => (),
             }
             Some((depth, node))
@@ -349,6 +599,24 @@ impl Page {
     pub fn inputs(&self) -> impl Iterator<Item = &Field> {
         self.pieces().filter_map(|(_, piece)| match piece {
             Piece::Input(input) => Some(input),
+            _ => None,
+        })
+    }
+
+    pub fn choices(&self) -> impl Iterator<Item = &ChoiceField> {
+        self.pieces().filter_map(|(_, piece)| match piece {
+            Piece::Choice(choice) => Some(choice),
+            _ => None,
+        })
+    }
+
+    pub fn searchable_tables(&self) -> impl Iterator<Item = u16> + '_ {
+        let mut ordinal = 0u16;
+        self.pieces().filter_map(move |(_, piece)| match piece {
+            Piece::Table { searchable, .. } => {
+                ordinal = ordinal.saturating_add(1);
+                searchable.then_some(ordinal)
+            }
             _ => None,
         })
     }
@@ -364,7 +632,8 @@ impl Page {
 
     pub fn buttons(&self) -> impl Iterator<Item = (&str, &Value)> {
         self.pieces().filter_map(|(_, piece)| match piece {
-            Piece::Button { action, args, .. } => {
+            Piece::Button { action, args, .. }
+            | Piece::Switch { action, args, .. } => {
                 Some((action.as_str(), args.as_json()))
             }
             _ => None,
@@ -434,6 +703,11 @@ mod tests {
             layout(
                 json!([{"piece":"button","label":"x","action":"x","plugin":"outside"}]),
             ),
+            layout(json!([{"piece":"progress","value":101}])),
+            layout(json!([{"piece":"details","rows":[]}])),
+            layout(json!([{"piece":"board","columns":[]}])),
+            layout(json!([{"piece":"chart","series":[]}])),
+            layout(json!([{"piece":"choice","id":"stage","options":[]}])),
             json!({"title":"Empty","pages":[]}),
         ] {
             assert!(
@@ -441,5 +715,60 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn tier_1_2_3_crm_components_parse_and_preserve_action_order() {
+        let crm = layout(json!([
+            {"piece":"prose","markdown":"**Q4** pipeline overview"},
+            {"piece":"rule"},
+            {"piece":"alert","tone":"warn","title":"Follow-ups","text":"2 deals overdue"},
+            {"piece":"metric","label":"Pipeline","value":"$142k","delta":"+12%","tone":"good"},
+            {"piece":"progress","value":75,"label":"Quarter goal","tone":"info"},
+            {"piece":"code","lang":"sql","text":"SELECT count(*) FROM deals"},
+            {"piece":"empty","text":"No archived deals"},
+            {"piece":"details","rows":[
+                {"label":"Owner","value":{"piece":"text","text":"Milo"}},
+                {"label":"Stage","value":{"piece":"badge","text":"Qualified","hot":false}}
+            ]},
+            {"piece":"choice","id":"stage","label":"Stage","options":["Lead","Qualified","Won"],"initial":"Lead","style":"dropdown"},
+            {"piece":"input","id":"amount","kind":"number","prefix":"USD","placeholder":"10000"},
+            {"piece":"input","id":"due","kind":"date","placeholder":"2026-12-31"},
+            {"piece":"switch","label":"Auto-remind","detail":"Daily at 9am","on":true,"action":"toggle_remind","args":{"id":"1"}},
+            {"piece":"disclosure","title":"Notes","open":false,"children":[
+                {"piece":"button","label":"Delete","action":"delete","args":{"id":"1"},"kind":"ghost","confirm":"Delete this deal?"}
+            ]},
+            {"piece":"board","columns":[
+                {"title":"Lead","badge":"1","items":[
+                    {"piece":"card","children":[
+                        {"piece":"button","label":"Advance","action":"advance","args":{"id":"1"},"kind":"primary"}
+                    ]}
+                ]}
+            ]},
+            {"piece":"chart","kind":"bar","title":"By Stage","unit":"k","series":[
+                {"label":"Lead","value":40.0,"tone":"info"},
+                {"label":"Won","value":102.0,"tone":"good"}
+            ]},
+            {"piece":"timeline","items":[
+                {"date":"2026-12-20","title":"Discovery call","detail":"Budget confirmed","badge":"Done","tone":"good","children":[]}
+            ]},
+            {"piece":"drawer","trigger":"Inspect","title":"Deal details","kind":"plain","children":[
+                {"piece":"button","label":"Close won","action":"win","args":{"id":"1"},"kind":"primary"}
+            ]},
+            {"piece":"table","head":["Deal","Value"],"sortable":true,"searchable":true,"rows":[
+                [{"piece":"text","text":"Orbit"},{"piece":"mono","text":"$40k"}]
+            ]}
+        ]));
+        let view: View = serde_json::from_value(crm).unwrap();
+        let page = &view.pages()[0];
+        let buttons: Vec<&str> = page.buttons().map(|(a, _)| a).collect();
+        assert_eq!(buttons, ["toggle_remind", "delete", "advance", "win"]);
+        let inputs: Vec<&str> = page.inputs().map(|f| f.id.as_str()).collect();
+        assert_eq!(inputs, ["amount", "due"]);
+        let choices: Vec<&str> =
+            page.choices().map(|c| c.id.as_str()).collect();
+        assert_eq!(choices, ["stage"]);
+        let searchable: Vec<u16> = page.searchable_tables().collect();
+        assert_eq!(searchable, [1]);
     }
 }

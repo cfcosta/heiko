@@ -3,7 +3,10 @@
 
 mod session;
 
-use std::{collections::BTreeMap, num::NonZeroU16};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    num::NonZeroU16,
+};
 
 use heiko_ui_data::assets::Icon;
 use heiko_ui_plugin::{
@@ -80,12 +83,29 @@ pub(super) fn entries(agent: &Agent) -> Vec<NavEntry> {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Action {
-    Select { page: NonZeroU16 },
+    Select {
+        page: NonZeroU16,
+    },
     ReviewDraft,
     CloseDraft,
     DiscardDraft,
-    Press { button: NonZeroU16 },
-    Export { download: NonZeroU16 },
+    Press {
+        button: NonZeroU16,
+    },
+    Export {
+        download: NonZeroU16,
+    },
+    PickChoice {
+        id: String,
+        value: String,
+    },
+    ToggleDisclosure {
+        index: NonZeroU16,
+    },
+    SortTable {
+        table: NonZeroU16,
+        column: NonZeroU16,
+    },
     AskToRestore,
     Restore,
     Cancel,
@@ -202,6 +222,36 @@ impl<'a> Open<'a> {
         digest((&self.key, &self.page.title, &self.page.record))
     }
 
+    fn choice_key(&self, id: &str) -> String {
+        plugin_input_key(
+            NAME,
+            &digest((
+                "choice",
+                &self.key,
+                &self.page.title,
+                &self.page.record,
+                id,
+            )),
+            false,
+        )
+    }
+
+    fn table_search_key(&self, table: u16) -> String {
+        plugin_input_key(
+            NAME,
+            &digest(("table-search", &self.key, &self.page.title, table)),
+            false,
+        )
+    }
+
+    fn disclosures_key(&self) -> String {
+        digest(("disclosures", &self.key, &self.page.title))
+    }
+
+    fn sorts_key(&self) -> String {
+        digest(("table-sorts", &self.key, &self.page.title))
+    }
+
     // Keep only unsent edits outside the current editors. A refresh can
     // change one field's initial value without replacing the whole record.
     fn drafts(
@@ -292,6 +342,41 @@ impl<'a> Open<'a> {
                 .mount()
             })
             .collect();
+        let mut table_filters = BTreeMap::new();
+        for table in self.page.searchable_tables() {
+            let field_key = self.table_search_key(table);
+            let current = host
+                .plugin_input_draft(&field_key)
+                .unwrap_or_default()
+                .to_owned();
+            if !current.is_empty() {
+                table_filters.insert(table.to_string(), current);
+            }
+            slots.push(
+                InputSlot {
+                    field_key,
+                    dom_key: format!("app-table-search-{table}"),
+                    label: format!("Search table {table}"),
+                    placeholder: "Filter rows…".into(),
+                    kind: InputKind::Line(String::new()),
+                    on_change: None,
+                }
+                .mount(),
+            );
+        }
+        let mut choices = BTreeMap::new();
+        for choice in self.page.choices() {
+            let key = self.choice_key(choice.id.as_str());
+            let current = host
+                .plugin_input_draft(&key)
+                .unwrap_or_else(|| choice.initial.as_str())
+                .to_owned();
+            choices.insert(choice.id.as_str().to_owned(), current);
+        }
+        let disclosures: BTreeSet<u16> =
+            host.local_ui(NAME, &self.disclosures_key());
+        let table_sorts: BTreeMap<u16, (u16, bool)> =
+            host.local_ui(NAME, &self.sorts_key());
         let pages: Vec<_> =
             self.app.view.pages().iter().map(|p| &p.title).collect();
         let (forms, selected, full) = self.previous(host);
@@ -300,6 +385,24 @@ impl<'a> Open<'a> {
             "token": self.token(selected.map(|i| &forms[i])), "pages": pages, "selected": self.ordinal,
             "body": self.page.body, "can_restore": self.app.can_revert,
         });
+        if !choices.is_empty() {
+            view["choices"] = json!(choices);
+        }
+        if !disclosures.is_empty() {
+            view["disclosures"] = json!(disclosures);
+        }
+        if !table_sorts.is_empty() {
+            let mapped: BTreeMap<String, Value> = table_sorts
+                .into_iter()
+                .map(|(t, (col, desc))| {
+                    (t.to_string(), json!({"column": col, "desc": desc}))
+                })
+                .collect();
+            view["table_sorts"] = json!(mapped);
+        }
+        if !table_filters.is_empty() {
+            view["table_filters"] = json!(table_filters);
+        }
         if full {
             view["draft_limit"] = json!(MAX_DRAFTS);
         }
@@ -392,6 +495,27 @@ impl<'a> Open<'a> {
                     });
                     fields.insert(id.to_owned(), value);
                 }
+                for choice in self.page.choices() {
+                    let id = choice.id.as_str();
+                    let field = self.choice_key(id);
+                    let value = if let Some(text) =
+                        host.plugin_input_draft(&field)
+                    {
+                        let value = match FieldText::try_from(text.to_owned()) {
+                            Ok(value) => value,
+                            Err(error) => return Some(Event::Invalid(error)),
+                        };
+                        drafts.push(Draft {
+                            field,
+                            fingerprint: digest(&value),
+                            keep: choice.keep,
+                        });
+                        value
+                    } else {
+                        choice.initial.clone()
+                    };
+                    fields.insert(id.to_owned(), value);
+                }
                 Event::Press(
                     agent,
                     Submit {
@@ -472,6 +596,63 @@ impl ClientSurface for AppSurface {
                 _ => (),
             }
             return true;
+        }
+        match &action {
+            Action::PickChoice { id, value } => {
+                if let Some(choice) =
+                    open.page.choices().find(|c| c.id.as_str() == id)
+                    && choice.options.iter().any(|o| o.as_str() == value)
+                {
+                    let key = open.choice_key(id);
+                    let next = if choice.multi {
+                        let current = host
+                            .plugin_input_draft(&key)
+                            .unwrap_or_else(|| choice.initial.as_str());
+                        let mut picked: Vec<&str> = current
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        if let Some(pos) =
+                            picked.iter().position(|s| *s == value)
+                        {
+                            picked.remove(pos);
+                        } else {
+                            picked.push(value.as_str());
+                        }
+                        picked.join(", ")
+                    } else {
+                        value.clone()
+                    };
+                    host.set_plugin_input(key, next, false);
+                }
+                return true;
+            }
+            Action::ToggleDisclosure { index } => {
+                let key = open.disclosures_key();
+                let mut toggled: BTreeSet<u16> = host.local_ui(NAME, &key);
+                let n = index.get();
+                if !toggled.remove(&n) {
+                    toggled.insert(n);
+                }
+                host.save_local_ui(NAME, &key, &toggled);
+                return true;
+            }
+            Action::SortTable { table, column } => {
+                let key = open.sorts_key();
+                let mut sorts: BTreeMap<u16, (u16, bool)> =
+                    host.local_ui(NAME, &key);
+                let t = table.get();
+                let c = column.get();
+                let next = match sorts.get(&t).copied() {
+                    Some((prev_col, false)) if prev_col == c => (c, true),
+                    _ => (c, false),
+                };
+                sorts.insert(t, next);
+                host.save_local_ui(NAME, &key, &sorts);
+                return true;
+            }
+            _ => {}
         }
         if let Some(event) = open.event(action, host) {
             let effect =

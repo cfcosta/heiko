@@ -870,6 +870,10 @@ struct TabWire {
 struct BoardColumnWire {
     #[serde(default, deserialize_with = "lenient_opt")]
     title: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    badge: Option<ScalarText>,
+    #[serde(default, deserialize_with = "lenient_default")]
+    items: Vec<Value>,
     #[serde(default, deserialize_with = "lenient_default")]
     cards: Vec<OrIgnore<BoardCardWire>>,
 }
@@ -878,6 +882,40 @@ struct BoardColumnWire {
 struct BoardCardWire {
     #[serde(default, deserialize_with = "lenient_opt")]
     title: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+struct DetailRowWire {
+    #[serde(default, deserialize_with = "lenient_default")]
+    label: String,
+    #[serde(default)]
+    value: Value,
+}
+
+#[derive(Default, Deserialize)]
+struct ChartPointWire {
+    #[serde(default, deserialize_with = "lenient_default")]
+    label: String,
+    #[serde(default, deserialize_with = "lenient_default")]
+    value: f64,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    tone: Option<ToneWire>,
+}
+
+#[derive(Default, Deserialize)]
+struct TimelineItemWire {
+    #[serde(default, deserialize_with = "lenient_default")]
+    date: String,
+    #[serde(default, deserialize_with = "lenient_default")]
+    title: String,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    detail: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    badge: Option<String>,
+    #[serde(default, deserialize_with = "lenient_opt")]
+    tone: Option<ToneWire>,
+    #[serde(default, deserialize_with = "lenient_default")]
+    children: Vec<Value>,
 }
 
 #[derive(Default, Deserialize)]
@@ -1186,6 +1224,64 @@ enum PieceWire {
     Board {
         #[serde(default, deserialize_with = "lenient_default")]
         columns: Vec<OrIgnore<BoardColumnWire>>,
+    },
+    Progress {
+        #[serde(default, deserialize_with = "lenient_default")]
+        value: u64,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        label: Option<String>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        tone: Option<ToneWire>,
+    },
+    Alert {
+        #[serde(default, deserialize_with = "lenient_opt")]
+        tone: Option<ToneWire>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        title: Option<String>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        text: String,
+    },
+    Metric {
+        #[serde(default, deserialize_with = "lenient_default")]
+        label: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        value: String,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        delta: Option<String>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        tone: Option<ToneWire>,
+    },
+    Details {
+        #[serde(default, deserialize_with = "lenient_default")]
+        rows: Vec<OrIgnore<DetailRowWire>>,
+    },
+    Disclosure {
+        #[serde(default, deserialize_with = "lenient_default")]
+        title: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        open: bool,
+        #[serde(default, deserialize_with = "lenient_default")]
+        children: Vec<Value>,
+    },
+    Chart {
+        #[serde(default, deserialize_with = "lenient_opt")]
+        title: Option<String>,
+        #[serde(default, deserialize_with = "lenient_opt")]
+        unit: Option<String>,
+        #[serde(default, deserialize_with = "lenient_default")]
+        series: Vec<OrIgnore<ChartPointWire>>,
+    },
+    Timeline {
+        #[serde(default, deserialize_with = "lenient_default")]
+        items: Vec<OrIgnore<TimelineItemWire>>,
+    },
+    Drawer {
+        #[serde(default, deserialize_with = "lenient_default")]
+        trigger: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        title: String,
+        #[serde(default, deserialize_with = "lenient_default")]
+        children: Vec<Value>,
     },
     Bars {
         #[serde(default, deserialize_with = "present_lenient_u64")]
@@ -2147,25 +2243,448 @@ impl<'a> PieceLowerer<'a> {
                 }
             }
             PieceWire::Board { columns } => {
-                let mut children = Vec::new();
+                let mut cols = Vec::new();
                 for col in columns.into_iter().take(MAX_CHILDREN) {
                     let col = col.unwrap_or_default();
-                    if let Some(title) = col.title {
-                        children.push(styled_text(
-                            title,
-                            Some(TextHierarchy::Heading),
-                            None,
-                        ));
-                    }
-                    for card in col.cards.into_iter().take(MAX_CHILDREN) {
-                        if let Some(title) = card.unwrap_or_default().title {
-                            children.push(text_node(title));
+                    let mut col_children = Vec::new();
+                    let badge = col.badge.and_then(ScalarText::into_non_empty);
+                    match (col.title.filter(|t| !t.is_empty()), badge) {
+                        (Some(title), Some(badge)) => {
+                            col_children.push(PlanNode::Styled {
+                                style: Style {
+                                    align: Some(Alignment::Center),
+                                    spacing: Some(Spacing::Small),
+                                    ..Default::default()
+                                },
+                                content: Box::new(PlanNode::Row {
+                                    key: None,
+                                    children: vec![
+                                        styled_text(
+                                            title,
+                                            Some(TextHierarchy::Heading),
+                                            None,
+                                        ),
+                                        PlanNode::Badge {
+                                            key: None,
+                                            text: badge,
+                                            hot: false,
+                                        },
+                                    ],
+                                }),
+                            });
                         }
+                        (Some(title), None) => {
+                            col_children.push(styled_text(
+                                title,
+                                Some(TextHierarchy::Heading),
+                                None,
+                            ));
+                        }
+                        (None, Some(badge)) => {
+                            col_children.push(PlanNode::Badge {
+                                key: None,
+                                text: badge,
+                                hot: false,
+                            });
+                        }
+                        (None, None) => {}
+                    }
+                    if !col.items.is_empty() {
+                        col_children.extend(self.lower_list(&col.items, next));
+                    } else {
+                        for card in col.cards.into_iter().take(MAX_CHILDREN) {
+                            if let Some(title) = card.unwrap_or_default().title
+                            {
+                                col_children.push(text_node(title));
+                            }
+                        }
+                    }
+                    cols.push(PlanNode::Styled {
+                        style: Style {
+                            surface: Some(Surface::Panel),
+                            grow: Some(true),
+                            spacing: Some(Spacing::Small),
+                            ..Default::default()
+                        },
+                        content: Box::new(PlanNode::Stack {
+                            key: None,
+                            children: col_children,
+                        }),
+                    });
+                }
+                PlanNode::Styled {
+                    style: Style {
+                        align: Some(Alignment::Start),
+                        spacing: Some(Spacing::Normal),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Row {
+                        key: None,
+                        children: cols,
+                    }),
+                }
+            }
+            PieceWire::Progress { value, label, tone } => {
+                let value = value.min(100);
+                let tone = tone.map(Into::into);
+                let mut children = Vec::new();
+                if let Some(label) = label.filter(|s| !s.is_empty()) {
+                    children.push(styled_text(
+                        label,
+                        Some(TextHierarchy::Caption),
+                        None,
+                    ));
+                }
+                children.push(PlanNode::Styled {
+                    style: Style {
+                        text: Some(TextHierarchy::Caption),
+                        tone,
+                        meter: Some(format!("{value}/100")),
+                        grow: Some(true),
+                        ..Default::default()
+                    },
+                    content: Box::new(text_node(String::new())),
+                });
+                children.push(styled_text(
+                    format!("{value}%"),
+                    Some(TextHierarchy::Mono),
+                    tone,
+                ));
+                PlanNode::Styled {
+                    style: Style {
+                        align: Some(Alignment::Center),
+                        spacing: Some(Spacing::Small),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Row {
+                        key: None,
+                        children,
+                    }),
+                }
+            }
+            PieceWire::Alert { tone, title, text } => {
+                let tone = tone.map(Into::into);
+                let mut children = Vec::new();
+                if let Some(title) = title.filter(|s| !s.is_empty()) {
+                    children.push(styled_text(
+                        title,
+                        Some(TextHierarchy::Heading),
+                        tone,
+                    ));
+                }
+                if !text.is_empty() {
+                    children.push(styled_text(text, None, tone));
+                }
+                PlanNode::Styled {
+                    style: Style {
+                        surface: Some(Surface::Inset),
+                        spacing: Some(Spacing::Small),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Stack {
+                        key: None,
+                        children,
+                    }),
+                }
+            }
+            PieceWire::Metric {
+                label,
+                value,
+                delta,
+                tone,
+            } => {
+                let tone = tone.map(Into::into);
+                let mut children = Vec::new();
+                if !label.is_empty() {
+                    children.push(styled_text(
+                        label,
+                        Some(TextHierarchy::Caption),
+                        None,
+                    ));
+                }
+                children.push(styled_text(
+                    value,
+                    Some(TextHierarchy::Title),
+                    None,
+                ));
+                if let Some(delta) = delta.filter(|s| !s.is_empty()) {
+                    children.push(styled_text(
+                        delta,
+                        Some(TextHierarchy::Caption),
+                        tone,
+                    ));
+                }
+                PlanNode::Styled {
+                    style: Style {
+                        surface: Some(Surface::Card),
+                        spacing: Some(Spacing::Small),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Stack {
+                        key: None,
+                        children,
+                    }),
+                }
+            }
+            PieceWire::Details { rows } => {
+                let rows = rows
+                    .into_iter()
+                    .take(MAX_CHILDREN)
+                    .map(|entry| {
+                        let DetailRowWire { label, value } =
+                            entry.unwrap_or_default();
+                        let val_node = self.lower(&value, next);
+                        PlanNode::Styled {
+                            style: Style {
+                                align: Some(Alignment::Center),
+                                spacing: Some(Spacing::Normal),
+                                ..Default::default()
+                            },
+                            content: Box::new(PlanNode::Row {
+                                key: None,
+                                children: vec![
+                                    styled_text(
+                                        label,
+                                        Some(TextHierarchy::Caption),
+                                        None,
+                                    ),
+                                    val_node,
+                                ],
+                            }),
+                        }
+                    })
+                    .collect();
+                PlanNode::Stack {
+                    key: None,
+                    children: rows,
+                }
+            }
+            PieceWire::Disclosure {
+                title,
+                open,
+                children: body,
+            } => {
+                let mut children = Vec::new();
+                let chevron = if open { "down" } else { "chevron" };
+                let mut header = vec![PlanNode::Styled {
+                    style: Style {
+                        icon: Some(chevron.to_owned()),
+                        ..Default::default()
+                    },
+                    content: Box::new(text_node(String::new())),
+                }];
+                if !title.is_empty() {
+                    header.push(styled_text(
+                        title,
+                        Some(TextHierarchy::Heading),
+                        None,
+                    ));
+                }
+                children.push(PlanNode::Styled {
+                    style: Style {
+                        align: Some(Alignment::Center),
+                        spacing: Some(Spacing::Small),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Row {
+                        key: None,
+                        children: header,
+                    }),
+                });
+                if open {
+                    let body_nodes = self.lower_list(&body, next);
+                    if !body_nodes.is_empty() {
+                        children.push(PlanNode::Rule { key: None });
+                        children.extend(body_nodes);
                     }
                 }
                 PlanNode::Stack {
                     key: None,
                     children,
+                }
+            }
+            PieceWire::Chart {
+                title,
+                unit,
+                series,
+            } => {
+                let mut children = Vec::new();
+                if let Some(title) = title.filter(|s| !s.is_empty()) {
+                    children.push(styled_text(
+                        title,
+                        Some(TextHierarchy::Heading),
+                        None,
+                    ));
+                }
+                let points: Vec<ChartPointWire> = series
+                    .into_iter()
+                    .take(MAX_CHILDREN)
+                    .map(OrIgnore::unwrap_or_default)
+                    .collect();
+                let max_val = points
+                    .iter()
+                    .map(|p| {
+                        if p.value.is_finite() {
+                            p.value.abs()
+                        } else {
+                            0.0
+                        }
+                    })
+                    .fold(0.0_f64, f64::max);
+                let unit = unit.unwrap_or_default();
+                for point in points {
+                    let value = if point.value.is_finite() {
+                        point.value
+                    } else {
+                        0.0
+                    };
+                    let pct = if max_val > 0.0 {
+                        ((value.max(0.0) / max_val) * 100.0).round() as u64
+                    } else {
+                        0
+                    };
+                    let formatted = if value.fract() == 0.0 {
+                        format!("{}{unit}", value as i64)
+                    } else {
+                        format!("{value:.1}{unit}")
+                    };
+                    let tone = point.tone.map(Into::into);
+                    children.push(PlanNode::Styled {
+                        style: Style {
+                            align: Some(Alignment::Center),
+                            spacing: Some(Spacing::Small),
+                            ..Default::default()
+                        },
+                        content: Box::new(PlanNode::Row {
+                            key: None,
+                            children: vec![
+                                styled_text(
+                                    point.label,
+                                    Some(TextHierarchy::Caption),
+                                    None,
+                                ),
+                                PlanNode::Styled {
+                                    style: Style {
+                                        text: Some(TextHierarchy::Caption),
+                                        tone,
+                                        meter: Some(format!("{pct}/100")),
+                                        grow: Some(true),
+                                        ..Default::default()
+                                    },
+                                    content: Box::new(text_node(String::new())),
+                                },
+                                styled_text(
+                                    formatted,
+                                    Some(TextHierarchy::Mono),
+                                    None,
+                                ),
+                            ],
+                        }),
+                    });
+                }
+                PlanNode::Stack {
+                    key: None,
+                    children,
+                }
+            }
+            PieceWire::Timeline { items } => {
+                let rows = items
+                    .into_iter()
+                    .take(MAX_CHILDREN)
+                    .map(|entry| {
+                        let item = entry.unwrap_or_default();
+                        let tone = item.tone.map(Into::into);
+                        let mut entry_children = Vec::new();
+                        let mut header = Vec::new();
+                        if !item.date.is_empty() {
+                            header.push(styled_text(
+                                item.date,
+                                Some(TextHierarchy::Mono),
+                                None,
+                            ));
+                        }
+                        if !item.title.is_empty() {
+                            header.push(styled_text(
+                                item.title,
+                                Some(TextHierarchy::Heading),
+                                tone,
+                            ));
+                        }
+                        if let Some(badge) =
+                            item.badge.filter(|b| !b.is_empty())
+                        {
+                            header.push(PlanNode::Badge {
+                                key: None,
+                                text: badge,
+                                hot: false,
+                            });
+                        }
+                        if !header.is_empty() {
+                            entry_children.push(PlanNode::Styled {
+                                style: Style {
+                                    align: Some(Alignment::Center),
+                                    spacing: Some(Spacing::Small),
+                                    ..Default::default()
+                                },
+                                content: Box::new(PlanNode::Row {
+                                    key: None,
+                                    children: header,
+                                }),
+                            });
+                        }
+                        if let Some(detail) =
+                            item.detail.filter(|d| !d.is_empty())
+                        {
+                            entry_children.push(styled_text(
+                                detail,
+                                Some(TextHierarchy::Caption),
+                                None,
+                            ));
+                        }
+                        entry_children
+                            .extend(self.lower_list(&item.children, next));
+                        PlanNode::Stack {
+                            key: None,
+                            children: entry_children,
+                        }
+                    })
+                    .collect();
+                PlanNode::Stack {
+                    key: None,
+                    children: rows,
+                }
+            }
+            PieceWire::Drawer {
+                trigger,
+                title,
+                children: body,
+            } => {
+                let heading = if !title.is_empty() { title } else { trigger };
+                let mut children = Vec::new();
+                if !heading.is_empty() {
+                    children.push(styled_text(
+                        heading,
+                        Some(TextHierarchy::Heading),
+                        None,
+                    ));
+                }
+                let body_nodes = self.lower_list(&body, next);
+                if !body_nodes.is_empty() {
+                    if !children.is_empty() {
+                        children.push(PlanNode::Rule { key: None });
+                    }
+                    children.extend(body_nodes);
+                }
+                PlanNode::Styled {
+                    style: Style {
+                        surface: Some(Surface::Card),
+                        spacing: Some(Spacing::Small),
+                        ..Default::default()
+                    },
+                    content: Box::new(PlanNode::Stack {
+                        key: None,
+                        children,
+                    }),
                 }
             }
             PieceWire::Bars {
@@ -2949,6 +3468,193 @@ mod tests {
                 },
                 ..
             } if m == "0/20"
+        ));
+    }
+
+    #[test]
+    fn lower_tier_1_2_3_components_to_valid_plans() {
+        // Progress
+        let progress = Node::piece(&json!({
+            "piece": "progress",
+            "value": 75,
+            "label": "Quarter goal",
+            "tone": "info"
+        }));
+        let PlanNode::Styled { content, .. } = assert_valid_plan(&progress)
+        else {
+            panic!("expected styled row for progress");
+        };
+        let PlanNode::Row { children, .. } = content.as_ref() else {
+            panic!("expected Row for progress");
+        };
+        assert_eq!(children.len(), 3);
+        assert!(matches!(
+            &children[1],
+            PlanNode::Styled {
+                style: Style {
+                    meter: Some(m),
+                    tone: Some(GraphTone::Info),
+                    ..
+                },
+                ..
+            } if m == "75/100"
+        ));
+
+        // Alert
+        let alert = Node::piece(&json!({
+            "piece": "alert",
+            "tone": "warn",
+            "title": "Follow-ups",
+            "text": "2 deals overdue"
+        }));
+        assert!(matches!(
+            assert_valid_plan(&alert),
+            PlanNode::Styled {
+                style: Style {
+                    surface: Some(Surface::Inset),
+                    ..
+                },
+                content,
+            } if matches!(content.as_ref(), PlanNode::Stack { children, .. } if children.len() == 2)
+        ));
+
+        // Metric
+        let metric = Node::piece(&json!({
+            "piece": "metric",
+            "label": "Pipeline",
+            "value": "$142k",
+            "delta": "+12%",
+            "tone": "good"
+        }));
+        assert!(matches!(
+            assert_valid_plan(&metric),
+            PlanNode::Styled {
+                style: Style { surface: Some(Surface::Card), .. },
+                content,
+            } if matches!(content.as_ref(), PlanNode::Stack { children, .. } if children.len() == 3)
+        ));
+
+        // Details
+        let details = Node::piece(&json!({
+            "piece": "details",
+            "rows": [
+                { "label": "Owner", "value": { "piece": "text", "text": "Milo" } },
+                { "label": "Stage", "value": { "piece": "badge", "text": "Qualified", "hot": false } }
+            ]
+        }));
+        let PlanNode::Stack { children, .. } = assert_valid_plan(&details)
+        else {
+            panic!("expected Stack for details");
+        };
+        assert_eq!(children.len(), 2);
+
+        // Board with items + badge
+        let board = Node::piece(&json!({
+            "piece": "board",
+            "columns": [
+                {
+                    "title": "Lead",
+                    "badge": "1",
+                    "items": [
+                        { "piece": "card", "children": [{ "piece": "button", "label": "Advance", "action": "advance" }] }
+                    ]
+                },
+                {
+                    "title": "Won",
+                    "items": []
+                }
+            ]
+        }));
+        let (_, bindings) = board.plan_parts().expect("board plan");
+        assert_eq!(bindings.len(), 1);
+        let PlanNode::Styled { content, .. } = assert_valid_plan(&board) else {
+            panic!("expected styled row for board");
+        };
+        let PlanNode::Row { children, .. } = content.as_ref() else {
+            panic!("expected Row for board");
+        };
+        assert_eq!(children.len(), 2);
+
+        // Disclosure open vs closed
+        let closed = Node::piece(&json!({
+            "piece": "disclosure",
+            "title": "Notes",
+            "open": false,
+            "children": [{ "piece": "text", "text": "Hidden" }]
+        }));
+        let PlanNode::Stack { children, .. } = assert_valid_plan(&closed)
+        else {
+            panic!("expected Stack for closed disclosure");
+        };
+        assert_eq!(children.len(), 1);
+
+        let opened = Node::piece(&json!({
+            "piece": "disclosure",
+            "title": "Notes",
+            "open": true,
+            "children": [{ "piece": "text", "text": "Visible" }]
+        }));
+        let PlanNode::Stack { children, .. } = assert_valid_plan(&opened)
+        else {
+            panic!("expected Stack for open disclosure");
+        };
+        assert_eq!(children.len(), 3);
+        assert!(matches!(&children[1], PlanNode::Rule { .. }));
+
+        // Chart
+        let chart = Node::piece(&json!({
+            "piece": "chart",
+            "kind": "bar",
+            "title": "By Stage",
+            "unit": "k",
+            "series": [
+                { "label": "Lead", "value": 40.0, "tone": "info" },
+                { "label": "Won", "value": 100.0, "tone": "good" }
+            ]
+        }));
+        let PlanNode::Stack { children, .. } = assert_valid_plan(&chart) else {
+            panic!("expected Stack for chart");
+        };
+        assert_eq!(children.len(), 3);
+
+        // Timeline
+        let timeline = Node::piece(&json!({
+            "piece": "timeline",
+            "items": [
+                {
+                    "date": "2026-12-20",
+                    "title": "Discovery call",
+                    "detail": "Budget confirmed",
+                    "badge": "Done",
+                    "tone": "good",
+                    "children": [{ "piece": "text", "text": "Next step: proposal" }]
+                }
+            ]
+        }));
+        let PlanNode::Stack { children, .. } = assert_valid_plan(&timeline)
+        else {
+            panic!("expected Stack for timeline");
+        };
+        assert_eq!(children.len(), 1);
+
+        // Drawer preserves nested button binding
+        let drawer = Node::piece(&json!({
+            "piece": "drawer",
+            "trigger": "Inspect",
+            "title": "Deal details",
+            "kind": "plain",
+            "children": [
+                { "piece": "button", "label": "Close won", "action": "win" }
+            ]
+        }));
+        let (_, drawer_bindings) = drawer.plan_parts().expect("drawer plan");
+        assert_eq!(drawer_bindings.len(), 1);
+        assert!(matches!(
+            assert_valid_plan(&drawer),
+            PlanNode::Styled {
+                style: Style { surface: Some(Surface::Card), .. },
+                content,
+            } if matches!(content.as_ref(), PlanNode::Stack { children, .. } if children.len() == 3)
         ));
     }
 }

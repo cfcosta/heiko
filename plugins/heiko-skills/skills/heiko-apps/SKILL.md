@@ -48,6 +48,16 @@ Use `ui.input(id, { initial = value })` for an editable record. Untouched fields
 
 Keep secrets and private fields out of views and button arguments. An app has no ambient access to tools, accounts, files, or network services. Perform outside work as the agent using granted tools.
 
+## UI components
+
+Build each page body with `local ui = require("heiko").ui`. Tones are `neutral`, `info`, `good`, `warn`, and `bad`. Button kinds are `plain`, `primary`, and `ghost`.
+
+- **Layout and text:** `ui.stack(children)`, `ui.row(children)`, `ui.card(children)`, `ui.heading(text)`, `ui.text(text)`, `ui.mono(text)`, `ui.badge(text, hot?)`, `ui.prose(markdown)`, `ui.rule()`, `ui.empty(text)`, `ui.code(lang, text)`, `ui.progress(value, { label?, tone? })` (0–100), and `ui.alert(tone, text, title?)`.
+- **Data display:** `ui.metric(label, value, { delta?, tone? })`, `ui.details(rows)` (1–24 `{ label, value }` pairs where `value` is text or a piece), `ui.board(columns)` (1–6 `{ title, badge?, items }` Kanban columns), `ui.disclosure(title, children, open?)`, `ui.chart(kind, series, { title?, unit? })` (`kind`: `bar`, `horizontal_bar`, or `line`; 1–24 finite `{ label, value, tone? }` points), `ui.timeline(items)` (up to 40 `{ date, title, detail?, badge?, tone?, children? }` entries), `ui.drawer(trigger, title, children, kind?)`, and `ui.table(columns, rows, { sortable?, searchable? })` (1–8 columns).
+- **Inputs and actions:** `ui.input(id, { placeholder?, initial?, multiline?, keep?, kind?, prefix?, suffix? })`, `ui.number(id, opts?)` (supports `prefix`/`suffix`), `ui.date(id, opts?)` (`YYYY-MM-DD`), `ui.choice(id, options, { label?, initial?, multi?, keep? })` (1–32 pill options), `ui.select(id, options, { label?, initial?, multi?, keep? })` (1–32 dropdown options), `ui.switch(label, detail?, on, action, args)`, and `ui.button(label, action, args, kind?, { confirm? })` (`confirm` asks before submitting).
+
+Inputs and choices share unique ids and the 12-field limit per page. Both `ui.button` and `ui.switch` count in reading order for `app_press`, including inside tables, boards, timelines, disclosures, and drawers. Keep views within 1–12 pages, 512 pieces, 12 nesting levels, and 32 KiB.
+
 ## Offer an export
 
 Use `ui.csv("Export CSV", "contacts")` for a download. Implement `export(data, action, args, ctx)` to return `{columns = {"Name", "Amount"}, rows = {{"Lea", 180}}}`. Use up to 64 columns, 10,000 rows and 512 KiB. Each row needs one text, numeric or boolean value per column. Use an empty string for an absent value.

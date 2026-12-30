@@ -6,7 +6,7 @@ local agent_panel = require("./agent-panel")
 local layout = {}
 
 -- A plugin can disappear while its page is still open.
-local function main(window: heiko.Window, navigation: heiko.Navigation, children: heiko.RootChildren): heiko.Piece
+local function main(window: heiko.Window, navigation: heiko.Navigation, children: heiko.RootChildren, overlays: { heiko.Overlay }): heiko.Piece
 	local state = window.state
 	local agents: agent_panel.Page? = state.agents
 	local function unavailable(): heiko.Piece
@@ -73,7 +73,7 @@ local function main(window: heiko.Window, navigation: heiko.Navigation, children
 		return require("./agents-overview").render(agents.overview, window, navigation, children, notices)
 	elseif state.agent_app then
 		if not kit.enabled(window, "heiko-agents") then return unavailable() end
-		return require("./agent-app").render(state.agent_app, window, navigation, children)
+		return require("./agent-app").render(state.agent_app, window, navigation, children, overlays)
 	elseif state.agent_settings then
 		if not kit.enabled(window, "heiko-agents") then return unavailable() end
 		return require("./agent-settings").render(state.agent_settings, window, navigation, children)
@@ -116,8 +116,8 @@ function layout.render(window: heiko.Window, navigation: heiko.Navigation, _body
 	if state.setup then
 		return require("./setup").render(window, state.setup, navigation, children)
 	end
-	local content = main(window, navigation, children)
 	local overlays: { heiko.Overlay } = {}
+	local content = main(window, navigation, children, overlays)
 	if state.agent_team then
 		content = require("./agent-team").wrap(state.agent_team, content, window, children, overlays)
 	end

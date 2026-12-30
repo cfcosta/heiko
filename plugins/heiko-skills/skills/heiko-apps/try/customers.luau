@@ -10,7 +10,7 @@ assert(#app.view.pages == 3)
 local function press(page, label, fields)
 	local index = 0
 	local function find(node)
-		if node.piece == "button" then
+		if node.piece == "button" or node.piece == "switch" then
 			index += 1
 			if node.label == label then return index end
 		elseif node.piece == "table" then
@@ -19,6 +19,25 @@ local function press(page, label, fields)
 					local match = find(cell)
 					if match then return match end
 				end
+			end
+		elseif node.piece == "board" then
+			for _, col in node.columns do
+				for _, item in col.items do
+					local match = find(item)
+					if match then return match end
+				end
+			end
+		elseif node.piece == "timeline" then
+			for _, item in node.items do
+				for _, child in item.children or {} do
+					local match = find(child)
+					if match then return match end
+				end
+			end
+		elseif node.piece == "details" then
+			for _, row in node.rows do
+				local match = find(row.value)
+				if match then return match end
 			end
 		elseif node.children then
 			for _, child in node.children do

@@ -59,12 +59,17 @@ function customers.save(data, fields)
 	local value = amount(fields.value)
 	local followUp = date(fields.date)
 	local note = trim(fields.note)
+	local stage = if fields.stage and fields.stage ~= "" then trim(fields.stage) else nil
+	if stage and not table.find(customers.stages, stage) then
+		error("Choose a valid pipeline stage", 0)
+	end
 	local record = if id then customers.find(data, id) else { id = data.nextId, stage = customers.stages[1] }
 	record.company = name
 	record.contact = contact
 	record.value = value
 	record.date = followUp
 	record.note = note
+	if stage then record.stage = stage end
 	if not id then
 		data.nextId += 1
 		table.insert(data.records, 1, record)
@@ -119,20 +124,46 @@ function customers.editor(data)
 		})
 	end
 	local actions = { ui.button("Save customer", "save", {}, "primary"), cancel }
-	if record then table.insert(actions, ui.button("Remove…", "confirm", {}, "ghost")) end
-	return ui.card({
-		ui.heading(if record then record.company else "New customer"),
-		ui.row({
-			field("company", "Company", record and record.company, "Company name"),
-			field("contact", "Contact", record and record.contact, "Name or email"),
+	if record then
+		table.insert(actions, ui.button("Remove", "remove", {}, "ghost", {
+			confirm = "Remove " .. record.company .. " and its follow-up?",
+		}))
+	end
+	local body = { ui.heading(if record then record.company else "New customer") }
+	if record then
+		table.insert(body, ui.details({
+			{ label = "Record", value = ui.mono("#" .. tostring(record.id)) },
+			{ label = "Stage", value = ui.badge(record.stage) },
+		}))
+	end
+	table.insert(body, ui.row({
+		field("company", "Company", record and record.company, "Company name"),
+		field("contact", "Contact", record and record.contact, "Name or email"),
+	}))
+	table.insert(body, ui.select("stage", customers.stages, {
+		label = "Stage",
+		initial = if record then record.stage else customers.stages[1],
+	}))
+	table.insert(body, ui.row({
+		ui.stack({
+			ui.text("Deal value (USD)"),
+			ui.number("value", {
+				prefix = "$",
+				initial = if record then string.format("%.2f", record.value / 100) else "",
+				placeholder = "0.00",
+			}),
 		}),
-		ui.row({
-			field("value", "Deal value (USD)", record and string.format("%.2f", record.value / 100), "0.00"),
-			field("date", "Follow up on", record and record.date, "YYYY-MM-DD"),
+		ui.stack({
+			ui.text("Follow up on"),
+			ui.date("date", {
+				initial = if record then record.date else "",
+				placeholder = "YYYY-MM-DD",
+			}),
 		}),
-		field("note", "Notes", record and record.note, "Next steps or requests", true),
-		ui.row(actions),
-	})
+	}))
+	table.insert(body, field("note", "Notes", record and record.note, "Next steps or requests", true))
+	table.insert(body, ui.row(actions))
+	return ui.card(body)
 end
 
 function customers.open(record, page)
@@ -151,7 +182,7 @@ function customers.slice(data, key, records, size)
 	return rows, if #controls > 0 then ui.row(controls) else nil
 end
 
-function customers.list(data, records, today, total)
+function customers.list(data, records, today, total, pipeline, due)
 	local actions = {}
 	local filtered = data.stage ~= nil or data.query ~= ""
 	if #records > 0 then
@@ -167,8 +198,21 @@ function customers.list(data, records, today, total)
 	local detail = if filtered then #records .. " matching" else customers.money(total) .. " open"
 	local items = { ui.row({ ui.heading(summary), ui.badge(detail), ui.row(actions) }) }
 	if #data.records == 0 then
-		table.insert(items, ui.text("Add a customer to track a deal and set your first follow-up."))
+		table.insert(items, ui.empty("Add a customer to track a deal and set your first follow-up."))
 		return ui.stack(items)
+	end
+	local wonTotal = if pipeline and pipeline.Won then pipeline.Won.total else 0
+	local dueCount = if due then #due else 0
+	table.insert(items, ui.row({
+		ui.metric("Customers", tostring(#data.records)),
+		ui.metric("Open pipeline", customers.money(total), { tone = "info" }),
+		ui.metric("Won", customers.money(wonTotal), { tone = "good" }),
+		ui.metric("Due", tostring(dueCount), { tone = if dueCount > 0 then "warn" else "good" }),
+	}))
+	local combined = total + wonTotal
+	if combined > 0 then
+		local wonPct = math.floor((wonTotal * 100) / combined + 0.5)
+		table.insert(items, ui.progress(wonPct, { label = "Closed won share", tone = "good" }))
 	end
 	table.insert(items, ui.row(toolbar))
 	local function filter(stage)
@@ -191,8 +235,8 @@ function customers.list(data, records, today, total)
 			when,
 		})
 	end
-	table.insert(items, if #rows == 0 then ui.text("No matching customers.") else
-		ui.table({ "Company", "Stage", "Value", "Follow-up" }, cells))
+	table.insert(items, if #rows == 0 then ui.empty("No matching customers.") else
+		ui.table({ "Company", "Stage", "Value", "Follow-up" }, cells, { sortable = true, searchable = true }))
 	if pager then table.insert(items, pager) end
 	return ui.stack(items)
 end

@@ -127,3 +127,59 @@ t.case("stage filters combine with search and export without narrowing the pipel
 	app.update(data, "stage", {}, { query = "" })
 	t.equal(#app.export(data, "customers", {}, today).rows, 2)
 end)
+
+t.case("editor stage select validates and updates the deal stage", function()
+	local data = add(app.init(), fields)
+	app.update(data, "edit", { id = 1, page = "Customers" }, {})
+	local edited = table.clone(fields)
+	edited.stage = "Proposal"
+	app.update(data, "save", {}, edited)
+	t.equal(data.records[1].stage, "Proposal")
+	app.update(data, "edit", { id = 1, page = "Customers" }, {})
+	edited.stage = "Unknown"
+	t.equal(pcall(app.update, data, "save", {}, edited), false)
+	t.equal(data.records[1].stage, "Proposal")
+end)
+
+t.case("views showcase metrics, board, chart, timeline, alert and typed inputs", function()
+	local function has_piece(node, kind)
+		if type(node) ~= "table" then return false end
+		if node.piece == kind then return true end
+		for _, child in node.children or {} do
+			if has_piece(child, kind) then return true end
+		end
+		for _, col in node.columns or {} do
+			for _, item in col.items or {} do
+				if has_piece(item, kind) then return true end
+			end
+		end
+		for _, item in node.items or {} do
+			for _, child in item.children or {} do
+				if has_piece(child, kind) then return true end
+			end
+		end
+		return false
+	end
+
+	local empty = pages(app.init())
+	t.equal(has_piece(empty.Customers.body, "empty"), true)
+	t.equal(has_piece(empty["Follow-ups"].body, "empty"), true)
+
+	local overdue = table.clone(fields)
+	overdue.date = "2026-10-10"
+	local data = add(app.init(), overdue)
+	local view = pages(data)
+	t.equal(has_piece(view.Customers.body, "metric"), true)
+	t.equal(has_piece(view.Customers.body, "progress"), true)
+	t.equal(has_piece(view.Customers.body, "table"), true)
+	t.equal(has_piece(view.Pipeline.body, "board"), true)
+	t.equal(has_piece(view.Pipeline.body, "chart"), true)
+	t.equal(has_piece(view["Follow-ups"].body, "alert"), true)
+	t.equal(has_piece(view["Follow-ups"].body, "timeline"), true)
+
+	app.update(data, "edit", { id = 1, page = "Customers" }, {})
+	local editor = pages(data).Customers.body
+	t.equal(has_piece(editor, "details"), true)
+	t.equal(has_piece(editor, "choice"), true)
+	t.equal(has_piece(editor, "input"), true)
+end)

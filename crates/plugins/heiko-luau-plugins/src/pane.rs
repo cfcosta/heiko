@@ -47,7 +47,7 @@ enum BoundPiece {
         detail: Option<String>,
     },
     Choice {
-        #[serde(default)]
+        #[serde(default, alias = "id")]
         key: Option<String>,
         #[serde(default)]
         multi: Option<bool>,

@@ -10,6 +10,9 @@ export type ToolKind = "look" | "search" | "change" | "run" | "reach" | "people"
 export type ButtonKind = "primary" | "plain" | "ghost"
 export type ButtonSize = "small" | "medium" | "large"
 export type GapSize = "small" | "medium" | "large"
+export type FieldKind = "text" | "number" | "date"
+export type ChoiceStyle = "pills" | "dropdown"
+export type ChartKind = "bar" | "horizontal_bar" | "line"
 export type State = "working" | "done" | "met" | "stopped" | "ask" | "ready" | "flagged" | "held" | "goal" | "idle"
 export type BarsLook = "calm" | "hot"
 export type StepState = "done" | "running" | "failed" | "waits" | "stopped"
@@ -51,11 +54,33 @@ type CodeOpts = { first_line: number? }
 type HeaderOpts = { meta: any, actions: any }
 type BarsOpts = { total: number?, look: BarsLook?, marks: { number }?, labels: { BarLabel }? }
 type SearchOpts = { placeholder: string?, submit: string?, focus: number? }
-type InputOpts = { placeholder: string?, initial: string?, multiline: boolean?, submit: string?, keep: boolean?, focus: number? }
+type InputOpts = {
+	placeholder: string?,
+	initial: (string | number)?,
+	multiline: boolean?,
+	submit: string?,
+	keep: boolean?,
+	focus: number?,
+	kind: FieldKind?,
+	prefix: string?,
+	suffix: string?,
+}
 type SecretOpts = { placeholder: string? }
 type LinkOpts = { plugin: string?, params: { [any]: any }? }
 type FieldOpts = { kind: ("text" | "number")?, placeholder: string? }
 type TreeOpts = { folds: boolean? }
+type ProgressOpts = { label: string?, tone: Tone? }
+type MetricOpts = { delta: string?, tone: Tone? }
+type ChoiceOpts = {
+	label: string?,
+	initial: string?,
+	multi: boolean?,
+	style: ChoiceStyle?,
+	keep: boolean?,
+}
+type ChartOpts = { title: string?, unit: string? }
+type ButtonOpts = { confirm: string?, icon: string?, size: ButtonSize?, wide: boolean? }
+type TableOpts = { widths: { number }?, sortable: boolean?, searchable: boolean? }
 
 type CommandEntry = {
 	name: string,
@@ -482,9 +507,9 @@ function ui.code(lang: any, text: any, opts: CodeOpts?): UiPiece
 	local options: CodeOpts = opts or {}
 	return {
 		piece = "code",
-		lang = if lang then tostring(lang) else json.null,
+		lang = if lang then tostring(lang) else nil,
 		text = tostring(text),
-		first_line = if options.first_line then math.floor(tonumber(options.first_line) or 1) else json.null,
+		first_line = if options.first_line then math.floor(tonumber(options.first_line) or 1) else nil,
 	}
 end
 
@@ -515,7 +540,7 @@ function ui.button(
 	action: any,
 	args: { [string]: any }?,
 	kind: ButtonKind?,
-	icon: string?,
+	icon_or_opts: (string | ButtonOpts)?,
 	size: ButtonSize?,
 	wide: boolean?
 ): UiPiece
@@ -523,8 +548,29 @@ function ui.button(
 	if type(button_kind) ~= "string" or not BUTTONS[button_kind] then
 		error(`a button's kind is primary, plain or ghost, not {tostring(button_kind)}`, 2)
 	end
-	if size ~= nil and (type(size) ~= "string" or not SIZES[size]) then
-		error(`a button's size is small, medium or large, not {tostring(size)}`, 2)
+	local icon: string? = nil
+	local confirm: string? = nil
+	local button_size: ButtonSize? = size
+	local button_wide: boolean? = wide
+	if type(icon_or_opts) == "table" then
+		local opts = icon_or_opts :: ButtonOpts
+		if opts.icon ~= nil then
+			icon = tostring(opts.icon)
+		end
+		if opts.confirm ~= nil then
+			confirm = tostring(opts.confirm)
+		end
+		if opts.size ~= nil then
+			button_size = opts.size
+		end
+		if opts.wide ~= nil then
+			button_wide = opts.wide
+		end
+	elseif icon_or_opts ~= nil then
+		icon = tostring(icon_or_opts)
+	end
+	if button_size ~= nil and (type(button_size) ~= "string" or not SIZES[button_size]) then
+		error(`a button's size is small, medium or large, not {tostring(button_size)}`, 2)
 	end
 	return {
 		piece = "button",
@@ -532,9 +578,10 @@ function ui.button(
 		action = tostring(action),
 		args = args or {},
 		kind = button_kind,
-		icon = if icon then tostring(icon) else nil,
-		size = size,
-		wide = if wide == true then true else nil,
+		icon = icon,
+		size = button_size,
+		wide = if button_wide == true then true else nil,
+		confirm = confirm,
 	}
 end
 
@@ -558,7 +605,7 @@ function ui.switch(label: any, detail: any, on: boolean?, action: any, args: { [
 	return {
 		piece = "switch",
 		label = tostring(label),
-		detail = if detail then tostring(detail) else json.null,
+		detail = if detail then tostring(detail) else nil,
 		on = on == true,
 		action = tostring(action),
 		args = args or {},
@@ -568,6 +615,152 @@ end
 -- Markdown, drawn as a model's reply is.
 function ui.markdown(text: any): UiPiece
 	return { piece = "markdown", text = tostring(text) }
+end
+
+-- Markdown prose, accepted by both agent apps and plugin views.
+function ui.prose(markdown: any): UiPiece
+	return { piece = "prose", markdown = tostring(markdown) }
+end
+
+-- A progress bar from 0 to 100, with optional `label` and `tone`.
+function ui.progress(value: any, opts: ProgressOpts?): UiPiece
+	local options: ProgressOpts = opts or {}
+	return {
+		piece = "progress",
+		value = math.max(0, math.min(100, math.floor(tonumber(value) or 0))),
+		label = if options.label ~= nil then tostring(options.label) else nil,
+		tone = if options.tone ~= nil then tone(options.tone) else nil,
+	}
+end
+
+-- A toned callout with `text` and an optional `title`.
+function ui.alert(of: Tone?, text: any, title: any?): UiPiece
+	return {
+		piece = "alert",
+		tone = tone(of),
+		text = tostring(text),
+		title = if title ~= nil then tostring(title) else nil,
+	}
+end
+
+-- A KPI metric card with `label`, `value`, optional `delta` and `tone`.
+function ui.metric(label: any, value: any, opts: MetricOpts?): UiPiece
+	local options: MetricOpts = opts or {}
+	return {
+		piece = "metric",
+		label = tostring(label),
+		value = tostring(value),
+		delta = if options.delta ~= nil then tostring(options.delta) else nil,
+		tone = if options.tone ~= nil then tone(options.tone) else nil,
+	}
+end
+
+-- Key-value detail rows where `value` may be a `UiPiece` or string shorthand.
+function ui.details(rows: { { [any]: any } }?): UiPiece
+	local out: { { label: string, value: UiPiece } } = array({})
+	for _, row in (rows or {}) :: { { [any]: any } } do
+		local label = row.label
+		if label == nil then
+			label = row[1]
+		end
+		local value = row.value
+		if value == nil then
+			value = row[2]
+		end
+		local piece: UiPiece = if type(value) == "table" and type(value.piece) == "string"
+			then value :: UiPiece
+			else { piece = "text", text = tostring(if value == nil then "" else value) }
+		table.insert(out, {
+			label = tostring(label),
+			value = piece,
+		})
+	end
+	return { piece = "details", rows = out }
+end
+
+-- Multi-column board where each column has `title`, optional `badge`, and `items`.
+function ui.board(columns: { { [string]: any } }?): UiPiece
+	local out: { { title: string, badge: string?, items: { UiPiece } } } = array({})
+	for _, col in (columns or {}) :: { { [string]: any } } do
+		table.insert(out, {
+			title = tostring(col.title),
+			badge = if col.badge ~= nil then tostring(col.badge) else nil,
+			items = pieces(col.items or {}),
+		})
+	end
+	return { piece = "board", columns = out }
+end
+
+-- A collapsible disclosure section with `title`, `children`, and optional `open`.
+function ui.disclosure(title: any, children: any, open: boolean?): UiPiece
+	return {
+		piece = "disclosure",
+		title = tostring(title),
+		open = open == true,
+		children = pieces(children or {}),
+	}
+end
+
+local CHART_KINDS: { [string]: boolean } = table.freeze({
+	bar = true,
+	horizontal_bar = true,
+	line = true,
+} :: { [string]: boolean })
+
+-- A chart (`bar`, `horizontal_bar`, or `line`) with `series` points and optional `title`/`unit`.
+function ui.chart(kind: ChartKind?, series: { { [string]: any } }?, opts: ChartOpts?): UiPiece
+	local chart_kind: any = kind or "bar"
+	if type(chart_kind) ~= "string" or not CHART_KINDS[chart_kind] then
+		error(`a chart's kind is bar, horizontal_bar or line, not {tostring(chart_kind)}`, 2)
+	end
+	local out: { { label: string, value: number, tone: Tone? } } = array({})
+	for _, point in (series or {}) :: { { [string]: any } } do
+		table.insert(out, {
+			label = tostring(point.label),
+			value = tonumber(point.value) or 0,
+			tone = if point.tone ~= nil then tone(point.tone) else nil,
+		})
+	end
+	local options: ChartOpts = opts or {}
+	return {
+		piece = "chart",
+		kind = chart_kind,
+		title = if options.title ~= nil then tostring(options.title) else nil,
+		unit = if options.unit ~= nil then tostring(options.unit) else nil,
+		series = out,
+	}
+end
+
+-- Chronological timeline entries with `date`, `title`, optional `detail`, `badge`, `tone`, and `children`.
+function ui.timeline(items: { { [string]: any } }?): UiPiece
+	local out: { { date: string, title: string, detail: string?, badge: string?, tone: Tone?, children: { UiPiece }? } } =
+		array({})
+	for _, item in (items or {}) :: { { [string]: any } } do
+		table.insert(out, {
+			date = tostring(item.date),
+			title = tostring(item.title),
+			detail = if item.detail ~= nil then tostring(item.detail) else nil,
+			badge = if item.badge ~= nil then tostring(item.badge) else nil,
+			tone = if item.tone ~= nil then tone(item.tone) else nil,
+			children = if item.children ~= nil then pieces(item.children) else nil,
+		})
+	end
+	return { piece = "timeline", items = out }
+end
+
+-- A drawer triggered by a button (`trigger`) that opens a titled sheet with `children`.
+function ui.drawer(trigger: any, title: any, children: any, kind: ButtonKind?): UiPiece
+	local drawer_kind: any = kind or "plain"
+	if type(drawer_kind) ~= "string" or not BUTTONS[drawer_kind] then
+		error(`a drawer's kind is primary, plain or ghost, not {tostring(drawer_kind)}`, 2)
+	end
+	return {
+		piece = "drawer",
+		trigger = tostring(trigger),
+		title = tostring(title),
+		kind = drawer_kind,
+		children = pieces(children or {}),
+	}
 end
 
 -- A word in an outline: a kind, a column; `mono` for a code, such as a
@@ -800,8 +993,9 @@ end
 
 -- A header over rows; each row is a list of pieces or strings.
 -- `opts.widths` are the columns' shares of the width, 1 each when not
--- given.
-function ui.table(head: { any }?, rows: { { any } }?, opts: { widths: { number }? }?): UiPiece
+-- given. `opts.sortable` and `opts.searchable` enable interactive sorting
+-- and filtering in agent apps.
+function ui.table(head: { any }?, rows: { { any } }?, opts: TableOpts?): UiPiece
 	local h: { string } = array({})
 	for _, cell in (head or {}) :: { any } do
 		table.insert(h, tostring(cell))
@@ -818,7 +1012,14 @@ function ui.table(head: { any }?, rows: { { any } }?, opts: { widths: { number }
 		end
 		widths = list
 	end
-	return { piece = "table", head = h, rows = out, widths = widths }
+	return {
+		piece = "table",
+		head = h,
+		rows = out,
+		widths = widths,
+		sortable = if opts ~= nil and opts.sortable == true then true else nil,
+		searchable = if opts ~= nil and opts.searchable == true then true else nil,
+	}
 end
 
 -- A heading that opens and closes `children`. `id` names it among the
@@ -842,23 +1043,51 @@ function ui.section(
 	}
 end
 
+local FIELD_KINDS: { [string]: boolean } = table.freeze({
+	text = true,
+	number = true,
+	date = true,
+} :: { [string]: boolean })
+
 -- A text input. `id` names it, and heiko keeps what is typed in it, the
 -- draft, on every device and across restarts. `opts.placeholder`,
--- `opts.multiline`, and `opts.submit`: the action Enter carries out,
+-- `opts.multiline`, `opts.kind` (`text`, `number`, `date`), `opts.prefix`,
+-- `opts.suffix`, and `opts.submit`: the action Enter carries out,
 -- with `{ text = draft }`.
 function ui.input(id: any, opts: InputOpts?): UiPiece
 	local options: InputOpts = opts or {}
+	local kind: any = options.kind
+	if kind ~= nil and (type(kind) ~= "string" or not FIELD_KINDS[kind]) then
+		error(`an input's kind is text, number or date, not {tostring(kind)}`, 2)
+	end
 	return {
 		piece = "input",
 		id = tostring(id),
 		placeholder = if options.placeholder then tostring(options.placeholder) else json.null,
-		initial = options.initial,
+		initial = if options.initial ~= nil then tostring(options.initial) else nil,
 		multiline = options.multiline == true,
 		submit = if options.submit then tostring(options.submit) else nil,
 		keep = options.keep == true,
 		-- A new number gives it the keys, once.
 		focus = if options.focus then math.floor(tonumber(options.focus) or 0) else nil,
+		kind = kind,
+		prefix = if options.prefix ~= nil then tostring(options.prefix) else nil,
+		suffix = if options.suffix ~= nil then tostring(options.suffix) else nil,
 	}
+end
+
+-- A date input (`kind = "date"`).
+function ui.date(id: any, opts: InputOpts?): UiPiece
+	local merged: InputOpts = if opts ~= nil then table.clone(opts) else {}
+	merged.kind = "date"
+	return ui.input(id, merged)
+end
+
+-- A numeric input (`kind = "number"`).
+function ui.number(id: any, opts: InputOpts?): UiPiece
+	local merged: InputOpts = if opts ~= nil then table.clone(opts) else {}
+	merged.kind = "number"
+	return ui.input(id, merged)
 end
 
 -- An input for the secret `name`, one `uses.secrets` declares, on a page
@@ -988,18 +1217,41 @@ function ui.toggle(key: any, label: string?): UiPiece
 	return { piece = "toggle", key = tostring(key), label = if label then tostring(label) else json.null }
 end
 
+local CHOICE_STYLES: { [string]: boolean } = table.freeze({
+	pills = true,
+	dropdown = true,
+} :: { [string]: boolean })
+
 -- One of `options`, or several with `{ multi = true }`.
-function ui.choice(key: any, options: { any }?, opts: { multi: boolean? }?): UiPiece
+-- Works for both agent app forms (`id`, `label`, `initial`, `multi`, `style`, `keep`)
+-- and plugin settings pages (`key`/`id`, `options`, `multi`).
+function ui.choice(id: any, options: { any }?, opts: ChoiceOpts?): UiPiece
 	local out: { string } = array({})
 	for _, option in (options or {}) :: { any } do
 		table.insert(out, tostring(option))
 	end
+	local o: ChoiceOpts = opts or {}
+	local style: any = o.style
+	if style ~= nil and (type(style) ~= "string" or not CHOICE_STYLES[style]) then
+		error(`a choice's style is pills or dropdown, not {tostring(style)}`, 2)
+	end
 	return {
 		piece = "choice",
-		key = tostring(key),
+		id = tostring(id),
+		label = if o.label ~= nil then tostring(o.label) else nil,
 		options = out,
-		multi = (opts ~= nil and opts.multi) == true,
+		initial = if o.initial ~= nil then tostring(o.initial) else nil,
+		multi = o.multi == true,
+		style = style,
+		keep = if o.keep == true then true else nil,
 	}
+end
+
+-- Dropdown choice (`style = "dropdown"`).
+function ui.select(id: any, options: { any }?, opts: ChoiceOpts?): UiPiece
+	local merged: ChoiceOpts = if opts ~= nil then table.clone(opts) else {}
+	merged.style = "dropdown"
+	return ui.choice(id, options, merged)
 end
 
 -- A line of text, or a number with `{ kind = "number" }`.

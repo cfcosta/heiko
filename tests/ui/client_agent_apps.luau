@@ -655,3 +655,178 @@ t.screen("client_agent_apps renders markdown in agent chat and hides it from des
 	app:host_update({ Run = chat })
 	t.equal(ui.has_text(app, "1 reply unread."), true)
 end)
+
+for _, mode in { "desktop", "phone" } do
+	t.screen("client_agent_apps " .. mode .. " renders and interacts with Tier 1-3 CRM components", function(app)
+		local overview_body = {
+			piece = "stack",
+			children = {
+				{ piece = "prose", markdown = "**Q4** pipeline summary" },
+				{ piece = "rule" },
+				{ piece = "alert", tone = "warn", title = "Overdue deals", text = "2 follow-ups past due" },
+				{ piece = "row", children = {
+					{ piece = "metric", label = "Open pipeline", value = "$142k", delta = "+12%", tone = "good" },
+					{ piece = "metric", label = "Win rate", value = "42%", tone = "info" },
+				} },
+				{ piece = "progress", value = 75, label = "Quarter goal", tone = "info" },
+				{ piece = "disclosure", title = "Deal notes", open = false, children = {
+					{ piece = "text", text = "Decision expected Friday" },
+				} },
+				{ piece = "details", rows = {
+					{ label = "Owner", value = { piece = "text", text = "Milo" } },
+					{ label = "Region", value = { piece = "badge", text = "Americas", hot = false } },
+				} },
+				{ piece = "switch", label = "Auto-remind", detail = "Daily at 9am", on = true, action = "toggle_remind", args = { id = 1 } },
+				{ piece = "choice", id = "priority", label = "Priority", options = { "Low", "Medium", "High" }, initial = "Low", style = "pills" },
+				{ piece = "choice", id = "stage", label = "Stage", options = { "Lead", "Proposal", "Won" }, initial = "Lead", style = "dropdown" },
+				{ piece = "row", children = {
+					{ piece = "input", id = "amount", kind = "number", prefix = "$", suffix = "USD", placeholder = "10000", initial = "40000" },
+					{ piece = "input", id = "due", kind = "date", placeholder = "2026-12-31", initial = "2026-12-31" },
+				} },
+				{ piece = "row", children = {
+					{ piece = "drawer", trigger = "Inspect deal", title = "Deal details", kind = "plain", children = {
+						{ piece = "text", text = "Signed NDA on file" },
+						{ piece = "button", label = "Close won", action = "win", args = { id = 1 }, kind = "primary" },
+					} },
+					{ piece = "button", label = "Delete deal", action = "delete", args = { id = 1 }, kind = "ghost", confirm = "Delete this deal permanently?" },
+				} },
+				{
+					piece = "table",
+					head = { "Deal", "Value" },
+					sortable = true,
+					searchable = true,
+					rows = {
+						{ { piece = "text", text = "Zephyr" }, { piece = "mono", text = "$10k" } },
+						{ { piece = "text", text = "Alpha" }, { piece = "mono", text = "$50k" } },
+					},
+				},
+			},
+		}
+		local pipeline_page = {
+			title = "Pipeline",
+			body = {
+				piece = "stack",
+				children = {
+					{ piece = "board", columns = {
+						{ title = "Lead", badge = "1", items = {
+							{ piece = "card", children = {
+								{ piece = "text", text = "Orbit" },
+								{ piece = "button", label = "Advance Orbit", action = "advance", args = { id = 1 }, kind = "primary" },
+							} },
+						} },
+						{ title = "Won", badge = "1", items = {
+							{ piece = "card", children = {
+								{ piece = "text", text = "Layers" },
+							} },
+						} },
+					} },
+					{ piece = "chart", kind = "horizontal_bar", title = "Pipeline by stage", unit = "k", series = {
+						{ label = "Lead", value = 40, tone = "info" },
+						{ label = "Won", value = 102, tone = "good" },
+					} },
+					{ piece = "timeline", items = {
+						{ date = "2026-12-20", title = "Discovery call", detail = "Budget confirmed", badge = "Done", tone = "good", children = f.empty },
+					} },
+					{ piece = "code", lang = "sql", text = "SELECT count(*) FROM deals" },
+					{ piece = "empty", text = "No archived deals" },
+				},
+			},
+		}
+
+		app:desktop()
+		app:open("client-inbox")
+		publish(app, "CRM", nil, nil, overview_body, pipeline_page)
+		app:click("Milo")
+		if mode == "phone" then
+			app:phone()
+			app:click("More")
+			app:click("CRM")
+		end
+		ui.assert_default_root(app)
+		app:assert_layout_clean()
+
+		-- Tier 1 & 2 rendering on Overview page.
+		app:assert_text("Overdue deals")
+		app:assert_text("Open pipeline")
+		app:assert_text("$142k")
+		app:assert_text("Quarter goal")
+		app:assert_text("Milo")
+		app:assert_text("Americas")
+		app:assert_text("Auto-remind")
+		app:assert_text("Zephyr")
+		app:assert_text("Alpha")
+
+		local function scroll_and_click(label)
+			local id = ui.button_id(app, label)
+			if id then
+				app:scroll_into_view(id)
+				app:click(id)
+			else
+				app:scroll_into_view(label)
+				app:click(label)
+			end
+		end
+
+		-- Disclosure toggles open.
+		t.equal(ui.has_text(app, "Decision expected Friday"), false)
+		scroll_and_click("▸ Deal notes")
+		app:assert_text("Decision expected Friday")
+		app:assert_layout_clean()
+
+		-- Choice pill selection and number input update submitted fields.
+		scroll_and_click("High")
+		app:scroll_into_view("app-field-amount")
+		app:click("app-field-amount")
+		app:key("ctrl+a")
+		app:type("55000")
+		app:take_events()
+
+		-- Table sorting flips Zephyr / Alpha order.
+		local function y_of(text)
+			return assert(ui.find_element(app, function(el) return el.text == text end), text).y
+		end
+		t.equal(y_of("Zephyr") < y_of("Alpha"), true)
+		scroll_and_click("Deal")
+		t.equal(y_of("Alpha") < y_of("Zephyr"), true)
+		app:assert_layout_clean()
+
+		-- Drawer opens, displays content, and submits its button with picked choice and typed input.
+		scroll_and_click("Inspect deal")
+		app:assert_text("Signed NDA on file")
+		app:assert_layout_clean()
+		local won = send(app, "Close won")
+		t.equal(won.action.operation.submit_app.page, 1)
+		t.equal(won.action.operation.submit_app.button, 2)
+		t.equal(won.action.operation.submit_app.fields.priority, "High")
+		t.equal(won.action.operation.submit_app.fields.amount, "55000")
+		finish(app, won)
+		if ui.button_id(app, "Close") then
+			ui.click_button(app, "Close")
+		end
+
+		-- Destructive button with confirm waits for explicit confirmation.
+		app:take_events()
+		scroll_and_click("Delete deal")
+		t.equal(ui.pick(app:take_events(), "PluginAct"), {})
+		app:assert_text("Delete this deal permanently?")
+		app:assert_layout_clean()
+		local deleted = send(app, "Confirm")
+		t.equal(deleted.action.operation.submit_app.page, 1)
+		t.equal(deleted.action.operation.submit_app.button, 3)
+		finish(app, deleted)
+		if ui.button_id(app, "Cancel") then
+			ui.click_button(app, "Cancel")
+		end
+
+		-- Tier 2 & 3 rendering on Pipeline page (board, chart, timeline, code, empty).
+		scroll_and_click("Pipeline")
+		app:assert_text("Orbit")
+		app:assert_text("Layers")
+		app:assert_text("Pipeline by stage")
+		app:assert_text("Discovery call")
+		app:assert_text("Budget confirmed")
+		app:assert_text("SELECT count(*) FROM deals")
+		app:assert_text("No archived deals")
+		app:assert_layout_clean()
+	end)
+end

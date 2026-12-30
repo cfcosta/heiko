@@ -24,7 +24,7 @@ function app.view(data, ctx)
 		title = "Customers",
 		daily = true,
 		pages = {
-			page("Customers", customers.list, matches, ctx.today, total),
+			page("Customers", customers.list, matches, ctx.today, total, pipeline, due),
 			page("Pipeline", board, pipeline, total),
 			page("Follow-ups", followups, due, ctx.today),
 		},
