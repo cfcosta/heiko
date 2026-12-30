@@ -111,25 +111,20 @@ local function first_request(view: View, children: heiko.RootChildren): heiko.Pi
     end
     local welcome = ui.stack({
         kit.stack({
-            kit.caption("Private workspace", "info"),
             kit.title(view.name),
             kit.body(view.purpose),
         }, "small"),
         kit.card({
             kit.heading("What should " .. view.name .. " do first?"),
-            kit.caption("Write a request or choose an example to edit."),
             kit.row({
                 example("Build an app", "agent_suggest_app"),
                 example("Set a routine", "agent_suggest_routine"),
             }, "small"),
             composer(view, children),
         }, "normal"),
-        kit.stack({
-            kit.caption("Apps appear in this workspace. You can track assigned work in Issues."),
-            kit.row({
-                kit.button("View issues", { kind = "phone_tab", tab = "issues" }, "team-issues", "ghost"),
-                settings(view),
-            }, "small"),
+        kit.row({
+            kit.button("View issues", { kind = "phone_tab", tab = "issues" }, "team-issues", "ghost"),
+            settings(view),
         }, "small"),
     })
     return ui.style(welcome, { spacing = "large", max_width = 640 })

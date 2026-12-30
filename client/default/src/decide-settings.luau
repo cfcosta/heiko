@@ -13,9 +13,9 @@ type View = Key & {
 	has_key_slot: boolean,
 }
 
-local function status_badge(status: string): heiko.Piece
+local function status_badge(status: string): heiko.Piece?
 	if status == "configured" then
-		return ui.badge("Key saved", false)
+		return nil
 	elseif status == "provided" then
 		return ui.badge("Host provided", false)
 	elseif status == "unconfigured" then
@@ -38,11 +38,13 @@ local function render_card(
 	_nav: heiko.Navigation,
 	children: heiko.RootChildren
 ): heiko.Piece
+	local head_items: { heiko.Piece } = { kit.heading("TypeSafe") }
+	local badge = status_badge(decide.status)
+	if badge then
+		table.insert(head_items, badge)
+	end
 	local items: { heiko.Piece } = {
-		kit.row({
-			kit.heading("TypeSafe"),
-			status_badge(decide.status),
-		}, "normal"),
+		kit.row(head_items, "normal"),
 		kit.caption(summary(decide.status)),
 	}
 

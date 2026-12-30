@@ -218,7 +218,7 @@ local function render_inspector(
 	if #view.artifacts == 0 then
 		table.insert(
 			items,
-			kit.caption("No artifacts granted.")
+			kit.caption("No artifacts yet.")
 		)
 	else
 		for _, row in view.artifacts do

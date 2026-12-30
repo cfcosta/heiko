@@ -853,7 +853,7 @@ local function render(
 				return kit.stack({ field_piece, kit.caption("YYYY-MM-DD", "neutral") }, "none")
 			elseif node.kind == "number" and (node.placeholder == nil or node.placeholder == "")
 				and (node.prefix == nil or node.prefix == "") and (node.suffix == nil or node.suffix == "") then
-				return kit.stack({ field_piece, kit.caption("Numeric value", "neutral") }, "none")
+				return kit.stack({ field_piece, kit.caption("Number", "neutral") }, "none")
 			end
 			return field_piece
 		elseif node.piece == "csv" then

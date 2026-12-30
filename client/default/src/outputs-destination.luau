@@ -65,7 +65,7 @@ local function render(
 				ui.text(
 					"Offline · Save unavailable — "
 						.. active_view.destination_label
-						.. " cannot be reached (not queued offline)"
+						.. " cannot be reached"
 				),
 				{ text = "caption", tone = "warn" }
 			)

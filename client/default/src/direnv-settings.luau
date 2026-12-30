@@ -51,7 +51,7 @@ local function render(
 
 	local items: { heiko.Piece } = {}
 	if #data.rows == 0 then
-		table.insert(items, kit.body("No repositories are registered.", "neutral"))
+		table.insert(items, kit.body("No repositories yet.", "neutral"))
 	else
 		for _, row in data.rows do
 			table.insert(items, render_row(row, data.direnv_available))

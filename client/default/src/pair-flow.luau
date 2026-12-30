@@ -23,12 +23,7 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 		heading = "Pair with your computer"
 		table.insert(
 			body_items,
-			ui.style(
-				ui.stack({
-					ui.text("Scan the QR code from heiko on your computer or enter its address to connect."),
-				}),
-				{ surface = "card", spacing = "small" }
-			)
+			ui.text("Scan the QR code from heiko on your computer or enter its address to connect.")
 		)
 		table.insert(
 			footer_actions,
@@ -48,16 +43,10 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 		heading = "Scan pairing code"
 		table.insert(
 			body_items,
-			ui.style(
-				ui.stack({
-					kit.body("Point the camera at the code on your computer"),
-					ui.style(
-						ui.text("Open Phones in heiko on your computer to show the QR code."),
-						{ text = "caption" }
-					),
-				}),
-				{ surface = "card", align = "center", spacing = "small" }
-			)
+			kit.stack({
+				kit.body("Point the camera at the code on your computer"),
+				kit.caption("Open Phones in heiko on your computer to show the QR code."),
+			}, "small")
 		)
 		if native then
 			table.insert(body_items, native)
@@ -78,13 +67,6 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 		)
 	elseif step == "address" then
 		heading = "Enter computer address"
-		-- `can_back` is false during certificate fingerprint confirmation (`Progress::Compare`).
-		if data.can_back then
-			table.insert(
-				body_items,
-				kit.caption("Type your computer's address and pairing code to connect.")
-			)
-		end
 		if native then
 			table.insert(body_items, native)
 		end
@@ -92,13 +74,10 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 		heading = "Paired"
 		table.insert(
 			body_items,
-			ui.style(
-				ui.stack({
-					ui.style(ui.text("Connected to your computer"), { text = "body", mark = "done" }),
-					kit.caption("Your runs and inbox will stay in sync."),
-				}),
-				{ surface = "card", spacing = "small" }
-			)
+			kit.stack({
+				ui.style(ui.text("Connected to your computer"), { text = "body", mark = "done" }),
+				kit.caption("Your runs and inbox will stay in sync."),
+			}, "small")
 		)
 		if native then
 			table.insert(body_items, native)
@@ -118,13 +97,8 @@ local function render(data: View, _nav: heiko.Navigation, children: heiko.RootCh
 			table.insert(
 				body_items,
 				ui.style(
-					ui.stack({
-						ui.style(
-							ui.text("Check that heiko is running on your computer and try again."),
-							{ text = "body", mark = "failed" }
-						),
-					}),
-					{ surface = "card", spacing = "small" }
+					ui.text("Check that heiko is running on your computer and try again."),
+					{ text = "body", mark = "failed" }
 				)
 			)
 		end

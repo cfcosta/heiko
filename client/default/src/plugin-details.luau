@@ -211,9 +211,9 @@ local function render_section(title: string, items: { string }): heiko.Piece
 		kit.heading(string.format("%s (%d)", title, #items)),
 	}
 	for _, item in items do
-		table.insert(lines, ui.style(ui.row({ kit.body(item) }), { surface = "inset", justify = "between" }))
+		table.insert(lines, kit.body(item))
 	end
-	return ui.style(ui.stack(lines), { surface = "card", spacing = "none" })
+	return kit.stack(lines, "small")
 end
 
 local function render_detail(
@@ -235,13 +235,10 @@ local function render_detail(
 			}),
 			{ spacing = "small" }
 		)
-		local body = ui.style(
-			ui.stack({
-				ui.text(string.format("No plugin %s here.", missing_name)),
-				kit.caption("Unverified", "warn"),
-			}),
-			{ surface = "card", spacing = "small" }
-		)
+		local body = kit.stack({
+			ui.text(string.format("No plugin %s here.", missing_name)),
+			kit.caption("Unverified", "warn"),
+		}, "small")
 		return ui.with_header(header, body)
 	end
 
@@ -287,7 +284,7 @@ local function render_detail(
 		title_row,
 		kit.caption(summary_text, summary_tone),
 	}
-	if pkg.description ~= "" then
+	if pkg.description ~= "" and pkg.standing ~= "active" then
 		table.insert(header_lines, kit.caption(labels[pkg.standing], standing_tone(pkg.standing)))
 	end
 
@@ -328,13 +325,7 @@ local function render_detail(
 		table.insert(body_items, kit.caption(tests_text, tests_tone))
 
 		if pkg.standing == "broken" and type(detail.broken_error) == "string" and #detail.broken_error > 0 then
-			table.insert(
-				body_items,
-				ui.style(
-					ui.stack({ ui.style(ui.text(detail.broken_error), { tone = "bad" }) }),
-					{ surface = "card", spacing = "small" }
-				)
-			)
+			table.insert(body_items, ui.style(ui.text(detail.broken_error), { tone = "bad" }))
 		end
 
 		if #detail.steps_in > 0 then
@@ -364,16 +355,13 @@ local function render_detail(
 					local detail_line = if type(test.error) == "string" and #test.error > 0
 						then kit.caption(test.error, "bad")
 						else kit.caption("Passed with no errors.", "good")
-					table.insert(
-						test_items,
-						ui.style(ui.stack({ test_btn, detail_line }), { surface = "inset", spacing = "none" })
-					)
+					table.insert(test_items, kit.stack({ test_btn, detail_line }, "none"))
 				else
-					table.insert(test_items, ui.style(ui.row({ test_btn }), { surface = "inset", justify = "between" }))
+					table.insert(test_items, ui.style(ui.row({ test_btn }), { justify = "between" }))
 				end
 			end
 		end
-		table.insert(body_items, ui.style(ui.stack(test_items), { surface = "card", spacing = "none" }))
+		table.insert(body_items, kit.stack(test_items, "small"))
 	end
 
 	return ui.with_header(header, kit.stack(body_items, "normal"))

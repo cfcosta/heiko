@@ -180,12 +180,12 @@ local function right_pane_summary(directory: Directory): heiko.Piece
 	if type(selected.group) == "string" and #selected.group > 0 then
 		table.insert(meta_parts, selected.group)
 	end
-	table.insert(meta_parts, if selected.enabled then "Active" else "Disabled")
-	table.insert(card_lines, ui.style(ui.text(table.concat(meta_parts, " · ")), {
-		text = "caption",
-		tone = if selected.enabled then "good" else "neutral",
-		mark = if selected.enabled then "done" else "idle",
-	}))
+	if not selected.enabled then
+		table.insert(meta_parts, "Disabled")
+	end
+	if #meta_parts > 0 then
+		table.insert(card_lines, kit.caption(table.concat(meta_parts, " · ")))
+	end
 
 	local actions: {heiko.Piece} = {}
 	if selected.can_open then
@@ -217,10 +217,9 @@ local function right_pane_summary(directory: Directory): heiko.Piece
 		table.insert(card_lines, ui.style(ui.row(actions), {spacing = "small", align = "center"}))
 	end
 
-	local card = ui.style(ui.stack(card_lines), {surface = "card", spacing = "normal"})
 	return ui.with_header(
 		kit.stack(header_lines, "small"),
-		kit.stack({card}, "normal")
+		kit.stack(card_lines, "normal")
 	)
 end
 

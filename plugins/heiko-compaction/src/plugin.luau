@@ -257,7 +257,7 @@ local function try_elide(view: ContextView, model: CompactionModel, env: Compact
 			ui.metric("Deduplicated", tostring(elided.deduplicated_count)),
 		}),
 		ui.details({
-			{ "Stage", "Deterministic elision (no LLM call)" },
+			{ "Stage", "Trimmed old tool outputs" },
 			{ "Characters saved", ui.num(tostring(elided.chars_saved)) },
 		}),
 	})

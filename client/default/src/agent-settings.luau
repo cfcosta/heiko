@@ -116,7 +116,6 @@ local function render(
 		if creation.pending then
 			return ui.with_header(kit.heading(data.title), kit.caption("Creating agent…", "info"))
 		end
-		table.insert(items, kit.body("Give your agent a role and a private workspace for chats, tasks and apps."))
 		table.insert(items, kit.body("Name"))
 		table.insert(items, assert(children["native/new-agent-name"]))
 		table.insert(items, kit.caption("Use lowercase letters, numbers or dashes. Leave blank for a name based on the role."))
@@ -129,7 +128,6 @@ local function render(
 			items,
 			kit.button(if creation.error then "Try again" else "Create agent", { kind = "agent_create" }, "agent-create", "primary")
 		)
-		table.insert(items, kit.caption("You’ll send your first request in the workspace."))
 		table.insert(items, kit.button(
 			if creation.options_open then "Hide options" else "Model, limits and connections",
 			{ kind = "agent_creation_options" }, "agent-options", "ghost"
@@ -172,7 +170,6 @@ local function render(
 			table.insert(items, permission(row.remote, "github_read", row.toggle, "Read GitHub", row.remote))
 		end
 		table.insert(items, kit.heading("Repositories"))
-		table.insert(items, kit.caption("Local changes and pull request permissions apply to each checkout."))
 		for _, repo in access.checkouts do
 			table.insert(items, render_repository(repo))
 		end

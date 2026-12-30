@@ -21,7 +21,7 @@ type View = {
 	has_entry_slot: boolean,
 }
 
-local function status_badge(secret: SecretRow): heiko.Piece
+local function status_badge(secret: SecretRow): heiko.Piece?
 	if secret.save == "failed" then
 		return ui.badge("Save failed", true)
 	end
@@ -29,17 +29,20 @@ local function status_badge(secret: SecretRow): heiko.Piece
 		return ui.badge("Pending", false)
 	end
 	if secret.is_set then
-		return ui.badge("Set", false)
+		return nil
 	end
 	return ui.badge("Missing", true)
 end
 
 local function render_secret_row(secret: SecretRow, view: View, compact: boolean): heiko.Piece
+	local lead_items: { heiko.Piece } = {}
+	local badge = status_badge(secret)
+	if badge then
+		table.insert(lead_items, badge)
+	end
+	table.insert(lead_items, kit.body(secret.name))
 	local lead = ui.style(
-		ui.row({
-			status_badge(secret),
-			kit.body(secret.name),
-		}),
+		ui.row(lead_items),
 		{ spacing = "small" }
 	)
 

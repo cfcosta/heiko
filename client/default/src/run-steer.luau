@@ -20,7 +20,7 @@ local function render_pending_row(
 	if row.status.kind == "sending" then
 		status_piece = kit.caption("Sending…")
 	elseif row.status.kind == "queued" then
-		status_piece = kit.caption("Queued · waiting for agent", "info")
+		status_piece = kit.caption("Waiting for agent", "info")
 	elseif row.status.kind == "cancelled" then
 		status_piece = kit.caption("Not read · the run was cancelled", "bad")
 	else

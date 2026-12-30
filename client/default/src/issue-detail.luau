@@ -158,7 +158,6 @@ local function render(
 	end
 
 	local body_items: { heiko.Piece } = {
-		ui.row({ ui.badge(detail.target.id, false) }),
 		kit.title(detail.title),
 	}
 
@@ -214,7 +213,7 @@ local function render(
 				)
 			end
 		end
-		table.insert(body_items, ui.style(ui.stack(run_items), { surface = "panel", spacing = "small" }))
+		table.insert(body_items, kit.stack(run_items, "small"))
 	end
 
 	if #detail.waits_on > 0 or #detail.blocks > 0 then
@@ -227,7 +226,7 @@ local function render(
 		for _, dep in detail.blocks do
 			table.insert(dep_items, render_dep("Blocks", dep, detail.target, compact))
 		end
-		table.insert(body_items, ui.style(ui.stack(dep_items), { surface = "panel", spacing = "small" }))
+		table.insert(body_items, kit.stack(dep_items, "small"))
 	end
 
 	if #detail.prs > 0 then
@@ -248,7 +247,7 @@ local function render(
 				table.insert(pr_items, ui.style(ui.row({ ui.text(label) }), { surface = "inset", spacing = "small" }))
 			end
 		end
-		table.insert(body_items, ui.style(ui.stack(pr_items), { surface = "panel", spacing = "small" }))
+		table.insert(body_items, kit.stack(pr_items, "small"))
 	end
 
 	local main_content = ui.style(ui.stack(body_items), { spacing = "normal", max_width = 760 })
