@@ -412,7 +412,7 @@ impl OnboardingModel {
     #[invariant(always_run)]
     fn onboarding_never_enters_disabled_steps(&self, _tc: TestCase) {
         if let Route::Setup(step) = *self.ws.route() {
-            assert_eq!(step.is_import(), self.import_requested);
+            assert_eq!(self.ws.is_setup_import(), self.import_requested);
             if let SetupStep::Plugin(page) = step {
                 assert!(
                     self.plugin_steps

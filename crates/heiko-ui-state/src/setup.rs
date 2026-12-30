@@ -1,4 +1,5 @@
-//! First launch connects a model. Adding a checkout is a separate flow.
+//! First launch connects a model and optionally a forge. Adding a checkout is
+//! a separate flow.
 //! The host fills it in as sign-ins and clones progress, through
 //! [`Workspace::update_setup`](crate::Workspace::update_setup).
 
@@ -29,18 +30,6 @@ pub enum SetupStep {
 }
 
 impl SetupStep {
-    pub fn is_import(self) -> bool {
-        matches!(
-            self,
-            Self::Repos
-                | Self::Cloning
-                | Self::Plugin(SetupPage {
-                    at: SetupAt::Forge,
-                    ..
-                })
-        )
-    }
-
     pub fn title(self) -> &'static str {
         match self {
             Self::Welcome => "Welcome",
@@ -644,7 +633,61 @@ mod tests {
     }
 
     #[test]
-    fn first_launch_connects_a_model_then_opens_the_team_even_with_a_forge() {
+    fn first_launch_offers_forge_when_disconnected_and_allows_skipping() {
+        use crate::{
+            route::Route,
+            workspace::headless::{HeadlessWorkspace, PluginSetupStep},
+        };
+        let mut ws = HeadlessWorkspace::new(
+            heiko_crdt::dot::ReplicaId::from_bytes([7; 16]),
+        );
+        let page = |plugin, at, disabled| PluginSetupStep {
+            page: SetupPage {
+                plugin,
+                step: "sign-in",
+                at,
+            },
+            disabled,
+        };
+        let pages = [
+            page("github", SetupAt::Forge, false),
+            page("missing", SetupAt::Model, true),
+            page("provider", SetupAt::Model, false),
+            page("ext", SetupAt::Extension, false),
+        ];
+
+        // When not yet signed in to GitHub, onboarding offers Forge after Model
+        // and lets the user skip it in one click without entering Repos.
+        ws.synced.catalog.pull_requests = false;
+        ws.start_setup(SetupStep::Welcome);
+        ws.start_setup_steps(&pages);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[2].page)));
+        assert!(!ws.is_setup_import());
+        ws.plugin_setup_step_done("provider", &pages);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[0].page)));
+        assert!(!ws.is_setup_import());
+        // Signing in during onboarding does not hijack into the repo picker.
+        assert!(ws.forge_signed_in().is_empty());
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[0].page)));
+        // Skipping GitHub advances to Extension, then Inbox.
+        assert!(ws.skip_plugin_setup_step("github", &pages).is_empty());
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[3].page)));
+        ws.skip_plugin_setup_step("ext", &pages);
+        assert_eq!(ws.route(), &Route::inbox());
+        assert!(ws.back_stack().next().is_none());
+
+        // Connecting GitHub during onboarding also advances to Extension -> Inbox
+        // without opening Repos.
+        ws.start_setup(SetupStep::Welcome);
+        ws.start_setup_steps(&pages);
+        ws.plugin_setup_step_done("provider", &pages);
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[0].page)));
+        assert!(ws.plugin_setup_step_done("github", &pages).is_empty());
+        assert_eq!(ws.route(), &Route::Setup(SetupStep::Plugin(pages[3].page)));
+    }
+
+    #[test]
+    fn first_launch_skips_forge_when_already_signed_in() {
         use crate::{
             route::Route,
             workspace::headless::{HeadlessWorkspace, PluginSetupStep},

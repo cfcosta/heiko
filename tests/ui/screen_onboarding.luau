@@ -45,11 +45,24 @@ t.screen("first launch connects a model and GitHub remains optional", function(a
 	app:assert_text("ChatGPT")
 	app:assert_layout_clean()
 
-	-- Skipping GitHub cancels an import.
+	-- Skipping GitHub advances cleanly to Inbox without showing Cancel.
 	app:open("github")
 	app:assert_visible("Skip for now")
+	require("ui").assert_not_hittable(app, "Cancel")
 	app:click("Skip for now")
 	app:assert_route("Inbox { done: false, item: None }")
+	app:assert_layout_clean()
+
+	-- Already signed in to GitHub lets the user continue cleanly without opening Repos.
+	app:open("github-signed-in")
+	app:take_events()
+	app:assert_text("Signed in to GitHub")
+	app:assert_visible("Continue")
+	app:click("Continue")
+	app:assert_route("Inbox { done: false, item: None }")
+	for _, ev in ipairs(app:take_events()) do
+		t.equal(ev ~= "RefreshRepos", true, "onboarding Continue must not request RefreshRepos")
+	end
 	app:assert_layout_clean()
 end)
 

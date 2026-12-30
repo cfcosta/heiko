@@ -41,10 +41,7 @@ pub(super) fn apply(
         }
         SetupDispatchEvent::SetupSkip => apply_setup_skip(state),
         SetupDispatchEvent::SetupCancel => {
-            if state.with_workspace(|ws| {
-                matches!(*ws.route(),Route::Setup(step) if step.is_import())
-
-            }) {
+            if state.with_workspace(|ws| ws.is_setup_import()) {
                 state.update_workspace(|ws| ((), ws.leave_setup()));
             }
         }

@@ -34,6 +34,58 @@ const INPUT: &str =
 
 struct Provider(&'static str);
 
+struct Forge(&'static str);
+
+impl UiPlugin for Forge {
+    type State = ();
+    type Data = ();
+    type Settings = ();
+
+    fn name(&self) -> &'static str {
+        self.0
+    }
+
+    fn declaration(&self) -> Declaration {
+        Declaration::default()
+    }
+
+    fn manifest(&self) -> Manifest<Self> {
+        Manifest::new().contribute(
+            points::SETUP,
+            |_, view: &mut ViewCx<'_, Self>| {
+                Some(SetupView {
+                    step: STEP,
+                    at: SetupAt::Forge,
+                    title: "GitHub".into(),
+                    tab: None,
+                    heading: "Sign in with GitHub".into(),
+                    detail: "Clone repositories, push changes, and open pull requests.".into(),
+                    body: Node::button(
+                        "Continue",
+                        heiko_ui_client::plan::ButtonVariant::Primary,
+                        "finish",
+                        json!({}),
+                    ),
+                    required: false,
+                    link: None,
+                    disabled: None,
+                })
+            },
+        )
+    }
+
+    fn on_action(
+        &self,
+        action: &str,
+        _args: &Value,
+        view: &mut ViewCx<'_, Self>,
+    ) {
+        if action == "finish" {
+            view.handle.setup_done();
+        }
+    }
+}
+
 impl UiPlugin for Provider {
     type State = ();
     type Data = bool;
@@ -306,4 +358,88 @@ end }
             .iter()
             .all(|el| el.exiting || el.text.as_deref() != Some("Outer chrome"))
     );
+}
+
+#[test]
+fn forge_onboarding_step_follows_model_when_disconnected_and_can_be_skipped() {
+    const FORGE: &str = "setup-forge";
+    heiko_ui_state::plugins::install(
+        Registry::new().with(Provider(FIRST)).with(Forge(FORGE)),
+    );
+    let mut roots = Catalog::default();
+    let identity = register_luau_root(
+        &mut roots,
+        "setup-forge-test",
+        r#"
+local ui = require("heiko").ui
+return ui.root { id = "window", render = function(window, nav, body, children)
+    local setup = window.state and window.state.setup
+    if not setup then return body end
+    if setup.current.kind == "welcome" then
+        return ui.button("Get started", { kind = "setup_start" }, "start")
+    end
+    local bar = {}
+    if setup.cancel then table.insert(bar, ui.button(setup.cancel, { kind = "setup_cancel" }, "cancel")) end
+    if setup.skip then table.insert(bar, ui.button(setup.skip, { kind = "setup_skip" }, "skip")) end
+    local child = if setup.slot then children[setup.slot] else ui.text("Missing")
+    return ui.with_header(ui.stack(bar), child)
+end }
+"#,
+    );
+    let choice = Choice::Installed(identity);
+    let forge_route =
+        Route::Setup(SetupStep::Plugin(heiko_ui_state::setup::SetupPage {
+            plugin: FORGE,
+            step: STEP,
+            at: SetupAt::Forge,
+        }));
+
+    let mut state = RuneShellState::new_workspace(DESKTOP.0);
+    state.update_workspace(|ws| {
+        ws.synced.catalog.pull_requests = false;
+        ((), ws.start_setup(SetupStep::Welcome))
+    });
+    let mut runner =
+        RuneScreenRunner::with_root(state, DESKTOP, &roots, &choice).unwrap();
+    runner.state_mut().take_workspace_events();
+
+    click(&mut runner, "Get started");
+    assert_eq!(route(&runner), setup(FIRST));
+    // Skipping the only model step advances to the GitHub/forge step.
+    click(&mut runner, "Skip for now");
+    assert_eq!(route(&runner), forge_route);
+    assert!(
+        runner
+            .elements()
+            .iter()
+            .all(|el| el.exiting || el.label.as_deref() != Some("Cancel")),
+        "first-launch GitHub onboarding must not show import Cancel button"
+    );
+    assert!(has_text(&runner, "Sign in with GitHub"));
+    // Skipping GitHub advances straight to Inbox without requesting repos.
+    click(&mut runner, "Skip for now");
+    assert_eq!(route(&runner), Route::inbox());
+    quiet(&mut runner);
+
+    // Connecting GitHub during onboarding advances to Inbox without RefreshRepos.
+    runner.state_mut().update_workspace(|ws| {
+        ws.synced.catalog.pull_requests = false;
+        ((), ws.start_setup(SetupStep::Welcome))
+    });
+    click(&mut runner, "Get started");
+    click(&mut runner, "Skip for now");
+    assert_eq!(route(&runner), forge_route);
+    click(&mut runner, "Continue");
+    assert_eq!(route(&runner), Route::inbox());
+    quiet(&mut runner);
+
+    // Already signed in to GitHub: onboarding skips the forge step automatically.
+    runner.state_mut().update_workspace(|ws| {
+        ws.synced.catalog.pull_requests = true;
+        ((), ws.start_setup(SetupStep::Welcome))
+    });
+    click(&mut runner, "Get started");
+    click(&mut runner, "Skip for now");
+    assert_eq!(route(&runner), Route::inbox());
+    quiet(&mut runner);
 }

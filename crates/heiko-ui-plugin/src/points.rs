@@ -30,7 +30,9 @@ pub struct AtSetup;
 
 impl PointCx for AtSetup {}
 
-/// A forge is connected on demand. Other setup pages run at first launch.
+/// A forge runs at first launch when not yet connected (optional and
+/// skippable) and on demand before picking repositories. Other setup pages run
+/// at first launch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SetupAt {

@@ -40,20 +40,28 @@ const SETUP_PROVIDER_SLOT: &str = "native/setup-provider";
 const SETTINGS_SLOT: &str = "native/plugin-settings";
 
 pub(super) fn populate(state: &RuneShellState, map: &mut Map<String, Value>) {
-    let (route, setup_repos, setup_ready, pair_flow, repo_rows, repo_add) =
-        state.with_workspace(|ws| {
-            let route = ws.route().clone();
-            (
-                route,
-                capture_setup_repos(state, ws),
-                capture_setup_ready(ws),
-                capture_pair_flow(ws),
-                capture_repository_rows(state, ws),
-                capture_repository_add(state, ws),
-            )
-        });
+    let (
+        route,
+        setup_import,
+        setup_repos,
+        setup_ready,
+        pair_flow,
+        repo_rows,
+        repo_add,
+    ) = state.with_workspace(|ws| {
+        let route = ws.route().clone();
+        (
+            route,
+            ws.is_setup_import(),
+            capture_setup_repos(state, ws),
+            capture_setup_ready(ws),
+            capture_pair_flow(ws),
+            capture_repository_rows(state, ws),
+            capture_repository_add(state, ws),
+        )
+    });
 
-    insert_opt(map, "setup", capture_setup(state, &route));
+    insert_opt(map, "setup", capture_setup(state, &route, setup_import));
     insert_opt(map, "setup_repos", setup_repos);
     insert_opt(map, "setup_ready", setup_ready);
     insert_opt(map, "pair_flow", pair_flow);
@@ -76,7 +84,11 @@ fn step_ref(step: SetupStep) -> SetupStepRef {
     }
 }
 
-fn capture_setup(state: &RuneShellState, route: &Route) -> Option<SetupState> {
+fn capture_setup(
+    state: &RuneShellState,
+    route: &Route,
+    setup_import: bool,
+) -> Option<SetupState> {
     let Route::Setup(current) = *route else {
         return None;
     };
@@ -112,7 +124,7 @@ fn capture_setup(state: &RuneShellState, route: &Route) -> Option<SetupState> {
         revision: state.setup_revision.to_string(),
 
         providers,
-        cancel: (current.is_import() && current != SetupStep::Cloning)
+        cancel: (setup_import && current != SetupStep::Cloning)
             .then_some("Cancel"),
         skip,
         slot: provider.map(|_| SETUP_PROVIDER_SLOT),
