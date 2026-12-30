@@ -94,6 +94,13 @@ pub const COMMAND: &str = "agent";
 /// The file at an agent's root that declares what wakes it.
 pub const ENTRY: &str = Program::ROOT.entry;
 
+/// The default lead agent name provisioned automatically when no agents exist.
+pub const DEFAULT_LEAD_NAME: &str = "ceo";
+
+/// The default lead agent purpose.
+pub const DEFAULT_LEAD_PURPOSE: &str =
+    "Coordinates your workspace and creates specialist agents when needed";
+
 /// Whether `name` can name an agent, and so its repository: lower-case
 /// letters, digits and dashes, starting with a letter, at most 40.
 pub fn valid_name(name: &str) -> bool {

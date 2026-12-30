@@ -159,7 +159,7 @@ local function tool(
 end
 
 local function personal(env: MemoryEnv): boolean
-	return env.owner ~= nil and env.owner.id == "personal"
+	return env.owner ~= nil and (env.owner.id == "personal" or env.owner.name == "ceo")
 end
 
 local function writable(env: MemoryEnv, id: string, requested: unknown): (memory.Scope, string)
@@ -458,7 +458,7 @@ local plugin = heiko.plugin({
 					},
 					scope = {
 						type = "string",
-						description = "owner for this workspace (default) or user for lasting shared preferences (writable only in Personal)",
+						description = "owner for this workspace (default) or user for lasting shared preferences (writable by the lead agent)",
 					},
 				},
 				required = { "text" },
@@ -531,7 +531,7 @@ local plugin = heiko.plugin({
 					},
 					scope = {
 						type = "string",
-						description = "Optional scope: owner (default) or user (writable only in Personal)",
+						description = "Optional scope: owner (default) or user (writable by the lead agent)",
 					},
 				},
 				required = { "id" },
@@ -644,7 +644,6 @@ local plugin = heiko.plugin({
 		}
 	end,
 
-	nav = { label = "Your notes", icon = "memory", page = "notes" },
 	owner_nav = { label = "Memory", page = "notes", icon = "memory" },
 	drafts = { ui_notes.SEARCH },
 	tabs = { ui_notes.TABS },

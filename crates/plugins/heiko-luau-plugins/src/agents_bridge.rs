@@ -260,7 +260,19 @@ mod tests {
     fn plugins_cannot_choose_their_sender_or_edit_a_peers_inbox() {
         let send = json!({"to":"review","text":"ping"});
         assert!(matches!(parse("send", send), Ok(Command::Send { .. })));
+        let create =
+            json!({"name":"research","purpose":"Track competitor releases"});
+        assert!(matches!(
+            parse("create", create),
+            Ok(Command::Create { .. })
+        ));
         for (op, args) in [
+            (
+                "create",
+                json!({"name":"research","purpose":"Track","servers":["github"]}),
+            ),
+            ("create", json!({"name":"Bad Name","purpose":"Track"})),
+            ("create", json!({"name":"research","purpose":"   "})),
             ("send", json!({"from":"admin","to":"review","text":"ping"})),
             ("program", json!({"op":"read","agent":"someone-else"})),
             (

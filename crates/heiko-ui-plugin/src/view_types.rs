@@ -221,6 +221,29 @@ impl OwnerCatalog {
         std::iter::once((OwnerId::Personal, &mut self.personal))
             .chain(self.agents.iter_mut().map(|(id, info)| (id.scope(), info)))
     }
+
+    /// The default workspace owner: the lead agent (`ceo` if present,
+    /// otherwise the first registered agent), falling back to `Personal`
+    /// only when no agents exist on the host.
+    pub fn default_owner(&self) -> OwnerId {
+        self.agents
+            .iter()
+            .find(|(_, info)| info.name.eq_ignore_ascii_case("ceo"))
+            .or_else(|| self.agents.iter().next())
+            .map(|(id, _)| id.scope())
+            .unwrap_or(OwnerId::Personal)
+    }
+
+    /// Owners displayed in the Team navigation rail. When agents exist, the
+    /// default lead agent replaces the redundant `Personal` entry; `Personal`
+    /// is listed only when no agents exist on the host.
+    pub fn team_owners(&self) -> impl Iterator<Item = (OwnerId, &OwnerInfo)> {
+        let show_personal = self.agents.is_empty();
+        show_personal
+            .then_some((OwnerId::Personal, &self.personal))
+            .into_iter()
+            .chain(self.agents.iter().map(|(id, info)| (id.scope(), info)))
+    }
 }
 
 /// The two letters a name's square shows.
@@ -282,5 +305,34 @@ mod owner_tests {
         let mut invalid = json;
         invalid["agents"]["personal"] = invalid["personal"].clone();
         assert!(serde_json::from_value::<OwnerCatalog>(invalid).is_err());
+    }
+
+    #[test]
+    fn default_owner_and_team_rail_prefer_ceo_and_hide_personal_when_agents_exist()
+     {
+        let empty = OwnerCatalog::new([(OwnerId::Personal, "Personal")]);
+        assert_eq!(empty.default_owner(), OwnerId::Personal);
+        assert!(
+            empty
+                .team_owners()
+                .map(|(id, _)| id)
+                .eq([OwnerId::Personal])
+        );
+
+        let billing = AgentId::allocate();
+        let ceo = AgentId::allocate();
+        let team = OwnerCatalog::new([
+            (OwnerId::Personal, "Personal"),
+            (billing.scope(), "billing"),
+            (ceo.scope(), "ceo"),
+        ]);
+        assert_eq!(team.default_owner(), ceo.scope());
+        assert!(
+            team.team_owners().all(|(id, _)| id != OwnerId::Personal),
+            "Personal must not appear in Team rail when agents exist"
+        );
+        assert_eq!(team.team_owners().count(), 2);
+        // Persisted Personal data remains readable via get().
+        assert!(team.get(OwnerId::Personal).is_some());
     }
 }

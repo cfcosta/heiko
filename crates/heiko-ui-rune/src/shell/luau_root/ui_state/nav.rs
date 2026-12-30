@@ -382,7 +382,11 @@ impl Menu<'_> {
             .items
             .into_iter()
             .filter(|(s, _)| {
-                !focused || matches!(s, Team | Main | Activity | Apps)
+                !focused
+                    || matches!(
+                        s,
+                        Team | Main | Activity | Apps | Footer | Devices
+                    )
             })
             .partition::<Vec<_>, _>(|(s, _)| matches!(s, Footer | Devices));
         let rows_of = |v: Vec<(Section, SidebarRow)>| {
@@ -470,7 +474,7 @@ fn menu(
                     (agent.id.scope(), agent.notices.len().to_string())
                 })
                 .collect();
-        for (id, entry) in ws.synced.catalog.owners() {
+        for (id, entry) in ws.synced.catalog.team_owners() {
             let key = address_id("nav-owner", id);
             m.link(
                 Team,

@@ -84,7 +84,7 @@
             "type": "string"
           },
           "scope": {
-            "description": "Optional scope: owner (default) or user (writable only in Personal)",
+            "description": "Optional scope: owner (default) or user (writable by the lead agent)",
             "type": "string"
           }
         },
@@ -115,7 +115,7 @@
             "type": "array"
           },
           "scope": {
-            "description": "owner for this workspace (default) or user for lasting shared preferences (writable only in Personal)",
+            "description": "owner for this workspace (default) or user for lasting shared preferences (writable by the lead agent)",
             "type": "string"
           },
           "supersedes": {
@@ -226,11 +226,7 @@
   "events": [],
   "fills": [],
   "forge": null,
-  "nav": {
-    "label": "Your notes",
-    "icon": "memory",
-    "page": "notes"
-  },
+  "nav": null,
   "commands": [],
   "jobs": [
     {

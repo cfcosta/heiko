@@ -111,7 +111,7 @@ return heiko.plugin({
 Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-agents for triggers, delegation and repository work.
 - Find draft app IDs with tools.workspace_list({}).apps. Read copied apps with tools.workspace_read({app=id}) and your program with tools.workspace_read({}).
 - Edit draft.files and save with tools.workspace_save(draft). Test and publish the returned revision. For unchanged files use draft.revision directly. Saving alone leaves the live version running. Publish requested apps before testing a program that polls them.
-- Use tools.save_skill for procedures, tools.memory_context for your brief, tools.agent_peers to find teammates and tools.agent_handoff to delegate.
+- Use tools.save_skill for procedures, tools.memory_context for your brief, tools.agent_peers to find teammates, tools.agent_create to add a specialist agent when needed, and tools.agent_handoff to delegate.
 - Return work with tools.agent_reply and the event's request. Use tools.app_propose for shared apps.
 - ]] .. work })
 	end,
@@ -366,6 +366,29 @@ Use Codemode for your workspace. Load the heiko-apps skill for apps or heiko-age
 				}, { "name", "purpose" }),
 			},
 			call = forward(cmd.agents.peers),
+		},
+
+		agent_create = {
+			kind = "change",
+			description = "Create a new specialist agent on the team with a lowercase name and clear purpose. "
+				.. "Check agent_peers first to avoid duplicates. The new agent gets its own workspace, inbox, and memory; "
+				.. "delegate work to it with agent_handoff or agent_send.",
+			parameters = author.object({
+				name = {
+					type = "string",
+					description = "Lowercase letters, digits, or dashes, starting with a letter (up to 40 chars), e.g. research or billing.",
+				},
+				purpose = {
+					type = "string",
+					description = "Clear one-sentence description of what this specialist agent owns.",
+				},
+			}, { "name", "purpose" }),
+			output_schema = author.object({
+				agent = { type = "string" },
+				id = { type = "string" },
+				purpose = { type = "string" },
+			}, { "agent", "id", "purpose" }),
+			call = forward(cmd.agents.create),
 		},
 
 		agent_send = {

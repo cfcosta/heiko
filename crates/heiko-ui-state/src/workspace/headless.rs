@@ -1104,13 +1104,21 @@ impl HeadlessWorkspace {
         };
         self.back_stack
             .retain(|entry| owners.get(entry.owner).is_some());
-        let owner = self.screen_owner().unwrap_or(self.owner);
+        let screen = self.screen_owner();
+        let owner = screen.unwrap_or(self.owner);
+        if screen.is_none()
+            && owner == OwnerId::Personal
+            && !owners.agents.is_empty()
+        {
+            self.owner = owners.default_owner();
+            return Vec::new();
+        }
         if owners.get(owner).is_some() {
             self.owner = owner;
             return Vec::new();
         }
-        // An issue under a retired identity is never a personal issue.
-        self.owner = OwnerId::Personal;
+        // An issue under a retired identity is never another workspace's issue.
+        self.owner = owners.default_owner();
         self.route = Route::inbox();
         self.entered()
     }
@@ -2104,5 +2112,38 @@ mod plugin_ui_tests {
             assert_eq!(ws.unread(&ws.synced.runs[0]), expected);
             assert_eq!(ws.run_in_inbox(&ws.synced.runs[0]), expected > 0);
         }
+    }
+
+    #[test]
+    fn reconcile_owner_defaults_to_ceo_agent_and_keeps_persisted_personal_runs_readable()
+     {
+        let ceo = heiko_ui_plugin::agents::AgentId::allocate();
+        let billing = heiko_ui_plugin::agents::AgentId::allocate();
+        let catalog = Catalog {
+            owners: Some(OwnerCatalog::new([
+                (OwnerId::Personal, "Personal"),
+                (billing.scope(), "billing"),
+                (ceo.scope(), "ceo"),
+            ])),
+            ..Catalog::default()
+        };
+
+        let mut ws = HeadlessWorkspace::new(replica(1));
+        ws.apply(&HostUpdate::catalog(catalog.clone()), 1);
+        assert_eq!(ws.owner, ceo.scope());
+
+        // A legacy persisted run owned by OwnerId::Personal still opens cleanly.
+        let mut legacy = RunView::new(
+            RunId("legacy-personal".into()),
+            "Old personal chat",
+            "coder",
+            "gpt-5",
+        );
+        legacy.owner = OwnerId::Personal;
+        ws.apply(&HostUpdate::History(vec![legacy]), 2);
+        ws.open_active(&RunId("legacy-personal".into()));
+        assert_eq!(ws.owner, OwnerId::Personal);
+        ws.apply(&HostUpdate::catalog(catalog), 3);
+        assert_eq!(ws.owner, OwnerId::Personal);
     }
 }

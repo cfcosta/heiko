@@ -122,14 +122,16 @@ impl PluginHost for Agents {
     async fn new(cx: &ScopedHostCx) -> anyhow::Result<Self> {
         // Probe `bwrap` availability asynchronously via `tokio::process::Command`.
         let bwrap = crate::sandbox::usable_bwrap_async().await;
-        Self::at_with_bwrap(
+        let agents = Self::at_with_bwrap(
             cx.dir.clone(),
             cx.plugin_dir(NAME),
             Arc::new(HostEnv::new(cx.clone())),
             Arc::new(SystemClock),
             bwrap,
         )
-        .await
+        .await?;
+        agents.ensure_default_lead().await?;
+        Ok(agents)
     }
 }
 
@@ -847,6 +849,53 @@ impl Agents {
         Ok(())
     }
 
+    /// Provision the default lead (`ceo`) agent if the roster is empty.
+    /// Returns `Ok(Some(identity))` when created, or `Ok(None)` if at least
+    /// one agent already exists.
+    pub async fn ensure_default_lead(
+        &self,
+    ) -> anyhow::Result<Option<Identity>> {
+        if !self.0.roster.list().is_empty() {
+            return Ok(None);
+        }
+        let name = AgentName::try_from(crate::DEFAULT_LEAD_NAME.to_owned())
+            .expect("valid default lead name");
+        let purpose =
+            crate::Purpose::try_from(crate::DEFAULT_LEAD_PURPOSE.to_owned())
+                .expect("valid default lead purpose");
+        let settings = match self.0.env.saved_settings() {
+            Some(saved) => saved.defaults(&AgentsUi).unwrap_or_default(),
+            None => Settings::default(),
+        };
+        let profile = self
+            .0
+            .roster
+            .create(name, purpose, std::collections::BTreeSet::new(), settings)
+            .await?;
+        Ok(Some(profile))
+    }
+
+    pub(crate) async fn create_agent(
+        &self,
+        name: AgentName,
+        purpose: crate::Purpose,
+        servers: std::collections::BTreeSet<String>,
+        settings: Option<Settings>,
+    ) -> anyhow::Result<Identity> {
+        let settings = match (settings, self.0.env.saved_settings()) {
+            (Some(explicit), _) => explicit,
+            (None, Some(saved)) => saved.defaults(&AgentsUi)?,
+            (None, None) => Settings::default(),
+        };
+        let profile = self
+            .0
+            .roster
+            .create(name, purpose, servers, settings)
+            .await?;
+        self.0.env.refresh();
+        Ok(profile)
+    }
+
     /// Carries out what the interface asked.
     pub async fn act(&self, act: Act) -> anyhow::Result<Option<Value>> {
         let (agent, action) = match act {
@@ -869,17 +918,8 @@ impl Agents {
                 settings,
                 servers,
             } => {
-                let settings = match (settings, self.0.env.saved_settings()) {
-                    (Some(explicit), _) => explicit,
-                    (None, Some(saved)) => saved.defaults(&AgentsUi)?,
-                    (None, None) => Settings::default(),
-                };
-                let profile = self
-                    .0
-                    .roster
-                    .create(name, purpose, servers, settings)
-                    .await?;
-                self.0.env.refresh();
+                let profile =
+                    self.create_agent(name, purpose, servers, settings).await?;
                 return Ok(Some(json!({"agent":profile.name,"id":profile.id})));
             }
         };

@@ -316,6 +316,17 @@ impl Agents {
                     .collect::<Vec<_>>();
                 json!(peers)
             }
+            Command::Create { name, purpose } => {
+                let profile = self
+                    .create_agent(name, purpose, Default::default(), None)
+                    .await
+                    .map_err(|e| format!("{e:#}"))?;
+                json!({
+                    "agent": profile.name,
+                    "id": profile.id,
+                    "purpose": profile.purpose,
+                })
+            }
             Command::Send { to, text } => {
                 self.send(actor, to.as_str(), &text).await?;
                 json!({"ok":true})

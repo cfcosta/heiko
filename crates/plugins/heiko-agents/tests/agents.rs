@@ -3141,3 +3141,39 @@ return tools.program_publish(revision)
     assert_eq!(turns[0].actor.id, profile.id);
     assert!(heard(&turns[0])[0].1.contains("build-7"));
 }
+
+#[test]
+fn default_ceo_lead_is_provisioned_once_and_can_create_specialist_agents() {
+    let f = Fixture::new();
+    let created = block_on_io(f.agents.ensure_default_lead())
+        .unwrap()
+        .expect("provisions default ceo agent when roster is empty");
+    assert_eq!(created.name.as_str(), heiko_agents::DEFAULT_LEAD_NAME);
+    assert_eq!(created.purpose.as_str(), heiko_agents::DEFAULT_LEAD_PURPOSE);
+    // Calling again is a no-op once at least one agent exists.
+    assert!(
+        block_on_io(f.agents.ensure_default_lead())
+            .unwrap()
+            .is_none()
+    );
+
+    let created_peer: Value = script(
+        &f,
+        "ceo",
+        r#"
+        local peer = tools.agent_create({
+            name = "billing",
+            purpose = "Track invoices and renewals",
+        })
+        local peers = tools.agent_peers({})
+        return { peer = peer, peers = peers }
+        "#,
+    );
+    assert_eq!(created_peer["peer"]["agent"], "billing");
+    assert_eq!(
+        created_peer["peer"]["purpose"],
+        "Track invoices and renewals"
+    );
+    assert_eq!(created_peer["peers"].as_array().unwrap().len(), 1);
+    assert_eq!(created_peer["peers"][0]["name"], "billing");
+}

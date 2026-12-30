@@ -330,7 +330,7 @@ cmd.chats = {
 -- Autonomous-agent runtime control bridge (`uses.agents`, ADR 0071).
 -- An agent can only act as itself. The host supplies its identity.
 cmd.agents = {}
-for _, method in ipairs({ "notify", "ask", "waiting", "peers", "repositories", "request_repository", "github", "pull", "change", "report", "change_status", "review_change", "send", "handoff", "receipt", "reply", "app", "program", "workspace", "schedule", "scheduled", "unschedule" }) do
+for _, method in ipairs({ "notify", "ask", "waiting", "peers", "create", "repositories", "request_repository", "github", "pull", "change", "report", "change_status", "review_change", "send", "handoff", "receipt", "reply", "app", "program", "workspace", "schedule", "scheduled", "unschedule" }) do
     cmd.agents[method] = function(args)
         return command("agents_" .. method, args)
     end

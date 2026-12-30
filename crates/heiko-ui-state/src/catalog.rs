@@ -137,6 +137,16 @@ impl Catalog {
         self.owners.iter().flat_map(OwnerCatalog::iter)
     }
 
+    pub fn team_owners(&self) -> impl Iterator<Item = (OwnerId, &OwnerInfo)> {
+        self.owners.iter().flat_map(OwnerCatalog::team_owners)
+    }
+
+    pub fn default_owner(&self) -> OwnerId {
+        self.owners
+            .as_ref()
+            .map_or(OwnerId::Personal, OwnerCatalog::default_owner)
+    }
+
     pub fn owners_mut(
         &mut self,
     ) -> impl Iterator<Item = (OwnerId, &mut OwnerInfo)> {

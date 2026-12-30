@@ -144,6 +144,10 @@ pub enum Command {
     },
     Waiting {},
     Peers {},
+    Create {
+        name: AgentName,
+        purpose: Purpose,
+    },
     Send {
         to: AgentName,
         text: String,
