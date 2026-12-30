@@ -132,6 +132,53 @@ pub trait SavedAccount {
     fn is_signed_in(&self) -> bool;
 }
 
+/// Generates the standard `AccountStore` implementation for a thin
+/// `DirAccountStore<Record>` wrapper, delegating `at`, `load_async`,
+/// `active_async`, and `set_active` while applying a caller-supplied sort
+/// order to `accounts()`.
+macro_rules! impl_dir_account_store {
+    ($store:ty, $record:ty, $error:ty, sort = $sort:expr $(,)?) => {
+        impl crate::files::AccountStore for $store {
+            type Record = $record;
+            type Error = $error;
+
+            fn at(root: impl Into<std::path::PathBuf>) -> Self {
+                Self {
+                    inner: crate::files::DirAccountStore::at(root),
+                }
+            }
+
+            async fn accounts(&self) -> Result<Vec<$record>, $error> {
+                let mut records = self.inner.accounts().await?;
+                let sort: fn(&$record, &$record) -> std::cmp::Ordering = $sort;
+                records.sort_by(sort);
+                Ok(records)
+            }
+
+            async fn load_async(
+                &self,
+                id: &crate::files::AccountId,
+            ) -> Result<Option<$record>, $error> {
+                Ok(self.inner.load_async(id).await?)
+            }
+
+            async fn active_async(
+                &self,
+            ) -> Result<Option<crate::files::AccountId>, $error> {
+                Ok(self.inner.active_async().await?)
+            }
+
+            async fn set_active(
+                &self,
+                id: &crate::files::AccountId,
+            ) -> Result<(), $error> {
+                Ok(self.inner.set_active(id).await?)
+            }
+        }
+    };
+}
+pub(crate) use impl_dir_account_store;
+
 /// A provider's saved sign-ins in one folder, and which of them is in
 /// use: what an account list and an account switch ask of a store.
 /// Saving, removing and signing out stay each provider's own.

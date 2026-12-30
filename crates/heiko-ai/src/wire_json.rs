@@ -13,9 +13,99 @@ pub(crate) use encode::encode;
 use serde::{
     Deserialize,
     Deserializer,
-    de::{Error, MapAccess, SeqAccess, Visitor},
+    de::{Error, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::{Map, Value, map::Entry};
+
+/// Distinguishes a missing JSON field from an explicitly present one.
+#[derive(Default)]
+pub(crate) enum FieldPresence<T> {
+    #[default]
+    Absent,
+    Present(T),
+}
+
+pub(crate) fn deserialize_present<'de, D, T>(
+    deserializer: D,
+) -> Result<FieldPresence<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(FieldPresence::Present)
+}
+
+/// Leniently deserializes a borrowed JSON string, ignoring any other type.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum MaybeStr<'a> {
+    Str(&'a str),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl Default for MaybeStr<'_> {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl<'a> MaybeStr<'a> {
+    pub(crate) fn as_str(&self) -> Option<&'a str> {
+        match self {
+            Self::Str(s) => Some(s),
+            Self::Other(_) => None,
+        }
+    }
+}
+
+/// Leniently deserializes a JSON `u64`, ignoring any other type.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum MaybeU64 {
+    Num(u64),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl Default for MaybeU64 {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl MaybeU64 {
+    pub(crate) fn as_u64(&self) -> Option<u64> {
+        match self {
+            Self::Num(n) => Some(*n),
+            Self::Other(_) => None,
+        }
+    }
+}
+
+/// Leniently deserializes a nested JSON object `T`, ignoring any other type.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(crate) enum MaybeObj<T> {
+    Obj(T),
+    #[allow(dead_code)]
+    Other(IgnoredAny),
+}
+
+impl<T> Default for MaybeObj<T> {
+    fn default() -> Self {
+        Self::Other(IgnoredAny)
+    }
+}
+
+impl<T> MaybeObj<T> {
+    pub(crate) fn as_ref(&self) -> Option<&T> {
+        match self {
+            Self::Obj(value) => Some(value),
+            Self::Other(_) => None,
+        }
+    }
+}
 
 pub(crate) fn parse(text: &str) -> serde_json::Result<Value> {
     serde_json::from_str::<Unique>(text).map(|value| value.0)

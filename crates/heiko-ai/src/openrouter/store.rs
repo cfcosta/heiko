@@ -87,35 +87,9 @@ impl Store {
     }
 }
 
-impl AccountStore for Store {
-    type Record = AccountRecord;
-    type Error = io::Error;
-
-    fn at(root: impl Into<PathBuf>) -> Self {
-        Self {
-            inner: DirAccountStore::at(root),
-        }
-    }
-
-    /// Sorted by id.
-    async fn accounts(&self) -> io::Result<Vec<AccountRecord>> {
-        let mut out = self.inner.accounts().await?;
-        out.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
-        Ok(out)
-    }
-
-    async fn load_async(
-        &self,
-        id: &AccountId,
-    ) -> io::Result<Option<AccountRecord>> {
-        Ok(self.inner.load_async(id).await?)
-    }
-
-    async fn active_async(&self) -> io::Result<Option<AccountId>> {
-        Ok(self.inner.active_async().await?)
-    }
-
-    async fn set_active(&self, id: &AccountId) -> io::Result<()> {
-        Ok(self.inner.set_active(id).await?)
-    }
-}
+crate::files::impl_dir_account_store!(
+    Store,
+    AccountRecord,
+    io::Error,
+    sort = |a, b| a.id.as_str().cmp(b.id.as_str()),
+);

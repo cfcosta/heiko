@@ -183,40 +183,12 @@ impl Store {
     }
 }
 
-impl AccountStore for Store {
-    type Record = AccountRecord;
-    type Error = GoogleError;
-
-    fn at(root: impl Into<PathBuf>) -> Self {
-        Self {
-            inner: DirAccountStore::at(root),
-        }
-    }
-
-    /// Sorted by label, then subject.
-    async fn accounts(&self) -> Result<Vec<AccountRecord>, GoogleError> {
-        let mut records = self.inner.accounts().await?;
-        records.sort_by(|a, b| {
-            a.label
-                .cmp(&b.label)
-                .then_with(|| a.subject.cmp(&b.subject))
-        });
-        Ok(records)
-    }
-
-    async fn load_async(
-        &self,
-        id: &AccountId,
-    ) -> Result<Option<AccountRecord>, GoogleError> {
-        Ok(self.inner.load_async(id).await?)
-    }
-
-    async fn active_async(&self) -> Result<Option<AccountId>, GoogleError> {
-        Ok(self.inner.active_async().await?)
-    }
-
-    /// Written atomically.
-    async fn set_active(&self, id: &AccountId) -> Result<(), GoogleError> {
-        Ok(self.inner.set_active(id).await?)
-    }
-}
+crate::files::impl_dir_account_store!(
+    Store,
+    AccountRecord,
+    GoogleError,
+    sort = |a, b| a
+        .label
+        .cmp(&b.label)
+        .then_with(|| a.subject.cmp(&b.subject)),
+);
