@@ -92,11 +92,6 @@ local function composer(view: View, children: heiko.RootChildren): heiko.Piece
     local banner = kit.error_banner(view.error)
     if banner then table.insert(items, banner) end
     table.insert(items, assert(children["native/team-message"]))
-    table.insert(items, ui.style(ui.button(
-        if view.pending then "Sending…" else "Send",
-        { kind = "agent_message", token = view.token },
-        "team-send"
-    ), { variant = "primary", disabled = view.pending == true }))
     return kit.stack(items, "small")
 end
 

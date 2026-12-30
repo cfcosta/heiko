@@ -363,6 +363,7 @@ struct Input {
     inbox_slot: Option<inbox::PluginRows>,
     inbox_preview_slot: Option<inbox::InboxPreview>,
     team_chat_slot: Option<native_slots::inbox::TeamChatTranscript>,
+    team_composer_slot: Option<native_slots::inbox::TeamChatComposer>,
     inspector_slot: Option<native_slots::inspector::Inspector>,
     phones_pairing_slot: Option<native_slots::phones_management::PairingSlot>,
     transcript: Option<ui_state::run::transcript::Native>,
@@ -487,6 +488,10 @@ impl Input {
                     name,
                 )
             });
+        let team_composer_slot =
+            client_surfaces.views.get("agent_team").and_then(|view| {
+                native_slots::inbox::TeamChatComposer::capture(state, view)
+            });
         let ui_state::Captured {
             snapshot: mut ui_state,
             inspector_slot,
@@ -555,6 +560,7 @@ impl Input {
             inbox_slot,
             inbox_preview_slot,
             team_chat_slot,
+            team_composer_slot,
             inspector_slot,
             phones_pairing_slot,
             transcript,
@@ -615,6 +621,10 @@ impl Input {
             (
                 self.team_chat_slot.is_some(),
                 native_slots::inbox::TEAM_CHAT_BODY,
+            ),
+            (
+                self.team_composer_slot.is_some(),
+                native_slots::inbox::TEAM_CHAT_COMPOSER,
             ),
             (self.inbox_slot.is_some(), native_slots::inbox::PLUGIN_ROWS),
             (self.composer.is_some(), crate::composer::SLOT),
@@ -1316,6 +1326,13 @@ impl Live {
                     child_frame,
                     &state.oauth_signins.chatgpt,
                 )
+            }
+            native_slots::inbox::TEAM_CHAT_COMPOSER => {
+                Some(input?.team_composer_slot.as_ref()?.draw(
+                    state,
+                    child_frame.layout,
+                    child_frame.theme,
+                ))
             }
             _ => draw_input_slot!(
                 native_slots::inspector::PANEL_SLOT => inspector_slot.draw_panel(

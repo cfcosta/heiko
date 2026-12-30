@@ -1,13 +1,17 @@
 //! Native plugin-row and preview slots backing the Inbox list and preview pane.
 
+use std::collections::BTreeSet;
+
+use heiko_ai::responses::request::ReasoningEffort;
 use heiko_ui_data::theme::ToolKind;
 use heiko_ui_kit_rune::{
     assets::{Icon, State},
-    pieces::{self, BtnKind, BtnSize, Hang},
+    pieces::{self, BtnKind, BtnSize, ComposerLook, Hang, Phrase},
     theme::{
         Theme,
         Type,
         Weight,
+        control,
         radius,
         size,
         sp,
@@ -16,13 +20,28 @@ use heiko_ui_kit_rune::{
     },
 };
 use heiko_ui_state::view::{Item, ToolCard, ToolState};
-use rune::{El, col, el, row, text};
+use rune::{
+    Cursor,
+    El,
+    ScrollSpec,
+    TextEdit,
+    col,
+    edit_access,
+    el,
+    row,
+    text,
+    text_input,
+    tok,
+};
+use serde_json::{Value, json};
 
 use crate::{
     RuneShellState,
     format::{format_retry_label, format_stop_notice},
+    machines::ComposerPopover,
     shell::luau_root::{
         ContentFrame,
+        client_surfaces::try_dispatch,
         inbox::{
             InboxPreview,
             PluginRows,
@@ -31,7 +50,11 @@ use crate::{
             choices,
             origin,
         },
-        plugin_helpers::{ScopedSlotSpec, draw_scoped_plugin_node},
+        plugin_helpers::{
+            ScopedSlotSpec,
+            draw_scoped_plugin_node,
+            read_overview,
+        },
         scoped_plugin,
     },
     state::{InboxNotice, ShellAction},
@@ -40,6 +63,7 @@ use crate::{
 pub(crate) const PLUGIN_ROWS: &str = "native/inbox-plugin-rows";
 pub(crate) const BODY: &str = "native/inbox-preview-body";
 pub(crate) const TEAM_CHAT_BODY: &str = "native/team-chat-body";
+pub(crate) const TEAM_CHAT_COMPOSER: &str = "native/team-message";
 pub(crate) const FETCH_PREFIX: &str = "heiko-inbox-preview/";
 
 /// Backing slot for the desktop `Chat with <agent>` right rail so it renders
@@ -115,6 +139,560 @@ fn is_team_chat_item(item: &Item) -> bool {
         | Item::Anchor { .. }
         | Item::Rewrite { .. }
         | Item::TurnEnd { .. } => false,
+    }
+}
+
+/// Unified native composer for the sidebar team chat and `first_request` card.
+/// Matches the full composer's `composer_shell` design with Enter-to-send,
+/// compact model/effort pickers, `@` repo mentions, `/` slash commands, and an
+/// inline Send button.
+#[derive(PartialEq)]
+pub(crate) struct TeamChatComposer {
+    agent_name: String,
+    field_key: String,
+    token: String,
+    pending: bool,
+    first_request: bool,
+    model: String,
+    effort: ReasoningEffort,
+    available_models: Vec<String>,
+    agent_commands: Vec<(String, Option<String>)>,
+}
+
+impl TeamChatComposer {
+    pub(crate) fn capture(
+        state: &RuneShellState,
+        team_view: &Value,
+    ) -> Option<Self> {
+        let token = team_view.get("token")?.as_str()?.to_owned();
+        let pending = team_view
+            .get("pending")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let first_request = team_view
+            .get("first_request")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        state.with_workspace(|ws| {
+            let overview = read_overview(ws)?;
+            let agent = overview.owner(ws.owner)?;
+            let field_key = heiko_ui_plugin::agents::inbox_draft_key(agent.id);
+            let model = agent
+                .settings
+                .model
+                .clone()
+                .unwrap_or_else(|| overview.default_model());
+            let mut seen = BTreeSet::new();
+            let available_models = overview
+                .available_models()
+                .into_iter()
+                .filter(|id| !id.is_empty() && seen.insert(id.clone()))
+                .collect();
+            let agent_commands = agent
+                .commands()
+                .map(|(cmd, hint)| (cmd.to_owned(), hint.map(str::to_owned)))
+                .collect();
+            Some(Self {
+                agent_name: agent.name.clone(),
+                field_key,
+                token,
+                pending,
+                first_request,
+                model,
+                effort: agent.settings.effort,
+                available_models,
+                agent_commands,
+            })
+        })
+    }
+
+    pub(crate) fn draw(
+        &self,
+        state: &RuneShellState,
+        layout: crate::ShellLayout,
+        t: &Theme,
+    ) -> El {
+        let compact = !self.first_request || layout.is_phone();
+        let look = if compact {
+            ComposerLook::Phone
+        } else {
+            ComposerLook::Run
+        };
+        let repo_names: Vec<String> = state.with_workspace(|ws| {
+            ws.synced
+                .catalog
+                .listed()
+                .take(12)
+                .map(|repo| repo.name.clone())
+                .collect()
+        });
+
+        let mut container = col().w_full().min_w(0.0).gap(sp(2.0));
+        if state.team_composer_popover.is_open() {
+            container = container
+                .on_key_preview(move |s: &mut RuneShellState, event, _tx| {
+                    if event.mods == rune::Mods::default()
+                        && event.key == rune::Key::Escape
+                    {
+                        s.team_composer_popover.close()
+                    } else {
+                        false
+                    }
+                })
+                .on_any_press(move |s: &mut RuneShellState, _, p, _| {
+                    if p.x < 0.0 || p.y < 0.0 || p.x >= p.w || p.y >= p.h {
+                        s.team_composer_popover.close();
+                    }
+                });
+        }
+
+        match state.team_composer_popover {
+            ComposerPopover::Model if !self.available_models.is_empty() => {
+                let mut picker = team_popover_box(
+                    "team-model-picker-popover",
+                    Some(220.0),
+                    t,
+                );
+                for model_id in &self.available_models {
+                    let active = model_id == &self.model;
+                    let id = model_id.clone();
+                    let token = self.token.clone();
+                    picker = picker.child(
+                        team_popover_option(
+                            format!("team-pick-model-{model_id}"),
+                            model_id.clone(),
+                            active,
+                            t,
+                            move |s| {
+                                s.team_composer_popover.close();
+                                try_dispatch(
+                                    s,
+                                    &json!({
+                                        "kind": "agent_set_model",
+                                        "token": token,
+                                        "model": id,
+                                    }),
+                                );
+                            },
+                        )
+                        .child(
+                            text(model_id)
+                                .font(text_style(Type::CONTROL))
+                                .color(if active {
+                                    t.accent_text
+                                } else {
+                                    t.text
+                                })
+                                .truncate()
+                                .grow(1.0)
+                                .min_w(0.0),
+                        ),
+                    );
+                }
+                container = container.child(picker);
+            }
+            ComposerPopover::Effort => {
+                let mut picker =
+                    team_popover_box("team-effort-picker-popover", None, t);
+                for effort in [
+                    ReasoningEffort::Low,
+                    ReasoningEffort::Medium,
+                    ReasoningEffort::High,
+                ] {
+                    let active = effort == self.effort;
+                    let label = effort.as_str();
+                    let token = self.token.clone();
+                    picker = picker.child(
+                        team_popover_option(
+                            format!("team-pick-effort-{label}"),
+                            label,
+                            active,
+                            t,
+                            move |s| {
+                                s.team_composer_popover.close();
+                                try_dispatch(
+                                    s,
+                                    &json!({
+                                        "kind": "agent_set_effort",
+                                        "token": token,
+                                        "effort": effort,
+                                    }),
+                                );
+                            },
+                        )
+                        .child(
+                            text(label).font(text_style(Type::CONTROL)).color(
+                                if active { t.accent_text } else { t.text },
+                            ),
+                        ),
+                    );
+                }
+                container = container.child(picker);
+            }
+            ComposerPopover::Mention if !repo_names.is_empty() => {
+                let mut picker =
+                    team_popover_box("team-mention-popover", Some(200.0), t);
+                for repo_name in &repo_names {
+                    let mention_label = format!("@{repo_name}");
+                    let field_key = self.field_key.clone();
+                    let name = repo_name.clone();
+                    picker = picker.child(
+                        team_popover_option(
+                            format!("team-mention-repo-{repo_name}"),
+                            repo_name.clone(),
+                            false,
+                            t,
+                            move |s| {
+                                let cur = s
+                                    .plugin_inputs
+                                    .get(&field_key)
+                                    .map(|e| e.text.clone())
+                                    .unwrap_or_default();
+                                let next = if cur.ends_with('@') {
+                                    format!("{cur}{name} ")
+                                } else if cur.is_empty() {
+                                    format!("@{name} ")
+                                } else {
+                                    format!("{cur} @{name} ")
+                                };
+                                s.plugin_inputs.insert(
+                                    field_key.clone(),
+                                    TextEdit::new(next),
+                                );
+                                s.team_composer_popover.close();
+                            },
+                        )
+                        .child(
+                            text(mention_label)
+                                .font(text_style(Type::CONTROL))
+                                .color(t.text)
+                                .truncate(),
+                        ),
+                    );
+                }
+                container = container.child(picker);
+            }
+            ComposerPopover::Slash => {
+                let mut picker =
+                    team_popover_box("team-slash-popover", Some(220.0), t);
+                let clear_key = self.field_key.clone();
+                picker = picker.child(team_slash_row(
+                    "team-slash-clear",
+                    "/clear",
+                    None,
+                    "Clear the draft",
+                    compact,
+                    t,
+                    move |s| {
+                        s.plugin_inputs.remove(&clear_key);
+                        s.team_composer_popover.close();
+                    },
+                ));
+                let settings_token = self.token.clone();
+                picker = picker.child(team_slash_row(
+                    "team-slash-settings",
+                    "/settings",
+                    None,
+                    "Open agent settings",
+                    compact,
+                    t,
+                    move |s| {
+                        s.team_composer_popover.close();
+                        try_dispatch(
+                            s,
+                            &json!({
+                                "kind": "agent_workspace_settings",
+                                "token": settings_token,
+                            }),
+                        );
+                    },
+                ));
+                for (cmd, hint) in &self.agent_commands {
+                    let display = format!("/{}", cmd.trim_start_matches('/'));
+                    let field_key = self.field_key.clone();
+                    let insert = format!("{display} ");
+                    picker = picker.child(team_slash_row(
+                        format!("team-slash-{}", cmd.trim_start_matches('/')),
+                        &display,
+                        hint.as_deref(),
+                        "Agent command",
+                        compact,
+                        t,
+                        move |s| {
+                            s.plugin_inputs.insert(
+                                field_key.clone(),
+                                TextEdit::new(insert.clone()),
+                            );
+                            s.team_composer_popover.close();
+                        },
+                    ));
+                }
+                container = container.child(picker);
+            }
+            _ => {}
+        }
+
+        let fallback = TextEdit::new("");
+        let edit_ref = state
+            .plugin_inputs
+            .get(&self.field_key)
+            .unwrap_or(&fallback);
+        let edit_key = self.field_key.clone();
+        let submit_key = self.field_key.clone();
+        let submit_token = self.token.clone();
+        let pending = self.pending;
+        let input = text_input(edit_ref, text_style(Type::COMPOSER))
+            .key("team-message")
+            .label(format!("Message {}", self.agent_name))
+            .w_full()
+            .min_w(0.0)
+            .min_h(control::MEDIUM)
+            .color(t.text)
+            .placeholder(format!("Message {}…", self.agent_name), t.dim)
+            .on_edit(edit_access(move |s: &mut RuneShellState| {
+                s.plugin_inputs
+                    .entry(edit_key.clone())
+                    .or_insert_with(|| TextEdit::new(""))
+            }))
+            .on_submit(move |s: &mut RuneShellState, _tx| {
+                if pending
+                    || s.plugin_inputs
+                        .get(&submit_key)
+                        .is_some_and(TextEdit::is_composing)
+                    || (s.team_composer_popover.is_open()
+                        && s.team_composer_popover != ComposerPopover::Slash)
+                {
+                    return;
+                }
+                submit_team_message(s, &submit_key, &submit_token);
+            });
+
+        let model_display = crate::shell::luau_root::display_capped(
+            &self.model,
+            if compact { 20 } else { 32 },
+        );
+        let model_btn = pieces::word(&model_display, t)
+            .key("team-model-picker")
+            .role("button")
+            .label(format!("Model: {}", self.model))
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .hover_fill(t.card)
+            .on_press(|s: &mut RuneShellState| {
+                s.team_composer_popover.toggle(ComposerPopover::Model);
+            });
+        let effort_label = self.effort.as_str();
+        let effort_btn = pieces::word(effort_label, t)
+            .key("team-effort-picker")
+            .role("button")
+            .label(format!("Effort: {effort_label}"))
+            .focusable(true)
+            .cursor(Cursor::Pointer)
+            .hover_fill(t.card)
+            .on_press(|s: &mut RuneShellState| {
+                s.team_composer_popover.toggle(ComposerPopover::Effort);
+            });
+        let sentence = pieces::with_sentence(
+            [
+                Phrase::Said("with".to_owned()),
+                Phrase::Word(model_btn),
+                Phrase::Word(effort_btn),
+            ],
+            t,
+        );
+
+        let mut hints = Vec::new();
+        if !repo_names.is_empty() {
+            hints.push(
+                pieces::kbd("@", t)
+                    .key("team-mention-btn")
+                    .role("button")
+                    .label("Mention")
+                    .focusable(true)
+                    .cursor(Cursor::Pointer)
+                    .on_press(|s: &mut RuneShellState| {
+                        s.team_composer_popover
+                            .toggle(ComposerPopover::Mention);
+                    }),
+            );
+        }
+        hints.push(
+            pieces::kbd("/", t)
+                .key("team-slash-btn")
+                .role("button")
+                .label("Slash commands")
+                .focusable(true)
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut RuneShellState| {
+                    s.team_composer_popover.toggle(ComposerPopover::Slash);
+                }),
+        );
+
+        let btn_sz = if layout.is_phone() {
+            BtnSize::Touch
+        } else if compact {
+            BtnSize::Small
+        } else {
+            BtnSize::Base
+        };
+        let send_btn = if self.pending {
+            pieces::btn_disabled("Sending…", BtnKind::Primary, btn_sz, t)
+                .key("team-send")
+        } else {
+            let field_key = self.field_key.clone();
+            let token = self.token.clone();
+            pieces::btn_with(
+                None,
+                "Send",
+                Some(pieces::kbd_on("↵", t)),
+                BtnKind::Primary,
+                btn_sz,
+                false,
+                t,
+            )
+            .key("team-send")
+            .focusable(true)
+            .motion(tok::motion::SNAPPY)
+            .on_press(move |s: &mut RuneShellState| {
+                submit_team_message(s, &field_key, &token);
+            })
+        };
+
+        let shell = pieces::composer_shell(
+            input,
+            sentence,
+            hints,
+            vec![send_btn],
+            look,
+            t,
+        )
+        .mt(0.0)
+        .mb(0.0);
+
+        container.child(shell)
+    }
+}
+
+fn submit_team_message(
+    state: &mut RuneShellState,
+    field_key: &str,
+    token: &str,
+) {
+    state.team_composer_popover.close();
+    let trimmed = state
+        .plugin_inputs
+        .get(field_key)
+        .map(|edit| edit.text.trim())
+        .unwrap_or_default();
+    if trimmed == "/clear" {
+        state.plugin_inputs.remove(field_key);
+        return;
+    }
+    if trimmed == "/settings" {
+        state.plugin_inputs.remove(field_key);
+        try_dispatch(
+            state,
+            &json!({ "kind": "agent_workspace_settings", "token": token }),
+        );
+        return;
+    }
+    try_dispatch(state, &json!({ "kind": "agent_message", "token": token }));
+}
+
+fn team_popover_box(key: &'static str, max_h: Option<f32>, t: &Theme) -> El {
+    let box_el = col()
+        .key(key)
+        .w_full()
+        .min_w(0.0)
+        .padding(sp(1.5))
+        .gap(sp(0.5))
+        .radius(radius::BOX)
+        .fill(t.raised)
+        .border(size::LINE, t.border_strong);
+    match max_h {
+        Some(h) => box_el.max_h(h).scroll(ScrollSpec {
+            stick_bottom: false,
+        }),
+        None => box_el,
+    }
+}
+
+fn team_popover_option(
+    key: impl Into<String>,
+    label: impl Into<String>,
+    active: bool,
+    t: &Theme,
+    on_press: impl Fn(&mut RuneShellState) + 'static,
+) -> El {
+    let mut item = row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .w_full()
+        .min_w(0.0)
+        .min_h(size::ROW)
+        .px(sp(2.5))
+        .py(sp(1.5))
+        .center_y()
+        .justify_between()
+        .gap(sp(2.0))
+        .radius(radius::CONTROL)
+        .hover_fill(t.card)
+        .cursor(Cursor::Pointer)
+        .on_press(on_press);
+    if active {
+        item = item.fill(t.card);
+    }
+    item
+}
+
+fn team_slash_row(
+    key: impl Into<String>,
+    display_name: &str,
+    hint: Option<&str>,
+    summary: &str,
+    compact: bool,
+    t: &Theme,
+    on_press: impl Fn(&mut RuneShellState) + 'static,
+) -> El {
+    let mut lead = row()
+        .min_w(0.0)
+        .center_y()
+        .gap(sp(1.5))
+        .shrink_by(0.0)
+        .child(
+            text(display_name.to_owned())
+                .font(text_style(Type::TOOL))
+                .color(t.accent_text)
+                .truncate()
+                .shrink_by(0.0),
+        );
+    if let Some(hint) = hint.map(str::trim).filter(|h| !h.is_empty()) {
+        lead = lead.child(
+            text(hint.to_owned())
+                .font(text_style(Type::CAPTION))
+                .color(t.muted)
+                .truncate()
+                .shrink(),
+        );
+    }
+    let summary_el = text(summary.to_owned())
+        .font(text_style(Type::CAPTION))
+        .color(t.muted)
+        .truncate();
+    let option = team_popover_option(key, display_name, false, t, on_press);
+    if compact {
+        option.child(
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(sp(0.5))
+                .child(lead.w_full())
+                .child(summary_el.w_full()),
+        )
+    } else {
+        option.child(lead).child(summary_el.grow(1.0).min_w(0.0))
     }
 }
 
@@ -621,5 +1199,113 @@ mod tests {
             TeamChatTranscript::capture(&state, &id, "Milo").is_some(),
             expected_visible
         );
+    }
+
+    fn sample_team_composer(pending: bool) -> TeamChatComposer {
+        TeamChatComposer {
+            agent_name: "Milo".into(),
+            field_key: "heiko-agents:chat/milo".into(),
+            token: "tok-milo".into(),
+            pending,
+            first_request: false,
+            model: "gpt-5.4-mini".into(),
+            effort: ReasoningEffort::Medium,
+            available_models: vec!["gpt-5.4-mini".into(), "gpt-5.4".into()],
+            agent_commands: vec![("triage".into(), Some("<id>".into()))],
+        }
+    }
+
+    #[test]
+    fn team_chat_composer_renders_shell_controls_and_omits_dead_mention_button_without_repos()
+     {
+        use rune::{Cx, Env, Runtime};
+
+        fn view(state: &RuneShellState, _: &mut Cx<RuneShellState>) -> El {
+            let t = Theme::heiko();
+            sample_team_composer(false).draw(
+                state,
+                crate::ShellLayout::Desktop,
+                &t,
+            )
+        }
+
+        let state = RuneShellState::new(324.0);
+        let mut runtime =
+            Runtime::new(state, view, (324.0, 400.0), Env::new(true, 1.0));
+        heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+        runtime.frame(0.0);
+
+        let elements = runtime.elements();
+        let keys: Vec<&str> =
+            elements.iter().filter_map(|el| el.key.as_deref()).collect();
+        assert!(keys.contains(&"team-message"), "missing input in {keys:?}");
+        assert!(keys.contains(&"team-send"), "missing Send in {keys:?}");
+        assert!(
+            keys.contains(&"team-model-picker"),
+            "missing model picker in {keys:?}"
+        );
+        assert!(
+            keys.contains(&"team-effort-picker"),
+            "missing effort picker in {keys:?}"
+        );
+        assert!(
+            keys.contains(&"team-slash-btn"),
+            "missing slash trigger in {keys:?}"
+        );
+        assert!(
+            !keys.contains(&"team-mention-btn"),
+            "mention trigger must not render when no repos exist: {keys:?}"
+        );
+    }
+
+    #[test]
+    fn team_chat_composer_clear_command_clears_draft_without_sending() {
+        let mut state = RuneShellState::new(324.0);
+        let key = "heiko-agents:chat/milo";
+        state
+            .plugin_inputs
+            .insert(key.into(), TextEdit::new("  /clear  "));
+        state.team_composer_popover = ComposerPopover::Slash;
+
+        submit_team_message(&mut state, key, "tok-milo");
+
+        assert!(!state.plugin_inputs.contains_key(key));
+        assert_eq!(state.team_composer_popover, ComposerPopover::Closed);
+        assert!(state.pending_workspace_events.is_empty());
+    }
+
+    #[test]
+    fn team_chat_composer_popovers_render_model_effort_and_slash_options() {
+        use rune::{Cx, Env, Runtime};
+
+        fn view(state: &RuneShellState, _: &mut Cx<RuneShellState>) -> El {
+            let t = Theme::heiko();
+            sample_team_composer(false).draw(
+                state,
+                crate::ShellLayout::Desktop,
+                &t,
+            )
+        }
+
+        for (popover, expected_key) in [
+            (ComposerPopover::Model, "team-model-picker-popover"),
+            (ComposerPopover::Effort, "team-effort-picker-popover"),
+            (ComposerPopover::Slash, "team-slash-popover"),
+        ] {
+            let mut state = RuneShellState::new(324.0);
+            state.team_composer_popover = popover;
+            let mut runtime =
+                Runtime::new(state, view, (324.0, 400.0), Env::new(true, 1.0));
+            heiko_ui_kit_rune::assets::register_fonts(&mut runtime);
+            runtime.frame(0.0);
+
+            let elements = runtime.elements();
+            let keys: Vec<&str> =
+                elements.iter().filter_map(|el| el.key.as_deref()).collect();
+            assert!(
+                keys.contains(&expected_key),
+                "expected {expected_key} for {popover:?}, got {keys:?}"
+            );
+        }
     }
 }

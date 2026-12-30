@@ -266,6 +266,8 @@ pub struct RuneShellState {
     pub repos_expanded: bool,
     /// Mutually exclusive inline popover above the prompt composer.
     pub composer_popover: ComposerPopover,
+    /// Mutually exclusive inline popover above the sidebar team-chat composer.
+    pub team_composer_popover: ComposerPopover,
     slash_index: Option<usize>,
     slash_choices: std::collections::BTreeMap<String, commands::Command>,
     pub(crate) slash_error: Option<&'static str>,
@@ -399,6 +401,7 @@ impl RuneShellState {
             local_repo_add: Default::default(),
             repos_expanded: false,
             composer_popover: ComposerPopover::Closed,
+            team_composer_popover: ComposerPopover::Closed,
             slash_index: Some(0),
             slash_choices: Default::default(),
             slash_error: None,
@@ -573,6 +576,7 @@ impl RuneShellState {
 
     pub(crate) fn workspace_back(&mut self) {
         self.composer_popover.close();
+        self.team_composer_popover.close();
         let from = self.route();
         self.update_workspace(|ws| ((), ws.go_back()));
         let to = self.route();
@@ -1051,6 +1055,7 @@ impl RuneShellState {
             (previous != ws.owner, events)
         });
         if changed {
+            self.team_composer_popover.close();
             self.observation.record(|| ShellEvent::OwnerSelected(owner));
         }
     }
@@ -1190,6 +1195,7 @@ impl RuneShellState {
         match action {
             ShellAction::Navigate(target) => {
                 self.composer_popover.close();
+                self.team_composer_popover.close();
                 let prev = self.route();
                 self.navigate_workspace(target.clone());
                 if prev != target {
@@ -1312,6 +1318,7 @@ impl RuneShellState {
                 None | Some(ShellOverlay::None) => {
                     if !self.dismiss_slash_suggestions()
                         && !self.composer_popover.close()
+                        && !self.team_composer_popover.close()
                     {
                         self.apply(ShellAction::GoBack);
                     }

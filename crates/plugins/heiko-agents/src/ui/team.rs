@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use heiko_agent::tool::RunId;
+use heiko_ai::responses::request::ReasoningEffort;
 use heiko_ui_plugin::{
     PluginValue,
     agents::{Delivery, inbox_draft_key as field},
@@ -14,8 +15,6 @@ use heiko_ui_plugin::{
         ClientSurfaceExt,
         ClientSurfaceHost,
         ClientSurfaceOutput,
-        InputKind,
-        InputSlot,
         SurfaceRoute,
         canonical_digest as digest,
         submission::{Reply, Submission},
@@ -30,6 +29,7 @@ use crate::{
     ChatMessage,
     NAME,
     Overview,
+    Setting,
     apps::{App, Page},
 };
 
@@ -212,15 +212,7 @@ impl ClientSurface for TeamSurface {
             }
         }
         view["revision"] = json!(digest(&view));
-        let slot = InputSlot {
-            field_key: field(agent.id),
-            dom_key: "team-message".into(),
-            label: format!("Message {}", agent.name),
-            placeholder: format!("Message {}…", agent.name),
-            kind: InputKind::Paragraph(String::new()),
-            on_change: None,
-        };
-        Some(ClientSurfaceOutput::with_slots(view, vec![slot.mount()]))
+        Some(ClientSurfaceOutput::view_only(view))
     }
 
     fn dispatch(
@@ -232,6 +224,39 @@ impl ClientSurface for TeamSurface {
         if kind == "agent_open_tab" {
             if let Some(token) = payload["token"].as_str() {
                 open_tab(host, token);
+            }
+            return true;
+        }
+        if kind == "agent_set_model" {
+            if let Some(agent) = verified_agent(host, payload)
+                && let Some(model) =
+                    payload["model"].as_str().filter(|m| !m.is_empty())
+            {
+                host.emit_plugin_act(
+                    NAME,
+                    json!(
+                        AgentAction::Configure(Setting::Model(
+                            model.to_owned()
+                        ))
+                        .for_agent(agent)
+                    ),
+                );
+            }
+            return true;
+        }
+        if kind == "agent_set_effort" {
+            if let Some(agent) = verified_agent(host, payload)
+                && let Ok(effort) = serde_json::from_value::<ReasoningEffort>(
+                    payload["effort"].clone(),
+                )
+            {
+                host.emit_plugin_act(
+                    NAME,
+                    json!(
+                        AgentAction::Configure(Setting::Effort(effort))
+                            .for_agent(agent)
+                    ),
+                );
             }
             return true;
         }
@@ -259,11 +284,7 @@ impl ClientSurface for TeamSurface {
             "agent_message" => send_message,
             _ => return false,
         };
-        let Some(agent) = host
-            .catalog_plugin_data(NAME)
-            .and_then(|catalog| selected(host, &catalog).map(|a| a.id))
-            .filter(|&agent| payload["token"] == digest(agent))
-        else {
+        let Some(agent) = verified_agent(host, payload) else {
             return true;
         };
         action(agent, host);
@@ -293,6 +314,15 @@ impl ClientSurface for TeamSurface {
             break;
         }
     }
+}
+
+fn verified_agent(
+    host: &dyn ClientActionHost,
+    payload: &Value,
+) -> Option<AgentId> {
+    host.catalog_plugin_data(NAME)
+        .and_then(|catalog| selected(host, &catalog).map(|a| a.id))
+        .filter(|&agent| payload["token"] == digest(agent))
 }
 
 fn send_message(agent: AgentId, host: &mut dyn ClientActionHost) {
