@@ -118,5 +118,5 @@ t.screen("client_direnv_settings renders empty and missing-loader states without
 	app:take_events()
 	require_client_root(app)
 	app:assert_layout_clean()
-	t.equal(has_text(app, "No repositories are registered.", min_x), true, "empty state shown")
+	t.equal(has_text(app, "No repositories yet.", min_x), true, "empty state shown")
 end)

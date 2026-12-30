@@ -1223,7 +1223,7 @@ mod tests {
             ..Catalog::default()
         };
         state.apply_host_update(
-            &heiko_ui_state::update::HostUpdate::Catalog(catalog),
+            &heiko_ui_state::update::HostUpdate::Catalog(Box::new(catalog)),
             0,
         );
         state.navigate_workspace(Route::Plugins);

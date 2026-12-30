@@ -131,12 +131,12 @@ t.screen("inspector toggles open and closed on desktop run screen", function(app
 	app:desktop()
 	app:open("run")
 
-	local details_toggle = assert(ui.find_button(app, "Details", 244), "missing Details toggle")
-	app:assert_visible(details_toggle.id)
+	local close_toggle = assert(ui.find_button(app, "Close details", 1100), "missing Close details toggle")
+	app:assert_visible(close_toggle.id)
 	t.equal(has_text_substr(app, "Status", 1100), true, "desktop inspector starts open")
 
-	ui.click(app, details_toggle.id)
-	t.equal(has_text_substr(app, "Status", 1100), false, "clicking Details hides inspector")
+	ui.click(app, close_toggle.id)
+	t.equal(has_text_substr(app, "Status", 1100), false, "clicking Close details hides inspector")
 	app:assert_layout_clean()
 
 	ui.click_button(app, "Details", 244)

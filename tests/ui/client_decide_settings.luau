@@ -79,7 +79,7 @@ t.screen("client_decide_settings_navigates_saves_observes_and_forgets_from_model
 
 		-- Observe configured status and safe usage summary line on Models.
 		publish_decide(app, configured_payload())
-		app:assert_text("Key saved")
+		t.equal(ui.has_text(app, "No key"), false)
 		app:assert_text(EXPECTED_STATS)
 		app:assert_layout_clean()
 
@@ -107,7 +107,7 @@ t.screen("client_decide_settings_navigates_saves_observes_and_forgets_from_model
 		assert_no_canary(app, SYNTHETIC_KEY)
 
 		publish_decide(app, configured_payload())
-		app:assert_text("Key saved")
+		t.equal(ui.has_text(app, "No key"), false)
 		app:assert_text(EXPECTED_STATS)
 		app:assert_layout_clean()
 

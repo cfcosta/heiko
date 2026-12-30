@@ -166,8 +166,8 @@ t.screen_property("coordinate clicks on interactive controls mutate UI state or 
 		app:desktop()
 		app:open("run")
 		t.equal(has_text_substr(app, "Status", 1100), true, "inspector starts visible")
-		click_button_center(app, "Details", 244)
-		t.equal(has_text_substr(app, "Status", 1100), false, "click_xy on Details hides inspector")
+		click_button_center(app, "Close details", 1100)
+		t.equal(has_text_substr(app, "Status", 1100), false, "click_xy on Close details hides inspector")
 		click_button_center(app, "Details", 244)
 		t.equal(has_text_substr(app, "Status", 1100), true, "click_xy on Details restores inspector")
 	elseif scenario == "events-toggle" then

@@ -225,20 +225,26 @@ impl OwnerCatalog {
     /// The default workspace owner: the lead agent (`ceo` if present,
     /// otherwise the first registered agent), falling back to `Personal`
     /// only when no agents exist on the host.
+    /// The default owner for a workspace: prefers the provisioned `ceo` lead
+    /// agent, falling back to `OwnerId::Personal` when no `ceo` lead exists
+    /// (e.g., legacy or synthetic test catalogs).
     pub fn default_owner(&self) -> OwnerId {
         self.agents
             .iter()
             .find(|(_, info)| info.name.eq_ignore_ascii_case("ceo"))
-            .or_else(|| self.agents.iter().next())
             .map(|(id, _)| id.scope())
             .unwrap_or(OwnerId::Personal)
     }
 
-    /// Owners displayed in the Team navigation rail. When agents exist, the
-    /// default lead agent replaces the redundant `Personal` entry; `Personal`
-    /// is listed only when no agents exist on the host.
+    /// Owners displayed in the Team navigation rail. When a `ceo` lead agent
+    /// is present, it replaces the redundant `Personal` entry; otherwise
+    /// `Personal` remains listed.
     pub fn team_owners(&self) -> impl Iterator<Item = (OwnerId, &OwnerInfo)> {
-        let show_personal = self.agents.is_empty();
+        let has_ceo = self
+            .agents
+            .iter()
+            .any(|(_, info)| info.name.eq_ignore_ascii_case("ceo"));
+        let show_personal = !has_ceo;
         show_personal
             .then_some((OwnerId::Personal, &self.personal))
             .into_iter()

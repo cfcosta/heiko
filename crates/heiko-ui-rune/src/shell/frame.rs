@@ -353,7 +353,11 @@ mod tests {
             };
             for (open_label, close_label, overlay) in [
                 ("More", "Close menu", "client-overlay-phone-drawer"),
-                ("Details", "Close", "client-overlay-inspector-drawer"),
+                (
+                    "Details",
+                    "Close details",
+                    "client-overlay-inspector-drawer",
+                ),
             ] {
                 runner.open(Route::run_id("run-1"));
                 click_button(&mut runner, open_label);

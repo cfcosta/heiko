@@ -2119,13 +2119,13 @@ mod plugin_ui_tests {
      {
         let ceo = heiko_ui_plugin::agents::AgentId::allocate();
         let billing = heiko_ui_plugin::agents::AgentId::allocate();
-        let catalog = Catalog {
-            owners: Some(OwnerCatalog::new([
+        let catalog = crate::catalog::Catalog {
+            owners: Some(crate::catalog::OwnerCatalog::new([
                 (OwnerId::Personal, "Personal"),
                 (billing.scope(), "billing"),
                 (ceo.scope(), "ceo"),
             ])),
-            ..Catalog::default()
+            ..crate::catalog::Catalog::default()
         };
 
         let mut ws = HeadlessWorkspace::new(replica(1));

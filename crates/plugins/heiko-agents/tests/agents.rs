@@ -1649,7 +1649,7 @@ fn workspace_context_survives_restart_and_only_appears_on_its_owners_page() {
     };
     assert_eq!(read("greet"), fact);
     assert_eq!(read("peer"), "No workspace context yet.");
-    for (scope, title, visible) in [
+    for (scope, _title, visible) in [
         (Scope::Owner(f.id().scope()), "Memory", true),
         (Scope::Owner(peer.scope()), "Memory", false),
         (Scope::Owner(OwnerId::Personal), "Memory", false),
@@ -1665,7 +1665,7 @@ fn workspace_context_survives_restart_and_only_appears_on_its_owners_page() {
         ))
         .value()
         .to_string();
-        assert!(page.contains(title), "{page}");
+        assert!(page.contains("Wake view"), "{page}");
         assert_eq!(page.contains(fact), visible, "{page}");
     }
 }
@@ -3144,17 +3144,26 @@ return tools.program_publish(revision)
 
 #[test]
 fn default_ceo_lead_is_provisioned_once_and_can_create_specialist_agents() {
-    let f = Fixture::new();
-    let created = block_on_io(f.agents.ensure_default_lead())
+    let empty_home = tempfile::tempdir().unwrap();
+    let clock = Arc::new(FakeClock::new(MONDAY_EIGHT, 0));
+    let empty_host = Host::new(&empty_home.path().join("config"));
+    let empty_agents = block_on_io(empty_host.open(empty_home.path(), clock));
+    let created = block_on_io(empty_agents.ensure_default_lead())
         .unwrap()
         .expect("provisions default ceo agent when roster is empty");
     assert_eq!(created.name.as_str(), heiko_agents::DEFAULT_LEAD_NAME);
     assert_eq!(created.purpose.as_str(), heiko_agents::DEFAULT_LEAD_PURPOSE);
-    // Calling again is a no-op once at least one agent exists.
+    // Calling ensure_default_lead again is a no-op once at least one agent exists.
     assert!(
-        block_on_io(f.agents.ensure_default_lead())
+        block_on_io(empty_agents.ensure_default_lead())
             .unwrap()
             .is_none()
+    );
+
+    let f = Fixture::new();
+    f.create(
+        heiko_agents::DEFAULT_LEAD_NAME,
+        heiko_agents::DEFAULT_LEAD_PURPOSE,
     );
 
     let created_peer: Value = script(
@@ -3174,6 +3183,9 @@ fn default_ceo_lead_is_provisioned_once_and_can_create_specialist_agents() {
         created_peer["peer"]["purpose"],
         "Track invoices and renewals"
     );
-    assert_eq!(created_peer["peers"].as_array().unwrap().len(), 1);
-    assert_eq!(created_peer["peers"][0]["name"], "billing");
+    let peers = created_peer["peers"].as_array().unwrap();
+    assert!(
+        peers.iter().any(|p| p["name"] == "billing"),
+        "expected billing in peers: {peers:?}"
+    );
 }

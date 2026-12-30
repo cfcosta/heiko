@@ -74,7 +74,7 @@ pub(super) fn apply(
     }
     if prev_route != Route::NewRun && cx.state.route() == Route::NewRun {
         effects.push(ShellEffect::FocusWhenShown {
-            key: "composer-input",
+            key: "composer-input".to_owned(),
             select_all: false,
         });
     }

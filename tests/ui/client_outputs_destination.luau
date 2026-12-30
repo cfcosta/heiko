@@ -144,7 +144,7 @@ t.screen(
 		t.equal(
 			has_text(
 				app,
-				"Offline · Save unavailable — ~/Downloads on cfcosta-desk cannot be reached (not queued offline)"
+				"Offline · Save unavailable — ~/Downloads on cfcosta-desk cannot be reached"
 			),
 			true,
 			"explicit offline notice shown"

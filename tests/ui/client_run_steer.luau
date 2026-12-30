@@ -148,7 +148,7 @@ t.screen(
 		app:host_update({
 			SayFinished = { run = say_a.run, request = say_a.request, error = "alpha denied" },
 		})
-		t.equal(has_text(app, "Queued · waiting for agent", 244), true)
+		t.equal(has_text(app, "Waiting for agent", 244), true)
 		t.equal(has_text(app, "alpha denied", 244), false, "prior run failure must not appear on run-b")
 
 		-- A merged session stays readable and can start a new session.

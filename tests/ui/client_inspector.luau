@@ -67,7 +67,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 	t.equal(has_text_substr(app, "User: Inspector unique prompt text", 1100), false, "collapsing Events hides event summary")
 
 	-- Hide and re-show the desktop inspector pane.
-	click_button(app, "Details", 244)
+	click_button(app, "Close details", 1100)
 	t.equal(has_text_substr(app, "Status", 1100), false, "hiding desktop pane removes details")
 	app:assert_layout_clean()
 
@@ -88,7 +88,7 @@ t.screen("client_inspector renders desktop pane, toggles Events, resizes desktop
 	t.equal(has_text_substr(app, "User: Inspector unique prompt text"), true, "phone drawer expands Events")
 	app:assert_layout_clean()
 
-	click_button(app, "Close")
+	click_button(app, "Close details")
 	t.equal(find_by_id(app, "client-overlay-inspector-drawer"), nil, "Close dismisses phone inspector drawer")
 	app:assert_layout_clean()
 
@@ -123,7 +123,7 @@ t.screen("client_inspector isolates switched runs, keeps composer working, and p
 
 	click_button(app, "Secret Alpha")
 	app:assert_route('Run(RunId("run-secret-a"))')
-	t.equal(has_text_substr(app, "Private directory", 1100), true, "a standalone chat has no checkout")
+	t.equal(has_text_substr(app, "Private directory", 1100), false, "a standalone chat hides private directory checkout")
 	click_button_prefix(app, "Events (", 1100)
 	t.equal(has_text_substr(app, "alpha-private-secret-output", 1100), true, "run A events show run A prompt")
 

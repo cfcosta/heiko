@@ -774,13 +774,10 @@ fn cold_start_inbox_empty_state_has_primary_new_run_action() {
         let cta = runner
             .elements()
             .into_iter()
-            .find(|el| {
+            .rfind(|el| {
                 !el.exiting
                     && el.role == "button"
-                    && el
-                        .key
-                        .as_deref()
-                        .is_some_and(|k| k.ends_with("inbox-empty-new-run"))
+                    && el.label.as_deref() == Some("New run")
             })
             .expect("empty inbox primary New run button");
         runner.click(cta.key.as_deref().unwrap()).unwrap();

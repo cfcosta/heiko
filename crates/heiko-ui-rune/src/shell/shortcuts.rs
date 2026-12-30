@@ -710,7 +710,6 @@ return h.ui.stack(items)
                 ctrl: true,
                 ..Mods::default()
             },
-            repeat: false,
         });
         assert_eq!(
             window.state().route(),
@@ -747,13 +746,12 @@ return h.ui.stack(items)
                 ctrl: true,
                 ..Mods::default()
             },
-            repeat: false,
         });
         assert!(window.state().overlay.is_search());
         for ch in "New run".chars() {
             window.send_key(key(Key::Text(ch.to_string())));
         }
-        window.send_key(key(Key::Return));
+        window.send_key(key(Key::Enter));
         assert_eq!(
             window.state().route(),
             heiko_ui_state::route::Route::NewRun

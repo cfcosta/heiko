@@ -158,7 +158,7 @@ t.screen("client_run_ownership_offline_prior_output", function(app)
 		ui.assert_button_hittable(app, "Summary report")
 		ui.assert_button_absent(app, "Save on cfcosta-desk")
 		app:assert_text("Offline · showing cached outputs")
-		app:assert_text("Offline · Save unavailable — ~/Downloads on cfcosta-desk cannot be reached (not queued offline)")
+		app:assert_text("Offline · Save unavailable — ~/Downloads on cfcosta-desk cannot be reached")
 	end
 	t.equal(#ui.events(app, "PluginAct"), 0, "no save is queued")
 end)
