@@ -764,44 +764,105 @@ fn agents(ws: &mut HeadlessWorkspace, host: &DemoHost, at: AgentsAt) {
     let now = heiko_agents::shown::now();
     let main = rid("agent-pr-triage");
     let overview = Overview {
-        agents: vec![Agent {
-            id: "0199b283-f06a-722b-8c75-476700ee3488"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-            name: "pr-triage".into(),
-            purpose: "Triages incoming pull requests and summarizes diffs."
-                .into(),
-            status: Status::Working,
-            triggers: vec![Trigger {
-                name: "pulls".into(),
-                kind: TriggerKind::Poll(heiko_ui_plugin::agents::PollStatus {
-                    action: heiko_agents::TimerAction::Wake,
-                    source: "mcp__github__list_pull_requests".into(),
-                    every: "5m".parse().unwrap(),
-                    next: Some(now + 60),
-                    error: None,
-                }),
-                last: Some(now - 240),
-            }],
-            used_today: 42_000,
-            grant: heiko_agents::DailyGrant {
-                since: 0,
-                tokens: 0,
+        agents: vec![
+            Agent {
+                id: "0199b283-f06a-722b-8c75-476700ee3488"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                name: "pr-triage".into(),
+                purpose: "Triages incoming pull requests and summarizes diffs."
+                    .into(),
+                status: Status::Working,
+                triggers: vec![Trigger {
+                    name: "pulls".into(),
+                    kind: TriggerKind::Poll(
+                        heiko_ui_plugin::agents::PollStatus {
+                            action: heiko_agents::TimerAction::Wake,
+                            source: "mcp__github__list_pull_requests".into(),
+                            every: "5m".parse().unwrap(),
+                            next: Some(now + 60),
+                            error: None,
+                        },
+                    ),
+                    last: Some(now - 240),
+                }],
+                used_today: 42_000,
+                grant: heiko_agents::DailyGrant {
+                    since: 0,
+                    tokens: 0,
+                },
+                queued: 0,
+                last: None,
+                settings: heiko_agents::Settings {
+                    model: Some(heiko_agents::default_model()),
+                    ..heiko_agents::Settings::default()
+                },
+                chat: Some(main.0.to_string()),
+                secrets: Default::default(),
+                sandbox: None,
+                notices: Vec::new(),
+                scheduled: Vec::new(),
+                apps: Vec::new(),
             },
-            queued: 0,
-            last: None,
-            settings: heiko_agents::Settings {
-                model: Some(heiko_agents::default_model()),
-                ..heiko_agents::Settings::default()
+            Agent {
+                id: "0199b283-f06a-722b-8c75-476700ee1001"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                name: "docbert".into(),
+                purpose:
+                    "Keeps repository docs and architecture notes in sync."
+                        .into(),
+                status: Status::Waiting,
+                triggers: Vec::new(),
+                used_today: 18_000,
+                grant: heiko_agents::DailyGrant {
+                    since: 0,
+                    tokens: 0,
+                },
+                queued: 0,
+                last: None,
+                settings: heiko_agents::Settings {
+                    model: Some(heiko_agents::default_model()),
+                    ..heiko_agents::Settings::default()
+                },
+                chat: None,
+                secrets: Default::default(),
+                sandbox: None,
+                notices: Vec::new(),
+                scheduled: Vec::new(),
+                apps: Vec::new(),
             },
-            chat: Some(main.0.to_string()),
-            secrets: Default::default(),
-            sandbox: None,
-            notices: Vec::new(),
-            scheduled: Vec::new(),
-            apps: Vec::new(),
-        }],
+            Agent {
+                id: "0199b283-f06a-722b-8c75-476700ee1002"
+                    .to_owned()
+                    .try_into()
+                    .unwrap(),
+                name: "homelab".into(),
+                purpose: "Watches NixOS hosts and flags failing services."
+                    .into(),
+                status: Status::Waiting,
+                triggers: Vec::new(),
+                used_today: 9_500,
+                grant: heiko_agents::DailyGrant {
+                    since: 0,
+                    tokens: 0,
+                },
+                queued: 0,
+                last: None,
+                settings: heiko_agents::Settings {
+                    model: Some(heiko_agents::default_model()),
+                    ..heiko_agents::Settings::default()
+                },
+                chat: None,
+                secrets: Default::default(),
+                sandbox: None,
+                notices: Vec::new(),
+                scheduled: Vec::new(),
+                apps: Vec::new(),
+            },
+        ],
         models: ["gpt-6.2-sol", "gpt-6.1-mini", "gpt-5.4", "gpt-5.4-mini"]
             .into_iter()
             .map(str::to_owned)

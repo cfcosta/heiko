@@ -21,19 +21,28 @@ export type View = {
 
 local function render_sidebar(
 	view: View,
-	_nav: heiko.Navigation
+	_nav: heiko.Navigation,
+	selected: boolean?
 ): heiko.Piece?
 	local entry = view.sidebar
 	if entry == nil then
 		return nil
 	end
-	return ui.button(
-		entry.label,
+	local open = ui.style(
+		ui.button(
+			entry.label,
+			{
+				kind = "mcp_contributions_open_servers",
+			},
+			"mcp-sidebar-servers"
+		),
 		{
-			kind = "mcp_contributions_open_servers",
-		},
-		"mcp-sidebar-servers"
+			icon = "plug",
+			selected = selected == true,
+			grow = true,
+		}
 	)
+	return ui.style(ui.row({ open }), { spacing = "small", align = "center" })
 end
 
 local function render_status(

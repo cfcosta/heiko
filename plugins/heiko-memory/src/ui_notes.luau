@@ -341,8 +341,7 @@ end
 local function list_tree(wake: entries.Wake, notes: { MemoryEntry }, now: number, params: PageParams): any
 	local drafts = params.drafts or {}
 	local q = unicode.lowercase(heiko.text.trim(drafts[M.SEARCH] or ""))
-	local title = if params.owner then "Memory" else "Your notes"
-	local items = { ui.header(title) }
+	local items: { any } = {}
 	local empty = "No memories yet."
 	if params.owner then
 		local brief, problem = context.load()

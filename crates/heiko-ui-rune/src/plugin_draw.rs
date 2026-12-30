@@ -8,7 +8,7 @@ use heiko_ui_client::{
     binding::Owner,
     plan::Editor,
 };
-use heiko_ui_kit_rune::theme::{Theme, Type, text_style};
+use heiko_ui_kit_rune::theme::{Theme, Type, radius, size, sp, text_style};
 use heiko_ui_plugin::{
     Point,
     PointCx,
@@ -334,6 +334,11 @@ fn draw_plugin_tree(
             .color(t.text)
             .w_full()
             .min_w(0.0)
+            .fill(t.card)
+            .px(sp(2.5))
+            .py(sp(1.5))
+            .radius(radius::CONTROL)
+            .border(size::LINE, t.border)
             .on_edit(edit_access(move |s: &mut RuneShellState| {
                 if may_edit.as_ref().is_some_and(|allows| !allows(s)) {
                     return &mut s.ignored_edit;

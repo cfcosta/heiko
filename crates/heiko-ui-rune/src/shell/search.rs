@@ -232,7 +232,7 @@ pub(super) fn dialog(
         .padding(sp(3.5))
         .gap(sp(2.5))
         .radius(radius::LARGE)
-        .fill(theme.raised)
+        .fill(theme.panel)
         .border(size::LINE, theme.border_strong)
         .child(header.w_full().shrink_by(0.0))
         .child(
@@ -310,6 +310,30 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     }
 
+    // App-level plugin navigation and search contributions (e.g. Manage team /
+    // Agents, Add agent, MCP servers).
+    for (plugin, entry) in contributions_by(s, points::EVERYWHERE, &AtApp)
+        .into_iter()
+        .chain(contributions_by(s, points::SIDEBAR, &AtApp))
+    {
+        if matches(&entry.label) || matches(plugin) {
+            push_result(
+                entry.label.clone(),
+                "screen",
+                SearchTarget::Route(link_to_route(s, plugin, entry.to)),
+            );
+        }
+    }
+    for (plugin, entry) in contributions_by(s, points::SEARCH, &AtApp) {
+        if matches(&entry.label) || matches(plugin) {
+            push_result(
+                entry.label.clone(),
+                plugin,
+                SearchTarget::Route(link_to_route(s, plugin, entry.to)),
+            );
+        }
+    }
+
     // Plugin pages for the selected owner.
 
     for (plugin, entry) in
@@ -355,18 +379,7 @@ fn find(s: &RuneShellState, layout: ShellLayout, limit: usize) -> Vec<Entry> {
         }
     }
 
-    // 5. App-level plugin search contributions.
-    for (plugin, entry) in contributions_by(s, points::SEARCH, &AtApp) {
-        if matches(&entry.label) || matches(plugin) {
-            push_result(
-                entry.label.clone(),
-                plugin,
-                SearchTarget::Route(link_to_route(s, plugin, entry.to)),
-            );
-        }
-    }
-
-    // 6. Workspaces and repositories (shown when filtering so default list stays focused).
+    // 5. Workspaces and repositories (shown when filtering so default list stays focused).
     if !query.is_empty() {
         s.with_workspace(|ws| {
             for (id, owner) in ws.synced.catalog.owners() {
@@ -424,5 +437,98 @@ mod tests {
         let newer = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
         assert!(newer.view.contains(&id));
         assert_eq!(shown.resolve(&binding, &newer), None);
+    }
+
+    #[test]
+    fn client_search_includes_everywhere_sidebar_and_search_contributions() {
+        use heiko_ui_data::assets::Icon;
+        use heiko_ui_plugin::{
+            Declaration,
+            Link,
+            Manifest,
+            NavEntry,
+            Registry,
+            UiPlugin,
+        };
+
+        struct FakeAgents;
+        impl UiPlugin for FakeAgents {
+            type State = ();
+            type Data = ();
+            type Settings = ();
+
+            fn name(&self) -> &'static str {
+                "heiko-agents"
+            }
+
+            fn declaration(&self) -> Declaration {
+                Declaration::default()
+            }
+
+            fn manifest(&self) -> Manifest<Self> {
+                Manifest::new()
+                    .contribute(points::EVERYWHERE, |_: &AtApp, _| {
+                        Some(NavEntry::new(
+                            "Manage team",
+                            Icon::Agent,
+                            Link::page("overview"),
+                        ))
+                    })
+                    .contribute(points::SIDEBAR, |_: &AtApp, _| {
+                        Some(NavEntry::new(
+                            "Add agent",
+                            Icon::Plus,
+                            Link::page("new-agent"),
+                        ))
+                    })
+            }
+        }
+
+        struct FakeMcp;
+        impl UiPlugin for FakeMcp {
+            type State = ();
+            type Data = ();
+            type Settings = ();
+
+            fn name(&self) -> &'static str {
+                "heiko-mcp"
+            }
+
+            fn declaration(&self) -> Declaration {
+                Declaration::default()
+            }
+
+            fn manifest(&self) -> Manifest<Self> {
+                Manifest::new().contribute(points::SEARCH, |_: &AtApp, _| {
+                    Some(NavEntry::new(
+                        "MCP servers",
+                        Icon::Plug,
+                        Link::page("servers"),
+                    ))
+                })
+            }
+        }
+
+        heiko_ui_state::plugins::install_if_unset(|| {
+            Registry::new().with(FakeAgents).with(FakeMcp)
+        });
+
+        let mut state = RuneShellState::sample();
+        state.apply(ShellAction::OpenSearch);
+
+        let all = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
+        let labels: Vec<&str> =
+            all.view.rows.iter().map(|r| r.label.as_str()).collect();
+        assert!(labels.contains(&"Manage team"), "labels: {labels:?}");
+        assert!(labels.contains(&"Add agent"), "labels: {labels:?}");
+        assert!(labels.contains(&"MCP servers"), "labels: {labels:?}");
+
+        state.search_input.text = "Agents".into();
+        state.search_revision += 1;
+        let agents = Snapshot::capture(&state, ShellLayout::Desktop).unwrap();
+        assert!(
+            agents.view.rows.iter().any(|r| r.label == "Manage team"),
+            "searching 'Agents' should find Manage team"
+        );
     }
 }

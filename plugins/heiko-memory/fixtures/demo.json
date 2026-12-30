@@ -35,12 +35,6 @@
     "agent-0199b283-f06a-722b-8c75-476700ee1001": {
       "children": [
         {
-          "actions": [],
-          "meta": [],
-          "piece": "header",
-          "title": "Memory"
-        },
-        {
           "children": [
             {
               "label": "Memories",
@@ -323,12 +317,6 @@
     "agent-0199b283-f06a-722b-8c75-476700ee1002": {
       "children": [
         {
-          "actions": [],
-          "meta": [],
-          "piece": "header",
-          "title": "Memory"
-        },
-        {
           "children": [
             {
               "label": "Memories",
@@ -460,12 +448,6 @@
     },
     "personal": {
       "children": [
-        {
-          "actions": [],
-          "meta": [],
-          "piece": "header",
-          "title": "Memory"
-        },
         {
           "children": [
             {
@@ -1341,12 +1323,6 @@
     },
     "you": {
       "children": [
-        {
-          "actions": [],
-          "meta": [],
-          "piece": "header",
-          "title": "Your notes"
-        },
         {
           "children": [
             {

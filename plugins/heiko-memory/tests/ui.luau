@@ -112,7 +112,7 @@ t.case("Your notes page, transcript marks, and settings pane render cleanly from
 	t.equal(app.nav.detail, "1 memory")
 
 	local yours = run:app_page_of("notes", {})
-	t.equal(t.ui.has_text(yours, "Your notes"), true)
+	t.equal(#t.ui.find(yours, "header"), 0)
 	t.equal(t.ui.has_text(yours, "Prefer concise answers"), true)
 
 	-- Settings pane includes `after_each_run` toggle and `wake_lines` number input.

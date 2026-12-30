@@ -113,7 +113,7 @@ local function render(sidebar: View, viewport: heiko.VirtualViewport?, navigatio
 	local mcp = window.state.mcp_contributions
 	if not window.state.agent_team and mcp and mcp.sidebar and kit.enabled(window, "heiko-mcp")
 		and not has_link(sidebar, mcp.sidebar.label) then
-		local entry = require("./mcp-contributions").render_sidebar(mcp, navigation)
+		local entry = require("./mcp-contributions").render_sidebar(mcp, navigation, window.state.mcp_editor ~= nil)
 		if entry then table.insert(pieces, entry) end
 	end
 	local footer = footer_piece(sidebar)

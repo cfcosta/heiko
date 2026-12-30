@@ -52,24 +52,87 @@ local function agent_mark(status: Status): string
 	return "idle"
 end
 
+local function break_identifier(token: string): string
+	if #token <= 20 then
+		return token
+	end
+	if string.find(token, "__", 1, true) ~= nil then
+		local parts = string.split(token, "__")
+		local lines: { string } = {}
+		local current = ""
+		for i, part in parts do
+			local piece = if i < #parts then part .. "__" else part
+			if #current > 0 and #current + #piece > 20 then
+				table.insert(lines, current)
+				current = piece
+			else
+				current ..= piece
+			end
+		end
+		if #current > 0 then
+			table.insert(lines, current)
+		end
+		return table.concat(lines, "\n")
+	end
+	if string.find(token, "_", 1, true) ~= nil then
+		local parts = string.split(token, "_")
+		local lines: { string } = {}
+		local current = ""
+		for i, part in parts do
+			local piece = if i < #parts then part .. "_" else part
+			if #current > 0 and #current + #piece > 20 then
+				table.insert(lines, current)
+				current = piece
+			else
+				current ..= piece
+			end
+		end
+		if #current > 0 then
+			table.insert(lines, current)
+		end
+		return table.concat(lines, "\n")
+	end
+	return token
+end
+
+local function format_wake_label(label: string): (string, string?)
+	local every_pos = string.find(label, " every ", 1, true)
+	local body = label
+	local cadence: string? = nil
+	if every_pos ~= nil then
+		body = string.sub(label, 1, every_pos - 1)
+		cadence = string.sub(label, every_pos + 1)
+	end
+	local words = string.split(body, " ")
+	for i, word in words do
+		words[i] = break_identifier(word)
+	end
+	return table.concat(words, " "), cadence
+end
+
 local function render_wakes(wakes: { Wake }): heiko.Piece
 	if #wakes == 0 then
 		return ui.style(ui.text("—"), { text = "caption", grow = true })
 	end
 	local items: { heiko.Piece } = {}
 	for _, wake in wakes do
+		local body, cadence = format_wake_label(wake.label)
+		local tone: kit.Tone = if wake.error then "bad" else "neutral"
+		local head_pieces: { heiko.Piece } = {
+			kit.mono(wake.kind, if wake.error then "bad" else "info"),
+		}
+		if cadence ~= nil then
+			table.insert(head_pieces, kit.caption(cadence, tone))
+		end
 		table.insert(
 			items,
-			ui.style(
-				ui.row({
-					kit.mono(wake.kind, if wake.error then "bad" else "info"),
-					kit.caption(wake.label, if wake.error then "bad" else "neutral"),
-				}),
-				{ spacing = "small", align = "center" }
-			)
+			kit.stack({
+				ui.style(ui.row(head_pieces), { spacing = "small", align = "center" }),
+				kit.caption(body, tone),
+			}, "none")
 		)
 	end
-	return ui.style(ui.stack(items), { spacing = "none", grow = true })
+	return ui.style(ui.stack(items), { spacing = "small", grow = true })
 end
 
 local function render_actions(row: Row): { heiko.Piece }

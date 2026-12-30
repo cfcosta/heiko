@@ -17,7 +17,7 @@ use heiko_ui_client::bridge::state::setup::{
     SetupStepRef,
 };
 use heiko_ui_data::format::counted;
-use heiko_ui_plugin::{ENTRY, points::SetupAt};
+use heiko_ui_plugin::points::SetupAt;
 use heiko_ui_state::{
     pairing::{PairStep, Progress as PairProgress},
     route::Route,
@@ -300,11 +300,6 @@ fn capture_settings(
     else {
         return None;
     };
-    let is_settings = page == "settings"
-        || (plugin == heiko_ui_plugin::luau::catalog::MANAGER
-            && page == heiko_ui_plugin::luau::catalog::MANAGER_PAGE
-            && params.contains_key(ENTRY)
-            && params.get("page").is_none_or(|page| page == "settings"));
 
     let can_go_back = !super::super::phone_layout(state)
         && state.with_workspace(|ws| ws.can_go_back());
@@ -329,7 +324,7 @@ fn capture_settings(
     }
     Some(match local_plugin_page(state, plugin, page, params) {
         Some((_, title, Some((_, framed)))) => {
-            panel(title, is_settings && framed, Some(SETTINGS_SLOT), None)
+            panel(title, framed, Some(SETTINGS_SLOT), None)
         }
         Some((_, title, None)) => panel(
             title,

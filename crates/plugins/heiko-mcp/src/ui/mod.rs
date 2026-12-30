@@ -5,7 +5,16 @@ pub mod client_surface;
 use std::collections::BTreeSet;
 
 use heiko_ui_data::assets::Icon;
-use heiko_ui_plugin::{Handle, ListedCommand, Manifest, UiPlugin, ViewCx};
+use heiko_ui_plugin::{
+    Handle,
+    Link,
+    ListedCommand,
+    Manifest,
+    NavEntry,
+    UiPlugin,
+    ViewCx,
+    points::{self, AtApp},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -350,6 +359,13 @@ impl UiPlugin for McpUi {
     fn manifest(&self) -> Manifest<Self> {
         Manifest::new()
             .listed_commands(|servers, _, _| servers.commands(), run_prompt)
+            .contribute(points::SEARCH, |_: &AtApp, _| {
+                Some(NavEntry::new(
+                    "MCP servers",
+                    Icon::Plug,
+                    Link::page("servers"),
+                ))
+            })
             .client_surface(client_surface::McpEditorSurface)
             .client_surface(client_surface::McpContributionsSurface)
     }

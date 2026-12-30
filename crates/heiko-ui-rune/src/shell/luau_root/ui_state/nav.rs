@@ -927,7 +927,7 @@ fn capture_plugin_directory(
     }
     let catalog = &workspace.synced.catalog;
     let mut rows = DirectoryRows::default();
-    push_directory_role_rows(workspace, &mut rows);
+    let role_candidates = push_directory_role_rows(workspace, &mut rows);
     let (mut built_in_count, mut user_count) = (0usize, 0usize);
     let mut selected_assigned = false;
 
@@ -963,8 +963,9 @@ fn capture_plugin_directory(
             );
         };
 
-    let packages: Vec<_> =
-        directory_packages(catalog, workspace.owner).collect();
+    let packages: Vec<_> = directory_packages(catalog, workspace.owner)
+        .filter(|p| !role_candidates.contains(p.name))
+        .collect();
     let show_groups = packages.iter().any(|p| p.group.is_some())
         || packages.iter().any(|p| p.entry.is_some())
             && packages.iter().any(|p| p.entry.is_none());
@@ -1009,8 +1010,9 @@ fn capture_plugin_directory(
 fn push_directory_role_rows(
     workspace: &HeadlessWorkspace,
     rows: &mut DirectoryRows,
-) {
+) -> BTreeSet<String> {
     let roles = plugin_roles(workspace);
+    let mut candidates = BTreeSet::new();
     if !roles.is_empty() {
         rows.heading("Roles");
     }
@@ -1023,6 +1025,7 @@ fn push_directory_role_rows(
         );
         for candidate in role.candidates {
             let preferred = role.preferred == candidate;
+            candidates.insert(candidate.clone());
             rows.push(
                 digest(("role", &role.slot, &candidate)),
                 PluginDirectoryItem::RoleChoice {
@@ -1033,6 +1036,7 @@ fn push_directory_role_rows(
             );
         }
     }
+    candidates
 }
 
 fn count_opt(n: usize) -> Option<String> {
@@ -1176,5 +1180,79 @@ mod tests {
             )),
             "phone More list must not duplicate the Issues bottom tab"
         );
+    }
+
+    #[test]
+    fn plugin_directory_deduplicates_role_candidates_from_package_groups() {
+        use heiko_ui_plugin::{Group, PluginInfo};
+        use heiko_ui_state::catalog::SlotInfo;
+
+        let mut state = RuneShellState::default();
+        let plugin = |name: &str| PluginInfo {
+            name: name.to_owned(),
+            description: format!("{name} description"),
+            group: Group::App,
+            page: None,
+            reach: Default::default(),
+            note: None,
+            entries: Vec::new(),
+            settings: false,
+            ui: true,
+            rewrites_keep_transcript: false,
+            accent: None,
+        };
+        let catalog = Catalog {
+            plugins: vec![
+                plugin("heiko-chatgpt"),
+                plugin("heiko-openrouter"),
+                plugin("heiko-google"),
+                plugin("heiko-phones"),
+            ],
+            slots: vec![SlotInfo {
+                name: "model.provider".to_owned(),
+                candidates: vec![
+                    "heiko-chatgpt".to_owned(),
+                    "heiko-openrouter".to_owned(),
+                    "heiko-google".to_owned(),
+                ],
+            }],
+            ..Catalog::default()
+        };
+        state.apply_host_update(
+            &heiko_ui_state::update::HostUpdate::Catalog(catalog),
+            0,
+        );
+        state.navigate_workspace(Route::Plugins);
+
+        let dir = state
+            .with_workspace(|ws| capture_plugin_directory(&state, ws))
+            .expect("plugins directory");
+
+        let role_names: Vec<&str> = dir
+            .rows
+            .iter()
+            .filter_map(|row| match &row.item {
+                PluginDirectoryItem::RoleChoice { candidate, .. } => {
+                    Some(candidate.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        let package_names: Vec<&str> = dir
+            .rows
+            .iter()
+            .filter_map(|row| match &row.item {
+                PluginDirectoryItem::Package { name, .. } => {
+                    Some(name.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(
+            role_names,
+            vec!["heiko-chatgpt", "heiko-openrouter", "heiko-google"]
+        );
+        assert_eq!(package_names, vec!["heiko-phones"]);
     }
 }

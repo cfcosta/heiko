@@ -26,7 +26,7 @@ export type PhonesManagementView = {
 	paired: { PairedPhone },
 }
 
-local function render_allow(view: PhonesManagementView): heiko.Piece
+local function render_allow(view: PhonesManagementView, compact: boolean): heiko.Piece
 	local toggle = kit.choice(
 		nil,
 		{
@@ -43,11 +43,12 @@ local function render_allow(view: PhonesManagementView): heiko.Piece
 	local items: { heiko.Piece } = {
 		kit.setting_row({
 			title = "Allow phones",
+			description = "Only while this app is open, on your network or through your VPN.",
 			control = toggle,
+			compact = compact,
 			heading = true,
 			surface = "inset",
 		}),
-		kit.caption("Only while this app is open, on your network or through your VPN.", "neutral"),
 	}
 
 	local err = kit.non_empty(view.error)
@@ -165,7 +166,7 @@ local function render(
 	local compact = window.viewport.width < 960
 	local header = kit.between({ kit.heading("Phones") })
 
-	local main_sections: { heiko.Piece } = { render_allow(data) }
+	local main_sections: { heiko.Piece } = { render_allow(data, compact) }
 	if data.allowed then
 		table.insert(main_sections, render_addresses(data, compact))
 	end
